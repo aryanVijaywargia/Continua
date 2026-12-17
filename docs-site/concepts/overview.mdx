@@ -175,15 +175,28 @@ Some clients give an MCP server only a few variables of their environment, so se
   is one run, or the run in `CONTINUA_RUN_ID`.
 - **A call goes to the MCP server once.** When Continua restarts during a call, the agent gets
   the result, and the command records it when Continua is back. When the MCP server dies during
-  a call, the agent gets an error that says that the call may have run.
+  a call, the agent gets an error that says that the call may have run. When the answer of
+  Continua is lost before a call, the call does not go to the MCP server. The agent can make the
+  same call again, and gets the recorded result if an earlier start of the command made it.
 - **The end of the agent.** The calls that run are `in_doubt` at once, so the next agent on the
   same run does not repeat them. The command waits up to 30 seconds for their results and
   records them.
+- **Signals.** After SIGINT, SIGTERM or SIGHUP the MCP server and the processes that it started
+  end in less than 2 seconds, and after a second signal at once. When the command itself is
+  killed (SIGKILL), its MCP server gets a SIGTERM on Linux. On macOS and Windows only the input
+  of the server closes, so a server that ignores that stays. On Windows the command ends only
+  the MCP server, and not the processes that the server started.
 - **Without Continua, a tool call fails.** The error says what to do, and the call does not run.
-  With `--fail-open` the call runs, and Continua does not have it.
+  With `--fail-open` the call runs, and Continua does not have it. This is only for a Continua
+  that is not there: when the command has a connection to it, and Continua refuses the call or
+  does not answer, the call fails, because Continua can know that the call ran before.
+- **Only JSON passes.** A line of the agent that is not valid JSON gets the error -32700, because
+  the command cannot see whether it has a tool call in it.
 - **Secrets.** Continua stores the arguments and the results of the tool calls. It stores no
-  variable and no header. It stores the command of the MCP server with a placeholder for each
-  argument that looks like a secret, and of a URL only the scheme and the host.
+  variable and no header. Of the command of the MCP server it stores the program, the names of
+  the flags and plain words, with `[HIDDEN]` in place of the rest, and of a URL only the scheme
+  and the host. It also stores the SHA-256 hash of the exact command or URL. A secret that is a
+  plain word, and that no flag names as a secret, stays: give secrets in `env`.
 
 `--url` works with Streamable HTTP servers, not with the older HTTP+SSE transport. It does
 not do an OAuth login: give the token with `--header`.

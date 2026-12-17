@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,15 +10,17 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+	"golang.org/x/net/http/httpguts"
 
 	"github.com/continua-ai/continua/internal/engine/shim"
 )
 
-// mcpCmd has the commands for MCP servers. It has no Run of its own yet: `continua mcp`
-// will be the MCP server for the traces (#619).
+// mcpCmd has the commands for MCP. The MCP server for the traces, `continua mcp serve`,
+// comes with #619.
 func mcpCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp",
@@ -31,6 +34,7 @@ func mcpWrapCmd() *cobra.Command {
 	var name, address string
 	var headers []string
 	var failOpen bool
+	var beginWait time.Duration
 	cmd := &cobra.Command{
 		Use:   "wrap --name NAME (-- COMMAND [ARG...] | --url URL)",
 		Short: "Run an MCP server and record each tool call",
@@ -45,7 +49,8 @@ Continua stores no value of the environment or of a header. Of the command it st
 program, the names of the flags and plain words, and [HIDDEN] in place of the rest.
 
 Without a running Continua server, a tool call fails and does not run. With --fail-open
-it runs, and Continua does not have it.
+it runs, and Continua does not have it. This is only for a server that is not there: a
+call that Continua refuses, or does not answer, still fails.
 
 Environment:
   CONTINUA_ENDPOINT    URL of the Continua server (default http://localhost:8080)
@@ -58,17 +63,13 @@ Environment:
 			if err != nil {
 				return err
 			}
-			cfg.FailOpen = failOpen
+			cfg.FailOpen, cfg.BeginWait = failOpen, beginWait
 			// Without a handler for SIGPIPE, the first write after the death of the agent
 			// would end the shim before it recorded the results of the calls in flight.
 			signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			signalled, killed, stop := twoSignals(cmd.Context())
 			defer stop()
-			go func() {
-				<-ctx.Done()
-				stop() // a second signal ends the shim at once
-			}()
-			code, err := shim.Run(ctx, cfg)
+			code, err := shim.Run(signalled, killed, cfg)
 			if err == nil && code != 0 {
 				err = exitError(code)
 			}
@@ -82,8 +83,37 @@ Environment:
 	flags.StringVar(&address, "url", "", "URL of a Streamable HTTP server, in place of a command")
 	flags.StringArrayVar(&headers, "header", nil,
 		"header `'NAME: VALUE'` for the --url server; ${VAR} is the value of an environment variable (repeatable)")
-	flags.BoolVar(&failOpen, "fail-open", false, "run tool calls that Continua cannot record")
+	flags.BoolVar(&failOpen, "fail-open", false, "run tool calls while no Continua server is there to record them")
+	flags.DurationVar(&beginWait, "begin-wait", 0, "how long a tool call waits for Continua")
+	_ = flags.MarkHidden("begin-wait") // for the tests
 	return cmd
+}
+
+// twoSignals returns a context that ends at the first signal to end, and one that ends at
+// the second.
+func twoSignals(ctx context.Context) (first, second context.Context, stop func()) {
+	ending := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // nohup ignores it
+		ending = append(ending, syscall.SIGHUP)
+	}
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, ending...)
+	first, endFirst := context.WithCancel(ctx)
+	second, endSecond := context.WithCancel(ctx)
+	go func() {
+		for _, end := range []func(){endFirst, endSecond} {
+			select {
+			case <-signals:
+				end()
+			case <-second.Done():
+			}
+		}
+	}()
+	return first, second, func() {
+		signal.Stop(signals)
+		endFirst()
+		endSecond()
+	}
 }
 
 // wrapConfig reads the arguments and the environment of `continua mcp wrap`.
@@ -128,7 +158,16 @@ func wrapConfig(name, address string, headers, argv []string) (*shim.Config, err
 		if missing != "" {
 			return nil, fmt.Errorf("--header %s: the environment variable %s is not set", key, missing)
 		}
-		cfg.Header.Add(key, strings.TrimSpace(value))
+		value = strings.TrimSpace(value)
+		if !httpguts.ValidHeaderFieldName(key) || !httpguts.ValidHeaderFieldValue(value) {
+			return nil, fmt.Errorf("--header %q: HTTP does not allow this name, or a character of the value", key)
+		}
+		cfg.Header.Add(key, value)
+	}
+	for _, setting := range [][2]string{{"CONTINUA_AUTH_TOKEN", cfg.AuthToken}, {"CONTINUA_PROJECT", cfg.Project}} {
+		if !httpguts.ValidHeaderFieldValue(setting[1]) {
+			return nil, fmt.Errorf("%s has a character that an HTTP header does not allow", setting[0])
+		}
 	}
 	if id := os.Getenv("CONTINUA_RUN_ID"); id != "" {
 		run, err := uuid.Parse(id)

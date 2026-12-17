@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
+	"github.com/continua-ai/continua/internal/engine/calls"
 )
 
 // The JSON-RPC methods that the shim looks at.
@@ -19,6 +20,7 @@ const (
 
 // The JSON-RPC errors that the shim answers with.
 const (
+	codeParseError     = -32700
 	codeInvalidRequest = -32600
 	codeInvalidParams  = -32602
 	codeInternalError  = -32603
@@ -40,11 +42,11 @@ type message struct {
 	batch []message
 }
 
-// parseMessage reads a line. One that is not JSON-RPC has no fields, so it goes on as it
-// is. The fields are in a map because their names are case-sensitive, unlike in a struct.
+// parseMessage reads a line. One that is not JSON-RPC has no fields. The fields are in a map
+// because their names are case-sensitive, unlike in a struct.
 func parseMessage(line []byte) message {
 	m := message{line: line}
-	if start := bytes.TrimLeft(line, " \t\r\n"); len(start) > 0 && start[0] == '[' {
+	if m.isArray() {
 		var batch []json.RawMessage
 		if json.Unmarshal(line, &batch) == nil {
 			for _, element := range batch {
@@ -83,18 +85,22 @@ func (m *message) isRequest() bool {
 	return m.method != "" && m.id != nil
 }
 
+func (m *message) isArray() bool {
+	return bytes.HasPrefix(bytes.TrimSpace(m.line), []byte("["))
+}
+
 func (m *message) isResponse() bool {
 	return m.method == "" && m.id != nil
 }
 
-// idKey is the request id as a map key. An upstream can write a string id with other
-// escapes than the agent.
+// idKey is the value of a request id as a map key. An upstream can write an id in another
+// way than the agent: 1 as 1.0, or a string with other escapes.
 func idKey(id json.RawMessage) string {
 	var text string
 	if json.Unmarshal(id, &text) == nil {
 		return `"` + text
 	}
-	return string(id)
+	return calls.CanonicalNumber(string(id))
 }
 
 // cancelledKey is the idKey of the request that a notifications/cancelled names.

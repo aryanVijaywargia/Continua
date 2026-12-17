@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,9 +22,11 @@ import (
 )
 
 const (
-	// requestTimeout bounds one request to continua. A begin can wait there for the end of
-	// the start grace.
+	// requestTimeout bounds one request to continua. A begin has less time.
 	requestTimeout = 30 * time.Second
+	// dialTimeout is less than the time that a call waits, so the call still learns that
+	// nobody listens.
+	dialTimeout = 2 * time.Second
 	// maxRequestBytes is the largest request that continua reads. It can close the
 	// connection on a larger one before the shim has read the answer.
 	maxRequestBytes = 64 << 20
@@ -62,8 +67,33 @@ type apiError struct {
 
 func (e *apiError) Error() string { return e.message }
 
-// codeRunEnded is the error of a call on a run that a user cancelled, or that ended.
-const codeRunEnded = "run_ended"
+// sendError is a request to continua without an HTTP answer.
+type sendError struct {
+	cause error
+	// connected is true when somebody listens at the address, who can have the request, and
+	// gaveUp when the time of the shim for it was over.
+	connected, gaveUp bool
+}
+
+func (e *sendError) Error() string { return e.cause.Error() }
+func (e *sendError) Unwrap() error { return e.cause }
+
+// unreachable reports whether nobody listens at the address of continua: no connection was
+// made.
+func unreachable(err error) bool {
+	var failed *sendError
+	return errors.As(err, &failed) && !failed.connected && !failed.gaveUp
+}
+
+// lostAnswer reports whether continua can have done what a failed request asked for.
+func lostAnswer(err error) bool {
+	var answered *apiError
+	if errors.As(err, &answered) {
+		return answered.status >= http.StatusInternalServerError && answered.status != http.StatusNotImplemented
+	}
+	var failed *sendError
+	return errors.As(err, &failed) && failed.connected
+}
 
 // errAgentGone is why a call without an attachment does not run after the end of the agent.
 var errAgentGone = errors.New("the agent ended first")
@@ -92,7 +122,9 @@ type client struct {
 }
 
 func newClient(cfg *Config) *client {
-	c := &client{endpoint: strings.TrimRight(cfg.Endpoint, "/"), header: http.Header{}, http: &http.Client{}}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: dialTimeout}).DialContext
+	c := &client{endpoint: strings.TrimRight(cfg.Endpoint, "/"), header: http.Header{}, http: &http.Client{Transport: transport}}
 	if cfg.Project != "" {
 		c.header.Set("X-Continua-Project", cfg.Project)
 	}
@@ -115,7 +147,17 @@ func (c *client) open(ctx context.Context, method, path string, body any) (*http
 	if encoded.Len() > maxRequestBytes {
 		return nil, &apiError{http.StatusRequestEntityTooLarge, "request_too_large", "The request is over 64 MiB."}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, &encoded)
+	var connected atomic.Bool
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		// Again after an idle connection that had ended before it got a part of the request.
+		GetConn: func(string) { connected.Store(false) },
+		ConnectDone: func(_, _ string, err error) {
+			if err == nil {
+				connected.Store(true)
+			}
+		},
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}), method, c.endpoint+path, &encoded)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +169,7 @@ func (c *client) open(ctx context.Context, method, path string, body any) (*http
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, &sendError{err, connected.Load(), ctx.Err() != nil}
 	}
 	if resp.StatusCode < http.StatusBadRequest {
 		return resp, nil
@@ -153,7 +195,7 @@ func (c *client) do(ctx context.Context, method, path string, body, out any) err
 		return nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return fmt.Errorf("read the answer of continua: %w", err)
+		return &sendError{fmt.Errorf("read the answer of continua: %w", err), true, ctx.Err() != nil}
 	}
 	return nil
 }
@@ -203,6 +245,8 @@ type link struct {
 	log    *logger
 	// failOpen changes only what the link says about calls while continua is away.
 	failOpen bool
+	// restart is how long continua can be away before a call does not wait for it.
+	restart time.Duration
 
 	// registering holds one registration at a time, so the last one that continua gets has
 	// what the shim knows last.
@@ -223,9 +267,9 @@ type link struct {
 	wake chan struct{}
 }
 
-func newLink(c *client, log *logger, failOpen bool, executor *contract.ExecutorRegisterRequest) *link {
+func newLink(c *client, log *logger, failOpen bool, restart time.Duration, executor *contract.ExecutorRegisterRequest) *link {
 	return &link{
-		client: c, log: log, failOpen: failOpen, executor: *executor, changed: make(chan struct{}),
+		client: c, log: log, failOpen: failOpen, restart: restart, executor: *executor, changed: make(chan struct{}),
 		lost: errors.New("it has not answered yet"), away: time.Now(), wake: make(chan struct{}, 1),
 	}
 }
@@ -252,7 +296,7 @@ func (l *link) run(ctx context.Context) {
 		if failures == 3 && up {
 			up = false
 			then := "each tool call fails until it is back"
-			if l.failOpen {
+			if l.failOpen && unreachable(err) {
 				then = "tool calls go upstream unrecorded until it is back"
 			}
 			l.log.printf("no connection to continua at %s (%v): %s", l.client.endpoint, err, then)
@@ -358,7 +402,7 @@ func equal(a, b *string) bool {
 func (l *link) gone() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return !l.attached && time.Since(l.away) > beginWait
+	return !l.attached && time.Since(l.away) > l.restart
 }
 
 // ready waits until the executor is attached and continua has it as it is. It returns why

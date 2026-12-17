@@ -159,7 +159,7 @@ func startShim(t *testing.T, f *fakeContinua, address string, configure ...func(
 	go func() {
 		defer close(s.ended)
 		defer func() { _ = stderr.Close() }()
-		_, err := Run(t.Context(), cfg)
+		_, err := Run(t.Context(), t.Context(), cfg)
 		assert.NoError(t, err)
 	}()
 	go func() {

@@ -1,11 +1,10 @@
 package shim
 
 import (
-	"context"
 	"os"
 	"os/exec"
+	"runtime"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -26,6 +25,9 @@ type child struct {
 	terminated bool
 }
 
+// groupPoll is the time between two looks at whether the processes of the child are gone.
+const groupPoll = 10 * time.Millisecond
+
 // startChild starts the upstream with the environment of the shim. It calls handle for
 // each line of the output, and end after the last one.
 func startChild(argv []string, stderr *os.File, handle func([]byte), end func()) (*child, error) {
@@ -44,16 +46,25 @@ func startChild(argv []string, stderr *os.File, handle func([]byte), end func())
 		exited: make(chan struct{}), outputEnded: make(chan struct{}),
 	}
 	c.cmd.Stdin, c.cmd.Stdout, c.cmd.Stderr = inRead, outWrite, stderr
-	err = c.cmd.Start()
+	prepareProcess(c.cmd)
+	started := make(chan error)
+	go func() {
+		// Linux ends the child when the thread that started it ends, so this one stays.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		err := c.cmd.Start()
+		started <- err
+		if err == nil {
+			defer close(c.exited)
+			_ = c.cmd.Wait() // the exit code is in ProcessState
+		}
+	}()
+	err = <-started
 	_, _ = inRead.Close(), outWrite.Close()
 	if err != nil {
 		_, _ = inWrite.Close(), outRead.Close()
 		return nil, err
 	}
-	go func() {
-		defer close(c.exited)
-		_ = c.cmd.Wait() // the exit code is in ProcessState
-	}()
 	go func() {
 		readLines(outRead, handle)
 		_ = outRead.Close()
@@ -83,22 +94,36 @@ func (c *child) send(m *message) (sent bool, err error) {
 	return true, nil
 }
 
-// close closes the input of the process and waits for its end. It terminates a process
-// that does not end, and kills one that does not end then.
-func (c *child) close(ctx context.Context) int {
+// close closes the input of the process and waits for its end. When the process does not
+// end, it terminates it and the processes that it started, and kills those that do not end
+// then. A process that ends in time can leave others behind: that is its own choice.
+func (c *child) close(e *ending) int {
 	_ = c.stdin.Close()
-	if !ends(c.exited, ctx.Done()) {
+	byItself, cancel := e.within(closeStep, 0)
+	defer cancel()
+	select {
+	case <-c.exited:
+	case <-byItself.Done():
 		c.terminated = true
-		if c.cmd.Process.Signal(syscall.SIGTERM) != nil {
-			_ = c.cmd.Process.Kill() // Windows has no SIGTERM
+		terminateGroup(c.cmd.Process)
+		terminated, cancel := e.within(closeStep, 500*time.Millisecond)
+		defer cancel()
+		for groupLives(c.cmd.Process) && sleep(terminated, groupPoll) {
 		}
-		if !ends(c.exited, nil) {
-			_ = c.cmd.Process.Kill()
-			<-c.exited
+		killGroup(c.cmd.Process)
+		select {
+		case <-c.exited:
+		case <-time.After(time.Second):
+			return 0 // it changed its user, and the system did not let the shim end it
 		}
 	}
 	// What the process wrote before its end. Another process can hold the output open.
-	ends(c.outputEnded, nil)
+	read, cancel := e.within(closeStep, 100*time.Millisecond)
+	defer cancel()
+	select {
+	case <-c.outputEnded:
+	case <-read.Done():
+	}
 	code := c.cmd.ProcessState.ExitCode()
 	switch {
 	case code >= 0:
@@ -107,21 +132,5 @@ func (c *child) close(ctx context.Context) int {
 		return 0
 	default:
 		return 1 // a signal killed it
-	}
-}
-
-// ends waits for done, up to closeStep or until hurry is closed.
-func ends(done, hurry <-chan struct{}) bool {
-	select {
-	case <-done:
-		return true
-	case <-hurry:
-	case <-time.After(closeStep):
-	}
-	select {
-	case <-done:
-		return true
-	default:
-		return false
 	}
 }

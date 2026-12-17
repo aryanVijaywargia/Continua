@@ -190,7 +190,6 @@ var sessions = map[string][]sessionLine{
 		{`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"/no/such"}}}`, 1},
 		{`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"none"}}`, 1},
 		{`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":77}}`, 0},
-		{`this is not JSON`, 1},
 		{`[{"jsonrpc":"2.0","method":"notifications/x"}, {"jsonrpc":"2.0","id":7,"method":"ping"}]`, 1},
 	},
 	"2026-07-28": {
@@ -247,6 +246,24 @@ func requireSameText(t *testing.T, want, got, what string) {
 		}
 	}
 	require.Len(t, gots, len(wants), what)
+}
+
+// A line that is not JSON does not reach the server, which may read more than JSON. The
+// session goes on after it.
+func TestWrapPassesOnlyJSON(t *testing.T) {
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	files := t.TempDir()
+	record, path := filepath.Join(files, "record"), filepath.Join(files, "counter")
+	a := startWrapped(t, down.URL, "", wrapArgs(t, "--record", record)...)
+	a.send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"append_line","arguments":{"x":NaN,` + appendArgs(path, "one")[1:] + `}}`)
+	assert.Contains(t, a.next(), `"id":null,"error":{"code":-32700,`)
+	a.send("")
+	assert.Contains(t, a.next(), "Parse error", "an empty line is for the server to judge")
+	a.send(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	assert.Contains(t, a.next(), `"id":2`)
+	assert.Zero(t, a.exit())
+	assert.Equal(t, []string{"", `{"jsonrpc":"2.0","id":2,"method":"ping"}`}, linesOf(record))
 }
 
 // Every tools/call becomes a step and a span of one run, and the shim tells continua what
@@ -373,7 +390,7 @@ func TestWrapFailsClosed(t *testing.T) {
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
 	path := filepath.Join(t.TempDir(), "counter")
-	a := startWrapped(t, down.URL, "", wrapArgs(t)...)
+	a := startWrapped(t, down.URL, "", append([]string{"--begin-wait", "2s"}, wrapArgs(t)...)...)
 	a.call(1, "append_line", appendArgs(path, "lost"))
 	a.send(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
 	assert.Equal(t, `{"jsonrpc":"2.0","id":2,"result":{}}`+"\n", a.next(), "a ping does not wait for the call")
@@ -391,7 +408,7 @@ func TestWrapConnectsToAContinuaThatStartsLater(t *testing.T) {
 	setSQLiteServeTestEnv(t)
 	proxy := newContinuaProxy(t, "")
 	path := filepath.Join(t.TempDir(), "counter")
-	a := startWrapped(t, proxy.URL, "", wrapArgs(t)...)
+	a := startWrapped(t, proxy.URL, "", append([]string{"--begin-wait", "1s"}, wrapArgs(t)...)...)
 	a.call(1, "append_line", appendArgs(path, "lost"))
 	a.nextResult(1, true)
 	_, server := startServerProcess(t)
@@ -407,13 +424,14 @@ func TestWrapFailOpen(t *testing.T) {
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
 	path := filepath.Join(t.TempDir(), "counter")
-	a := startWrapped(t, down.URL, "", append([]string{"--fail-open"}, wrapArgs(t)...)...)
+	const wait = 2 * time.Second
+	a := startWrapped(t, down.URL, "", append([]string{"--fail-open", "--begin-wait", wait.String()}, wrapArgs(t)...)...)
 	a.call(1, "append_line", appendArgs(path, "one"))
 	assert.Equal(t, "appended one", a.nextResult(1, false))
 	started := time.Now()
 	a.call(2, "append_line", appendArgs(path, "two"))
 	a.nextResult(2, false)
-	assert.Less(t, time.Since(started), 3*time.Second, "only the first call waits for a restart")
+	assert.Less(t, time.Since(started), wait, "only the first call waits for a restart")
 	assert.Zero(t, a.exit())
 	assert.Equal(t, []string{"one", "two"}, linesOf(path))
 	assert.Equal(t, 2, strings.Count(a.stderr.String(),
@@ -469,6 +487,65 @@ func TestWrapTheNextAgentDoesNotRepeatAWrite(t *testing.T) {
 	assert.Equal(t, []string{"one"}, linesOf(path))
 }
 
+// The second pass of a run gets the recorded result of the first one, also when the answer of
+// continua to its begin is lost. The write does not run again (#150).
+func TestWrapTakesOverALostBegin(t *testing.T) {
+	tests := []struct {
+		name string
+		// lose loses the answer that the proxy holds, and returns the server that runs next.
+		lose func(t *testing.T, a *testAgent, proxy *continuaProxy, process *testProcess, server string) string
+	}{
+		{"the answer does not come", func(t *testing.T, a *testAgent, _ *continuaProxy, _ *testProcess, server string) string {
+			assert.Contains(t, a.nextResult(1, true), "This call was not sent to the MCP server")
+			return server
+		}},
+		{"the server dies", func(t *testing.T, a *testAgent, proxy *continuaProxy, process *testProcess, _ string) string {
+			process.kill()
+			proxy.setTarget(t, "")
+			proxy.CloseClientConnections()
+			assert.Contains(t, a.nextResult(1, true), "This call was not sent to the MCP server")
+			_, server := startServerProcess(t)
+			proxy.setTarget(t, server)
+			return server
+		}},
+		{"the agent cancels the call", func(_ *testing.T, a *testAgent, _ *continuaProxy, _ *testProcess, server string) string {
+			a.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
+			return server
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setSQLiteServeTestEnv(t)
+			t.Setenv("ENGINE_START_GRACE", "0")
+			process, server := startServerProcess(t)
+			run := createRun(t, server)
+			proxy := newContinuaProxy(t, server)
+			path := filepath.Join(t.TempDir(), "counter")
+			args := append([]string{"--begin-wait", "1s"}, wrapArgs(t)...)
+			a := startWrapped(t, proxy.URL, run.Id.String(), args...)
+			a.call(1, "append_line", appendArgs(path, "one"))
+			assert.Equal(t, "appended one", a.nextResult(1, false))
+			assert.Zero(t, a.exit())
+
+			proxy.stop, proxy.after = ":begin", true
+			a = startWrapped(t, proxy.URL, run.Id.String(), args...)
+			a.call(1, "append_line", appendArgs(path, "one"))
+			<-proxy.held
+			server = tt.lose(t, a, proxy, process, server)
+			a.call(2, "append_line", appendArgs(path, "one"))
+			assert.Equal(t, "appended one", a.nextResult(2, false))
+			assert.Equal(t, []string{"one"}, linesOf(path))
+			a.call(3, "append_line", appendArgs(path, "one"))
+			assert.Equal(t, "appended one", a.nextResult(3, false))
+			assert.Equal(t, []string{"one", "one"}, linesOf(path), "the first pass made one call")
+			assert.Zero(t, a.exit())
+			for _, step := range runDetail(t, server, run.Id).Steps {
+				assert.Contains(t, []api.StepStatus{api.StepStatusCompleted, api.StepStatusReplayed}, step.Status)
+			}
+		})
+	}
+}
+
 // The death of the shim marks its running write in_doubt at once (#150).
 func TestWrapDropsItsAttachment(t *testing.T) {
 	setSQLiteServeTestEnv(t)
@@ -488,6 +565,7 @@ func TestWrapDropsItsAttachment(t *testing.T) {
 // and the step is in_doubt. The next pass does not run it again.
 func TestWrapWhenTheServerDies(t *testing.T) {
 	setSQLiteServeTestEnv(t)
+	t.Setenv("ENGINE_START_GRACE", "0")
 	_, server := startServerProcess(t)
 	run := createRun(t, server)
 	path := filepath.Join(t.TempDir(), "counter")
@@ -564,6 +642,7 @@ func TestWrapWithThePythonClient(t *testing.T) {
 // server, and its late result is recorded.
 func TestWrapConcurrentAndCancelledCalls(t *testing.T) {
 	setSQLiteServeTestEnv(t)
+	t.Setenv("ENGINE_START_GRACE", "0")
 	_, server := startServerProcess(t)
 	files := t.TempDir()
 	path, record := filepath.Join(files, "counter"), filepath.Join(files, "record")
@@ -699,12 +778,17 @@ func TestWrapCrashBoundaries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			setSQLiteServeTestEnv(t)
+			if !tt.killServer {
+				t.Setenv("ENGINE_START_GRACE", "0") // it is for executors that come back
+			}
 			process, server := startServerProcess(t)
 			run := createRun(t, server)
 			proxy := newContinuaProxy(t, server)
 			proxy.stop, proxy.after = tt.stop, tt.after
 			path := filepath.Join(t.TempDir(), "counter")
-			a := startWrapped(t, proxy.URL, run.Id.String(), wrapArgs(t)...)
+			// The start of the next server takes longer than the usual wait on a busy machine.
+			args := append([]string{"--begin-wait", "1m"}, wrapArgs(t)...)
+			a := startWrapped(t, proxy.URL, run.Id.String(), args...)
 			a.call(1, "append_line", appendArgs(path, "one"))
 			select {
 			case <-proxy.held:
@@ -721,7 +805,7 @@ func TestWrapCrashBoundaries(t *testing.T) {
 			} else {
 				a.kill()
 				requireSteps(t, server, run.Id, tt.wantCrashed...)
-				a = startWrapped(t, proxy.URL, run.Id.String(), wrapArgs(t)...)
+				a = startWrapped(t, proxy.URL, run.Id.String(), args...)
 				a.call(1, "append_line", appendArgs(path, "one"))
 			}
 			text := a.nextResult(1, tt.wantStep == inDoubt)
@@ -777,6 +861,12 @@ func TestWrapConfig(t *testing.T) {
 		{name: "header without url", server: "s", argv: argv, headers: []string{"A: b"}, wantError: "--header goes with --url"},
 		{name: "bad url", server: "s", url: "ftp://u:secret@x", wantError: "--url is not an http:// or https:// URL"},
 		{name: "bad header", server: "s", url: "http://x", headers: []string{"secret"}, wantError: "--header has the form 'NAME: VALUE'"},
+		{name: "bad header name", server: "s", url: "http://x", headers: []string{"X Key: secret"}, wantError: `--header "X Key": HTTP does not allow`},
+		{name: "bad header value", server: "s", url: "http://x", headers: []string{"X-Key: a\nsecret"}, wantError: `--header "X-Key": HTTP does not allow`},
+		{
+			name: "bad token", server: "s", argv: argv, setting: [2]string{"CONTINUA_AUTH_TOKEN", "secret\n"},
+			wantError: "CONTINUA_AUTH_TOKEN has a character that an HTTP header does not allow",
+		},
 		{
 			name: "unset variable", server: "s", url: "http://x", headers: []string{"A: $NO_SUCH_VAR"},
 			wantError: "the environment variable NO_SUCH_VAR is not set",

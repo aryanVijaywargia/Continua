@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,13 +23,17 @@ const toyTools = `{ "tools": [` +
 // toyMCPServer is a stdio MCP server with an external effect that a test can count: the
 // lines of a file. It needs no initialize, so it serves 2025-11-25 and 2026-07-28. It
 // answers each tools/call in the background, and runs until its input ends and each call
-// has its answer.
+// has its answer. With --stay it does not end then, as some servers do.
 func toyMCPServer() {
 	flags := flag.NewFlagSet("toy", flag.ExitOnError)
 	record := flags.String("record", "", "file that gets each line of the input as it came")
 	exitCode := flags.Int("exit", 0, "exit code")
 	flags.String("api-key", "", "a secret that the toy does not use")
+	stay := flags.String("stay", "", "file that gets the process id of a toy that only a signal ends")
 	_ = flags.Parse(os.Args[1:])
+	if *stay != "" {
+		appendText(*stay, strconv.Itoa(os.Getpid())+"\n")
+	}
 	s := &toyServer{answers: map[string]chan struct{}{}}
 	fmt.Fprintln(os.Stderr, "toy: started")
 	in := bufio.NewReader(os.Stdin)
@@ -43,6 +48,9 @@ func toyMCPServer() {
 		s.handle(line)
 	}
 	s.calls.Wait()
+	if *stay != "" {
+		time.Sleep(time.Minute) // not for ever, in case a test leaves it behind
+	}
 	os.Exit(*exitCode)
 }
 

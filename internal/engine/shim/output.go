@@ -1,36 +1,99 @@
 package shim
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"sync"
 	"time"
 )
 
-// agentOutput writes messages to the agent, one at a time.
+// maxUnread is how many bytes can wait for the agent before the messages of the upstream do.
+const maxUnread = 16 << 20
+
+// agentOutput writes messages to the agent in the background, in their order. The results
+// of the calls go to continua also when the agent does not read.
 type agentOutput struct {
+	w io.Writer
+	// gone is called when the agent has closed its end.
+	gone func()
+
 	mu sync.Mutex
-	w  io.Writer
-	// gone is called when the agent no longer reads.
-	gone   func()
-	failed bool
+	// changed is signalled at each change of the fields below.
+	changed *sync.Cond
+	lines   [][]byte
+	// unread counts the bytes of lines and of the line that is on its way.
+	unread int
+	// closed is true when no line goes to the agent any more.
+	closed bool
 }
 
 func newAgentOutput(w io.Writer, gone func()) *agentOutput {
-	return &agentOutput{w: w, gone: gone}
+	o := &agentOutput{w: w, gone: gone}
+	o.changed = sync.NewCond(&o.mu)
+	return o
 }
 
-// write sends one line. After the agent has closed its end, it drops the line: the results
-// of the calls in flight still go to continua.
+// run writes the lines until close.
+func (o *agentOutput) run() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for {
+		for len(o.lines) == 0 && !o.closed {
+			o.changed.Wait()
+		}
+		if o.closed {
+			return
+		}
+		line := o.lines[0]
+		o.lines = o.lines[1:]
+		o.mu.Unlock()
+		_, err := o.w.Write(line)
+		o.mu.Lock()
+		o.unread -= len(line)
+		if err != nil {
+			o.closed = true
+			o.gone()
+		}
+		o.changed.Broadcast()
+	}
+}
+
+// write sends one line. It drops the line when the agent has closed its end.
 func (o *agentOutput) write(line []byte) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.failed {
+	if o.closed {
 		return
 	}
-	if _, err := o.w.Write(line); err != nil {
-		o.failed = true
-		o.gone()
+	o.lines = append(o.lines, line)
+	o.unread += len(line)
+	o.changed.Broadcast()
+}
+
+// waitForRoom holds back a fast upstream while the agent has a lot to read.
+func (o *agentOutput) waitForRoom() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for o.unread > maxUnread && !o.closed {
+		o.changed.Wait()
+	}
+}
+
+// close returns when the agent has read every line, or ctx ends.
+func (o *agentOutput) close(ctx context.Context) {
+	end := func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.closed = true
+		o.changed.Broadcast()
+	}
+	defer end()
+	defer context.AfterFunc(ctx, end)()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for o.unread > 0 && !o.closed {
+		o.changed.Wait()
 	}
 }
 

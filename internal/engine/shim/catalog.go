@@ -129,9 +129,9 @@ func (s *shim) storeCatalog(run uuid.UUID) {
 	if stored {
 		return
 	}
-	s.records.add()
+	s.uploads.add()
 	go func() {
-		defer s.records.done()
+		defer s.uploads.done()
 		s.catalog.storing.Lock()
 		defer s.catalog.storing.Unlock()
 		put := func(ctx context.Context) error {

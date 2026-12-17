@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -29,8 +28,11 @@ type call struct {
 	request contract.CallBeginRequest
 	// key is the call key of the server, which counts the occurrences.
 	key string
-	// deadline is when a call that continua did not answer fails.
-	deadline time.Time
+	// arrived is when the agent made the call.
+	arrived time.Time
+	// begun is the begin of the call: its own, or the one of an earlier identical call that
+	// got no answer.
+	begun *begun
 	// waiting ends when the agent cancels the call before it went upstream.
 	waiting context.Context
 	stop    context.CancelFunc
@@ -86,9 +88,9 @@ func (s *shim) callTool(m *message) {
 	}
 	id, meta := string(m.id), m.meta()
 	c := &call{
-		message: *m, meta: meta, key: key, deadline: time.Now().Add(beginWait),
+		message: *m, meta: meta, key: key, arrived: time.Now(),
 		request: contract.CallBeginRequest{
-			ClientCallId: uuid.NewString(), ExecutorId: s.executorID, PassId: s.executorID, JsonrpcId: &id,
+			ExecutorId: s.executorID, PassId: s.executorID, JsonrpcId: &id,
 			Kind: contract.CallKindMcp, Server: &s.cfg.Server, Tool: &tool, Args: args, TraceContext: meta.traceContext(),
 		},
 	}
@@ -145,32 +147,22 @@ func (s *shim) decide(c *call) {
 			trace.Baggage = *tc.Baggage
 		}
 	}
-	c.request.Occurrence = s.passes.next(trace.RunHint(), c.key)
+	c.begun = s.passes.begin(trace.RunHint(), c.key)
+	c.request.ClientCallId, c.request.Occurrence = c.begun.id, c.begun.occurrence
 
-	answer, unsure, err := s.begin(c)
+	answer, away, err := s.begin(c)
 	if err != nil {
-		var answered *apiError
-		ended := errors.As(err, &answered) && answered.code == codeRunEnded
-		if s.cfg.FailOpen && !ended && c.waiting.Err() == nil && s.attached.Err() == nil {
-			// When continua has the step of an unsure call, the step is in doubt after the end
-			// of the shim. That is right: the call ran, and nothing recorded how it ended.
-			s.log.printf("sent a call of %s/%s unrecorded, because %s", s.cfg.Server, *c.request.Tool, s.cause(err))
-			s.send(c, nil)
-			return
-		}
-		if unsure {
-			s.abandonUnsure(c)
-		}
-		reason := "This call did not run, because " + s.cause(err) + "."
-		if answered == nil && !errors.Is(err, errAgentGone) {
-			reason += " Start Continua with `continua serve` and call the tool again. To let calls run without Continua, " +
-				"add --fail-open to `continua mcp wrap`."
-		}
-		s.refuse(c, reason)
+		s.notBegun(c, away, err)
 		return
 	}
-	s.passes.count(trace.RunHint(), answer.RunId, c.key, c.request.Occurrence)
+	s.passes.count(c.begun, answer.RunId)
 	s.publishCatalog(answer.RunId)
+	if _, cancelled := c.state(); cancelled && answer.Action != contract.CallActionExecute {
+		// The agent does not get this answer. When it makes the call again, it does.
+		s.passes.leave(c.begun, false)
+		s.drop(c)
+		return
+	}
 	switch answer.Action {
 	case contract.CallActionExecute:
 		// The arguments of the answer are those of the call: only a gate (#588) has others.
@@ -186,33 +178,70 @@ func (s *shim) decide(c *call) {
 	}
 }
 
-// begin journals the call. It tries again until the deadline of the call, unless continua
-// refuses the call or is gone. After an error, unsure is true when continua can have the step.
-func (s *shim) begin(c *call) (answer *beginAnswer, unsure bool, err error) {
+// begin journals the call. It tries again until the call has waited long enough, unless
+// continua refuses the call or is gone. After an error, away is true when continua never
+// answered and cannot have the begin: no attempt made a connection.
+func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
+	deadline := time.Now().Add(s.beginWait)
+	if c.arrived.Before(s.lateAt) {
+		// It waited in the queue behind a call that got no answer in time.
+		deadline = c.arrived.Add(s.beginWait)
+	}
+	ctx, cancel := context.WithDeadline(c.waiting, deadline)
+	defer cancel()
+	away = !c.begun.unsure
 	for n := 0; ; n++ {
-		ready, cancel := context.WithDeadline(c.waiting, c.deadline)
-		err = s.link.ready(ready)
-		cancel()
-		if err == nil {
-			if answer, err = s.client.begin(c.waiting, s.cfg.RunID, &c.request); err == nil {
+		attempt := s.link.ready(ctx)
+		if attempt == nil {
+			if answer, attempt = s.client.begin(ctx, s.cfg.RunID, &c.request); attempt == nil {
 				return answer, false, nil
 			}
-			unsure = unsure || lostAnswer(err)
+			c.begun.unsure = c.begun.unsure || lostAnswer(attempt)
 		}
-		if !retryable(err) || s.link.gone() || time.Now().After(c.deadline) || !sleep(c.waiting, retryDelay(n)) {
-			return nil, unsure, err
+		away = away && unreachable(attempt)
+		if err == nil || ctx.Err() == nil {
+			err = attempt // and not that the time was over after another error
+		}
+		if !retryable(err) || s.link.gone() || !sleep(ctx, retryDelay(n)) {
+			if ctx.Err() != nil {
+				s.lateAt = time.Now()
+			}
+			return nil, away, err
 		}
 	}
 }
 
-// lostAnswer reports whether continua can have done what a failed request asked for.
-func lostAnswer(err error) bool {
-	var answered *apiError
-	if errors.As(err, &answered) {
-		return answered.status >= http.StatusInternalServerError
+// notBegun handles a call without an answer to its begin. Without FailOpen it does not go
+// upstream.
+//
+// FailOpen is for a continua that is away: it sends the call only when no connection to
+// continua was made. A continua that answers, or that can have the begin, can know that
+// the call ran before, or that it may have.
+func (s *shim) notBegun(c *call, away bool, err error) {
+	if s.cfg.FailOpen && away && c.waiting.Err() == nil && s.attached.Err() == nil {
+		s.log.printf("sent a call of %s/%s unrecorded, because %s", s.cfg.Server, *c.request.Tool, s.cause(err))
+		s.send(c, nil)
+		return
 	}
-	var network *net.OpError
-	return !errors.As(err, &network) || network.Op != "dial"
+	unsure := c.begun.unsure
+	if unsure {
+		s.settleBegin(c)
+	}
+	var answered *apiError
+	switch {
+	case errors.Is(err, errAgentGone) || errors.As(err, &answered) && !unsure:
+		s.refuse(c, "This call did not run, because "+s.cause(err)+".")
+	case unsure:
+		// An earlier pass can have made the call, and continua can have its result.
+		s.refuse(c, "This call was not sent to the MCP server, because "+s.cause(err)+
+			". Make sure that Continua runs (`continua serve`), and make the same call again: it gets the result if the call ran before.")
+	default:
+		advice := ". Start Continua with `continua serve` and call the tool again."
+		if !s.cfg.FailOpen {
+			advice += " To let calls run without Continua, add --fail-open to `continua mcp wrap`."
+		}
+		s.refuse(c, "This call did not run, because "+s.cause(err)+advice)
+	}
 }
 
 // cause says why continua did not record a call.
@@ -223,6 +252,10 @@ func (s *shim) cause(err error) string {
 	var answered *apiError
 	if errors.As(err, &answered) {
 		return "Continua did not record it: " + strings.TrimSuffix(answered.message, ".")
+	}
+	var failed *sendError
+	if errors.As(err, &failed) && failed.gaveUp {
+		return "Continua at " + s.client.endpoint + " did not answer in time"
 	}
 	var request *url.Error
 	if errors.As(err, &request) {
@@ -363,7 +396,8 @@ func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) 
 }
 
 // settle records the end of a call and then gives the agent its answer. When continua is
-// away the agent does not wait for it: settle goes on until continua has the record.
+// away the agent does not wait for it: settle goes on until continua has the record. It
+// does not wait for the agent.
 func (s *shim) settle(c *call, record func(context.Context) error, answer []byte) {
 	s.records.add()
 	go func() {
@@ -373,7 +407,7 @@ func (s *shim) settle(c *call, record func(context.Context) error, answer []byte
 		cancel()
 		s.agent.write(answer)
 		s.finish(c)
-		s.persist(s.endOf(c), record, err)
+		s.persist("the end of a call of "+s.cfg.Server+"/"+*c.request.Tool, record, err)
 	}()
 }
 
@@ -383,37 +417,46 @@ func (s *shim) abandon(c *call, st *step) {
 	if st == nil {
 		return
 	}
-	s.passes.uncount(st.run, c.key, c.request.Occurrence)
+	s.passes.uncount(c.begun, st.run)
 	s.inBackground(c, func(ctx context.Context) error {
 		return s.client.abandon(ctx, st, c.request.ClientCallId)
 	})
 }
 
-// abandonUnsure abandons a call whose begin got no answer. Continua can have its step, and
-// it would be in doubt when the shim ends. A repeated begin finds it.
-func (s *shim) abandonUnsure(c *call) {
+// settleBegin leaves the begin of a call that got no answer to the next identical call, and
+// asks continua for the answer in the background. When the answer is execute and no call
+// has taken the begin over, the call did not run, and the step is abandoned: it would be in
+// doubt when the shim ends.
+func (s *shim) settleBegin(c *call) {
+	if ask := s.passes.leave(c.begun, true); !ask {
+		return // an earlier call asks already
+	}
+	var unused *step
 	s.inBackground(c, func(ctx context.Context) error {
-		if err := s.link.ready(ctx); err != nil {
-			return err
+		if unused == nil {
+			if err := s.link.ready(ctx); err != nil {
+				return err
+			}
+			answer, err := s.client.begin(ctx, s.cfg.RunID, &c.request)
+			if err != nil {
+				return err
+			}
+			if !s.passes.settle(c.begun, answer.Action == contract.CallActionExecute) {
+				return nil
+			}
+			unused = &step{run: answer.RunId, seq: answer.Seq}
 		}
-		answer, err := s.client.begin(ctx, s.cfg.RunID, &c.request)
-		if err != nil || answer.Action != contract.CallActionExecute {
-			return err
-		}
-		return s.client.abandon(ctx, &step{run: answer.RunId, seq: answer.Seq}, c.request.ClientCallId)
+		return s.client.abandon(ctx, unused, c.request.ClientCallId)
 	})
 }
 
+// inBackground records that the call did not go upstream.
 func (s *shim) inBackground(c *call, record func(context.Context) error) {
 	s.records.add()
 	go func() {
 		defer s.records.done()
-		s.persist(s.endOf(c), record, record(s.ctx))
+		s.persist("that a call of "+s.cfg.Server+"/"+*c.request.Tool+" did not run", record, record(s.ctx))
 	}()
-}
-
-func (s *shim) endOf(c *call) string {
-	return "the end of a call of " + s.cfg.Server + "/" + *c.request.Tool
 }
 
 // persist repeats record, whose last attempt returned err, until continua has the record
@@ -421,11 +464,26 @@ func (s *shim) endOf(c *call) string {
 func (s *shim) persist(name string, record func(context.Context) error, err error) {
 	for n := 0; err != nil; n++ {
 		if !retryable(err) || !sleep(s.ctx, retryDelay(n)) {
-			s.log.printf("continua does not have %s: %v", name, err)
+			s.log.printf("continua does not know %s: %v", name, err)
 			return
 		}
 		err = record(s.ctx)
 	}
+}
+
+// begun is the begin of one call. While it has no answer, continua can have given it a
+// step: a new one, or the one of an earlier pass with its result. So the next identical
+// call takes the begin over, with its id, and gets the answer. It would get a second step
+// with a begin of its own, and the call would run again.
+type begun struct {
+	hint, key  string
+	id         string
+	occurrence int32
+	// unsure is true when continua can have the begin and the agent has no answer of it.
+	// Only the call that has the begin uses it.
+	unsure bool
+	// settling is true while the shim asks for the answer in the background.
+	settling bool
 }
 
 // passes counts the begins of the shim in each of its runs, also the denied ones.
@@ -437,12 +495,16 @@ type passes struct {
 	// runs has the last run for each hint (calls.TraceContext.RunHint).
 	runs map[string]uuid.UUID
 	made map[callInRun]*occurrences
+	// left has the begins that wait for the next identical call.
+	left map[callWithHint]*begun
 }
 
 type callInRun struct {
 	run uuid.UUID
 	key string
 }
+
+type callWithHint struct{ hint, key string }
 
 // occurrences are the numbers of the identical calls in a run.
 type occurrences struct {
@@ -452,43 +514,71 @@ type occurrences struct {
 }
 
 func newPasses() *passes {
-	return &passes{runs: map[string]uuid.UUID{}, made: map[callInRun]*occurrences{}}
+	return &passes{runs: map[string]uuid.UUID{}, made: map[callInRun]*occurrences{}, left: map[callWithHint]*begun{}}
 }
 
-// next is the occurrence of the next call with this hint and call key.
-func (p *passes) next(hint, key string) int32 {
+// begin returns the begin of the next call with this hint and call key.
+func (p *passes) begin(hint, key string) *begun {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	o := p.made[callInRun{p.runs[hint], key}]
-	switch {
-	case o == nil:
-		return 1
-	case len(o.free) > 0:
-		return slices.Min(o.free)
-	default:
-		return o.last + 1
+	if b := p.left[callWithHint{hint, key}]; b != nil {
+		delete(p.left, callWithHint{hint, key})
+		return b
 	}
+	b := &begun{hint: hint, key: key, id: uuid.NewString(), occurrence: 1}
+	if o := p.made[callInRun{p.runs[hint], key}]; o != nil {
+		b.occurrence = o.last + 1
+		if len(o.free) > 0 {
+			b.occurrence = slices.Min(o.free)
+		}
+	}
+	return b
 }
 
-// count records that continua answered the begin of the call with this hint and occurrence,
-// in run.
-func (p *passes) count(hint string, run uuid.UUID, key string, occurrence int32) {
+// leave keeps the begin for the next identical call. The call that had it did not go
+// upstream, and the agent has no answer of continua to it. With settle it returns whether
+// the caller has to ask for the answer, because nobody does.
+func (p *passes) leave(b *begun, settle bool) (ask bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.runs[hint] = run
-	o := p.made[callInRun{run, key}]
+	b.unsure = true
+	p.left[callWithHint{b.hint, b.key}] = b
+	ask = settle && !b.settling
+	b.settling = b.settling || settle
+	return ask
+}
+
+// settle ends the search for the answer of a begin. With unused it returns whether the
+// begin has no call, and then gives it to none.
+func (p *passes) settle(b *begun, unused bool) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b.settling = false
+	if !unused || p.left[callWithHint{b.hint, b.key}] != b {
+		return false
+	}
+	delete(p.left, callWithHint{b.hint, b.key})
+	return true
+}
+
+// count records that continua answered the begin, in run.
+func (p *passes) count(b *begun, run uuid.UUID) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.runs[b.hint] = run
+	o := p.made[callInRun{run, b.key}]
 	if o == nil {
 		o = &occurrences{}
-		p.made[callInRun{run, key}] = o
+		p.made[callInRun{run, b.key}] = o
 	}
-	o.last = max(o.last, occurrence)
-	o.free = slices.DeleteFunc(o.free, func(n int32) bool { return n == occurrence })
+	o.last = max(o.last, b.occurrence)
+	o.free = slices.DeleteFunc(o.free, func(n int32) bool { return n == b.occurrence })
 }
 
 // uncount takes back the count of an abandoned call.
-func (p *passes) uncount(run uuid.UUID, key string, occurrence int32) {
+func (p *passes) uncount(b *begun, run uuid.UUID) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	o := p.made[callInRun{run, key}]
-	o.free = append(o.free, occurrence)
+	o := p.made[callInRun{run, b.key}]
+	o.free = append(o.free, b.occurrence)
 }

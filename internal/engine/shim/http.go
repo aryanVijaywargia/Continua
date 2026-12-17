@@ -465,10 +465,10 @@ func headerText(text string) string {
 }
 
 // close waits for the requests in flight and ends the session.
-func (r *remote) close(ctx context.Context) int {
-	waiting, cancel := context.WithTimeout(ctx, closeStep)
+func (r *remote) close(e *ending) int {
+	waiting, cancel := e.within(closeStep, 0)
+	defer cancel()
 	r.requests.wait(waiting.Done())
-	cancel()
 	r.stop()
 	r.mu.Lock()
 	session := r.session
@@ -476,9 +476,9 @@ func (r *remote) close(ctx context.Context) int {
 	if session == "" {
 		return 0
 	}
-	ending, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	goodbye, cancel := e.within(2*time.Second, 400*time.Millisecond)
 	defer cancel()
-	if req, err := http.NewRequestWithContext(ending, http.MethodDelete, r.url, http.NoBody); err == nil {
+	if req, err := http.NewRequestWithContext(goodbye, http.MethodDelete, r.url, http.NoBody); err == nil {
 		r.addHeaders(req)
 		if resp, err := r.http.Do(req); err == nil {
 			_ = resp.Body.Close()
