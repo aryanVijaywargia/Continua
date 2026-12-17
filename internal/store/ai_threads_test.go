@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
@@ -282,8 +283,17 @@ func TestStores_AIThreadsGoWithTheTracesAndSessionsTheyRead(t *testing.T) {
 	if _, ok := s.(*pg.Store); ok {
 		// Engine retention, which only Postgres has, keeps the trace without its detail.
 		exec("UPDATE traces SET engine_projection_state = 'summary_only' WHERE id = $1", other.String())
-		assert.Empty(t, left())
+	} else {
+		// Only SQLite has engine v2. The thread about a run has no tool call yet.
+		run := testutil.CreateRun(t, testutil.Journal(s), &journal.Run{
+			ProjectID: project.ID, TraceID: other, Origin: journal.RunOriginSDK, Name: "run",
+			Status: journal.RunStatusOpen, Mode: journal.RunModeLive,
+		})
+		aboutRun := createAIThread(t, s, project.ID, "run", run.ID.String())
+		assert.ElementsMatch(t, []uuid.UUID{readOther.ID, aboutRun.ID}, left())
+		exec("DELETE FROM traces WHERE id = $1", other.String())
 	}
+	assert.Empty(t, left())
 	steps, err := s.ListAIThreadSteps(ctx, readTraces.ID)
 	require.NoError(t, err)
 	assert.Empty(t, steps)

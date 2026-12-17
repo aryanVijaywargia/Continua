@@ -53,10 +53,7 @@ export function EvidenceChip({
       </button>
     );
   }
-  if (
-    openRecord &&
-    (entity.id === openRecord.id || (entity.kind === 'run' && entity.trace_id === openRecord.id))
-  ) {
+  if (openRecord && entity.id === openRecord.id) {
     return (
       <span className={CHIP_CLASS} title={title}>
         {content}

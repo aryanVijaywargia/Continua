@@ -40,8 +40,9 @@ func doctorCmd() *cobra.Command {
 		Short: "Check the version, the data, the port and the engine",
 		Long: `Print the version, where the data is and its size, the schema versions, whether
 a program has the SQLite file open, whether the port is free or a Continua server answers
-on it, and whether the durable engine is available. It exits with status 1 when a check
-finds a problem that stops the server or the engine from starting.
+on it, and the engine: on SQLite the version of the engine journal's tables, and whether
+Go workflows can run. It exits with status 1 when a check finds a problem that stops the
+server or the engine from starting.
 
 doctor writes no data: it does not create the SQLite file and applies no migration. When
 no program has the file open and a crash left its WAL file behind, SQLite moves that WAL
@@ -77,12 +78,10 @@ func runDoctor(ctx context.Context, out io.Writer) error {
 	r := &doctorReport{out: out}
 	r.line("Version", "%s (commit %s, built %s)", version, commit, date)
 	if cfg.Database.URL == "" {
-		doctorSQLite(ctx, r, cfg.Database.Path)
-		r.line("Engine", "not available in this release: it needs Postgres (DATABASE_URL), "+
-			"and every /v1/engine request answers 501 engine_unavailable")
+		doctorJournal(r, doctorSQLite(ctx, r, cfg.Database.Path))
 	} else {
 		doctorPostgres(ctx, r, cfg.Database)
-		r.line("Engine", "available: DATABASE_URL is set")
+		r.line("Engine", "Go workflows can run: DATABASE_URL is set")
 	}
 	doctorPort(ctx, r, &cfg.Server)
 	if r.problems > 0 {
@@ -91,10 +90,12 @@ func runDoctor(ctx context.Context, out io.Writer) error {
 	return nil
 }
 
-func doctorSQLite(ctx context.Context, r *doctorReport, path string) {
+// doctorSQLite reports the SQLite file at path and returns the schema versions that it
+// read: none for a file that does not exist yet, and nil when it cannot read them.
+func doctorSQLite(ctx context.Context, r *doctorReport, path string) map[string]int {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		r.line("Data", "%s (not created yet: continua creates it at the first start)", path)
-		return
+		return map[string]int{}
 	}
 	r.line("Data", "%s", path)
 	file, wal, err := sqlite.Sizes(path)
@@ -107,14 +108,17 @@ func doctorSQLite(ctx context.Context, r *doctorReport, path string) {
 	known, err := fs.Glob(schema.Platform, "*.sql")
 	if err != nil {
 		r.problem("Schema", "%v", err)
-		return
+		return nil
 	}
 	knownEngine, err := fs.Glob(engineschema.Migrations, "*.sql")
 	if err != nil {
 		r.problem("Schema", "%v", err)
-		return
+		return nil
 	}
 	versions, err := sqlite.SchemaVersions(ctx, path)
+	if err != nil {
+		versions = nil
+	}
 	switch platform := versions["platform"]; {
 	case sqlite.IsNotADatabase(err):
 		r.problem("Schema", "%v: run continua reset to start over (this deletes the data)", err)
@@ -142,6 +146,26 @@ func doctorSQLite(ctx context.Context, r *doctorReport, path string) {
 		r.line("In use", "yes: a server or another program has the file open")
 	default:
 		r.line("In use", "no")
+	}
+	return versions
+}
+
+// doctorJournal reports the engine of a server that stores its data in SQLite: the schema
+// version of the engine v2 journal in the file, from versions, and that Go workflows
+// cannot run. With no versions (nil) it reports only the latter: the Schema line has the
+// problem.
+func doctorJournal(r *doctorReport, versions map[string]int) {
+	const goWorkflows = "Go workflows need Postgres (DATABASE_URL): every /v1/engine request " +
+		"answers 501 engine_unavailable"
+	version, ok := versions["engine"]
+	switch {
+	case versions == nil:
+		r.line("Engine", "%s", goWorkflows)
+	case !ok:
+		r.line("Engine", "journal: no engine tables yet, continua creates them at the first engine write. %s",
+			goWorkflows)
+	default:
+		r.line("Engine", "journal: engine schema %d. %s", version, goWorkflows)
 	}
 }
 

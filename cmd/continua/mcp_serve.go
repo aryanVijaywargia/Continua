@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/continua-ai/continua/internal/ai"
-	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/mcpserver"
@@ -92,8 +91,7 @@ func runMCPServe(ctx context.Context, in io.Reader, out io.Writer, flags *mcpSer
 		if err != nil {
 			return mcpserver.Source{}, nil, errors.Join(err, closeStore())
 		}
-		router := api.NewInProcessRouter(api.NewServer(st, nil), middleware.NewLocalProjectResolver(st))
-		return mcpserver.Source{Router: router, ProjectID: project.ID, Redact: redact}, closeStore, nil
+		return mcpserver.Source{Router: readRouter(st), ProjectID: project.ID, Redact: redact}, closeStore, nil
 	}
 	// A wrong project or database fails the start, where the user sees it.
 	_, closeStore, err := open(ctx)

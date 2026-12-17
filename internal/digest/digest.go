@@ -1,8 +1,10 @@
-// Package digest builds agent-sized views of one trace. Its analyses are a Go port
+// Package digest builds agent-sized views of one trace, and of one engine run from its
+// journal (run.go). The analyses of a trace are a Go port
 // of the debugger's: web/src/utils/failureAnalysis.ts, retrySafety.ts and
 // waitStallAnalysis.ts. Given the spans and timeline events that the API returns,
 // both give the same findings; the Go and Vitest parity tests run the fixtures in
-// testdata/parity through each side.
+// testdata/parity through each side. The one difference is the abandoned call of an
+// engine step (abandonedCallMessage), which only the digest does not count as failed.
 package digest
 
 import (
@@ -27,10 +29,12 @@ type Input struct {
 	TraceStartedAt *time.Time `json:"trace_started_at,omitempty"`
 	// EngineWaitKind is the kind of the wait that the trace's waiting engine run
 	// declares, or "" when there is none.
-	EngineWaitKind string    `json:"engine_wait_kind,omitempty"`
-	Now            time.Time `json:"now"`
-	Spans          []Span    `json:"spans"`
-	Events         []Event   `json:"events"`
+	EngineWaitKind string `json:"engine_wait_kind,omitempty"`
+	// EngineRun is true for the trace of an engine run, whose spans show its steps.
+	EngineRun bool      `json:"engine_run,omitempty"`
+	Now       time.Time `json:"now"`
+	Spans     []Span    `json:"spans"`
+	Events    []Event   `json:"events"`
 	// Redact, when set, redacts a name or an error message before the digest cuts it.
 	Redact func(string) string `json:"-"`
 }
@@ -44,8 +48,11 @@ func (in *Input) redact(text string) string {
 
 // Digest is the outline of one trace.
 type Digest struct {
-	FailedSpanCount int
-	ErrorEventCount int
+	// FailedSpanCount and ErrorEventCount leave out the abandoned calls, which
+	// AbandonedCallCount counts.
+	FailedSpanCount    int
+	ErrorEventCount    int
+	AbandonedCallCount int
 	// Failure is the earliest failed span, or nil when no span failed.
 	Failure             *Failure
 	RootCauseCandidates []SpanFinding
@@ -119,7 +126,7 @@ func analyze(in *Input) *analyzer {
 	a := &analyzer{in: in, index: index, waits: openWaits(in.Events)}
 	a.Failure = analyzeFailures(in, index, bySpan)
 	a.Stale = evaluateStaleTrace(in)
-	a.RetrySafety = analyzeRetrySafety(in.Spans, bySpan)
+	a.RetrySafety = analyzeRetrySafety(in, bySpan)
 	a.WaitStall = classifyRunningTrace(in, index, a.waits, a.Stale)
 	a.OpenWaits = make([]string, len(a.waits))
 	for i, wait := range a.waits {
@@ -131,7 +138,7 @@ func analyze(in *Input) *analyzer {
 // Build analyzes a trace and returns its outline.
 func Build(in *Input) *Digest {
 	a := analyze(in)
-	failed := failedSpans(in.Spans)
+	failed := failedSpans(in)
 	candidates := rootCauseCandidates(failed)
 	slowestPath, slowestPathOmitted := capPath(a.slowestPath())
 	d := &Digest{
@@ -141,6 +148,11 @@ func Build(in *Input) *Digest {
 		FailingSpans:        a.findings(failed[:min(len(failed), maxFailingSpans)]),
 		SlowestPath:         a.pathFindings(slowestPath),
 		SlowestPathOmitted:  slowestPathOmitted,
+	}
+	for i := range in.Spans {
+		if in.abandoned(&in.Spans[i]) {
+			d.AbandonedCallCount++
+		}
 	}
 	if len(failed) > 0 {
 		breadcrumb := make([]*Span, len(a.Failure.BreadcrumbPath))
@@ -276,8 +288,9 @@ func (a *analyzer) slowestPath() []*Span {
 	return path
 }
 
-// duration is the time the span took, or has taken so far in a running trace. It is
-// nil for a span that did not start, or that a finished trace left open.
+// duration is the time the span took, or has taken so far in a running trace, and 0 when
+// a clock went back. It is nil for a span that did not start, or that a finished trace
+// left open.
 func (a *analyzer) duration(span *Span) *time.Duration {
 	var took time.Duration
 	switch {
@@ -292,6 +305,7 @@ func (a *analyzer) duration(span *Span) *time.Duration {
 	default:
 		return nil
 	}
+	took = max(took, 0)
 	return &took
 }
 

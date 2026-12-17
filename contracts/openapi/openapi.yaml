@@ -27,7 +27,7 @@ security:
 # on a result). The inputs are the path and query parameters and the properties of the
 # JSON body; none is named project_id or include_payload. They must be flat: no
 # composition, no object inside an object, no object without properties. On answer
-# schemas, x-continua-entity (trace, span or session) gives each such object a url deep
+# schemas, x-continua-entity (trace, span, session or run) gives each such object a url deep
 # link, and x-continua-untrusted names the source of ingested data, such as span.output,
 # that reaches a model marked untrusted. Every free-form answer field (an object without
 # properties or with additional ones, or a value of any type) needs it, and so does a
@@ -1075,22 +1075,56 @@ paths:
       summary: List runs
       description: Lists runs, newest first. Without the engine schema the list is empty.
       tags: [Runs]
+      x-continua-tool:
+        name: list_runs
+        readOnly: true
+        maxResultBytes: 24000
+        description: >-
+          List the engine runs of the project, newest first. An engine run is the journal
+          of the calls that one agent or program made through Continua, and it has one
+          trace. Filters: status, ended, created_from, origin and exact name. Returns the
+          metadata of each run: id, trace_id, session_id, name, status, origin, mode, times,
+          error, url and step_counts (the number of its calls, of the failed ones and of the
+          ones in doubt), and no output, launch or tool catalog. Page with limit and
+          offset; a page cut to fit has next_offset. Then read one run with get_run_digest.
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
         - name: status
           in: query
+          description: Filter by status.
           schema:
             $ref: '#/components/schemas/RunStatus'
         - name: origin
           in: query
+          description: Filter by what created the run.
           schema:
             $ref: '#/components/schemas/RunOrigin'
         - name: name
           in: query
+          description: Filter by the exact name of the run.
           schema:
             type: string
+        - name: created_from
+          in: query
+          description: Keep the runs created at or after this time.
+          schema:
+            type: string
+            format: date-time
+        - name: ended
+          in: query
+          description: True keeps the runs that ended, false the runs that run or wait.
+          schema:
+            type: boolean
+        - name: metadata_only
+          in: query
+          description: True leaves out the output, launch, overrides and tool catalog of each run.
+          x-continua-tool-value: true
+          schema:
+            type: boolean
+            default: false
         - name: limit
           in: query
+          description: The most runs to return.
           schema:
             type: integer
             minimum: 1
@@ -1098,6 +1132,7 @@ paths:
             default: 50
         - name: offset
           in: query
+          description: The number of runs to skip.
           schema:
             type: integer
             minimum: 0
@@ -1135,6 +1170,56 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
+
+  /v1/runs/{id}/digest:
+    get:
+      operationId: getRunDigest
+      summary: Get a compact outline of one run
+      description: |
+        Returns the run's totals, its failure, the calls that need a look and the first
+        and last calls in order, with the state, the effect, the gate and the undo state of
+        each call. It carries no arguments and no results. It reads the journal and the
+        run's trace, and does not start the engine.
+      tags: [Runs]
+      x-continua-tool:
+        name: get_run_digest
+        readOnly: true
+        maxResultBytes: 20000
+        description: >-
+          Start here for one engine run. Returns a compact outline of its journal without
+          arguments and results: totals, the failure, the calls that need a look (in doubt,
+          failed, open, diverged, gated or undone) and the first and last calls in order,
+          each with its state, read or write effect, gate decision, span ids and deep link.
+          A call in_doubt may have run and has no result. A call that stays running after
+          its process stopped becomes in_doubt only when the Continua server starts again.
+          For the calls in between use list_spans, and for arguments and results get_span,
+          with the run's trace_id as id.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The id of the run, from the id field of a run or the run_id of a trace.
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The outline of the run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDigest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -3933,10 +4018,11 @@ components:
             $ref: '#/components/schemas/Error'
     EngineUnavailable:
       description: |
-        The engine is not available on this server: it stores its data in SQLite (no
-        `DATABASE_URL`), and the engine needs Postgres until the next release. Every
-        `/v1/engine` request gets this answer, with code `engine_unavailable`. Start the
-        server with `DATABASE_URL` set to a Postgres database to use the engine.
+        This server cannot run Go workflows: it stores its data in SQLite (no
+        `DATABASE_URL`), and Go workflows need Postgres. Every `/v1/engine` request gets
+        this answer, with code `engine_unavailable`. Start the server with `DATABASE_URL`
+        set to a Postgres database to run Go workflows. The journal of engine v2 is in the
+        SQLite file: its routes, such as `/v1/runs`, work on this server.
       content:
         application/json:
           schema:
@@ -4502,8 +4588,11 @@ components:
       type: object
       description: >-
         Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate`
-        find in the run, whatever the model asks for. The tools that read one trace or session by
-        its id, and `list_sessions`, are not limited.
+        find in the run, and the engine runs that `list_runs` finds, whatever the model asks
+        for. An engine run passes when its trace would: it started at or after
+        `start_time_from`, and has the status (`running` is a run that has not ended). The
+        tools that read one trace, session or engine run by its id, and `list_sessions`, are
+        not limited.
       properties:
         start_time_from:
           type: string
@@ -4520,7 +4609,7 @@ components:
       type: object
       description: >-
         What the user looks at. The run reads it before the first turn. Without it, the run
-        reads the trace or the session that the thread is about.
+        reads the trace, the session or the engine run that the thread is about.
       properties:
         trace_id:
           type: string
@@ -4531,6 +4620,10 @@ components:
         session_id:
           type: string
           format: uuid
+        run_id:
+          type: string
+          format: uuid
+          description: The id of an engine v2 run (getRun)
 
     AIRunEvent:
       type: object
@@ -5714,6 +5807,10 @@ components:
         trace_id:
           type: string
           description: External trace identifier the producer sent
+        run_id:
+          type: string
+          format: uuid
+          description: The engine v2 run whose trace this is (getRunDigest), if it has one
         name:
           type: string
         status:
@@ -5731,15 +5828,25 @@ components:
 
     TraceDigestTotals:
       type: object
-      required: [span_count, failed_span_count, error_event_count, tokens_in, tokens_out]
+      required: [span_count, failed_span_count, error_event_count, abandoned_call_count, tokens_in, tokens_out]
       properties:
         span_count:
           type: integer
         failed_span_count:
           type: integer
+          description: Failed spans, without the abandoned calls
         error_event_count:
           type: integer
-          description: Error, exception and span-failed events, and events with level error
+          description: >-
+            Error, exception and span-failed events, and events with level error,
+            without the span-failed events of the abandoned calls
+        abandoned_call_count:
+          type: integer
+          description: >-
+            Spans of engine-run steps whose call was abandoned before it went
+            upstream. Such a span shows as failed with the message "The call did
+            not go upstream.", but nothing failed, so the digest does not count it
+            as a failure or a root cause.
         tokens_in:
           type: integer
           format: int64
@@ -7414,6 +7521,7 @@ components:
 
     Run:
       type: object
+      x-continua-entity: run
       required: [id, project_id, origin, name, status, mode, replay_released, trace_id, created_at, updated_at]
       properties:
         id:
@@ -7445,17 +7553,20 @@ components:
           description: True after "go live" dropped the rest of the replay set
         overrides:
           type: array
+          x-continua-untrusted: run.overrides
           items:
             $ref: '#/components/schemas/RunOverride'
         capture_group:
           type: string
         launch:
           $ref: '#/components/schemas/RunLaunch'
+          x-continua-untrusted: run.launch
         policy_version:
           type: integer
           format: int64
         tool_catalog_ref:
           $ref: '#/components/schemas/PayloadRef'
+          x-continua-untrusted: run.tool_catalog
           description: |
             The run's tool catalog snapshot: a JSON object that maps each server name to
             its `tools/list` result. putRunToolCatalog stores one server's entry.
@@ -7468,8 +7579,10 @@ components:
           format: uuid
         output:
           $ref: '#/components/schemas/PayloadRef'
+          x-continua-untrusted: run.output
         error:
           type: string
+          x-continua-untrusted: run.error
         created_at:
           type: string
           format: date-time
@@ -7523,6 +7636,286 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Gate'
+
+    RunDigest:
+      type: object
+      description: |
+        Compact outline of one run. It carries no arguments and no results. Text of the
+        program is cut to 100 characters (names) or 120 (errors and comments).
+      required: [run, trace, totals, notable_calls, calls, calls_omitted]
+      properties:
+        run:
+          $ref: '#/components/schemas/RunDigestRun'
+        trace:
+          $ref: '#/components/schemas/TraceDigestTrace'
+        totals:
+          $ref: '#/components/schemas/RunDigestTotals'
+        failure:
+          $ref: '#/components/schemas/RunDigestFailure'
+        notable_calls:
+          type: array
+          description: |
+            At most 8 calls that need a look, the most important kind first: the last
+            failed call of a failed run, then the calls in doubt, failed, open, diverged,
+            with a gate, and with an undo. totals counts all of them. A call can be here
+            and in `calls`.
+          items:
+            $ref: '#/components/schemas/RunDigestCall'
+        calls:
+          type: array
+          description: The first 2 and the last 6 calls of the run, in `seq` order
+          items:
+            $ref: '#/components/schemas/RunDigestCall'
+        calls_omitted:
+          type: integer
+          description: Number of calls left out of `calls` after the second one
+
+    RunDigestRun:
+      type: object
+      x-continua-entity: run
+      required: [id, trace_id, name, origin, status, mode, started_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        trace_id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        origin:
+          $ref: '#/components/schemas/RunOrigin'
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        mode:
+          $ref: '#/components/schemas/RunMode'
+        source_run_id:
+          type: string
+          format: uuid
+          description: The run that this one replays
+        replay_through_seq:
+          type: integer
+          format: int64
+          description: The last source step in the replay set. Absent means the whole source run.
+        replay_released:
+          type: boolean
+          description: True after "go live" dropped the rest of the replay set. Only a run with `source_run_id` has it.
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        last_call_at:
+          type: string
+          format: date-time
+        duration_ms:
+          type: integer
+          format: int64
+          description: For a run that has not ended, the time since it started
+
+    RunDigestTotals:
+      type: object
+      description: |
+        Counts of the run's calls, and the tokens and the cost of its trace. The trace has
+        tokens only for the model calls that something exported to it. `call_count` counts
+        every step of the run, in each status.
+      required:
+        [
+          call_count,
+          write_count,
+          failed_count,
+          in_doubt_count,
+          open_count,
+          abandoned_count,
+          resumed_count,
+          replayed_count,
+          diverged_count,
+          gate_count,
+          pending_gate_count,
+          tokens_in,
+          tokens_out,
+        ]
+      properties:
+        call_count:
+          type: integer
+        write_count:
+          type: integer
+        failed_count:
+          type: integer
+          description: The calls that failed or returned an error result
+        in_doubt_count:
+          type: integer
+          description: The calls that may have run, with no result
+        open_count:
+          type: integer
+          description: The calls that run, wait for a gate, or wait for an executor
+        abandoned_count:
+          type: integer
+          description: The calls that their caller gave up before they went upstream. They are no failures.
+        resumed_count:
+          type: integer
+          description: The calls whose recorded result a new pass of the run got
+        replayed_count:
+          type: integer
+          description: The calls that served a recorded result of the source run
+        diverged_count:
+          type: integer
+        gate_count:
+          type: integer
+        pending_gate_count:
+          type: integer
+        undo:
+          $ref: '#/components/schemas/RunDigestUndo'
+        tokens_in:
+          type: integer
+          format: int64
+        tokens_out:
+          type: integer
+          format: int64
+        cost_usd:
+          type: number
+
+    RunDigestUndo:
+      type: object
+      description: The calls by undo state. Absent when no call has one.
+      required: [available, manual, irreversible, queued, done, failed]
+      properties:
+        available:
+          type: integer
+        manual:
+          type: integer
+        irreversible:
+          type: integer
+        queued:
+          type: integer
+        done:
+          type: integer
+        failed:
+          type: integer
+
+    RunDigestFailure:
+      type: object
+      description: How the run failed. Present when the run failed.
+      properties:
+        error_preview:
+          type: string
+          description: First line of the run's error, at most 120 characters
+          x-continua-untrusted: run.error
+        last_failed_seq:
+          type: integer
+          format: int64
+          description: |
+            The `seq` of the failed call that began last, the first of `notable_calls`. The
+            run can have failed for another reason.
+
+    RunDigestCall:
+      type: object
+      x-continua-entity: span
+      required: [trace_id, span_id, seq, name, kind, effect, status]
+      properties:
+        trace_id:
+          type: string
+          format: uuid
+        span_id:
+          type: string
+          description: External identifier of the call's span
+        span_uuid:
+          type: string
+          format: uuid
+          description: Internal span UUID, the span_uuid that getSpanPayload takes
+        seq:
+          type: integer
+          format: int64
+          description: The order of begin in the run, from 1
+        name:
+          type: string
+          description: "`{server}/{tool}`, or the name that the program gave the step"
+        kind:
+          $ref: '#/components/schemas/StepKind'
+        effect:
+          $ref: '#/components/schemas/StepEffect'
+        status:
+          $ref: '#/components/schemas/StepStatus'
+        is_error:
+          type: boolean
+          description: True when the call returned an error result. Its `status` is `completed` all the same.
+        attempt:
+          type: integer
+          format: int64
+          description: The number of times that the call went out, when it is over 1
+        duration_ms:
+          type: integer
+          format: int64
+          description: |
+            For a running call, the time since it started. Absent for a call in doubt. After
+            a crash a call stays running, and this time grows, until the Continua server
+            starts again and marks the call in doubt.
+        error_preview:
+          type: string
+          description: First line of the call's error, at most 120 characters
+          x-continua-untrusted: step.error
+        resumed:
+          type: boolean
+          description: True when a new pass of the run got the recorded result of this call
+        diverged:
+          type: boolean
+          description: True when the call differed from the recorded one
+        source_seq:
+          type: integer
+          format: int64
+          description: The step of the source run whose result a `replayed` call served
+        gate:
+          $ref: '#/components/schemas/RunDigestGate'
+        undo_state:
+          $ref: '#/components/schemas/UndoState'
+          description: Absent for `none`
+        compensates_seq:
+          type: integer
+          format: int64
+          description: For an `undo` call, the call that it compensates
+
+    RunDigestGate:
+      type: object
+      description: The gate that the call waited on, and the decision
+      required: [kind, status, requested_at]
+      properties:
+        kind:
+          $ref: '#/components/schemas/GateKind'
+        status:
+          $ref: '#/components/schemas/GateStatus'
+        policy_rule:
+          type: string
+        requested_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          description: Only a pending gate has it
+        verdict:
+          $ref: '#/components/schemas/GateVerdict'
+        scope:
+          $ref: '#/components/schemas/GateScope'
+        edited_input:
+          type: boolean
+          description: True when the decision changed the arguments
+        candidate_seq:
+          type: integer
+          format: int64
+          description: The recorded step that `use_recorded` chose
+        comment_preview:
+          type: string
+          description: First line of the comment, at most 120 characters
+          x-continua-untrusted: gate.comment
+        decided_by:
+          type: string
+        decided_at:
+          type: string
+          format: date-time
 
     FinishRunStatus:
       type: string
