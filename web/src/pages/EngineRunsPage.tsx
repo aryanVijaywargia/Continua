@@ -118,7 +118,9 @@ export function EngineRunsPage() {
   if (isEngineUnavailable(healthQuery.error)) {
     return <JournalRuns />;
   }
-  if (healthQuery.isPending && !healthQuery.failureReason) {
+  // Only before the first answer or failure: a later poll of a failed health request is
+  // pending again, and must not take the console away.
+  if (!healthQuery.isFetched && !healthQuery.failureReason) {
     return <p className="px-5 py-10 text-center text-[13px] text-fg-3">Loading engine runs...</p>;
   }
   return <EngineRuns />;

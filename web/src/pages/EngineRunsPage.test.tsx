@@ -392,6 +392,36 @@ describe('EngineRunsPage', () => {
     expect(screen.queryByRole('button', { name: 'Start run' })).not.toBeInTheDocument();
   });
 
+  it('keeps the Start run dialog and its input while engine health fails and is polled', async () => {
+    mockEngineRequests();
+    const serve = fetchMock.getMockImplementation()!;
+    let healthRequests = 0;
+    fetchMock.mockImplementation((input: RequestInput, init?: RequestInit) => {
+      if (new URL(readRequestUrl(input), 'http://localhost').pathname !== '/v1/engine/health') {
+        return serve(input, init);
+      }
+      healthRequests += 1;
+      return healthRequests === 1
+        ? jsonResponse({ code: 'internal_error', message: 'Failed to get engine health' }, 500)
+        : new Promise(() => {}); // The next poll is still in flight.
+    });
+    const user = userEvent.setup();
+
+    renderEngineRunsPage();
+    await screen.findByRole('table');
+    await openStartDialog(user);
+    const input = screen.getByLabelText(/^Instance key/);
+    await user.type(input, 'order-1');
+    // The shell polls this query; a window focus starts the same request.
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    await waitFor(() => expect(healthRequests).toBe(2));
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveValue('order-1');
+  });
+
   it('requests engine-only traces and renders engine status labels', async () => {
     mockEngineRequests();
 
