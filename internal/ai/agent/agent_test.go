@@ -761,3 +761,24 @@ func TestToolsetIsReadOnlyAndStable(t *testing.T) {
 	}
 	t.Logf("the system prompt and the tools block have %d bytes", promptBytes())
 }
+
+// A run can end while a client starts to watch it. The channel of a run that was active
+// must still close, or the client's stream stays open after the last event.
+func TestWatchSeesTheEndOfARun(t *testing.T) {
+	runner := NewRunner(nil, nil, nil)
+	for range 20_000 {
+		job := &run{record: store.AIRun{ID: uuid.New(), ThreadID: uuid.New()}, changed: make(chan struct{}), done: make(chan struct{})}
+		require.NoError(t, runner.admit(job))
+		go runner.release(job)
+		changed, active := runner.Watch(job.record.ID)
+		<-job.done
+		if !active {
+			continue
+		}
+		select {
+		case <-changed:
+		default:
+			t.Fatal("the run ended and its channel is open")
+		}
+	}
+}

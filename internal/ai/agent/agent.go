@@ -316,9 +316,11 @@ func (r *Runner) release(job *run) {
 // reports whether the run is active. Take the channel, then read the steps, then wait:
 // so no step is missed. A run that is not active has all its steps stored.
 func (r *Runner) Watch(runID uuid.UUID) (<-chan struct{}, bool) {
+	// release drops the run under the same lock before it closes the channel, so the
+	// channel of a run found here always closes.
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	job := r.active[runID]
-	r.mu.Unlock()
 	if job == nil {
 		return nil, false
 	}
