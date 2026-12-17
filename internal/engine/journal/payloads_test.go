@@ -6,8 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -114,8 +118,8 @@ func (f fixture) requirePayloads(t *testing.T, want bool, refs ...journal.Payloa
 }
 
 // Retention deletes each payload that no run, step or gate references, and keeps each one
-// that a column holds, also in an open run whose step is in_doubt. More payloads than one
-// transaction deletes all go.
+// that a column holds, also in an open run whose step is in_doubt. It checks more payloads
+// than one transaction checks.
 func TestDeleteUnreferencedPayloads(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -238,4 +242,144 @@ func TestDeletingARunDeletesTheAIThreadsThatReadIt(t *testing.T) {
 		_, err := f.db.GetAIThread(ctx, scope, id)
 		require.NoError(t, err)
 	}
+}
+
+// Retention looks each payload up in the index of each reference column, and reads the
+// payloads of one page only: it reads no other row while the journal's writes wait. It
+// does so on a new file, and on one with statistics of many steps.
+func TestRetentionQueriesSearchTheIndexes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	source, err := os.ReadFile("../../../db/platform/queries/engine/payloads.sql")
+	require.NoError(t, err)
+	const lookup = " USING COVERING INDEX idx_engine_%s_sha256 (<expr>=?)"
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		{"PayloadPage :many", []string{"SEARCH engine_payloads USING COVERING INDEX sqlite_autoindex_engine_payloads_1 (sha256>?)"}},
+		{"DeleteUnreferencedPayloads :execrows", []string{
+			"SEARCH engine_payloads USING COVERING INDEX sqlite_autoindex_engine_payloads_1 (sha256>? AND sha256<?)",
+			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_input"),
+			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_effective_input"),
+			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_output"),
+			"SEARCH engine_gates" + fmt.Sprintf(lookup, "gates_input"),
+			"SEARCH engine_gates" + fmt.Sprintf(lookup, "gates_edited_input"),
+			"SEARCH engine_gates" + fmt.Sprintf(lookup, "gates_supplied_output"),
+			"SEARCH engine_runs" + fmt.Sprintf(lookup, "runs_tool_catalog"),
+			"SEARCH engine_runs" + fmt.Sprintf(lookup, "runs_output"),
+			"SCAN r USING INDEX idx_engine_runs_overrides",
+		}},
+	}
+	check := func(file string) {
+		for _, tt := range tests {
+			_, query, found := strings.Cut(string(source), "-- name: "+tt.query+"\n")
+			require.True(t, found, tt.query)
+			query, _, _ = strings.Cut(query, ";\n")
+			arg := regexp.MustCompile(`sqlc\.arg\(\w+\)`)
+			args := make([]any, len(arg.FindAllString(query, -1)))
+			rows, err := f.db.ReadDB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+arg.ReplaceAllString(query, "?"), args...)
+			require.NoError(t, err)
+			var plan []string
+			for rows.Next() {
+				var id, parent, notUsed int
+				var detail string
+				require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
+				plan = append(plan, detail)
+			}
+			require.NoError(t, rows.Err())
+			require.NoError(t, rows.Close())
+			for _, want := range tt.want {
+				assert.Contains(t, strings.Join(plan, "\n"), want, "%s, %s", tt.query, file)
+			}
+		}
+	}
+	check("new file")
+
+	f.exec(t, `WITH RECURSIVE n (seq) AS (SELECT 1 UNION ALL SELECT seq + 1 FROM n WHERE seq < 2000)
+		INSERT INTO engine_steps (run_id, seq, step_key, kind, effect, status, span_id, input_ref, output_ref)
+		SELECT ?, seq, seq, 'mcp', 'write', 'completed', seq, '{"value":1,"size_bytes":1}',
+			iif(seq % 10 = 0, json_object('sha256', printf('%064d', seq), 'size_bytes', 20000), '{"value":2,"size_bytes":1}')
+		FROM n`, run.ID.String())
+	f.exec(t, "ANALYZE")
+	check("with statistics")
+}
+
+// Retention runs in the group transaction of other writes, after the writes queued before
+// it and before those queued after it. A payload referenced before it stays. A payload
+// whose last reference went before it goes. A payload that a write puts again after it is
+// stored again, so no reference is left without its payload.
+func TestRetentionInAGroupOfWrites(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		f := newFixture(t)
+		run := f.createRun(t, nil)
+		prepare := func(name string) *journal.PreparedPayload {
+			p, err := journal.PreparePayload(json.RawMessage(stored(name)))
+			require.NoError(t, err)
+			return p
+		}
+		a, b, c := prepare("a"), prepare("b"), prepare("c")
+		var held journal.Step
+		f.write(t, func(ctx context.Context, tx *journal.Tx) {
+			for _, p := range []*journal.PreparedPayload{a, b} {
+				_, err := tx.PutPayload(ctx, p)
+				require.NoError(t, err)
+			}
+			ref, err := tx.PutPayload(ctx, c)
+			require.NoError(t, err)
+			s := newStep(run.ID, "holds c")
+			s.Output = &ref
+			held, err = tx.InsertStep(ctx, s)
+			require.NoError(t, err)
+		})
+		reference := func(key string, p *journal.PreparedPayload) func(context.Context, *journal.Tx) error {
+			return func(ctx context.Context, tx *journal.Tx) error {
+				ref, err := tx.PutPayload(ctx, p)
+				if err != nil {
+					return err
+				}
+				s := newStep(run.ID, key)
+				s.Input = &ref
+				_, err = tx.InsertStep(ctx, s)
+				return err
+			}
+		}
+		dropC := func(ctx context.Context, tx *journal.Tx) error {
+			st, err := tx.Step(ctx, held.RunID, held.Seq)
+			if err != nil {
+				return err
+			}
+			st.Output = nil
+			_, err = tx.UpdateStep(ctx, &st)
+			return err
+		}
+
+		release := f.holdWriter(t)
+		var wg sync.WaitGroup
+		write := func(fn func(context.Context, *journal.Tx) error) {
+			wg.Go(func() { assert.NoError(t, f.j.WithTx(ctx, fn)) })
+			synctest.Wait()
+		}
+		write(reference("uses a", a))
+		write(dropC)
+		var deleted int64
+		wg.Go(func() {
+			var err error
+			deleted, err = f.j.DeleteUnreferencedPayloads(ctx)
+			assert.NoError(t, err)
+		})
+		synctest.Wait()
+		write(reference("uses b", b))
+		release()
+		wg.Wait()
+
+		assert.Equal(t, int64(2), deleted, "b and c")
+		ref := func(p *journal.PreparedPayload) journal.PayloadRef { return journal.PayloadRef{SHA256: p.SHA256()} }
+		f.requirePayloads(t, true, ref(a), ref(b))
+		f.requirePayloads(t, false, ref(c))
+	})
 }

@@ -162,6 +162,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.openStepSpanStmt, err = db.PrepareContext(ctx, openStepSpan); err != nil {
 		return nil, fmt.Errorf("error preparing query OpenStepSpan: %w", err)
 	}
+	if q.payloadPageStmt, err = db.PrepareContext(ctx, payloadPage); err != nil {
+		return nil, fmt.Errorf("error preparing query PayloadPage: %w", err)
+	}
 	if q.putPayloadStmt, err = db.PrepareContext(ctx, putPayload); err != nil {
 		return nil, fmt.Errorf("error preparing query PutPayload: %w", err)
 	}
@@ -421,6 +424,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing openStepSpanStmt: %w", cerr)
 		}
 	}
+	if q.payloadPageStmt != nil {
+		if cerr := q.payloadPageStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing payloadPageStmt: %w", cerr)
+		}
+	}
 	if q.putPayloadStmt != nil {
 		if cerr := q.putPayloadStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing putPayloadStmt: %w", cerr)
@@ -546,6 +554,7 @@ type Queries struct {
 	nextExecutorWithOutcomesStmt   *sql.Stmt
 	nextStepSeqStmt                *sql.Stmt
 	openStepSpanStmt               *sql.Stmt
+	payloadPageStmt                *sql.Stmt
 	putPayloadStmt                 *sql.Stmt
 	registerExecutorStmt           *sql.Stmt
 	setRunLastCallStmt             *sql.Stmt
@@ -606,6 +615,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		nextExecutorWithOutcomesStmt:   q.nextExecutorWithOutcomesStmt,
 		nextStepSeqStmt:                q.nextStepSeqStmt,
 		openStepSpanStmt:               q.openStepSpanStmt,
+		payloadPageStmt:                q.payloadPageStmt,
 		putPayloadStmt:                 q.putPayloadStmt,
 		registerExecutorStmt:           q.registerExecutorStmt,
 		setRunLastCallStmt:             q.setRunLastCallStmt,

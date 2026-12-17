@@ -11,32 +11,40 @@ import (
 
 const deleteUnreferencedPayloads = `-- name: DeleteUnreferencedPayloads :execrows
 DELETE FROM engine_payloads
-WHERE sha256 IN (
-    SELECT p.sha256 FROM engine_payloads AS p
-    WHERE p.sha256 NOT IN (
-        SELECT coalesce(json_extract(input_ref, '$.sha256'), '') FROM engine_steps
-        UNION ALL SELECT coalesce(json_extract(effective_input_ref, '$.sha256'), '') FROM engine_steps
-        UNION ALL SELECT coalesce(json_extract(output_ref, '$.sha256'), '') FROM engine_steps
-        UNION ALL SELECT coalesce(json_extract(input_ref, '$.sha256'), '') FROM engine_gates
-        UNION ALL SELECT coalesce(json_extract(edited_input_ref, '$.sha256'), '') FROM engine_gates
-        UNION ALL SELECT coalesce(json_extract(supplied_output_ref, '$.sha256'), '') FROM engine_gates
-        UNION ALL SELECT coalesce(json_extract(tool_catalog_ref, '$.sha256'), '') FROM engine_runs
-        UNION ALL SELECT coalesce(json_extract(output_ref, '$.sha256'), '') FROM engine_runs
-        UNION ALL SELECT coalesce(json_extract(o.value, '$.output.sha256'), '')
-            FROM engine_runs AS r, json_each(r.overrides) AS o
-    )
-    LIMIT ?1
-)
+WHERE sha256 > ?1 AND sha256 <= ?2
+    AND NOT EXISTS (SELECT 1 FROM engine_steps
+        WHERE json_extract(input_ref, '$.sha256') = +engine_payloads.sha256)
+    AND NOT EXISTS (SELECT 1 FROM engine_steps
+        WHERE json_extract(effective_input_ref, '$.sha256') = +engine_payloads.sha256)
+    AND NOT EXISTS (SELECT 1 FROM engine_steps
+        WHERE json_extract(output_ref, '$.sha256') = +engine_payloads.sha256)
+    AND NOT EXISTS (SELECT 1 FROM engine_gates
+        WHERE json_extract(input_ref, '$.sha256') = +engine_payloads.sha256)
+    AND NOT EXISTS (SELECT 1 FROM engine_gates
+        WHERE json_extract(edited_input_ref, '$.sha256') = +engine_payloads.sha256)
+    AND NOT EXISTS (SELECT 1 FROM engine_gates
+        WHERE json_extract(supplied_output_ref, '$.sha256') = +engine_payloads.sha256)
+    AND NOT EXISTS (SELECT 1 FROM engine_runs
+        WHERE json_extract(tool_catalog_ref, '$.sha256') = +engine_payloads.sha256)
+    AND NOT EXISTS (SELECT 1 FROM engine_runs
+        WHERE json_extract(output_ref, '$.sha256') = +engine_payloads.sha256)
+    AND NOT EXISTS (SELECT 1 FROM engine_runs AS r, json_each(r.overrides) AS o
+        WHERE r.overrides IS NOT NULL AND json_extract(o.value, '$.output.sha256') = +engine_payloads.sha256)
 `
 
-// Deletes at most batch of the payloads that no run, step or gate references. A *_ref
-// column holds a PayloadRef, and a fork's overrides hold one in each output. A column
-// that comes to hold a reference must be added here, or this deletes its payloads.
-// undo_spec holds a whole call, not a reference. A reference to an inline value has no
-// sha256, so the list has an empty string for it: one NULL in a NOT IN list would keep
-// every payload.
-func (q *Queries) DeleteUnreferencedPayloads(ctx context.Context, batch int64) (int64, error) {
-	result, err := q.exec(ctx, q.deleteUnreferencedPayloadsStmt, deleteUnreferencedPayloads, batch)
+type DeleteUnreferencedPayloadsParams struct {
+	After   string
+	Through string
+}
+
+// Deletes the payloads with a hash after after and up to through that no run, step or
+// gate references. A *_ref column holds a PayloadRef, and a fork's overrides hold one in
+// each output; undo_spec holds a whole call, not a reference. A column that comes to hold
+// a reference must be added here and indexed (db/schema/engine/0005). Each lookup uses
+// the index of its column: the unary + drops the TEXT affinity of the payload's hash, which
+// would keep SQLite from using an index on an expression.
+func (q *Queries) DeleteUnreferencedPayloads(ctx context.Context, arg DeleteUnreferencedPayloadsParams) (int64, error) {
+	result, err := q.exec(ctx, q.deleteUnreferencedPayloadsStmt, deleteUnreferencedPayloads, arg.After, arg.Through)
 	if err != nil {
 		return 0, err
 	}
@@ -52,6 +60,43 @@ func (q *Queries) GetPayload(ctx context.Context, sha256 string) ([]byte, error)
 	var body []byte
 	err := row.Scan(&body)
 	return body, err
+}
+
+const payloadPage = `-- name: PayloadPage :many
+SELECT sha256 FROM engine_payloads
+WHERE sha256 > ?1
+ORDER BY sha256
+LIMIT ?2
+`
+
+type PayloadPageParams struct {
+	After string
+	Batch int64
+}
+
+// The hashes of at most batch payloads after the hash after, in order: the payloads that
+// one transaction of retention checks.
+func (q *Queries) PayloadPage(ctx context.Context, arg PayloadPageParams) ([]string, error) {
+	rows, err := q.query(ctx, q.payloadPageStmt, payloadPage, arg.After, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var sha256 string
+		if err := rows.Scan(&sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, sha256)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const putPayload = `-- name: PutPayload :exec
