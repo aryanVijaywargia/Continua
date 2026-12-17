@@ -203,8 +203,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	argNum = len(args) + 1
 	whereClauses = append(whereClauses, onTrace...)
 	if len(onSpan) > 0 {
-		whereClauses = append(whereClauses, "EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = t.id AND s.project_id = t.project_id AND "+
-			strings.Join(onSpan, " AND ")+")")
+		whereClauses = append(whereClauses, hasSpan(onSpan))
 	}
 
 	whereClause := strings.Join(whereClauses, " AND ")

@@ -94,7 +94,9 @@ func demoToolArgs(t *testing.T, c *mcpClient, candidateID string) map[string]any
 		"/api/traces/": trace.ID, "/api/sessions/": trace.SessionID, "span_uuid": spans.Spans[0].ID,
 		"baseline_trace_id": trace.ID, "candidate_trace_id": candidateID,
 		"pattern": "stalled",
-		"query":   "stalled", // search_spans (#614)
+		"query":   "stalled",                              // search_spans (#614)
+		"entity":  "spans", "measures": []string{"count"}, // aggregate (#616)
+		"start_time_from": "2026-01-01T00:00:00Z", "start_time_to": "2100-01-01T00:00:00Z",
 	}
 }
 

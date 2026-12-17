@@ -141,6 +141,16 @@ func TestCall_EveryToolDispatches(t *testing.T) {
 		args  map[string]any
 		check func(t *testing.T, result map[string]any)
 	}{
+		"aggregate": {
+			args: map[string]any{
+				"entity": "spans", "measures": []string{"avg_duration_ms"}, "group_by": []string{"name"},
+				"start_time_from": t0, "start_time_to": t0.Add(time.Hour),
+			},
+			check: func(t *testing.T, result map[string]any) {
+				assert.Equal(t, []any{map[string]any{"name": "plan", "count": 2.0, "avg_duration_ms": 100.0}}, result["groups"])
+				assert.Equal(t, false, result["groups_truncated"])
+			},
+		},
 		"list_traces": {
 			args: map[string]any{"status": "completed", "limit": 10},
 			check: func(t *testing.T, result map[string]any) {
@@ -386,6 +396,14 @@ func TestCall_StaysInTheCallersProject(t *testing.T) {
 		assert.Empty(t, w.call(t, tool, args)[list], tool)
 	}
 
+	// The other project has a trace and a span of these names too.
+	for _, entity := range []string{"traces", "spans"} {
+		args := map[string]any{"entity": entity, "measures": []string{"count"}, "start_time_from": t0, "start_time_to": t0.Add(time.Hour)}
+		assert.Equal(t, []any{map[string]any{"count": 2.0}}, w.call(t, "aggregate", args)["groups"], entity)
+		args["filters"] = []any{map[string]any{"field": "session_id", "op": "eq", "value": otherSession}}
+		assert.Equal(t, []any{map[string]any{"count": 0.0}}, w.call(t, "aggregate", args)["groups"], entity)
+	}
+
 	_, err := w.dispatcher.Call(ctx, w.project.ID, "list_traces", mustJSON(t, map[string]any{"project_id": w.other.ID}))
 	require.ErrorIs(t, err, tools.ErrInvalidArguments)
 }
@@ -528,6 +546,26 @@ func TestCall_CapsManySmallFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(raw), tool.MaxResultBytes)
 	assert.Contains(t, string(raw), `"truncated":true`)
+}
+
+// The groups that the cap cuts are missing from a total, so the field that tells of missing
+// groups says so.
+func TestCall_TellsThatTheCapCutGroups(t *testing.T) {
+	w := newWorld(t)
+	request := &ingest.IngestRequest{BatchKey: "groups", Traces: []ingest.TraceInput{{TraceID: "groups", StartTime: testutil.Ptr(t0)}}}
+	for i := range 150 {
+		request.Spans = append(request.Spans, ingest.SpanInput{
+			TraceID: "groups", SpanID: fmt.Sprintf("g%d", i), Name: fmt.Sprintf("%03d %s", i, strings.Repeat("n", 200)), StartTime: t0,
+		})
+	}
+	w.seed(t, w.project.ID, request)
+	result := w.call(t, "aggregate", map[string]any{
+		"entity": "spans", "measures": []string{"count"}, "group_by": []string{"name"}, "limit": 200,
+		"start_time_from": t0, "start_time_to": t0.Add(time.Hour),
+	})
+	assert.Less(t, len(result["groups"].([]any)), 150)
+	assert.Equal(t, true, result["groups_truncated"])
+	assert.Equal(t, true, result["truncated"])
 }
 
 // Arguments must name the tool's inputs, with every path parameter, and the tool must
