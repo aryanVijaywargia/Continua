@@ -19,6 +19,14 @@ describe('pickStartProject', () => {
     expect(picked?.name).toBe('newer');
   });
 
+  it('does not count the traces of the AI runs', () => {
+    const picked = pickStartProject([
+      project('continua-ai', '2026-03-03T10:00:00Z'),
+      project('mine', '2026-03-02T10:00:00Z'),
+    ]);
+    expect(picked?.name).toBe('mine');
+  });
+
   it('keeps default when no project has a trace', () => {
     expect(pickStartProject([project('demo'), project('default')])?.name).toBe('default');
   });

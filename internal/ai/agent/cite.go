@@ -3,6 +3,7 @@ package agent
 import (
 	"cmp"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/continua-ai/continua/internal/ai/redact"
@@ -35,7 +36,8 @@ func keyOf(ref *tools.Ref) entityKey {
 // ledger holds the entities that the tool results of a thread named: the only ids that
 // an answer can cite. The goroutine of the run alone uses it.
 type ledger struct {
-	refs  map[entityKey]tools.Ref
+	refs map[entityKey]tools.Ref
+	// order has a key for each time that a result or an answer named the entity.
 	order []entityKey
 	// cited are the entities that this run cited.
 	cited map[entityKey]bool
@@ -49,22 +51,27 @@ func newLedger() *ledger {
 func (l *ledger) add(refs []tools.Ref) {
 	for _, ref := range refs {
 		key := keyOf(&ref)
-		known, ok := l.refs[key]
-		if !ok {
-			l.order = append(l.order, key)
-		}
+		known := l.refs[key]
+		l.order = append(l.order, key)
 		ref.Name, ref.Status = cmp.Or(ref.Name, known.Name), cmp.Or(ref.Status, known.Status)
 		l.refs[key] = ref
 	}
 }
 
-// latest returns the n entities that were added last.
+// latest returns the n entities that were named last, the last one at the end.
 func (l *ledger) latest(n int) []tools.Ref {
-	keys := l.order[max(0, len(l.order)-n):]
-	refs := make([]tools.Ref, len(keys))
-	for i, key := range keys {
-		refs[i] = l.refs[key]
+	var refs []tools.Ref
+	seen := map[entityKey]bool{}
+	for _, key := range slices.Backward(l.order) {
+		if len(refs) == n {
+			break
+		}
+		if !seen[key] {
+			seen[key] = true
+			refs = append(refs, l.refs[key])
+		}
 	}
+	slices.Reverse(refs)
 	return refs
 }
 
@@ -158,7 +165,7 @@ func (l *ledger) find(body string) (entityKey, bool) {
 	}
 	var match entityKey
 	matches := 0
-	for _, key := range l.order {
+	for key := range l.refs {
 		if key.id == id && (kind == "" || key.kind == kind) {
 			match = key
 			matches++

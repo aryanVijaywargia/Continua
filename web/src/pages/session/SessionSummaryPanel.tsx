@@ -39,11 +39,14 @@ const MARKER_TONE: Record<SessionNarrativeTrace['status'], string> = {
 export function SessionSummaryPanel({
   range,
   session,
+  stacked,
   totalTraceCount,
   traces,
 }: {
   range: SessionTimeRange | null;
   session: Session;
+  /** The open copilot takes the room beside the turns, so the panel goes under them below 1536px. */
+  stacked: boolean;
   totalTraceCount: number;
   /** The loaded turns, oldest first. */
   traces: SessionNarrativeTrace[];
@@ -58,7 +61,11 @@ export function SessionSummaryPanel({
   return (
     <aside
       aria-label="Session summary"
-      className="flex flex-col gap-5 border-t border-line bg-panel p-4 lg:w-[320px] lg:shrink-0 lg:border-l lg:border-t-0"
+      className={`flex flex-col gap-5 border-t border-line bg-panel p-4 ${
+        stacked
+          ? '2xl:w-[320px] 2xl:shrink-0 2xl:border-l 2xl:border-t-0'
+          : 'lg:w-[320px] lg:shrink-0 lg:border-l lg:border-t-0'
+      }`}
     >
       {traces.length > 0 && range ? (
         <TurnsInTime range={range} traces={traces} note={partial} />

@@ -1,12 +1,12 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { AIEntity } from '../../api/client';
 import { shortId } from '../../utils/format';
 import { KIND_LABELS } from './aiRunView';
 
-/** The trace that the page shows, and how to select one of its steps. */
-export interface OpenTrace {
+/** The trace or session that the page shows. A trace also selects its steps. */
+export interface OpenRecord {
   id: string;
-  onSelectSpan: (spanId: string) => void;
+  onSelectSpan?: (spanId: string) => void;
 }
 
 const CHIP_CLASS =
@@ -15,9 +15,21 @@ const ACTIVE_CHIP_CLASS = `${CHIP_CLASS} cursor-pointer text-accent hover:bg-acc
 
 /**
  * A citation that the server checked. A step of the open trace is selected in
- * place, the open trace itself needs no link, and the rest link to their page.
+ * place, the open record itself needs no link, and the rest link to their page.
  */
-export function EvidenceChip({ entity, openTrace }: { entity: AIEntity; openTrace?: OpenTrace }) {
+export function EvidenceChip({
+  entity,
+  openRecord,
+}: {
+  entity: AIEntity;
+  openRecord?: OpenRecord;
+}) {
+  const { pathname, search } = useLocation();
+  // Steps of two traces often have the same name, and this tells them apart.
+  const title =
+    entity.kind === 'span' && entity.trace_id !== openRecord?.id
+      ? `${entity.id} in trace ${entity.trace_id}`
+      : entity.id;
   const content = (
     <>
       <span className="shrink-0 text-[11px] text-fg-3">{KIND_LABELS[entity.kind]}</span>
@@ -28,27 +40,33 @@ export function EvidenceChip({ entity, openTrace }: { entity: AIEntity; openTrac
     </>
   );
 
-  if (openTrace && entity.kind === 'span' && entity.trace_id === openTrace.id) {
+  const onSelectSpan = openRecord?.onSelectSpan;
+  if (onSelectSpan && entity.kind === 'span' && entity.trace_id === openRecord.id) {
     return (
       <button
         type="button"
         className={ACTIVE_CHIP_CLASS}
-        title={entity.id}
-        onClick={() => openTrace.onSelectSpan(entity.id)}
+        title={title}
+        onClick={() => onSelectSpan(entity.id)}
       >
         {content}
       </button>
     );
   }
-  if (openTrace && entity.id === openTrace.id) {
+  if (openRecord && entity.id === openRecord.id) {
     return (
-      <span className={CHIP_CLASS} title={entity.id}>
+      <span className={CHIP_CLASS} title={title}>
         {content}
       </span>
     );
   }
   return (
-    <Link className={ACTIVE_CHIP_CLASS} title={entity.id} to={entity.url}>
+    <Link
+      className={ACTIVE_CHIP_CLASS}
+      state={{ returnTo: `${pathname}${search}`, openStep: entity.kind === 'span' }}
+      title={title}
+      to={entity.url}
+    >
       {content}
     </Link>
   );

@@ -6,16 +6,10 @@ description: "Install continua-sdk, initialize the client, and pick an ingest mo
 ## Install
 
 ```bash
-pip install ./sdks/python   # from a Continua checkout
-```
-
-These pages describe `continua-sdk` 0.2.0. PyPI still has only 0.1.0, which takes an API
-key, so install 0.2.0 from the checkout until it is published. From the first release with
-platform wheels on, install it from PyPI:
-
-```bash
 pip install continua-sdk
 ```
+
+These pages describe `continua-sdk` 0.2.0.
 
 <Warning>
   Do not run `pip install continua`. The PyPI project `continua` is a different project, by
@@ -24,15 +18,22 @@ pip install continua-sdk
 
 The package targets Python 3.10+ and depends only on `httpx` and `pydantic`.
 
-An install from the checkout gives only the SDK. It does not contain the server and adds no
-`continua` command. Get the binary with Homebrew, with the install script, or from the
-releases page: see [Installation](/guides/installation#release-build).
-Until the first release, [build it from source](/guides/installation#built-binary).
-
-The platform wheels for macOS, Linux and Windows also contain the `continua` binary, so one
-install gives `import continua` and the `continua` command. On Linux, and with some Python
+The platform wheels for macOS, Linux and Windows (amd64 and arm64) also contain the
+`continua` binary, so one install gives `import continua` and the `continua` command. On
+other platforms, pip installs the SDK only. On Linux, and with some Python
 builds on macOS such as conda, `pip install --user` of such a wheel replaces a `continua` that
 the install script put in `~/.local/bin`, and `pip uninstall` then removes it.
+
+To try SDK changes that are not released yet, install it from a Continua checkout:
+
+```bash
+pip install ./sdks/python
+```
+
+An install from the checkout gives only the SDK. It does not contain the server and adds no
+`continua` command. Get the binary with Homebrew, with the install script, or from the
+releases page: see [Installation](/guides/installation#release-build). You can also
+[build it from source](/guides/installation#built-binary).
 
 ## Initialize
 
