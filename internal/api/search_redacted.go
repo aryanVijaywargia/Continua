@@ -51,6 +51,8 @@ type redactedSearch struct {
 	byWords bool
 	// contains are the conditions on a part of a text. Each of their values is a string.
 	contains []store.Condition
+	// onSpan are all the conditions that one span must pass.
+	onSpan []store.Condition
 }
 
 // newRedactedSearch returns the check of a search with the query and the conditions. It
@@ -70,6 +72,9 @@ func newRedactedSearch(query string, conditions []store.Condition, equal ...stri
 		}
 		if c.Op == store.OpContains && c.Field != store.FieldTags {
 			rs.contains = append(rs.contains, *c)
+		}
+		if c.OnSpan {
+			rs.onSpan = append(rs.onSpan, *c)
 		}
 	}
 	if slices.ContainsFunc(values, func(value string) bool { return rs.redactor.Redact(value) != value }) {
@@ -158,10 +163,10 @@ func (s *Server) searchTraces(ctx context.Context, filter *store.TraceFilter) (s
 }
 
 func (rs *redactedSearch) showsTrace(ctx context.Context, s store.Store, scope store.Scope, t *store.TraceRead) (bool, error) {
-	var onSpan []store.Condition
+	onSpan := false
 	for i := range rs.contains {
 		if rs.contains[i].OnSpan {
-			onSpan = append(onSpan, rs.contains[i])
+			onSpan = true
 		} else if !rs.shows(traceFilterText(t, rs.contains[i].Field), &rs.contains[i]) {
 			return false, nil
 		}
@@ -170,7 +175,7 @@ func (rs *redactedSearch) showsTrace(ctx context.Context, s store.Store, scope s
 	// The store reads the id for such a query only.
 	onID := store.CanBePartOfID(rs.query) && strings.Contains(t.ID.String(), rs.query)
 	queryShown := rs.query == "" || onID || rs.queryMatchesShown(row)
-	if queryShown && len(onSpan) == 0 {
+	if queryShown && !onSpan {
 		return true, nil
 	}
 
@@ -178,11 +183,7 @@ func (rs *redactedSearch) showsTrace(ctx context.Context, s store.Store, scope s
 	if err != nil {
 		return false, err
 	}
-	if len(onSpan) > 0 && !slices.ContainsFunc(spans, func(span store.SpanSummary) bool {
-		return !slices.ContainsFunc(onSpan, func(c store.Condition) bool {
-			return !rs.shows(spanFilterText(span.Name, span.Model, span.Provider, c.Field), &c)
-		})
-	}) {
+	if onSpan && !slices.ContainsFunc(spans, rs.spanPasses) {
 		return false, nil
 	}
 	if queryShown {
@@ -193,6 +194,34 @@ func (rs *redactedSearch) showsTrace(ctx context.Context, s store.Store, scope s
 		rows = append(rows, []string{spans[i].SpanID, spans[i].Name, deref(spans[i].StatusMessage)})
 	}
 	return rs.showsMatch(rows...), nil
+}
+
+// spanPasses reports whether span passes all the conditions of a trace search on one span,
+// with a contains condition on the visible text.
+func (rs *redactedSearch) spanPasses(span store.SpanSummary) bool {
+	kind := strings.ToLower(store.SpanKind(span.Type))
+	for i := range rs.onSpan {
+		c := &rs.onSpan[i]
+		value := map[store.FilterField]*string{
+			store.FieldKind: &kind, store.FieldModel: span.Model, store.FieldProvider: span.Provider,
+		}[c.Field]
+		isOneOf := value != nil && slices.Contains(c.Values, any(*value))
+		var pass bool
+		switch c.Op {
+		case store.OpExists:
+			pass = (value != nil) == c.Set
+		case store.OpNe:
+			pass = !isOneOf
+		case store.OpContains:
+			pass = rs.shows(deref(value), c)
+		default: // eq and in
+			pass = isOneOf
+		}
+		if !pass {
+			return false
+		}
+	}
+	return true
 }
 
 // searchSpans is store.SearchSpans, as a redactedSearch when ctx has a redactor.

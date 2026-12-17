@@ -7,6 +7,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/continua-ai/continua/internal/store"
 )
 
@@ -25,7 +27,9 @@ type timelineEntry struct {
 	cursorTimestamp  time.Time
 	explicitSequence *int32
 	syntheticPhase   int
-	spanID           string
+	// spanID is the internal id of the span of a synthetic event. A cursor shows it, and
+	// the id that the producer sent can hold a secret.
+	spanID uuid.UUID
 }
 
 // timelineCursor is the position of the last entry a page covered. A page resumes at the
@@ -41,7 +45,7 @@ type timelineCursor struct {
 
 // timelinePosition is an entry's place in cursor order: cursor timestamp, then source, then
 // the explicit event's sequence or the synthetic event's phase, then key. The key is the
-// explicit event's id or the synthetic event's span id.
+// explicit event's id or the internal id of the synthetic event's span.
 type timelinePosition struct {
 	timestamp time.Time
 	source    TimelineEventSource
@@ -76,7 +80,6 @@ func buildTimelineEntries(explicitEvents []store.SpanEvent, spans []store.SpanSu
 			event:            explicitTimelineEventToAPI(&explicitEvents[i], spanName),
 			cursorTimestamp:  explicitEvents[i].CreatedAt,
 			explicitSequence: explicitEvents[i].Sequence,
-			spanID:           explicitEvents[i].SpanID,
 		})
 	}
 
@@ -95,7 +98,7 @@ func syntheticTimelineEntriesFromSpan(sp *store.SpanSummary) []timelineEntry {
 			event:           syntheticTimelineEventToAPI(sp, TimelineEventTypeSpanStarted, sp.StartTime),
 			cursorTimestamp: sp.CreatedAt,
 			syntheticPhase:  timelinePhaseStarted,
-			spanID:          sp.SpanID,
+			spanID:          sp.ID,
 		})
 	}
 
@@ -112,14 +115,14 @@ func syntheticTimelineEntriesFromSpan(sp *store.SpanSummary) []timelineEntry {
 			event:           syntheticTimelineEventToAPI(sp, TimelineEventTypeSpanCompleted, *sp.EndTime),
 			cursorTimestamp: sp.UpdatedAt,
 			syntheticPhase:  timelinePhaseTerminal,
-			spanID:          sp.SpanID,
+			spanID:          sp.ID,
 		})
 	case "failed", "error":
 		entries = append(entries, timelineEntry{
 			event:           syntheticTimelineEventToAPI(sp, TimelineEventTypeSpanFailed, *sp.EndTime),
 			cursorTimestamp: sp.UpdatedAt,
 			syntheticPhase:  timelinePhaseTerminal,
-			spanID:          sp.SpanID,
+			spanID:          sp.ID,
 		})
 	}
 
@@ -219,7 +222,7 @@ func (e *timelineEntry) position() timelinePosition {
 		timestamp: e.cursorTimestamp,
 		source:    Synthetic,
 		phase:     e.syntheticPhase,
-		key:       e.spanID,
+		key:       e.spanID.String(),
 	}
 }
 
