@@ -1,0 +1,143 @@
+---
+title: "Send traces with OpenTelemetry"
+description: "Point an OpenTelemetry SDK at Continua with OTEL_EXPORTER_OTLP_ENDPOINT. No Continua SDK and no API key."
+---
+
+Continua takes traces from OpenTelemetry SDKs over OTLP/HTTP. If your app already exports
+OpenTelemetry traces, set two variables and restart it:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+```
+
+The exporter adds `/v1/traces` to the endpoint. Continua needs no setting for this: start it
+as in the [quickstart](/guides/quickstart). If it printed another port, use that one.
+
+## Protocol
+
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | Supported |
+| --- | --- |
+| `http/protobuf` | Yes. Use this one |
+| `http/json` | Yes, when your SDK has it |
+| `grpc` | No. The exporter reports `UNAVAILABLE` and Continua stores nothing |
+
+Set the variable, because the default depends on the SDK. Python's `opentelemetry-instrument`
+uses `grpc` without it, and the Node.js SDK uses `http/protobuf`.
+
+The variable has an effect only when the SDK creates the exporter for you. When your code
+creates the exporter, its package sets the protocol. Use the HTTP one, as in the Python
+example below.
+
+## Python
+
+```bash
+pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+```
+
+```python
+# otel_hello.py
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(provider)
+tracer = trace.get_tracer("otel-hello")
+
+with tracer.start_as_current_span("answer_question"):
+    with tracer.start_as_current_span("chat gpt-4.1-mini") as span:
+        span.set_attribute("gen_ai.operation.name", "chat")
+        span.set_attribute("gen_ai.request.model", "gpt-4.1-mini")
+        span.set_attribute("gen_ai.usage.input_tokens", 12)
+        span.set_attribute("gen_ai.usage.output_tokens", 18)
+        span.set_attribute("input.value", "What is observability?")
+        span.set_attribute("output.value", "The ability to inspect a system from the outside.")
+
+provider.shutdown()  # sends the spans that are still in the batch
+```
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080 python otel_hello.py
+```
+
+Open `http://127.0.0.1:8080/traces`. The trace `answer_question` has an LLM span with its
+model, tokens, input and output.
+
+## Node.js
+
+```bash
+npm install @opentelemetry/sdk-node @opentelemetry/api
+```
+
+```js
+// otel-hello.mjs
+import { NodeSDK } from '@opentelemetry/sdk-node';
+import { trace } from '@opentelemetry/api';
+
+const sdk = new NodeSDK({ serviceName: 'otel-hello' });
+sdk.start();
+
+trace.getTracer('otel-hello').startActiveSpan('answer_question', (span) => {
+  span.setAttribute('gen_ai.operation.name', 'invoke_agent');
+  span.end();
+});
+
+await sdk.shutdown(); // sends the spans that are still in the batch
+```
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080 node otel-hello.mjs
+```
+
+## Metrics and logs
+
+Continua stores traces only. It answers `501` to OTLP metrics and logs, and the SDK then logs
+an export error. Turn those exporters off:
+
+```bash
+export OTEL_METRICS_EXPORTER=none
+export OTEL_LOGS_EXPORTER=none
+```
+
+## Project and token
+
+Traces go to the `default` project. Name another one in a header. Continua creates it on
+first use:
+
+```bash
+export OTEL_EXPORTER_OTLP_HEADERS="x-continua-project=my-agent"
+```
+
+When the server has `CONTINUA_AUTH_TOKEN` set, send the token too. Header values are
+URL-encoded here, so the space after `Bearer` is `%20`:
+
+```bash
+export OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<token>,x-continua-project=my-agent"
+```
+
+## What Continua reads
+
+Continua maps the OpenTelemetry GenAI and the OpenInference attributes to the span's type,
+model, provider, tokens, input and output. `session.id` puts a trace in a session. Every other
+attribute stays in the span's metadata. The
+[attribute table](/api-reference/auth-and-headers#genai-and-openinference-attributes) has the
+full mapping, and [OTLP/HTTP trace ingest](/api-reference/auth-and-headers#otlp%2Fhttp-trace-ingest)
+has the rules for trace names, status and rejected spans.
+
+Many instrumentation libraries do not record prompts and outputs until you turn that on. If a
+span has no input or output, check the settings of your library.
+
+## Problems
+
+| What you see | Cause |
+| --- | --- |
+| `UNAVAILABLE`, or `Failed parsing HTTP/2` | The exporter uses gRPC. Set `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, or use the HTTP exporter package |
+| `405 Method Not Allowed` | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set without the path. The SDK uses that variable as it is, so it must end in `/v1/traces` |
+| `401 Unauthorized` | The server has `CONTINUA_AUTH_TOKEN` set. See [Project and token](#project-and-token) |
+| `501 Not Implemented` | A metrics or logs export. See [Metrics and logs](#metrics-and-logs) |
+| `Connection refused` | Continua is not running, or it printed another port |
+| The trace stays `Running` | Its root span did not reach Continua. Shut the tracer provider down before the process exits |
+| No trace in the list | The debugger shows another project. Select the one you named in the header |

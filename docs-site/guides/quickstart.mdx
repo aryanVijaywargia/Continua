@@ -1,59 +1,73 @@
 ---
 title: "Quickstart"
-description: "Build and run Continua locally, then send your first trace from the Python SDK."
+description: "Install Continua, start it, and send your first trace. Two commands, no API key, no database server."
 ---
 
-This guide gets you from zero to a trace visible in the debugger in under five minutes.
+Continua starts with two commands: one installs it, and one runs it. There is no API key, no
+database server and no migration step.
 
-## Prerequisites
+## 1. Install and start Continua
 
-- Git
-- Go 1.25+, Node.js 20+ and pnpm 9+
-- Local port `8080`, or `continua` takes the next free port and prints its URL
+<Warning>
+  Continua has no published release yet. Until the first release, the install command below
+  stops with `found no release`. [Build from source](#build-from-source) instead: that works
+  now.
+</Warning>
 
-## 1. Start Continua
+On macOS or Linux (amd64 or arm64), from the first release on:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh | sh
+continua   # or ~/.local/bin/continua, when ~/.local/bin is not on your PATH
+```
+
+The first command copies the `continua` binary to `~/.local/bin`. On a new machine that
+directory is often not on your `PATH`. The script then prints the line that adds it. For
+Homebrew, pip and Windows, see [Installation](/guides/installation#release-build).
+
+The second command starts the server. It stores its data in SQLite at
+`~/.continua/continua.db` and prints its URL. Open the debugger there:
+
+```text
+http://127.0.0.1:8080
+```
+
+When port `8080` is in use, `continua` takes the next free port and prints that URL instead.
+To look around before you send your own data, run `continua demo` in a second terminal. It
+loads three sample agent traces into the `demo` project and prints the link to them.
+
+### Build from source
+
+You need Git, Go 1.25+, Node.js 20+ and pnpm 9+:
 
 ```bash
 git clone https://github.com/aryanVijaywargia/Continua.git
 cd Continua
 pnpm install --frozen-lockfile
 make build   # builds the web UI, then bin/continua with the UI embedded
-
-./bin/continua demo   # loads sample traces into the "demo" project
 ./bin/continua
 ```
 
-`continua demo` loads three sample agent traces into the `demo` project and prints the
-link to them, so you can explore the debugger before you send your own. A second run
-adds nothing.
-
-`continua` is the one binary. It needs no database server: it stores its data in SQLite
-at `~/.continua/continua.db` (set `CONTINUA_HOME` to keep the file in another directory).
-It applies migrations, creates the `default` project, and listens on
-`http://127.0.0.1:8080`. On this loopback bind, the debugger and the API need no
-credential, and there is no API key. `./bin/continua --open` also opens the debugger in
-your browser. `continua doctor` checks the setup.
-
-Open the debugger:
-
-```text
-http://127.0.0.1:8080
-```
-
-<Tip>
-  Health check: `curl http://127.0.0.1:8080/api/health` should return `{"status":"ok"}`.
-</Tip>
+Where these pages say `continua`, run `./bin/continua` from the checkout.
 
 ## 2. Send your first trace
 
-In a second terminal, from the `Continua` checkout, install the Python SDK and emit a trace:
+This step uses the Python SDK and needs Python 3.10+ and Git. If your app already uses
+OpenTelemetry, you need no SDK: [send its traces over OTLP](/guides/opentelemetry).
+
+In a second terminal, install the SDK from the repository:
 
 ```bash
-pip install ./sdks/python
+python3 -m venv .venv
+source .venv/bin/activate
+pip install "git+https://github.com/aryanVijaywargia/Continua.git#subdirectory=sdks/python"
 ```
 
 This installs `continua-sdk` 0.2.0, which the code below uses. PyPI still has only 0.1.0,
-which takes an API key.
+which takes an API key. From the first release with platform wheels on,
+`pip install continua-sdk` installs the SDK and the `continua` command together.
+
+Save this as `hello.py`:
 
 ```python
 from continua import Continua, span, trace
@@ -83,16 +97,23 @@ Run it:
 python hello.py
 ```
 
+If `continua` printed another port, set `CONTINUA_ENDPOINT` to its URL first.
+
 ## 3. Open it in the debugger
 
-Navigate to `http://127.0.0.1:8080/traces`. The trace lands in the `default` project.
-You should see a new trace named
-`hello_continua` with one span `think` (kind `llm`). Click into it for the failure-first
-detail view: span tree, payload inspector, state, and merged timeline.
+Open `http://127.0.0.1:8080/traces`. The `default` project has a new trace named
+`hello_continua` with one span, `think` (kind `llm`). Click it for the failure-first detail
+view: span tree, payload inspector, state, and merged timeline.
 
 ## What's next?
 
 <CardGroup cols={2}>
+  <Card title="Send traces with OpenTelemetry" icon="satellite-dish" href="/guides/opentelemetry">
+    Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080` in an app that uses OpenTelemetry.
+  </Card>
+  <Card title="Share a trace file" icon="share-nodes" href="/guides/share-a-trace">
+    Write one trace to a file with `continua export` and open it on another machine.
+  </Card>
   <Card title="Tracing reference" icon="code" href="/sdk/python/tracing">
     All the ways to use `@trace`, `@span`, and `@session`.
   </Card>
