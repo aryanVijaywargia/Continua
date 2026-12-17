@@ -1,0 +1,66 @@
+---
+title: "Share a trace file"
+description: "Write one trace to a file with continua export, send it, and open it on another machine."
+---
+
+`continua export` writes one trace to its own SQLite file. The receiver opens that file with
+their own `continua` and sees the trace in the same debugger. Neither of you needs a shared
+server.
+
+<Warning>
+  The file contains the prompts and outputs of the trace as plain text. Export removes
+  nothing: the file also has the metadata, the events with their error messages and stack
+  traces, the session, the user ID and the project name. Read the trace before you send it,
+  and send the file only to people who may see that data.
+</Warning>
+
+## Export the trace
+
+Open the trace in the debugger. Its ID is the part of the URL after `/traces/`. Pass the ID
+to `continua export`:
+
+```bash
+continua export 01a284d5-1d1e-726d-90d7-c58136ecff3d -o report.continua.db
+```
+
+```text
+Wrote trace demo-incident-triage-agent, with 2 spans and 7 events, to report.continua.db.
+To open it, copy it to an empty directory as continua.db and start continua with CONTINUA_HOME set to that directory.
+```
+
+- Without `-o`, the file is `<trace>.continua.db` in the current directory. Export does not
+  overwrite a file.
+- The `trace_id` that your SDK sent works too. When two projects have the same `trace_id`,
+  export prints both IDs and you pick one.
+- The server can keep running.
+- Export reads the SQLite file in `CONTINUA_HOME`, so use the same `CONTINUA_HOME` as your
+  server. With `DATABASE_URL` set, it refuses.
+
+## Open the file
+
+The receiver needs `continua`: see the [quickstart](/guides/quickstart). On macOS or Linux,
+in the directory that has the file:
+
+```bash
+mkdir shared-trace
+mv report.continua.db shared-trace/continua.db
+CONTINUA_HOME="$PWD/shared-trace" continua --open
+```
+
+The file must have the name `continua.db`. This server reads and writes only `shared-trace`,
+so the receiver's own traces in `~/.continua` do not change. When their own server already
+uses port 8080, this one takes the next free port, prints its URL, and opens it.
+
+If the page says **No traces yet**, select the sender's project in the project list at the
+top left. The trace keeps its project, and the debugger can open on the empty `default`
+project.
+
+If `continua` stops with `database schema is newer than this binary`, the sender has a later
+version. The receiver needs the same version or a later one.
+
+To remove the trace, stop the server with Ctrl-C and delete the `shared-trace` directory.
+
+## See also
+
+- [Trace detail](/debugger/trace-detail): what the receiver sees.
+- [Commands](/guides/installation#commands): every `continua` command.
