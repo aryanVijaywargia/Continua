@@ -284,7 +284,7 @@ func TestModelNeedsConsentForARemoteHost(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "openai", model.ProviderName)
 	assert.Equal(t, "gpt-5.4-mini", model.Name)
-	assert.False(t, model.Remote, "the replay server is on this machine")
+	assert.Empty(t, model.RemoteHost, "the replay server is on this machine")
 	assert.True(t, model.Redact)
 	assert.Equal(t, int64(ai.DefaultDailyTokenCap), model.DailyTokenCap)
 	stream, err := model.Stream(ctx, &llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.Text{Text: "hi"}}}}})
@@ -294,6 +294,25 @@ func TestModelNeedsConsentForARemoteHost(t *testing.T) {
 	require.NoError(t, stream.Err())
 	require.NoError(t, stream.Close())
 	assert.Contains(t, <-requests, `"model":"gpt-5.4-mini"`)
+}
+
+// Recheck follows the settings that can stop a run that works already.
+func TestRecheckFollowsTheConsentAndTheDailyCap(t *testing.T) {
+	ctx := context.Background()
+	project := uuid.New()
+	svc, s := newService(t, config.AIConfig{Provider: "openai", Model: "m"})
+	require.NoError(t, svc.Update(ctx, project, ai.Update{APIKey: ptr("sk-proj-0123456789"), ConsentHost: ptr("api.openai.com")}))
+	model, err := svc.Model(ctx, project, false)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.Update(ctx, project, ai.Update{DailyTokenCap: ptr(int64(50_000))}))
+	require.NoError(t, svc.Recheck(ctx, &model))
+	assert.Equal(t, int64(50_000), model.DailyTokenCap)
+
+	require.NoError(t, s.PutAISettings(ctx, map[string]string{"consent/api.openai.com": ""}))
+	var consentErr *ai.ConsentError
+	require.ErrorAs(t, svc.Recheck(ctx, &model), &consentErr)
+	assert.Equal(t, "api.openai.com", consentErr.Host)
 }
 
 // The daily token cap has a default, can be changed, and can be removed with 0.

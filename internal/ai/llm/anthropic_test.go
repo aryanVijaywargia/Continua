@@ -88,6 +88,8 @@ func TestAnthropicSendsTheTurnBackInOrder(t *testing.T) {
 			llm.ToolResult{CallID: "toolu_1", Content: `{"status":"error"}`},
 			llm.Text{Text: ""},
 		}},
+		{Role: llm.RoleAssistant, Parts: []llm.Part{llm.Text{Text: " \n"}, llm.Reasoning{Data: thinking}}},
+		userText("Go on."),
 	}})
 	require.NoError(t, err)
 	_, err = collect(t, stream)
@@ -105,8 +107,8 @@ func TestAnthropicSendsTheTurnBackInOrder(t *testing.T) {
 			{"type": "tool_use", "id": "toolu_1", "name": "get_trace_digest", "input": {"trace_id": "4f2a9c"}}
 		]},
 		{"role": "user", "content": [
-			{"type": "tool_result", "tool_use_id": "toolu_1", "content": "{\"status\":\"error\"}", "is_error": false,
-			 "cache_control": {"type": "ephemeral"}}
+			{"type": "tool_result", "tool_use_id": "toolu_1", "content": "{\"status\":\"error\"}", "is_error": false},
+			{"type": "text", "text": "Go on.", "cache_control": {"type": "ephemeral"}}
 		]}
 	]`, string(body.Messages))
 }

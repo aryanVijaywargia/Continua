@@ -112,6 +112,7 @@ func (s *Store) TryLock(ctx context.Context, key int64) (unlock func(), ok bool,
 
 // SQLSTATE codes that the store turns into its own errors.
 const (
+	sqlStateForeignKeyViolation  = "23503"
 	sqlStateUniqueViolation      = "23505"
 	sqlStateDeadlock             = "40P01"
 	sqlStateSerializationFailure = "40001"

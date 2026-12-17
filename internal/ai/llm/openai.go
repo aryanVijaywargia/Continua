@@ -118,15 +118,19 @@ func openAIMessages(system string, messages []Message) []openAIMessage {
 				out = append(out, openAIMessage{Role: "tool", Content: &content, ToolCallID: part.CallID})
 			}
 		}
-		content := text.String()
-		switch {
-		case message.Role == RoleUser && content == "":
+		next := openAIMessage{Role: string(message.Role), ToolCalls: calls}
+		if content := text.String(); strings.TrimSpace(content) != "" {
+			next.Content = &content
+		} else if len(calls) == 0 {
 			continue
-		case content == "" && len(calls) > 0:
-			out = append(out, openAIMessage{Role: string(message.Role), ToolCalls: calls})
-		default:
-			out = append(out, openAIMessage{Role: string(message.Role), Content: &content, ToolCalls: calls})
 		}
+		// The chat templates of some local models refuse two user messages in a row, which
+		// an empty answer between them leaves.
+		if n := len(out); n > 0 && message.Role == RoleUser && out[n-1].Role == next.Role {
+			*out[n-1].Content += "\n\n" + *next.Content
+			continue
+		}
+		out = append(out, next)
 	}
 	return out
 }

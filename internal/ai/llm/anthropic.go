@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // anthropicVersion is the API version the adapter speaks (the anthropic-version header).
@@ -88,17 +89,21 @@ func anthropicMessages(messages []Message) []anthropicMessage {
 	out := make([]anthropicMessage, 0, len(messages))
 	// last is the block that ends the conversation, a user message.
 	var last map[string]any
+	// end is the length of a message up to its last block that is no reasoning.
+	end := 0
 	add := func(content *[]any, block map[string]any) {
 		last = block
 		*content = append(*content, block)
+		end = len(*content)
 	}
 	for _, message := range messages {
 		content := make([]any, 0, len(message.Parts))
+		end = 0
 		for _, part := range message.Parts {
 			switch part := part.(type) {
 			case Text:
-				// The API rejects an empty text block.
-				if part.Text != "" {
+				// The API rejects a blank text block.
+				if strings.TrimSpace(part.Text) != "" {
 					add(&content, map[string]any{"type": "text", "text": part.Text})
 				}
 			case ToolCall:
@@ -113,7 +118,14 @@ func anthropicMessages(messages []Message) []anthropicMessage {
 				content = append(content, part.Data)
 			}
 		}
-		out = append(out, anthropicMessage{Role: message.Role, Content: content})
+		// The API rejects a message that is empty or ends with reasoning. The messages
+		// around one that drops out become one.
+		content = content[:end]
+		if n := len(out); n > 0 && out[n-1].Role == message.Role {
+			out[n-1].Content = append(out[n-1].Content, content...)
+		} else if end > 0 {
+			out = append(out, anthropicMessage{Role: message.Role, Content: content})
+		}
 	}
 	if last != nil {
 		last["cache_control"] = ephemeral

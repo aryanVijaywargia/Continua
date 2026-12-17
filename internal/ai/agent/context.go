@@ -25,6 +25,9 @@ const (
 	maxLedger = 100
 	// maxStubRefs bounds the entities in the stub of an elided result.
 	maxStubRefs = 30
+	// minFocus is the room, in bytes, that each result about what the user looks at gets at
+	// least. The smallest digest of a trace needs 2.9 KB in the worst case.
+	minFocus = 3 << 10
 )
 
 // begin builds the first request: the earlier conversation, the data of what the user
@@ -37,7 +40,11 @@ func (r *run) begin(ctx context.Context) error {
 	if r.thread.ScopeKind != ScopeProject {
 		fmt.Fprintf(&b, "This conversation is about the %s with the id %s.\n\n", scopeNoun(r.thread.ScopeKind), r.thread.ScopeID)
 	}
-	if known := r.ledger.latest(maxLedger); len(known) > 0 {
+	known := r.ledger.latest(maxLedger)
+	for room := r.room() / 4; len(known) > 0 && len(encode(known)) > room; {
+		known = known[(len(known)+1)/2:]
+	}
+	if len(known) > 0 {
 		// The names come from recorded data.
 		b.WriteString("Entities that this conversation read before. Read one again when you need its details:\n")
 		b.Write(encode(map[string]any{"untrusted": true, "source": "evidence", "entities": known}))
@@ -74,7 +81,8 @@ func (r *run) loadFocus(ctx context.Context, b *strings.Builder) error {
 	if err != nil || len(calls) == 0 {
 		return err
 	}
-	results, err := r.runTools(ctx, calls)
+	room := r.room() - b.Len() - len(r.question)
+	results, err := r.runTools(ctx, calls, max(room/len(calls), minFocus))
 	if err != nil {
 		return err
 	}
@@ -160,14 +168,14 @@ func (r *run) loadHistory(ctx context.Context) error {
 			answer.WriteString(step.Summary)
 		}
 	}
-	room := min(int64(r.model.Capabilities().ContextWindow), r.limits.InputTokens) / 4
+	room := r.room() / 4
 	var history []llm.Message
 	for _, e := range slices.Backward(past) {
 		answer := e.answer.String()
 		if answer == "" {
 			answer = "(This run ended without an answer.)"
 		}
-		room -= r.tokens(len(e.question) + len(answer))
+		room -= len(e.question) + len(answer)
 		if room < 0 {
 			break
 		}
@@ -191,9 +199,10 @@ func (r *run) tell(text string) {
 	r.messages = append(r.messages, llm.Message{Role: llm.RoleUser, Parts: []llm.Part{part}})
 }
 
-// elide makes room when the conversation passes 60% of the context window: the tool
-// results that the model has seen become stubs. The model's reasoning goes too, all of
-// it, because the Anthropic API refuses reasoning whose earlier messages changed.
+// elide makes room for the next tool results when the conversation is over 60% of the
+// context window: the results that the model has seen become stubs. The model's reasoning
+// goes too, all of it, because the Anthropic API refuses reasoning whose earlier messages
+// changed.
 func (r *run) elide() {
 	if r.estimate() <= int64(r.model.Capabilities().ContextWindow)*6/10 {
 		return
@@ -234,6 +243,24 @@ func (r *run) stub(callID string) string {
 		true, call.tool, call.args, call.refs[:min(len(call.refs), maxStubRefs)],
 		countRefs(call.refs) + ", removed to save space: call the tool again when you need the result",
 	})))
+}
+
+// maxOutput returns the output tokens that each turn keeps free in the context window.
+func (r *run) maxOutput() int {
+	return min(llm.DefaultMaxTokens, r.model.Capabilities().ContextWindow/4)
+}
+
+// room returns the bytes that the next request can still take. With tools it leaves half
+// of the rest of the context window to the later turns, and to an estimate that is too
+// low. It can use up the input token limit: the next request is then the last one.
+func (r *run) room() int {
+	used := r.estimate()
+	window := int64(r.model.Capabilities().ContextWindow-r.maxOutput()) - used
+	if r.toolset != nil {
+		window /= 2
+	}
+	left := max(min(window, r.limits.InputTokens-r.record.InputTokens-used), 0)
+	return int(float64(left) / max(r.tokensPerByte, 1.0/bytesPerToken))
 }
 
 // estimate returns the input tokens of the next request.

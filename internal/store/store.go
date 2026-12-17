@@ -85,7 +85,8 @@ type Store interface {
 	// ErrNotFound when the project has no such thread.
 	DeleteAIThread(ctx context.Context, scope Scope, id uuid.UUID) error
 	// CreateAIRun stores a new run with its first step, in one write transaction. The
-	// thread becomes the last used one, and gets title when it has none.
+	// thread becomes the last used one, and gets title when it has none. It fails with
+	// ErrNotFound when the thread is gone.
 	CreateAIRun(ctx context.Context, run *AIRun, title string, first *AIStep) error
 	// GetAIRun fails with ErrNotFound when no thread of the project has the run.
 	GetAIRun(ctx context.Context, scope Scope, id uuid.UUID) (AIRun, error)

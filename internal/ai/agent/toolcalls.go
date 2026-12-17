@@ -13,8 +13,15 @@ import (
 	"github.com/continua-ai/continua/internal/tools"
 )
 
-// maxParallel is the number of tool calls that a run makes at the same time.
-const maxParallel = 4
+const (
+	// maxParallel is the number of tool calls that a run makes at the same time.
+	maxParallel = 4
+	// minResult is the least room, in bytes, in which a tool result is of use.
+	minResult = 1 << 10
+	// noRoom refuses a call whose result would have less. It is short, because a turn can
+	// have many such calls.
+	noRoom = "not called, no room: ask for fewer calls"
+)
 
 // pastCall is a tool call of the conversation.
 type pastCall struct {
@@ -56,13 +63,18 @@ func callsOf(message *llm.Message) []llm.ToolCall {
 	return calls
 }
 
-// callTools makes the model's calls, as far as the limits of the run allow, and adds a
-// result for each one to the conversation.
+// callTools makes the model's calls, as far as the limits of the run and the room for
+// their results allow, and adds a result for each one to the conversation.
 func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 	results := make([]llm.Part, len(calls))
 	refuse := func(i int, why string) {
 		results[i] = llm.ToolResult{CallID: calls[i].ID, Content: string(encode(toolError{why})), IsError: true}
 	}
+	r.elide()
+	room := r.room()
+	r.full = room < minResult
+	// The refusals take room too.
+	room -= len(calls) * len(noRoom)
 	allowed := r.limits.ToolCalls - r.record.ToolCalls
 	if r.timeIsUp() {
 		allowed = 0
@@ -75,11 +87,13 @@ func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 			refuse(i, "the arguments are not a JSON object, or they were cut: send them again")
 		case int64(len(run)) >= allowed:
 			refuse(i, "not called: the limit of this run is reached")
+		case len(run) >= room/minResult:
+			refuse(i, noRoom)
 		default:
 			run, at = append(run, toolCall{ToolCall: call}), append(at, i)
 		}
 	}
-	ended, err := r.runTools(ctx, run)
+	ended, err := r.runTools(ctx, run, room/max(len(run), 1))
 	if err != nil {
 		return err
 	}
@@ -93,8 +107,10 @@ func (r *run) callTools(ctx context.Context, calls []llm.ToolCall) error {
 }
 
 // runTools makes the calls, at most maxParallel at a time, stores a step at the start and
-// the end of each one, and returns the results in the order of the calls.
-func (r *run) runTools(ctx context.Context, calls []toolCall) ([]toolResult, error) {
+// the end of each one, and returns the results, each of at most resultBytes, in the order
+// of the calls.
+func (r *run) runTools(ctx context.Context, calls []toolCall, resultBytes int) ([]toolResult, error) {
+	dispatcher := tools.NewDispatcher(r.router, tools.CapResults(resultBytes))
 	results := make([]toolResult, len(calls))
 	startSeq := make([]int64, len(calls))
 	ended := make(chan toolResult, len(calls))
@@ -113,7 +129,7 @@ func (r *run) runTools(ctx context.Context, calls []toolCall) ([]toolResult, err
 			started++
 			active++
 			go func() {
-				result := r.callTool(ctx, &call.ToolCall)
+				result := r.callTool(ctx, dispatcher, &call.ToolCall)
 				result.index = index
 				ended <- result
 			}()
@@ -145,12 +161,12 @@ type toolError struct {
 // callTool makes one call, in its own goroutine. Some work does not stop with its context,
 // such as a search that runs, so callTool does not wait for it after the timeout: the late
 // result goes nowhere.
-func (r *run) callTool(ctx context.Context, call *llm.ToolCall) toolResult {
+func (r *run) callTool(ctx context.Context, dispatcher *tools.Dispatcher, call *llm.ToolCall) toolResult {
 	start := time.Now()
 	ctx, stop := context.WithTimeout(ctx, r.toolTimeout)
 	defer stop()
 	answered := make(chan toolResult, 1)
-	go func() { answered <- r.readTool(ctx, call) }()
+	go func() { answered <- r.readTool(ctx, dispatcher, call) }()
 	var result toolResult
 	select {
 	case result = <-answered:
@@ -166,13 +182,13 @@ func (r *run) callTool(ctx context.Context, call *llm.ToolCall) toolResult {
 
 // readTool reads the answer of a tool. Every result passes here, with the redactor of the
 // run and the context that the endpoint gets (#698).
-func (r *run) readTool(ctx context.Context, call *llm.ToolCall) (result toolResult) {
+func (r *run) readTool(ctx context.Context, dispatcher *tools.Dispatcher, call *llm.ToolCall) (result toolResult) {
 	defer func() {
 		if p := recover(); p != nil {
 			result = failedCall(panicError(ctx, p).Error())
 		}
 	}()
-	raw, err := r.tools.Call(ctx, r.projectID, call.Name, call.Input)
+	raw, err := dispatcher.Call(ctx, r.projectID, call.Name, call.Input)
 	var refs []tools.Ref
 	if err == nil {
 		// Call knows the tool, so Lookup does.

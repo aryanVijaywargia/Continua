@@ -107,6 +107,8 @@ func TestOpenAISendsToolResultsAsToolMessages(t *testing.T) {
 			llm.ToolResult{CallID: "call_2", Content: "no such trace", IsError: true},
 			llm.Text{Text: "Be brief."},
 		}},
+		{Role: llm.RoleAssistant, Parts: []llm.Part{llm.Text{Text: " \n"}}},
+		userText("Go on."),
 	}})
 	require.NoError(t, err)
 	_, err = collect(t, stream)
@@ -124,7 +126,7 @@ func TestOpenAISendsToolResultsAsToolMessages(t *testing.T) {
 		]},
 		{"role": "tool", "tool_call_id": "call_1", "content": "digest"},
 		{"role": "tool", "tool_call_id": "call_2", "content": "no such trace"},
-		{"role": "user", "content": "Be brief."}
+		{"role": "user", "content": "Be brief.\n\nGo on."}
 	]`, string(body.Messages))
 }
 

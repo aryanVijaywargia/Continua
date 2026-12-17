@@ -112,6 +112,15 @@ func TestStores_AIThreadsAndRunsStayInTheirProject(t *testing.T) {
 	assert.Equal(t, []store.AIRun{run}, utcRuns(got))
 }
 
+// A thread can go away between the check of a request and its run.
+func TestStores_CreateAIRunNeedsItsThread(t *testing.T) {
+	s := testutil.NewStore(t)
+	now := aiNow()
+	run := store.AIRun{ID: uuid.New(), ThreadID: uuid.New(), Mode: "fast", Status: "running", StartedAt: now}
+	first := store.AIStep{RunID: run.ID, Seq: 1, ThreadID: run.ThreadID, Kind: "user", Summary: "Why?", CreatedAt: now}
+	require.ErrorIs(t, s.CreateAIRun(context.Background(), &run, "Why?", &first), store.ErrNotFound)
+}
+
 func TestStores_SaveAIRunStoresTheRunItsStepsAndTheUsage(t *testing.T) {
 	s := testutil.NewStore(t)
 	ctx := context.Background()

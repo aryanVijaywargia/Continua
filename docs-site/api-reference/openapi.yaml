@@ -2970,6 +2970,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/AIBodyTooLarge'
   /api/ai/settings/test:
     post:
       operationId: testAISettings
@@ -3091,6 +3093,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/AIRemoteChange'
+        '413':
+          $ref: '#/components/responses/AIBodyTooLarge'
   /api/ai/threads/{id}:
     get:
       operationId: getAIThread
@@ -3177,6 +3181,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/AIBodyTooLarge'
         '429':
           description: |
             The server works on two runs already (code `too_many_runs`), or the runs of
@@ -3259,6 +3265,12 @@ components:
             type: string
     AINotFound:
       description: The project has no such thread or run
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AIBodyTooLarge:
+      description: The request body has more than 256 KB, with code `body_too_large`
       content:
         application/json:
           schema:
@@ -3836,6 +3848,7 @@ components:
             - tool_calls
             - input_tokens
             - output_tokens
+            - context_window
             - time
             - daily_tokens
     AIEntity:

@@ -36,12 +36,13 @@ const (
 
 // Defines values for AIRunEventReason.
 const (
-	DailyTokens  AIRunEventReason = "daily_tokens"
-	InputTokens  AIRunEventReason = "input_tokens"
-	OutputTokens AIRunEventReason = "output_tokens"
-	Time         AIRunEventReason = "time"
-	ToolCalls    AIRunEventReason = "tool_calls"
-	Turns        AIRunEventReason = "turns"
+	ContextWindow AIRunEventReason = "context_window"
+	DailyTokens   AIRunEventReason = "daily_tokens"
+	InputTokens   AIRunEventReason = "input_tokens"
+	OutputTokens  AIRunEventReason = "output_tokens"
+	Time          AIRunEventReason = "time"
+	ToolCalls     AIRunEventReason = "tool_calls"
+	Turns         AIRunEventReason = "turns"
 )
 
 // Defines values for AIRunEventType.
@@ -2946,6 +2947,9 @@ type ServerName = string
 
 // StepSeq defines model for StepSeq.
 type StepSeq = int64
+
+// AIBodyTooLarge defines model for AIBodyTooLarge.
+type AIBodyTooLarge = Error
 
 // AINotFound defines model for AINotFound.
 type AINotFound = Error

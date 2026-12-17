@@ -36,6 +36,8 @@ func (m *scriptedModels) Model(context.Context, uuid.UUID, bool) (ai.Model, erro
 	return m.model, nil
 }
 
+func (m *scriptedModels) Recheck(context.Context, *ai.Model) error { return nil }
+
 // aiWorld is an HTTP server with a scripted model, on the production router.
 type aiWorld struct {
 	server  *Server
@@ -386,6 +388,10 @@ func TestAIThreadEndpoints(t *testing.T) {
 		assert.Equal(t, want, callAI[Error](t, w, http.MethodPost, runs, body, http.StatusBadRequest).Code)
 	}
 	callAI[Error](t, w, http.MethodGet, "/api/ai/threads?scope_kind=galaxy", "", http.StatusBadRequest)
+	long := `{"message":"` + strings.Repeat("x", maxAIBody) + `","mode":"fast"}`
+	for path, method := range map[string]string{runs: http.MethodPost, "/api/ai/threads": http.MethodPost, "/api/ai/settings": http.MethodPut} {
+		assert.Equal(t, "body_too_large", callAI[Error](t, w, method, path, long, http.StatusRequestEntityTooLarge).Code)
+	}
 	callAI[Error](t, w, http.MethodPost, "/api/ai/threads", `{"scope_kind":"trace"}`, http.StatusBadRequest)
 
 	started, ok := readEvents(t, w.request(context.Background(), t, http.MethodPost, runs, askFast, w.project.ID)).next(t)

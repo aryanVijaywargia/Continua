@@ -14,11 +14,15 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 )
 
+// maxAIBody bounds the body of an AI request: the longest question (32 KB) has at most
+// six times its size as JSON.
+const maxAIBody = 256 << 10
+
 // aiMiddleware answers 404 for every /api/ai route on a server without AI: one that
 // runs without CONTINUA_AI_PREVIEW or with CONTINUA_AI_DISABLED. Without
 // CONTINUA_AUTH_TOKEN, it lets only this machine change the AI setup, use the stored key
 // or start a run: a client that could set the base URL and then run a test would get the
-// key.
+// key. It bounds the body of each request.
 func aiMiddleware(server *Server) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +39,7 @@ func aiMiddleware(server *Server) func(http.Handler) http.Handler {
 					"AI settings and threads change only from this machine, or with CONTINUA_AUTH_TOKEN set")
 				return
 			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxAIBody)
 			next.ServeHTTP(w, r)
 		})
 	}

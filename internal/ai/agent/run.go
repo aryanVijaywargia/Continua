@@ -6,7 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"regexp"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,7 +20,6 @@ import (
 	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/tools"
 )
 
 const (
@@ -41,12 +44,13 @@ const (
 
 // The limits that end a run with the status budget.
 const (
-	reasonTurns        = "turns"
-	reasonToolCalls    = "tool_calls"
-	reasonInputTokens  = "input_tokens"
-	reasonOutputTokens = "output_tokens"
-	reasonTime         = "time"
-	reasonDailyTokens  = "daily_tokens"
+	reasonTurns         = "turns"
+	reasonToolCalls     = "tool_calls"
+	reasonInputTokens   = "input_tokens"
+	reasonOutputTokens  = "output_tokens"
+	reasonContextWindow = "context_window"
+	reasonTime          = "time"
+	reasonDailyTokens   = "daily_tokens"
 )
 
 // details is the Data of a step: the fields of its event that have no column. Its names
@@ -79,8 +83,9 @@ type usage struct {
 // fields, except those that other goroutines need to follow and stop it.
 type run struct {
 	store       store.Store
+	models      Models
 	model       ai.Model
-	tools       *tools.Dispatcher
+	router      http.Handler
 	toolTimeout time.Duration
 	projectID   uuid.UUID
 	thread      store.AIThread
@@ -104,8 +109,9 @@ type run struct {
 	// tokensPerByte is the ratio of the last request, to estimate the next one.
 	tokensPerByte float64
 	// past holds the tool calls by call id, for elision.
-	past     map[string]pastCall
-	answered bool
+	past map[string]pastCall
+	// full reports that the context window has no room for another tool result.
+	full bool
 
 	cancel context.CancelCauseFunc
 	done   chan struct{}
@@ -129,10 +135,10 @@ func (r *run) notify() {
 }
 
 // create stores the run with its first step.
-func (r *run) create(ctx context.Context, req *Request) error {
+func (r *run) create(ctx context.Context) error {
 	r.seq = 1
-	return r.store.CreateAIRun(ctx, &r.record, titleOf(req.Message), &store.AIStep{
-		RunID: r.record.ID, Seq: r.seq, ThreadID: r.record.ThreadID, Kind: KindUser, Summary: req.Message,
+	return r.store.CreateAIRun(ctx, &r.record, titleOf(r.question), &store.AIStep{
+		RunID: r.record.ID, Seq: r.seq, ThreadID: r.record.ThreadID, Kind: KindUser, Summary: r.question,
 		Data: encode(details{
 			Mode: r.record.Mode, Provider: r.record.Provider, Model: r.record.Model, Limits: &r.limits,
 		}),
@@ -150,7 +156,9 @@ func (r *run) save(ctx context.Context, tokens *store.AIUsage, steps ...store.AI
 		r.seq++
 		steps[i].Seq = r.seq
 		steps[i].RunID, steps[i].ThreadID, steps[i].CreatedAt = r.record.ID, r.record.ThreadID, now
+		steps[i].Tool, steps[i].Summary = replaceNUL(steps[i].Tool), replaceNUL(steps[i].Summary)
 	}
+	r.record.Error = replaceNUL(r.record.Error)
 	if err := r.store.SaveAIRun(ctx, &r.record, tokens, steps...); err != nil {
 		return fmt.Errorf("store the run: %w", err)
 	}
@@ -219,7 +227,8 @@ func (r *run) usage() *usage {
 
 // work runs model turns and their tool calls until the model answers. It returns the
 // limit that ended the run, or "". At a limit of the run the model gets one last turn
-// without tools; at the daily token cap it gets none.
+// without tools; at the daily token cap, or when the user withdraws the consent, it gets
+// none.
 func (r *run) work(ctx context.Context) (reason string, err error) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -229,21 +238,30 @@ func (r *run) work(ctx context.Context) (reason string, err error) {
 	if err := r.begin(ctx); err != nil {
 		return "", err
 	}
-	if r.record.Mode == ModePro {
-		if _, err := r.turn(ctx, KindPlan, true); err != nil {
+	plan := r.record.Mode == ModePro
+	for {
+		if err := r.models.Recheck(ctx, &r.model); err != nil {
 			return "", err
 		}
-		r.tell(planStart)
-	}
-	for {
 		if over, err := overDailyCap(ctx, r.store, &r.model); err != nil {
 			return "", err
 		} else if over {
 			return reasonDailyTokens, nil
 		}
-		r.elide()
-		reason := r.limitReached()
-		if reason != "" && r.toolset != nil {
+		if plan {
+			if _, err := r.turn(ctx, KindPlan, true); err != nil {
+				return "", err
+			}
+			r.tell(planStart)
+			plan = false
+			continue
+		}
+		// A model without tools has only the one turn.
+		reason := ""
+		if r.toolset != nil {
+			reason = r.limitReached()
+		}
+		if reason != "" {
 			r.tell(lastTurnRequest)
 		}
 		turn, err := r.turn(ctx, KindText, reason != "")
@@ -259,15 +277,22 @@ func (r *run) work(ctx context.Context) (reason string, err error) {
 		switch {
 		case turn.Stop == llm.StopMaxTokens && reason == "":
 			return reasonOutputTokens, nil
-		case !r.answered && reason == "":
+		case reason == "" && !slices.ContainsFunc(turn.Message.Parts, isAnswer):
 			return "", errors.New("the model returned an empty answer")
 		}
 		return reason, nil
 	}
 }
 
-// limitReached returns the limit of the run that leaves only the last turn, or "". The
-// last turn can pass the input token limit, by less than one turn.
+// isAnswer reports that part is text to read.
+func isAnswer(part llm.Part) bool {
+	text, ok := part.(llm.Text)
+	return ok && strings.TrimSpace(text.Text) != ""
+}
+
+// limitReached returns the limit of the run that leaves only the last turn, or "". A
+// request with tools must leave input tokens for that turn, which sends the conversation
+// again.
 func (r *run) limitReached() string {
 	switch {
 	case r.turns >= r.limits.Turns:
@@ -276,8 +301,10 @@ func (r *run) limitReached() string {
 		return reasonToolCalls
 	case r.timeIsUp():
 		return reasonTime
-	case r.record.InputTokens+r.estimate() > r.limits.InputTokens:
+	case r.record.InputTokens+2*r.estimate() > r.limits.InputTokens:
 		return reasonInputTokens
+	case r.full || r.estimate()+int64(r.maxOutput()) > int64(r.model.Capabilities().ContextWindow):
+		return reasonContextWindow
 	}
 	return ""
 }
@@ -289,15 +316,21 @@ func (r *run) timeIsUp() bool {
 // turn sends the conversation to the model, stores its text as steps of the kind while
 // it streams, and adds its message to the conversation.
 func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn, error) {
+	window := r.model.Capabilities().ContextWindow
+	maxTokens := min(r.maxOutput(), window-int(r.estimate()))
+	if maxTokens <= 0 {
+		return llm.Turn{}, fmt.Errorf("the conversation does not fit in the context window of the model, %d tokens", window)
+	}
 	r.turns++
 	request := &llm.Request{
-		System: systemPrompt, Messages: r.messages, Tools: r.toolset, NoToolCalls: noToolCalls,
-		MaxTokens: min(llm.DefaultMaxTokens, r.model.Capabilities().ContextWindow/4),
+		System: systemPrompt, Messages: r.messages, Tools: r.toolset, NoToolCalls: noToolCalls, MaxTokens: maxTokens,
 	}
 	requestBytes := r.promptBytes + sizeOf(r.messages)
-	if r.model.Remote {
+	if r.model.RemoteHost != "" {
+		// The provider wrote the assistant messages itself, except the answers of earlier
+		// runs, which the first request holds.
 		for i := r.sent; i < len(r.messages); i++ {
-			if r.messages[i].Role == llm.RoleUser {
+			if r.sent == 0 || r.messages[i].Role == llm.RoleUser {
 				r.record.EgressBytes += int64(sizeOf(r.messages[i : i+1]))
 			}
 		}
@@ -328,13 +361,20 @@ func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn
 				// Ollama's models can call a tool anyway. The call gets no result.
 				continue
 			}
-			var args map[string]json.RawMessage
-			if err := json.Unmarshal(call.Input, &args); err != nil {
-				// Such as a call that the output limit cut. No API takes it back as it is.
-				r.past[call.ID] = pastCall{invalid: true}
-				call.Input = json.RawMessage(`{}`)
-				part = call
+			if _, used := r.past[call.ID]; used {
+				// Some local servers count the calls of each turn from 0.
+				call.ID = fmt.Sprintf("%s_%d", call.ID, len(r.past))
 			}
+			var args map[string]json.RawMessage
+			err := json.Unmarshal(call.Input, &args)
+			invalid := err != nil || args == nil
+			if invalid {
+				// Such as null, or a call that the output limit cut. No API takes it back.
+				call.Input = json.RawMessage(`{}`)
+			}
+			r.past[call.ID] = pastCall{invalid: invalid}
+			call.Input = jsonEscape.ReplaceAllFunc(call.Input, replaceNULEscape)
+			part = call
 		}
 		parts = append(parts, part)
 	}
@@ -343,6 +383,17 @@ func (r *run) turn(ctx context.Context, kind string, noToolCalls bool) (llm.Turn
 		r.messages = append(r.messages, turn.Message)
 	}
 	return turn, nil
+}
+
+// jsonEscape matches each escape sequence of a JSON text.
+var jsonEscape = regexp.MustCompile(`\\(?:u0000|.)`)
+
+// replaceNULEscape is replaceNUL for a match of jsonEscape.
+func replaceNULEscape(escape []byte) []byte {
+	if string(escape) == `\u0000` {
+		return []byte(`\ufffd`)
+	}
+	return escape
 }
 
 // read stores the text of the stream and returns the turn and the size of its text. stop
@@ -422,7 +473,6 @@ func (r *run) saveText(ctx context.Context, kind, text string, final bool) (stri
 		steps = append(steps, store.AIStep{Kind: KindEvidence, EntityIDs: encode(checked.cited[i : i+1])})
 	}
 	r.record.BadCitations += checked.bad
-	r.answered = r.answered || kind == KindText
 	return checked.rest, r.save(ctx, nil, append(steps, store.AIStep{Kind: kind, Summary: checked.text})...)
 }
 

@@ -21,7 +21,6 @@ import (
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/tools"
 )
 
 // The modes of a run. Fast runs on the fast model, when one is configured.
@@ -69,6 +68,7 @@ var (
 // Models gives out the configured model. *ai.Service implements it.
 type Models interface {
 	Model(ctx context.Context, projectID uuid.UUID, fast bool) (ai.Model, error)
+	Recheck(ctx context.Context, model *ai.Model) error
 }
 
 // limits bound the work of one run.
@@ -166,7 +166,8 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 	if !ok {
 		return store.AIRun{}, fmt.Errorf("%w: mode %q: want %s or %s", ErrInvalidRequest, req.Mode, ModeFast, ModePro)
 	}
-	if strings.TrimSpace(req.Message) == "" || len(req.Message) > maxMessage {
+	question := replaceNUL(req.Message)
+	if strings.TrimSpace(question) == "" || len(question) > maxMessage {
 		return store.AIRun{}, fmt.Errorf("%w: the message must have 1 to %d bytes of text", ErrInvalidRequest, maxMessage)
 	}
 	thread, err := r.store.GetAIThread(ctx, store.BoundScope(projectID), threadID)
@@ -191,23 +192,19 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 		return store.AIRun{}, ErrDailyCap
 	}
 
-	// A turn can have 4 results, and a model without tools has at most 3 in its only one.
-	resultBytes := caps.ContextWindow * bytesPerToken / 8
-	if !caps.Tools {
-		resultBytes *= 2
-	}
 	id, err := uuid.NewV7()
 	if err != nil {
 		return store.AIRun{}, fmt.Errorf("new run id: %w", err)
 	}
 	job := &run{
 		store:         r.store,
+		models:        r.models,
 		model:         model,
-		tools:         tools.NewDispatcher(r.router, tools.CapResults(resultBytes)),
+		router:        r.router,
 		toolTimeout:   r.toolTimeout,
 		projectID:     projectID,
 		thread:        thread,
-		question:      req.Message,
+		question:      question,
 		focus:         focus,
 		limits:        budget,
 		ledger:        newLedger(),
@@ -236,7 +233,7 @@ func (r *Runner) Start(ctx context.Context, projectID, threadID uuid.UUID, req *
 		return store.AIRun{}, err
 	}
 	started := job.record
-	if err := job.create(ctx, req); err != nil {
+	if err := job.create(ctx); err != nil {
 		cancel(nil)
 		r.release(job)
 		return store.AIRun{}, fmt.Errorf("store the run: %w", err)
@@ -404,6 +401,11 @@ func overDailyCap(ctx context.Context, s store.Store, model *ai.Model) (bool, er
 // today returns the UTC day of store.AIUsage.
 func today() string {
 	return time.Now().UTC().Format(time.DateOnly)
+}
+
+// replaceNUL replaces the NUL character, which Postgres refuses in a text.
+func replaceNUL(text string) string {
+	return strings.ReplaceAll(text, "\x00", "\uFFFD")
 }
 
 // titleOf returns the first line of message as the title of a thread.

@@ -83,7 +83,9 @@ func (s *Store) CreateAIRun(ctx context.Context, run *store.AIRun, title string,
 			Provider:  run.Provider,
 			Model:     run.Model,
 			StartedAt: started,
-		}); err != nil {
+		}); isForeignKeyViolation(err) {
+			return store.ErrNotFound
+		} else if err != nil {
 			return err
 		}
 		if err := tx.q.TouchAIThread(ctx, platformsqlite.TouchAIThreadParams{ID: run.ThreadID, Title: title, Now: started}); err != nil {

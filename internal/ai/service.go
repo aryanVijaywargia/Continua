@@ -328,8 +328,8 @@ type Model struct {
 	// ProviderName and Name are the provider and the model, such as "anthropic".
 	ProviderName string
 	Name         string
-	// Remote reports that the provider is not on this machine.
-	Remote bool
+	// RemoteHost is the host of the provider when it is not this machine.
+	RemoteHost string
 	// Redact and DailyTokenCap are as in Settings.
 	Redact        bool
 	DailyTokenCap int64
@@ -359,10 +359,25 @@ func (s *Service) Model(ctx context.Context, projectID uuid.UUID, fast bool) (Mo
 		Provider:      provider,
 		ProviderName:  cfg.provider,
 		Name:          name,
-		Remote:        remoteHost(cfg.baseURL) != "",
+		RemoteHost:    remoteHost(cfg.baseURL),
 		Redact:        cfg.redacts(projectID),
 		DailyTokenCap: dailyCap,
 	}, nil
+}
+
+// Recheck reads the settings that can stop a run on m again: it sets DailyTokenCap, and
+// it fails with a *ConsentError when the user no longer agrees to send data to
+// RemoteHost.
+func (s *Service) Recheck(ctx context.Context, m *Model) error {
+	cfg, err := s.load(ctx)
+	if err != nil {
+		return err
+	}
+	if m.RemoteHost != "" && cfg.stored[consentPrefix+m.RemoteHost] == "" {
+		return &ConsentError{Host: m.RemoteHost}
+	}
+	m.DailyTokenCap, err = cfg.dailyTokenCap()
+	return err
 }
 
 // provider builds the model of cfg. It fails with a *ConsentError while the user has not

@@ -176,6 +176,7 @@ class Reason(Enum):
     tool_calls = "tool_calls"
     input_tokens = "input_tokens"
     output_tokens = "output_tokens"
+    context_window = "context_window"
     time = "time"
     daily_tokens = "daily_tokens"
 

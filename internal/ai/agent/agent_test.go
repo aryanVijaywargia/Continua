@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -55,12 +56,20 @@ func runStacks() string {
 // traceID is the one trace of the fake API.
 var traceID = uuid.MustParse("0192f3a1-7c00-7000-8000-000000000001")
 
-// models gives out one model.
+// models gives out one model. recheck is what Recheck returns, nil for no error.
 type models struct {
-	model ai.Model
+	model   ai.Model
+	recheck func() error
 }
 
 func (m *models) Model(context.Context, uuid.UUID, bool) (ai.Model, error) { return m.model, nil }
+
+func (m *models) Recheck(context.Context, *ai.Model) error {
+	if m.recheck == nil {
+		return nil
+	}
+	return m.recheck()
+}
 
 // world is a runner with a scripted model, a real store and a fake API for the tools.
 type world struct {
@@ -81,7 +90,7 @@ func newWorld(t *testing.T, turns ...llmtest.Turn) *world {
 		project: testutil.CreateProject(t, s),
 	}
 	// The name keeps the usage of one test apart from the others on a shared database.
-	w.models = &models{model: ai.Model{Provider: w.script, ProviderName: "fake", Name: t.Name(), Remote: true}}
+	w.models = &models{model: ai.Model{Provider: w.script, ProviderName: "fake", Name: t.Name(), RemoteHost: "api.example.com"}}
 	w.Runner = NewRunner(s, w.models, w.api)
 	t.Cleanup(w.Stop)
 	trace := map[string]any{"id": traceID, "name": "checkout", "status": "failed"}
@@ -491,7 +500,7 @@ func TestLimitsEndTheRunWithOneLastTurn(t *testing.T) {
 	}{
 		{name: "turns", reason: reasonTurns, limits: limits{2, 100, 1 << 40, 60}, calls: 1, turns: 2},
 		{name: "tool calls", reason: reasonToolCalls, limits: limits{100, 3, 1 << 40, 60}, calls: 2, turns: 2},
-		{name: "input tokens", reason: reasonInputTokens, limits: limits{100, 100, 50_000, 60}, calls: 1, input: 20_000, turns: 2},
+		{name: "input tokens", reason: reasonInputTokens, limits: limits{100, 100, 50_000, 60}, calls: 1, input: 15_000, turns: 2},
 		{name: "time", reason: reasonTime, limits: limits{100, 100, 1 << 40, 0}, calls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -662,6 +671,230 @@ func TestRecoverInterruptsTheRunsOfADeadServer(t *testing.T) {
 	assert.Equal(t, statusDone, run.Status, "a later Recover leaves the runs of this server alone")
 }
 
+// However many large results a turn asks for, no request passes the context window, the
+// run stays under its input token limit, and each call has its result.
+func TestResultsOfATurnShareTheRoom(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		mode          string
+		calls, window int
+	}{
+		{ModeFast, 6, 200_000}, {ModePro, 20, 200_000}, {ModePro, 60, 200_000},
+		{ModeFast, 6, 8192}, {ModePro, 20, 8192}, {ModePro, 60, 8192},
+	} {
+		t.Run(fmt.Sprintf("%d calls in %d tokens", tc.calls, tc.window), func(t *testing.T) {
+			t.Parallel()
+			asks := llmtest.Turn{Text: []string{"So far so good."}}
+			for range tc.calls {
+				asks.ToolCalls = append(asks.ToolCalls, llmtest.Call("list_sessions", fmt.Sprintf(`{"user_id":%q}`, uuid.New())))
+			}
+			turns := []llmtest.Turn{asks, {Text: []string{"Done."}}}
+			if tc.mode == ModePro {
+				turns = append([]llmtest.Turn{{Text: []string{"1. Read."}}}, turns...)
+			}
+			w := newWorld(t, turns...)
+			w.script.Caps.ContextWindow = tc.window
+			sessions := make([]any, 400)
+			for i := range sessions {
+				sessions[i] = map[string]any{"id": uuid.New(), "name": "checkout"}
+			}
+			w.api.HandleFunc("GET /api/sessions", func(rw http.ResponseWriter, _ *http.Request) {
+				answer(rw, http.StatusOK, map[string]any{"sessions": sessions})
+			})
+			run, _ := w.ask(t, &Request{Message: "Why?", Mode: tc.mode})
+
+			assert.Empty(t, run.Error)
+			assert.LessOrEqual(t, run.InputTokens, w.limits[tc.mode].InputTokens)
+			requests := w.script.Requests()
+			require.Len(t, requests, len(turns))
+			for i := range requests {
+				size := (promptBytes() + sizeOf(requests[i].Messages)) / bytesPerToken
+				assert.LessOrEqual(t, size+requests[i].MaxTokens, tc.window)
+				assert.GreaterOrEqual(t, requests[i].MaxTokens, 1000)
+			}
+			last := requests[len(requests)-1]
+			calls, results := callsOf(&last.Messages[len(last.Messages)-2]), toolResults(&last)
+			require.Len(t, results, tc.calls)
+			var made int64
+			for i, result := range results {
+				assert.Equal(t, calls[i].ID, result.CallID)
+				if result.IsError {
+					assert.Contains(t, result.Content, "ask for fewer calls")
+					continue
+				}
+				made++
+				assert.Contains(t, result.Content, `"name":"checkout"`)
+			}
+			assert.Equal(t, run.ToolCalls, made, "a refused call does not count")
+			if tc.window == 200_000 {
+				assert.Equal(t, int64(tc.calls), made)
+			}
+		})
+	}
+}
+
+// A full context window ends the run with one last turn, also when the model goes on to
+// ask for too much.
+func TestAFullWindowEndsTheRun(t *testing.T) {
+	t.Parallel()
+	for _, calls := range []int{1, 20, 60} {
+		t.Run(fmt.Sprintf("%d calls", calls), func(t *testing.T) {
+			t.Parallel()
+			asks := llmtest.Turn{Text: []string{"What I know so far."}}
+			for range calls {
+				asks.ToolCalls = append(asks.ToolCalls, llmtest.Call("list_sessions", fmt.Sprintf(`{"user_id":%q}`, uuid.New())))
+			}
+			w := newWorld(t, slices.Repeat([]llmtest.Turn{asks}, 30)...)
+			w.script.Caps.ContextWindow = 8192
+			w.api.HandleFunc("GET /api/sessions", func(rw http.ResponseWriter, _ *http.Request) {
+				answer(rw, http.StatusOK, map[string]any{"sessions": []any{map[string]any{"id": uuid.New(), "name": strings.Repeat("n", 9000)}}})
+			})
+			run, steps := w.ask(t, &Request{Message: "Why?", Mode: ModePro, Focus: Focus{TraceID: traceID}})
+			assert.Equal(t, statusBudget, run.Status, run.Error)
+			assert.Equal(t, reasonContextWindow, dataOf(t, &steps[len(steps)-1]).Reason)
+			requests := w.script.Requests()
+			last := requests[len(requests)-1]
+			assert.True(t, last.NoToolCalls)
+			assert.GreaterOrEqual(t, last.MaxTokens, 1000)
+		})
+	}
+}
+
+// What the user looks at, the earlier conversation and its entities also leave room for
+// the answer in a small context window. A question that does not fit fails the run.
+func TestTheFirstRequestFitsASmallWindow(t *testing.T) {
+	t.Parallel()
+	call := llmtest.Call("list_spans", fmt.Sprintf(`{"id":%q}`, traceID))
+	answered := llmtest.Turn{Text: []string{strings.Repeat("It failed. ", 100)}}
+	w := newWorld(t, llmtest.Turn{ToolCalls: []llm.ToolCall{call}}, answered, answered)
+	w.api = http.NewServeMux()
+	w.router = w.api
+	spans := make([]any, 100)
+	for i := range spans {
+		spans[i] = map[string]any{"trace_id": traceID, "span_id": fmt.Sprintf("s%d", i), "name": "charge"}
+	}
+	for _, route := range []string{"GET /api/traces/{id}/spans", "GET /api/traces/{id}/digest"} {
+		w.api.HandleFunc(route, func(rw http.ResponseWriter, _ *http.Request) {
+			answer(rw, http.StatusOK, map[string]any{"trace": map[string]any{"id": traceID}, "spans": spans, "failing_spans": spans})
+		})
+	}
+	w.ask(t, fast("Why did it fail?"))
+	w.script.Caps.ContextWindow = 8192
+	run, _ := w.ask(t, &Request{Message: "Are you sure?", Mode: ModeFast, Focus: Focus{TraceID: traceID}})
+
+	assert.Equal(t, statusDone, run.Status, run.Error)
+	requests := w.script.Requests()
+	require.Len(t, requests, 3)
+	assert.LessOrEqual(t, (promptBytes()+sizeOf(requests[2].Messages))/bytesPerToken+requests[2].MaxTokens, 8192)
+	assert.Contains(t, allText(&requests[2]), `"failing_spans":[{`)
+
+	run, _ = w.ask(t, fast(strings.Repeat("What is this? ", 1000)))
+	assert.Equal(t, statusFailed, run.Status)
+	assert.Contains(t, run.Error, "does not fit in the context window")
+	assert.Len(t, w.script.Requests(), 3)
+}
+
+// Some local servers count the calls of each turn from 0. Each call still has its own
+// result, also when an earlier one with its id was invalid or is elided.
+func TestCallIDsCanRepeat(t *testing.T) {
+	t.Parallel()
+	call := func(name, args string) llmtest.Turn {
+		return llmtest.Turn{ToolCalls: []llm.ToolCall{{ID: "call_0", Name: name, Input: json.RawMessage(args)}}}
+	}
+	w := newWorld(t,
+		call("list_spans", `{"id":`), call("list_spans", `null`),
+		call("list_spans", fmt.Sprintf(`{"id":%q}`, traceID)), call("get_trace", fmt.Sprintf(`{"id":%q}`, traceID)),
+		llmtest.Turn{Text: []string{"It failed."}},
+	)
+	w.limits[ModeFast] = limits{5, 6, 1 << 40, 60}
+	run, _ := w.ask(t, fast("Why?"))
+
+	assert.Equal(t, statusDone, run.Status)
+	assert.Equal(t, int64(2), run.ToolCalls)
+	requests := w.script.Requests()
+	require.Len(t, requests, 5)
+	messages := requests[4].Messages
+	require.Len(t, messages, 9)
+	seen := map[string]bool{}
+	for i, want := range []string{"not a JSON object", "not a JSON object", `"span_id":"s1"`, `"name":"checkout"`} {
+		call, result := callsOf(&messages[2*i+1])[0], messages[2*i+2].Parts[0].(llm.ToolResult)
+		assert.Equal(t, call.ID, result.CallID)
+		assert.Contains(t, result.Content, want)
+		assert.Equal(t, i < 2, result.IsError)
+		assert.False(t, seen[call.ID], "the id of a call names it in the whole conversation")
+		seen[call.ID] = true
+	}
+}
+
+// A run is done when its last turn answers. Text before a tool call is no answer.
+func TestAnEmptyLastTurnIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	for name, last := range map[string]llmtest.Turn{"no text": {}, "blank text": {Text: []string{" \n"}}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t,
+				llmtest.Turn{Text: []string{"Let me look."}, ToolCalls: []llm.ToolCall{llmtest.Call("list_spans", fmt.Sprintf(`{"id":%q}`, traceID))}},
+				last,
+			)
+			run, _ := w.ask(t, fast("Why?"))
+			assert.Equal(t, statusFailed, run.Status)
+			assert.Equal(t, "the model returned an empty answer", run.Error)
+		})
+	}
+}
+
+// Postgres refuses the NUL character, which JSON can carry in a question, a title, the
+// text of a model and the arguments of a call.
+func TestNULIsReplaced(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newWorld(t,
+		llmtest.Turn{ToolCalls: []llm.ToolCall{llmtest.Call("list_\x00", `{}`), llmtest.Call("list_sessions", `{"user_id":"\\u0000\u0000\u0000"}`)}},
+		llmtest.Turn{Text: []string{"It \x00failed."}},
+	)
+	var user string
+	w.api.HandleFunc("GET /api/sessions", func(rw http.ResponseWriter, r *http.Request) {
+		user = r.URL.Query().Get("user_id")
+		answer(rw, http.StatusOK, map[string]any{"sessions": []any{}})
+	})
+	run, steps := w.ask(t, fast("Why\x00?"))
+	assert.Equal(t, statusDone, run.Status, run.Error)
+	assert.Equal(t, "Why\uFFFD?", steps[0].Summary)
+	assert.Equal(t, "It \uFFFDfailed.", textOf(steps))
+	assert.Equal(t, `\u0000`+"\uFFFD\uFFFD", user, "an escaped backslash is no NUL")
+
+	thread, err := w.CreateThread(ctx, w.project.ID, ScopeProject, uuid.Nil, "a\x00b")
+	require.NoError(t, err)
+	assert.Equal(t, "a\uFFFDb", thread.Title)
+
+	w.script = llmtest.New(llmtest.Turn{Err: &llm.APIError{StatusCode: 500, Message: "a\x00b"}})
+	w.models.model.Provider = w.script
+	run, _ = w.ask(t, fast("Why?"))
+	assert.Contains(t, run.Error, "a\uFFFDb")
+}
+
+// A run asks before each request if the user still agrees to send data to the provider.
+func TestWithdrawnConsentStopsARun(t *testing.T) {
+	t.Parallel()
+	call := llmtest.Turn{ToolCalls: []llm.ToolCall{llmtest.Call("list_spans", fmt.Sprintf(`{"id":%q}`, traceID))}}
+	for allowed := range 3 {
+		t.Run(fmt.Sprintf("after %d requests", allowed), func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, llmtest.Turn{Text: []string{"1. Read."}}, call, call)
+			w.models.recheck = func() error {
+				if len(w.script.Requests()) == allowed {
+					return &ai.ConsentError{Host: "api.example.com"}
+				}
+				return nil
+			}
+			run, _ := w.ask(t, &Request{Message: "Why?", Mode: ModePro})
+			assert.Equal(t, statusFailed, run.Status)
+			assert.Contains(t, run.Error, "has not agreed to send data to api.example.com")
+			assert.Len(t, w.script.Requests(), allowed)
+		})
+	}
+}
+
 // Past 60% of the window the results that the model has seen become stubs, and the
 // reasoning goes with them.
 func TestElisionReplacesSeenResults(t *testing.T) {
@@ -676,7 +909,7 @@ func TestElisionReplacesSeenResults(t *testing.T) {
 	w.api.HandleFunc("GET /api/sessions", func(rw http.ResponseWriter, _ *http.Request) {
 		answer(rw, http.StatusOK, map[string]any{"sessions": []any{map[string]any{"id": session, "metadata": strings.Repeat("m", 14_000)}}})
 	})
-	w.script.Caps.ContextWindow = promptBytes()/bytesPerToken + 3000
+	w.script.Caps.ContextWindow = promptBytes()/bytesPerToken + 4000
 	w.limits[ModeFast] = limits{4, 6, 1 << 40, 60}
 	run, _ := w.ask(t, fast("Why?"))
 
@@ -759,6 +992,7 @@ func TestFollowUpCarriesTextAndEntities(t *testing.T) {
 	question := last.Messages[4].Parts[0].(llm.Text).Text
 	assert.Contains(t, question, `"entities":[{"kind":"span","trace_id":"`+traceID.String()+`","id":"s1"`)
 	assert.Contains(t, question, "Which span?")
+	assert.Equal(t, int64(sizeOf(last.Messages)), run.EgressBytes, "the earlier answers leave the machine again")
 	assert.NotContains(t, allText(&last), "spans", "the old result is gone")
 }
 
@@ -811,7 +1045,7 @@ func TestAModelWithoutToolsAnswersFromTheContext(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, llmtest.Turn{Text: []string{"It failed."}})
 	w.script.Caps = llm.Caps{ContextWindow: 8192}
-	w.models.model.Remote = false
+	w.models.model.RemoteHost = ""
 	for _, req := range []*Request{fast("Why?"), {Message: "Why?", Mode: ModePro, Focus: Focus{TraceID: traceID}}} {
 		_, err := w.Start(context.Background(), w.project.ID, w.thread.ID, req)
 		require.ErrorIs(t, err, ErrNeedsTools)

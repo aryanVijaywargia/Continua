@@ -1785,7 +1785,7 @@ export interface components {
             usage?: components["schemas"]["AIRunUsage"];
             status?: components["schemas"]["AIRunStatus"];
             /** @enum {string} */
-            reason?: "turns" | "tool_calls" | "input_tokens" | "output_tokens" | "time" | "daily_tokens";
+            reason?: "turns" | "tool_calls" | "input_tokens" | "output_tokens" | "context_window" | "time" | "daily_tokens";
         };
         AIEntity: {
             /** @enum {string} */
@@ -3545,6 +3545,15 @@ export interface components {
         };
         /** @description The project has no such thread or run */
         AINotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request body has more than 256 KB, with code `body_too_large` */
+        AIBodyTooLarge: {
             headers: {
                 [name: string]: unknown;
             };
@@ -6650,6 +6659,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            413: components["responses"]["AIBodyTooLarge"];
         };
     };
     testAISettings: {
@@ -6772,6 +6782,7 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["AIRemoteChange"];
+            413: components["responses"]["AIBodyTooLarge"];
         };
     };
     getAIThread: {
@@ -6866,6 +6877,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            413: components["responses"]["AIBodyTooLarge"];
             /** @description The server works on two runs already (code `too_many_runs`), or the runs of
              *     today used the daily token cap (`daily_token_cap`)
              *      */
