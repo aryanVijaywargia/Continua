@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/schema"
+	engineschema "github.com/continua-ai/continua/db/schema/engine"
+	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
@@ -33,7 +35,8 @@ func TestDoctorOnSQLite(t *testing.T) {
 	for _, want := range []string{
 		"Version:  dev (commit unknown, built unknown)\n",
 		"Data:     " + filepath.Join(home, "continua.db") + " (not created yet: continua creates it at the first start)\n",
-		"Engine:   not available in this release",
+		"Engine:   journal: no engine tables yet, continua creates them at the first engine write. " +
+			goWorkflowsNeedPostgres + "\n",
 		"Port:     127.0.0.1:0 is free\n",
 	} {
 		assert.Contains(t, out, want)
@@ -71,6 +74,37 @@ func TestDoctorOnSQLite(t *testing.T) {
 	out, err = runCommand(t, nil, "doctor")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "In use:   no\n")
+}
+
+// goWorkflowsNeedPostgres ends doctor's Engine line on SQLite.
+const goWorkflowsNeedPostgres = "Go workflows need Postgres (DATABASE_URL): every /v1/engine request " +
+	"answers 501 engine_unavailable"
+
+// On SQLite doctor reports the journal of engine v2: no engine tables before the first
+// engine write, then their schema version. Go workflows need Postgres (#693).
+func TestDoctorReportsTheJournal(t *testing.T) {
+	home := setSQLiteServeTestEnv(t)
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(home, "continua.db"))
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	out, err := runCommand(t, nil, "doctor")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "Engine:   journal: no engine tables yet, continua creates them at the first engine "+
+		"write. "+goWorkflowsNeedPostgres+"\n")
+
+	engineFiles, err := fs.Glob(engineschema.Migrations, "*.sql")
+	require.NoError(t, err)
+	db, err = sqlite.Open(ctx, filepath.Join(home, "continua.db"))
+	require.NoError(t, err)
+	require.NoError(t, journal.New(db).Migrate(ctx))
+	require.NoError(t, db.Close())
+
+	out, err = runCommand(t, nil, "doctor")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "Engine:   journal: engine schema "+strconv.Itoa(len(engineFiles))+". "+
+		goWorkflowsNeedPostgres+"\n")
 }
 
 // A file whose platform or engine schema is newer than this binary is a problem.
@@ -134,7 +168,7 @@ func TestDoctorOnPostgres(t *testing.T) {
 	require.EqualError(t, err, "doctor found 1 problem(s)")
 	assert.Contains(t, out, "Data:     Postgres database continua on 127.0.0.1:1 (DATABASE_URL)\n")
 	assert.Contains(t, out, "Database: PROBLEM: cannot connect")
-	assert.Contains(t, out, "Engine:   available: DATABASE_URL is set\n")
+	assert.Contains(t, out, "Engine:   Go workflows can run: DATABASE_URL is set\n")
 	assert.NotContains(t, out, "secret")
 
 	db := newIsolatedPlatformTestDatabase(t)

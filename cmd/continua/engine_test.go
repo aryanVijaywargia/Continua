@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -60,25 +61,40 @@ var testPrograms = map[string]func(){
 			_ = resp.Body.Close()
 		}
 	},
+	// The real `continua mcp wrap` with the arguments of the process. The MCP server that it
+	// starts is this program again, as the toy.
+	"wrap": func() {
+		if err := os.Setenv(testProgramEnv, "toy"); err != nil {
+			panic(err)
+		}
+		os.Args = append([]string{"continua", "mcp", "wrap"}, os.Args[1:]...)
+		main()
+	},
+	"toy": toyMCPServer,
 }
 
 // testProcess is a running program of testPrograms.
 type testProcess struct {
 	cmd    *exec.Cmd
-	stdin  io.Writer
-	stdout io.Reader
+	stdin  io.WriteCloser
+	stdout io.ReadCloser
 	// stderr is what the program wrote to its standard error. Read it after kill.
 	stderr bytes.Buffer
 }
 
-// startProcess runs a program of testPrograms with the environment of the test. It is
-// killed when the test ends.
-func startProcess(t *testing.T, program string) *testProcess {
+// startProcess runs a program of testPrograms with the environment of the test and the
+// variables of env: a test that runs beside others cannot set them for itself. The process
+// is killed when the test ends.
+func startProcess(t *testing.T, env []string, program string, args ...string) *testProcess {
 	t.Helper()
 	self, err := os.Executable()
 	require.NoError(t, err)
-	cmd := exec.Command(self)
-	cmd.Env = append(os.Environ(), testProgramEnv+"="+program)
+	cmd := exec.Command(self, args...)
+	// Without the option in GORACE, each process with the race detector sleeps for a second
+	// when it ends.
+	cmd.Env = append(append(os.Environ(), testProgramEnv+"="+program, "GORACE=atexit_sleep_ms=0 "+os.Getenv("GORACE")), env...)
+	// A process that this one started can live longer, with the same standard error.
+	cmd.WaitDelay = time.Second
 	p := &testProcess{cmd: cmd}
 	cmd.Stderr = io.MultiWriter(t.Output(), &p.stderr)
 	p.stdin, err = cmd.StdinPipe()
@@ -96,10 +112,11 @@ func (p *testProcess) kill() {
 	_ = p.cmd.Wait()
 }
 
-// startServerProcess starts a server on the home of the test and returns its URL.
-func startServerProcess(t *testing.T) (server *testProcess, url string) {
+// startServerProcess starts a server on the home of the test, or on that of env, and returns
+// its URL.
+func startServerProcess(t *testing.T, env ...string) (server *testProcess, url string) {
 	t.Helper()
-	server = startProcess(t, "server")
+	server = startProcess(t, env, "server")
 	var out strings.Builder
 	lines := bufio.NewReader(server.stdout)
 	for !runningAt.MatchString(out.String()) {
@@ -231,7 +248,7 @@ func TestKilledServerKeepsTheStepsOfLiveShims(t *testing.T) {
 	shims := map[string]*testProcess{}
 	for _, id := range []string{"live", "dead"} {
 		requireRegistered(t, url, id)
-		shims[id] = startProcess(t, "shim")
+		shims[id] = startProcess(t, nil, "shim")
 		shims[id].attach(t, url, id)
 	}
 	stepStatus := seedRunningSteps(t, filepath.Join(home, "continua.db"), "live", "dead")
@@ -267,13 +284,67 @@ func TestStopEndsTheAttachments(t *testing.T) {
 	require.NoError(t, app.Start(context.Background()))
 	url, _ := requireRunningAt(t, out.String())
 	requireRegistered(t, url, "shim-1")
-	startProcess(t, "shim").attach(t, url, "shim-1")
+	startProcess(t, nil, "shim").attach(t, url, "shim-1")
 	stepStatus := seedRunningSteps(t, filepath.Join(home, "continua.db"), "shim-1")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	require.NoError(t, app.Stop(ctx), "an open attachment must not hold up the stop")
 	assert.Equal(t, journal.StepStatusRunning, stepStatus("shim-1"))
+}
+
+// A server whose engine start waits for another process stops within its stop timeout and
+// without an error, so continua exits with status 0. The request that waited answers 503
+// server_stopping (#688).
+func TestStopEndsAnEngineStartThatWaits(t *testing.T) {
+	home := setSQLiteServeTestEnv(t)
+	var out bytes.Buffer
+	app := newServerApp(serveOptions{out: &out})
+	require.NoError(t, app.Err())
+	require.NoError(t, app.Start(context.Background()))
+	url, _ := requireRunningAt(t, out.String())
+	path := filepath.Join(home, "continua.db")
+	other, err := sqlite.Open(context.Background(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, other.Close()) })
+
+	type answer struct {
+		status int
+		body   api.Error
+		err    error
+	}
+	answered := make(chan answer, 1)
+	stopped := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), app.StopTimeout())
+	defer cancel()
+	// The other process writes, so the start of the engine waits for the write gate.
+	require.NoError(t, other.WithEngineTx(context.Background(), func(*sql.Tx, store.Tx) error {
+		go func() {
+			var a answer
+			resp, err := http.Post(url+"/v1/executors", "application/json", strings.NewReader(registerBody("shim-1")))
+			if a.err = err; err == nil {
+				a.status = resp.StatusCode
+				a.err = errors.Join(json.NewDecoder(resp.Body).Decode(&a.body), resp.Body.Close())
+			}
+			answered <- a
+		}()
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(path + ".lock-62026121601")
+			return err == nil
+		}, 10*time.Second, time.Millisecond, "the engine start must take the owner lock")
+		go func() { stopped <- app.Stop(ctx) }()
+		select {
+		case a := <-answered:
+			require.NoError(t, a.err)
+			assert.Equal(t, http.StatusServiceUnavailable, a.status)
+			assert.Equal(t, "server_stopping", a.body.Code)
+		case err := <-stopped:
+			t.Fatalf("the stop ended before the waiting request: %v", err)
+		}
+		return nil
+	}))
+	// The store writes when it closes, after the other process.
+	require.NoError(t, <-stopped, "a waiting engine start must not hold up the stop")
 }
 
 // engineQueries counts the queries on the engine tables of a file that went through

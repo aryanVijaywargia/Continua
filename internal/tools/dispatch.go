@@ -244,6 +244,9 @@ func (d *Dispatcher) serve(ctx context.Context, t *Tool, projectID uuid.UUID, in
 			query[name] = values
 		}
 	}
+	for name, value := range t.Fixed {
+		query.Set(name, value)
+	}
 	query.Set("project_id", projectID.String())
 
 	var body io.Reader

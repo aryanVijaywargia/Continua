@@ -45,6 +45,28 @@ func (s *Server) engineV2Project(w http.ResponseWriter, r *http.Request) (*super
 	return engine, projectID, ok
 }
 
+// journalReads returns the journal to read from and the project of the request, or
+// answers and returns false. It does not start the engine.
+func (s *Server) journalReads(w http.ResponseWriter, r *http.Request) (*journal.Store, uuid.UUID, bool) {
+	projectID, ok := requestProjectID(w, r)
+	if !ok {
+		return nil, uuid.Nil, false
+	}
+	if s.journal != nil {
+		return s.journal, projectID, true
+	}
+	engine, ok := s.engineV2(w)
+	if !ok {
+		return nil, uuid.Nil, false
+	}
+	reads, err := engine.Journal(r.Context())
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return nil, uuid.Nil, false
+	}
+	return reads, projectID, true
+}
+
 // CreateRun implements ServerInterface.
 func (s *Server) CreateRun(w http.ResponseWriter, r *http.Request) {
 	engine, projectID, ok := s.engineV2Project(w, r)
@@ -83,7 +105,7 @@ func (s *Server) CreateRun(w http.ResponseWriter, r *http.Request) {
 
 // ListRuns implements ServerInterface.
 func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams) {
-	engine, projectID, ok := s.engineV2Project(w, r)
+	reads, projectID, ok := s.journalReads(w, r)
 	if !ok {
 		return
 	}
@@ -97,15 +119,10 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 			return
 		}
 	}
-	reads, err := engine.Journal(r.Context())
-	if err != nil {
-		writeEngineV2Error(w, r, err)
-		return
-	}
 	limit, offset := normalizePagination(params.Limit, params.Offset)
 	list, err := reads.ListRuns(r.Context(), journal.RunFilter{
 		ProjectID: projectID, Status: (*journal.RunStatus)(params.Status), Origin: (*journal.RunOrigin)(params.Origin),
-		Name: params.Name, Limit: int(limit), Offset: int(offset),
+		Name: params.Name, CreatedFrom: params.CreatedFrom, Ended: params.Ended, Limit: int(limit), Offset: int(offset),
 	})
 	if err != nil {
 		writeEngineV2Error(w, r, err)
@@ -115,6 +132,9 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 	for i := range list.Runs {
 		run := &list.Runs[i]
 		out.Runs[i] = runToAPI(run)
+		if params.MetadataOnly != nil && *params.MetadataOnly {
+			out.Runs[i].Output, out.Runs[i].Launch, out.Runs[i].Overrides, out.Runs[i].ToolCatalogRef = nil, nil, nil, nil
+		}
 		steps := list.Steps[run.ID]
 		out.Runs[i].StepCounts = &RunStepCounts{Total: steps.Total, Failed: steps.Failed, InDoubt: steps.InDoubt}
 	}
@@ -123,13 +143,8 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 
 // GetRun implements ServerInterface.
 func (s *Server) GetRun(w http.ResponseWriter, r *http.Request, id RunId, _ GetRunParams) {
-	engine, projectID, ok := s.engineV2Project(w, r)
+	reads, projectID, ok := s.journalReads(w, r)
 	if !ok {
-		return
-	}
-	reads, err := engine.Journal(r.Context())
-	if err != nil {
-		writeEngineV2Error(w, r, err)
 		return
 	}
 	detail, err := reads.GetRun(r.Context(), projectID, id)
@@ -254,12 +269,63 @@ func (s *Server) CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, 
 	}
 	step, err := calls.Complete(r.Context(), engine, projectID, id, seq, &calls.Completion{
 		ClientCallID: req.ClientCallId, Result: req.Result, IsError: req.IsError != nil && *req.IsError, Error: req.Error,
+		OutcomeUnknown: req.OutcomeUnknown != nil && *req.OutcomeUnknown,
 	})
 	if err != nil {
 		writeEngineV2Error(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, stepToAPI(&step))
+}
+
+// AbandonCall implements ServerInterface.
+func (s *Server) AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	var req CallAbandonRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	step, err := calls.Abandon(r.Context(), engine, projectID, id, seq, req.ClientCallId)
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stepToAPI(&step))
+}
+
+// PutRunToolCatalog implements ServerInterface.
+func (s *Server) PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	var catalog json.RawMessage
+	if !decodeEngineRequest(w, r, &catalog) {
+		return
+	}
+	if err := calls.PutToolCatalog(r.Context(), engine, projectID, id, server, catalog); err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// GetRunToolCatalog implements ServerInterface.
+func (s *Server) GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	catalog, err := calls.ToolCatalog(r.Context(), engine, projectID, id, server)
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(catalog)
 }
 
 // GetPayload implements ServerInterface.

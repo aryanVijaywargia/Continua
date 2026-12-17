@@ -13,6 +13,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/api/middleware"
+	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/internal/tools"
@@ -92,4 +93,65 @@ func TestOnlyTraces(t *testing.T) {
 	result, err := call("get_trace", fmt.Sprintf(`{"id":%q}`, okID))
 	require.NoError(t, err)
 	assert.Equal(t, okID.String(), result["id"])
+}
+
+// OnlyTraces holds for list_runs too: a run passes when its trace would. Its trace starts
+// when the run is created, and runs while the run has not ended.
+func TestOnlyTracesNarrowsRuns(t *testing.T) {
+	s, exec := testutil.NewStoreAndExec(t)
+	runs := testutil.Journal(s)
+	if runs == nil {
+		t.Skip("Postgres has no engine runs")
+	}
+	project := testutil.CreateProject(t, s)
+	seed := func(name string, status journal.RunStatus, created time.Time) {
+		trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: project.ID, TraceID: name, StartTime: &created})
+		run := testutil.CreateRun(t, runs, &journal.Run{
+			ProjectID: project.ID, TraceID: trace.ID, Origin: journal.RunOriginSDK, Name: name, Status: status, Mode: journal.RunModeLive,
+			Output: &journal.PayloadRef{Value: json.RawMessage(`"a large output"`)},
+		})
+		exec(`UPDATE engine_runs SET created_at = $1 WHERE id = $2`, created.UnixMicro(), run.ID)
+		if status != journal.RunStatusOpen {
+			exec(`UPDATE engine_runs SET ended_at = $1 WHERE id = $2`, created.Add(time.Second).UnixMicro(), run.ID)
+		}
+	}
+	seed("old", journal.RunStatusFailed, t0.Add(-10*24*time.Hour))
+	seed("done", journal.RunStatusCompleted, t0)
+	seed("wanted", journal.RunStatusFailed, t0.Add(time.Minute))
+	seed("live", journal.RunStatusOpen, t0.Add(2*time.Minute))
+
+	router := api.NewInProcessRouter(api.NewReadServer(s, runs), middleware.NewLocalProjectResolver(s))
+	from := t0.In(time.FixedZone("", 19800))
+	for _, tt := range []struct {
+		filter tools.TraceFilter
+		args   string
+		want   []string
+	}{
+		{tools.TraceFilter{}, `{}`, []string{"live", "wanted", "done", "old"}},
+		{tools.TraceFilter{StartTimeFrom: from, Status: "failed", EngineOnly: true}, `{}`, []string{"wanted"}},
+		{tools.TraceFilter{StartTimeFrom: from, Status: "failed"}, `{"status":"failed","created_from":"2020-01-01T00:00:00Z"}`, []string{"wanted"}},
+		{tools.TraceFilter{StartTimeFrom: from}, `{"created_from":"2026-12-01T09:01:30Z"}`, []string{"live"}},
+		{tools.TraceFilter{Status: "running"}, `{}`, []string{"live"}},
+		{tools.TraceFilter{Status: "running"}, `{"status":"open","ended":false}`, []string{"live"}},
+		{tools.TraceFilter{Status: "completed"}, `{}`, []string{"done"}},
+	} {
+		raw, err := tools.NewDispatcher(router, tools.OnlyTraces(tt.filter)).Call(context.Background(), project.ID, "list_runs", json.RawMessage(tt.args))
+		require.NoError(t, err, tt.args)
+		var result struct {
+			Runs []map[string]any
+		}
+		require.NoError(t, json.Unmarshal(raw, &result))
+		names := make([]string, 0, len(result.Runs))
+		for _, run := range result.Runs {
+			names = append(names, run["name"].(string))
+			assert.NotContains(t, run, "output", "a tool gets the metadata of a run")
+		}
+		assert.Equal(t, tt.want, names, "%+v %s", tt.filter, tt.args)
+	}
+
+	for filter, args := range map[string]string{"failed": `{"status":"completed"}`, "running": `{"ended":true}`, "completed": `{"status":"open"}`} {
+		dispatcher := tools.NewDispatcher(router, tools.OnlyTraces(tools.TraceFilter{Status: filter}))
+		_, err := dispatcher.Call(context.Background(), project.ID, "list_runs", json.RawMessage(args))
+		require.ErrorIs(t, err, tools.ErrInvalidArguments, args)
+	}
 }

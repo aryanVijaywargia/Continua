@@ -1,0 +1,150 @@
+{
+  "calls": [
+    {
+      "duration_ms": 2000,
+      "effect": "write",
+      "kind": "mcp",
+      "name": "github/merge",
+      "seq": 1,
+      "span_id": "span-1",
+      "span_uuid": "01930000-0000-7000-8000-000000000021",
+      "status": "completed",
+      "trace_id": "01930000-0000-7000-8000-000000000001",
+      "undo_state": "done"
+    },
+    {
+      "duration_ms": 2000,
+      "effect": "write",
+      "kind": "mcp",
+      "name": "github/merge",
+      "seq": 2,
+      "span_id": "span-2",
+      "status": "completed",
+      "trace_id": "01930000-0000-7000-8000-000000000001",
+      "undo_state": "irreversible"
+    },
+    {
+      "duration_ms": 2000,
+      "effect": "write",
+      "kind": "mcp",
+      "name": "github/merge",
+      "seq": 3,
+      "span_id": "span-3",
+      "status": "completed",
+      "trace_id": "01930000-0000-7000-8000-000000000001",
+      "undo_state": "failed"
+    },
+    {
+      "compensates_seq": 1,
+      "duration_ms": 2000,
+      "effect": "write",
+      "kind": "undo",
+      "name": "github/merge",
+      "seq": 4,
+      "span_id": "span-4",
+      "status": "completed",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    },
+    {
+      "compensates_seq": 3,
+      "effect": "write",
+      "kind": "undo",
+      "name": "github/merge",
+      "seq": 5,
+      "span_id": "span-5",
+      "status": "pending",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    }
+  ],
+  "calls_omitted": 0,
+  "notable_calls": [
+    {
+      "compensates_seq": 3,
+      "effect": "write",
+      "kind": "undo",
+      "name": "github/merge",
+      "seq": 5,
+      "span_id": "span-5",
+      "status": "pending",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    },
+    {
+      "duration_ms": 2000,
+      "effect": "write",
+      "kind": "mcp",
+      "name": "github/merge",
+      "seq": 1,
+      "span_id": "span-1",
+      "span_uuid": "01930000-0000-7000-8000-000000000021",
+      "status": "completed",
+      "trace_id": "01930000-0000-7000-8000-000000000001",
+      "undo_state": "done"
+    },
+    {
+      "duration_ms": 2000,
+      "effect": "write",
+      "kind": "mcp",
+      "name": "github/merge",
+      "seq": 3,
+      "span_id": "span-3",
+      "status": "completed",
+      "trace_id": "01930000-0000-7000-8000-000000000001",
+      "undo_state": "failed"
+    },
+    {
+      "compensates_seq": 1,
+      "duration_ms": 2000,
+      "effect": "write",
+      "kind": "undo",
+      "name": "github/merge",
+      "seq": 4,
+      "span_id": "span-4",
+      "status": "completed",
+      "trace_id": "01930000-0000-7000-8000-000000000001"
+    }
+  ],
+  "run": {
+    "duration_ms": 100000,
+    "ended_at": "2026-03-07T10:01:40Z",
+    "id": "01930000-0000-7000-8000-000000000002",
+    "last_call_at": "2026-03-07T10:00:50Z",
+    "mode": "live",
+    "name": "release agent",
+    "origin": "gateway",
+    "started_at": "2026-03-07T10:00:00Z",
+    "status": "cancelled",
+    "trace_id": "01930000-0000-7000-8000-000000000001"
+  },
+  "totals": {
+    "abandoned_count": 0,
+    "call_count": 5,
+    "cost_usd": 0.25,
+    "diverged_count": 0,
+    "failed_count": 0,
+    "gate_count": 0,
+    "in_doubt_count": 0,
+    "open_count": 1,
+    "pending_gate_count": 0,
+    "replayed_count": 0,
+    "resumed_count": 0,
+    "tokens_in": 100,
+    "tokens_out": 20,
+    "undo": {
+      "available": 0,
+      "done": 1,
+      "failed": 1,
+      "irreversible": 1,
+      "manual": 0,
+      "queued": 0
+    },
+    "write_count": 5
+  },
+  "trace": {
+    "id": "01930000-0000-7000-8000-000000000001",
+    "name": "release agent",
+    "run_id": "01930000-0000-7000-8000-000000000002",
+    "started_at": "2026-03-07T10:00:00Z",
+    "status": "RUNNING",
+    "trace_id": "external"
+  }
+}

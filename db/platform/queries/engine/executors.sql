@@ -2,18 +2,19 @@
 -- Registering an executor again updates it and keeps its first registered_at. Without a
 -- run_id it also keeps the run that it is bound to.
 INSERT INTO engine_executors (
-    executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info,
-    capture_group, run_id, registered_at, updated_at
+    executor_id, kind, server, upstream_argv, upstream_url, upstream_sha256, cwd, pid_chain,
+    client_info, capture_group, run_id, registered_at, updated_at
 ) VALUES (
     sqlc.arg(executor_id), sqlc.arg(kind), sqlc.narg(server), sqlc.narg(upstream_argv),
-    sqlc.narg(upstream_url), sqlc.arg(cwd), sqlc.arg(pid_chain), sqlc.narg(client_info),
-    sqlc.narg(capture_group), sqlc.narg(run_id), sqlc.arg(now), sqlc.arg(now)
+    sqlc.narg(upstream_url), sqlc.narg(upstream_sha256), sqlc.arg(cwd), sqlc.arg(pid_chain),
+    sqlc.narg(client_info), sqlc.narg(capture_group), sqlc.narg(run_id), sqlc.arg(now), sqlc.arg(now)
 )
 ON CONFLICT (executor_id) DO UPDATE
 SET kind = excluded.kind,
     server = excluded.server,
     upstream_argv = excluded.upstream_argv,
     upstream_url = excluded.upstream_url,
+    upstream_sha256 = excluded.upstream_sha256,
     cwd = excluded.cwd,
     pid_chain = excluded.pid_chain,
     client_info = excluded.client_info,

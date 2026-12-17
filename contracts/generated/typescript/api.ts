@@ -490,6 +490,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{id}/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a compact outline of one run
+         * @description Returns the run's totals, its failure, the calls that need a look and the first
+         *     and last calls in order, with the state, the effect, the gate and the undo state of
+         *     each call. It carries no arguments and no results. It reads the journal and the
+         *     run's trace, and does not start the engine.
+         *
+         */
+        get: operations["getRunDigest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{id}/finish": {
         parameters: {
             query?: never;
@@ -613,14 +637,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a server's tool catalog for a run (not implemented yet)
+         * Get a server's tool catalog for a run
          * @description A replay answers `tools/list` from it while the upstream is stopped.
          */
         get: operations["getRunToolCatalog"];
         /**
-         * Store a server's tool catalog for a run (not implemented yet)
+         * Store a server's tool catalog for a run
          * @description Stores the upstream's `tools/list` result as the run's snapshot for this server,
-         *     in `tool_catalog_ref`. A later snapshot of the same server replaces it.
+         *     in `tool_catalog_ref`. A later snapshot of the same server replaces it. The
+         *     snapshots of a run can have 8 MiB together.
          *
          */
         put: operations["putRunToolCatalog"];
@@ -663,9 +688,9 @@ export interface paths {
          *
          *     1. The pass was denied for an equal call whose outcome arrived since then, with
          *        completeCall. The call gets that outcome, and does not run.
-         *     2. The pass got `execute` for a new step with this call before. It is past the
-         *        history of the call and on its own, and gets no outcome of another pass for it
-         *        any more. Rule 6 is next.
+         *     2. The pass got `execute` for a new step with this call before, and did not abandon
+         *        it. It is past the history of the call and on its own, and gets no outcome of
+         *        another pass for it any more. Rule 6 is next.
          *     3. A gone pass left a step with the same arguments and `occurrence`. A recorded
          *        result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
          *        read that has neither runs again.
@@ -683,7 +708,9 @@ export interface paths {
          *     7. The call gets `execute`, as a new step.
          *
          *     Calls are equal when they have the same call key and arguments. For rule 6, two
-         *     calls with one `step_name` are equal with any arguments.
+         *     calls with one `step_name` are equal with any arguments. A pass that completed a
+         *     write with `outcome_unknown` counts as denied for it. An abandoned step did not run,
+         *     so no rule gives it to a call.
          *
          *     A denied call stays denied when it is repeated. A write without an outcome stays
          *     `in_doubt` in each later pass too, so a new pass does not help before the outcome
@@ -753,6 +780,13 @@ export interface paths {
          *     closes its span. An executor also reports a compensation with it. It takes either
          *     `result`, or `error` when the call has no result.
          *
+         *     An `error` says that the upstream refused the call, and the step becomes `failed`.
+         *     A caller that lost the answer, because the upstream died or the connection broke,
+         *     sends `outcome_unknown` with the `error`: the call may have run, so a write becomes
+         *     `in_doubt`. While it is, the server denies each equal call of the run. A result that
+         *     comes later still settles it, and then the next equal call of the pass gets that
+         *     result. A read becomes `failed`.
+         *
          *     Only the caller that holds the step can complete it, named by `client_call_id`;
          *     another one gets `409` with code `call_not_held`. A repeated request changes
          *     nothing and returns the step. The executor needs no attachment, so it can still
@@ -785,12 +819,16 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Abandon a call before it goes upstream (not implemented yet)
+         * Abandon a call before it goes upstream
          * @description The caller did not send the call upstream, for example because the agent closed
          *     its stream after the caller claimed an approval. Only the claimant can abandon:
          *     the caller whose `client_call_id` got `execute` for the step from beginCall or
-         *     claimCall. The step must be `running`. It becomes `abandoned`, which a retry
-         *     treats as not run, and a `consumed` gate becomes `approved` again.
+         *     claimCall. The step must be `running`, or `in_doubt` because the caller lost its
+         *     attachment. It becomes `abandoned`, which a retry treats as not run: the same call
+         *     gets a new step, or what an earlier pass left for it. A `consumed` gate becomes
+         *     `approved` again. A repeated request changes nothing and returns the step. A step
+         *     that the caller completed with `outcome_unknown` went upstream, so it stays
+         *     `in_doubt` and the request gets `409 call_not_held`.
          *
          */
         post: operations["abandonCall"];
@@ -1049,8 +1087,10 @@ export interface paths {
         };
         /**
          * Get an executor
-         * @description `continua engine undo` reads the original executor's `upstream_argv` (or
-         *     `upstream_url`) and `cwd` here, to start the upstream for a compensation.
+         * @description `continua engine undo` reads the original executor's upstream and `cwd` here, to
+         *     start the upstream for a compensation. When `upstream_sha256` is not the hash of
+         *     `upstream_argv` (or `upstream_url`), a part of it is missing there: the user
+         *     gives the exact command or URL then, and the hash shows that it is the same.
          *
          */
         get: operations["getExecutor"];
@@ -1111,8 +1151,8 @@ export interface paths {
          * Wait for a compensation to run (not implemented yet)
          * @description Long poll. It returns `200` with the next compensation for one of the
          *     executor's servers, or `204` when `wait_ms` passes first. A compensation goes
-         *     only to an executor whose `upstream_argv` (or `upstream_url`) and `cwd` equal
-         *     those of the original step's executor.
+         *     only to an executor whose `upstream_sha256` and `cwd` equal those of the original
+         *     step's executor.
          *
          */
         post: operations["pollExecutor"];
@@ -2097,7 +2137,7 @@ export interface components {
             context?: components["schemas"]["AIRunContext"];
             filters?: components["schemas"]["AIRunFilters"];
         };
-        /** @description Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited. */
+        /** @description Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, and the engine runs that `list_runs` finds, whatever the model asks for. An engine run passes when its trace would: it started at or after `start_time_from`, and has the status (`running` is a run that has not ended). The tools that read one trace, session or engine run by its id, and `list_sessions`, are not limited. */
         AIRunFilters: {
             /**
              * Format: date-time
@@ -2109,7 +2149,7 @@ export interface components {
             /** @description Keeps the traces of engine runs. */
             engine_only?: boolean;
         };
-        /** @description What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about. */
+        /** @description What the user looks at. The run reads it before the first turn. Without it, the run reads the trace, the session or the engine run that the thread is about. */
         AIRunContext: {
             /** Format: uuid */
             trace_id?: string;
@@ -2117,6 +2157,11 @@ export interface components {
             span_id?: string;
             /** Format: uuid */
             session_id?: string;
+            /**
+             * Format: uuid
+             * @description The id of an engine v2 run (getRun)
+             */
+            run_id?: string;
         };
         /** @description One event of a run. Each type has its own fields:
          *
@@ -2744,6 +2789,11 @@ export interface components {
             id: string;
             /** @description External trace identifier the producer sent */
             trace_id?: string;
+            /**
+             * Format: uuid
+             * @description The engine v2 run whose trace this is (getRunDigest), if it has one
+             */
+            run_id?: string;
             name: string;
             /** @enum {string} */
             status: "RUNNING" | "COMPLETED" | "FAILED";
@@ -3677,6 +3727,192 @@ export interface components {
             steps: components["schemas"]["RunStep"][];
             gates: components["schemas"]["Gate"][];
         };
+        /** @description Compact outline of one run. It carries no arguments and no results. Text of the
+         *     program is cut to 100 characters (names) or 120 (errors and comments).
+         *      */
+        RunDigest: {
+            run: components["schemas"]["RunDigestRun"];
+            trace: components["schemas"]["TraceDigestTrace"];
+            totals: components["schemas"]["RunDigestTotals"];
+            failure?: components["schemas"]["RunDigestFailure"];
+            /** @description At most 8 calls that need a look, the most important kind first: the last
+             *     failed call of a failed run, then the calls in doubt, failed, open, diverged,
+             *     with a gate, and with an undo. totals counts all of them. A call can be here
+             *     and in `calls`.
+             *      */
+            notable_calls: components["schemas"]["RunDigestCall"][];
+            /** @description The first 2 and the last 6 calls of the run, in `seq` order */
+            calls: components["schemas"]["RunDigestCall"][];
+            /** @description Number of calls left out of `calls` after the second one */
+            calls_omitted: number;
+        };
+        RunDigestRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            trace_id: string;
+            /** Format: uuid */
+            session_id?: string;
+            name: string;
+            origin: components["schemas"]["RunOrigin"];
+            status: components["schemas"]["RunStatus"];
+            mode: components["schemas"]["RunMode"];
+            /**
+             * Format: uuid
+             * @description The run that this one replays
+             */
+            source_run_id?: string;
+            /**
+             * Format: int64
+             * @description The last source step in the replay set. Absent means the whole source run.
+             */
+            replay_through_seq?: number;
+            /** @description True after "go live" dropped the rest of the replay set. Only a run with `source_run_id` has it. */
+            replay_released?: boolean;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: date-time */
+            last_call_at?: string;
+            /**
+             * Format: int64
+             * @description For a run that has not ended, the time since it started
+             */
+            duration_ms?: number;
+        };
+        /** @description Counts of the run's calls, and the tokens and the cost of its trace. The trace has
+         *     tokens only for the model calls that something exported to it. `call_count` counts
+         *     every step of the run, in each status.
+         *      */
+        RunDigestTotals: {
+            call_count: number;
+            write_count: number;
+            /** @description The calls that failed or returned an error result */
+            failed_count: number;
+            /** @description The calls that may have run, with no result */
+            in_doubt_count: number;
+            /** @description The calls that run, wait for a gate, or wait for an executor */
+            open_count: number;
+            /** @description The calls that their caller gave up before they went upstream. They are no failures. */
+            abandoned_count: number;
+            /** @description The calls whose recorded result a new pass of the run got */
+            resumed_count: number;
+            /** @description The calls that served a recorded result of the source run */
+            replayed_count: number;
+            diverged_count: number;
+            gate_count: number;
+            pending_gate_count: number;
+            undo?: components["schemas"]["RunDigestUndo"];
+            /** Format: int64 */
+            tokens_in: number;
+            /** Format: int64 */
+            tokens_out: number;
+            cost_usd?: number;
+        };
+        /** @description The calls by undo state. Absent when no call has one. */
+        RunDigestUndo: {
+            available: number;
+            manual: number;
+            irreversible: number;
+            queued: number;
+            done: number;
+            failed: number;
+        };
+        /** @description How the run failed. Present when the run failed. */
+        RunDigestFailure: {
+            /** @description First line of the run's error, at most 120 characters */
+            error_preview?: string;
+            /**
+             * Format: int64
+             * @description The `seq` of the failed call that began last, the first of `notable_calls`. The
+             *     run can have failed for another reason.
+             *
+             */
+            last_failed_seq?: number;
+        };
+        RunDigestCall: {
+            /** Format: uuid */
+            trace_id: string;
+            /** @description External identifier of the call's span */
+            span_id: string;
+            /**
+             * Format: uuid
+             * @description Internal span UUID, the span_uuid that getSpanPayload takes
+             */
+            span_uuid?: string;
+            /**
+             * Format: int64
+             * @description The order of begin in the run, from 1
+             */
+            seq: number;
+            /** @description `{server}/{tool}`, or the name that the program gave the step */
+            name: string;
+            kind: components["schemas"]["StepKind"];
+            effect: components["schemas"]["StepEffect"];
+            status: components["schemas"]["StepStatus"];
+            /** @description True when the call returned an error result. Its `status` is `completed` all the same. */
+            is_error?: boolean;
+            /**
+             * Format: int64
+             * @description The number of times that the call went out, when it is over 1
+             */
+            attempt?: number;
+            /**
+             * Format: int64
+             * @description For a running call, the time since it started. Absent for a call in doubt. After
+             *     a crash a call stays running, and this time grows, until the Continua server
+             *     starts again and marks the call in doubt.
+             *
+             */
+            duration_ms?: number;
+            /** @description First line of the call's error, at most 120 characters */
+            error_preview?: string;
+            /** @description True when a new pass of the run got the recorded result of this call */
+            resumed?: boolean;
+            /** @description True when the call differed from the recorded one */
+            diverged?: boolean;
+            /**
+             * Format: int64
+             * @description The step of the source run whose result a `replayed` call served
+             */
+            source_seq?: number;
+            gate?: components["schemas"]["RunDigestGate"];
+            /** @description Absent for `none` */
+            undo_state?: components["schemas"]["UndoState"];
+            /**
+             * Format: int64
+             * @description For an `undo` call, the call that it compensates
+             */
+            compensates_seq?: number;
+        };
+        /** @description The gate that the call waited on, and the decision */
+        RunDigestGate: {
+            kind: components["schemas"]["GateKind"];
+            status: components["schemas"]["GateStatus"];
+            policy_rule?: string;
+            /** Format: date-time */
+            requested_at: string;
+            /**
+             * Format: date-time
+             * @description Only a pending gate has it
+             */
+            expires_at?: string;
+            verdict?: components["schemas"]["GateVerdict"];
+            scope?: components["schemas"]["GateScope"];
+            /** @description True when the decision changed the arguments */
+            edited_input?: boolean;
+            /**
+             * Format: int64
+             * @description The recorded step that `use_recorded` chose
+             */
+            candidate_seq?: number;
+            /** @description First line of the comment, at most 120 characters */
+            comment_preview?: string;
+            decided_by?: string;
+            /** Format: date-time */
+            decided_at?: string;
+        };
         /** @enum {string} */
         FinishRunStatus: "completed" | "failed";
         FinishRunRequest: {
@@ -3926,6 +4162,12 @@ export interface components {
             is_error: boolean;
             /** @description A transport or protocol error, when there is no result */
             error?: string;
+            /**
+             * @description With `error`: the call went upstream and may have run, but its answer is lost.
+             *
+             * @default false
+             */
+            outcome_unknown: boolean;
         };
         CallAbandonRequest: {
             client_call_id: string;
@@ -4042,10 +4284,20 @@ export interface components {
             kind: components["schemas"]["ExecutorKind"];
             /** @description The MCP server name. A shim sends it. */
             server?: string;
-            /** @description The command of a stdio upstream */
+            /** @description The command of a stdio upstream, for people to read. An argument can hold a
+             *     secret, so a shim sends only the program, the names of the flags and plain
+             *     words, such as paths and versions, and `[HIDDEN]` in place of the rest.
+             *      */
             upstream_argv?: string[];
-            /** @description The URL of an HTTP upstream (`continua mcp wrap --url`) */
+            /** @description The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for
+             *     people to read. The rest of the URL can hold a secret.
+             *      */
             upstream_url?: string;
+            /** @description The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its
+             *     command with a NUL byte between them, or of its URL. Two executors with the same
+             *     hash and `cwd` run the same upstream.
+             *      */
+            upstream_sha256?: string;
             cwd: string;
             /** @description The executor's ancestor processes, parent first */
             pid_chain: components["schemas"]["ProcessIdentity"][];
@@ -4063,6 +4315,7 @@ export interface components {
             server?: string;
             upstream_argv?: string[];
             upstream_url?: string;
+            upstream_sha256?: string;
             cwd: string;
             pid_chain: components["schemas"]["ProcessIdentity"][];
             client_info?: components["schemas"]["ClientInfo"];
@@ -4202,9 +4455,8 @@ export interface components {
             compensation_seq?: number;
             /** @description The executor of the original step */
             executor_id?: string;
-            /** @description True when a live executor has the same `upstream_argv` (or `upstream_url`)
-             *     and `cwd` as the original step's executor. When false, `cli_command` runs
-             *     the compensation.
+            /** @description True when a live executor has the same `upstream_sha256` and `cwd` as the
+             *     original step's executor. When false, `cli_command` runs the compensation.
              *      */
             executor_live?: boolean;
             /** @description For a `manual` item, what the user must do */
@@ -4273,10 +4525,11 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The engine is not available on this server: it stores its data in SQLite (no
-         *     `DATABASE_URL`), and the engine needs Postgres until the next release. Every
-         *     `/v1/engine` request gets this answer, with code `engine_unavailable`. Start the
-         *     server with `DATABASE_URL` set to a Postgres database to use the engine.
+        /** @description This server cannot run Go workflows: it stores its data in SQLite (no
+         *     `DATABASE_URL`), and Go workflows need Postgres. Every `/v1/engine` request gets
+         *     this answer, with code `engine_unavailable`. Start the server with `DATABASE_URL`
+         *     set to a Postgres database to run Go workflows. The journal of engine v2 is in the
+         *     SQLite file: its routes, such as `/v1/runs`, work on this server.
          *      */
         EngineUnavailable: {
             headers: {
@@ -5564,10 +5817,21 @@ export interface operations {
             query?: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description Filter by status. */
                 status?: components["schemas"]["RunStatus"];
+                /** @description Filter by what created the run. */
                 origin?: components["schemas"]["RunOrigin"];
+                /** @description Filter by the exact name of the run. */
                 name?: string;
+                /** @description Keep the runs created at or after this time. */
+                created_from?: string;
+                /** @description True keeps the runs that ended, false the runs that run or wait. */
+                ended?: boolean;
+                /** @description True leaves out the output, launch, overrides and tool catalog of each run. */
+                metadata_only?: boolean;
+                /** @description The most runs to return. */
                 limit?: number;
+                /** @description The number of runs to skip. */
                 offset?: number;
             };
             header?: never;
@@ -5643,6 +5907,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
+        };
+    };
+    getRunDigest: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The id of the run, from the id field of a run or the run_id of a trace. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The outline of the run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDigest"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -5830,7 +6125,8 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     putRunToolCatalog: {
@@ -5862,7 +6158,9 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     beginCall: {
@@ -6007,7 +6305,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     resolveCall: {

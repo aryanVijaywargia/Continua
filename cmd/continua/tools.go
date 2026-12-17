@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -14,7 +15,9 @@ import (
 	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/config"
+	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/store"
+	"github.com/continua-ai/continua/internal/store/sqlite"
 	"github.com/continua-ai/continua/internal/tools"
 )
 
@@ -23,7 +26,7 @@ func toolsCmd() *cobra.Command {
 		Use:   "tools",
 		Short: "List and call the read tools that the AI features use",
 		Long: `The tools are the API operations that the AI features call: each one reads traces,
-spans or sessions of one project. contracts/openapi/openapi.yaml marks them with
+spans, sessions or engine runs of one project. contracts/openapi/openapi.yaml marks them with
 x-continua-tool, and make generate writes the registry from it.`,
 	}
 	cmd.AddCommand(toolsListCmd(), toolsCallCmd())
@@ -53,9 +56,9 @@ func toolsCallCmd() *cobra.Command {
 		Use:   "call <name>",
 		Short: "Call a tool and print its result",
 		Long: `Call a tool with its arguments, a JSON object, and print the result: the compact JSON
-that a model gets, capped in size, with a url on each trace, span and session, and
-ingested data marked untrusted. The call runs in this process on the API router, with
-no server. Pipe the result to jq to read it.
+that a model gets, capped in size, with a url on each trace, span, session and engine
+run, and ingested data marked untrusted. The call runs in this process on the API
+router, with no server. Pipe the result to jq to read it.
 
 call opens the database for reads only (the SQLite file in $CONTINUA_HOME, or
 DATABASE_URL) and never migrates it, so it works while the server runs and while it
@@ -85,13 +88,21 @@ func runToolCall(ctx context.Context, out io.Writer, name, args, projectName str
 		return err
 	}
 	defer func() { err = errors.Join(err, closeStore()) }()
-	router := api.NewInProcessRouter(api.NewServer(st, nil), middleware.NewLocalProjectResolver(st))
-	result, err := tools.NewDispatcher(router).Call(ctx, project.ID, name, json.RawMessage(args))
+	result, err := tools.NewDispatcher(readRouter(st)).Call(ctx, project.ID, name, json.RawMessage(args))
 	if err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(out, "%s\n", result)
 	return err
+}
+
+// readRouter returns the API on a store that openReadOnlyStore opened.
+func readRouter(st store.Store) http.Handler {
+	var runs *journal.Store
+	if db, ok := st.(*sqlite.Store); ok {
+		runs = journal.New(db)
+	}
+	return api.NewInProcessRouter(api.NewReadServer(st, runs), middleware.NewLocalProjectResolver(st))
 }
 
 // openProjectReadOnly opens the store that cfg picks with openReadOnlyStore and finds the

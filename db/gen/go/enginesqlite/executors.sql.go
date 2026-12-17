@@ -12,7 +12,7 @@ import (
 )
 
 const getExecutor = `-- name: GetExecutor :one
-SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at FROM engine_executors WHERE executor_id = ?
+SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256 FROM engine_executors WHERE executor_id = ?
 `
 
 func (q *Queries) GetExecutor(ctx context.Context, executorID string) (EngineExecutor, error) {
@@ -31,45 +31,48 @@ func (q *Queries) GetExecutor(ctx context.Context, executorID string) (EngineExe
 		&i.RunID,
 		&i.RegisteredAt,
 		&i.UpdatedAt,
+		&i.UpstreamSha256,
 	)
 	return i, err
 }
 
 const registerExecutor = `-- name: RegisterExecutor :one
 INSERT INTO engine_executors (
-    executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info,
-    capture_group, run_id, registered_at, updated_at
+    executor_id, kind, server, upstream_argv, upstream_url, upstream_sha256, cwd, pid_chain,
+    client_info, capture_group, run_id, registered_at, updated_at
 ) VALUES (
     ?1, ?2, ?3, ?4,
     ?5, ?6, ?7, ?8,
-    ?9, ?10, ?11, ?11
+    ?9, ?10, ?11, ?12, ?12
 )
 ON CONFLICT (executor_id) DO UPDATE
 SET kind = excluded.kind,
     server = excluded.server,
     upstream_argv = excluded.upstream_argv,
     upstream_url = excluded.upstream_url,
+    upstream_sha256 = excluded.upstream_sha256,
     cwd = excluded.cwd,
     pid_chain = excluded.pid_chain,
     client_info = excluded.client_info,
     capture_group = excluded.capture_group,
     run_id = coalesce(excluded.run_id, engine_executors.run_id),
     updated_at = excluded.updated_at
-RETURNING executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at
+RETURNING executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256
 `
 
 type RegisterExecutorParams struct {
-	ExecutorID   string
-	Kind         string
-	Server       *string
-	UpstreamArgv *string
-	UpstreamUrl  *string
-	Cwd          string
-	PidChain     string
-	ClientInfo   *string
-	CaptureGroup *string
-	RunID        *uuid.UUID
-	Now          int64
+	ExecutorID     string
+	Kind           string
+	Server         *string
+	UpstreamArgv   *string
+	UpstreamUrl    *string
+	UpstreamSha256 *string
+	Cwd            string
+	PidChain       string
+	ClientInfo     *string
+	CaptureGroup   *string
+	RunID          *uuid.UUID
+	Now            int64
 }
 
 // Registering an executor again updates it and keeps its first registered_at. Without a
@@ -81,6 +84,7 @@ func (q *Queries) RegisterExecutor(ctx context.Context, arg RegisterExecutorPara
 		arg.Server,
 		arg.UpstreamArgv,
 		arg.UpstreamUrl,
+		arg.UpstreamSha256,
 		arg.Cwd,
 		arg.PidChain,
 		arg.ClientInfo,
@@ -102,6 +106,7 @@ func (q *Queries) RegisterExecutor(ctx context.Context, arg RegisterExecutorPara
 		&i.RunID,
 		&i.RegisteredAt,
 		&i.UpdatedAt,
+		&i.UpstreamSha256,
 	)
 	return i, err
 }

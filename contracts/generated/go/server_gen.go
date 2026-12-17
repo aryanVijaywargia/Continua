@@ -817,8 +817,10 @@ type AIRun struct {
 	Usage    AIRunUsage         `json:"usage"`
 }
 
-// AIRunContext What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
+// AIRunContext What the user looks at. The run reads it before the first turn. Without it, the run reads the trace, the session or the engine run that the thread is about.
 type AIRunContext struct {
+	// RunId The id of an engine v2 run (getRun)
+	RunId     *openapi_types.UUID `json:"run_id,omitempty"`
 	SessionId *openapi_types.UUID `json:"session_id,omitempty"`
 
 	// SpanId The `span_id` of the selected span. It needs `trace_id`.
@@ -854,7 +856,7 @@ type AIRunEvent struct {
 	Entities   *[]AIEntity             `json:"entities,omitempty"`
 	Failed     *bool                   `json:"failed,omitempty"`
 
-	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, and the engine runs that `list_runs` finds, whatever the model asks for. An engine run passes when its trace would: it started at or after `start_time_from`, and has the status (`running` is a run that has not ended). The tools that read one trace, session or engine run by its id, and `list_sessions`, are not limited.
 	Filters *AIRunFilters `json:"filters,omitempty"`
 	Limits  *AIRunLimits  `json:"limits,omitempty"`
 
@@ -885,7 +887,7 @@ type AIRunEventReason string
 // AIRunEventType defines model for AIRunEvent.Type.
 type AIRunEventType string
 
-// AIRunFilters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+// AIRunFilters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, and the engine runs that `list_runs` finds, whatever the model asks for. An engine run passes when its trace would: it started at or after `start_time_from`, and has the status (`running` is a run that has not ended). The tools that read one trace, session or engine run by its id, and `list_sessions`, are not limited.
 type AIRunFilters struct {
 	// EngineOnly Keeps the traces of engine runs.
 	EngineOnly *bool `json:"engine_only,omitempty"`
@@ -911,10 +913,10 @@ type AIRunMode string
 
 // AIRunRequest defines model for AIRunRequest.
 type AIRunRequest struct {
-	// Context What the user looks at. The run reads it before the first turn. Without it, the run reads the trace or the session that the thread is about.
+	// Context What the user looks at. The run reads it before the first turn. Without it, the run reads the trace, the session or the engine run that the thread is about.
 	Context *AIRunContext `json:"context,omitempty"`
 
-	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, whatever the model asks for. The tools that read one trace or session by its id, and `list_sessions`, are not limited.
+	// Filters Limits the traces that `search_traces`, `search_spans`, `list_traces` and `aggregate` find in the run, and the engine runs that `list_runs` finds, whatever the model asks for. An engine run passes when its trace would: it started at or after `start_time_from`, and has the status (`running` is a run that has not ended). The tools that read one trace, session or engine run by its id, and `list_sessions`, are not limited.
 	Filters *AIRunFilters `json:"filters,omitempty"`
 
 	// Message The question, of at most 32 KB.
@@ -1340,6 +1342,9 @@ type CallCompleteRequest struct {
 
 	// IsError The result's error flag (MCP `isError`)
 	IsError *bool `json:"is_error,omitempty"`
+
+	// OutcomeUnknown With `error`: the call went upstream and may have run, but its answer is lost.
+	OutcomeUnknown *bool `json:"outcome_unknown,omitempty"`
 
 	// Result The full upstream result (any valid JSON). The journal keeps the start of one
 	// over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
@@ -1933,10 +1938,11 @@ type Executor struct {
 	RegisteredAt time.Time         `json:"registered_at"`
 
 	// RunId The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match
-	RunId        *openapi_types.UUID `json:"run_id,omitempty"`
-	Server       *string             `json:"server,omitempty"`
-	UpstreamArgv *[]string           `json:"upstream_argv,omitempty"`
-	UpstreamUrl  *string             `json:"upstream_url,omitempty"`
+	RunId          *openapi_types.UUID `json:"run_id,omitempty"`
+	Server         *string             `json:"server,omitempty"`
+	UpstreamArgv   *[]string           `json:"upstream_argv,omitempty"`
+	UpstreamSha256 *string             `json:"upstream_sha256,omitempty"`
+	UpstreamUrl    *string             `json:"upstream_url,omitempty"`
 }
 
 // ExecutorKind defines model for ExecutorKind.
@@ -1970,10 +1976,18 @@ type ExecutorRegisterRequest struct {
 	// Server The MCP server name. A shim sends it.
 	Server *string `json:"server,omitempty"`
 
-	// UpstreamArgv The command of a stdio upstream
+	// UpstreamArgv The command of a stdio upstream, for people to read. An argument can hold a
+	// secret, so a shim sends only the program, the names of the flags and plain
+	// words, such as paths and versions, and `[HIDDEN]` in place of the rest.
 	UpstreamArgv *[]string `json:"upstream_argv,omitempty"`
 
-	// UpstreamUrl The URL of an HTTP upstream (`continua mcp wrap --url`)
+	// UpstreamSha256 The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its
+	// command with a NUL byte between them, or of its URL. Two executors with the same
+	// hash and `cwd` run the same upstream.
+	UpstreamSha256 *string `json:"upstream_sha256,omitempty"`
+
+	// UpstreamUrl The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for
+	// people to read. The rest of the URL can hold a secret.
 	UpstreamUrl *string `json:"upstream_url,omitempty"`
 }
 
@@ -2573,6 +2587,203 @@ type RunDetail struct {
 	// TraceId The run's trace (`traces.id`)
 	TraceId   openapi_types.UUID `json:"trace_id"`
 	UpdatedAt time.Time          `json:"updated_at"`
+}
+
+// RunDigest Compact outline of one run. It carries no arguments and no results. Text of the
+// program is cut to 100 characters (names) or 120 (errors and comments).
+type RunDigest struct {
+	// Calls The first 2 and the last 6 calls of the run, in `seq` order
+	Calls []RunDigestCall `json:"calls"`
+
+	// CallsOmitted Number of calls left out of `calls` after the second one
+	CallsOmitted int `json:"calls_omitted"`
+
+	// Failure How the run failed. Present when the run failed.
+	Failure *RunDigestFailure `json:"failure,omitempty"`
+
+	// NotableCalls At most 8 calls that need a look, the most important kind first: the last
+	// failed call of a failed run, then the calls in doubt, failed, open, diverged,
+	// with a gate, and with an undo. totals counts all of them. A call can be here
+	// and in `calls`.
+	NotableCalls []RunDigestCall `json:"notable_calls"`
+	Run          RunDigestRun    `json:"run"`
+
+	// Totals Counts of the run's calls, and the tokens and the cost of its trace. The trace has
+	// tokens only for the model calls that something exported to it. `call_count` counts
+	// every step of the run, in each status.
+	Totals RunDigestTotals  `json:"totals"`
+	Trace  TraceDigestTrace `json:"trace"`
+}
+
+// RunDigestCall defines model for RunDigestCall.
+type RunDigestCall struct {
+	// Attempt The number of times that the call went out, when it is over 1
+	Attempt *int64 `json:"attempt,omitempty"`
+
+	// CompensatesSeq For an `undo` call, the call that it compensates
+	CompensatesSeq *int64 `json:"compensates_seq,omitempty"`
+
+	// Diverged True when the call differed from the recorded one
+	Diverged *bool `json:"diverged,omitempty"`
+
+	// DurationMs For a running call, the time since it started. Absent for a call in doubt. After
+	// a crash a call stays running, and this time grows, until the Continua server
+	// starts again and marks the call in doubt.
+	DurationMs *int64     `json:"duration_ms,omitempty"`
+	Effect     StepEffect `json:"effect"`
+
+	// ErrorPreview First line of the call's error, at most 120 characters
+	ErrorPreview *string `json:"error_preview,omitempty"`
+
+	// Gate The gate that the call waited on, and the decision
+	Gate *RunDigestGate `json:"gate,omitempty"`
+
+	// IsError True when the call returned an error result. Its `status` is `completed` all the same.
+	IsError *bool `json:"is_error,omitempty"`
+
+	// Kind The call kinds, and `undo` for a compensation
+	Kind StepKind `json:"kind"`
+
+	// Name `{server}/{tool}`, or the name that the program gave the step
+	Name string `json:"name"`
+
+	// Resumed True when a new pass of the run got the recorded result of this call
+	Resumed *bool `json:"resumed,omitempty"`
+
+	// Seq The order of begin in the run, from 1
+	Seq int64 `json:"seq"`
+
+	// SourceSeq The step of the source run whose result a `replayed` call served
+	SourceSeq *int64 `json:"source_seq,omitempty"`
+
+	// SpanId External identifier of the call's span
+	SpanId string `json:"span_id"`
+
+	// SpanUuid Internal span UUID, the span_uuid that getSpanPayload takes
+	SpanUuid *openapi_types.UUID `json:"span_uuid,omitempty"`
+
+	// Status `in_doubt`: the call may have run, and no result arrived. `replayed`: the step
+	// served a recorded result. `pending`: a compensation waits for an executor.
+	// `abandoned`: the caller gave the call up before it went upstream. `superseded`:
+	// a retried call took over the step's gate.
+	Status    StepStatus         `json:"status"`
+	TraceId   openapi_types.UUID `json:"trace_id"`
+	UndoState *UndoState         `json:"undo_state,omitempty"`
+}
+
+// RunDigestFailure How the run failed. Present when the run failed.
+type RunDigestFailure struct {
+	// ErrorPreview First line of the run's error, at most 120 characters
+	ErrorPreview *string `json:"error_preview,omitempty"`
+
+	// LastFailedSeq The `seq` of the failed call that began last, the first of `notable_calls`. The
+	// run can have failed for another reason.
+	LastFailedSeq *int64 `json:"last_failed_seq,omitempty"`
+}
+
+// RunDigestGate The gate that the call waited on, and the decision
+type RunDigestGate struct {
+	// CandidateSeq The recorded step that `use_recorded` chose
+	CandidateSeq *int64 `json:"candidate_seq,omitempty"`
+
+	// CommentPreview First line of the comment, at most 120 characters
+	CommentPreview *string    `json:"comment_preview,omitempty"`
+	DecidedAt      *time.Time `json:"decided_at,omitempty"`
+	DecidedBy      *string    `json:"decided_by,omitempty"`
+
+	// EditedInput True when the decision changed the arguments
+	EditedInput *bool `json:"edited_input,omitempty"`
+
+	// ExpiresAt Only a pending gate has it
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	Kind        GateKind   `json:"kind"`
+	PolicyRule  *string    `json:"policy_rule,omitempty"`
+	RequestedAt time.Time  `json:"requested_at"`
+
+	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
+	// the run. `run_tool`: this tool for the rest of the run.
+	Scope *GateScope `json:"scope,omitempty"`
+
+	// Status An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+	Status GateStatus `json:"status"`
+
+	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+	Verdict *GateVerdict `json:"verdict,omitempty"`
+}
+
+// RunDigestRun defines model for RunDigestRun.
+type RunDigestRun struct {
+	// DurationMs For a run that has not ended, the time since it started
+	DurationMs *int64             `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time         `json:"ended_at,omitempty"`
+	Id         openapi_types.UUID `json:"id"`
+	LastCallAt *time.Time         `json:"last_call_at,omitempty"`
+	Mode       RunMode            `json:"mode"`
+	Name       string             `json:"name"`
+
+	// Origin `gateway`: an MCP shim, the HTTP front or `continua run` created the run.
+	// `sdk`: an SDK wrapper created it.
+	Origin RunOrigin `json:"origin"`
+
+	// ReplayReleased True after "go live" dropped the rest of the replay set. Only a run with `source_run_id` has it.
+	ReplayReleased *bool `json:"replay_released,omitempty"`
+
+	// ReplayThroughSeq The last source step in the replay set. Absent means the whole source run.
+	ReplayThroughSeq *int64              `json:"replay_through_seq,omitempty"`
+	SessionId        *openapi_types.UUID `json:"session_id,omitempty"`
+
+	// SourceRunId The run that this one replays
+	SourceRunId *openapi_types.UUID `json:"source_run_id,omitempty"`
+	StartedAt   time.Time           `json:"started_at"`
+
+	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
+	// join it. `waiting_gate`: a call waits on a gate.
+	Status  RunStatus          `json:"status"`
+	TraceId openapi_types.UUID `json:"trace_id"`
+}
+
+// RunDigestTotals Counts of the run's calls, and the tokens and the cost of its trace. The trace has
+// tokens only for the model calls that something exported to it. `call_count` counts
+// every step of the run, in each status.
+type RunDigestTotals struct {
+	// AbandonedCount The calls that their caller gave up before they went upstream. They are no failures.
+	AbandonedCount int      `json:"abandoned_count"`
+	CallCount      int      `json:"call_count"`
+	CostUsd        *float32 `json:"cost_usd,omitempty"`
+	DivergedCount  int      `json:"diverged_count"`
+
+	// FailedCount The calls that failed or returned an error result
+	FailedCount int `json:"failed_count"`
+	GateCount   int `json:"gate_count"`
+
+	// InDoubtCount The calls that may have run, with no result
+	InDoubtCount int `json:"in_doubt_count"`
+
+	// OpenCount The calls that run, wait for a gate, or wait for an executor
+	OpenCount        int `json:"open_count"`
+	PendingGateCount int `json:"pending_gate_count"`
+
+	// ReplayedCount The calls that served a recorded result of the source run
+	ReplayedCount int `json:"replayed_count"`
+
+	// ResumedCount The calls whose recorded result a new pass of the run got
+	ResumedCount int   `json:"resumed_count"`
+	TokensIn     int64 `json:"tokens_in"`
+	TokensOut    int64 `json:"tokens_out"`
+
+	// Undo The calls by undo state. Absent when no call has one.
+	Undo       *RunDigestUndo `json:"undo,omitempty"`
+	WriteCount int            `json:"write_count"`
+}
+
+// RunDigestUndo The calls by undo state. Absent when no call has one.
+type RunDigestUndo struct {
+	Available    int `json:"available"`
+	Done         int `json:"done"`
+	Failed       int `json:"failed"`
+	Irreversible int `json:"irreversible"`
+	Manual       int `json:"manual"`
+	Queued       int `json:"queued"`
 }
 
 // RunLaunch The command that started the agent. The server stores no environment value.
@@ -3279,12 +3490,15 @@ type TraceDigestTotals struct {
 
 // TraceDigestTrace defines model for TraceDigestTrace.
 type TraceDigestTrace struct {
-	DurationMs *int64                 `json:"duration_ms,omitempty"`
-	EndedAt    *time.Time             `json:"ended_at,omitempty"`
-	Id         openapi_types.UUID     `json:"id"`
-	Name       string                 `json:"name"`
-	StartedAt  *time.Time             `json:"started_at,omitempty"`
-	Status     TraceDigestTraceStatus `json:"status"`
+	DurationMs *int64             `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time         `json:"ended_at,omitempty"`
+	Id         openapi_types.UUID `json:"id"`
+	Name       string             `json:"name"`
+
+	// RunId The engine v2 run whose trace this is (getRunDigest), if it has one
+	RunId     *openapi_types.UUID    `json:"run_id,omitempty"`
+	StartedAt *time.Time             `json:"started_at,omitempty"`
+	Status    TraceDigestTraceStatus `json:"status"`
 
 	// TraceId External trace identifier the producer sent
 	TraceId *string `json:"trace_id,omitempty"`
@@ -3449,9 +3663,8 @@ type UndoPlanItem struct {
 	// ExecutorId The executor of the original step
 	ExecutorId *string `json:"executor_id,omitempty"`
 
-	// ExecutorLive True when a live executor has the same `upstream_argv` (or `upstream_url`)
-	// and `cwd` as the original step's executor. When false, `cli_command` runs
-	// the compensation.
+	// ExecutorLive True when a live executor has the same `upstream_sha256` and `cwd` as the
+	// original step's executor. When false, `cli_command` runs the compensation.
 	ExecutorLive *bool `json:"executor_live,omitempty"`
 
 	// Instruction For a `manual` item, what the user must do
@@ -3889,15 +4102,40 @@ type WaitGateParams struct {
 type ListRunsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
-	Status    *RunStatus         `form:"status,omitempty" json:"status,omitempty"`
-	Origin    *RunOrigin         `form:"origin,omitempty" json:"origin,omitempty"`
-	Name      *string            `form:"name,omitempty" json:"name,omitempty"`
-	Limit     *int               `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset    *int               `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// Status Filter by status.
+	Status *RunStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Origin Filter by what created the run.
+	Origin *RunOrigin `form:"origin,omitempty" json:"origin,omitempty"`
+
+	// Name Filter by the exact name of the run.
+	Name *string `form:"name,omitempty" json:"name,omitempty"`
+
+	// CreatedFrom Keep the runs created at or after this time.
+	CreatedFrom *time.Time `form:"created_from,omitempty" json:"created_from,omitempty"`
+
+	// Ended True keeps the runs that ended, false the runs that run or wait.
+	Ended *bool `form:"ended,omitempty" json:"ended,omitempty"`
+
+	// MetadataOnly True leaves out the output, launch, overrides and tool catalog of each run.
+	MetadataOnly *bool `form:"metadata_only,omitempty" json:"metadata_only,omitempty"`
+
+	// Limit The most runs to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset The number of runs to skip.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // GetRunParams defines parameters for GetRun.
 type GetRunParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// GetRunDigestParams defines parameters for GetRunDigest.
+type GetRunDigestParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
@@ -4395,7 +4633,7 @@ type ServerInterface interface {
 	// Bind a `continua run` process to an armed run (not implemented yet)
 	// (POST /v1/runs/{id}/bind)
 	BindRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Abandon a call before it goes upstream (not implemented yet)
+	// Abandon a call before it goes upstream
 	// (POST /v1/runs/{id}/calls/{seq}:abandon)
 	AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
 	// Wait for the decision on a call's gate and claim it (not implemented yet)
@@ -4410,6 +4648,9 @@ type ServerInterface interface {
 	// Cancel a run
 	// (POST /v1/runs/{id}/cancel)
 	CancelRun(w http.ResponseWriter, r *http.Request, id RunId)
+	// Get a compact outline of one run
+	// (GET /v1/runs/{id}/digest)
+	GetRunDigest(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetRunDigestParams)
 	// Finish a run
 	// (POST /v1/runs/{id}/finish)
 	FinishRun(w http.ResponseWriter, r *http.Request, id RunId)
@@ -4419,10 +4660,10 @@ type ServerInterface interface {
 	// Drop the rest of a run's replay set (not implemented yet)
 	// (POST /v1/runs/{id}/release)
 	ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Get a server's tool catalog for a run (not implemented yet)
+	// Get a server's tool catalog for a run
 	// (GET /v1/runs/{id}/tool-catalogs/{server})
 	GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName)
-	// Store a server's tool catalog for a run (not implemented yet)
+	// Store a server's tool catalog for a run
 	// (PUT /v1/runs/{id}/tool-catalogs/{server})
 	PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName)
 	// Get the current undo plan of a run (not implemented yet)
@@ -4869,7 +5110,7 @@ func (_ Unimplemented) BindRun(w http.ResponseWriter, r *http.Request, id RunId)
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Abandon a call before it goes upstream (not implemented yet)
+// Abandon a call before it goes upstream
 // (POST /v1/runs/{id}/calls/{seq}:abandon)
 func (_ Unimplemented) AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -4899,6 +5140,12 @@ func (_ Unimplemented) CancelRun(w http.ResponseWriter, r *http.Request, id RunI
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// Get a compact outline of one run
+// (GET /v1/runs/{id}/digest)
+func (_ Unimplemented) GetRunDigest(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetRunDigestParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // Finish a run
 // (POST /v1/runs/{id}/finish)
 func (_ Unimplemented) FinishRun(w http.ResponseWriter, r *http.Request, id RunId) {
@@ -4917,13 +5164,13 @@ func (_ Unimplemented) ReleaseRun(w http.ResponseWriter, r *http.Request, id Run
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get a server's tool catalog for a run (not implemented yet)
+// Get a server's tool catalog for a run
 // (GET /v1/runs/{id}/tool-catalogs/{server})
 func (_ Unimplemented) GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Store a server's tool catalog for a run (not implemented yet)
+// Store a server's tool catalog for a run
 // (PUT /v1/runs/{id}/tool-catalogs/{server})
 func (_ Unimplemented) PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -7609,6 +7856,30 @@ func (siw *ServerInterfaceWrapper) ListRuns(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// ------------- Optional query parameter "created_from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "created_from", r.URL.Query(), &params.CreatedFrom)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "created_from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "ended" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "ended", r.URL.Query(), &params.Ended)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ended", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "metadata_only" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "metadata_only", r.URL.Query(), &params.MetadataOnly)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "metadata_only", Err: err})
+		return
+	}
+
 	// ------------- Optional query parameter "limit" -------------
 
 	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
@@ -7902,6 +8173,48 @@ func (siw *ServerInterfaceWrapper) CancelRun(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRunDigest operation middleware
+func (siw *ServerInterfaceWrapper) GetRunDigest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRunDigestParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRunDigest(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8557,6 +8870,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/runs/{id}/cancel", wrapper.CancelRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/runs/{id}/digest", wrapper.GetRunDigest)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/runs/{id}/finish", wrapper.FinishRun)

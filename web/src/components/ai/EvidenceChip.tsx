@@ -40,10 +40,7 @@ export function EvidenceChip({ entity, openTrace }: { entity: AIEntity; openTrac
       </button>
     );
   }
-  if (
-    openTrace &&
-    (entity.id === openTrace.id || (entity.kind === 'run' && entity.trace_id === openTrace.id))
-  ) {
+  if (openTrace && entity.id === openTrace.id) {
     return (
       <span className={CHIP_CLASS} title={entity.id}>
         {content}

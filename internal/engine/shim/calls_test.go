@@ -1,0 +1,788 @@
+package shim
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	contract "github.com/continua-ai/continua/contracts/generated/go"
+	"github.com/continua-ai/continua/internal/engine/calls"
+)
+
+type (
+	beginRequest    = contract.CallBeginRequest
+	completeRequest = contract.CallCompleteRequest
+	abandonRequest  = contract.CallAbandonRequest
+)
+
+func TestACallIsJournaled(t *testing.T) {
+	f, server := newFakeContinua(t), newDoneServer(t)
+	s := startShim(t, f, server.URL)
+	s.send(`{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"write","arguments":{"big":12345678901234567890},` +
+		`"_meta":{"traceparent":"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01","baggage":"k=v"}}}`)
+	assert.Equal(t, `{"jsonrpc":"2.0","id":"a","result":`+doneResult+`}`, s.next())
+
+	begin := requireSent[beginRequest](t, f, "begin", 1)
+	executor := requireSent[contract.ExecutorRegisterRequest](t, f, "register", 1)
+	assert.Equal(t, executor.ExecutorId, begin.ExecutorId)
+	assert.Equal(t, executor.ExecutorId, begin.PassId)
+	assert.Equal(t, int32(1), begin.Occurrence)
+	assert.Equal(t, contract.CallKindMcp, begin.Kind)
+	assert.Equal(t, "toy", *begin.Server)
+	assert.Equal(t, "write", *begin.Tool)
+	assert.Equal(t, `"a"`, *begin.JsonrpcId)
+	assert.Equal(t, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", begin.TraceContext.Traceparent)
+	assert.Equal(t, "k=v", *begin.TraceContext.Baggage)
+	assert.Contains(t, string(f.sent("begin")[0].body), "12345678901234567890", "a large number keeps its digits")
+
+	end := requireSent[map[string]json.RawMessage](t, f, "complete", 1)
+	assert.Equal(t, doneResult, string(end["result"]))
+	assert.Equal(t, "/v1/runs/"+f.run.String()+"/calls/1:complete", f.sent("complete")[0].path)
+}
+
+// Each begin that continua answered counts, also a denied one, but not the begin of a call
+// that the shim abandoned.
+func TestOccurrences(t *testing.T) {
+	f, server := newFakeContinua(t), newDoneServer(t)
+	f.answer = func(op string, n int, w http.ResponseWriter) bool {
+		switch {
+		case op == "begin" && n == 2:
+			_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":2,"action":"deny","reason":"No."}`, f.run)
+			return true
+		case op == "begin" && n == 3:
+			_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":3,"action":"replay","result":{"content":[],"n":1e400,"s":"é <"}}`, f.run)
+			return true
+		case op == "begin" && n == 6:
+			_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":2,"action":"deny","reason":"Its outcome is known now. %s"}`, f.run, calls.MakeAgain)
+			return true
+		}
+		return false
+	}
+	s := startShim(t, f, server.URL)
+	var occurrences []int32
+	made := func() {
+		begin := requireSent[beginRequest](t, f, "begin", len(occurrences)+1)
+		occurrences = append(occurrences, begin.Occurrence)
+	}
+	s.call(1)
+	assert.Equal(t, doneLine(1), s.next())
+	made()
+	s.call(2)
+	assert.Equal(t, "No. Do not call the tool again. Ask the user what to do.", s.nextToolError(2))
+	made()
+	s.call(3)
+	assert.Equal(t, `{"jsonrpc":"2.0","id":3,"result":{"content":[],"n":1e400,"s":"é <"}}`, s.next(), "the recorded result as it is")
+	made()
+	s.call(4)
+	assert.Equal(t, doneLine(4), s.next())
+	made()
+	s.send(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"write","arguments":{"n":2}}}`)
+	assert.Equal(t, doneLine(5), s.next())
+	made()
+	s.call(6)
+	assert.Equal(t, "Its outcome is known now. Make the call again.", s.nextToolError(6))
+	made()
+	assert.Equal(t, []int32{1, 2, 3, 4, 1, 5}, occurrences)
+	assert.Len(t, server.received(methodToolsCall), 3)
+}
+
+func TestPasses(t *testing.T) {
+	p, run := newPasses(), uuid.New()
+	next := func(hint, key string) int32 { return p.begin(hint, key).occurrence }
+	var begins [3]*begun
+	for i := range begins {
+		begins[i] = p.begin("", "k")
+		require.EqualValues(t, i+1, begins[i].occurrence)
+		p.count(begins[i], run)
+	}
+	p.uncount(begins[1], run)
+	again := p.begin("", "k")
+	assert.Equal(t, int32(2), again.occurrence, "the abandoned call")
+	assert.NotEqual(t, begins[1].id, again.id)
+	p.count(again, run)
+	assert.Equal(t, int32(4), next("", "k"))
+	assert.Equal(t, int32(1), next("", "other"))
+	assert.Equal(t, int32(1), next("trace t", "k"), "a hint that no call had yet")
+	p.count(p.begin("trace t", "other"), run)
+	assert.Equal(t, int32(4), next("trace t", "k"), "two hints can be one run")
+
+	// A begin without an answer goes to the next call with its hint and key, once.
+	left := p.begin("", "k")
+	assert.True(t, p.leave(left, true), "nobody asks for the answer yet")
+	assert.Equal(t, int32(1), next("", "another"))
+	require.Same(t, left, p.begin("", "k"))
+	assert.NotSame(t, left, p.begin("", "k"))
+	assert.False(t, p.leave(left, true), "the first call still asks")
+	require.Same(t, left, p.begin("", "k"))
+	assert.False(t, p.settle(left, true), "a call has it")
+	assert.True(t, p.leave(left, true))
+	assert.False(t, p.settle(left, false), "the next call has to get the recorded answer")
+	assert.True(t, p.leave(left, true))
+	assert.True(t, p.settle(left, true))
+	assert.NotSame(t, left, p.begin("", "k"), "it is abandoned")
+}
+
+// When continua goes away after execute, the agent gets its result, the shim repeats the
+// completion until continua has it, and the call does not go upstream again.
+func TestTheEndOfACallIsRecordedLater(t *testing.T) {
+	f, server := newFakeContinua(t), newDoneServer(t)
+	f.answer = func(op string, n int, w http.ResponseWriter) bool {
+		return op == "complete" && n <= 3 && apiFailure(w, http.StatusServiceUnavailable, "engine_busy")
+	}
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	assert.Equal(t, doneLine(1), s.next())
+	end := requireSent[completeRequest](t, f, "complete", 4)
+	assert.Equal(t, requireSent[beginRequest](t, f, "begin", 1).ClientCallId, end.ClientCallId)
+	assert.Empty(t, s.log())
+	assert.Len(t, server.received(methodToolsCall), 1)
+}
+
+func TestAResultThatContinuaRefuses(t *testing.T) {
+	f, server := newFakeContinua(t), newDoneServer(t)
+	f.answer = func(op string, n int, w http.ResponseWriter) bool {
+		return op == "complete" && n == 1 && apiFailure(w, http.StatusRequestEntityTooLarge, "request_too_large")
+	}
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	assert.Equal(t, doneLine(1), s.next())
+	end := requireSent[completeRequest](t, f, "complete", 2)
+	assert.Nil(t, end.Result)
+	assert.Equal(t, "The call ran, and its result was too large to record.", *end.Error)
+}
+
+// A begin whose answer is lost is sent again with the same id. When it never gets an
+// answer, the call does not run, and the shim abandons the step that continua may have.
+func TestALostBegin(t *testing.T) {
+	f, server := newFakeContinua(t), newDoneServer(t)
+	var lost atomic.Int64
+	lost.Store(2)
+	f.answer = func(op string, n int, _ http.ResponseWriter) bool {
+		if op == "begin" && int64(n) <= lost.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		return false
+	}
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	assert.Equal(t, doneLine(1), s.next())
+	last := requireSent[beginRequest](t, f, "begin", 3)
+	var first beginRequest
+	require.NoError(t, json.Unmarshal(f.sent("begin")[0].body, &first))
+	assert.Equal(t, first.ClientCallId, last.ClientCallId)
+	assert.Empty(t, f.sent("abandon"))
+
+	// The agent cancels the next call while its begin has no answer.
+	lost.Store(math.MaxInt64)
+	s.call(2)
+	require.Eventually(t, func() bool { return len(f.sent("begin")) >= 5 }, testTimeout, time.Millisecond)
+	s.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}`)
+	s.send(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+	assert.Equal(t, doneLine(3), s.next(), "a cancelled call has no answer")
+	lost.Store(0)
+	abandoned := requireSent[abandonRequest](t, f, "abandon", 1)
+	assert.NotEqual(t, first.ClientCallId, abandoned.ClientCallId)
+
+	// The next one is a new call in the place of the abandoned one.
+	s.call(4)
+	assert.Equal(t, doneLine(4), s.next())
+	var next beginRequest
+	begins := f.sent("begin")
+	require.NoError(t, json.Unmarshal(begins[len(begins)-1].body, &next))
+	assert.NotEqual(t, abandoned.ClientCallId, next.ClientCallId)
+	assert.Equal(t, int32(2), next.Occurrence)
+	s.end()
+	assert.Len(t, server.received(methodToolsCall), 2)
+	assert.Empty(t, server.received(methodCancelled), "the server does not know the cancelled call")
+}
+
+// Continua can give the call of a later pass the recorded step of an earlier one, and the
+// shim can lose that answer. The next identical call gets it, and does not run again.
+func TestTheNextCallTakesOverABeginWithoutAnAnswer(t *testing.T) {
+	const recorded = `{"content":[{"type":"text","text":"recorded"}]}`
+	tests := []struct {
+		name string
+		// lose loses the answers until the agent calls again.
+		lose func(w http.ResponseWriter, held chan struct{})
+		// cancel makes the agent cancel the first call.
+		cancel bool
+	}{
+		{"the connection breaks", func(http.ResponseWriter, chan struct{}) { panic(http.ErrAbortHandler) }, false},
+		{"continua answers 500", func(w http.ResponseWriter, _ chan struct{}) {
+			apiFailure(w, http.StatusInternalServerError, "internal_error")
+		}, false},
+		{"continua hangs", func(_ http.ResponseWriter, held chan struct{}) { <-held }, false},
+		{"the agent cancels the call", func(_ http.ResponseWriter, held chan struct{}) { <-held }, true},
+	}
+	for _, tt := range tests {
+		for _, failOpen := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, fail open %t", tt.name, failOpen), func(t *testing.T) {
+				t.Parallel()
+				f, server := newFakeContinua(t), newDoneServer(t)
+				held := make(chan struct{})
+				var calledAgain atomic.Bool
+				f.answer = func(op string, n int, w http.ResponseWriter) bool {
+					if op != "begin" {
+						return false
+					}
+					if !calledAgain.Load() {
+						tt.lose(w, held)
+						return true
+					}
+					_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":1,"action":"replay","result":%s}`, f.run, recorded)
+					return true
+				}
+				s := startShim(t, f, server.URL, func(cfg *Config) { cfg.BeginWait, cfg.FailOpen = 300*time.Millisecond, failOpen })
+				s.call(1)
+				if tt.cancel {
+					require.Eventually(t, func() bool { return len(f.sent("begin")) > 0 }, testTimeout, time.Millisecond)
+					s.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
+					s.send(`{"jsonrpc":"2.0","id":9,"method":"ping"}`)
+					assert.Equal(t, doneLine(9), s.next(), "a cancelled call has no answer")
+				} else {
+					assert.Contains(t, s.nextToolError(1), "This call was not sent to the MCP server")
+				}
+				calledAgain.Store(true)
+				close(held)
+				s.call(2)
+				assert.Equal(t, `{"jsonrpc":"2.0","id":2,"result":`+recorded+`}`, s.next())
+				s.end()
+				var first beginRequest
+				require.NoError(t, json.Unmarshal(f.sent("begin")[0].body, &first))
+				for _, sent := range f.sent("begin") {
+					var begin beginRequest
+					require.NoError(t, json.Unmarshal(sent.body, &begin))
+					assert.Equal(t, first.ClientCallId, begin.ClientCallId)
+					assert.Equal(t, int32(1), begin.Occurrence)
+				}
+				assert.Empty(t, server.received(methodToolsCall))
+				assert.Empty(t, f.sent("abandon"), "a recorded step has nothing to abandon")
+			})
+		}
+	}
+}
+
+// Continua can refuse a call. The call does not run, and the model reads why. --fail-open
+// is for a continua that is not there, so it changes nothing.
+func TestACallThatContinuaRefuses(t *testing.T) {
+	const refused = "This call did not run, because Continua did not record it: The test says "
+	tests := []struct {
+		name     string
+		status   int
+		code     string
+		failOpen bool
+		want     string
+	}{
+		{"the run ended", http.StatusConflict, "run_ended", false, refused + "run_ended."},
+		{"the run ended, fail open", http.StatusConflict, "run_ended", true, refused + "run_ended."},
+		{"too large", http.StatusRequestEntityTooLarge, "payload_too_large", false, refused + "payload_too_large."},
+		{"too large, fail open", http.StatusRequestEntityTooLarge, "payload_too_large", true, refused + "payload_too_large."},
+		{"invalid, fail open", http.StatusBadRequest, "invalid_request", true, refused + "invalid_request."},
+		{"no token, fail open", http.StatusUnauthorized, "unauthorized", true, refused + "unauthorized."},
+		{"no run, fail open", http.StatusNotFound, "not_found", true, refused + "not_found."},
+		{"no engine, fail open", http.StatusNotImplemented, "engine_unavailable", true, refused + "engine_unavailable."},
+		{"not attached, fail open", http.StatusConflict, "executor_not_attached", true, refused + "executor_not_attached."},
+		{"busy, fail open", http.StatusServiceUnavailable, "engine_busy", true, "The test says engine_busy."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f, server := newFakeContinua(t), newDoneServer(t)
+			f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+				return op == "begin" && apiFailure(w, tt.status, tt.code)
+			}
+			s := startShim(t, f, server.URL, func(cfg *Config) { cfg.BeginWait, cfg.FailOpen = 300*time.Millisecond, tt.failOpen })
+			s.call(1)
+			assert.Contains(t, s.nextToolError(1), tt.want)
+			assert.NotContains(t, s.log(), "unrecorded")
+			assert.Empty(t, server.received(methodToolsCall))
+		})
+	}
+}
+
+// A continua that answers, but does not let the shim attach, is not away: --fail-open does
+// not send the call.
+func TestFailOpenWithoutAnAttachment(t *testing.T) {
+	tests := []struct {
+		scheme string
+		status int
+		want   string
+	}{
+		{"http", http.StatusUnauthorized, "The test says refused."},
+		{"http", http.StatusNotImplemented, "The test says refused."},
+		{"http", http.StatusServiceUnavailable, "The test says refused."},
+		{"https", http.StatusOK, "Continua is not reachable"},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.scheme, tt.status), func(t *testing.T) {
+			t.Parallel()
+			f, server := newFakeContinua(t), newDoneServer(t)
+			f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+				return op == "register" && apiFailure(w, tt.status, "refused")
+			}
+			s := startShim(t, f, server.URL, func(cfg *Config) {
+				cfg.BeginWait, cfg.FailOpen = 300*time.Millisecond, true
+				cfg.Endpoint = tt.scheme + strings.TrimPrefix(f.URL, "http")
+			})
+			for id := 1; id <= 2; id++ {
+				s.call(id)
+				assert.Contains(t, s.nextToolError(id), tt.want)
+			}
+			assert.Empty(t, server.received(methodToolsCall))
+		})
+	}
+}
+
+// When continua hangs, the calls that wait in the queue behind the first one do not each
+// wait for the whole time. A long queue on a slow continua does not fail.
+func TestQueuedCallsDoNotWaitOneByOne(t *testing.T) {
+	const wait, n = 500 * time.Millisecond, 6
+	f, server := newFakeContinua(t), newDoneServer(t)
+	var hangs atomic.Bool
+	held := make(chan struct{})
+	f.answer = func(op string, _ int, _ http.ResponseWriter) bool {
+		if op != "begin" {
+			return false
+		}
+		if hangs.Load() {
+			<-held
+		}
+		time.Sleep(wait / 4)
+		return false
+	}
+	s := startShim(t, f, server.URL, func(cfg *Config) { cfg.BeginWait = wait })
+	t.Cleanup(func() { close(held) })
+	queue := func(first int) {
+		for id := first; id < first+n; id++ {
+			s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"write","arguments":{"n":%d}}}`, id, id))
+		}
+	}
+	queue(0)
+	for range n {
+		assert.Contains(t, s.next(), "done")
+	}
+	hangs.Store(true)
+	started := time.Now()
+	queue(n)
+	for id := n; id < 2*n; id++ {
+		assert.Contains(t, s.nextToolError(id), "did not answer in time")
+	}
+	assert.Less(t, time.Since(started), 2*wait)
+	assert.Len(t, server.received(methodToolsCall), n)
+}
+
+// A slow agent does not delay the record of a result.
+func TestTheRecordDoesNotWaitForTheAgent(t *testing.T) {
+	f, server := newFakeContinua(t), newDoneServer(t)
+	f.answer = func(op string, n int, w http.ResponseWriter) bool {
+		return op == "complete" && n == 1 && apiFailure(w, http.StatusServiceUnavailable, "engine_busy")
+	}
+	agent := &stuckAgent{closed: make(chan struct{})}
+	s := startShim(t, f, server.URL, func(cfg *Config) { cfg.Stdout = agent })
+	s.call(1)
+	requireSent[completeRequest](t, f, "complete", 2)
+	_ = agent.Close()
+}
+
+// stuckAgent does not read until it is closed.
+type stuckAgent struct {
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (a *stuckAgent) Write([]byte) (int, error) {
+	<-a.closed
+	return 0, io.ErrClosedPipe
+}
+
+func (a *stuckAgent) Close() error {
+	a.once.Do(func() { close(a.closed) })
+	return nil
+}
+
+// An id is the same request in another notation: some MCP servers decode and encode it.
+func TestIDsCompareByValue(t *testing.T) {
+	answers := map[string]string{"1.0": "1", "1e2": "100", "7": "7.0", `"\u00e9"`: `"é"`}
+	f := newFakeContinua(t)
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, answers[string(m.id)], doneResult)
+	}, nil)
+	s := startShim(t, f, server.URL)
+	for id, answered := range answers {
+		s.send(`{"jsonrpc":"2.0","id":` + id + `,"method":"tools/call","params":{"name":"write","arguments":{"id":` + id + `}}}`)
+		assert.Equal(t, `{"jsonrpc":"2.0","id":`+answered+`,"result":`+doneResult+`}`, s.next())
+	}
+	requireSent[completeRequest](t, f, "complete", len(answers))
+}
+
+func TestReplayOfATruncatedResult(t *testing.T) {
+	f, server := newFakeContinua(t), newDoneServer(t)
+	f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+		if op == "begin" {
+			_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":1,"action":"replay","truncated":true}`, f.run)
+		}
+		return op == "begin"
+	}
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	assert.Contains(t, s.nextToolError(1), "This call ran before, in this run, and does not run again.")
+	assert.Empty(t, server.received(methodToolsCall))
+}
+
+// A tools/call that the shim cannot journal does not pass.
+func TestMalformedCalls(t *testing.T) {
+	f := newFakeContinua(t)
+	release := make(chan struct{})
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		if m.method == methodToolsCall {
+			<-release
+		}
+		answerJSON(w, m, doneResult)
+	}, nil)
+	s := startShim(t, f, server.URL)
+	s.send(`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"write"}}`)
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}`)
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"A tools/call needs the name of a tool."}}`, s.next())
+	s.send(`[{"jsonrpc":"2.0","id":2,"method":"ping"},{"jsonrpc":"2.0","method":"x"},{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"write"}}]`)
+	for _, id := range []string{"2", "3"} {
+		line := s.next()
+		assert.Contains(t, line, `"id":`+id+`,"error":{"code":-32600,"message":"Continua cannot pass this JSON-RPC batch, so it sent no part of it.`)
+	}
+	s.call(4)
+	s.call(4)
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":4,"error":{"code":-32600,"message":"A tools/call with this id is still in flight."}}`, s.next())
+	close(release)
+	assert.Equal(t, doneLine(4), s.next())
+	assert.Contains(t, s.log(), "dropped a tools/call without an id")
+	assert.Len(t, server.received(methodToolsCall), 1)
+	assert.Empty(t, server.received("ping"), "no part of a batch passes")
+	assert.Len(t, f.sent("begin"), 1)
+}
+
+// The shim cannot see a tools/call in a line that is not JSON for it, and an MCP server may
+// read more than JSON. So such a line does not pass.
+func TestLinesThatAreNotJSON(t *testing.T) {
+	call := func(args string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"write","arguments":` + args + `}}`
+	}
+	tests := map[string]string{
+		"NaN":            call(`{"x":NaN}`),
+		"Infinity":       call(`{"x":-Infinity}`),
+		"deep nesting":   call(strings.Repeat("[", 10001) + strings.Repeat("]", 10001)),
+		"a raw tab":      call("{\"x\":\"a\tb\"}"),
+		"trailing comma": call(`{"x":1,}`),
+		"BOM":            "\xef\xbb\xbf" + call(`{}`),
+		"two objects":    `{"jsonrpc":"2.0","method":"notifications/x"}` + call(`{}`),
+		"a bad batch":    "[" + call(`{"x":NaN}`) + "]",
+		"text":           "this is not JSON",
+	}
+	f, server := newFakeContinua(t), newDoneServer(t)
+	s := startShim(t, f, server.URL)
+	for name, line := range tests {
+		s.send(line)
+		assert.JSONEq(t, `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"This line is not valid JSON, so Continua did not pass it on."}}`,
+			s.next(), name)
+	}
+	for _, batch := range []string{"[[" + call(`{}`) + "]]", `[{"jsonrpc":"2.0","id":null},[]]`} {
+		s.send(batch)
+		assert.Contains(t, s.next(), `"id":null,"error":{"code":-32600,"message":"Continua cannot pass this JSON-RPC batch`, batch)
+	}
+	s.send("")
+	s.send(" \t\r")
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	assert.Equal(t, doneLine(2), s.next())
+	assert.Equal(t, len(tests), strings.Count(s.log(), "a line of the agent is not valid JSON"), "no request has the id null, so the log has it too")
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	assert.Len(t, server.got, 1, "also an empty line is no message")
+	assert.Empty(t, f.sent("begin"))
+}
+
+// An MCP server can answer with a line that is not valid JSON. The agent gets it, and
+// the outcome of its call is unknown at once, so the shim does not wait for another answer.
+func TestAnswersThatAreNotJSON(t *testing.T) {
+	answers := []string{
+		`{"jsonrpc":"2.0","id":1,"result":{"content":[],"structuredContent":{"id":7,"mean":NaN}}}`,
+		`{"result":{"content":[],"structuredContent":{"id":7,"max":[-Infinity,"\"}"]}},"id":1.0,"jsonrpc":"2.0"}`,
+		"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"a\tb\"}]}}",
+		"{\n\"jsonrpc\": \"2.0\", \"id\": 1,\r\n\"result\": {\"mean\": NaN}\n}",
+		`{"jsonrpc":"2.0","id":1,"result":` + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + `}`,
+		`{"jsonrpc":"2.0","id":1}`,
+	}
+	for _, mediaType := range []string{"application/json", "text/event-stream"} {
+		for _, answer := range answers {
+			body := answer
+			if mediaType == "text/event-stream" {
+				body = "data: " + strings.NewReplacer("\r\n", "\ndata: ", "\n", "\ndata: ").Replace(answer) + "\n\n"
+			}
+			f := newFakeContinua(t)
+			server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, _ *message) {
+				w.Header().Set("Content-Type", mediaType)
+				_, _ = io.WriteString(w, body)
+			}, nil)
+			s := startShim(t, f, server.URL)
+			s.call(1)
+			assert.Equal(t, strings.NewReplacer("\r\n", " ", "\n", " ").Replace(answer), s.next())
+			end := requireSent[completeRequest](t, f, "complete", 1)
+			assert.True(t, *end.OutcomeUnknown)
+			assert.Nil(t, end.Result)
+			assert.Contains(t, *end.Error, "it is not a valid JSON-RPC response. The call may have run.")
+			started := time.Now()
+			assert.Contains(t, s.log(), "the answer to a call of toy/write is not a valid JSON-RPC response")
+			assert.Less(t, time.Since(started), 5*time.Second, "the shim waits for no other answer")
+		}
+	}
+}
+
+// Text with the id of a call is no answer to the call, also when it is JSON, and the shim
+// waits for the answer. Only an answer names JSON-RPC at its top.
+func TestTextIsNoAnswer(t *testing.T) {
+	texts := []string{
+		`INFO loaded user {"id": 1, "name": "ann"}`,
+		`DEBUG sending {"jsonrpc":"2.0","id":1,"result":{"content":[]}}`,
+		`{"level":"info","id":1}`,
+		`{"level":"error","id":1,"error":"no such user"}`,
+		`{"level":"info","id":1,"mean":NaN,"sent":{"jsonrpc":"2.0"}}`,
+		`{"level":"info"} {"jsonrpc":"2.0","id":1,"result":{}}`,
+		`b"}]},"jsonrpc":"2.0","id":1}`,
+	}
+	f := newFakeContinua(t)
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		events(w, "data: "+strings.Join(texts, "\n\ndata: ")+"\n\ndata: "+responseText(m, doneResult)+"\n\n")
+	}, nil)
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	for _, text := range texts {
+		assert.Equal(t, text, s.next())
+	}
+	assert.Equal(t, doneLine(1), s.next())
+	end := requireSent[map[string]json.RawMessage](t, f, "complete", 1)
+	assert.NotContains(t, end, "outcome_unknown")
+	assert.Equal(t, doneResult, string(end["result"]))
+	assert.Empty(t, s.log())
+}
+
+// A request of the MCP server that is not valid JSON can have the id of a call. It is no
+// answer to the call.
+func TestLooseMessages(t *testing.T) {
+	tests := map[string]message{
+		`{"jsonrpc":"2.0","id":1,"method":"sampling/createMessage","params":{"temperature":NaN}}`: {jsonrpc: true, id: json.RawMessage("1"), method: "sampling/createMessage"},
+		`{"jsonrpc":"2.0","id":1,"result":NaN} {"id":2}`:                                          {jsonrpc: true, id: json.RawMessage("1")},
+		`{"result":{"jsonrpc":"2.0"},"id":1,"n":NaN}`:                                             {id: json.RawMessage("1")},
+		`{"params":{"id":1,"method":"x","n":NaN}}`:                                                {},
+		`{"id":NaN}`:              {},
+		`{"id":{"a":NaN}}`:        {},
+		`{"id":"a\"b","n":NaN}`:   {id: json.RawMessage(`"a\"b"`)},
+		`{"id":null,"n":NaN}`:     {},
+		`{"a":"\"id\":1","n":NaN`: {},
+		`"id":1`:                  {},
+		`{"id":`:                  {},
+		`:`:                       {},
+		`Server "id": 1 started`:  {},
+	}
+	for line, want := range tests {
+		want.line = []byte(line)
+		assert.Equal(t, want, parseMessage([]byte(line)), line)
+	}
+}
+
+// The calls go upstream in the order of the agent, also when continua answers the first
+// one late, and other messages do not wait for them.
+func TestCallsKeepTheirOrder(t *testing.T) {
+	f := newFakeContinua(t)
+	f.answer = func(op string, n int, w http.ResponseWriter) bool {
+		return op == "begin" && n == 1 && apiFailure(w, http.StatusServiceUnavailable, "engine_busy")
+	}
+	release := make(chan struct{})
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		if m.method == methodToolsCall {
+			<-release
+		}
+		answerJSON(w, m, doneResult)
+	}, nil)
+	s := startShim(t, f, server.URL)
+	const n = 5
+	for id := range n {
+		s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"write","arguments":{"n":%d}}}`, id, id))
+	}
+	s.send(`{"jsonrpc":"2.0","id":100,"method":"ping"}`)
+	assert.Equal(t, doneLine(100), s.next(), "a ping does not wait for the calls")
+	require.Eventually(t, func() bool { return len(server.received(methodToolsCall)) == n }, testTimeout, time.Millisecond)
+	close(release)
+	for range n {
+		s.next()
+	}
+	for i, begin := range f.sent("begin")[1:] {
+		assert.Contains(t, string(begin.body), fmt.Sprintf(`"args":{"n":%d}`, i))
+	}
+}
+
+// The catalog of a run is the result of the last full tools/list, with all its pages.
+func TestToolCatalog(t *testing.T) {
+	f := newFakeContinua(t)
+	tools := `{"tools":[{"name":"a","n":1e400}],"nextCursor":"2"}`
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		switch {
+		case m.method != methodToolsList:
+			answerJSON(w, m, doneResult)
+		case string(m.fields()["cursor"]) == `"2"`:
+			answerJSON(w, m, `{"tools":[{"name":"b"}],"x":1}`)
+		default:
+			answerJSON(w, m, tools)
+		}
+	}, nil)
+	s := startShim(t, f, server.URL)
+	list := func(id int, params string) {
+		s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/list","params":%s}`, id, params))
+		s.next()
+	}
+	list(1, `{}`)
+	list(2, `{"cursor":"2"}`)
+	s.call(3)
+	s.next()
+	requireSent[json.RawMessage](t, f, "catalog", 1)
+	first := f.sent("catalog")[0]
+	assert.Equal(t, "/v1/runs/"+f.run.String()+"/tool-catalogs/toy", first.path)
+	assert.Equal(t, `{"tools":[{"name":"a","n":1e400},{"name":"b"}],"x":1}`+"\n", string(first.body))
+
+	s.call(4)
+	s.next()
+	tools = `{"tools":[{"name":"c"}]}`
+	list(5, `{}`)
+	requireSent[json.RawMessage](t, f, "catalog", 2)
+	assert.Equal(t, tools+"\n", string(f.sent("catalog")[1].body), "a new list replaces the old one, and a call stores nothing")
+}
+
+// The end of the shim waits for the results of calls, not for the catalog.
+func TestTheCatalogDoesNotDelayTheEnd(t *testing.T) {
+	f, server := newFakeContinua(t), newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		answerJSON(w, m, `{"tools":[]}`)
+	}, nil)
+	f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+		return op == "catalog" && apiFailure(w, http.StatusServiceUnavailable, "engine_busy")
+	}
+	run := uuid.New()
+	s := startShim(t, f, server.URL, func(cfg *Config) { cfg.RunID = &run })
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	s.next()
+	started := time.Now()
+	s.end()
+	assert.Less(t, time.Since(started), 5*time.Second)
+}
+
+// The shim tells continua who the agent is before the call that shows it.
+func TestClientInfo(t *testing.T) {
+	f, server := newFakeContinua(t), newDoneServer(t)
+	s := startShim(t, f, server.URL)
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"one","version":"1"}}}`)
+	s.next()
+	s.call(2)
+	s.next()
+	registered := f.sent("register")
+	var executor contract.ExecutorRegisterRequest
+	require.NoError(t, json.Unmarshal(registered[len(registered)-1].body, &executor))
+	assert.Equal(t, "one", executor.ClientInfo.Name)
+
+	s.send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"write","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"two","version":"2"}}}}`)
+	s.next()
+	executor = requireSent[contract.ExecutorRegisterRequest](t, f, "register", len(registered)+1)
+	assert.Equal(t, "two", executor.ClientInfo.Name)
+	assert.Equal(t, "2", *executor.ClientInfo.Version)
+}
+
+// A shim without a run id lets continua find the run. With one it names the run.
+func TestRunID(t *testing.T) {
+	f, server := newFakeContinua(t), newDoneServer(t)
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	s.next()
+	assert.Equal(t, "/v1/calls:resolve", f.sent("begin")[0].path)
+
+	bound, run := newFakeContinua(t), uuid.New()
+	s = startShim(t, bound, server.URL, func(cfg *Config) { cfg.RunID = &run })
+	s.call(1)
+	s.next()
+	assert.Equal(t, "/v1/runs/"+run.String()+"/calls:begin", bound.sent("begin")[0].path)
+	assert.Equal(t, run, *requireSent[contract.ExecutorRegisterRequest](t, bound, "register", 1).RunId)
+}
+
+// Continua gets no secret of the command or of the URL, and a hash that changes with it.
+func TestExecutorHasNoSecrets(t *testing.T) {
+	executor := func(cfg *Config) *contract.ExecutorRegisterRequest {
+		cfg.Server = "toy"
+		e, err := newExecutor(cfg)
+		require.NoError(t, err)
+		return e
+	}
+	argv := []string{"npx", "server", "--api-key", "hunter2", "--token=t0psecret", "--port", "80"}
+	one := executor(&Config{Argv: argv})
+	assert.Equal(t, []string{"npx", "server", "--api-key", "[HIDDEN]", "--token=[HIDDEN]", "--port", "80"}, *one.UpstreamArgv)
+	argv[3] = "hunter3"
+	two := executor(&Config{Argv: argv})
+	assert.Equal(t, *one.UpstreamArgv, *two.UpstreamArgv)
+	assert.NotEqual(t, *one.UpstreamSha256, *two.UpstreamSha256)
+	assert.Equal(t, *two.UpstreamSha256, *executor(&Config{Argv: argv}).UpstreamSha256)
+	assert.NotEqual(t, one.ExecutorId, two.ExecutorId, "each process is an executor of its own")
+
+	remote := executor(&Config{URL: "https://me:pw@mcp.example.com:8443/s/c2VjcmV0/mcp?key=k1"})
+	assert.Equal(t, "https://mcp.example.com:8443", *remote.UpstreamUrl)
+	assert.Nil(t, remote.UpstreamArgv)
+	assert.Len(t, *remote.UpstreamSha256, 64)
+	_, err := newExecutor(&Config{URL: "https://u:pw@x:port/"})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "pw")
+}
+
+// The end of the agent ends the attachment at once. The shim then waits for the calls in
+// flight and records their results, and sends no other call.
+func TestTheAgentEndsDuringACall(t *testing.T) {
+	f := newFakeContinua(t)
+	begun, answerBegin := make(chan struct{}), make(chan struct{})
+	f.answer = func(op string, n int, _ http.ResponseWriter) bool {
+		if op == "begin" && n == 2 {
+			close(begun)
+			<-answerBegin
+		}
+		return false
+	}
+	release := make(chan struct{})
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		<-release
+		answerJSON(w, m, doneResult)
+	}, nil)
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	require.Eventually(t, func() bool { return len(server.received(methodToolsCall)) == 1 }, testTimeout, time.Millisecond)
+	s.call(2)
+	s.call(3)
+	<-begun
+	require.NoError(t, s.in.Close())
+	select {
+	case <-f.detached:
+	case <-time.After(testTimeout):
+		require.FailNow(t, "the shim stays attached after the end of the agent")
+	}
+	close(answerBegin)
+	for id := 2; id <= 3; id++ {
+		assert.Equal(t, "This call did not run, because the agent ended first.", s.nextToolError(id))
+	}
+	close(release)
+	assert.Equal(t, doneLine(1), s.next())
+	<-s.ended
+	assert.NotNil(t, requireSent[completeRequest](t, f, "complete", 1).Result)
+	requireSent[abandonRequest](t, f, "abandon", 1)
+	assert.Len(t, f.sent("begin"), 2, "a call after the end of the attachment has no begin")
+	assert.Len(t, server.received(methodToolsCall), 1)
+}

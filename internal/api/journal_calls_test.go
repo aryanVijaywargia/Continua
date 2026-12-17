@@ -400,3 +400,39 @@ func TestCompleteCallWithALargeResult(t *testing.T) {
 	assert.Equal(t, CallActionDeny, denied.Action)
 	assert.Equal(t, "the result is over 64 MiB", *denied.Reason)
 }
+
+// A lost answer, a call that did not go upstream and the catalog of the tools, over HTTP.
+func TestOutcomesAndToolCatalogs(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	runPath := "/v1/runs/" + run.Id.String()
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{"pr":1}`))
+	step := postOK[RunStep](t, f, runPath+"/calls/1:complete",
+		`{"client_call_id":"c1","error":"the stream broke","outcome_unknown":true}`)
+	assert.Equal(t, StepStatusInDoubt, step.Status)
+	assert.Equal(t, "the stream broke", *step.Error)
+	denied := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{"pr":1}`))
+	assert.Equal(t, CallActionDeny, denied.Action)
+
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c3", `{"pr":2}`))
+	rec := call(f.router, http.MethodPost, runPath+"/calls/2:abandon", `{"client_call_id":"c1"}`)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, "call_not_held", decodeJSONBody[Error](t, rec).Code)
+	step = postOK[RunStep](t, f, runPath+"/calls/2:abandon", `{"client_call_id":"c3"}`)
+	assert.Equal(t, StepStatusAbandoned, step.Status)
+
+	// The name of a server can have a character that a path escapes.
+	catalogPath := runPath + "/tool-catalogs/my%2Fserver"
+	assert.Equal(t, http.StatusNotFound, call(f.router, http.MethodGet, catalogPath, "").Code)
+	assert.Equal(t, http.StatusBadRequest, call(f.router, http.MethodPut, catalogPath, `{"tools":`).Code)
+	const catalog = `{"tools":[{"name":"merge","annotations":{"readOnlyHint":false}}]}`
+	assert.Equal(t, http.StatusNoContent, call(f.router, http.MethodPut, catalogPath, catalog).Code)
+	rec = call(f.router, http.MethodGet, catalogPath, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, catalog, rec.Body.String())
+	ref := getOK[RunDetail](t, f, runPath).ToolCatalogRef
+	assert.Equal(t, map[string]any{"my/server": map[string]any{"tools": []any{
+		map[string]any{"name": "merge", "annotations": map[string]any{"readOnlyHint": false}},
+	}}}, ref.Value)
+}
