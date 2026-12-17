@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Redesign operator console with M3 editorial design language: top-nav layout replacing sidebar, Inter 900 bold headlines, landing page replica of ux_design.html, full M3 color token system, and Material Symbols icons
 
 ### Added
+- `continua run -- COMMAND` records an agent as one run: the calls of each `continua mcp wrap` that the agent starts join it, also when the agent does not pass `CONTINUA_RUN_ID` on. A `continua mcp wrap` outside of it starts a new run after 10 minutes without a call (#584)
 - `continua mcp wrap` records the tool calls of an agent to a stdio or Streamable HTTP MCP server, sends no call twice after a crash, and leaves no MCP server behind when a signal ends it (#150)
 - AI threads and runs in the AI preview (`CONTINUA_AI_PREVIEW=1`): `/api/ai/threads` and `/api/ai/runs` answer questions about the recorded data with read-only tools, stream their events with a `seq` to resume from, check each citation, and stop at limits for turns, tool calls, tokens and time and at a daily token cap (#621)
 - `GET /api/traces/{id}/digest` returns a compact outline of a trace, `GET /api/traces/{id}/find` searches one trace with a regular expression, and the span payload endpoint takes `offset`, `max_chars`, `json_path` and `grep` to read a window of the payload text (#615)
