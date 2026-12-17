@@ -39,6 +39,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.createRunStmt, err = db.PrepareContext(ctx, createRun); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateRun: %w", err)
 	}
+	if q.deletePassCallStmt, err = db.PrepareContext(ctx, deletePassCall); err != nil {
+		return nil, fmt.Errorf("error preparing query DeletePassCall: %w", err)
+	}
 	if q.endRunTraceStmt, err = db.PrepareContext(ctx, endRunTrace); err != nil {
 		return nil, fmt.Errorf("error preparing query EndRunTrace: %w", err)
 	}
@@ -205,6 +208,11 @@ func (q *Queries) Close() error {
 	if q.createRunStmt != nil {
 		if cerr := q.createRunStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing createRunStmt: %w", cerr)
+		}
+	}
+	if q.deletePassCallStmt != nil {
+		if cerr := q.deletePassCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deletePassCallStmt: %w", cerr)
 		}
 	}
 	if q.endRunTraceStmt != nil {
@@ -481,6 +489,7 @@ type Queries struct {
 	countRunsStmt                *sql.Stmt
 	countStepsInKeyRangeStmt     *sql.Stmt
 	createRunStmt                *sql.Stmt
+	deletePassCallStmt           *sql.Stmt
 	endRunTraceStmt              *sql.Stmt
 	getActivePolicyStmt          *sql.Stmt
 	getDeniedCallStmt            *sql.Stmt
@@ -538,6 +547,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countRunsStmt:                q.countRunsStmt,
 		countStepsInKeyRangeStmt:     q.countStepsInKeyRangeStmt,
 		createRunStmt:                q.createRunStmt,
+		deletePassCallStmt:           q.deletePassCallStmt,
 		endRunTraceStmt:              q.endRunTraceStmt,
 		getActivePolicyStmt:          q.getActivePolicyStmt,
 		getDeniedCallStmt:            q.getDeniedCallStmt,

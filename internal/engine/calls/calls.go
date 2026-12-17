@@ -26,7 +26,11 @@
 // retries after the denial would otherwise run it twice. The journal keeps each denied
 // call. It stays denied, and its pass is owed the outcome of the step: when a late result
 // settles the step, the next equal call of the pass gets it, also while the executor of
-// the step is attached again. A read that ran may run again.
+// the step is attached again. A pass that lost the answer of its own write is owed it in the
+// same way. A read that ran may run again.
+//
+// A caller that does not send a call upstream abandons it (Abandon). Then the call did not
+// run, and the next equal one is answered as if it was never made.
 package calls
 
 import (

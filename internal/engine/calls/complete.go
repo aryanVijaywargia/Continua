@@ -35,7 +35,8 @@ type Completion struct {
 // start of it, and no caller runs the call again.
 //
 // A write whose outcome is unknown becomes in_doubt. Its span stays open, as that of each
-// step in doubt, until the step is settled.
+// step in doubt, until the step is settled. The pass then counts as denied for the call: when
+// the outcome arrives, the next equal call of the pass gets it.
 func Complete(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, c *Completion,
 ) (st journal.Step, err error) {
@@ -82,9 +83,15 @@ func Complete(
 			return fmt.Errorf("step %d of run %s is %s: %w", seq, runID, st.Status, ErrNotHeld)
 		}
 		if c.OutcomeUnknown && st.Effect == journal.StepEffectWrite {
+			if st.Error != nil {
+				return nil // the caller sends it again
+			}
 			st.Status, st.Error = journal.StepStatusInDoubt, c.Error
-			st, err = tx.UpdateStep(ctx, &st)
-			return err
+			if st, err = tx.UpdateStep(ctx, &st); err != nil {
+				return err
+			}
+			// The agent gets an error, as after a denial, and can make the call again.
+			return tx.DenyCall(ctx, &st, c.ClientCallID, *st.PassID)
 		}
 		now := tx.Now()
 		st.Status, st.Error, st.IsError, st.EndedAt = journal.StepStatusFailed, c.Error, c.IsError, &now
@@ -105,8 +112,9 @@ func Complete(
 }
 
 // Abandon records that the call that holds a step of the project's run did not go
-// upstream, and closes its span. A call that makes it again gets a new step. A repeated
-// request changes nothing. The executor needs no attachment, and the run can have ended.
+// upstream, and closes its span. A call that makes it again gets a new step, or what an
+// earlier pass left for it. A repeated request changes nothing. The executor needs no
+// attachment, and the run can have ended.
 //
 // The approval of an abandoned call goes back to its gate: that part comes with the
 // gates (#588), since no step has one yet.
@@ -136,6 +144,9 @@ func Abandon(
 		now := tx.Now()
 		st.Status, st.EndedAt = journal.StepStatusAbandoned, &now
 		if st, err = tx.UpdateStep(ctx, &st); err != nil {
+			return err
+		}
+		if err := tx.DropPassCall(ctx, &st); err != nil {
 			return err
 		}
 		message := "The call did not go upstream."

@@ -30,6 +30,33 @@ func (q *Queries) CountStepsInKeyRange(ctx context.Context, arg CountStepsInKeyR
 	return count, err
 }
 
+const deletePassCall = `-- name: DeletePassCall :exec
+DELETE FROM engine_pass_calls
+WHERE run_id = ?1 AND pass_id = ?2 AND called = ?3
+  AND began = ?4 AND args_hash = ?5 AND seq = ?6
+`
+
+type DeletePassCallParams struct {
+	RunID    uuid.UUID
+	PassID   string
+	Called   string
+	Began    int64
+	ArgsHash string
+	Seq      int64
+}
+
+func (q *Queries) DeletePassCall(ctx context.Context, arg DeletePassCallParams) error {
+	_, err := q.exec(ctx, q.deletePassCallStmt, deletePassCall,
+		arg.RunID,
+		arg.PassID,
+		arg.Called,
+		arg.Began,
+		arg.ArgsHash,
+		arg.Seq,
+	)
+	return err
+}
+
 const getDeniedCall = `-- name: GetDeniedCall :one
 SELECT run_id, client_call_id, pass_id, seq FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?
 `
@@ -134,6 +161,8 @@ const getPassCall = `-- name: GetPassCall :one
 SELECT seq FROM engine_pass_calls
 WHERE run_id = ?1 AND pass_id = ?2 AND called = ?3
   AND began = ?4 AND args_hash = ?5
+ORDER BY seq
+LIMIT 1
 `
 
 type GetPassCallParams struct {
@@ -144,6 +173,7 @@ type GetPassCallParams struct {
 	ArgsHash string
 }
 
+// The first step of the pass for the call.
 func (q *Queries) GetPassCall(ctx context.Context, arg GetPassCallParams) (int64, error) {
 	row := q.queryRow(ctx, q.getPassCallStmt, getPassCall,
 		arg.RunID,
@@ -385,7 +415,6 @@ func (q *Queries) InsertDeniedCall(ctx context.Context, arg InsertDeniedCallPara
 const insertPassCall = `-- name: InsertPassCall :exec
 INSERT INTO engine_pass_calls (run_id, pass_id, called, began, args_hash, seq)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-ON CONFLICT DO NOTHING
 `
 
 type InsertPassCallParams struct {

@@ -133,6 +133,16 @@ func (f *fixture) complete(t *testing.T, answer *calls.Answer, clientCallID, res
 	return step
 }
 
+// abandon begins a call that does not go upstream, and returns its step.
+func (f *fixture) abandon(t *testing.T, c *calls.Call) journal.Step {
+	t.Helper()
+	answer := f.begin(t, c)
+	require.Equal(t, calls.ActionExecute, answer.Action)
+	step, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, answer.Step.Seq, c.ClientCallID)
+	require.NoError(t, err)
+	return step
+}
+
 func (f *fixture) detail(t *testing.T) journal.RunDetail {
 	t.Helper()
 	reads, err := f.engine.Journal(context.Background())
@@ -727,6 +737,30 @@ func TestAnUnknownOutcome(t *testing.T) {
 	assert.Equal(t, calls.ActionExecute, f.begin(t, shim.mergeCall(`{"pr":1}`)).Action)
 }
 
+// The agent of a call with an unknown outcome saw an error. When the outcome arrives before
+// the agent makes the call again, the call gets it and does not run twice.
+func TestAnUnknownOutcomeThatArrivesBeforeTheRetry(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	shim := f.attach(t, "shim-1")
+	c, broke := shim.mergeCall(`{}`), "the stream broke"
+	began := f.begin(t, c)
+	_, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, began.Step.Seq,
+		&calls.Completion{ClientCallID: c.ClientCallID, Error: &broke, OutcomeUnknown: true})
+	require.NoError(t, err)
+	f.complete(t, &began, c.ClientCallID, `"done"`)
+
+	again := shim.mergeCall(`{}`)
+	answer := f.begin(t, again)
+	assert.Equal(t, calls.ActionReplay, answer.Action)
+	assert.Equal(t, began.Step.Seq, answer.Step.Seq)
+	assert.Equal(t, json.RawMessage(`"done"`), answer.Value)
+	for _, repeated := range []*calls.Call{c, again} {
+		assert.Equal(t, calls.ActionReplay, f.begin(t, repeated).Action, "the begin, sent again")
+	}
+	assert.Equal(t, calls.ActionExecute, f.begin(t, shim.mergeCall(`{}`)).Action, "a further call is wanted")
+}
+
 // A call that its caller did not send upstream did not run, also when the caller lost its
 // attachment in the meantime: the next pass runs it.
 func TestAbandon(t *testing.T) {
@@ -1029,14 +1063,12 @@ func TestAWriteInDoubtOfALivePass(t *testing.T) {
 // passes, also when a caller counted both.
 func TestAbandonedCalls(t *testing.T) {
 	t.Parallel()
-	const abandon = `UPDATE engine_steps SET status = 'abandoned', ended_at = started_at WHERE seq = 1`
 	for _, occurrence := range []int64{1, 2} {
 		t.Run(fmt.Sprintf("the call after it has occurrence %d", occurrence), func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, shortGrace)
 			first := f.attach(t, "shim-1")
-			f.begin(t, first.mergeCall(`{}`))
-			f.exec(t, abandon)
+			f.abandon(t, first.mergeCall(`{}`))
 			c := first.mergeCall(`{}`)
 			c.Occurrence = occurrence
 			ran := f.begin(t, c)
@@ -1056,8 +1088,7 @@ func TestAbandonedCalls(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			f := newFixture(t, shortGrace)
-			f.begin(t, f.attach(t, "shim-1").mergeCall(`{}`))
-			f.exec(t, abandon)
+			f.abandon(t, f.attach(t, "shim-1").mergeCall(`{}`))
 			start := time.Now()
 			assert.Equal(t, calls.ActionExecute, f.begin(t, f.attach(t, "shim-2").mergeCall(`{}`)).Action)
 			assert.Zero(t, time.Since(start), "no wait for a pass that did not make the call")
@@ -1068,23 +1099,74 @@ func TestAbandonedCalls(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, shortGrace)
 		first := f.attach(t, "shim-1")
-		f.begin(t, first.mergeCall(`{}`))
+		c := first.mergeCall(`{}`)
+		f.begin(t, c)
 		first.die()
 		second := f.attach(t, "shim-2")
 		denied := second.mergeCall(`{}`)
 		require.Equal(t, calls.ActionDeny, f.begin(t, denied).Action)
-		f.exec(t, abandon)
+		_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, 1, c.ClientCallID)
+		require.NoError(t, err)
 
-		assert.Equal(t, calls.ActionDeny, f.begin(t, denied).Action)
+		answer := f.begin(t, denied)
+		assert.Equal(t, calls.ActionDeny, answer.Action)
 		again := second.mergeCall(`{}`)
 		ran := f.begin(t, again)
 		require.Equal(t, calls.ActionExecute, ran.Action)
 		f.complete(t, &ran, again.ClientCallID, `"done"`)
 		second.die()
-		answer := f.begin(t, f.attach(t, "shim-3").mergeCall(`{}`))
+		answer = f.begin(t, f.attach(t, "shim-3").mergeCall(`{}`))
 		assert.Equal(t, calls.ActionReplay, answer.Action)
 		assert.Equal(t, ran.Step.Seq, answer.Step.Seq)
 	})
+}
+
+// A pass that abandoned its call did not run it. So it is not past what the passes before it
+// left: when one of them dies late, the agent that makes the call again gets its outcome.
+func TestAPassThatAbandonedItsCallGetsTheOutcomeOfAnother(t *testing.T) {
+	t.Parallel()
+	merge := func(a *agent) *calls.Call { return a.mergeCall(`{}`) }
+	charge := func(a *agent) *calls.Call { return a.stepCall("charge", fmt.Sprintf(`{"at":"%s-%d"}`, a.id, a.calls)) }
+	for _, tt := range []struct {
+		name string
+		call func(*agent) *calls.Call
+		// ran is true for a pass that also ran the call, beside the one that it abandoned.
+		ran, ranFirst bool
+		want          calls.Action
+	}{
+		{name: "a write", call: merge, want: calls.ActionReplay},
+		{name: "a step with other arguments", call: charge, want: calls.ActionReplay},
+		{name: "a write that also ran before", call: merge, ran: true, ranFirst: true, want: calls.ActionExecute},
+		{name: "a write that also ran after", call: merge, ran: true, want: calls.ActionExecute},
+		{name: "a step that also ran", call: charge, ran: true, want: calls.ActionExecute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				var up upstream
+				first, second := f.attach(t, "shim-1"), f.attach(t, "shim-2")
+				up.run(t, f, tt.call(first))
+				if tt.ranFirst {
+					require.Equal(t, calls.ActionExecute, up.run(t, f, tt.call(second)).Action)
+				}
+				unused := tt.call(second)
+				began := f.begin(t, unused)
+				require.Equal(t, calls.ActionExecute, began.Action)
+				if tt.ran && !tt.ranFirst {
+					require.Equal(t, calls.ActionExecute, up.run(t, f, tt.call(second)).Action)
+				}
+				_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, began.Step.Seq, unused.ClientCallID)
+				require.NoError(t, err)
+				first.die()
+
+				again := tt.call(second)
+				again.Occurrence = unused.Occurrence // an abandoned call does not count
+				assert.Equal(t, tt.want, up.run(t, f, again).Action)
+				assert.Equal(t, calls.ActionExecute, up.run(t, f, tt.call(second)).Action, "each further call is wanted")
+			})
+		})
+	}
 }
 
 // The step key holds 64 bits of the hash of the arguments. Calls with other arguments that

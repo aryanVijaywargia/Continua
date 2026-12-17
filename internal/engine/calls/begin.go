@@ -40,9 +40,11 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 // it denies the call. The first rule that applies decides:
 //
 //  1. repeated: a begin that the caller sends again gets the answer for its step.
-//  2. owed: the pass was denied for an equal call, whose outcome is known now. It gets it.
-//  3. Began: the pass began a step for this call itself, so it is past the history of the
-//     call and on its own. It gets no outcome of another pass any more: go on with rule 7.
+//  2. owed: the pass was denied for an equal call, or lost its answer, and the outcome is
+//     known now. It gets it.
+//  3. Began: the pass began a step for this call itself and did not abandon it, so it is
+//     past the history of the call and on its own. It gets no outcome of another pass any
+//     more: go on with rule 7.
 //  4. sameOccurrence: the step of a gone pass with the arguments and the number of the call.
 //  5. leftOver: the oldest outcome of a gone pass for these arguments at any other number.
 //  6. otherArguments: for a step with a name, the one of a gone pass with the same number
@@ -50,6 +52,9 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 //  7. heldUp: a write that may have run, in another pass or for another call of this one,
 //     is denied. One that a live pass made too waits for that pass a moment.
 //  8. begun: the call runs, as a new step.
+//
+// An abandoned step did not run, so no rule gives it to a call. A write whose caller lost the
+// answer (Completion.OutcomeUnknown) is in doubt, and its pass counts as denied for it.
 //
 // Rule 3 has a price. A write that runs beside a pass that died unseen (leaveWait) puts the
 // new pass on its own, and its next equal calls run too.
@@ -241,10 +246,10 @@ func (b *beginning) leaving() error {
 	return leavingError{executorIDs: b.live}
 }
 
-// owed gives the call the outcome of a step for which the pass was denied: the agent makes
-// the denied call again, and counts it as another occurrence. The executor of the step can
-// be live, because it attached again to report the outcome, and it can be this one: only
-// the server knows then that the outcome arrived.
+// owed gives the call the outcome of a step for which the pass was denied, or whose answer
+// it lost: the agent makes the call again, and counts it as another occurrence. The executor
+// of the step can be live, because it attached again to report the outcome, and it can be
+// this one: only the server knows then that the outcome arrived.
 func (b *beginning) owed(ctx context.Context) (a Answer, found bool, err error) {
 	steps, err := b.tx.StepsOwed(ctx, b.lookup)
 	if err != nil {
