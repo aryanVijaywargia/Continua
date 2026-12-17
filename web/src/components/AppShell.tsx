@@ -170,7 +170,7 @@ export function AppShell() {
   ]);
 
   const onTracePage = useMatch('/traces/:id') !== null;
-  const aiEnabled = useAIEnabled();
+  const aiEnabled = useAIEnabled(projectReady);
   const canAskAboutTrace = aiEnabled && onTracePage;
 
   const commands = useMemo<CommandPaletteCommand[]>(() => {

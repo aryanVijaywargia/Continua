@@ -12,6 +12,6 @@ export const serverHealthQueryOptions = queryOptions({
  * answer tells, so a server without them gets no AI request, and the AI
  * settings, which read the API key, wait until the user opens an AI surface.
  */
-export function useAIEnabled(): boolean {
-  return useQuery(serverHealthQueryOptions).data?.ai ?? false;
+export function useAIEnabled(enabled = true): boolean {
+  return useQuery({ ...serverHealthQueryOptions, enabled }).data?.ai ?? false;
 }
