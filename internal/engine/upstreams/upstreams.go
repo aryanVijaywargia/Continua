@@ -101,19 +101,23 @@ func (s *Server) HeaderNames() []string {
 	return names
 }
 
-// ParseHeader reads a header line "NAME: VALUE", with ${VAR} or $VAR in the value as the
-// value that lookup gives. An error names the header, never its value, and reads as the
-// end of a sentence that starts with the flag or the word "header".
+// variable is a variable in a header value: ${VAR}. Any other "$" is a part of the value.
+var variable = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// ParseHeader reads a header line "NAME: VALUE", with ${VAR} in the value as the value that
+// lookup gives. An error names the header, never its value, and reads as the end of a
+// sentence that starts with the flag or the word "header".
 func ParseHeader(line string, lookup func(string) (string, bool)) (key, value string, err error) {
 	key, value, found := strings.Cut(line, ":")
 	if key = strings.TrimSpace(key); !found || key == "" {
 		return "", "", errors.New("has the form 'NAME: VALUE'")
 	}
 	var missing string
-	value = os.Expand(value, func(variable string) string {
-		text, set := lookup(variable)
+	value = variable.ReplaceAllStringFunc(value, func(reference string) string {
+		name := variable.FindStringSubmatch(reference)[1]
+		text, set := lookup(name)
 		if !set {
-			missing = variable
+			missing = name
 		}
 		return text
 	})

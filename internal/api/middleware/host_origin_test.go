@@ -57,6 +57,7 @@ func TestHostOriginGuard(t *testing.T) {
 		{name: "json with charset", method: http.MethodPost, path: "/api/projects", host: "localhost", contentType: "application/json; charset=utf-8", body: `{}`, wantStatus: http.StatusNoContent},
 		{name: "text plain post", method: http.MethodPost, path: "/api/projects", host: "localhost", contentType: "text/plain", body: `{"name":"x"}`, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
 		{name: "form post to engine", method: http.MethodPost, path: "/v1/engine/runs", host: "localhost", contentType: "application/x-www-form-urlencoded", body: "a=b", wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
+		{name: "text plain mcp front", method: http.MethodPost, path: "/mcp/r/key/files", host: "localhost", contentType: "text/plain", body: `{}`, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
 		{name: "text plain executor", method: http.MethodPost, path: "/v1/executors", host: "localhost", contentType: "text/plain", body: `{}`, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
 		{name: "policy without content type", method: http.MethodPut, path: "/v1/policy", host: "localhost", body: `{}`, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
 		{name: "json executor", method: http.MethodPost, path: "/v1/executors", host: "localhost", contentType: "application/json", body: `{}`, wantStatus: http.StatusNoContent},

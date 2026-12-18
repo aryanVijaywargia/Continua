@@ -28,6 +28,12 @@ func TestResolve(t *testing.T) {
 	assert.Equal(t, s.URL, address)
 	assert.Equal(t, http.Header{"Authorization": {"Bearer t-1"}, "X-Tenant": {"acme"}}, header)
 
+	// Only ${VAR} is a variable: a "$" alone is a part of the value.
+	plain := Server{Headers: []string{"X-Price: $5 and $HOME, ${TOKEN}$"}}
+	_, header, err = plain.Resolve(lookup(map[string]string{"TOKEN": "t-1"}))
+	require.NoError(t, err)
+	assert.Equal(t, "$5 and $HOME, t-1$", header.Get("X-Price"))
+
 	_, _, err = s.Resolve(lookup(nil))
 	require.EqualError(t, err, "header Authorization: the environment variable TOKEN is not set")
 	_, _, err = s.Resolve(lookup(map[string]string{"TOKEN": "a\nb"}))
