@@ -92,7 +92,7 @@ func (s *Server) CreateRun(w http.ResponseWriter, r *http.Request) {
 	if req.Launch != nil {
 		run.Launch = &journal.Launch{Argv: req.Launch.Argv, Cwd: req.Launch.Cwd}
 	}
-	if req.Process != nil {
+	if req.Process != nil && fromLoopback(r) { // or it is a process of another machine
 		run.Process = &journal.Process{PID: req.Process.Pid, StartTime: req.Process.StartTime}
 	}
 	created, err := calls.CreateRun(r.Context(), engine, run, traceContextFromAPI(req.TraceContext))
@@ -239,8 +239,8 @@ func (s *Server) beginCall(
 	}
 	answer, err := begin(r.Context(), engine, projectID, &calls.Call{
 		ClientCallID: req.ClientCallId, ExecutorID: req.ExecutorId, PassID: req.PassId,
-		Occurrence: int64(req.Occurrence), JSONRPCID: req.JsonrpcId, Kind: journal.StepKind(req.Kind),
-		Server: req.Server, Tool: req.Tool, StepName: req.StepName, Args: req.Args,
+		Occurrence: int64(req.Occurrence), OccurrenceRunID: req.OccurrenceRunId, JSONRPCID: req.JsonrpcId,
+		Kind: journal.StepKind(req.Kind), Server: req.Server, Tool: req.Tool, StepName: req.StepName, Args: req.Args,
 		EffectHint: (*journal.StepEffect)(req.EffectHint), Trace: traceContextFromAPI(req.TraceContext),
 	})
 	if err != nil {
@@ -269,7 +269,7 @@ func (s *Server) CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, 
 	}
 	step, err := calls.Complete(r.Context(), engine, projectID, id, seq, &calls.Completion{
 		ClientCallID: req.ClientCallId, Result: req.Result, IsError: req.IsError != nil && *req.IsError, Error: req.Error,
-		OutcomeUnknown: req.OutcomeUnknown != nil && *req.OutcomeUnknown,
+		OutcomeUnknown: req.OutcomeUnknown != nil && *req.OutcomeUnknown, Undelivered: req.Undelivered,
 	})
 	if err != nil {
 		writeEngineV2Error(w, r, err)
@@ -294,6 +294,23 @@ func (s *Server) AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, s
 		return
 	}
 	writeJSON(w, http.StatusOK, stepToAPI(&step))
+}
+
+// WithdrawCall implements ServerInterface.
+func (s *Server) WithdrawCall(w http.ResponseWriter, r *http.Request) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	var req CallWithdrawRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	if err := calls.Withdraw(r.Context(), engine, projectID, req.ExecutorId, req.ClientCallId); err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // PutRunToolCatalog implements ServerInterface.

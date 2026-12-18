@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -36,6 +35,8 @@ type call struct {
 	// waiting ends when the agent cancels the call before it went upstream.
 	waiting context.Context
 	stop    context.CancelFunc
+	// unread has the answer to a begin that was on its way when the agent cancelled the call.
+	unread <-chan sentBegin
 	// finished ends the wait of the shim for an answer, once.
 	finished sync.Once
 
@@ -90,7 +91,7 @@ func (s *shim) callTool(m *message) {
 	c := &call{
 		message: *m, meta: meta, key: key, arrived: time.Now(),
 		request: contract.CallBeginRequest{
-			ExecutorId: s.executorID, PassId: s.executorID, JsonrpcId: &id,
+			ExecutorId: s.executorID, PassId: s.passID, JsonrpcId: &id,
 			Kind: contract.CallKindMcp, Server: &s.cfg.Server, Tool: &tool, Args: args, TraceContext: meta.traceContext(),
 		},
 	}
@@ -140,15 +141,12 @@ func (s *shim) finish(c *call) {
 // decide asks continua what to do with the call, and does it.
 func (s *shim) decide(c *call) {
 	s.link.identify(c.meta.ClientInfo)
-	var trace *calls.TraceContext
-	if tc := c.request.TraceContext; tc != nil && s.cfg.RunID == nil {
-		trace = &calls.TraceContext{Traceparent: tc.Traceparent}
-		if tc.Baggage != nil {
-			trace.Baggage = *tc.Baggage
-		}
+	var named uuid.UUID
+	if tc := c.request.TraceContext; tc != nil && tc.Baggage != nil {
+		named, _ = (&calls.TraceContext{Baggage: *tc.Baggage}).RunID()
 	}
-	c.begun = s.passes.begin(trace.RunHint(), c.key)
-	c.request.ClientCallId, c.request.Occurrence = c.begun.id, c.begun.occurrence
+	c.begun = s.passes.begin(named, c.key)
+	c.request.ClientCallId = c.begun.id
 
 	answer, away, err := s.begin(c)
 	if err != nil {
@@ -157,7 +155,7 @@ func (s *shim) decide(c *call) {
 	}
 	s.passes.count(c.begun, answer.RunId)
 	s.publishCatalog(answer.RunId)
-	if _, cancelled := c.state(); cancelled && answer.Action != contract.CallActionExecute {
+	if _, cancelled := c.state(); cancelled && answer.Action == contract.CallActionDeny {
 		// The agent does not get this answer. When it makes the call again, it does.
 		s.passes.leave(c.begun, false)
 		s.drop(c)
@@ -182,9 +180,17 @@ func (s *shim) decide(c *call) {
 	}
 }
 
+// maxRecounts is how often one call can move to another run before it fails. Continua finds
+// the same run again for a call that it sent to another run, so once is enough.
+const maxRecounts = 10
+
 // begin journals the call. It tries again until the call has waited long enough, unless
 // continua refuses the call or is gone. After an error, away is true when continua never
 // answered and cannot have the begin: no attempt made a connection.
+//
+// The shim counts the call for the run of the last one. Only continua knows whether it
+// belongs to that run, for example after a long time without a call. When it does not, the
+// begin goes again, counted for its own run.
 func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 	deadline := time.Now().Add(s.beginWait)
 	if c.arrived.Before(s.lateAt) {
@@ -200,10 +206,17 @@ func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 			attempt = s.link.ready(ctx)
 		}
 		if attempt == nil {
-			if answer, attempt = s.client.begin(ctx, s.cfg.RunID, &c.request); attempt == nil {
+			c.request.Occurrence, c.request.OccurrenceRunId = c.begun.occurrence, nilIfZero(c.begun.run)
+			if answer, attempt = s.sendBegin(ctx, deadline, c); attempt == nil {
 				return answer, false, nil
 			}
-			c.begun.unsure = c.begun.unsure || lostAnswer(attempt)
+			if run, changed := runChanged(attempt); changed && n < maxRecounts {
+				s.passes.recount(c.begun, run)
+				away = false
+				continue
+			}
+			// The settle learns the answer of a request that the call left on its way.
+			c.begun.unsure = c.begun.unsure || c.unread == nil && lostAnswer(attempt)
 		}
 		away = away && unreachable(attempt)
 		if err == nil || ctx.Err() == nil {
@@ -218,6 +231,42 @@ func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 	}
 }
 
+// sentBegin is the outcome of one begin request.
+type sentBegin struct {
+	answer *beginAnswer
+	err    error
+}
+
+// sendBegin sends the begin of the call once. The cancel of the agent does not stop the
+// request: continua can give it a step, and its answer lets the shim abandon that step or give
+// back a recorded result without a new begin. So the answer goes to the settle of the begin
+// (c.unread). After the end of the session the call does not wait for it either: the settle
+// withdraws the call then.
+func (s *shim) sendBegin(ctx context.Context, deadline time.Time, c *call) (*beginAnswer, error) {
+	sending, stop := context.WithDeadline(s.ctx, deadline)
+	sent := make(chan sentBegin, 1)
+	go func() {
+		defer stop()
+		answer, err := s.client.begin(sending, &c.request)
+		sent <- sentBegin{answer, err}
+	}()
+	select {
+	case r := <-sent:
+		return r.answer, r.err
+	case <-ctx.Done():
+	case <-s.attached.Done():
+	}
+	cause := c.waiting.Err()
+	if s.attached.Err() != nil {
+		cause = errAgentGone
+	} else if cause == nil {
+		r := <-sent // the time is over, for the request too
+		return r.answer, r.err
+	}
+	c.unread = sent
+	return nil, &sendError{cause: cause, connected: true}
+}
+
 // notBegun handles a call without an answer to its begin. Without FailOpen it does not go
 // upstream.
 //
@@ -226,49 +275,32 @@ func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 // the call ran before, or that it may have.
 func (s *shim) notBegun(c *call, away bool, err error) {
 	if s.cfg.FailOpen && away && c.waiting.Err() == nil && s.attached.Err() == nil {
-		s.log.printf("sent a call of %s/%s unrecorded, because %s", s.cfg.Server, *c.request.Tool, s.cause(err))
+		s.log.printf("sent a call of %s/%s unrecorded, because %s", s.cfg.Server, *c.request.Tool, s.client.cause(err))
 		s.send(c, nil)
 		return
 	}
 	unsure := c.begun.unsure
-	if unsure {
+	if unsure || c.unread != nil {
 		s.settleBegin(c)
 	}
 	var answered *apiError
 	switch {
+	case errors.As(err, &answered) && answered.code == "run_ended" && !unsure:
+		s.refuse(c, "This call did not run, because "+s.client.cause(err)+
+			". Start the agent again for a new run, for example with `continua run`.")
 	case errors.Is(err, errAgentGone) || errors.As(err, &answered) && !unsure:
-		s.refuse(c, "This call did not run, because "+s.cause(err)+".")
+		s.refuse(c, "This call did not run, because "+s.client.cause(err)+".")
 	case unsure:
 		// An earlier pass can have made the call, and continua can have its result.
-		s.refuse(c, "This call was not sent to the MCP server, because "+s.cause(err)+
+		s.refuse(c, "This call was not sent to the MCP server, because "+s.client.cause(err)+
 			". Make sure that Continua runs (`continua serve`), and make the same call again: it gets the result if the call ran before.")
 	default:
 		advice := ". Start Continua with `continua serve` and call the tool again."
 		if !s.cfg.FailOpen {
 			advice += " To let calls run without Continua, add --fail-open to `continua mcp wrap`."
 		}
-		s.refuse(c, "This call did not run, because "+s.cause(err)+advice)
+		s.refuse(c, "This call did not run, because "+s.client.cause(err)+advice)
 	}
-}
-
-// cause says why continua did not record a call.
-func (s *shim) cause(err error) string {
-	if errors.Is(err, errAgentGone) {
-		return err.Error()
-	}
-	var answered *apiError
-	if errors.As(err, &answered) {
-		return "Continua did not record it: " + strings.TrimSuffix(answered.message, ".")
-	}
-	var failed *sendError
-	if errors.As(err, &failed) && failed.gaveUp {
-		return "Continua at " + s.client.endpoint + " did not answer in time"
-	}
-	var request *url.Error
-	if errors.As(err, &request) {
-		err = request.Err // without the URL, which the text has
-	}
-	return fmt.Sprintf("Continua is not reachable at %s to record it (%v)", s.client.endpoint, err)
 }
 
 // send sends the call upstream, unless the agent cancelled it or is gone. A nil step is a
@@ -305,16 +337,41 @@ func (s *shim) drop(c *call) {
 	s.finish(c)
 }
 
-// replay answers a call with the result that an earlier pass of the run recorded.
+// replay answers a call with the result that an earlier pass of the run recorded, or with
+// the one of this pass that the agent did not get.
 func (s *shim) replay(c *call, answer *beginAnswer) {
+	if s.undelivered(c) {
+		if recorded := (&step{run: answer.RunId, seq: answer.Seq}); !s.passes.keep(c.begun, recorded) {
+			s.giveBack(c.begun, recorded)
+		}
+		s.drop(c)
+		return
+	}
 	if answer.Truncated != nil && *answer.Truncated {
 		s.refuse(c, "This call ran before, in this run, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
 		return
 	}
-	if _, cancelled := c.state(); !cancelled {
-		s.agent.write(resultLine(c.id, answer.Result))
+	result := answer.Result
+	if answer.Reason != nil {
+		result = withNote(result, "Continua: "+*answer.Reason)
 	}
+	s.agent.write(resultLine(c.id, result))
 	s.drop(c)
+}
+
+// undelivered reports whether the agent does not get the answer to the call: it cancelled the
+// call, or its session ended. It can make the call again, also in another session. An answer
+// that the shim has written counts as delivered, because MCP does not say what the agent read.
+func (s *shim) undelivered(c *call) bool {
+	_, cancelled := c.state()
+	return cancelled || s.attached.Err() != nil
+}
+
+// giveBack tells continua in the background that the agent did not get a recorded result.
+func (s *shim) giveBack(b *begun, recorded *step) {
+	s.inBackground("that the agent did not get a result of "+s.cfg.Server, func(ctx context.Context) error {
+		return s.client.giveBack(ctx, recorded, b.id)
+	})
 }
 
 // answered handles the response of the upstream to a call.
@@ -393,9 +450,10 @@ func (s *shim) failed(m *message, sent bool, cause error) {
 }
 
 // completion returns the request that records the end of a call.
-func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) func(context.Context) error {
+func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) func(ctx context.Context, undelivered bool) error {
 	end.ClientCallId = c.request.ClientCallId
-	return func(ctx context.Context) error {
+	return func(ctx context.Context, undelivered bool) error {
+		end.Undelivered = &undelivered
 		err := s.client.complete(ctx, st, end)
 		var answered *apiError
 		if errors.As(err, &answered) && answered.status == http.StatusRequestEntityTooLarge {
@@ -410,16 +468,23 @@ func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) 
 // settle records the end of a call and then gives the agent its answer. When continua is
 // away the agent does not wait for it: settle goes on until continua has the record. It
 // does not wait for the agent.
-func (s *shim) settle(c *call, record func(context.Context) error, answer []byte) {
+func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool) error, answer []byte) {
 	s.records.add()
 	go func() {
 		defer s.records.done()
 		ctx, cancel := context.WithTimeout(s.ctx, answerWait)
-		err := record(ctx)
+		undelivered := s.undelivered(c)
+		err := record(ctx, undelivered)
 		cancel()
+		changed := !undelivered && s.undelivered(c)
 		s.agent.write(answer)
 		s.finish(c)
-		s.persist("the end of a call of "+s.cfg.Server+"/"+*c.request.Tool, record, err)
+		undelivered = undelivered || changed
+		if changed && err == nil {
+			err = record(s.ctx, undelivered)
+		}
+		s.persist("the end of a call of "+s.cfg.Server+"/"+*c.request.Tool,
+			func(ctx context.Context) error { return record(ctx, undelivered) }, err)
 	}()
 }
 
@@ -430,44 +495,121 @@ func (s *shim) abandon(c *call, st *step) {
 		return
 	}
 	s.passes.uncount(c.begun, st.run)
-	s.inBackground(c, func(ctx context.Context) error {
+	s.inBackground(s.notRun(c), func(ctx context.Context) error {
 		return s.client.abandon(ctx, st, c.request.ClientCallId)
 	})
+}
+
+// notRun names the record that a call did not go upstream.
+func (s *shim) notRun(c *call) string {
+	return "that a call of " + s.cfg.Server + "/" + *c.request.Tool + " did not run"
 }
 
 // settleBegin leaves the begin of a call that got no answer to the next identical call, and
 // asks continua for the answer in the background. When the answer is execute and no call
 // has taken the begin over, the call did not run, and the step is abandoned: it would be in
-// doubt when the shim ends.
+// doubt when the shim ends. A recorded result that comes after the end of the session goes
+// back to continua.
+//
+// After the end of the session no begin gets an answer: continua answers none without the
+// attachment. Then the shim withdraws the call, and continua gives back or abandons what it
+// answered before. So a recorded result that the agent did not get is not used up, also when
+// the answer is lost, comes late, or continua restarts.
 func (s *shim) settleBegin(c *call) {
+	had := c.begun.unsure // continua can have an earlier request of the begin
 	if ask := s.passes.leave(c.begun, true); !ask {
 		return // an earlier call asks already
 	}
-	var unused *step
-	s.inBackground(c, func(ctx context.Context) error {
-		if unused == nil {
-			if err := s.link.ready(ctx); err != nil {
+	var end func(context.Context) error
+	unread := c.unread
+	s.inBackground(s.notRun(c), func(ctx context.Context) error {
+		if end == nil {
+			var err error
+			end, err = s.settlement(ctx, c, unread, had)
+			unread = nil // its answer comes once
+			if end == nil {
 				return err
 			}
-			answer, err := s.client.begin(ctx, s.cfg.RunID, &c.request)
-			if err != nil {
-				return err
-			}
-			if !s.passes.settle(c.begun, answer.Action == contract.CallActionExecute) {
-				return nil
-			}
-			unused = &step{run: answer.RunId, seq: answer.Seq}
 		}
-		return s.client.abandon(ctx, unused, c.request.ClientCallId)
+		return end(ctx)
 	})
 }
 
-// inBackground records that the call did not go upstream.
-func (s *shim) inBackground(c *call, record func(context.Context) error) {
+// errNoBegin is the answer of a begin that never reached continua.
+var errNoBegin = errors.New("continua does not have the begin")
+
+// settlement learns the answer to the begin of the call, and returns what continua has to
+// know about it: nothing, the abandon of its step, the give back of its recorded result, or
+// after the end of the session the withdrawal of the call. Without the answer it returns the
+// error, which a later attempt can get past.
+func (s *shim) settlement(
+	ctx context.Context, c *call, unread <-chan sentBegin, had bool,
+) (func(context.Context) error, error) {
+	answer, err := s.beginAnswer(ctx, c, unread, had)
+	_, changed := runChanged(err)
+	switch {
+	case errors.Is(err, errNoBegin) || changed:
+		s.passes.settle(c.begun, "", nil) // continua, or the run, does not have the begin
+		return nil, nil
+	case err != nil && s.attached.Err() != nil:
+		if !s.passes.withdraw(c.begun) {
+			return nil, nil
+		}
+		return func(ctx context.Context) error {
+			return s.client.withdraw(ctx, s.executorID, c.request.ClientCallId)
+		}, nil
+	case err != nil:
+		return nil, err
+	}
+	st := &step{run: answer.RunId, seq: answer.Seq}
+	if !s.passes.settle(c.begun, answer.Action, st) {
+		return nil, nil
+	}
+	end := s.client.abandon
+	if answer.Action == contract.CallActionReplay {
+		end = s.client.giveBack
+	}
+	return func(ctx context.Context) error { return end(ctx, st, c.request.ClientCallId) }, nil
+}
+
+// beginAnswer returns the answer to the begin of the call: of the request that was on its way
+// when the call ended (unread), or of the same begin again. It does not wait for one after the
+// end of the session. had is true when continua can have an earlier request of the begin: a
+// request that did not reach continua then tells nothing.
+func (s *shim) beginAnswer(ctx context.Context, c *call, unread <-chan sentBegin, had bool) (*beginAnswer, error) {
+	if unread != nil {
+		var r sentBegin
+		select {
+		case r = <-unread:
+		case <-s.attached.Done():
+			select {
+			case r = <-unread: // it came at the same time
+			default:
+				return nil, errAgentGone
+			}
+		}
+		switch {
+		case !unreachable(r.err):
+			return r.answer, r.err
+		case !had:
+			return nil, errNoBegin
+		}
+	}
+	if s.attached.Err() != nil {
+		return nil, errAgentGone
+	}
+	if err := s.link.ready(ctx); err != nil {
+		return nil, err
+	}
+	return s.client.begin(ctx, &c.request)
+}
+
+// inBackground records something that no call waits for. name is for the log.
+func (s *shim) inBackground(name string, record func(context.Context) error) {
 	s.records.add()
 	go func() {
 		defer s.records.done()
-		s.persist("that a call of "+s.cfg.Server+"/"+*c.request.Tool+" did not run", record, record(s.ctx))
+		s.persist(name, record, record(s.ctx))
 	}()
 }
 
@@ -488,14 +630,21 @@ func (s *shim) persist(name string, record func(context.Context) error, err erro
 // call takes the begin over, with its id, and gets the answer. It would get a second step
 // with a begin of its own, and the call would run again.
 type begun struct {
-	hint, key  string
-	id         string
+	// named is the run that the baggage of the call names, or zero.
+	named uuid.UUID
+	key   string
+	id    string
+	// occurrence is the number of the call in run. A zero run is not known yet, and then no
+	// call of the shim has an answer.
+	run        uuid.UUID
 	occurrence int32
 	// unsure is true when continua can have the begin and the agent has no answer of it.
 	// Only the call that has the begin uses it.
 	unsure bool
 	// settling is true while the shim asks for the answer in the background.
 	settling bool
+	// recorded is the step whose result is the answer, and that the agent did not get.
+	recorded *step
 }
 
 // passes counts the begins of the shim in each of its runs, also the denied ones.
@@ -504,19 +653,22 @@ type begun struct {
 // are one call for a later pass, which makes it once and has to find the step that ran.
 type passes struct {
 	mu sync.Mutex
-	// runs has the last run for each hint (calls.TraceContext.RunHint).
-	runs map[string]uuid.UUID
+	// run is the run of the last call, where the next one belongs unless continua says
+	// otherwise.
+	run  uuid.UUID
 	made map[callInRun]*occurrences
-	// left has the begins that wait for the next identical call.
-	left map[callWithHint]*begun
+	// left has the begins that wait for the next identical call. Their run is the one that
+	// the baggage names, or zero: an agent can start a new trace for each call, so the trace
+	// does not tell two identical calls apart.
+	left map[callInRun]*begun
+	// ended is true after the end of the session: no next call comes.
+	ended bool
 }
 
 type callInRun struct {
 	run uuid.UUID
 	key string
 }
-
-type callWithHint struct{ hint, key string }
 
 // occurrences are the numbers of the identical calls in a run.
 type occurrences struct {
@@ -526,25 +678,43 @@ type occurrences struct {
 }
 
 func newPasses() *passes {
-	return &passes{runs: map[string]uuid.UUID{}, made: map[callInRun]*occurrences{}, left: map[callWithHint]*begun{}}
+	return &passes{made: map[callInRun]*occurrences{}, left: map[callInRun]*begun{}}
 }
 
-// begin returns the begin of the next call with this hint and call key.
-func (p *passes) begin(hint, key string) *begun {
+// begin returns the begin of the next call with this call key. named is the run that its
+// baggage names, or zero.
+func (p *passes) begin(named uuid.UUID, key string) *begun {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if b := p.left[callWithHint{hint, key}]; b != nil {
-		delete(p.left, callWithHint{hint, key})
+	if b := p.left[callInRun{named, key}]; b != nil {
+		delete(p.left, callInRun{named, key})
 		return b
 	}
-	b := &begun{hint: hint, key: key, id: uuid.NewString(), occurrence: 1}
-	if o := p.made[callInRun{p.runs[hint], key}]; o != nil {
+	b := &begun{named: named, key: key, id: uuid.NewString()}
+	run := named
+	if run == uuid.Nil {
+		run = p.run
+	}
+	p.number(b, run)
+	return b
+}
+
+// number counts the begin for run.
+func (p *passes) number(b *begun, run uuid.UUID) {
+	b.run, b.occurrence = run, 1
+	if o := p.made[callInRun{run, b.key}]; o != nil {
 		b.occurrence = o.last + 1
 		if len(o.free) > 0 {
 			b.occurrence = slices.Min(o.free)
 		}
 	}
-	return b
+}
+
+// recount counts the begin for another run than before: continua says that it belongs there.
+func (p *passes) recount(b *begun, run uuid.UUID) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.number(b, run)
 }
 
 // leave keeps the begin for the next identical call. The call that had it did not go
@@ -554,30 +724,78 @@ func (p *passes) leave(b *begun, settle bool) (ask bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	b.unsure = true
-	p.left[callWithHint{b.hint, b.key}] = b
+	p.left[callInRun{b.named, b.key}] = b
 	ask = settle && !b.settling
 	b.settling = b.settling || settle
 	return ask
 }
 
-// settle ends the search for the answer of a begin. With unused it returns whether the
-// begin has no call, and then gives it to none.
-func (p *passes) settle(b *begun, unused bool) bool {
+// settle ends the search for the answer of a begin. It returns whether the step of the
+// answer is left without a call, and then no call gets the begin: a step that would run, or,
+// after the end of the session, one with a recorded result.
+func (p *passes) settle(b *begun, action contract.CallAction, st *step) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	b.settling = false
-	if !unused || p.left[callWithHint{b.hint, b.key}] != b {
+	if p.left[callInRun{b.named, b.key}] != b {
 		return false
 	}
-	delete(p.left, callWithHint{b.hint, b.key})
+	switch {
+	case action == contract.CallActionExecute || action == contract.CallActionReplay && p.ended:
+		delete(p.left, callInRun{b.named, b.key})
+		return true
+	case action == contract.CallActionReplay:
+		b.recorded = st
+	}
+	return false
+}
+
+// withdraw ends the search for the answer of a begin after the end of the session, when the
+// shim cannot learn it. It returns whether no call has the begin, and then none gets it.
+func (p *passes) withdraw(b *begun) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b.settling = false
+	if p.left[callInRun{b.named, b.key}] != b {
+		return false
+	}
+	delete(p.left, callInRun{b.named, b.key})
 	return true
+}
+
+// keep leaves the begin of a recorded result that the agent did not get for the next
+// identical call. It returns false after the end of the session.
+func (p *passes) keep(b *begun, recorded *step) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ended {
+		return false
+	}
+	b.unsure, b.recorded = true, recorded
+	p.left[callInRun{b.named, b.key}] = b
+	return true
+}
+
+// end returns the begins of the recorded results that the agent did not get before the end of
+// the session.
+func (p *passes) end() []*begun {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ended = true
+	var unread []*begun
+	for _, b := range p.left {
+		if b.recorded != nil {
+			unread = append(unread, b)
+		}
+	}
+	return unread
 }
 
 // count records that continua answered the begin, in run.
 func (p *passes) count(b *begun, run uuid.UUID) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.runs[b.hint] = run
+	p.run = run
 	o := p.made[callInRun{run, b.key}]
 	if o == nil {
 		o = &occurrences{}

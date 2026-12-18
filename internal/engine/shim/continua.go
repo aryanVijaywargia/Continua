@@ -63,9 +63,28 @@ type apiError struct {
 	status  int
 	code    string
 	message string
+	// run is the run that the call belongs to, for the code run_changed.
+	run uuid.UUID
 }
 
 func (e *apiError) Error() string { return e.message }
+
+// runChanged returns the run of a call that was counted for another one.
+func runChanged(err error) (run uuid.UUID, changed bool) {
+	var answered *apiError
+	if errors.As(err, &answered) {
+		run = answered.run
+	}
+	return run, run != uuid.Nil
+}
+
+// nilIfZero returns the id for a field that a request can have.
+func nilIfZero(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	return &id
+}
 
 // sendError is a request to continua without an HTTP answer.
 type sendError struct {
@@ -108,8 +127,8 @@ func retryable(err error) bool {
 		return true // continua is down, or the connection broke
 	}
 	switch answered.code {
-	case "executor_not_attached", "engine_owned_elsewhere", "engine_schema_outdated":
-		return true // until the shim is attached, or the other continua process ends
+	case "executor_not_attached", "executor_attached", "engine_owned_elsewhere", "engine_schema_outdated":
+		return true // until continua sees the attachment or its end, or the other continua process ends
 	}
 	return answered.status >= http.StatusInternalServerError && answered.status != http.StatusNotImplemented
 }
@@ -117,21 +136,54 @@ func retryable(err error) bool {
 // client sends requests to the continua server.
 type client struct {
 	endpoint string
-	header   http.Header
 	http     *http.Client
+
+	mu     sync.Mutex
+	header http.Header
 }
 
-func newClient(cfg *Config) *client {
+func newClient(to *Continua) *client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = (&net.Dialer{Timeout: dialTimeout}).DialContext
-	c := &client{endpoint: strings.TrimRight(cfg.Endpoint, "/"), header: http.Header{}, http: &http.Client{Transport: transport}}
-	if cfg.Project != "" {
-		c.header.Set("X-Continua-Project", cfg.Project)
+	c := &client{endpoint: strings.TrimRight(to.Endpoint, "/"), header: http.Header{}, http: &http.Client{Transport: transport}}
+	if to.Project != "" {
+		c.header.Set(projectHeader, to.Project)
 	}
-	if cfg.AuthToken != "" {
-		c.header.Set("Authorization", "Bearer "+cfg.AuthToken)
+	if to.AuthToken != "" {
+		c.header.Set("Authorization", "Bearer "+to.AuthToken)
 	}
 	return c
+}
+
+const projectHeader = "X-Continua-Project"
+
+// join takes the project of the run that the shim joins, unless it has one of its own.
+func (c *client) join(project string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.header.Get(projectHeader) == "" {
+		c.header.Set(projectHeader, project)
+	}
+}
+
+// cause says why continua did not record a call or a run.
+func (c *client) cause(err error) string {
+	if errors.Is(err, errAgentGone) {
+		return err.Error()
+	}
+	var answered *apiError
+	if errors.As(err, &answered) {
+		return "Continua did not record it: " + strings.TrimSuffix(answered.message, ".")
+	}
+	var failed *sendError
+	if errors.As(err, &failed) && failed.gaveUp {
+		return "Continua at " + c.endpoint + " did not answer in time"
+	}
+	var request *url.Error
+	if errors.As(err, &request) {
+		err = request.Err // without the URL, which the text has
+	}
+	return fmt.Sprintf("Continua is not reachable at %s to record it (%v)", c.endpoint, err)
 }
 
 // open sends a request and returns the response of one that succeeded.
@@ -145,7 +197,9 @@ func (c *client) open(ctx context.Context, method, path string, body any) (*http
 		}
 	}
 	if encoded.Len() > maxRequestBytes {
-		return nil, &apiError{http.StatusRequestEntityTooLarge, "request_too_large", "The request is over 64 MiB."}
+		return nil, &apiError{
+			status: http.StatusRequestEntityTooLarge, code: "request_too_large", message: "The request is over 64 MiB.",
+		}
 	}
 	var connected atomic.Bool
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
@@ -161,9 +215,11 @@ func (c *client) open(ctx context.Context, method, path string, body any) (*http
 	if err != nil {
 		return nil, err
 	}
+	c.mu.Lock()
 	for name, values := range c.header {
 		req.Header[name] = values
 	}
+	c.mu.Unlock()
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -175,11 +231,15 @@ func (c *client) open(ctx context.Context, method, path string, body any) (*http
 		return resp, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
-	answered := contract.Error{Code: "http_error"}
+	answered := contract.EngineConflictError{Code: "http_error"}
 	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&answered) != nil || answered.Message == "" {
 		answered.Message = "The server at " + c.endpoint + " answered " + resp.Status + "."
 	}
-	return nil, &apiError{resp.StatusCode, answered.Code, answered.Message}
+	failed := &apiError{status: resp.StatusCode, code: answered.Code, message: answered.Message}
+	if answered.RunId != nil {
+		failed.run = *answered.RunId
+	}
+	return nil, failed
 }
 
 // do sends one request and decodes its answer into out, unless out is nil.
@@ -207,14 +267,11 @@ type beginAnswer struct {
 	Result json.RawMessage `json:"result"`
 }
 
-// begin journals a call on the run, or with a nil run on the one that continua finds.
-func (c *client) begin(ctx context.Context, run *uuid.UUID, call *contract.CallBeginRequest) (*beginAnswer, error) {
-	path := "/v1/calls:resolve"
-	if run != nil {
-		path = "/v1/runs/" + run.String() + "/calls:begin"
-	}
+// begin journals a call on the run that continua finds for it: also with a CONTINUA_RUN_ID,
+// which continua has from the registration, the trace context of the call comes first.
+func (c *client) begin(ctx context.Context, call *contract.CallBeginRequest) (*beginAnswer, error) {
 	var answer beginAnswer
-	if err := c.do(ctx, http.MethodPost, path, call, &answer); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/v1/calls:resolve", call, &answer); err != nil {
 		return nil, err
 	}
 	return &answer, nil
@@ -233,6 +290,21 @@ func (c *client) complete(ctx context.Context, st *step, end *contract.CallCompl
 func (c *client) abandon(ctx context.Context, st *step, clientCallID string) error {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/v1/runs/%s/calls/%d:abandon", st.run, st.seq),
 		&contract.CallAbandonRequest{ClientCallId: clientCallID}, nil)
+}
+
+// giveBack says that the agent did not get the recorded result of a step. Continua has the
+// result already, and so uses no other part of this end.
+func (c *client) giveBack(ctx context.Context, st *step, clientCallID string) error {
+	text, undelivered := "The agent did not get the recorded result.", true
+	return c.complete(ctx, st, &contract.CallCompleteRequest{ClientCallId: clientCallID, Error: &text, Undelivered: &undelivered})
+}
+
+// withdraw says that the agent did not get the answer to the begin of a call, which the shim
+// does not know, and that the call did not go upstream. Continua gives back or abandons what
+// it answered, once it sees that the executor holds no attachment.
+func (c *client) withdraw(ctx context.Context, executorID, clientCallID string) error {
+	return c.do(ctx, http.MethodPost, "/v1/calls:withdraw",
+		&contract.CallWithdrawRequest{ExecutorId: executorID, ClientCallId: clientCallID}, nil)
 }
 
 func (c *client) putToolCatalog(ctx context.Context, run uuid.UUID, server string, catalog json.RawMessage) error {
@@ -368,8 +440,12 @@ func (l *link) register(ctx context.Context) error {
 	if done {
 		return nil
 	}
-	if err := l.client.do(ctx, http.MethodPost, "/v1/executors", &executor, nil); err != nil {
+	var registered contract.Executor
+	if err := l.client.do(ctx, http.MethodPost, "/v1/executors", &executor, &registered); err != nil {
 		return err
+	}
+	if registered.RunProject != nil {
+		l.client.join(*registered.RunProject)
 	}
 	l.mu.Lock()
 	l.registered = l.executor.ClientInfo == executor.ClientInfo

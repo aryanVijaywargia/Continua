@@ -188,6 +188,9 @@ func answerToAPI(a *calls.Answer) CallBeginResponse {
 		out.IdempotencyKey, out.EffectiveArgs = &key, a.Value
 	case calls.ActionReplay:
 		out.Result, out.IsError, out.Resumed = a.Value, &st.IsError, &st.Resumed
+		if a.Reason != "" {
+			out.Reason = &a.Reason
+		}
 		out.Source = &StepRef{RunId: st.RunID, Seq: st.Seq}
 		if st.SourceRunID != nil && st.SourceSeq != nil {
 			out.Source = &StepRef{RunId: *st.SourceRunID, Seq: *st.SourceSeq}

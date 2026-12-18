@@ -127,6 +127,27 @@ func TestRunsAndCalls(t *testing.T) {
 	assert.Equal(t, RunStatusCancelled, cancelled.Status)
 }
 
+// An agent whose session ended before the answer gets the result with its next equal call, and
+// hears that this one did not run (#584).
+func TestAnUndeliveredResult(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"release agent"}`)
+	runPath := "/v1/runs/" + run.Id.String()
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{}`))
+	for _, undelivered := range []string{"false", "true"} {
+		postOK[RunStep](t, f, runPath+"/calls/1:complete", `{"client_call_id":"c1","result":"merged","undelivered":`+undelivered+`}`)
+	}
+	answer := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{}`))
+	assert.Equal(t, CallActionReplay, answer.Action)
+	assert.Equal(t, "merged", answer.Result)
+	require.NotNil(t, answer.Reason)
+	assert.Contains(t, *answer.Reason, "did not run")
+	answer = postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c3", `{}`))
+	assert.Equal(t, CallActionExecute, answer.Action)
+	assert.Nil(t, answer.Reason)
+}
+
 // An agent that also exports its own trace can send a span with the id of a step's span,
 // and an end of the trace while the run goes on. The journal's span and the status of the
 // run's trace stay as they are (#455).
@@ -261,6 +282,75 @@ func TestResolveCall(t *testing.T) {
 	body := strings.TrimSuffix(beginBody("c3", `{}`), "}") +
 		`,"trace_context":{"traceparent":"","baggage":"continua.run=` + named.Id.String() + `"}}`
 	assert.Equal(t, named.Id, postOK[CallBeginResponse](t, f, "/v1/calls:resolve", body).RunId)
+}
+
+// A call that its caller counted for another run makes no step, and the answer names the run.
+func TestResolveCallOfAnotherRun(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	first := postOK[CallBeginResponse](t, f, "/v1/calls:resolve", beginBody("c1", `{}`))
+	postOK[Run](t, f, "/v1/runs/"+first.RunId.String()+"/cancel", "")
+	counted := func(run uuid.UUID) string {
+		return strings.TrimSuffix(beginBody("c2", `{}`), "}") + `,"occurrence_run_id":"` + run.String() + `"}`
+	}
+	rec := call(f.router, http.MethodPost, "/v1/calls:resolve", counted(first.RunId))
+	require.Equal(t, http.StatusConflict, rec.Code)
+	changed := decodeJSONBody[EngineConflictError](t, rec)
+	assert.Equal(t, "run_changed", changed.Code)
+	assert.NotEqual(t, first.RunId, *changed.RunId)
+	assert.Empty(t, getOK[RunDetail](t, f, "/v1/runs/"+changed.RunId.String()).Steps)
+
+	begun := postOK[CallBeginResponse](t, f, "/v1/calls:resolve", counted(*changed.RunId))
+	assert.Equal(t, *changed.RunId, begun.RunId)
+	assert.Equal(t, int64(1), begun.Seq)
+}
+
+// The processes of a client say which run it is in only when they are on this machine: a
+// process of another one can have the same pid and start time.
+func TestProcessesOfAnotherMachine(t *testing.T) {
+	t.Parallel()
+	const (
+		local     = "127.0.0.1:52100"
+		remote    = "192.0.2.1:52100"
+		process   = `{"pid":41,"start_time":1700000000000}`
+		createRun = `{"origin":"gateway","name":"agent","process":` + process + `}`
+		register  = `{"executor_id":"shim-2","kind":"shim","cwd":"/work","pid_chain":[` + process + `]}`
+	)
+	for _, tt := range []struct {
+		name            string
+		creator, client string
+		forwarded       bool
+		bound           bool
+	}{
+		{name: "both here", creator: local, client: local, bound: true},
+		{name: "the run elsewhere", creator: remote, client: local},
+		{name: "the client elsewhere", creator: local, client: remote},
+		{name: "a proxy", creator: local, client: local, forwarded: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newCallsFixture(t)
+			send := func(from, path, body string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				req.RemoteAddr = from
+				if tt.forwarded {
+					req.Header.Set("X-Forwarded-For", "127.0.0.1")
+				}
+				rec := httptest.NewRecorder()
+				f.router.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				return rec
+			}
+			run := decodeJSONBody[Run](t, send(tt.creator, "/v1/runs", createRun))
+			executor := decodeJSONBody[Executor](t, send(tt.client, "/v1/executors", register))
+			if tt.bound {
+				assert.Equal(t, &run.Id, executor.RunId)
+				return
+			}
+			assert.Nil(t, executor.RunId)
+		})
+	}
 }
 
 func TestCallsThatAreRefused(t *testing.T) {
@@ -421,6 +511,11 @@ func TestOutcomesAndToolCatalogs(t *testing.T) {
 	assert.Equal(t, "call_not_held", decodeJSONBody[Error](t, rec).Code)
 	step = postOK[RunStep](t, f, runPath+"/calls/2:abandon", `{"client_call_id":"c3"}`)
 	assert.Equal(t, StepStatusAbandoned, step.Status)
+	rec = call(f.router, http.MethodPost, "/v1/calls:withdraw", `{"client_call_id":"c4"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	rec = call(f.router, http.MethodPost, "/v1/calls:withdraw", `{"executor_id":"shim-1","client_call_id":"c4"}`)
+	assert.Equal(t, http.StatusConflict, rec.Code, "the executor is still attached")
+	assert.Equal(t, "executor_attached", decodeJSONBody[Error](t, rec).Code)
 
 	// The name of a server can have a character that a path escapes.
 	catalogPath := runPath + "/tool-catalogs/my%2Fserver"

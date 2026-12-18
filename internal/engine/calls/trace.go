@@ -36,8 +36,8 @@ func (tc *TraceContext) parent() (traceID, spanID *string) {
 	return &m[2], &m[3]
 }
 
-// runID returns the run that the baggage names, or false.
-func (tc *TraceContext) runID() (uuid.UUID, bool) {
+// RunID returns the run that the baggage names, or false.
+func (tc *TraceContext) RunID() (uuid.UUID, bool) {
 	if tc == nil {
 		return uuid.Nil, false
 	}
@@ -51,19 +51,6 @@ func (tc *TraceContext) runID() (uuid.UUID, bool) {
 		return id, err == nil
 	}
 	return uuid.Nil, false
-}
-
-// RunHint is what tc says about the run of a call without a run id. The calls of one
-// executor with the same hint join the same run, as long as it goes on. The hint is "" for
-// the run that the executor is bound to.
-func (tc *TraceContext) RunHint() string {
-	if id, ok := tc.runID(); ok {
-		return "run " + id.String()
-	}
-	if traceID, _ := tc.parent(); traceID != nil {
-		return "trace " + *traceID
-	}
-	return ""
 }
 
 // newTraceID and newSpanID return ids in the form of OpenTelemetry's, which an exporter

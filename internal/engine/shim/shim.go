@@ -1,8 +1,11 @@
-// Package shim is the MCP stdio shim of engine v2 (#150), `continua mcp wrap`: an agent
-// starts it in place of an MCP server, and it starts the server, or connects to it over
-// Streamable HTTP. It journals each tools/call before the call goes to the server (the
-// upstream), and records the result. It is an HTTP client of the continua server and
-// never opens the SQLite file.
+// Package shim has the client side of engine v2: the MCP stdio shim (#150), `continua mcp
+// wrap`, and `continua run` (#584), which starts an agent in one run.
+//
+// Shim. An agent starts it in place of an MCP server, and it starts the server, or connects
+// to it over Streamable HTTP. It journals each tools/call before the call goes to the server
+// (the upstream), and records the result.
+//
+// Both commands are HTTP clients of the continua server and never open the SQLite file.
 //
 // Pass-through. Each message goes on as the bytes that came, in both directions. Only the
 // tools/call requests wait, for the answer of continua, and their responses wait until
@@ -20,15 +23,25 @@
 //
 // When the answer of continua to a begin is lost, the call does not go upstream. Continua
 // can have answered with the recorded result of an earlier pass, so the next identical call
-// repeats that begin, with its client_call_id, and gets that answer. An identical call has
-// the same trace context. After the end of the agent nobody can ask any more, and a step
-// that the begin made is in doubt.
+// repeats that begin, with its client_call_id, and gets that answer. Continua answers no begin
+// after the end of the session, which ends the attachment. Then the shim withdraws the call
+// (client.withdraw), and continua abandons the step of the answer, or gives its recorded
+// result back to the pass.
+//
+// The agent. A pass is one life of the agent process (findAgent), and each MCP session of it
+// has a shim. So what one session got is used up for the others: when the agent does not get
+// an answer, because it cancelled the call or its session ended, the shim tells continua, and
+// the next equal call of any session gets that result.
 //
 // The end of the agent. The shim ends its attachment as soon as the agent is gone, as its
 // own death does, and sends no more calls upstream. The server marks the calls in flight
 // in_doubt, so the shim of the next agent, on the same run, does not repeat them. The shim
-// waits for their results and records them, which settles them. After a signal it waits for
-// less than a second, and it ends the upstream before it ends itself.
+// waits for their results and records them, which settles them, and withdraws the calls whose
+// begin has no answer. It waits up to drainTimeout for continua. After a signal it waits for
+// about a second, and it ends the upstream before it ends itself.
+//
+// Runs. Continua finds the run of each call (calls.Resolve): the trace context of the call
+// comes first, then the run of `continua run`, then the connection.
 //
 // Fail closed. Without continua, a tools/call gets an error that says what to do. With
 // FailOpen it goes upstream, and the journal does not have it, but only when no connection to
@@ -70,6 +83,14 @@ const (
 	drainTimeout = 30 * time.Second
 )
 
+// RunIDVariable gives an agent, and the shims that it starts, their run.
+const RunIDVariable = "CONTINUA_RUN_ID"
+
+// Continua is how to reach the continua server.
+type Continua struct {
+	Endpoint, Project, AuthToken string
+}
+
 // Config is how the shim runs.
 type Config struct {
 	// Server is the name of the MCP server in the journal.
@@ -82,14 +103,12 @@ type Config struct {
 	Header http.Header
 	// FailOpen sends a call upstream when continua is not there to record it.
 	FailOpen bool
-	// Endpoint, Project and AuthToken are the settings of the continua server.
-	Endpoint  string
-	Project   string
-	AuthToken string
+	// Continua is the server that records the calls.
+	Continua
 	// BeginWait is how long a call waits until continua has its begin. 0 is 5 seconds.
 	BeginWait time.Duration
-	// RunID is the run of every call. Without it continua finds the run of each call, or
-	// makes one for the shim.
+	// RunID is the run of each call whose trace context names no other one. Without it
+	// continua finds the run of each call, or makes one for the shim.
 	RunID *uuid.UUID
 	// Stdin and Stdout are the connection to the agent.
 	Stdin  io.Reader
@@ -138,8 +157,9 @@ type shim struct {
 	agent    *agentOutput
 	upstream upstream
 	catalog  *catalog
-	// executorID is unique to this process, which is one pass over its runs.
-	executorID string
+	// executorID is unique to this process, and passID to the life of the agent, which can
+	// have more shims.
+	executorID, passID string
 	// ctx ends with the shim, and attached when the agent is gone, which ends the
 	// attachment.
 	ctx, attached context.Context
@@ -172,12 +192,12 @@ type shim struct {
 func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err error) {
 	log := newLogger(cfg.Stderr)
 	defer log.close()
-	executor, err := newExecutor(cfg)
+	executor, passID, err := newExecutor(cfg)
 	if err != nil {
 		return 0, err
 	}
 	background, stop := context.WithCancel(context.Background())
-	s := newShim(background, cfg, log, executor)
+	s := newShim(background, cfg, log, executor, passID)
 	if cfg.URL != "" {
 		s.upstream = newRemote(s, cfg.URL, cfg.Header)
 	} else if s.upstream, err = startChild(cfg.Argv, cfg.Stderr, s.fromUpstream, s.upstreamEnded); err != nil {
@@ -204,6 +224,9 @@ func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err erro
 	case <-s.attached.Done():
 	case <-s.upstream.ended():
 	}
+	for _, b := range s.passes.end() {
+		s.giveBack(b, b.recorded)
+	}
 
 	end := &ending{signalled, killed}
 	results, cancel := end.within(drainTimeout, 800*time.Millisecond)
@@ -229,8 +252,8 @@ func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err erro
 	return exitCode, nil
 }
 
-func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.ExecutorRegisterRequest) *shim {
-	c := newClient(cfg)
+func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.ExecutorRegisterRequest, passID string) *shim {
+	c := newClient(&cfg.Continua)
 	beginWait := cfg.BeginWait
 	if beginWait == 0 {
 		beginWait = defaultBeginWait
@@ -241,7 +264,7 @@ func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.E
 	return &shim{
 		cfg: cfg, log: log, client: c, link: newLink(c, log, cfg.FailOpen, beginWait, executor), agent: newAgentOutput(cfg.Stdout, detach),
 		attached: attached, detach: detach, beginWait: beginWait,
-		catalog: newCatalog(), executorID: executor.ExecutorId, ctx: ctx, answers: newTracker(), records: newTracker(), uploads: newTracker(),
+		catalog: newCatalog(), executorID: executor.ExecutorId, passID: passID, ctx: ctx, answers: newTracker(), records: newTracker(), uploads: newTracker(),
 		inFlight: map[string]*call{}, turn: first, passes: newPasses(),
 	}
 }
@@ -251,21 +274,29 @@ func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.E
 // secret. Continua gets only the parts of a command that shownArgs shows, only the scheme
 // and the host of a URL, and the hash of the exact upstream to compare it by.
 //
-// The process chain, which binds a shim to the run of `continua run`, comes with #584.
-func newExecutor(cfg *Config) (*contract.ExecutorRegisterRequest, error) {
+// Of the processes that started the shim, continua gets only the pids and the start times.
+// They bind a shim without a run id to the run of `continua run`: many agents do not pass
+// CONTINUA_RUN_ID to the servers that they start. One of them, the agent, names the pass of
+// the calls, and the capture group of the runs (findAgent).
+func newExecutor(cfg *Config) (executor *contract.ExecutorRegisterRequest, passID string, err error) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return nil, fmt.Errorf("find the working directory: %w", err)
+		return nil, "", fmt.Errorf("find the working directory: %w", err)
 	}
-	executor := &contract.ExecutorRegisterRequest{
+	executor = &contract.ExecutorRegisterRequest{
 		ExecutorId: uuid.NewString(), Kind: contract.ExecutorKindShim, Server: &cfg.Server, Cwd: cwd,
-		PidChain: []contract.ProcessIdentity{}, RunId: cfg.RunID,
+		PidChain: ancestors(os.Getpid()), RunId: cfg.RunID,
+	}
+	passID, group := findAgent(os.Getpid(), executor.PidChain, executor.ExecutorId)
+	executor.CaptureGroup = &group
+	if cfg.RunID != nil {
+		executor.PidChain = []contract.ProcessIdentity{} // it has its run
 	}
 	exact := cfg.URL
 	if cfg.URL != "" {
 		upstream, err := url.Parse(cfg.URL)
 		if err != nil {
-			return nil, errors.New("the URL of the MCP server is not valid") // the error has the URL
+			return nil, "", errors.New("the URL of the MCP server is not valid") // the error has the URL
 		}
 		shown := upstream.Scheme + "://" + upstream.Host
 		executor.UpstreamUrl = &shown
@@ -276,7 +307,7 @@ func newExecutor(cfg *Config) (*contract.ExecutorRegisterRequest, error) {
 	sum := sha256.Sum256([]byte(exact))
 	hash := hex.EncodeToString(sum[:])
 	executor.UpstreamSha256 = &hash
-	return executor, nil
+	return executor, passID, nil
 }
 
 // readLines calls handle for each line of r, with its newline, until r ends. A line can

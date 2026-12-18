@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/google/uuid"
@@ -246,6 +247,45 @@ func TestRacingFirstWritesCreateTheTablesOnce(t *testing.T) {
 	}
 }
 
+// A file with older engine tables migrates to the same schema as a new one: no migration
+// rebuilds a table and loses the indexes or the trigger of an earlier one (#584, #684).
+func TestOlderEngineTablesMigrateToTheSameSchema(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	names, err := fs.Glob(engineschema.Migrations, "*.sql")
+	require.NoError(t, err)
+	schema := func(t *testing.T, from int) []string {
+		t.Helper()
+		f := newFixture(t)
+		older := fstest.MapFS{}
+		for _, name := range names[:from] {
+			body, err := fs.ReadFile(engineschema.Migrations, name)
+			require.NoError(t, err)
+			older[name] = &fstest.MapFile{Data: body}
+		}
+		require.NoError(t, f.db.MigrateComponent(ctx, "engine", older))
+		f.createRun(t, nil) // the first write applies the newer migrations
+		version, _ := engineVersion(t, f.path)
+		require.Equal(t, len(names), version)
+		rows, err := f.db.ReadDB().QueryContext(ctx, "SELECT type, name, coalesce(sql, '') FROM sqlite_schema ORDER BY type, name")
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+		var objects []string
+		for rows.Next() {
+			var kind, name, sql string
+			require.NoError(t, rows.Scan(&kind, &name, &sql))
+			objects = append(objects, kind+" "+name+": "+sql)
+		}
+		require.NoError(t, rows.Err())
+		return objects
+	}
+	latest := schema(t, len(names))
+	assert.Contains(t, strings.Join(latest, "\n"), "trigger engine_runs_ai_threads_delete")
+	for from := len(names) - 2; from < len(names); from++ {
+		assert.Equal(t, latest, schema(t, from), "from version %d", from)
+	}
+}
+
 // A journal that has written nothing reads what another process wrote to the file.
 func TestReadAfterAnotherProcessCreatedTheTables(t *testing.T) {
 	t.Parallel()
@@ -448,11 +488,15 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 	}{
 		{"ListStepsByOccurrence :many", []string{steps + "idx_engine_steps_occurrence (run_id=? AND occurrence=? AND " + keyRange}},
 		{"ListOpenWrites :many", []string{steps + "idx_engine_steps_open (run_id=? AND " + keyRange}},
-		{"ListStepsDenied :many", []string{bySeq, "idx_engine_denied_calls_pass (run_id=? AND pass_id=?)"}},
-		{"ListStepsOwed :many", []string{bySeq, "idx_engine_denied_calls_pass (run_id=? AND pass_id=?)"}},
-		{"NextExecutorWithOutcomes :one", []string{steps + "idx_engine_steps_outcome (run_id=? AND executor_id>?)"}},
+		{"ListStepsDenied :many", []string{bySeq, "idx_engine_denied_calls_pass (pass_id=? AND run_id=?)"}},
+		{"ListStepsOwed :many", []string{bySeq, "idx_engine_denied_calls_pass (pass_id=? AND run_id=?)"}},
+		{"ListUnsettledCalls :many", []string{
+			// Few steps of all runs are in doubt.
+			steps + "idx_engine_steps_status (status=?)", "idx_engine_denied_calls_pass (pass_id=?)", bySeq,
+		}},
+		{"NextPassWithOutcomes :one", []string{steps + "idx_engine_steps_outcome (run_id=? AND pass_id>?)"}},
 		{"GetOldestOutcome :one", []string{
-			steps + "idx_engine_steps_outcome (run_id=? AND executor_id=? AND args_hash=? AND tool=? AND step_name=?)",
+			steps + "idx_engine_steps_outcome (run_id=? AND pass_id=? AND args_hash=? AND tool=? AND step_name=?)",
 		}},
 		{"GetPassCall :one", []string{passCalls + " AND args_hash=?)"}},
 		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
@@ -497,7 +541,7 @@ func TestDeletingAProjectDeletesItsJournal(t *testing.T) {
 		require.NoError(t, err)
 		_, err = tx.InsertGate(ctx, newGate(f.project, &step))
 		require.NoError(t, err)
-		_, err = tx.RegisterExecutor(ctx, &journal.Executor{ID: "shim-1", Kind: journal.ExecutorKindShim, Cwd: "/w", RunID: &run.ID})
+		_, err = tx.RegisterExecutor(ctx, &journal.Executor{ID: "shim-1", Kind: journal.ExecutorKindShim, Cwd: "/w", RunID: &run.ID, RunBinding: journal.RunBindingFixed})
 		require.NoError(t, err)
 	})
 
@@ -508,4 +552,5 @@ func TestDeletingAProjectDeletesItsJournal(t *testing.T) {
 	executor, err := f.j.Executor(ctx, "shim-1")
 	require.NoError(t, err)
 	assert.Nil(t, executor.RunID)
+	assert.Empty(t, executor.RunBinding)
 }

@@ -11,14 +11,15 @@
 // lost in two ways, and a write then becomes in_doubt: the attachment ends, or the caller
 // lives and reports that the answer of the upstream is lost (Completion.OutcomeUnknown).
 //
-// Resume. A pass is one caller's walk through the run, and it counts its own calls: the
-// second identical call of a pass has occurrence 2. When a pass dies, the next pass makes
-// the same calls again and takes the steps of the dead one over, until it runs a call
-// itself: beginning.answer has the rules. A pass is dead when its executor is gone for the
-// supervisor. The steps of a pass whose executor lives, or may still attach again, are not
-// touched: two agents that work in one run at the same time both run their calls. The
-// server sees a death a little late, so a write that another live pass made too waits for
-// that pass a moment (leaveWait) before it runs.
+// Resume. A pass is one life of an agent: one walk through the run, which counts its own
+// calls. The second identical call of a pass has occurrence 2. An agent can open many MCP
+// sessions, each with its own executor, and all of them are one pass. When an agent dies, the
+// next one makes the same calls again and takes the steps of the dead one over, until it runs
+// a call itself: beginning.answer has the rules. An agent is dead when all its executors are
+// gone for the supervisor. The steps of an agent that lives, or whose executor may still attach
+// again, are not touched: two agents that work in one run at the same time both run their
+// calls. The server sees a death a little late, so a write that another live agent made too
+// waits for that agent a moment (leaveWait) before it runs.
 //
 // A write runs at most once without a decision of a user. A write that ran when its
 // executor died may have reached the upstream, so nobody gets Execute for it again, and
@@ -51,14 +52,28 @@ var (
 	ErrInvalidCall = errors.New("invalid call")
 	// ErrRunEnded reports a call on a run that has ended, or a second end of a run.
 	ErrRunEnded = errors.New("the run has ended")
+	// ErrOtherProject reports a call of an executor whose fixed run is in another project.
+	ErrOtherProject = errors.New("the run of this process is in another project")
 	// ErrNotAttached reports a call by an executor that holds no attachment.
 	ErrNotAttached = errors.New("the executor holds no attachment")
+	// ErrAttached reports a withdrawal by an executor that still holds its attachment.
+	ErrAttached = errors.New("the executor holds an attachment")
 	// ErrCallIDReused reports a client call id that another call of the run has.
 	ErrCallIDReused = errors.New("another call of the run has this client call id")
 	// ErrNotHeld reports a result from a caller that does not hold the step, or for a
 	// step that did not go upstream.
 	ErrNotHeld = errors.New("the caller does not hold the step")
 )
+
+// RunChangedError reports a call that belongs to another run than the one for which its
+// caller counted the occurrence, or a call without that run that joins the run of an
+// unsettled equal call (resolveRun rule 3). A begin that is sent again finds that run only
+// by its occurrence_run_id: the first answer settles the equal call. No step was made.
+type RunChangedError struct{ RunID uuid.UUID }
+
+func (e *RunChangedError) Error() string {
+	return fmt.Sprintf("the call belongs to run %s: count its occurrence for that run, and begin it again", e.RunID)
+}
 
 // Call is one call that a caller is about to make.
 type Call struct {
@@ -69,11 +84,13 @@ type Call struct {
 	PassID       string
 	// Occurrence counts the calls of the pass with the same call key, from 1.
 	Occurrence int64
-	JSONRPCID  *string
-	Kind       journal.StepKind
-	Server     *string
-	Tool       *string
-	StepName   *string
+	// OccurrenceRunID is the run for which the caller counted, or nil when it does not say.
+	OccurrenceRunID *uuid.UUID
+	JSONRPCID       *string
+	Kind            journal.StepKind
+	Server          *string
+	Tool            *string
+	StepName        *string
 	// Args is any JSON value.
 	Args json.RawMessage
 	// EffectHint is the effect that the caller knows, or nil.
@@ -125,7 +142,7 @@ type Action string
 const (
 	// ActionExecute sends the call upstream, with the arguments in Answer.Value.
 	ActionExecute Action = "execute"
-	// ActionReplay uses the recorded result in Answer.Value.
+	// ActionReplay uses the recorded result in Answer.Value, and shows Answer.Reason with it.
 	ActionReplay Action = "replay"
 	// ActionWait waits for the decision on Answer.Gate.
 	ActionWait Action = "wait"
@@ -139,6 +156,8 @@ type Answer struct {
 	Action Action
 	Value  json.RawMessage
 	Gate   *journal.Gate
+	// Reason is why the call is denied. With ActionReplay it is empty, or what the agent must
+	// know about the result.
 	Reason string
 }
 
@@ -156,6 +175,8 @@ type newCall struct {
 	key      string
 	input    *journal.PreparedPayload
 	span     journal.SpanPayload
+	// unsettled is true when resolveRun found the run by an unsettled equal call.
+	unsettled bool
 }
 
 func prepareCall(c *Call) (*newCall, error) {
@@ -177,15 +198,15 @@ func prepareCall(c *Call) (*newCall, error) {
 func Begin(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, c *Call,
 ) (Answer, error) {
-	return begin(ctx, engine, c, func(ctx context.Context, tx *journal.Tx) (journal.Run, error) {
+	return begin(ctx, engine, c, func(ctx context.Context, tx *journal.Tx, _ *newCall) (journal.Run, error) {
 		return projectRun(ctx, tx, projectID, runID)
 	})
 }
 
-// Resolve is Begin for a caller that has no run id. It finds or creates the run in the
-// transaction of the step.
+// Resolve is Begin for a caller that does not know the run: resolveRun finds or creates it
+// in the transaction of the step.
 func Resolve(ctx context.Context, engine *supervisor.Supervisor, projectID uuid.UUID, c *Call) (Answer, error) {
-	return begin(ctx, engine, c, func(ctx context.Context, tx *journal.Tx) (journal.Run, error) {
+	return begin(ctx, engine, c, func(ctx context.Context, tx *journal.Tx, c *newCall) (journal.Run, error) {
 		return resolveRun(ctx, tx, projectID, c)
 	})
 }
@@ -212,7 +233,7 @@ func (e leavingError) Error() string {
 
 func begin(
 	ctx context.Context, engine *supervisor.Supervisor, c *Call,
-	findRun func(context.Context, *journal.Tx) (journal.Run, error),
+	findRun func(context.Context, *journal.Tx, *newCall) (journal.Run, error),
 ) (Answer, error) {
 	prepared, err := prepareCall(c)
 	if err != nil {
@@ -229,18 +250,24 @@ func begin(
 			return Answer{}, err
 		}
 		var answer Answer
+		var changed *RunChangedError
 		err := engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 			// In the transaction: if the attachment ends from here on, the marking finds
 			// the step that this transaction writes.
 			if engine.Liveness(c.ExecutorID) != supervisor.LivenessLive {
 				return fmt.Errorf("executor %q: %w", c.ExecutorID, ErrNotAttached)
 			}
-			run, err := findRun(ctx, tx)
+			run, err := findRun(ctx, tx, prepared)
 			if err != nil {
 				return err
 			}
 			if ended(&run) {
 				return runEnded(&run)
+			}
+			if c.OccurrenceRunID == nil && prepared.unsettled || c.OccurrenceRunID != nil && *c.OccurrenceRunID != run.ID {
+				// Not an error here: the transaction keeps a run that findRun created.
+				changed = &RunChangedError{RunID: run.ID}
+				return nil
 			}
 			answer, err = newBeginning(tx, engine, &run, prepared, waited).answer(ctx)
 			return err
@@ -261,6 +288,9 @@ func begin(
 		}
 		if err != nil {
 			return Answer{}, err
+		}
+		if changed != nil {
+			return Answer{}, changed
 		}
 		answer.Value, err = value(ctx, engine, &answer, prepared.input)
 		return answer, err

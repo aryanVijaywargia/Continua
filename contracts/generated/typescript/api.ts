@@ -681,22 +681,26 @@ export interface paths {
          *     `in_doubt`, or was taken over by a later pass. Only claimCall takes a gate's
          *     decision.
          *
-         *     A new pass of the run replays the history of each pass whose executor is gone. It
-         *     gets each recorded outcome at most once. A write is never dropped and never
-         *     repeated in silence: when the server can be sure of neither, it answers `deny`.
-         *     The first rule that applies to a new call decides:
+         *     A pass is one life of an agent process, with all its MCP sessions, each of which has
+         *     its own executor (see `pass_id`). A new pass of the run replays the history of the
+         *     agents that are gone, and only of those. An agent lives while one executor of its
+         *     pass or of its `capture_group` holds its attachment. The pass gets each recorded
+         *     outcome at most once. A write is never dropped and never repeated in silence: when
+         *     the server can be sure of neither, it answers `deny`. The first rule that applies to
+         *     a new call decides:
          *
-         *     1. The pass was denied for an equal call whose outcome arrived since then, with
-         *        completeCall. The call gets that outcome, and does not run.
+         *     1. The pass was denied for an equal call, or did not get its answer, and the outcome
+         *        arrived since then, with completeCall. The call gets that outcome, and does not
+         *        run. `reason` says so to the agent, which can have wanted a new call.
          *     2. The pass got `execute` for a new step with this call before, and did not abandon
          *        it. It is past the history of the call and on its own, and gets no outcome of
          *        another pass for it any more. Rule 6 is next.
-         *     3. A gone pass left a step with the same arguments and `occurrence`. A recorded
+         *     3. A gone agent left a step with the same arguments and `occurrence`. A recorded
          *        result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
          *        read that has neither runs again.
-         *     4. A gone pass left an outcome for the same arguments at another `occurrence`. The
+         *     4. A gone agent left an outcome for the same arguments at another `occurrence`. The
          *        call gets the oldest one.
-         *     5. The call has a `step_name`, and a gone pass left a step with this name and
+         *     5. The call has a `step_name`, and a gone agent left a step with this name and
          *        `occurrence`, and with other arguments. The call gets that step as in rule 3,
          *        with `diverged`. A read that runs again runs with the new arguments. This rule
          *        ends for a name when the pass gets `execute` for a new step with it, or `deny`
@@ -707,9 +711,16 @@ export interface paths {
          *        the pass was denied for the same `step_name`.
          *     7. The call gets `execute`, as a new step.
          *
+         *     Two passes whose executors have the same `capture_group`, or one that is `unknown`,
+         *     can be one agent. It can have got the outcome of rules 3 to 5 before, and would lose
+         *     a call that it wants. So the call gets `deny`, and the next equal call of the pass
+         *     gets the outcome by rule 1.
+         *
          *     Calls are equal when they have the same call key and arguments. For rule 6, two
          *     calls with one `step_name` are equal with any arguments. A pass that completed a
-         *     write with `outcome_unknown` counts as denied for it. An abandoned step did not run,
+         *     write with `outcome_unknown`, or any call with `undelivered`, counts as denied for
+         *     it. So does a pass whose executor withdrew the call (withdrawCall): an answer that
+         *     the agent did not get does not use up the outcome. An abandoned step did not run,
          *     so no rule gives it to a call.
          *
          *     A denied call stays denied when it is repeated. A write without an outcome stays
@@ -849,19 +860,78 @@ export interface paths {
         put?: never;
         /**
          * Resolve the run of a call, then begin it
-         * @description For a caller with no run id. The server picks the run from, in order: the trace
-         *     context (`traceparent`, or baggage `continua.run`); the executor's process chain,
-         *     when it matches a `continua run` process; then the executor's own connection,
-         *     where a gap of 10 minutes between calls starts a new run. It creates the run when
-         *     none matches, then answers as `beginCall` does. The run and the step commit in one
-         *     transaction.
+         * @description For a caller that does not know the run. The server finds the run, or creates it,
+         *     and then answers as `beginCall` does. The first rule that applies gives the run:
          *
-         *     The process chain and the 10-minute gap are not implemented yet: without a trace
-         *     context, an executor's calls join the run that it is bound to until that run
-         *     ends.
+         *     1. A begin that is sent again, with the same `client_call_id` and
+         *        `occurrence_run_id`, stays in its run.
+         *     2. The baggage entry `continua.run` names the run. A run that the project does not
+         *        have gets `404`.
+         *     3. The pass has an equal call whose outcome it does not know: its write is
+         *        `in_doubt`, or it was denied and did not get the outcome since then. The call
+         *        joins the run of that one, so no new run lets a write run twice.
+         *     4. The trace of the `traceparent` has a run in the project.
+         *     5. The executor has a fixed run: its `run_id` from `CONTINUA_RUN_ID`, or else the
+         *        run of the nearest `continua run` process in its `pid_chain`. When that run is in
+         *        another project, the call gets `409` with code `run_in_other_project`.
+         *     6. The connection of the executor has a run: the last one that rule 2, 4 or 7 gave
+         *        it. It is used until it ends, or until 10 minutes after its last call began or
+         *        ended. A `traceparent` whose trace has no run leaves it too, unless the trace
+         *        context of an earlier call gave it: an agent can start a trace for each call. A
+         *        call without a `traceparent` does not leave a run that a trace context gave, also
+         *        not after 10 minutes: an equal write of an earlier pass can be `in_doubt` there.
+         *     7. The server creates a run, on the trace of the `traceparent` if there is one.
+         *
+         *     A run that rules 1 to 5 give and that has ended gets `409` with code `run_ended`.
+         *
+         *     The caller counts `occurrence` for one run, and it does not know the rules. So it
+         *     sends that run as `occurrence_run_id`. When the call belongs to another run, the
+         *     server makes no step and answers `409` with code `run_changed` and the `run_id` of
+         *     that run, which can be a new one. The caller counts the call for that run and sends
+         *     the begin again, with the same `client_call_id`. A call without
+         *     `occurrence_run_id` that rule 3 gives a run gets `run_changed` too: the first answer
+         *     settles the equal call, so only rule 1 finds that run for a begin that is sent again.
          *
          */
         post: operations["resolveCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls:withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a call whose begin got no answer
+         * @description For an executor that sent a begin, did not get the answer, and can no longer send the
+         *     begin again, because the MCP session of the call ended and with it the attachment.
+         *     The agent did not get the answer, whatever it was, and the call did not go upstream.
+         *     The call is named by `executor_id` and `client_call_id`, in any run of the project:
+         *     the executor does not know the run that the server chose.
+         *
+         *     A step that the call holds without an outcome becomes `abandoned`, as with
+         *     abandonCall. A recorded result or error that the call got goes back to its pass,
+         *     which counts as denied for it, as after a completion with `undelivered`: the next
+         *     equal call of the pass gets it. A call that was denied, that got no step, or whose
+         *     step a later pass took over leaves nothing to do. A repeated request changes
+         *     nothing.
+         *
+         *     The executor must hold no attachment: while it does, a begin of the call can still
+         *     come, and take what the withdrawal gave back. After the end of the attachment the
+         *     server answers no begin of the executor, so what it answered before is final. The
+         *     server waits up to 1 s for that end, and during the start grace. An executor that
+         *     still holds its attachment then gets `409` with code `executor_attached`.
+         *
+         */
+        post: operations["withdrawCall"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1116,7 +1186,8 @@ export interface paths {
          *     gone, also when it still waits for the results of calls, and does not attach
          *     again. While the attachment is open, the caller counts as alive, and a new pass
          *     runs its own calls instead of resuming those of this executor. The executor can
-         *     still report late results with completeCall after it closed the request.
+         *     still report late results with completeCall after it closed the request, and
+         *     withdraw the calls whose begin got no answer with withdrawCall.
          *
          *     The server answers `200` at once, then writes a newline every 10 s. It ends the
          *     body only when it stops; the executor then attaches again to the next server.
@@ -2243,6 +2314,15 @@ export interface components {
         Error: {
             code: string;
             message: string;
+        };
+        EngineConflictError: {
+            code: string;
+            message: string;
+            /**
+             * Format: uuid
+             * @description For code `run_changed`. The run that the call belongs to.
+             */
+            run_id?: string;
         };
         Project: {
             /** Format: uuid */
@@ -3616,7 +3696,9 @@ export interface components {
             pid: number;
             /**
              * Format: int64
-             * @description The process start time, in Unix milliseconds, as the OS reports it
+             * @description The process start time in milliseconds, as the OS reports it: since 1970 on
+             *     macOS, and since the start of the machine on Linux. The server only compares it.
+             *
              */
             start_time: number;
         };
@@ -3643,7 +3725,10 @@ export interface components {
         RunStatus: "armed" | "open" | "waiting_gate" | "completed" | "failed" | "cancelled";
         /** @enum {string} */
         RunMode: "live" | "replay";
-        /** @description The command that started the agent. The server stores no environment value. */
+        /** @description The command that started the agent, for people to read. `continua run` sends only the
+         *     program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+         *     which can hold a secret. It sends no value of the environment.
+         *      */
         RunLaunch: {
             argv: string[];
             cwd: string;
@@ -3657,7 +3742,8 @@ export interface components {
             capture_group?: string;
             launch?: components["schemas"]["RunLaunch"];
             /** @description The `continua run` process. A shim with no run id sends its process chain,
-             *     and the server binds the shim to this run when the chain has this process.
+             *     and the server binds the shim to this run when the chain has this process. The
+             *     server ignores it from a client that is not on its machine (see `pid_chain`).
              *      */
             process?: components["schemas"]["ProcessIdentity"];
             trace_context?: components["schemas"]["TraceContext"];
@@ -4068,20 +4154,32 @@ export interface components {
             client_call_id: string;
             /** @description The registered executor that runs the call */
             executor_id: string;
-            /** @description One pass of a caller over the run, such as one shim process or one SDK attempt.
-             *     Each pass has its own executor: the server resumes the steps of a pass only
-             *     after the attachment of its executor ended, so a new pass with the executor of
-             *     the earlier one runs all its calls again. A program that starts its next pass
-             *     itself closes the attachment of the last one first. beginCall then waits up to
-             *     250 ms for the server to see that; an explicit detach is future work.
+            /** @description One life of the agent: one agent process, from its start to its end, or one SDK
+             *     attempt. Every MCP session of that process sends the same `pass_id`, each with
+             *     its own executor, because an agent can open a session for each call. What one of
+             *     them got is used up for all. An agent that starts again has a new `pass_id`.
+             *
+             *     No two passes have the same `pass_id`, also not in different runs: the server
+             *     looks for the calls of a pass that are `in_doubt` in all runs. A process ID is
+             *     not enough, because the system uses it again. A shim makes a UUID from the
+             *     process ID, the start time and the boot of the machine. When it does not find
+             *     the agent, it sends its `executor_id`, and `unknown` as its `capture_group`.
+             *
+             *     The server resumes the steps of a pass only after the attachments of its
+             *     executors ended, so a new pass with an executor of the earlier one runs all its
+             *     calls again. A program that starts its next pass itself closes the attachments
+             *     of the last one first. beginCall then waits up to 250 ms for the server to see
+             *     that; an explicit detach is future work.
              *      */
             pass_id: string;
             /**
              * Format: int32
              * @description The caller counts it: the number of earlier calls in this pass with the same
-             *     call key, plus one. It starts again at 1 in a new pass. The server does not
-             *     count it. A denied call counts too. A call that the caller abandoned does not:
-             *     an agent makes it again, and a later pass makes the two once.
+             *     call key, plus one. It starts again at 1 in a new pass. The MCP sessions of one
+             *     pass do not know of each other, so each can count its own calls. The server does
+             *     not count it. A denied call counts too. A call that the caller abandoned does not:
+             *     an agent makes it again, and a later pass makes the two once. In a new run the
+             *     pass has no earlier call, so it starts again at 1 there too.
              *
              *     A caller that compares arguments in its own way, such as by their text, can
              *     count other numbers than by the `args_hash` of the server. A new pass still gets
@@ -4089,6 +4187,15 @@ export interface components {
              *
              */
             occurrence: number;
+            /**
+             * Format: uuid
+             * @description The run for which the caller counted `occurrence`. When the call belongs to
+             *     another run, it gets `409` with code `run_changed` and makes no step (see
+             *     resolveCall). Without it, the server takes `occurrence` as it is, except for a
+             *     call that joins the run of an unsettled equal call: that one gets `run_changed`.
+             *
+             */
+            occurrence_run_id?: string;
             /** @description The JSON-RPC id of the agent's request, as text */
             jsonrpc_id?: string;
             kind: components["schemas"]["CallKind"];
@@ -4148,7 +4255,11 @@ export interface components {
              *
              */
             hold_for_ms?: number;
-            /** @description For `deny`. Why the call does not run. */
+            /** @description For `deny`: why the call does not run. For `replay`: that the result is the one of
+             *     an earlier call of this pass. The caller shows it to the agent with the result,
+             *     because the agent can have wanted a new call. Without it the result is the history
+             *     of an earlier agent.
+             *      */
             reason?: string;
         };
         CallClaimRequest: {
@@ -4179,8 +4290,20 @@ export interface components {
              * @default false
              */
             outcome_unknown: boolean;
+            /** @description True when the agent does not get this end of the call, because its MCP session
+             *     ended first. The next equal call of the pass, in any session, then gets it and
+             *     does not run. Send it again with `true` when the session ends after the step was
+             *     completed and before the answer is written, also for a step that answered
+             *     `replay`. Without it, the server takes a step as undelivered that is `in_doubt`
+             *     because the attachment of its executor ended.
+             *      */
+            undelivered?: boolean;
         };
         CallAbandonRequest: {
+            client_call_id: string;
+        };
+        CallWithdrawRequest: {
+            executor_id: string;
             client_call_id: string;
         };
         /** @enum {string} */
@@ -4310,9 +4433,24 @@ export interface components {
              *      */
             upstream_sha256?: string;
             cwd: string;
-            /** @description The executor's ancestor processes, parent first */
+            /** @description The executor's ancestor processes, parent first. They bind an executor without a
+             *     `run_id` to the run of a `continua run` process. The server ignores them from a
+             *     client that is not on its machine: a request that does not come from a loopback
+             *     address, or that came through a proxy.
+             *      */
             pid_chain: components["schemas"]["ProcessIdentity"][];
             client_info?: components["schemas"]["ClientInfo"];
+            /** @description The agent process that the executor works for, as `<pid>-<start_time>` for a shim.
+             *     It is the same text for each executor of one agent. The runs that the server
+             *     creates for them get it.
+             *
+             *     A shim names the process at the other end of its standard input, and not a program
+             *     that only starts the shim, such as `sh`, `npx` or `uvx`. When that process can
+             *     itself be a part of the agent, its parent is the `capture_group`, while the
+             *     `pass_id` is of the process: then two passes have one `capture_group`, and can be
+             *     one agent (see beginCall). `unknown` is for a shim that does not find the process.
+             *     Without a `capture_group`, the `pass_id` tells the agents apart for sure.
+             *      */
             capture_group?: string;
             /**
              * Format: uuid
@@ -4333,9 +4471,17 @@ export interface components {
             capture_group?: string;
             /**
              * Format: uuid
-             * @description The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match
+             * @description The run the executor is bound to, from `CONTINUA_RUN_ID`, a process chain match or
+             *     its last call
+             *
              */
             run_id?: string;
+            /** @description The name of the project of the run, in the answer to registerExecutor when the
+             *     server found the run by the `pid_chain`. An agent does not always give
+             *     `CONTINUA_PROJECT` to the MCP servers that it starts. A client that names no project
+             *     then sends this one as `X-Continua-Project`, so its calls join the run.
+             *      */
+            run_project?: string;
             /** @description True while the executor holds attachExecutor open. Only the server that owns the engine knows it; another server on the same home answers false. */
             attached: boolean;
             /** Format: date-time */
@@ -4580,8 +4726,12 @@ export interface components {
         /** @description The request conflicts with the engine's state, for example a call on a finished
          *     run (code `run_ended`), or a claim or abandon by a caller that does not hold the
          *     step. Code `executor_not_attached` means that the executor of a call holds no
-         *     attachment. Code `client_call_id_reused` means that another call has this
-         *     `client_call_id`. Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
+         *     attachment, and `executor_attached` that the executor of a withdrawal still holds
+         *     one. Code `client_call_id_reused` means that another call has this
+         *     `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
+         *     `run_in_other_project` are for resolveCall.
+         *
+         *     Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
          *     this home: only that process writes, and every process reads. Do not delete its
          *     lock files to get past this answer. Code
          *     `engine_schema_outdated` means that the engine tables are older than this server,
@@ -4593,7 +4743,7 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
-                "application/json": components["schemas"]["Error"];
+                "application/json": components["schemas"]["EngineConflictError"];
             };
         };
         /** @description This server has no engine v2: it stores its data in Postgres (`DATABASE_URL` is
@@ -6344,8 +6494,37 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
             413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
+        };
+    };
+    withdrawCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallWithdrawRequest"];
+            };
+        };
+        responses: {
+            /** @description The call is withdrawn */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
             501: components["responses"]["JournalUnavailable"];
             503: components["responses"]["EngineBusy"];
         };
