@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, type To } from 'react-router-dom';
+import { GitFork, PencilLine } from 'lucide-react';
 import { isRecordNotFoundError, type RunDetail, type RunStep } from '../../api/client';
 import { ClampedContent } from '../../components/trace/ClampedContent';
 import { DateTime } from '../../components/ui/DateTime';
@@ -9,18 +10,30 @@ import { calculateDuration, formatDuration } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { CloseButton, SelectedRunFrame } from '../engineRuns/SelectedRunFrame';
 import { queryErrorMessage } from '../traceDetail/queryError';
+import { ForkDialog } from './ForkDialog';
 import { InDoubtNotice } from './InDoubtNotice';
-import { RUN_ORIGIN_LABELS, runStepDurationMs, runStepName } from './journalRunsView';
+import {
+  RUN_ORIGIN_LABELS,
+  runStepDurationMs,
+  runStepName,
+  stepHasOutcome,
+} from './journalRunsView';
+import { ArmedForks, ForkLineage } from './RunForks';
+import { RunGates } from './RunGates';
 import { RunStepStatus, RunStepTraits } from './RunStepParts';
 import { useJournalRun } from './useJournalRun';
 
-/** The selected run: identity, the steps in doubt, and every step. */
+/**
+ * The selected run: identity, forks, gates, the steps in doubt, and every step with its fork
+ * actions.
+ */
 export function JournalRunPanel({
   listReady,
   onClose,
   projectId,
   returnTo,
   runId,
+  runTo,
 }: {
   /** False until the list has its first answer: its rows push the panel down. */
   listReady: boolean;
@@ -28,6 +41,8 @@ export function JournalRunPanel({
   projectId?: string;
   returnTo: string;
   runId: string;
+  /** This page with another run selected. */
+  runTo: (runId: string) => To;
 }) {
   const runQuery = useJournalRun(runId);
   const [retries, setRetries] = useState(0);
@@ -50,6 +65,7 @@ export function JournalRunPanel({
           projectId={projectId}
           returnTo={returnTo}
           run={runQuery.data}
+          runTo={runTo}
           onClose={onClose}
         />
       ) : (
@@ -89,14 +105,20 @@ function RunDetails({
   projectId,
   returnTo,
   run,
+  runTo,
 }: {
   nowMs: number;
   onClose: () => void;
   projectId?: string;
   returnTo: string;
   run: RunDetail;
+  runTo: (runId: string) => To;
 }) {
   const tracePath = `/traces/${run.trace_id}`;
+  const [forking, setForking] = useState<{ seq: number; editOutput: boolean } | null>(null);
+  const forkStep = forking && run.steps.find((step) => step.seq === forking.seq);
+  // An armed run has no step of its own to fork from: the server refuses it.
+  const canFork = run.status !== 'armed';
 
   return (
     <>
@@ -136,6 +158,9 @@ function RunDetails({
         >
           Open trace
         </Link>
+        <ForkLineage run={run} runTo={runTo} />
+        <ArmedForks run={run} runTo={runTo} />
+        <RunGates run={run} runTo={runTo} />
         <InDoubtNotice className="rounded-[3px] border px-3" steps={run.steps} />
       </section>
 
@@ -148,11 +173,14 @@ function RunDetails({
         ) : (
           <ol aria-label="Run steps" className="m-0 list-none p-0">
             {run.steps.map((step) => (
-              <li key={step.seq}>
+              <li
+                key={step.seq}
+                className={`flex items-start border-t border-line ${
+                  step.status === 'in_doubt' ? 'bg-warn-bg' : ''
+                }`}
+              >
                 <Link
-                  className={`grid grid-cols-[1.75rem_minmax(0,1fr)_auto] items-start gap-x-2 border-t border-line px-4 py-2 text-xs hover:bg-hover ${
-                    step.status === 'in_doubt' ? 'bg-warn-bg' : ''
-                  }`}
+                  className="grid min-w-0 flex-1 grid-cols-[1.75rem_minmax(0,1fr)_auto] items-start gap-x-2 py-2 pl-4 pr-2 text-xs hover:bg-hover"
                   state={{ returnTo, openStep: true }}
                   to={appendProjectToPath(
                     `${tracePath}?span=${encodeURIComponent(step.span_id)}`,
@@ -161,12 +189,63 @@ function RunDetails({
                 >
                   <StepRow nowMs={nowMs} step={step} />
                 </Link>
+                {canFork ? (
+                  <StepActions
+                    step={step}
+                    onFork={(editOutput) => setForking({ seq: step.seq, editOutput })}
+                  />
+                ) : null}
               </li>
             ))}
           </ol>
         )}
       </section>
+      {forkStep ? (
+        <ForkDialog
+          editOutput={forking.editOutput}
+          run={run}
+          runTo={runTo}
+          step={forkStep}
+          onClose={() => setForking(null)}
+        />
+      ) : null}
     </>
+  );
+}
+
+/** Fork from here, and Edit output and fork for a step with a result. */
+function StepActions({
+  onFork,
+  step,
+}: {
+  onFork: (editOutput: boolean) => void;
+  step: RunStep;
+}) {
+  const button =
+    'inline-flex h-7 w-7 items-center justify-center rounded-[3px] text-fg-3 hover:bg-hover hover:text-fg';
+  return (
+    <span className="flex shrink-0 gap-0.5 py-1.5 pr-3">
+      <button
+        type="button"
+        aria-label={`Fork from step ${step.seq}`}
+        className={button}
+        title="Fork from here"
+        onClick={() => onFork(false)}
+      >
+        <GitFork aria-hidden="true" className="h-3.5 w-3.5" />
+      </button>
+      {stepHasOutcome(step) ? (
+        <button
+          type="button"
+          aria-label={`Edit the output of step ${step.seq} and fork`}
+          className={button}
+          title="Edit output and fork"
+          onClick={() => onFork(true)}
+        >
+          <PencilLine aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
+    </span>
   );
 }
 

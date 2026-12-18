@@ -6,6 +6,7 @@ export type RunsTab = 'all' | RunStatus;
 
 export const RUN_TABS: ReadonlyArray<{ id: RunsTab; label: string }> = [
   { id: 'all', label: 'All' },
+  { id: 'armed', label: 'Armed' },
   { id: 'open', label: 'Running' },
   { id: 'waiting_gate', label: 'Waiting' },
   { id: 'completed', label: 'Completed' },
@@ -53,4 +54,12 @@ export function runStepDurationMs(step: RunStep, nowMs: number): number | null {
   return step.ended_at || step.status === 'running'
     ? calculateDuration(step.started_at, step.ended_at, nowMs)
     : null;
+}
+
+/** True when a fork can replace the step's recorded result: it has one (calls/fork.go). */
+export function stepHasOutcome(step: RunStep): boolean {
+  return (
+    step.kind !== 'undo' &&
+    (step.status === 'completed' || step.status === 'replayed' || step.status === 'failed')
+  );
 }

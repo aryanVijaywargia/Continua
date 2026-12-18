@@ -1,0 +1,437 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Gate, Run, RunDetail, RunStep } from '../../api/client';
+import {
+  TRACE_DETAIL,
+  buildFetchHandler,
+  getRequests,
+  jsonResponse,
+  readRequestUrl,
+  renderTraceRoutes,
+  type RequestInput,
+} from '../testUtils';
+import { GATE_CHOICES } from './gateChoices';
+
+const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
+const SOURCE_ID = '22222222-2222-4222-8222-222222222222';
+const FORK_ID = '33333333-3333-4333-8333-333333333333';
+const ARMED_ID = '44444444-4444-4444-8444-444444444444';
+const SHIM_RUN_ID = '55555555-5555-4555-8555-555555555555';
+const GATE_ID = '66666666-6666-4666-8666-666666666666';
+const OUTPUT_SHA = 'ab'.repeat(32);
+
+function step(runId: string, seq: number, overrides: Partial<RunStep> = {}): RunStep {
+  return {
+    run_id: runId,
+    seq,
+    step_key: `github/create_issue:${seq}#1`,
+    kind: 'mcp',
+    server: 'github',
+    tool: 'create_issue',
+    effect: 'write',
+    status: 'completed',
+    is_error: false,
+    attempt: 1,
+    diverged: false,
+    undo_state: 'none',
+    span_id: `span-${runId}-${seq}`,
+    started_at: '2026-12-16T10:00:00.000Z',
+    ended_at: '2026-12-16T10:00:01.000Z',
+    ...overrides,
+  };
+}
+
+const RUN: Run = {
+  id: SOURCE_ID,
+  project_id: PROJECT_ID,
+  origin: 'gateway',
+  name: 'release-agent',
+  status: 'completed',
+  mode: 'live',
+  replay_released: false,
+  trace_id: TRACE_DETAIL.id,
+  created_at: '2026-12-16T10:00:00.000Z',
+  updated_at: '2026-12-16T10:00:00.000Z',
+  ended_at: '2026-12-16T10:01:00.000Z',
+};
+
+const SOURCE: RunDetail = {
+  ...RUN,
+  gates: [],
+  steps: [
+    step(SOURCE_ID, 1, {
+      tool: 'get_issue',
+      effect: 'read',
+      input: { value: { repo: 'acme/app', number: 7 }, size_bytes: 30 },
+      output: { sha256: OUTPUT_SHA, size_bytes: 20_000 },
+    }),
+    step(SOURCE_ID, 2, {
+      input: { value: { repo: 'acme/app', title: 'Fix it' }, size_bytes: 36 },
+    }),
+    step(SOURCE_ID, 3, {
+      input: { value: { repo: 'acme/app', title: 'Docs' }, size_bytes: 34 },
+    }),
+    step(SOURCE_ID, 4, { tool: 'merge_pull_request', status: 'in_doubt', ended_at: undefined }),
+  ],
+};
+
+function gate(overrides: Partial<Gate> = {}): Gate {
+  return {
+    id: GATE_ID,
+    kind: 'divergence',
+    status: 'pending',
+    run_id: FORK_ID,
+    seq: 2,
+    origin_run_id: FORK_ID,
+    server: 'github',
+    tool: 'create_issue',
+    input: { value: { repo: 'acme/app', title: 'Fix it now' }, size_bytes: 40 },
+    candidates: [2, 3],
+    on_timeout: 'deny',
+    requested_at: '2026-12-16T10:02:00.000Z',
+    expires_at: '2026-12-17T10:02:00.000Z',
+    ...overrides,
+  };
+}
+
+function forkRun(gates: Gate[]): RunDetail {
+  return {
+    ...RUN,
+    id: FORK_ID,
+    status: 'waiting_gate',
+    mode: 'replay',
+    source_run_id: SOURCE_ID,
+    replay_through_seq: 3,
+    ended_at: undefined,
+    gates,
+    steps: [
+      step(FORK_ID, 1, { tool: 'get_issue', effect: 'read', status: 'replayed' }),
+      step(FORK_ID, 2, { status: 'awaiting_gate', ended_at: undefined, gate_id: GATE_ID }),
+    ],
+  };
+}
+
+const ARMED: Run = {
+  ...RUN,
+  id: ARMED_ID,
+  status: 'armed',
+  mode: 'replay',
+  source_run_id: SOURCE_ID,
+  replay_through_seq: 2,
+  ended_at: undefined,
+};
+
+let fetchMock: ReturnType<typeof vi.fn>;
+type Handler = (url: URL, init?: RequestInit) => Response | Promise<Response>;
+
+/** A server in SQLite mode with the runs in runs; posts go to the handlers. */
+function serve({
+  armed = [],
+  decide = () => jsonResponse(gate({ status: 'approved' })),
+  fork = () => jsonResponse({ run: ARMED }),
+  runs = [SOURCE],
+}: {
+  armed?: Run[];
+  decide?: Handler;
+  fork?: Handler;
+  runs?: RunDetail[];
+} = {}) {
+  const platform = buildFetchHandler();
+  fetchMock.mockImplementation(async (input: RequestInput, init?: RequestInit) => {
+    const url = new URL(readRequestUrl(input), 'http://localhost');
+    const path = url.pathname;
+    if (path === '/v1/engine/health') {
+      return jsonResponse({ code: 'engine_unavailable', message: 'No engine.' }, 501);
+    }
+    if (path === '/v1/runs') {
+      const list = url.searchParams.get('status') === 'armed' ? armed : runs;
+      return jsonResponse({ runs: list, total: list.length });
+    }
+    if (path.endsWith('/fork')) {
+      return fork(url, init);
+    }
+    if (path.endsWith('/release')) {
+      return jsonResponse({ ...ARMED, replay_released: true });
+    }
+    if (path === `/v1/gates/${GATE_ID}/decision`) {
+      return decide(url, init);
+    }
+    if (path === `/v1/payloads/${OUTPUT_SHA}`) {
+      return jsonResponse({ title: 'Bug' });
+    }
+    const run = runs.find((candidate) => path === `/v1/runs/${candidate.id}`);
+    if (run) {
+      return jsonResponse(run);
+    }
+    return platform(input, init);
+  });
+}
+
+function postedBody(path: string): unknown {
+  const call = fetchMock.mock.calls.find(
+    ([input]) => new URL(readRequestUrl(input as RequestInput), 'http://localhost').pathname === path
+  );
+  return JSON.parse(String((call?.[1] as RequestInit).body));
+}
+
+const findPanel = async () =>
+  within(await screen.findByRole('complementary', { name: 'Selected run' }));
+
+beforeEach(() => {
+  fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  localStorage.clear();
+});
+
+afterEach(() => {
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+describe('fork actions on the steps of a run', () => {
+  it('forks from a step and shows the launch command to copy', async () => {
+    const user = userEvent.setup();
+    const command = `cd /work && continua run --fork ${ARMED_ID} -- claude`;
+    serve({ fork: () => jsonResponse({ run: ARMED, launch_command: command }) });
+
+    renderTraceRoutes([`/engine/runs?project_id=${PROJECT_ID}&run=${SOURCE_ID}`]);
+    const panel = await findPanel();
+    await user.click(await panel.findByRole('button', { name: 'Fork from step 2' }));
+
+    const dialog = within(await screen.findByRole('dialog', { name: 'Fork from step 2' }));
+    expect(dialog.getByText(/replays steps 1 to 2 of this run/)).toBeInTheDocument();
+    const writes = dialog.getByRole('region', { name: 'Writes after this step' });
+    expect(writes).toHaveTextContent('3 github/create_issue');
+    expect(writes).toHaveTextContent('4 github/merge_pull_request');
+    await user.click(dialog.getByRole('button', { name: 'Arm fork' }));
+
+    const armed = within(await screen.findByRole('dialog', { name: 'Fork armed' }));
+    expect(armed.getByLabelText('Launch command')).toHaveTextContent(command);
+    expect(armed.getByRole('button', { name: 'Copy command' })).toBeInTheDocument();
+    expect(armed.getByText(/Continua does not run it for you/)).toBeInTheDocument();
+    expect(armed.getByText(/give the agent the same task/)).toBeInTheDocument();
+    expect(postedBody(`/v1/runs/${SOURCE_ID}/fork`)).toEqual({ through_seq: 2, undo_after: false });
+  });
+
+  it('edits the output of a step and forks with it as an override', async () => {
+    const user = userEvent.setup();
+    serve();
+
+    const { router } = renderTraceRoutes([`/engine/runs?run=${SOURCE_ID}`]);
+    const panel = await findPanel();
+    expect(panel.queryByRole('button', { name: 'Edit the output of step 4 and fork' })).toBeNull();
+    await user.click(
+      await panel.findByRole('button', { name: 'Edit the output of step 1 and fork' })
+    );
+
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Edit the output of step 1 and fork' })
+    );
+    const field = dialog.getByLabelText('Output of step 1 github/get_issue (JSON)');
+    await waitFor(() => expect(field).toHaveValue('{\n  "title": "Bug"\n}'));
+    await user.clear(field);
+    await user.type(field, '{{"title": "Bug');
+    await user.click(dialog.getByRole('button', { name: 'Arm fork' }));
+    expect(dialog.getByText('The output must be valid JSON.')).toBeInTheDocument();
+    await user.type(field, '"}');
+    await user.click(dialog.getByRole('button', { name: 'Arm fork' }));
+
+    const armed = within(await screen.findByRole('dialog', { name: 'Fork armed' }));
+    expect(postedBody(`/v1/runs/${SOURCE_ID}/fork`)).toEqual({
+      through_seq: 1,
+      undo_after: false,
+      overrides: [{ seq: 1, output: { title: 'Bug' } }],
+    });
+    // The server gives no command, as for a launch with a hidden argument.
+    const note = armed.getByRole('region', { name: 'No launch command' });
+    expect(note).toHaveTextContent('The server gives no launch command');
+    expect(note).toHaveTextContent(`continua run --fork ${ARMED_ID} -- <command>`);
+    expect(note).toHaveTextContent(`CONTINUA_RUN_ID=${ARMED_ID}`);
+
+    await user.click(armed.getByRole('link', { name: 'Open the fork' }));
+    expect(router.state.location.search).toBe(`?run=${ARMED_ID}`);
+  });
+
+  it('shows why the server refused a fork', async () => {
+    const user = userEvent.setup();
+    serve({
+      fork: () => jsonResponse({ code: 'invalid_request', message: 'invalid fork: no step 9' }, 400),
+    });
+
+    renderTraceRoutes([`/engine/runs?run=${SOURCE_ID}`]);
+    await user.click(await (await findPanel()).findByRole('button', { name: 'Fork from step 3' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Fork from step 3' }));
+    await user.click(dialog.getByRole('button', { name: 'Arm fork' }));
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'Could not arm the fork: invalid fork: no step 9'
+    );
+  });
+
+  it('lists the armed forks of a run, each with a Release action', async () => {
+    const user = userEvent.setup();
+    const otherSource = { ...ARMED, id: '77777777-7777-4777-8777-777777777777', source_run_id: FORK_ID };
+    serve({ armed: [ARMED, otherSource] });
+
+    renderTraceRoutes([`/engine/runs?run=${SOURCE_ID}`]);
+    const forks = within(await (await findPanel()).findByRole('region', { name: 'Armed forks' }));
+    expect(forks.getAllByRole('link').map((link) => link.textContent)).toEqual([ARMED_ID]);
+    const [list] = getRequests(fetchMock, '/v1/runs').filter(
+      (url) => url.searchParams.get('status') === 'armed'
+    );
+    expect(list.searchParams.get('name')).toBe('release-agent');
+
+    await user.click(forks.getByRole('button', { name: `Release fork ${ARMED_ID}` }));
+    await waitFor(() => expect(getRequests(fetchMock, `/v1/runs/${ARMED_ID}/release`)).toHaveLength(1));
+  });
+
+  it('offers no fork of an armed run, and says how to start the agent on it', async () => {
+    serve({ runs: [SOURCE, { ...ARMED, steps: [], gates: [] }] });
+
+    renderTraceRoutes([`/engine/runs?run=${ARMED_ID}`]);
+    const panel = await findPanel();
+    const fork = await panel.findByRole('region', { name: 'Fork' });
+    expect(fork).toHaveTextContent(`Fork of ${SOURCE_ID}, replaying steps 1 to 2.`);
+    expect(fork).toHaveTextContent(`continua run --fork ${ARMED_ID} -- <command>`);
+    expect(within(fork).getByRole('button', { name: `Release fork ${ARMED_ID}` })).toBeInTheDocument();
+    expect(panel.queryByRole('button', { name: /^Fork from step/ })).toBeNull();
+  });
+});
+
+describe('the gate dialog', () => {
+  const openGate = async (gates: Gate[]) => {
+    const user = userEvent.setup();
+    renderTraceRoutes([`/engine/runs?run=${FORK_ID}`]);
+    const panel = await findPanel();
+    const list = within(await panel.findByRole('region', { name: 'Gates' }));
+    await user.click(list.getByRole('button', { name: `Decide gate of step ${gates[0].seq}` }));
+    return { dialog: within(await screen.findByRole('dialog')), user };
+  };
+
+  it('shows the argument diff against the recorded candidate that is picked', async () => {
+    serve({ runs: [SOURCE, forkRun([gate()])] });
+    const { dialog, user } = await openGate([gate()]);
+
+    expect(screen.getByRole('dialog', { name: 'Divergence: github/create_issue' })).toBeInTheDocument();
+    const diff = await dialog.findByRole('table', { name: 'Argument diff' });
+    expect(within(diff).getAllByRole('row').map((row) => row.textContent)).toEqual([
+      'PathThis callStep 2',
+      '$.title"Fix it now""Fix it"',
+    ]);
+
+    await user.click(dialog.getByRole('radio', { name: 'Step 3 github/create_issue' }));
+    expect(within(dialog.getByRole('table', { name: 'Argument diff' })).getAllByRole('row')[1]).toHaveTextContent(
+      '$.title"Fix it now""Docs"'
+    );
+  });
+
+  it('offers the five choices of a divergence gate', async () => {
+    serve({ runs: [SOURCE, forkRun([gate()])] });
+    const { dialog } = await openGate([gate()]);
+
+    const decision = within(dialog.getByRole('group', { name: 'Decision' }));
+    expect(decision.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value)).toEqual([
+      'use_recorded',
+      'approve',
+      'supply_result',
+      'reject',
+      'go_live',
+    ]);
+  });
+
+  it.each([
+    {
+      label: 'Use the recorded result',
+      fill: async (dialog: ReturnType<typeof within>, user: ReturnType<typeof userEvent.setup>) =>
+        user.click(dialog.getByRole('radio', { name: 'Step 3 github/create_issue' })),
+      body: { verdict: 'use_recorded', candidate_seq: 3 },
+    },
+    { label: 'Run live', body: { verdict: 'approve' } },
+    {
+      label: 'Supply a result',
+      fill: async (dialog: ReturnType<typeof within>, user: ReturnType<typeof userEvent.setup>) =>
+        user.type(dialog.getByLabelText('Result for the agent (JSON)'), '{{"number": 12}'),
+      body: { verdict: 'supply_result', result: { number: 12 } },
+    },
+    {
+      label: 'Reject',
+      fill: async (dialog: ReturnType<typeof within>, user: ReturnType<typeof userEvent.setup>) =>
+        user.type(dialog.getByLabelText('Comment (optional)'), 'Not twice.'),
+      body: { verdict: 'reject', comment: 'Not twice.' },
+    },
+    { label: 'Go live from here', body: { verdict: 'go_live' } },
+  ])('decides a divergence gate with "$label"', async ({ label, fill, body }) => {
+    serve({ runs: [SOURCE, forkRun([gate()])] });
+    const { dialog, user } = await openGate([gate()]);
+    await dialog.findByRole('table', { name: 'Argument diff' });
+
+    await user.click(dialog.getByRole('radio', { name: new RegExp(`^${label}`) }));
+    await fill?.(dialog, user);
+    await user.click(dialog.getByRole('button', { name: 'Decide' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const sent = postedBody(`/v1/gates/${GATE_ID}/decision`) as Record<string, unknown>;
+    expect(sent).toEqual({ ...body, decision_id: expect.any(String) });
+  });
+
+  it('keeps the dialog open with the reason when the gate was decided already', async () => {
+    serve({
+      runs: [SOURCE, forkRun([gate()])],
+      decide: () =>
+        jsonResponse(
+          { code: 'gate_decided', message: `gate ${GATE_ID} has decision d-1 already`, gate: gate() },
+          409
+        ),
+    });
+    const { dialog, user } = await openGate([gate()]);
+
+    await user.click(dialog.getByRole('radio', { name: /^Run live/ }));
+    await user.click(dialog.getByRole('button', { name: 'Decide' }));
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent('has decision d-1 already');
+  });
+
+  it('does not offer to use a recorded result when no candidate is left', async () => {
+    const noCandidates = gate({ candidates: [] });
+    serve({ runs: [SOURCE, forkRun([noCandidates])] });
+    const { dialog } = await openGate([noCandidates]);
+
+    expect(dialog.getByRole('radio', { name: /^Use the recorded result/ })).toBeDisabled();
+    expect(dialog.getByRole('radio', { name: /^Run live/ })).toBeChecked();
+  });
+
+  it.each([
+    { kind: 'in_doubt' as const, verdicts: ['supply_result', 'approve', 'reject'] },
+    { kind: 'approval' as const, verdicts: ['approve', 'reject'] },
+  ])('offers only the verdicts that a $kind gate takes', async ({ kind, verdicts }) => {
+    const other = gate({ kind, candidates: undefined });
+    serve({ runs: [SOURCE, forkRun([other])] });
+    const { dialog } = await openGate([other]);
+
+    expect(dialog.getByText('Arguments of the call')).toBeInTheDocument();
+    const decision = within(dialog.getByRole('group', { name: 'Decision' }));
+    expect(decision.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value)).toEqual(
+      verdicts
+    );
+    expect(GATE_CHOICES[kind].map((choice) => choice.verdict)).toEqual(verdicts);
+  });
+
+  it('links the armed fork that holds a write', async () => {
+    const user = userEvent.setup();
+    const hold = gate({ kind: 'approval', run_id: SHIM_RUN_ID, origin_run_id: ARMED_ID, candidates: undefined });
+    serve({
+      runs: [
+        SOURCE,
+        { ...RUN, id: SHIM_RUN_ID, status: 'waiting_gate', ended_at: undefined, steps: [], gates: [hold] },
+      ],
+    });
+
+    const { router } = renderTraceRoutes([`/engine/runs?run=${SHIM_RUN_ID}`]);
+    const gates = within(await (await findPanel()).findByRole('region', { name: 'Gates' }));
+    expect(gates.getByText(/holds this write/)).toBeInTheDocument();
+    await user.click(gates.getByRole('link', { name: ARMED_ID }));
+
+    expect(router.state.location.search).toBe(`?run=${ARMED_ID}`);
+  });
+});
