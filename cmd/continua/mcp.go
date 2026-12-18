@@ -17,17 +17,19 @@ import (
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/continua-ai/continua/internal/engine/shim"
+	"github.com/continua-ai/continua/internal/engine/upstreams"
 )
 
 // mcpCmd is the parent of the MCP commands: serve is the MCP server for the traces (#619),
-// and wrap records the calls of an agent to its own MCP servers. It has no Run, so help
+// wrap records the calls of an agent to its own MCP servers, and add, list and remove keep
+// the HTTP MCP servers that agents reach through the server (#585). It has no Run, so help
 // lists it while a subcommand is not hidden.
 func mcpCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Connect coding agents to Continua over MCP",
 	}
-	cmd.AddCommand(mcpServeCmd(), mcpWrapCmd())
+	cmd.AddCommand(mcpServeCmd(), mcpWrapCmd(), mcpAddCmd(), mcpListCmd(), mcpRemoveCmd())
 	return cmd
 }
 
@@ -145,24 +147,9 @@ func wrapConfig(name, address string, headers, argv []string) (*shim.Config, err
 		return nil, errors.New("--url is not an http:// or https:// URL")
 	}
 	for _, header := range headers {
-		key, value, found := strings.Cut(header, ":")
-		if key = strings.TrimSpace(key); !found || key == "" {
-			return nil, errors.New("--header has the form 'NAME: VALUE'")
-		}
-		var missing string
-		value = os.Expand(value, func(variable string) string {
-			text, set := os.LookupEnv(variable)
-			if !set {
-				missing = variable
-			}
-			return text
-		})
-		if missing != "" {
-			return nil, fmt.Errorf("--header %s: the environment variable %s is not set", key, missing)
-		}
-		value = strings.TrimSpace(value)
-		if !httpguts.ValidHeaderFieldName(key) || !httpguts.ValidHeaderFieldValue(value) {
-			return nil, fmt.Errorf("--header %q: HTTP does not allow this name, or a character of the value", key)
+		key, value, err := upstreams.ParseHeader(header, os.LookupEnv)
+		if err != nil {
+			return nil, fmt.Errorf("--header %w", err)
 		}
 		cfg.Header.Add(key, value)
 	}
