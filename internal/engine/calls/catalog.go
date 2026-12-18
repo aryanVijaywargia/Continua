@@ -48,19 +48,25 @@ func PutToolCatalog(
 	})
 }
 
-// ToolCatalog returns the snapshot of the project's run for an MCP server.
+// ToolCatalog returns the snapshot of the project's run for an MCP server. With replay, it
+// returns the one that the run answers tools/list with while it replays: the snapshot of its
+// source run. A run that does not replay has none (journal.ErrNotFound).
 func ToolCatalog(
-	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, server string,
+	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, server string, replay bool,
 ) (json.RawMessage, error) {
 	reads, err := engine.Journal(ctx)
 	if err != nil {
 		return nil, err
 	}
-	catalogs, err := reads.ToolCatalogs(ctx, projectID, runID)
+	catalogs := reads.ToolCatalogs
+	if replay {
+		catalogs = reads.ReplayToolCatalogs
+	}
+	all, err := catalogs(ctx, projectID, runID)
 	if err != nil {
 		return nil, err
 	}
-	catalog, ok := catalogs[server]
+	catalog, ok := all[server]
 	if !ok {
 		return nil, fmt.Errorf("tool catalog of server %q in run %s: %w", server, runID, journal.ErrNotFound)
 	}

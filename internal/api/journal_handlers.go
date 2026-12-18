@@ -259,6 +259,8 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "executor_attached", err.Error())
 	case errors.Is(err, calls.ErrCallIDReused):
 		writeError(w, http.StatusConflict, "client_call_id_reused", err.Error())
+	case errors.Is(err, calls.ErrInvalidPolicy):
+		writeError(w, http.StatusConflict, "invalid_policy", err.Error())
 	case errors.Is(err, calls.ErrNotHeld):
 		writeError(w, http.StatusConflict, "call_not_held", err.Error())
 	case errors.Is(err, journal.ErrPayloadTooLarge):

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -544,4 +545,35 @@ func TestAReplayRunsNoWriteWithoutADecision(t *testing.T) {
 	assert.Positive(t, hits)
 	assert.Positive(t, gates)
 	assert.Positive(t, frontierWrites)
+}
+
+func TestAReplayListsTheToolsOfItsSource(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	require.NoError(t, calls.PutToolCatalog(ctx, f.engine, f.project, f.run.ID, "github", json.RawMessage(`{"tools":["merge"]}`)))
+	get := func(server string) (string, error) {
+		catalog, err := calls.ToolCatalog(ctx, f.engine, f.project, f.run.ID, server, true)
+		return string(catalog), err
+	}
+	_, err := get("github")
+	require.ErrorIs(t, err, journal.ErrNotFound, "a live run does not replay")
+
+	source := f.replay(t, 0)
+	require.NoError(t, calls.PutToolCatalog(ctx, f.engine, f.project, f.run.ID, "github", json.RawMessage(`{"tools":["new"]}`)))
+	catalog, err := get("github")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"tools":["merge"]}`, catalog)
+	_, err = get("slack")
+	require.ErrorIs(t, err, journal.ErrNotFound, "no snapshot of the server")
+	_, err = calls.ToolCatalog(ctx, f.engine, uuid.New(), f.run.ID, "github", true)
+	require.ErrorIs(t, err, journal.ErrNotFound, "another project")
+
+	f.exec(t, fmt.Sprintf(`UPDATE engine_runs SET replay_released = 1 WHERE id = '%s'`, f.run.ID))
+	_, err = get("github")
+	require.ErrorIs(t, err, journal.ErrNotFound, "a run that went live")
+	f.exec(t, fmt.Sprintf(`UPDATE engine_runs SET replay_released = 0 WHERE id = '%s'`, f.run.ID))
+	f.exec(t, fmt.Sprintf(`DELETE FROM traces WHERE id = '%s'`, source.TraceID))
+	_, err = get("github")
+	require.ErrorIs(t, err, journal.ErrNotFound, "a deleted source")
 }

@@ -638,7 +638,13 @@ export interface paths {
         };
         /**
          * Get a server's tool catalog for a run
-         * @description A replay answers `tools/list` from it while the upstream is stopped.
+         * @description Returns the run's snapshot for this server. With `replay=true` it returns the
+         *     snapshot that the run answers `tools/list` with while it replays: the one of its
+         *     source run. Then it answers `404` for a run that does not replay (a live run, or one
+         *     with `replay_released`), for one whose source run was deleted, and for a source run
+         *     without a snapshot of the server. A shim on a replay run answers `tools/list` with
+         *     it, so the agent sees the tools of the recording.
+         *
          */
         get: operations["getRunToolCatalog"];
         /**
@@ -726,6 +732,32 @@ export interface paths {
          *     A denied call stays denied when it is repeated. A write without an outcome stays
          *     `in_doubt` in each later pass too, so a new pass does not help before the outcome
          *     arrives.
+         *
+         *     A replay run (`mode: replay`) serves the recorded steps of its source run up to
+         *     `replay_through_seq`, its replay set, before rule 7: a replay never repeats a
+         *     recorded write without a decision. A call that rules 1 to 6 do not decide is
+         *     matched to the set by its call key and arguments, as in a resume:
+         *
+         *     - Hit: the oldest step of the set with the outcome of an equal call that no step of
+         *       the run consumed. The call gets `replay` with `source`, or `deny` with the recorded
+         *       error, and does not run. Its step consumes the recorded one.
+         *     - Miss, while the set has a step that no step of the run consumed: a write gets `wait`
+         *       on a new gate of kind `divergence`. Its `candidates` are the unconsumed steps of the
+         *       same tool or `step_name` (changed arguments), or none (an unknown call). A read
+         *       and a call of kind `model` run, as `diverged` steps. A write of the source that is
+         *       `running` or `in_doubt` may have run, so it stays in the set for good.
+         *     - Extra call: every step of the set is consumed. The call runs by rule 7: this is the
+         *       fork frontier.
+         *
+         *     A replay run whose source run was deleted does not know its set: each write waits on
+         *     a divergence gate. A replay run with `replay_released` matches nothing. Every MCP
+         *     tool counts as a write in a replay too (see `effect_hint`), so only an SDK tool with
+         *     `effect_hint: read` runs on a miss.
+         *
+         *     The `ignore_args` of the active policy leave paths out of `args_hash`, and so out of
+         *     the call key: those of the first rule of the call's server (`sdk` for an SDK tool or
+         *     step) whose `match` names the tool or step name. A call with other values there is
+         *     equal.
          *
          *     The server can see the end of an executor a little late. So a write that another
          *     pass made too, and whose executor still holds its attachment, waits up to 250 ms
@@ -4758,7 +4790,9 @@ export interface components {
          *     attachment, and `executor_attached` that the executor of a withdrawal still holds
          *     one. Code `client_call_id_reused` means that another call has this
          *     `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
-         *     `run_in_other_project` are for resolveCall.
+         *     `run_in_other_project` are for resolveCall. Code `invalid_policy` means that the
+         *     stored policy has a rule that the server cannot apply to the call, such as an
+         *     `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin.
          *
          *     Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
          *     this home: only that process writes, and every process reads. Do not delete its
@@ -6292,7 +6326,10 @@ export interface operations {
     };
     getRunToolCatalog: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description True returns the snapshot of the source run of a replay run. */
+                replay?: boolean;
+            };
             header?: never;
             path: {
                 /** @description The run id */
