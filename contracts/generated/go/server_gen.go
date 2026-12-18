@@ -4187,6 +4187,9 @@ type GetGateParams struct {
 
 // WaitGateParams defines parameters for WaitGate.
 type WaitGateParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
 	// WaitMs How long to wait for a decision, in milliseconds
 	WaitMs *int `form:"wait_ms,omitempty" json:"wait_ms,omitempty"`
 }
@@ -4690,19 +4693,19 @@ type ServerInterface interface {
 	// Hold an executor's attachment open
 	// (GET /v1/executors/{id}/attach)
 	AttachExecutor(w http.ResponseWriter, r *http.Request, id ExecutorId)
-	// List gates (not implemented yet)
+	// List gates
 	// (GET /v1/gates)
 	ListGates(w http.ResponseWriter, r *http.Request, params ListGatesParams)
-	// Count gates (not implemented yet)
+	// Count gates
 	// (GET /v1/gates/count)
 	CountGates(w http.ResponseWriter, r *http.Request, params CountGatesParams)
-	// Get a gate (not implemented yet)
+	// Get a gate
 	// (GET /v1/gates/{id})
 	GetGate(w http.ResponseWriter, r *http.Request, id GateId, params GetGateParams)
-	// Decide a gate (not implemented yet)
+	// Decide a gate
 	// (POST /v1/gates/{id}/decision)
 	DecideGate(w http.ResponseWriter, r *http.Request, id GateId)
-	// Wait for the decision on a gate (not implemented yet)
+	// Wait for the decision on a gate
 	// (GET /v1/gates/{id}/wait)
 	WaitGate(w http.ResponseWriter, r *http.Request, id GateId, params WaitGateParams)
 	// Ingest traces, spans, and events
@@ -5131,31 +5134,31 @@ func (_ Unimplemented) AttachExecutor(w http.ResponseWriter, r *http.Request, id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// List gates (not implemented yet)
+// List gates
 // (GET /v1/gates)
 func (_ Unimplemented) ListGates(w http.ResponseWriter, r *http.Request, params ListGatesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Count gates (not implemented yet)
+// Count gates
 // (GET /v1/gates/count)
 func (_ Unimplemented) CountGates(w http.ResponseWriter, r *http.Request, params CountGatesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get a gate (not implemented yet)
+// Get a gate
 // (GET /v1/gates/{id})
 func (_ Unimplemented) GetGate(w http.ResponseWriter, r *http.Request, id GateId, params GetGateParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Decide a gate (not implemented yet)
+// Decide a gate
 // (POST /v1/gates/{id}/decision)
 func (_ Unimplemented) DecideGate(w http.ResponseWriter, r *http.Request, id GateId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Wait for the decision on a gate (not implemented yet)
+// Wait for the decision on a gate
 // (GET /v1/gates/{id}/wait)
 func (_ Unimplemented) WaitGate(w http.ResponseWriter, r *http.Request, id GateId, params WaitGateParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -7804,6 +7807,14 @@ func (siw *ServerInterfaceWrapper) WaitGate(w http.ResponseWriter, r *http.Reque
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params WaitGateParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
 
 	// ------------- Optional query parameter "wait_ms" -------------
 

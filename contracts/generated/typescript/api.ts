@@ -1029,8 +1029,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List gates (not implemented yet)
-         * @description Lists gates, newest first. Without the engine schema the list is empty.
+         * List gates
+         * @description Lists gates, newest first. Expiry is checked on read: a `pending` gate whose
+         *     `expires_at` has come is `expired`, also for the `status` filter. Without the engine
+         *     schema the list is empty.
+         *
          */
         get: operations["listGates"];
         put?: never;
@@ -1049,9 +1052,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Count gates (not implemented yet)
-         * @description Counts gates for the navigation badge. It is a read: without the engine schema
-         *     it returns 0 and does not create the schema.
+         * Count gates
+         * @description Counts gates for the navigation badge, with expiry checked on read as listGates
+         *     does. It is a read: without the engine schema it returns 0 and does not create the
+         *     schema.
          *
          */
         get: operations["countGates"];
@@ -1070,7 +1074,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a gate (not implemented yet) */
+        /**
+         * Get a gate
+         * @description Returns the gate. Expiry is checked on read: a `pending` gate whose `expires_at`
+         *     has come is `expired`.
+         *
+         */
         get: operations["getGate"];
         put?: never;
         post?: never;
@@ -1088,11 +1097,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Wait for the decision on a gate (not implemented yet)
+         * Wait for the decision on a gate
          * @description Read-only long poll, for a viewer such as the console. It returns `200` with the
-         *     gate as soon as the gate is no longer `pending`, or `204` when `wait_ms` passes
-         *     first. It changes nothing: the caller that holds the gate uses claimCall, which
-         *     also claims the decision.
+         *     gate as soon as the gate is no longer `pending`, also when it expires, or `204`
+         *     when `wait_ms` passes first or the server stops. It changes nothing: the caller that
+         *     holds the gate uses claimCall, which also claims the decision.
          *
          */
         get: operations["waitGate"];
@@ -1114,10 +1123,16 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Decide a gate (not implemented yet)
+         * Decide a gate
          * @description The first decision wins. The same `decision_id` again returns `200` with the
-         *     stored decision. A different decision on a decided gate returns `409` with the
-         *     stored one.
+         *     stored decision and changes nothing. A different decision on a decided gate
+         *     returns `409` with the stored one. A decision on a gate that expired or was
+         *     cancelled returns `409` too; on an expired gate it records the expiry.
+         *
+         *     An approval gate takes `approve` and `reject`. `approve` takes `edited_args`,
+         *     `supply_result` takes `result`, and `use_recorded` takes one of the gate's
+         *     `candidates` as `candidate_seq`; no other verdict takes these fields. `scope` is
+         *     `once` when it is not given. The decider is `local`.
          *
          */
         post: operations["decideGate"];
@@ -6692,7 +6707,9 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     countGates: {
@@ -6720,7 +6737,9 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     getGate: {
@@ -6749,12 +6768,16 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     waitGate: {
         parameters: {
             query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
                 /** @description How long to wait for a decision, in milliseconds */
                 wait_ms?: number;
             };
@@ -6786,7 +6809,9 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     decideGate: {
@@ -6817,9 +6842,10 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            /** @description The gate has a different decision (code `gate_decided`), or another
-             *     `continua` process owns the engine (code `engine_owned_elsewhere`). With
-             *     `gate_decided` the body has the gate and its stored decision.
+            /** @description The gate has a different decision (code `gate_decided`), or it expired or was
+             *     cancelled before a decision (code `gate_closed`): the body has the gate as it is
+             *     stored. The codes of EngineConflict are possible too, such as
+             *     `engine_owned_elsewhere`.
              *      */
             409: {
                 headers: {
@@ -6829,7 +6855,9 @@ export interface operations {
                     "application/json": components["schemas"]["GateConflictError"];
                 };
             };
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     registerExecutor: {

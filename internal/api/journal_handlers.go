@@ -20,7 +20,8 @@ import (
 
 // The engine v2 endpoints (#578): runs, the call protocol, gates, executors, policy,
 // undo and payloads. The contract has them all; each answers 501 not_implemented
-// until its story builds it. Runs, calls and payloads are in journal_calls.go.
+// until its story builds it. Runs, calls and payloads are in journal_calls.go, gates in
+// journal_gates.go.
 
 // errNotImplemented is the code of the 501 that an engine v2 endpoint answers before
 // it is built.
@@ -65,26 +66,6 @@ func (*Server) UndoRun(w http.ResponseWriter, _ *http.Request, _ RunId) {
 
 func (*Server) MarkUndoDone(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
 	writeNotImplemented(w, "markUndoDone")
-}
-
-func (*Server) ListGates(w http.ResponseWriter, _ *http.Request, _ ListGatesParams) {
-	writeNotImplemented(w, "listGates")
-}
-
-func (*Server) CountGates(w http.ResponseWriter, _ *http.Request, _ CountGatesParams) {
-	writeNotImplemented(w, "countGates")
-}
-
-func (*Server) GetGate(w http.ResponseWriter, _ *http.Request, _ GateId, _ GetGateParams) {
-	writeNotImplemented(w, "getGate")
-}
-
-func (*Server) WaitGate(w http.ResponseWriter, _ *http.Request, _ GateId, _ WaitGateParams) {
-	writeNotImplemented(w, "waitGate")
-}
-
-func (*Server) DecideGate(w http.ResponseWriter, _ *http.Request, _ GateId) {
-	writeNotImplemented(w, "decideGate")
 }
 
 // RegisterExecutor implements ServerInterface.
