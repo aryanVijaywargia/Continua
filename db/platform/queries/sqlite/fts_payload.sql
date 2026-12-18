@@ -36,7 +36,7 @@ WHERE s.rowid > CAST(sqlc.arg(after) AS INTEGER) AND s.rowid <= CAST(sqlc.arg(th
 ORDER BY s.rowid;
 
 -- name: PutPayloadDoc :exec
-INSERT INTO fts_payload_docs (span_rowid, project_id) VALUES (?, ?);
+INSERT INTO fts_payload_docs (span_rowid, project_id, stale) VALUES (?, ?, ?);
 
 -- name: DeletePayloadDoc :exec
 DELETE FROM fts_payload_docs WHERE span_rowid = ?;

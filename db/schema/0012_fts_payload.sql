@@ -44,7 +44,8 @@ CREATE TABLE fts_payload_docs (
     stale      INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
-CREATE INDEX idx_fts_payload_docs_stale ON fts_payload_docs (project_id) WHERE stale = 1;
+-- For the changed spans of a project, and for the delete of its documents.
+CREATE INDEX idx_fts_payload_docs_project ON fts_payload_docs (project_id, stale);
 
 -- The text goes with its document, also when a project delete cascades to the documents.
 CREATE TRIGGER fts_payload_docs_delete AFTER DELETE ON fts_payload_docs

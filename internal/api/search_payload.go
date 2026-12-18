@@ -25,12 +25,18 @@ func (s *Server) preparePayloadSearch(ctx context.Context, search *store.SpanSea
 	if !ok {
 		return 0, store.ErrNoPayloadStore
 	}
-	if _, err := search.Validate(); err != nil {
+	conditions, err := search.Validate()
+	if err != nil {
 		return 0, err
 	}
 	redacted := redact.FromContext(ctx) != nil
+	if redacted {
+		// The checks of the search go before the catch-up, which may take payloadBudget.
+		if _, err := newRedactedSearch(search.Query, conditions); err != nil {
+			return 0, err
+		}
+	}
 	if !redacted && s.aiService != nil {
-		var err error
 		if redacted, err = s.aiService().Redacts(ctx, search.Scope.ProjectID()); err != nil {
 			return 0, err
 		}
@@ -44,20 +50,29 @@ func (s *Server) preparePayloadSearch(ctx context.Context, search *store.SpanSea
 }
 
 // payloadCleaner returns the function that makes the indexed text of a payload: one that
-// redacts it, or nil.
+// redacts it and puts spaces in place of each placeholder, so that "email" does not find
+// [EMAIL_1], or nil.
 func payloadCleaner(redacted bool) func(string) string {
 	if !redacted {
 		return nil
 	}
-	return func(text string) string { return redact.New().Redact(text) }
+	return func(text string) string {
+		b := []byte(redact.New().Redact(text))
+		for _, at := range redact.FindPlaceholders(string(b)) {
+			for i := at[0]; i < at[1]; i++ {
+				b[i] = ' '
+			}
+		}
+		return string(b)
+	}
 }
 
 // setPayloadSnippets gives each match the part of its payload text that has a word of the
 // query, in the form that the search found.
 func (s *Server) setPayloadSnippets(ctx context.Context, search *store.SpanSearch, matches []store.SpanMatch) error {
 	clean := redact.FromContext(ctx)
-	if clean == nil {
-		clean = payloadCleaner(search.PayloadsRedacted)
+	if clean == nil && search.PayloadsRedacted {
+		clean = redact.New().Redact
 	}
 	words := queryWords(search.Query)
 	for i := range matches {

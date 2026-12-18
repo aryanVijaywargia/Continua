@@ -220,15 +220,16 @@ func (q *Queries) ListStalePayloadSpans(ctx context.Context, arg ListStalePayloa
 }
 
 const putPayloadDoc = `-- name: PutPayloadDoc :exec
-INSERT INTO fts_payload_docs (span_rowid, project_id) VALUES (?, ?)
+INSERT INTO fts_payload_docs (span_rowid, project_id, stale) VALUES (?, ?, ?)
 `
 
 type PutPayloadDocParams struct {
 	SpanRowid int64
 	ProjectID uuid.UUID
+	Stale     int64
 }
 
 func (q *Queries) PutPayloadDoc(ctx context.Context, arg PutPayloadDocParams) error {
-	_, err := q.exec(ctx, q.putPayloadDocStmt, putPayloadDoc, arg.SpanRowid, arg.ProjectID)
+	_, err := q.exec(ctx, q.putPayloadDocStmt, putPayloadDoc, arg.SpanRowid, arg.ProjectID, arg.Stale)
 	return err
 }

@@ -219,8 +219,10 @@ of a project. They hold vectors and ids, not text.
 
 Only the SQLite store has these tables, and they stay empty until the first search with
 `in_payloads` in a project. Each search adds unread spans for up to 2 seconds, in batches of
-200 rowids, one write transaction each. After each batch it waits twice as long as the batch
-took, so ingest keeps most of the write lock.
+200 rowids or about 1 MB of payload. A batch reads and redacts its spans first, and then
+writes the words of those that did not change meanwhile in one short write transaction.
+After each batch it waits twice as long as the batch took, so ingest keeps most of the
+write lock. One search of a project at a time adds spans; another one only searches.
 
 - `fts_payload`: a contentless FTS5 index of the first 16 KB of the input and of the output
   of each span. It holds which spans have each word, not the text and not where the word

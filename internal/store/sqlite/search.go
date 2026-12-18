@@ -252,16 +252,26 @@ func ftsQuery(query string) string {
 	return `"` + strings.Join(words, `" "`) + `"`
 }
 
-// ftsTokens returns the fts_payload query of a search query: each token of its words, as
-// ftsQuery splits them, once. fts_payload keeps no positions (detail=none), so it has no
-// phrases: "user_1" matches a row with "user" and "1" anywhere.
+// ftsTokens returns the fts_payload query of a search query: each of its tokens once. A
+// token is a run of letters, numbers and marks, as the unicode61 tokenizer splits the
+// indexed text. fts_payload keeps no positions (detail=none), so it has no phrases: a token
+// that FTS5 split again would be refused, and "user_1" matches a row with "user" and "1"
+// anywhere.
 func ftsTokens(query string) string {
 	tokens := strings.FieldsFunc(query, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
+		return !unicode.In(r, unicode.L, unicode.N, unicode.M, unicode.Co)
 	})
 	slices.SortFunc(tokens, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	tokens = slices.CompactFunc(tokens, strings.EqualFold)
 	return `"` + strings.Join(tokens, `" "`) + `"`
+}
+
+// ftsError returns err, as an ErrInvalidQuery when FTS5 refused the query.
+func ftsError(err error) error {
+	if err != nil && strings.Contains(err.Error(), "fts5:") {
+		return fmt.Errorf("%w: %w", store.ErrInvalidQuery, err)
+	}
+	return err
 }
 
 // SearchesPlainWords implements store.Store.
@@ -352,7 +362,7 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 		ORDER BY `+orderBy+`
 		LIMIT @limit OFFSET @offset`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("search spans: %w", err)
+		return nil, fmt.Errorf("search spans: %w", ftsError(err))
 	}
 	defer func() { _ = rows.Close() }()
 	var matches []store.SpanMatch
@@ -367,7 +377,7 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 		matches = append(matches, m)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate spans: %w", err)
+		return nil, fmt.Errorf("iterate spans: %w", ftsError(err))
 	}
 	return matches, nil
 }

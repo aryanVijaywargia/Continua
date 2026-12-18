@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 	"github.com/continua-ai/continua/internal/testutil"
@@ -260,4 +261,55 @@ func TestPayloadIndexOfAReadOnlyStore(t *testing.T) {
 	assert.Zero(t, w.count(t, "SELECT count(*) FROM fts_payload_state"))
 	require.Equal(t, 1.0, w.index(t, false, nil))
 	assert.Equal(t, 1.0, w.coverage(t))
+}
+
+// The index holds the words of a stored JSON document, not its escapes: a word after "\n"
+// or "<" is a word of its own.
+func TestPayloadIndexReadsTheWordsOfJSON(t *testing.T) {
+	w := newPayloadWorld(t)
+	now := time.Now()
+	req := &ingest.IngestRequest{BatchKey: "b1", Traces: []ingest.TraceInput{{TraceID: "tx", StartTime: &now}}}
+	req.Spans = append(req.Spans, ingest.SpanInput{
+		TraceID: "tx", SpanID: "esc", Name: "llm", StartTime: now,
+		Input:  map[string]any{"content": "first line\nSecond line\tTabbed <b>bold</b> & ampersand \"quoted\" café"},
+		Output: "plain\r\nCarriage",
+	})
+	require.NoError(t, ingestBatch(context.Background(), w.store, w.project, req))
+	require.Equal(t, 1.0, w.index(t, false, nil))
+	for _, word := range []string{"content", "second", "tabbed", "bold", "ampersand", "quoted", "cafe", "carriage"} {
+		assert.Equal(t, []string{"esc"}, w.find(t, w.project, word, false), word)
+	}
+	for _, word := range []string{"nsecond", "ttabbed", "u003cb"} {
+		assert.Empty(t, w.find(t, w.project, word, false), word)
+	}
+
+	cut := `"a cut document, \"quoted\"\nnext\u00e9t\u00e9 \ud83d\ude00 \ud83dlone end\`
+	assert.Equal(t, `"a cut document,  quoted  next`+"été 😀  lone end\\", store.PayloadText(nil, &cut))
+}
+
+// The search splits a query where the tokenizer splits the indexed text, so no character
+// of a query makes FTS5 refuse it.
+func TestPayloadSearchSplitsQueriesAsTheIndex(t *testing.T) {
+	w := newPayloadWorld(t)
+	w.span(t, w.project, w.trace, "s1", `"alpha beta"`, ``)
+	require.Equal(t, 1.0, w.index(t, false, nil))
+	for _, query := range []string{"alpha\u200bbeta", "alpha\u00adbeta", "alpha\x01beta", "alpha\u2060beta", "alpha\ufeffbeta", "alpha*", "^alpha"} {
+		assert.Equal(t, []string{"s1"}, w.find(t, w.project, query, false), "%+q", query)
+	}
+	for _, query := range []string{"e\u0301", "\u0301", "!!!", "NEAR", "alpha OR gamma"} {
+		assert.Empty(t, w.find(t, w.project, query, false), "%+q", query)
+	}
+}
+
+// A batch reads about payloadBatchBytes of payload at most, so long payloads make shorter
+// batches.
+func TestPayloadIndexBatchesByBytes(t *testing.T) {
+	w := newPayloadWorld(t)
+	for i := range 5 {
+		w.span(t, w.project, w.trace, fmt.Sprintf("s%d", i), `"`+strings.Repeat("long ", 80_000)+`"`, ``)
+	}
+	coverage, err := w.store.IndexPayloads(context.Background(), w.project, false, nil, time.Nanosecond)
+	require.NoError(t, err)
+	assert.Equal(t, 0.6, coverage, "three spans of 400 KB")
+	assert.Equal(t, 1.0, w.index(t, false, nil))
 }

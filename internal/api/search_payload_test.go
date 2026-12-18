@@ -43,12 +43,20 @@ func (w *semanticWorld) payloadHits(t *testing.T, query string) (hits map[string
 // whole text.
 func TestPayloadSearch(t *testing.T) {
 	w := newSemanticWorld(t)
-	w.seedPayload(t, "charge", `{"prompt":"refund the order of ann@example.com"}`, `"the bank declined"`)
+	w.seedPayload(t, "charge", `{"prompt":"refund the order of ann@example.com\nSecond line \u003cb\u003ebold"}`, `"the bank declined"`)
 	w.seedPayload(t, "lookup", `"find the order"`, `"none"`)
 
 	hits, coverage := w.payloadHits(t, "refund")
-	assert.Equal(t, map[string]string{"charge": `{"prompt":"«refund» the order of [EMAIL_1]"}` + "\n" + `"the bank declined"`}, hits)
+	assert.Equal(t, map[string]string{
+		"charge": "prompt\n«refund» the order of [EMAIL_1]\nSecond line <b>bold\nthe bank…",
+	}, hits, "the words of the JSON document, with its escapes decoded")
 	assert.Equal(t, 1.0, coverage)
+	for _, word := range []string{"second", "bold", "prompt"} {
+		hits, _ = w.payloadHits(t, word)
+		assert.Contains(t, hits, "charge", word)
+	}
+	hits, _ = w.payloadHits(t, "email")
+	assert.Empty(t, hits, "a placeholder has no words")
 	hits, _ = w.payloadHits(t, "order")
 	assert.Len(t, hits, 2)
 	hits, _ = w.payloadHits(t, "declined bank")
