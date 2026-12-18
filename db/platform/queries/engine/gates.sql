@@ -72,6 +72,8 @@ WHERE id = sqlc.arg(id)
 RETURNING *;
 
 -- name: CancelRunGates :exec
+-- Cancels the run's pending gates whose time has not passed. A gate that expired stays
+-- pending in the row, and every read shows it expired: it stays expired.
 UPDATE engine_gates
 SET status = 'cancelled'
-WHERE run_id = sqlc.arg(run_id) AND status = 'pending';
+WHERE run_id = sqlc.arg(run_id) AND status = 'pending' AND expires_at > sqlc.arg(now);

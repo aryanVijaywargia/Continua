@@ -126,9 +126,10 @@ func (g *Gate) Expired(now time.Time) bool {
 	return g.Status == GateStatusPending && !now.Before(g.ExpiresAt)
 }
 
-// expireOnRead shows g as expired when it expired at now. Only a read does this: a
-// write reads the gate as it is stored.
-func (g *Gate) expireOnRead(now time.Time) {
+// ExpireOnRead shows g as expired when it expired at now, as every read of the journal
+// does. A write that changes the gate works on the row as it is stored (Tx.Gate); one
+// that only shows the gate calls this.
+func (g *Gate) ExpireOnRead(now time.Time) {
 	if g.Expired(now) {
 		g.Status = GateStatusExpired
 	}
@@ -268,7 +269,7 @@ func (s *Store) GetGate(ctx context.Context, projectID, id uuid.UUID) (Gate, err
 		if err != nil {
 			return Gate{}, err
 		}
-		g.expireOnRead(now)
+		g.ExpireOnRead(now)
 		return g, nil
 	})
 }
@@ -314,9 +315,9 @@ func (r reader) countGates(ctx context.Context, f GateFilter, now time.Time) (in
 	return int(n), nil
 }
 
-// CancelGates cancels the run's pending gates.
+// CancelGates cancels the run's pending gates. A gate that expired stays expired.
 func (t *Tx) CancelGates(ctx context.Context, runID uuid.UUID) error {
-	if err := t.q.CancelRunGates(ctx, runID); err != nil {
+	if err := t.q.CancelRunGates(ctx, enginesqlite.CancelRunGatesParams{RunID: runID, Now: t.now.UnixMicro()}); err != nil {
 		return fmt.Errorf("cancel the gates of run %s: %w", runID, err)
 	}
 	t.changedGates = true
@@ -341,7 +342,7 @@ func gatesFromRows(rows []enginesqlite.EngineGate, now time.Time) ([]Gate, error
 		if err != nil {
 			return nil, err
 		}
-		g.expireOnRead(now)
+		g.ExpireOnRead(now)
 		gates = append(gates, g)
 	}
 	return gates, nil

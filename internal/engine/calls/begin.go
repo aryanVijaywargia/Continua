@@ -619,6 +619,7 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 		return Answer{Step: *st, Action: ActionReplay}, nil
 	case journal.StepStatusAwaitingGate:
 		gate, err := b.tx.Gate(ctx, *st.GateID)
+		gate.ExpireOnRead(b.tx.Now())
 		return Answer{Step: *st, Action: ActionWait, Gate: &gate}, err
 	case journal.StepStatusFailed:
 		reason := "The call failed."

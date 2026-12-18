@@ -14,11 +14,18 @@ import (
 const cancelRunGates = `-- name: CancelRunGates :exec
 UPDATE engine_gates
 SET status = 'cancelled'
-WHERE run_id = ?1 AND status = 'pending'
+WHERE run_id = ?1 AND status = 'pending' AND expires_at > ?2
 `
 
-func (q *Queries) CancelRunGates(ctx context.Context, runID uuid.UUID) error {
-	_, err := q.exec(ctx, q.cancelRunGatesStmt, cancelRunGates, runID)
+type CancelRunGatesParams struct {
+	RunID uuid.UUID
+	Now   int64
+}
+
+// Cancels the run's pending gates whose time has not passed. A gate that expired stays
+// pending in the row, and every read shows it expired: it stays expired.
+func (q *Queries) CancelRunGates(ctx context.Context, arg CancelRunGatesParams) error {
+	_, err := q.exec(ctx, q.cancelRunGatesStmt, cancelRunGates, arg.RunID, arg.Now)
 	return err
 }
 

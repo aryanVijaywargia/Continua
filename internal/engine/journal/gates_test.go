@@ -289,4 +289,13 @@ func TestGatesExpireOnRead(t *testing.T) {
 		assert.Equal(t, stored, got)
 		assert.True(t, got.Expired(tx.Now()))
 	})
+
+	// A cancel of the run cancels the gate that waits, and leaves the expired one expired.
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		require.NoError(t, tx.CancelGates(ctx, run.ID))
+	})
+	live.Status = journal.GateStatusCancelled
+	detail, err = f.j.GetRun(ctx, f.project, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []journal.Gate{live, past}, detail.Gates)
 }
