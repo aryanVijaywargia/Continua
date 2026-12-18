@@ -30,6 +30,10 @@
 // the step is attached again. A pass that lost the answer of its own write is owed it in the
 // same way. A read that ran may run again.
 //
+// Replay (#590). A replay run replays the recorded steps of its source run (its replay set) to
+// the calls that a pass makes for the first time in it: replayed has the rules. Its own steps
+// resume as those of any run.
+//
 // A caller that does not send a call upstream abandons it (Abandon). Then the call did not
 // run, and the next equal one is answered as if it was never made.
 package calls
@@ -187,11 +191,27 @@ func prepareCall(c *Call) (*newCall, error) {
 	if err != nil {
 		return nil, err
 	}
-	argsHash, err := hashArgs(input.Value())
+	argsHash, err := hashArgs(input.Value(), nil)
 	if err != nil {
 		return nil, err
 	}
 	return &newCall{Call: c, argsHash: argsHash, key: c.callKey(argsHash), input: input, span: input.SpanPayload()}, nil
+}
+
+// inRun returns the call as the run keys it: without the arguments that the run's policy
+// ignores (ignoredArgs). It returns c when the policy ignores none.
+func (c *newCall) inRun(ctx context.Context, tx *journal.Tx, run *journal.Run) (*newCall, error) {
+	ignored, err := ignoredArgs(ctx, tx, run, c.Call)
+	if err != nil || len(ignored) == 0 {
+		return c, err
+	}
+	argsHash, err := hashArgs(c.input.Value(), ignored)
+	if err != nil {
+		return nil, err
+	}
+	keyed := *c
+	keyed.argsHash, keyed.key = argsHash, c.callKey(argsHash)
+	return &keyed, nil
 }
 
 // Begin journals a call of the project's run and answers what the caller does with it.
@@ -269,7 +289,11 @@ func begin(
 				changed = &RunChangedError{RunID: run.ID}
 				return nil
 			}
-			answer, err = newBeginning(tx, engine, &run, prepared, waited).answer(ctx)
+			keyed, err := prepared.inRun(ctx, tx, &run)
+			if err != nil {
+				return err
+			}
+			answer, err = newBeginning(tx, engine, &run, keyed, waited).answer(ctx)
 			return err
 		})
 		if errors.As(err, &undecided) {

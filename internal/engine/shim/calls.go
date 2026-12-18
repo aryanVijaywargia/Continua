@@ -183,8 +183,9 @@ func (s *shim) decide(c *call) {
 		}
 		s.refuse(c, reason)
 	default:
-		// The wait for a gate comes with the gates (#588). Until then no server answers it.
-		s.refuse(c, "This call did not run. It waits for an approval in Continua, and this version of the shim cannot wait for one.")
+		// A gate: an approval (#588), or a call of a replay that its recording does not have
+		// (#590). The claim of a decision comes with #589; until then the shim cannot wait.
+		s.refuse(c, "This call did not run. It waits for a decision in Continua, and this version of the shim cannot wait for one.")
 	}
 }
 
@@ -356,7 +357,7 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 		return
 	}
 	if answer.Truncated != nil && *answer.Truncated {
-		s.refuse(c, "This call ran before, in this run, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
+		s.refuse(c, "This call ran before, in this run or in the run that it replays, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
 		return
 	}
 	result := answer.Result

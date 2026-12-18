@@ -411,10 +411,17 @@ func (s *shim) fromAgent(line []byte) {
 	case methodInitialize:
 		s.link.identify(m.initializedBy())
 	case methodToolsList:
-		s.catalog.asked(&m)
+		s.listTools(&m)
+		return
 	}
-	if sent, err := s.upstream.send(&m); err != nil && m.isRequest() {
-		s.failed(&m, sent, err)
+	s.sendUpstream(&m)
+}
+
+// sendUpstream sends a message of the agent upstream, and answers a request that did not get
+// there.
+func (s *shim) sendUpstream(m *message) {
+	if sent, err := s.upstream.send(m); err != nil && m.isRequest() {
+		s.failed(m, sent, err)
 	}
 }
 

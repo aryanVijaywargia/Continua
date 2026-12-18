@@ -3,6 +3,8 @@ package shim
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"sync"
 
 	"github.com/google/uuid"
@@ -24,10 +26,13 @@ type catalog struct {
 	// run is the last run of the shim, and stored the runs that have result.
 	run    *uuid.UUID
 	stored map[uuid.UUID]bool
+	// live has the runs that have no recorded tools for the server: a run that does not
+	// replay never starts to.
+	live map[uuid.UUID]bool
 }
 
 func newCatalog() *catalog {
-	return &catalog{requests: map[string]string{}, stored: map[uuid.UUID]bool{}}
+	return &catalog{requests: map[string]string{}, stored: map[uuid.UUID]bool{}, live: map[uuid.UUID]bool{}}
 }
 
 // asked records a tools/list request.
@@ -141,5 +146,53 @@ func (s *shim) storeCatalog(run uuid.UUID) {
 			return s.client.putToolCatalog(ctx, run, s.cfg.Server, result)
 		}
 		s.persist("the tools of "+s.cfg.Server, put, put(s.ctx))
+	}()
+}
+
+// listTools answers a tools/list of the agent. A shim on a replay run answers the first page
+// with the tools of the recording, the snapshot of the source run, so that the agent sees the
+// tools that it called then (#590). The run is the one of CONTINUA_RUN_ID, or else the run of
+// the last call: before its first call, a shim that continua finds the run for does not know
+// it. Each other tools/list goes upstream, and so does each one in a run that has no recorded
+// tools, without asking continua again.
+func (s *shim) listTools(m *message) {
+	var cursor string
+	firstPage := m.fields()["cursor"] == nil || json.Unmarshal(m.fields()["cursor"], &cursor) == nil && cursor == ""
+	s.catalog.mu.Lock()
+	run := s.cfg.RunID
+	if run == nil {
+		run = s.catalog.run
+	}
+	live := run != nil && s.catalog.live[*run]
+	s.catalog.mu.Unlock()
+	if run == nil || live || m.id == nil || !firstPage {
+		s.catalog.asked(m)
+		s.sendUpstream(m)
+		return
+	}
+	s.answers.add()
+	go func() {
+		defer s.answers.done()
+		ctx, cancel := context.WithTimeout(s.ctx, s.beginWait)
+		defer cancel()
+		err := s.link.ready(ctx)
+		var recorded json.RawMessage
+		if err == nil {
+			recorded, err = s.client.replayToolCatalog(ctx, *run, s.cfg.Server)
+		}
+		var refused *apiError
+		switch {
+		case err == nil:
+			s.agent.write(resultLine(m.id, recorded))
+			return
+		case errors.As(err, &refused) && refused.status == http.StatusNotFound:
+			s.catalog.mu.Lock()
+			s.catalog.live[*run] = true
+			s.catalog.mu.Unlock()
+		default:
+			s.log.printf("asked continua for the recorded tools of %s and sent tools/list upstream: %v", s.cfg.Server, err)
+		}
+		s.catalog.asked(m)
+		s.sendUpstream(m)
 	}()
 }

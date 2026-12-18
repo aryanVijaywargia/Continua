@@ -13,9 +13,11 @@ import (
 	"unicode/utf16"
 )
 
-// Key returns the call key of c. A caller counts the occurrences of its calls by it.
+// Key returns the call key of c. A caller counts the occurrences of its calls by it. It hashes
+// all the arguments. For an SDK tool, the run's policy can leave paths out (ignoredArgs): the
+// key of the step in the answer is the one that the run counts.
 func (c *Call) Key() (string, error) {
-	argsHash, err := hashArgs(c.Args)
+	argsHash, err := hashArgs(c.Args, nil)
 	if err != nil {
 		return "", err
 	}
@@ -38,9 +40,9 @@ func (c *Call) callKey(argsHash string) string {
 	return called + ":" + argsHash[:16]
 }
 
-// hashArgs returns the SHA-256, in lowercase hex, of the canonical JSON of args. A call
-// with the arguments null hashes as one with none, {}.
-func hashArgs(args json.RawMessage) (string, error) {
+// hashArgs returns the SHA-256, in lowercase hex, of the canonical JSON of args without the
+// ignored paths (ignoredArgs). A call with the arguments null hashes as one with none, {}.
+func hashArgs(args json.RawMessage, ignored []argPath) (string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.UseNumber()
 	var v any
@@ -49,6 +51,9 @@ func hashArgs(args json.RawMessage) (string, error) {
 	}
 	if v == nil {
 		v = map[string]any{}
+	}
+	for _, path := range ignored {
+		v = path.remove(v)
 	}
 	var canonical bytes.Buffer
 	writeCanonical(&canonical, v)

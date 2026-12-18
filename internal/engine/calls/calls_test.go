@@ -888,7 +888,7 @@ func TestToolCatalogs(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, shortGrace)
 	get := func(server string) (string, error) {
-		catalog, err := calls.ToolCatalog(ctx, f.engine, f.project, f.run.ID, server)
+		catalog, err := calls.ToolCatalog(ctx, f.engine, f.project, f.run.ID, server, false)
 		return string(catalog), err
 	}
 	_, err := get("github")
@@ -908,7 +908,7 @@ func TestToolCatalogs(t *testing.T) {
 	require.ErrorIs(t, calls.PutToolCatalog(ctx, f.engine, f.project, f.run.ID, "github", tooLarge), journal.ErrPayloadTooLarge)
 	require.ErrorIs(t, calls.PutToolCatalog(ctx, f.engine, uuid.New(), f.run.ID, "github", json.RawMessage(`1`)),
 		journal.ErrNotFound, "another project")
-	_, err = calls.ToolCatalog(ctx, f.engine, uuid.New(), f.run.ID, "github")
+	_, err = calls.ToolCatalog(ctx, f.engine, uuid.New(), f.run.ID, "github", false)
 	require.ErrorIs(t, err, journal.ErrNotFound, "another project")
 }
 

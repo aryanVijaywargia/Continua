@@ -2942,7 +2942,10 @@ class Run(BaseModel):
     overrides: list[RunOverride] | None = None
     capture_group: str | None = None
     launch: RunLaunch | None = None
-    policy_version: int | None = None
+    policy_version: int | None = Field(
+        None,
+        description="The policy version that was active when the run was made, or the one of the source\nrun for a replay run. The `ignore_args` of the run's calls come from it.\n",
+    )
     tool_catalog_ref: PayloadRef | None = Field(
         None,
         description="The run's tool catalog snapshot: a JSON object that maps each server name to\nits `tools/list` result. putRunToolCatalog stores one server's entry.\n",

@@ -26,6 +26,8 @@ type beginning struct {
 	// have the same call.
 	waited bool
 	live   []string
+	// diverged is true when the call missed the replay set of its run and runs anyway.
+	diverged bool
 }
 
 func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Run, c *newCall, waited bool) *beginning {
@@ -56,7 +58,8 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 //     and other arguments, unless the pass is on its own for the name or was denied for it.
 //  7. heldUp: a write that may have run, in another pass or for another call of this one,
 //     is denied. One that a live agent made too waits for that agent a moment.
-//  8. begun: the call runs, as a new step.
+//  8. begun: the call runs, as a new step. In a replay run the replay set decides first
+//     (replayed): the call can get a recorded outcome, or wait on a divergence gate.
 //
 // The outcome of rules 4 to 6 can be one that this agent got already, when its executor cannot
 // tell (maybeSameAgent). Then the call is denied, and the next equal one gets it by rule 2.
@@ -524,37 +527,50 @@ func equal[T comparable](a, b *T) bool {
 	return *a == *b
 }
 
-// begun makes a new step for the call. Each call runs: the verdict of the policy (#595),
-// an approval gate (#588) and the recorded step of a replay run (#590) belong here, before
-// the step begins to run.
+// begun makes a new step for the call. In a replay run the replay set comes first
+// (replayed). Each other call runs: the verdict of the policy (#595) and an approval gate
+// (#588) belong here, before the step begins to run.
 func (b *beginning) begun(ctx context.Context) (Answer, error) {
+	if a, found, err := b.replayed(ctx); found || err != nil {
+		return a, err
+	}
+	st, err := b.newStep(ctx)
+	if err != nil {
+		return Answer{}, err
+	}
+	st.Status, st.Attempt, st.Diverged = journal.StepStatusRunning, 1, b.diverged
+	inserted, err := b.tx.InsertStep(ctx, st)
+	if err != nil {
+		return Answer{}, err
+	}
+	if err := b.tx.KeepPassCall(ctx, b.lookup, &inserted, true); err != nil {
+		return Answer{}, err
+	}
+	if err := b.openSpan(ctx, &inserted, *inserted.StartedAt); err != nil {
+		return Answer{}, err
+	}
+	return b.answerFor(ctx, &inserted)
+}
+
+// newStep returns a new step of the call that is not inserted yet and has no status: with the
+// run's next step key for the call key, and the arguments stored.
+func (b *beginning) newStep(ctx context.Context) (*journal.Step, error) {
 	c := b.call
 	key, err := b.tx.NextStepKey(ctx, b.run.ID, c.key)
 	if err != nil {
-		return Answer{}, err
+		return nil, err
 	}
 	input, err := b.tx.PutPayload(ctx, c.input)
 	if err != nil {
-		return Answer{}, err
+		return nil, err
 	}
 	now := b.tx.Now()
-	st, err := b.tx.InsertStep(ctx, &journal.Step{
+	return &journal.Step{
 		RunID: b.run.ID, StepKey: key, PassID: &c.PassID, Occurrence: &c.Occurrence,
 		Kind: c.Kind, Server: c.Server, Tool: c.Tool, StepName: c.StepName, ArgsHash: &c.argsHash,
-		Effect: c.effect(), Status: journal.StepStatusRunning, Input: &input, Attempt: 1,
-		ClientCallID: &c.ClientCallID, JSONRPCID: c.JSONRPCID, ExecutorID: &c.ExecutorID,
-		UndoState: journal.UndoStateNone, SpanID: newSpanID(), StartedAt: &now,
-	})
-	if err != nil {
-		return Answer{}, err
-	}
-	if err := b.tx.KeepPassCall(ctx, b.lookup, &st, true); err != nil {
-		return Answer{}, err
-	}
-	if err := b.openSpan(ctx, &st, now); err != nil {
-		return Answer{}, err
-	}
-	return b.answerFor(ctx, &st)
+		Effect: c.effect(), Input: &input, ClientCallID: &c.ClientCallID, JSONRPCID: c.JSONRPCID,
+		ExecutorID: &c.ExecutorID, UndoState: journal.UndoStateNone, SpanID: newSpanID(), StartedAt: &now,
+	}, nil
 }
 
 // The statuses of a step's span.
@@ -564,8 +580,8 @@ const (
 	spanFailed    = "failed"
 )
 
-// openSpan shows the step in the run's trace: a call of a tool as a tool span, of a model
-// as an llm span.
+// openSpan shows the step in the run's trace, running from now: a call of a tool as a tool
+// span, of a model as an llm span.
 func (b *beginning) openSpan(ctx context.Context, st *journal.Step, now time.Time) error {
 	type engineStep struct {
 		RunID   string             `json:"run_id"`
@@ -573,10 +589,15 @@ func (b *beginning) openSpan(ctx context.Context, st *journal.Step, now time.Tim
 		StepKey string             `json:"step_key"`
 		Kind    journal.StepKind   `json:"kind"`
 		Effect  journal.StepEffect `json:"effect"`
+		// Replayed is true for a step that served the result of the recorded one, and GateID
+		// names the gate that the step waits on.
+		Replayed bool       `json:"replayed,omitempty"`
+		GateID   *uuid.UUID `json:"gate_id,omitempty"`
 	}
-	metadata, err := json.Marshal(map[string]engineStep{
-		"engine": {RunID: st.RunID.String(), Seq: st.Seq, StepKey: st.StepKey, Kind: st.Kind, Effect: st.Effect},
-	})
+	metadata, err := json.Marshal(map[string]engineStep{"engine": {
+		RunID: st.RunID.String(), Seq: st.Seq, StepKey: st.StepKey, Kind: st.Kind, Effect: st.Effect,
+		Replayed: st.SourceSeq != nil, GateID: st.GateID,
+	}})
 	if err != nil {
 		return fmt.Errorf("encode the metadata of span %s: %w", st.SpanID, err)
 	}

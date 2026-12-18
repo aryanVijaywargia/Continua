@@ -20,6 +20,17 @@ func (q *Queries) GetActivePolicy(ctx context.Context) (EnginePolicy, error) {
 	return i, err
 }
 
+const getPolicy = `-- name: GetPolicy :one
+SELECT version, doc, created_at FROM engine_policy WHERE version = ?
+`
+
+func (q *Queries) GetPolicy(ctx context.Context, version int64) (EnginePolicy, error) {
+	row := q.queryRow(ctx, q.getPolicyStmt, getPolicy, version)
+	var i EnginePolicy
+	err := row.Scan(&i.Version, &i.Doc, &i.CreatedAt)
+	return i, err
+}
+
 const insertPolicy = `-- name: InsertPolicy :one
 INSERT INTO engine_policy (version, doc, created_at)
 VALUES (

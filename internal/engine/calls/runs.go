@@ -61,6 +61,15 @@ func createRun(
 	ctx context.Context, tx *journal.Tx, r *journal.Run, tc *TraceContext, source ingest.TraceNameSource,
 ) (journal.Run, error) {
 	r.Status, r.Mode = journal.RunStatusOpen, journal.RunModeLive
+	// The run keeps the policy that is active now, so that its call keys do not change when
+	// the policy does (ignoredArgs).
+	policy, err := tx.ActivePolicy(ctx)
+	switch {
+	case err == nil:
+		r.PolicyVersion = &policy.Version
+	case !errors.Is(err, journal.ErrNotFound):
+		return journal.Run{}, err
+	}
 	run, _, err := tx.CreateRun(ctx, r, func() (uuid.UUID, error) {
 		traceID, _ := tc.parent()
 		if traceID == nil {

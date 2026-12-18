@@ -22,12 +22,12 @@ Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents
 | What the agent does | Recorded | Notes |
 | --- | --- | --- |
 | A `tools/call` to an MCP server behind the shim or the front | Yes | One step and one span: server, tool, arguments, result, status, times. When a later agent process in the same run makes an equal call, it gets the recorded result, and the call is not sent again. Inside one agent process, an equal write runs again |
-| `initialize`, `tools/list`, `ping`, resources, prompts, notifications | No step | They pass through unchanged and make no step. The last full `tools/list` result of a server is kept as the tool catalog of the run (`GET /v1/runs/{id}/tool-catalogs/{server}`) |
+| `initialize`, `tools/list`, `ping`, resources, prompts, notifications | No step | They pass through unchanged and make no step. The last full `tools/list` result of a server is kept as the tool catalog of the run (`GET /v1/runs/{id}/tool-catalogs/{server}`). In a replay run, the shim answers `tools/list` with the catalog of the recorded run |
 | A `tools/call` to an MCP server that the agent reaches directly | No | Continua does not see it |
 | Built-in tools of the agent: file read and edit, shell, web fetch, search, subagents | No | For example the Bash, Edit, Write, Read and WebFetch tools of Claude Code, and the edits and terminal commands of Cursor. They do not use MCP |
 | Model calls: prompts, completions, tokens, cost | No | The gateway sees no model call. To record them, send traces with the [Python SDK](/sdk/python/overview) or [OpenTelemetry](/guides/opentelemetry) |
 | Hooks, skills, slash commands, rules files of the agent | No | |
-| A changed call (other arguments) in a run that is started again | Yes, as a new step | It runs. Approval and divergence gates are not built yet |
+| A changed call (other arguments) in a run that is started again | Yes, as a new step | It runs. In a replay run a changed write waits on a divergence gate instead (see below) |
 | A read tool in a run that is started again | Yes | It gets the recorded result, like a write, because Continua does not trust `readOnlyHint` yet. The result can be old |
 
 What a recorded call gives you today:
@@ -39,8 +39,13 @@ What a recorded call gives you today:
 - **A restart of Continua during a call** does not lose the call through the shim: the shim
   waits and records the result when Continua is back. Through the front it does: the front
   runs in the Continua server.
-- **Not yet built:** approval gates, divergence gates, fork, undo, and a policy that trusts
-  read-only tools. Their endpoints answer `501 not_implemented`.
+- **A replay never repeats a recorded write without a decision.** A replay run serves the
+  results of the run that it replays to equal calls. A write that the recording does not
+  have waits on a divergence gate, while the recording has calls left; after the last one,
+  the replay runs live. The engine has these rules, but nothing makes a replay run yet: that
+  comes with fork (#592).
+- **Not yet built:** fork, undo, the claim of a decision, and a policy that opens approval
+  gates or trusts read-only tools. Their endpoints answer `501 not_implemented`.
 
 ## Test results with a real agent
 

@@ -331,12 +331,14 @@ func (s *Server) PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id Ru
 }
 
 // GetRunToolCatalog implements ServerInterface.
-func (s *Server) GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
+func (s *Server) GetRunToolCatalog(
+	w http.ResponseWriter, r *http.Request, id RunId, server ServerName, params GetRunToolCatalogParams,
+) {
 	engine, projectID, ok := s.engineV2Project(w, r)
 	if !ok {
 		return
 	}
-	catalog, err := calls.ToolCatalog(r.Context(), engine, projectID, id, server)
+	catalog, err := calls.ToolCatalog(r.Context(), engine, projectID, id, server, params.Replay != nil && *params.Replay)
 	if err != nil {
 		writeEngineV2Error(w, r, err)
 		return

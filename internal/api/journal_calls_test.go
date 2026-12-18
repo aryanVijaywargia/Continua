@@ -526,6 +526,8 @@ func TestOutcomesAndToolCatalogs(t *testing.T) {
 	rec = call(f.router, http.MethodGet, catalogPath, "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, catalog, rec.Body.String())
+	rec = call(f.router, http.MethodGet, catalogPath+"?replay=true", "")
+	assert.Equal(t, http.StatusNotFound, rec.Code, "a live run has no recorded tools")
 	ref := getOK[RunDetail](t, f, runPath).ToolCatalogRef
 	assert.Equal(t, map[string]any{"my/server": map[string]any{"tools": []any{
 		map[string]any{"name": "merge", "annotations": map[string]any{"readOnlyHint": false}},

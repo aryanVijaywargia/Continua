@@ -2571,8 +2571,11 @@ type Run struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
-	Output        *PayloadRef        `json:"output,omitempty"`
-	Overrides     *[]RunOverride     `json:"overrides,omitempty"`
+	Output    *PayloadRef    `json:"output,omitempty"`
+	Overrides *[]RunOverride `json:"overrides,omitempty"`
+
+	// PolicyVersion The policy version that was active when the run was made, or the one of the source
+	// run for a replay run. The `ignore_args` of the run's calls come from it.
 	PolicyVersion *int64             `json:"policy_version,omitempty"`
 	ProjectId     openapi_types.UUID `json:"project_id"`
 
@@ -2636,8 +2639,11 @@ type RunDetail struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
-	Output        *PayloadRef        `json:"output,omitempty"`
-	Overrides     *[]RunOverride     `json:"overrides,omitempty"`
+	Output    *PayloadRef    `json:"output,omitempty"`
+	Overrides *[]RunOverride `json:"overrides,omitempty"`
+
+	// PolicyVersion The policy version that was active when the run was made, or the one of the source
+	// run for a replay run. The `ignore_args` of the run's calls come from it.
 	PolicyVersion *int64             `json:"policy_version,omitempty"`
 	ProjectId     openapi_types.UUID `json:"project_id"`
 
@@ -4236,6 +4242,12 @@ type GetRunDigestParams struct {
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
+// GetRunToolCatalogParams defines parameters for GetRunToolCatalog.
+type GetRunToolCatalogParams struct {
+	// Replay True returns the snapshot of the source run of a replay run.
+	Replay *bool `form:"replay,omitempty" json:"replay,omitempty"`
+}
+
 // PutRunToolCatalogJSONBody defines parameters for PutRunToolCatalog.
 type PutRunToolCatalogJSONBody = interface{}
 
@@ -4764,7 +4776,7 @@ type ServerInterface interface {
 	ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId)
 	// Get a server's tool catalog for a run
 	// (GET /v1/runs/{id}/tool-catalogs/{server})
-	GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName)
+	GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName, params GetRunToolCatalogParams)
 	// Store a server's tool catalog for a run
 	// (PUT /v1/runs/{id}/tool-catalogs/{server})
 	PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName)
@@ -5274,7 +5286,7 @@ func (_ Unimplemented) ReleaseRun(w http.ResponseWriter, r *http.Request, id Run
 
 // Get a server's tool catalog for a run
 // (GET /v1/runs/{id}/tool-catalogs/{server})
-func (_ Unimplemented) GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
+func (_ Unimplemented) GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName, params GetRunToolCatalogParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -8482,8 +8494,19 @@ func (siw *ServerInterfaceWrapper) GetRunToolCatalog(w http.ResponseWriter, r *h
 
 	r = r.WithContext(ctx)
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRunToolCatalogParams
+
+	// ------------- Optional query parameter "replay" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "replay", r.URL.Query(), &params.Replay)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "replay", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetRunToolCatalog(w, r, id, server)
+		siw.Handler.GetRunToolCatalog(w, r, id, server, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

@@ -8,3 +8,6 @@ RETURNING *;
 
 -- name: GetActivePolicy :one
 SELECT * FROM engine_policy ORDER BY version DESC LIMIT 1;
+
+-- name: GetPolicy :one
+SELECT * FROM engine_policy WHERE version = ?;
