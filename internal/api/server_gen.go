@@ -1278,7 +1278,8 @@ type CallBeginRequest struct {
 	// attempt. Every MCP session of that process sends the same `pass_id`, each with
 	// its own executor, because an agent can open a session for each call. What one of
 	// them got is used up for all, and they share their run (rule 6 of `resolveCall`).
-	// An agent that starts again has a new `pass_id`.
+	// An agent that starts again has a new `pass_id`. The HTTP front of the server
+	// (`/mcp/{server}`) has one pass for each of its sessions.
 	//
 	// No two passes have the same `pass_id`, also not in different runs: the server
 	// looks for the calls of a pass that are `in_doubt` in all runs. A process ID is

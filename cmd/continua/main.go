@@ -409,6 +409,8 @@ func startHTTPServer(
 		},
 		OnStop: func(ctx context.Context) error {
 			fmt.Fprintln(serve.out, "Stopping HTTP server...")
+			// The MCP sessions of the front record the ends of their calls in the engine.
+			apiServer.StopMCPFront()
 			if engine != nil {
 				// Shutdown waits for every request, and an executor holds its
 				// attachment open for its whole life.

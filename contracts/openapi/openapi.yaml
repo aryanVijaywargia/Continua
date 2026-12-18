@@ -1033,6 +1033,30 @@ paths:
 
   # Engine v2 (#578): the call journal, approval gates, executors, policy and undo.
   # MCP transport (/mcp/{server}, /mcp/r/{run_key}/{server}) is not REST and is not here.
+  # It is the Streamable HTTP front of the server (#585), for MCP 2025-11-25 and 2026-07-28,
+  # in front of the HTTP MCP servers of `continua mcp add`. It is a client of the endpoints
+  # below, like a shim, with the same rules:
+  #   - One front session is one shim: one executor (kind `shim`, no `pid_chain`, no
+  #     `capture_group`) and one pass. On 2025-11-25 a session starts with `initialize` and
+  #     ends with DELETE or after 10 minutes without a request. On a path with a run key, an
+  #     `initialize` of the same client (its address and `clientInfo`) is the agent that
+  #     started again: it ends the earlier sessions of that client first, as DELETE does. On
+  #     2026-07-28 there is no session: the requests of one client on one path share one,
+  #     which ends after 10 minutes without a request.
+  #   - Known limit: the front cannot see that an agent of 2026-07-28 started again. Within
+  #     those 10 minutes the new process is the same pass, so an equal call that the earlier
+  #     process got the answer of runs again. Two processes with one `clientInfo` on one
+  #     machine are one pass too. On 2025-11-25 two such processes on one run key are not one
+  #     pass: the `initialize` of each ends the sessions of the other.
+  #   - A session finds its run by `resolveCall`: the trace context of a call, else the run
+  #     of the run key (/mcp/r/{run_key}/..., rule 5: the executor's `run_id`), else the run
+  #     of the session (rule 6).
+  #   - A client that closes the stream of a request, or sends notifications/cancelled,
+  #     cancels the call. A call that may have run is then `in_doubt` for the pass at once,
+  #     so an equal call of the session is denied and does not run again.
+  #   - An answer that the client did not get, also one that reached the front after the
+  #     client left, is completed with `undelivered`, and the next equal call of the pass
+  #     gets it. That call waits for the record.
 
   /v1/runs:
     post:
@@ -8267,7 +8291,8 @@ components:
             attempt. Every MCP session of that process sends the same `pass_id`, each with
             its own executor, because an agent can open a session for each call. What one of
             them got is used up for all, and they share their run (rule 6 of `resolveCall`).
-            An agent that starts again has a new `pass_id`.
+            An agent that starts again has a new `pass_id`. The HTTP front of the server
+            (`/mcp/{server}`) has one pass for each of its sessions.
 
             No two passes have the same `pass_id`, also not in different runs: the server
             looks for the calls of a pass that are `in_doubt` in all runs. A process ID is

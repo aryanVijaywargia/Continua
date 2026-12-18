@@ -78,6 +78,14 @@ func newRouter(server *Server, resolver middleware.ProjectResolver, inProcess bo
 		r.With(middleware.ResolveProject(resolver)).Handle(mcpPath, newMCPHandler(server, resolver))
 	}
 
+	// The MCP front of engine v2 (#585) is JSON-RPC too. The client of a call is never this
+	// process: the front sends its own requests to the router of NewInProcessRouter.
+	if !inProcess {
+		front := r.With(middleware.ResolveProject(resolver))
+		front.HandleFunc(mcpFrontPath, server.serveMCPFront(resolver))
+		front.HandleFunc(mcpFrontKeyedPath, server.serveMCPFront(resolver))
+	}
+
 	// An API path that no route takes fails as an API error, never as the SPA page.
 	for _, pattern := range apiFallbackPatterns {
 		r.Handle(pattern, http.HandlerFunc(writeNoAPIRoute))
@@ -90,10 +98,10 @@ func newRouter(server *Server, resolver middleware.ProjectResolver, inProcess bo
 	return r
 }
 
-// apiFallbackPatterns take every path under /api/ and /v1/ that no API route takes.
-var apiFallbackPatterns = []string{"/api/*", "/v1/*"}
+// apiFallbackPatterns take every path under /api/, /v1/ and /mcp/ that no API route takes.
+var apiFallbackPatterns = []string{"/api/*", "/v1/*", "/mcp/*"}
 
-// writeNoAPIRoute answers a path under /api/ or /v1/ that no route takes with the
+// writeNoAPIRoute answers a path under /api/, /v1/ or /mcp/ that no route takes with the
 // JSON error: 405 with an Allow header when a route takes the path with another
 // method, else 404. Both had a text/plain body (#382).
 func writeNoAPIRoute(w http.ResponseWriter, r *http.Request) {

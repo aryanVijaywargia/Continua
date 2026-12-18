@@ -93,7 +93,8 @@ var anyMediaPaths = map[string]bool{"/v1/ingest": true, "/v1/traces": true, "/v1
 func isJSONWrite(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-		return strings.HasPrefix(r.URL.Path, "/api/") ||
+		// /mcp/ is the MCP front of engine v2 (#585): a page could open a run there.
+		return strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/mcp/") ||
 			strings.HasPrefix(r.URL.Path, "/v1/") && !anyMediaPaths[r.URL.Path]
 	default:
 		return false

@@ -161,6 +161,7 @@ func (m *message) cancelledKey() string {
 type requestMeta struct {
 	ProtocolVersion string               `json:"io.modelcontextprotocol/protocolVersion"`
 	ClientInfo      *contract.ClientInfo `json:"io.modelcontextprotocol/clientInfo"`
+	Capabilities    json.RawMessage      `json:"io.modelcontextprotocol/clientCapabilities"`
 	Traceparent     string               `json:"traceparent"`
 	Tracestate      *string              `json:"tracestate"`
 	Baggage         *string              `json:"baggage"`

@@ -84,6 +84,16 @@ type AIConfig struct {
 	CredentialsFile string
 }
 
+// MCPServersFile is $CONTINUA_HOME/mcp-servers.json, which has the MCP servers of the HTTP
+// front of engine v2 (`continua mcp add`). It is "" when the data is in Postgres, where
+// engine v2 does not run.
+func (d DatabaseConfig) MCPServersFile() string {
+	if d.Path == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(d.Path), "mcp-servers.json")
+}
+
 // RetentionEnabled reports whether the maintenance timer runs engine retention.
 func (c EngineConfig) RetentionEnabled() bool {
 	return c.ProjectionRetentionAfter > 0 || c.HistoryRetentionAfter > 0

@@ -7,6 +7,11 @@
 //
 // Both commands are HTTP clients of the continua server and never open the SQLite file.
 //
+// Front (#585). The server itself serves MCP over Streamable HTTP at /mcp/{server}, in
+// front of an HTTP upstream (see Front). Each of its sessions is a shim in the server
+// process: the same code, with an HTTP client in place of stdin and stdout, and requests to
+// the API router of the server in place of a connection.
+//
 // Pass-through. Each message goes on as the bytes that came, in both directions. Only the
 // tools/call requests wait, for the answer of continua, and their responses wait until
 // continua has them. The calls go upstream in the order of the agent, and other messages
@@ -91,6 +96,9 @@ const RunIDVariable = "CONTINUA_RUN_ID"
 // Continua is how to reach the continua server.
 type Continua struct {
 	Endpoint, Project, AuthToken string
+	// Transport sends the requests, in place of a connection to Endpoint. The HTTP front
+	// sends them to the server that it is a part of.
+	Transport http.RoundTripper
 }
 
 // Config is how the shim runs.
@@ -131,6 +139,24 @@ type upstream interface {
 	close(e *ending) int
 }
 
+// agent is the connection to the agent: its standard input and output, or the HTTP front.
+type agent interface {
+	// write sends one message to the agent: an answer of the shim, or one of the upstream.
+	write(line []byte)
+	// relay sends a message of the upstream that came with the response to the request with
+	// the idKey related, or with no response for "".
+	relay(line []byte, related string)
+	// answer sends the answer to a tools/call. It calls end once, with lost true when the
+	// agent did not get it as far as the shim can tell: the HTTP front saw its client leave
+	// first. Until then the next equal call of the pass waits.
+	answer(line []byte, end func(lost bool))
+	// waitForRoom holds back a fast upstream while the agent has a lot to read.
+	waitForRoom()
+	// close returns when the agent has read every message, or ctx ends. No message goes to
+	// the agent after it.
+	close(ctx context.Context)
+}
+
 // ending has the signals that end the shim before its time.
 type ending struct {
 	// signalled ends at the first one, and killed at the second one.
@@ -156,7 +182,7 @@ type shim struct {
 	log      *logger
 	client   *client
 	link     *link
-	agent    *agentOutput
+	agent    agent
 	upstream upstream
 	catalog  *catalog
 	// executorID is unique to this process, and passID to the life of the agent, which can
@@ -165,8 +191,10 @@ type shim struct {
 	// ctx ends with the shim, and attached when the agent is gone, which ends the
 	// attachment.
 	ctx, attached context.Context
-	detach        context.CancelFunc
+	detach, stop  context.CancelFunc
 	beginWait     time.Duration
+	// linked ends when the link to continua does.
+	linked sync.WaitGroup
 
 	// answers counts the calls without an answer, records what continua does not have of
 	// them, and uploads the catalogs that it does not have.
@@ -192,25 +220,25 @@ type shim struct {
 // stay behind then, so it ends in less than two seconds after signalled ends, and at once
 // when killed ends.
 func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err error) {
-	log := newLogger(cfg.Stderr)
+	log := newLogger(cfg.Stderr, "continua mcp wrap: ")
 	defer log.close()
 	executor, passID, err := newExecutor(cfg)
 	if err != nil {
 		return 0, err
 	}
-	background, stop := context.WithCancel(context.Background())
-	s := newShim(background, cfg, log, executor, passID)
+	s := newShim(cfg, log, executor, passID)
 	if cfg.URL != "" {
 		s.upstream = newRemote(s, cfg.URL, cfg.Header)
 	} else if s.upstream, err = startChild(cfg.Argv, cfg.Stderr, s.fromUpstream, s.upstreamEnded); err != nil {
-		stop()
+		s.stop()
 		return 0, fmt.Errorf("start the MCP server %s: %w", cfg.Server, err)
 	}
-	go s.agent.run()
-	var linked sync.WaitGroup
-	linked.Go(func() { s.link.run(s.attached) })
-	defer linked.Wait()
-	defer stop()
+	output := newAgentOutput(cfg.Stdout, s.detach)
+	s.agent = output
+	go output.run()
+	s.startLink()
+	defer s.linked.Wait()
+	defer s.stop()
 
 	go func() {
 		defer s.detach()
@@ -226,7 +254,13 @@ func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err erro
 	case <-s.attached.Done():
 	case <-s.upstream.ended():
 	}
-	end := &ending{signalled, killed}
+	return s.drain(&ending{signalled, killed}), nil
+}
+
+// drain ends the shim after the end of the agent, or of the upstream: the calls in flight
+// get their results, the upstream ends, and continua gets the records. It returns the exit
+// code of the upstream.
+func (s *shim) drain(end *ending) (exitCode int) {
 	results, cancel := end.within(drainTimeout, 800*time.Millisecond)
 	defer cancel()
 	s.answers.wait(results.Done())
@@ -236,21 +270,22 @@ func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err erro
 	defer cancel()
 	s.answers.wait(rest.Done())
 	s.agent.close(rest)
-	_ = cfg.Stdout.Close()
 	s.records.wait(rest.Done())
 	uploads, cancel := end.within(2*time.Second, 0)
 	defer cancel()
 	s.uploads.wait(uploads.Done())
 	// What continua does not have by now, it does not get. The log says so.
-	stop()
+	s.stop()
 	last, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
 	s.records.wait(last.Done())
 	s.uploads.wait(last.Done())
-	return exitCode, nil
+	s.linked.Wait()
+	return exitCode
 }
 
-func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.ExecutorRegisterRequest, passID string) *shim {
+// newShim returns a shim without its upstream and its agent, which the caller sets.
+func newShim(cfg *Config, log *logger, executor *contract.ExecutorRegisterRequest, passID string) *shim {
 	c := newClient(&cfg.Continua)
 	beginWait := cfg.BeginWait
 	if beginWait == 0 {
@@ -258,19 +293,24 @@ func newShim(ctx context.Context, cfg *Config, log *logger, executor *contract.E
 	}
 	first := make(chan struct{})
 	close(first)
+	ctx, stop := context.WithCancel(context.Background())
 	attached, detach := context.WithCancel(ctx)
 	return &shim{
-		cfg: cfg, log: log, client: c, link: newLink(c, log, cfg.FailOpen, beginWait, executor), agent: newAgentOutput(cfg.Stdout, detach),
-		attached: attached, detach: detach, beginWait: beginWait,
+		cfg: cfg, log: log, client: c, link: newLink(c, log, cfg.FailOpen, beginWait, executor),
+		attached: attached, detach: detach, stop: stop, beginWait: beginWait,
 		catalog: newCatalog(), executorID: executor.ExecutorId, passID: passID, ctx: ctx, answers: newTracker(), records: newTracker(), uploads: newTracker(),
 		inFlight: map[string]*call{}, turn: first, passes: newPasses(),
 	}
 }
 
+// startLink keeps the shim attached until the agent is gone.
+func (s *shim) startLink() {
+	s.linked.Go(func() { s.link.run(s.attached) })
+}
+
 // newExecutor is what continua learns about the shim: what its upstream is, for a user and
-// for the undo of a call, and no value of the environment. A command or a URL can hold a
-// secret. Continua gets only the parts of a command that shownArgs shows, only the scheme
-// and the host of a URL, and the hash of the exact upstream to compare it by.
+// for the undo of a call (describeUpstream), and no value of the environment. A command or a
+// URL can hold a secret.
 //
 // Of the processes that started the shim, continua gets only the pids and the start times.
 // They bind a shim without a run id to the run of `continua run`: many agents do not pass
@@ -290,11 +330,21 @@ func newExecutor(cfg *Config) (executor *contract.ExecutorRegisterRequest, passI
 	if cfg.RunID != nil {
 		executor.PidChain = []contract.ProcessIdentity{} // it has its run
 	}
+	if err := describeUpstream(executor, cfg); err != nil {
+		return nil, "", err
+	}
+	return executor, passID, nil
+}
+
+// describeUpstream sets what continua learns about the upstream: the parts of its command
+// that shownArgs shows, or the scheme and the host of its URL, and the hash of the exact
+// upstream to compare it by.
+func describeUpstream(executor *contract.ExecutorRegisterRequest, cfg *Config) error {
 	exact := cfg.URL
 	if cfg.URL != "" {
 		upstream, err := url.Parse(cfg.URL)
 		if err != nil {
-			return nil, "", errors.New("the URL of the MCP server is not valid") // the error has the URL
+			return errors.New("the URL of the MCP server is not valid") // the error has the URL
 		}
 		shown := upstream.Scheme + "://" + upstream.Host
 		executor.UpstreamUrl = &shown
@@ -305,7 +355,7 @@ func newExecutor(cfg *Config) (executor *contract.ExecutorRegisterRequest, passI
 	sum := sha256.Sum256([]byte(exact))
 	hash := hex.EncodeToString(sum[:])
 	executor.UpstreamSha256 = &hash
-	return executor, passID, nil
+	return nil
 }
 
 // readLines calls handle for each line of r, with its newline, until r ends. A line can
@@ -353,9 +403,10 @@ func (s *shim) fromAgent(line []byte) {
 			if !c.cancelSent() {
 				return // the upstream does not know the request
 			}
-			// It stays in flight, because a result can still come. Nobody waits for it: without
-			// one, the step is in doubt when the shim ends.
+			// It stays in flight, because a result can still come. Nobody waits for it, but the
+			// next equal call does.
 			s.finish(c)
+			s.awaitLate(c)
 		}
 	case methodInitialize:
 		s.link.identify(m.initializedBy())
@@ -393,8 +444,14 @@ func (s *shim) refuseBatch(batch []message) {
 	}
 }
 
-// fromUpstream handles one message of the upstream.
+// fromUpstream handles one message of a stdio upstream.
 func (s *shim) fromUpstream(line []byte) {
+	s.fromUpstreamFor(line, "")
+}
+
+// fromUpstreamFor handles one message of the upstream that came with the response to the
+// request with the idKey related, or with no response for "".
+func (s *shim) fromUpstreamFor(line []byte, related string) {
 	if line[len(line)-1] != '\n' {
 		// The output of the upstream ended here. A part of a message is no answer.
 		if !json.Valid(line) {
@@ -413,7 +470,7 @@ func (s *shim) fromUpstream(line []byte) {
 			s.catalogChanged()
 		}
 	}
-	s.agent.write(line)
+	s.agent.relay(line, related)
 	s.agent.waitForRoom()
 }
 
