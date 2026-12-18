@@ -35,6 +35,13 @@ type AiThread struct {
 	UpdatedAt int64
 }
 
+type FtsPayloadState struct {
+	ProjectID    uuid.UUID
+	Redacted     int64
+	SpansThrough int64
+	RowsRead     int64
+}
+
 type Project struct {
 	ID        uuid.UUID
 	Name      string

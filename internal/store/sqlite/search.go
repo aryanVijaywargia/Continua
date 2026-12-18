@@ -252,6 +252,28 @@ func ftsQuery(query string) string {
 	return `"` + strings.Join(words, `" "`) + `"`
 }
 
+// ftsTokens returns the fts_payload query of a search query: each of its tokens once. A
+// token is a run of letters, numbers and marks, as the unicode61 tokenizer splits the
+// indexed text. fts_payload keeps no positions (detail=none), so it has no phrases: a token
+// that FTS5 split again would be refused, and "user_1" matches a row with "user" and "1"
+// anywhere.
+func ftsTokens(query string) string {
+	tokens := strings.FieldsFunc(query, func(r rune) bool {
+		return !unicode.In(r, unicode.L, unicode.N, unicode.M, unicode.Co)
+	})
+	slices.SortFunc(tokens, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	tokens = slices.CompactFunc(tokens, strings.EqualFold)
+	return `"` + strings.Join(tokens, `" "`) + `"`
+}
+
+// ftsError returns err, as an ErrInvalidQuery when FTS5 refused the query.
+func ftsError(err error) error {
+	if err != nil && strings.Contains(err.Error(), "fts5:") {
+		return fmt.Errorf("%w: %w", store.ErrInvalidQuery, err)
+	}
+	return err
+}
+
 // SearchesPlainWords implements store.Store.
 func (s *Store) SearchesPlainWords() bool { return true }
 
@@ -259,7 +281,9 @@ func (s *Store) SearchesPlainWords() bool { return true }
 // status message or span_id, and ranks the spans by bm25. The query also matches one of
 // the three as a substring whose ASCII letters fold case: "timeout" matches
 // "ReadTimeoutError", and a pasted part of an id finds its span. Such a span has no
-// snippet and ranks after the spans whose words match. Ties go to the newest span.
+// snippet and ranks after the spans whose words match. Ties go to the newest span. With
+// search.InPayloads, fts_payload finds the words in the payload text instead, with no
+// substring match and no snippet.
 //
 //nolint:gocritic // hugeParam: store.Store takes SpanSearch by value.
 func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]store.SpanMatch, error) {
@@ -277,7 +301,8 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 		sql.Named("offset", search.Offset),
 	}
 	var with, from, snippet, orderBy string
-	if search.Near != nil {
+	switch {
+	case search.Near != nil:
 		args = append(args, sql.Named("near", vecBlob(search.Near)))
 		// The vectors are the inner loop, so a filter drops a span before its vector is read.
 		from = `(SELECT doc_id FROM span_vec_docs WHERE project_id = @project_id) AS d
@@ -285,7 +310,24 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 			CROSS JOIN traces t ON t.id = s.trace_id
 			CROSS JOIN span_vec v ON v.doc_id = d.doc_id`
 		snippet, orderBy = "NULL", "vec_distance_cosine(v.embedding, @near), s.start_time DESC, s.id DESC"
-	} else {
+	case search.InPayloads:
+		args = append(args, sql.Named("match", ftsTokens(query)), sql.Named("redacted", search.PayloadsRedacted))
+		// The index holds no text, so the caller makes the snippets. A document past the
+		// cursor can be one of an index of the other form, which a delete left behind.
+		with = `WITH found AS MATERIALIZED (
+				SELECT d.span_rowid, f.rank FROM fts_payload f
+				CROSS JOIN fts_payload_docs d ON d.span_rowid = f.rowid
+				WHERE fts_payload MATCH @match AND d.project_id = @project_id AND d.stale = 0
+				  AND d.span_rowid <= (SELECT spans_through FROM fts_payload_state WHERE project_id = @project_id AND redacted = @redacted)
+			) `
+		from = `found
+			CROSS JOIN spans s ON s.rowid = found.span_rowid
+			CROSS JOIN traces t ON t.id = s.trace_id`
+		snippet, orderBy = "NULL", "s.start_time DESC, s.id DESC"
+		if !search.Unranked {
+			orderBy = "found.rank, " + orderBy
+		}
+	default:
 		args = append(args, sql.Named("match", ftsQuery(query)), sql.Named("pattern", containsPattern(query)))
 		// found holds each matching span once: the spans whose words match, then those that
 		// only contain the query. The CROSS JOINs keep it the outer loop. With 43 filters or
@@ -320,7 +362,7 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 		ORDER BY `+orderBy+`
 		LIMIT @limit OFFSET @offset`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("search spans: %w", err)
+		return nil, fmt.Errorf("search spans: %w", ftsError(err))
 	}
 	defer func() { _ = rows.Close() }()
 	var matches []store.SpanMatch
@@ -335,7 +377,7 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 		matches = append(matches, m)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate spans: %w", err)
+		return nil, fmt.Errorf("iterate spans: %w", ftsError(err))
 	}
 	return matches, nil
 }

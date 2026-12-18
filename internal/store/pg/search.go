@@ -338,6 +338,9 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 	if err != nil {
 		return nil, err
 	}
+	if search.InPayloads {
+		return nil, store.ErrNoPayloadStore
+	}
 	query := strings.TrimSpace(search.Query)
 	if query == "" {
 		return nil, nil

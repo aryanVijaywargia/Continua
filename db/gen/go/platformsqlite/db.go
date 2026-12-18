@@ -33,6 +33,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addAIUsageStmt, err = db.PrepareContext(ctx, addAIUsage); err != nil {
 		return nil, fmt.Errorf("error preparing query AddAIUsage: %w", err)
 	}
+	if q.advancePayloadStateStmt, err = db.PrepareContext(ctx, advancePayloadState); err != nil {
+		return nil, fmt.Errorf("error preparing query AdvancePayloadState: %w", err)
+	}
 	if q.advanceVecStateStmt, err = db.PrepareContext(ctx, advanceVecState); err != nil {
 		return nil, fmt.Errorf("error preparing query AdvanceVecState: %w", err)
 	}
@@ -42,8 +45,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countProjectRowsStmt, err = db.PrepareContext(ctx, countProjectRows); err != nil {
 		return nil, fmt.Errorf("error preparing query CountProjectRows: %w", err)
 	}
+	if q.countProjectSpansStmt, err = db.PrepareContext(ctx, countProjectSpans); err != nil {
+		return nil, fmt.Errorf("error preparing query CountProjectSpans: %w", err)
+	}
 	if q.countSessionsStmt, err = db.PrepareContext(ctx, countSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query CountSessions: %w", err)
+	}
+	if q.countStalePayloadDocsStmt, err = db.PrepareContext(ctx, countStalePayloadDocs); err != nil {
+		return nil, fmt.Errorf("error preparing query CountStalePayloadDocs: %w", err)
 	}
 	if q.countTracesStmt, err = db.PrepareContext(ctx, countTraces); err != nil {
 		return nil, fmt.Errorf("error preparing query CountTraces: %w", err)
@@ -63,6 +72,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.createEngineTraceShellStmt, err = db.PrepareContext(ctx, createEngineTraceShell); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateEngineTraceShell: %w", err)
 	}
+	if q.createPayloadStateStmt, err = db.PrepareContext(ctx, createPayloadState); err != nil {
+		return nil, fmt.Errorf("error preparing query CreatePayloadState: %w", err)
+	}
 	if q.createProjectStmt, err = db.PrepareContext(ctx, createProject); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateProject: %w", err)
 	}
@@ -78,8 +90,17 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteAIThreadStmt, err = db.PrepareContext(ctx, deleteAIThread); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAIThread: %w", err)
 	}
+	if q.deletePayloadDocStmt, err = db.PrepareContext(ctx, deletePayloadDoc); err != nil {
+		return nil, fmt.Errorf("error preparing query DeletePayloadDoc: %w", err)
+	}
+	if q.deletePayloadStateStmt, err = db.PrepareContext(ctx, deletePayloadState); err != nil {
+		return nil, fmt.Errorf("error preparing query DeletePayloadState: %w", err)
+	}
 	if q.deleteProjectStmt, err = db.PrepareContext(ctx, deleteProject); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteProject: %w", err)
+	}
+	if q.deleteSomePayloadDocsStmt, err = db.PrepareContext(ctx, deleteSomePayloadDocs); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteSomePayloadDocs: %w", err)
 	}
 	if q.deleteSomeVecDocsStmt, err = db.PrepareContext(ctx, deleteSomeVecDocs); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSomeVecDocs: %w", err)
@@ -119,6 +140,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getOrCreateSessionByExternalIDStmt, err = db.PrepareContext(ctx, getOrCreateSessionByExternalID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetOrCreateSessionByExternalID: %w", err)
+	}
+	if q.getPayloadStateStmt, err = db.PrepareContext(ctx, getPayloadState); err != nil {
+		return nil, fmt.Errorf("error preparing query GetPayloadState: %w", err)
 	}
 	if q.getProjectStmt, err = db.PrepareContext(ctx, getProject); err != nil {
 		return nil, fmt.Errorf("error preparing query GetProject: %w", err)
@@ -174,6 +198,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.lastRowidsStmt, err = db.PrepareContext(ctx, lastRowids); err != nil {
 		return nil, fmt.Errorf("error preparing query LastRowids: %w", err)
 	}
+	if q.lastSpanRowidStmt, err = db.PrepareContext(ctx, lastSpanRowid); err != nil {
+		return nil, fmt.Errorf("error preparing query LastSpanRowid: %w", err)
+	}
 	if q.listAIRunsStmt, err = db.PrepareContext(ctx, listAIRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAIRuns: %w", err)
 	}
@@ -194,6 +221,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listCompareSpansStmt, err = db.PrepareContext(ctx, listCompareSpans); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCompareSpans: %w", err)
+	}
+	if q.listNewPayloadSpansStmt, err = db.PrepareContext(ctx, listNewPayloadSpans); err != nil {
+		return nil, fmt.Errorf("error preparing query ListNewPayloadSpans: %w", err)
 	}
 	if q.listNewVecSpansStmt, err = db.PrepareContext(ctx, listNewVecSpans); err != nil {
 		return nil, fmt.Errorf("error preparing query ListNewVecSpans: %w", err)
@@ -218,6 +248,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listSpanSummariesByTraceStmt, err = db.PrepareContext(ctx, listSpanSummariesByTrace); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSpanSummariesByTrace: %w", err)
+	}
+	if q.listStalePayloadSpansStmt, err = db.PrepareContext(ctx, listStalePayloadSpans); err != nil {
+		return nil, fmt.Errorf("error preparing query ListStalePayloadSpans: %w", err)
 	}
 	if q.listStaleVecDocsStmt, err = db.PrepareContext(ctx, listStaleVecDocs); err != nil {
 		return nil, fmt.Errorf("error preparing query ListStaleVecDocs: %w", err)
@@ -245,6 +278,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.putAISettingStmt, err = db.PrepareContext(ctx, putAISetting); err != nil {
 		return nil, fmt.Errorf("error preparing query PutAISetting: %w", err)
+	}
+	if q.putPayloadDocStmt, err = db.PrepareContext(ctx, putPayloadDoc); err != nil {
+		return nil, fmt.Errorf("error preparing query PutPayloadDoc: %w", err)
 	}
 	if q.putVecStmt, err = db.PrepareContext(ctx, putVec); err != nil {
 		return nil, fmt.Errorf("error preparing query PutVec: %w", err)
@@ -308,6 +344,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing addAIUsageStmt: %w", cerr)
 		}
 	}
+	if q.advancePayloadStateStmt != nil {
+		if cerr := q.advancePayloadStateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing advancePayloadStateStmt: %w", cerr)
+		}
+	}
 	if q.advanceVecStateStmt != nil {
 		if cerr := q.advanceVecStateStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing advanceVecStateStmt: %w", cerr)
@@ -323,9 +364,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing countProjectRowsStmt: %w", cerr)
 		}
 	}
+	if q.countProjectSpansStmt != nil {
+		if cerr := q.countProjectSpansStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countProjectSpansStmt: %w", cerr)
+		}
+	}
 	if q.countSessionsStmt != nil {
 		if cerr := q.countSessionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countSessionsStmt: %w", cerr)
+		}
+	}
+	if q.countStalePayloadDocsStmt != nil {
+		if cerr := q.countStalePayloadDocsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countStalePayloadDocsStmt: %w", cerr)
 		}
 	}
 	if q.countTracesStmt != nil {
@@ -358,6 +409,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing createEngineTraceShellStmt: %w", cerr)
 		}
 	}
+	if q.createPayloadStateStmt != nil {
+		if cerr := q.createPayloadStateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing createPayloadStateStmt: %w", cerr)
+		}
+	}
 	if q.createProjectStmt != nil {
 		if cerr := q.createProjectStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing createProjectStmt: %w", cerr)
@@ -383,9 +439,24 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteAIThreadStmt: %w", cerr)
 		}
 	}
+	if q.deletePayloadDocStmt != nil {
+		if cerr := q.deletePayloadDocStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deletePayloadDocStmt: %w", cerr)
+		}
+	}
+	if q.deletePayloadStateStmt != nil {
+		if cerr := q.deletePayloadStateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deletePayloadStateStmt: %w", cerr)
+		}
+	}
 	if q.deleteProjectStmt != nil {
 		if cerr := q.deleteProjectStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteProjectStmt: %w", cerr)
+		}
+	}
+	if q.deleteSomePayloadDocsStmt != nil {
+		if cerr := q.deleteSomePayloadDocsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteSomePayloadDocsStmt: %w", cerr)
 		}
 	}
 	if q.deleteSomeVecDocsStmt != nil {
@@ -451,6 +522,11 @@ func (q *Queries) Close() error {
 	if q.getOrCreateSessionByExternalIDStmt != nil {
 		if cerr := q.getOrCreateSessionByExternalIDStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getOrCreateSessionByExternalIDStmt: %w", cerr)
+		}
+	}
+	if q.getPayloadStateStmt != nil {
+		if cerr := q.getPayloadStateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getPayloadStateStmt: %w", cerr)
 		}
 	}
 	if q.getProjectStmt != nil {
@@ -543,6 +619,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing lastRowidsStmt: %w", cerr)
 		}
 	}
+	if q.lastSpanRowidStmt != nil {
+		if cerr := q.lastSpanRowidStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing lastSpanRowidStmt: %w", cerr)
+		}
+	}
 	if q.listAIRunsStmt != nil {
 		if cerr := q.listAIRunsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAIRunsStmt: %w", cerr)
@@ -576,6 +657,11 @@ func (q *Queries) Close() error {
 	if q.listCompareSpansStmt != nil {
 		if cerr := q.listCompareSpansStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listCompareSpansStmt: %w", cerr)
+		}
+	}
+	if q.listNewPayloadSpansStmt != nil {
+		if cerr := q.listNewPayloadSpansStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listNewPayloadSpansStmt: %w", cerr)
 		}
 	}
 	if q.listNewVecSpansStmt != nil {
@@ -616,6 +702,11 @@ func (q *Queries) Close() error {
 	if q.listSpanSummariesByTraceStmt != nil {
 		if cerr := q.listSpanSummariesByTraceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSpanSummariesByTraceStmt: %w", cerr)
+		}
+	}
+	if q.listStalePayloadSpansStmt != nil {
+		if cerr := q.listStalePayloadSpansStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listStalePayloadSpansStmt: %w", cerr)
 		}
 	}
 	if q.listStaleVecDocsStmt != nil {
@@ -661,6 +752,11 @@ func (q *Queries) Close() error {
 	if q.putAISettingStmt != nil {
 		if cerr := q.putAISettingStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing putAISettingStmt: %w", cerr)
+		}
+	}
+	if q.putPayloadDocStmt != nil {
+		if cerr := q.putPayloadDocStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing putPayloadDocStmt: %w", cerr)
 		}
 	}
 	if q.putVecStmt != nil {
@@ -775,22 +871,29 @@ type Queries struct {
 	aITokensOnStmt                         *sql.Stmt
 	addAIThreadSourceStmt                  *sql.Stmt
 	addAIUsageStmt                         *sql.Stmt
+	advancePayloadStateStmt                *sql.Stmt
 	advanceVecStateStmt                    *sql.Stmt
 	claimBatchStmt                         *sql.Stmt
 	countProjectRowsStmt                   *sql.Stmt
+	countProjectSpansStmt                  *sql.Stmt
 	countSessionsStmt                      *sql.Stmt
+	countStalePayloadDocsStmt              *sql.Stmt
 	countTracesStmt                        *sql.Stmt
 	countTracesBySessionStmt               *sql.Stmt
 	countVecDocsStmt                       *sql.Stmt
 	createAIRunStmt                        *sql.Stmt
 	createAIThreadStmt                     *sql.Stmt
 	createEngineTraceShellStmt             *sql.Stmt
+	createPayloadStateStmt                 *sql.Stmt
 	createProjectStmt                      *sql.Stmt
 	createSpanStmt                         *sql.Stmt
 	createVecStateStmt                     *sql.Stmt
 	deleteAISettingStmt                    *sql.Stmt
 	deleteAIThreadStmt                     *sql.Stmt
+	deletePayloadDocStmt                   *sql.Stmt
+	deletePayloadStateStmt                 *sql.Stmt
 	deleteProjectStmt                      *sql.Stmt
+	deleteSomePayloadDocsStmt              *sql.Stmt
 	deleteSomeVecDocsStmt                  *sql.Stmt
 	deleteVecStmt                          *sql.Stmt
 	deleteVecDocStmt                       *sql.Stmt
@@ -804,6 +907,7 @@ type Queries struct {
 	getCompareValidationStmt               *sql.Stmt
 	getOrCreateProjectByNameStmt           *sql.Stmt
 	getOrCreateSessionByExternalIDStmt     *sql.Stmt
+	getPayloadStateStmt                    *sql.Stmt
 	getProjectStmt                         *sql.Stmt
 	getProjectByNameStmt                   *sql.Stmt
 	getSessionStmt                         *sql.Stmt
@@ -822,6 +926,7 @@ type Queries struct {
 	insertSpanEventStmt                    *sql.Stmt
 	interruptAIRunsStmt                    *sql.Stmt
 	lastRowidsStmt                         *sql.Stmt
+	lastSpanRowidStmt                      *sql.Stmt
 	listAIRunsStmt                         *sql.Stmt
 	listAISettingsStmt                     *sql.Stmt
 	listAIStepsAfterStmt                   *sql.Stmt
@@ -829,6 +934,7 @@ type Queries struct {
 	listAIThreadsStmt                      *sql.Stmt
 	listCompareSemanticEventsStmt          *sql.Stmt
 	listCompareSpansStmt                   *sql.Stmt
+	listNewPayloadSpansStmt                *sql.Stmt
 	listNewVecSpansStmt                    *sql.Stmt
 	listNewVecTracesStmt                   *sql.Stmt
 	listProjectsStmt                       *sql.Stmt
@@ -837,6 +943,7 @@ type Queries struct {
 	listSessionsWithTraceCountStmt         *sql.Stmt
 	listSpanEventsByTraceStmt              *sql.Stmt
 	listSpanSummariesByTraceStmt           *sql.Stmt
+	listStalePayloadSpansStmt              *sql.Stmt
 	listStaleVecDocsStmt                   *sql.Stmt
 	listTraceIDsAfterStmt                  *sql.Stmt
 	listTraceSessionExternalIDsStmt        *sql.Stmt
@@ -846,6 +953,7 @@ type Queries struct {
 	listTracesBySessionAscStmt             *sql.Stmt
 	lockTraceUUIDStmt                      *sql.Stmt
 	putAISettingStmt                       *sql.Stmt
+	putPayloadDocStmt                      *sql.Stmt
 	putVecStmt                             *sql.Stmt
 	putVecDocStmt                          *sql.Stmt
 	recomputeTraceSpanTotalsStmt           *sql.Stmt
@@ -869,22 +977,29 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		aITokensOnStmt:                         q.aITokensOnStmt,
 		addAIThreadSourceStmt:                  q.addAIThreadSourceStmt,
 		addAIUsageStmt:                         q.addAIUsageStmt,
+		advancePayloadStateStmt:                q.advancePayloadStateStmt,
 		advanceVecStateStmt:                    q.advanceVecStateStmt,
 		claimBatchStmt:                         q.claimBatchStmt,
 		countProjectRowsStmt:                   q.countProjectRowsStmt,
+		countProjectSpansStmt:                  q.countProjectSpansStmt,
 		countSessionsStmt:                      q.countSessionsStmt,
+		countStalePayloadDocsStmt:              q.countStalePayloadDocsStmt,
 		countTracesStmt:                        q.countTracesStmt,
 		countTracesBySessionStmt:               q.countTracesBySessionStmt,
 		countVecDocsStmt:                       q.countVecDocsStmt,
 		createAIRunStmt:                        q.createAIRunStmt,
 		createAIThreadStmt:                     q.createAIThreadStmt,
 		createEngineTraceShellStmt:             q.createEngineTraceShellStmt,
+		createPayloadStateStmt:                 q.createPayloadStateStmt,
 		createProjectStmt:                      q.createProjectStmt,
 		createSpanStmt:                         q.createSpanStmt,
 		createVecStateStmt:                     q.createVecStateStmt,
 		deleteAISettingStmt:                    q.deleteAISettingStmt,
 		deleteAIThreadStmt:                     q.deleteAIThreadStmt,
+		deletePayloadDocStmt:                   q.deletePayloadDocStmt,
+		deletePayloadStateStmt:                 q.deletePayloadStateStmt,
 		deleteProjectStmt:                      q.deleteProjectStmt,
+		deleteSomePayloadDocsStmt:              q.deleteSomePayloadDocsStmt,
 		deleteSomeVecDocsStmt:                  q.deleteSomeVecDocsStmt,
 		deleteVecStmt:                          q.deleteVecStmt,
 		deleteVecDocStmt:                       q.deleteVecDocStmt,
@@ -898,6 +1013,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getCompareValidationStmt:               q.getCompareValidationStmt,
 		getOrCreateProjectByNameStmt:           q.getOrCreateProjectByNameStmt,
 		getOrCreateSessionByExternalIDStmt:     q.getOrCreateSessionByExternalIDStmt,
+		getPayloadStateStmt:                    q.getPayloadStateStmt,
 		getProjectStmt:                         q.getProjectStmt,
 		getProjectByNameStmt:                   q.getProjectByNameStmt,
 		getSessionStmt:                         q.getSessionStmt,
@@ -916,6 +1032,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertSpanEventStmt:                    q.insertSpanEventStmt,
 		interruptAIRunsStmt:                    q.interruptAIRunsStmt,
 		lastRowidsStmt:                         q.lastRowidsStmt,
+		lastSpanRowidStmt:                      q.lastSpanRowidStmt,
 		listAIRunsStmt:                         q.listAIRunsStmt,
 		listAISettingsStmt:                     q.listAISettingsStmt,
 		listAIStepsAfterStmt:                   q.listAIStepsAfterStmt,
@@ -923,6 +1040,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAIThreadsStmt:                      q.listAIThreadsStmt,
 		listCompareSemanticEventsStmt:          q.listCompareSemanticEventsStmt,
 		listCompareSpansStmt:                   q.listCompareSpansStmt,
+		listNewPayloadSpansStmt:                q.listNewPayloadSpansStmt,
 		listNewVecSpansStmt:                    q.listNewVecSpansStmt,
 		listNewVecTracesStmt:                   q.listNewVecTracesStmt,
 		listProjectsStmt:                       q.listProjectsStmt,
@@ -931,6 +1049,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSessionsWithTraceCountStmt:         q.listSessionsWithTraceCountStmt,
 		listSpanEventsByTraceStmt:              q.listSpanEventsByTraceStmt,
 		listSpanSummariesByTraceStmt:           q.listSpanSummariesByTraceStmt,
+		listStalePayloadSpansStmt:              q.listStalePayloadSpansStmt,
 		listStaleVecDocsStmt:                   q.listStaleVecDocsStmt,
 		listTraceIDsAfterStmt:                  q.listTraceIDsAfterStmt,
 		listTraceSessionExternalIDsStmt:        q.listTraceSessionExternalIDsStmt,
@@ -940,6 +1059,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listTracesBySessionAscStmt:             q.listTracesBySessionAscStmt,
 		lockTraceUUIDStmt:                      q.lockTraceUUIDStmt,
 		putAISettingStmt:                       q.putAISettingStmt,
+		putPayloadDocStmt:                      q.putPayloadDocStmt,
 		putVecStmt:                             q.putVecStmt,
 		putVecDocStmt:                          q.putVecDocStmt,
 		recomputeTraceSpanTotalsStmt:           q.recomputeTraceSpanTotalsStmt,

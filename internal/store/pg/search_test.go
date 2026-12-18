@@ -258,3 +258,15 @@ func TestSearch_FilterByEngineMetadata(t *testing.T) {
 	engineFilteredIDs := []uuid.UUID{byInstance.Traces[0].ID, combined.Traces[0].ID}
 	assert.NotContains(t, engineFilteredIDs, nonEngineTrace.ID)
 }
+
+// The Postgres store has no index of payload text, and says so (#624).
+func TestSearchSpansInPayloadsIsUnsupported(t *testing.T) {
+	s := pg.New(testutil.TestDB(t))
+	projectID := testutil.CreateProject(t, s).ID
+	_, err := s.SearchSpans(context.Background(), store.SpanSearch{
+		Scope: store.BoundScope(projectID), Query: "refund", Limit: 10, InPayloads: true,
+	})
+	require.ErrorIs(t, err, store.ErrNoPayloadStore)
+	_, isPayloadStore := any(s).(store.PayloadStore)
+	assert.False(t, isPayloadStore)
+}

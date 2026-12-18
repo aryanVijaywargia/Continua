@@ -251,6 +251,15 @@ func TestNoPayloads(t *testing.T) {
 	}
 }
 
+// Without payloads, a search cannot read payload text (#624).
+func TestNoPayloadsSearchesNoPayloadText(t *testing.T) {
+	w := newWorld(t)
+	client := w.connect(t, mcpserver.Options{NoPayloads: true})
+	text, isError := call(t, client, "search_spans", map[string]any{"query": "refund", "in_payloads": false})
+	assert.True(t, isError)
+	assert.Contains(t, text, `takes no argument "in_payloads"`)
+}
+
 // guessesOf returns the values that the JSON schema takes with text in them. An object gets
 // each combination of its enums, such as each field and op of a search filter.
 func guessesOf(schema map[string]any, text string) []any {
