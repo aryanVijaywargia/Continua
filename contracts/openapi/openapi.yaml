@@ -1046,7 +1046,8 @@ paths:
   #   - Known limit: the front cannot see that an agent of 2026-07-28 started again. Within
   #     those 10 minutes the new process is the same pass, so an equal call that the earlier
   #     process got the answer of runs again. Two processes with one `clientInfo` on one
-  #     machine are one pass too, and so are two of 2025-11-25 on one run key.
+  #     machine are one pass too. On 2025-11-25 two such processes on one run key are not one
+  #     pass: the `initialize` of each ends the sessions of the other.
   #   - A session finds its run by `resolveCall`: the trace context of a call, else the run
   #     of the run key (/mcp/r/{run_key}/..., rule 5: the executor's `run_id`), else the run
   #     of the session (rule 6).

@@ -363,12 +363,16 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 	if answer.Reason != nil {
 		result = withNote(result, "Continua: "+*answer.Reason)
 	}
+	// The next equal call waits until the agent got the result or lost it: a lost one goes
+	// back to continua for that call.
+	release := s.passes.hold(c.key)
 	s.agent.answer(resultLine(c.id, result), func(lost bool) {
 		if lost {
 			recorded := &step{run: answer.RunId, seq: answer.Seq}
 			s.passes.keep(c.begun, recorded)
 			s.giveBack(c.begun, recorded)
 		}
+		release()
 	})
 	s.drop(c)
 }
@@ -597,6 +601,9 @@ const lateWait = time.Second
 // then the next equal call waits (awaitRecords), and would run again. So after lateWait
 // without the result, the shim records that the call is in doubt, and the next equal call is
 // denied until the result comes. The end of the session puts the call in doubt too.
+//
+// Continua counts each MCP tool as a write until it can trust the hints of a server (#595),
+// so no call of the shim is a read that could run again here.
 func (s *shim) awaitLate(c *call) {
 	st, _ := c.state()
 	if st == nil {

@@ -313,6 +313,81 @@ func TestMCPFrontLostAnswer(t *testing.T) {
 	assert.EqualValues(t, 1, f.writes.Load(), "the write runs once")
 }
 
+// The recorded result of an earlier pass goes to a client stream that blocks and then fails:
+// the network of the client dropped. The client makes the equal call again on a new
+// connection while the write blocks. That call waits until the front knows that the result
+// is lost, and then gets it. The write does not run again.
+func TestMCPFrontLostReplay(t *testing.T) {
+	f := newFrontFixture(t)
+	const path = "/mcp/r/ticket-8/toy"
+	first := &rawClient{t: t, url: f.url + path}
+	first.initialize()
+	resp, err := first.post(t.Context(), appendCall(2))
+	require.NoError(t, err)
+	require.Contains(t, first.answer(resp), "appended x")
+
+	again := &rawClient{t: t, url: f.url + path}
+	again.initialize() // the agent started again: its first session ends
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(appendCall(2)))
+	again.setHeaders(req)
+	stuck := &stuckStream{header: http.Header{}, writing: make(chan struct{}), fail: make(chan struct{})}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		f.router.ServeHTTP(stuck, req)
+	}()
+	waitFor(t, stuck.writing)
+
+	// The retry has its answer when the body ends; the headers come at once.
+	retried := make(chan *http.Response, 1)
+	go func() {
+		resp, err := again.post(t.Context(), appendCall(3))
+		if assert.NoError(t, err) {
+			body, err := io.ReadAll(resp.Body)
+			assert.NoError(t, err)
+			_ = resp.Body.Close()
+			resp.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		retried <- resp
+	}()
+	select {
+	case <-retried:
+		require.FailNow(t, "the equal call did not wait for the result that the client did not get")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(stuck.fail)
+	waitFor(t, served)
+	select {
+	case resp = <-retried:
+	case <-time.After(frontTimeout):
+		require.FailNow(t, "timed out")
+	}
+	require.NotNil(t, resp)
+	answer := again.answer(resp)
+	assert.Contains(t, answer, `"id":3`)
+	assert.Contains(t, answer, "appended x")
+	assert.EqualValues(t, 1, f.writes.Load(), "the write runs once")
+}
+
+// stuckStream is the response of a client whose network dropped: a write of the body blocks
+// until fail is closed, and then fails.
+type stuckStream struct {
+	header  http.Header
+	writing chan struct{}
+	fail    chan struct{}
+	once    sync.Once
+}
+
+func (d *stuckStream) Header() http.Header { return d.header }
+
+func (*stuckStream) WriteHeader(int) {}
+
+func (d *stuckStream) Write([]byte) (int, error) {
+	d.once.Do(func() { close(d.writing) })
+	<-d.fail
+	return 0, errors.New("the client is gone")
+}
+
 // deadStream is the response of a client that is gone: the status goes, and no byte of the
 // body does.
 type deadStream struct {

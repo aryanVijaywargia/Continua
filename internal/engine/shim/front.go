@@ -28,6 +28,9 @@ const (
 	frontIdle = 10 * time.Minute
 	// keepAlive is the time between the comment lines of a quiet event stream.
 	keepAlive = 15 * time.Second
+	// writeWait is how long one write to a client can take. A client that reads nothing for
+	// that long is gone, so the answer is lost, and the next equal call need not wait for TCP.
+	writeWait = 30 * time.Second
 	// sessionHeader names the session of a client before 2026-07-28.
 	sessionHeader = "Mcp-Session-Id"
 	// codeHeaderMismatch is the JSON-RPC error of a request whose headers do not match its
@@ -564,6 +567,7 @@ func (f *Front) exchange(w http.ResponseWriter, r *http.Request, s *frontSession
 		}
 	case answer != nil:
 		w.Header().Set("Content-Type", "application/json")
+		writeBefore(w)
 		if _, err := w.Write(answer); err != nil || r.Context().Err() != nil {
 			s.conn.leave(ex)
 		}
@@ -704,6 +708,7 @@ func startEvents(w http.ResponseWriter) {
 
 // writeEvent sends one message as an event. A message is one line.
 func writeEvent(w http.ResponseWriter, line []byte) error {
+	writeBefore(w)
 	if _, err := fmt.Fprintf(w, "event: message\ndata: %s\n\n", bytes.TrimRight(line, "\r\n")); err != nil {
 		return err
 	}
@@ -711,10 +716,17 @@ func writeEvent(w http.ResponseWriter, line []byte) error {
 }
 
 func writeComment(w http.ResponseWriter) error {
+	writeBefore(w)
 	if _, err := io.WriteString(w, ":\n\n"); err != nil {
 		return err
 	}
 	return http.NewResponseController(w).Flush()
+}
+
+// writeBefore gives the next write to the client writeWait. Between writes, as while a tool
+// call runs, the client has no deadline: the deadline is only checked during a write.
+func writeBefore(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(writeWait))
 }
 
 // writeRPCError answers with a status and a JSON-RPC error. A nil id is null.
