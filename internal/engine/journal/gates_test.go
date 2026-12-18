@@ -2,6 +2,7 @@ package journal_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -56,13 +57,14 @@ func TestGateRoundTrip(t *testing.T) {
 		}
 		want.RunID, want.Seq = holder.RunID, holder.Seq
 		want.ConsumedRunID, want.ConsumedSeq = &holder.RunID, &holder.Seq
-		got, err := tx.UpdateGate(ctx, want, journal.GateStatusPending)
+		got, err := tx.UpdateGate(ctx, want.ID, journal.GateStatusPending, func(g *journal.Gate) { *g = *want })
 		require.NoError(t, err)
 		assert.Equal(t, *want, got)
+		assert.True(t, tx.ChangedGates())
 		got, err = tx.Gate(ctx, want.ID)
 		require.NoError(t, err)
 		assert.Equal(t, *want, got)
-		_, err = tx.UpdateGate(ctx, &journal.Gate{ID: uuid.New(), Status: journal.GateStatusExpired, RunID: retry.ID, Seq: 1}, journal.GateStatusPending)
+		_, err = tx.UpdateGate(ctx, uuid.New(), journal.GateStatusPending, func(g *journal.Gate) { g.Status = journal.GateStatusExpired })
 		assert.ErrorIs(t, err, journal.ErrNotFound)
 	})
 
@@ -124,7 +126,10 @@ func TestUpdateGateNeedsTheExpectedStatus(t *testing.T) {
 			}
 			for _, tt := range tests {
 				err := f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
-					_, err := tx.UpdateGate(ctx, &tt.gate, tt.from)
+					_, err := tx.UpdateGate(ctx, pending.ID, tt.from, func(g *journal.Gate) { *g = tt.gate })
+					if err != nil {
+						assert.False(t, tx.ChangedGates(), tt.name)
+					}
 					return err
 				})
 				require.ErrorIs(t, err, tt.wantErr, tt.name)
@@ -189,4 +194,108 @@ func TestListAndCountGates(t *testing.T) {
 	assert.Equal(t, gates[0], got)
 	_, err = f.j.GetGate(ctx, other.ID, gates[0].ID)
 	assert.ErrorIs(t, err, journal.ErrNotFound)
+}
+
+// An update reads the gate in its own Tx. A decision that a caller prepared from a copy
+// read before a retried call adopted the gate keeps the new holder: it does not move the
+// holder back to the step of the copy.
+func TestUpdateGateReadsTheGateInItsTx(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	origin := f.createRun(t, nil)
+	retry := f.createRun(t, nil)
+	var opened journal.Gate
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		step, err := tx.InsertStep(ctx, newStep(origin.ID, "a"))
+		require.NoError(t, err)
+		opened, err = tx.InsertGate(ctx, newGate(f.project, &step))
+		require.NoError(t, err)
+	})
+	copied, err := f.j.GetGate(ctx, f.project, opened.ID)
+	require.NoError(t, err)
+
+	var holder journal.Step
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		var err error
+		holder, err = tx.InsertStep(ctx, newStep(retry.ID, "a"))
+		require.NoError(t, err)
+		_, err = tx.UpdateGate(ctx, opened.ID, journal.GateStatusPending, func(g *journal.Gate) {
+			g.RunID, g.Seq = holder.RunID, holder.Seq
+		})
+		require.NoError(t, err)
+	})
+	decision := &journal.GateDecision{
+		ID: "d1", Verdict: journal.GateVerdictApprove, Scope: journal.GateScopeOnce, DecidedBy: "local", DecidedAt: copied.RequestedAt,
+	}
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		_, err := tx.UpdateGate(ctx, copied.ID, journal.GateStatusPending, func(g *journal.Gate) {
+			assert.Equal(t, holder.RunID, g.RunID, "the change gets the gate as the Tx reads it")
+			g.Status, g.Decision = journal.GateStatusApproved, decision
+		})
+		require.NoError(t, err)
+	})
+
+	got, err := f.j.GetGate(ctx, f.project, opened.ID)
+	require.NoError(t, err)
+	assert.Equal(t, origin.ID, copied.RunID)
+	assert.Equal(t, []any{holder.RunID, holder.Seq, journal.GateStatusApproved, decision},
+		[]any{got.RunID, got.Seq, got.Status, got.Decision})
+	assert.Equal(t, origin.ID, got.OriginRunID)
+}
+
+// A pending gate whose time passed reads as expired, in a get, a list, a count and the
+// detail of its run, before any write records it. A Tx reads it as it is stored.
+func TestGatesExpireOnRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	var live, past journal.Gate
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		for i, expires := range []time.Time{tx.Now().Add(time.Hour), tx.Now()} {
+			step, err := tx.InsertStep(ctx, newStep(run.ID, fmt.Sprint(i)))
+			require.NoError(t, err)
+			g := newGate(f.project, &step)
+			g.ExpiresAt = expires
+			gate, err := tx.InsertGate(ctx, g)
+			require.NoError(t, err)
+			live, past = past, gate
+		}
+	})
+	stored := past
+	past.Status = journal.GateStatusExpired
+
+	got, err := f.j.GetGate(ctx, f.project, past.ID)
+	require.NoError(t, err)
+	assert.Equal(t, past, got)
+	for status, want := range map[journal.GateStatus][]journal.Gate{
+		journal.GateStatusPending: {live}, journal.GateStatusExpired: {past},
+	} {
+		filter := journal.GateFilter{ProjectID: f.project, Status: &status, Limit: 10}
+		list, err := f.j.ListGates(ctx, filter)
+		require.NoError(t, err)
+		assert.Equal(t, journal.GateList{Gates: want, Total: 1}, list, status)
+		count, err := f.j.CountGates(ctx, filter)
+		require.NoError(t, err)
+		assert.Equal(t, 1, count, status)
+	}
+	detail, err := f.j.GetRun(ctx, f.project, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []journal.Gate{live, past}, detail.Gates)
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		got, err := tx.Gate(ctx, past.ID)
+		require.NoError(t, err)
+		assert.Equal(t, stored, got)
+		assert.True(t, got.Expired(tx.Now()))
+	})
+
+	// A cancel of the run cancels the gate that waits, and leaves the expired one expired.
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		require.NoError(t, tx.CancelGates(ctx, run.ID))
+	})
+	live.Status = journal.GateStatusCancelled
+	detail, err = f.j.GetRun(ctx, f.project, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []journal.Gate{live, past}, detail.Gates)
 }

@@ -121,6 +121,8 @@ type Supervisor struct {
 	groups map[string]string
 	// changed is closed, and replaced, when the liveness of an executor may have changed.
 	changed chan struct{}
+	// gates is closed, and replaced, when a transaction that changed a gate commits.
+	gates chan struct{}
 }
 
 // New returns the supervisor of the journal in db. It starts nothing. grace is the start
@@ -135,6 +137,7 @@ func New(db *sqlite.Store, grace time.Duration) *Supervisor {
 		marking:  make(map[string]int),
 		groups:   make(map[string]string),
 		changed:  make(chan struct{}),
+		gates:    make(chan struct{}),
 	}
 	s.stopping, s.stop = context.WithCancel(context.Background())
 	return s
@@ -246,12 +249,34 @@ func (s *Supervisor) unlockStarting() {
 }
 
 // WithTx runs fn in a write transaction of the journal (journal.Store.WithTx). It starts
-// the engine first, so only the owner writes.
+// the engine first, so only the owner writes. When fn changed a gate, it closes the
+// channel of GateChanges once the change commits.
 func (s *Supervisor) WithTx(ctx context.Context, fn func(context.Context, *journal.Tx) error) error {
 	if err := s.Start(ctx); err != nil {
 		return err
 	}
-	return s.journal.WithTx(ctx, fn)
+	var changedGates bool
+	err := s.journal.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+		err := fn(ctx, tx)
+		changedGates = tx.ChangedGates()
+		return err
+	})
+	if err == nil && changedGates {
+		s.mu.Lock()
+		close(s.gates)
+		s.gates = make(chan struct{})
+		s.mu.Unlock()
+	}
+	return err
+}
+
+// GateChanges returns a channel that is closed when the next write transaction that
+// changes a gate commits. A caller that waits for a gate takes the channel before it reads
+// the gate, so that it misses no change.
+func (s *Supervisor) GateChanges() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gates
 }
 
 // Journal returns the journal to read from; writes go through WithTx. It does not start

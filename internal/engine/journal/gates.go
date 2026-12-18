@@ -2,7 +2,6 @@ package journal
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -12,7 +11,7 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
 )
 
-// ErrGateConflict reports an update of a gate that is not in the expected status: another
+// ErrGateConflict reports a change of a gate that is not in the expected status: another
 // decision, claim or expiry came first.
 var ErrGateConflict = errors.New("journal: the gate is not in the expected status")
 
@@ -120,8 +119,25 @@ type Gate struct {
 	ConsumedSeq   *int64
 }
 
+// Expired reports whether g is pending and its expires_at is not after now. Expiry is
+// checked on read: the gate counts as expired from then on, also before a write records
+// it.
+func (g *Gate) Expired(now time.Time) bool {
+	return g.Status == GateStatusPending && !now.Before(g.ExpiresAt)
+}
+
+// ExpireOnRead shows g as expired when it expired at now, as every read of the journal
+// does. A write that changes the gate works on the row as it is stored (Tx.Gate); one
+// that only shows the gate calls this.
+func (g *Gate) ExpireOnRead(now time.Time) {
+	if g.Expired(now) {
+		g.Status = GateStatusExpired
+	}
+}
+
 // GateFilter selects a page of one project's gates, newest first. A nil filter field
-// matches every gate. RunID matches the run that holds the gate.
+// matches every gate. RunID matches the run that holds the gate. Status checks expiry
+// on read: a pending gate that expired matches GateStatusExpired.
 type GateFilter struct {
 	ProjectID uuid.UUID
 	Status    *GateStatus
@@ -181,19 +197,28 @@ func (t *Tx) InsertGate(ctx context.Context, g *Gate) (Gate, error) {
 	return gateFromRow(&row)
 }
 
-// UpdateGate writes the fields of g that change after it opens: Status, its holder
-// (RunID and Seq), Decision, ConsumedRunID and ConsumedSeq. It writes them only when the
-// stored gate is in status from, and fails with ErrGateConflict otherwise: of two
-// decisions, or two claims, the first wins. The caller must read g in this Tx: the update
-// writes the whole row, and from guards only the status.
-func (t *Tx) UpdateGate(ctx context.Context, g *Gate, from GateStatus) (Gate, error) {
+// UpdateGate reads the gate with this id in this Tx, lets change edit it, and writes the
+// fields that change after a gate opens: Status, its holder (RunID and Seq), Decision,
+// ConsumedRunID and ConsumedSeq. It writes only when the stored gate is in status from,
+// and fails with ErrGateConflict otherwise: of two decisions, or two claims, the first
+// wins. The read and the write are in one Tx, so an update never writes back a copy of
+// the gate that is older than an adoption or another decision.
+func (t *Tx) UpdateGate(ctx context.Context, id uuid.UUID, from GateStatus, change func(*Gate)) (Gate, error) {
+	g, err := t.Gate(ctx, id)
+	if err != nil {
+		return Gate{}, err
+	}
+	if g.Status != from {
+		return Gate{}, fmt.Errorf("gate %s is %s, not %s: %w", id, g.Status, from, ErrGateConflict)
+	}
+	change(&g)
 	var c codec
 	d := c.decision(g.Decision)
 	if c.err != nil {
-		return Gate{}, fmt.Errorf("encode gate %s: %w", g.ID, c.err)
+		return Gate{}, fmt.Errorf("encode gate %s: %w", id, c.err)
 	}
 	row, err := t.q.UpdateGate(ctx, enginesqlite.UpdateGateParams{
-		ID:                g.ID,
+		ID:                id,
 		Status:            string(g.Status),
 		RunID:             g.RunID,
 		Seq:               g.Seq,
@@ -208,22 +233,22 @@ func (t *Tx) UpdateGate(ctx context.Context, g *Gate, from GateStatus) (Gate, er
 		DecidedAt:         d.decidedAt,
 		ConsumedRunID:     g.ConsumedRunID,
 		ConsumedSeq:       g.ConsumedSeq,
-		ExpectedStatus:    string(from),
 	})
-	if errors.Is(err, sql.ErrNoRows) {
-		stored, err := t.Gate(ctx, g.ID)
-		if err != nil {
-			return Gate{}, err
-		}
-		return Gate{}, fmt.Errorf("gate %s is %s, not %s: %w", g.ID, stored.Status, from, ErrGateConflict)
-	}
 	if err != nil {
-		return Gate{}, fmt.Errorf("update gate %s: %w", g.ID, err)
+		return Gate{}, fmt.Errorf("update gate %s: %w", id, err)
 	}
+	t.changedGates = true
 	return gateFromRow(&row)
 }
 
-// Gate returns the gate with this id, in any project.
+// ChangedGates reports whether this Tx changed a gate that existed before it: a caller
+// that waits for a decision reads its gate again after such a Tx commits.
+func (t *Tx) ChangedGates() bool {
+	return t.changedGates
+}
+
+// Gate returns the gate with this id, in any project, as it is stored: a pending gate
+// that expired is still pending (Gate.Expired).
 func (r reader) Gate(ctx context.Context, id uuid.UUID) (Gate, error) {
 	row, err := r.q.GetGate(ctx, id)
 	if err != nil {
@@ -232,32 +257,40 @@ func (r reader) Gate(ctx context.Context, id uuid.UUID) (Gate, error) {
 	return gateFromRow(&row)
 }
 
-// GetGate returns the project's gate with this id.
+// GetGate returns the project's gate with this id, expired when its time passed.
 func (s *Store) GetGate(ctx context.Context, projectID, id uuid.UUID) (Gate, error) {
+	now := time.Now()
 	return read(ctx, s, fmt.Errorf("gate %s: %w", id, ErrNotFound), func(r reader) (Gate, error) {
 		row, err := r.q.GetProjectGate(ctx, enginesqlite.GetProjectGateParams{ID: id, ProjectID: projectID})
 		if err != nil {
 			return Gate{}, rowErr(err, "gate "+id.String())
 		}
-		return gateFromRow(&row)
+		g, err := gateFromRow(&row)
+		if err != nil {
+			return Gate{}, err
+		}
+		g.ExpireOnRead(now)
+		return g, nil
 	})
 }
 
-// ListGates returns the page of gates that f selects, and their number.
+// ListGates returns the page of gates that f selects, and their number. A gate whose
+// time passed is expired.
 func (s *Store) ListGates(ctx context.Context, f GateFilter) (GateList, error) {
+	now := time.Now()
 	return read(ctx, s, nil, func(r reader) (GateList, error) {
 		rows, err := r.q.ListGates(ctx, enginesqlite.ListGatesParams{
-			ProjectID: f.ProjectID, Status: optionalText(f.Status), Kind: optionalText(f.Kind),
+			ProjectID: f.ProjectID, Now: now.UnixMicro(), Status: optionalText(f.Status), Kind: optionalText(f.Kind),
 			RunID: uuidText(f.RunID), PageLimit: int64(f.Limit), PageOffset: int64(f.Offset),
 		})
 		if err != nil {
 			return GateList{}, fmt.Errorf("list gates: %w", err)
 		}
-		gates, err := gatesFromRows(rows)
+		gates, err := gatesFromRows(rows, now)
 		if err != nil {
 			return GateList{}, err
 		}
-		total, err := r.countGates(ctx, f)
+		total, err := r.countGates(ctx, f, now)
 		if err != nil {
 			return GateList{}, err
 		}
@@ -267,12 +300,14 @@ func (s *Store) ListGates(ctx context.Context, f GateFilter) (GateList, error) {
 
 // CountGates returns the number of gates that f selects. It ignores Limit and Offset.
 func (s *Store) CountGates(ctx context.Context, f GateFilter) (int, error) {
-	return read(ctx, s, nil, func(r reader) (int, error) { return r.countGates(ctx, f) })
+	now := time.Now()
+	return read(ctx, s, nil, func(r reader) (int, error) { return r.countGates(ctx, f, now) })
 }
 
-func (r reader) countGates(ctx context.Context, f GateFilter) (int, error) {
+func (r reader) countGates(ctx context.Context, f GateFilter, now time.Time) (int, error) {
 	n, err := r.q.CountGates(ctx, enginesqlite.CountGatesParams{
-		ProjectID: f.ProjectID, Status: optionalText(f.Status), Kind: optionalText(f.Kind), RunID: uuidText(f.RunID),
+		ProjectID: f.ProjectID, Now: now.UnixMicro(), Status: optionalText(f.Status), Kind: optionalText(f.Kind),
+		RunID: uuidText(f.RunID),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("count gates: %w", err)
@@ -280,30 +315,34 @@ func (r reader) countGates(ctx context.Context, f GateFilter) (int, error) {
 	return int(n), nil
 }
 
-// CancelGates cancels the run's pending gates.
+// CancelGates cancels the run's pending gates. A gate that expired stays expired.
 func (t *Tx) CancelGates(ctx context.Context, runID uuid.UUID) error {
-	if err := t.q.CancelRunGates(ctx, runID); err != nil {
+	if err := t.q.CancelRunGates(ctx, enginesqlite.CancelRunGatesParams{RunID: runID, Now: t.now.UnixMicro()}); err != nil {
 		return fmt.Errorf("cancel the gates of run %s: %w", runID, err)
 	}
+	t.changedGates = true
 	return nil
 }
 
-// runGates returns the gates that the run holds or opened, oldest first.
-func (r reader) runGates(ctx context.Context, runID uuid.UUID) ([]Gate, error) {
+// runGates returns the gates that the run holds or opened, oldest first. A gate whose
+// time passed at now is expired.
+func (r reader) runGates(ctx context.Context, runID uuid.UUID, now time.Time) ([]Gate, error) {
 	rows, err := r.q.ListRunGates(ctx, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list the gates of run %s: %w", runID, err)
 	}
-	return gatesFromRows(rows)
+	return gatesFromRows(rows, now)
 }
 
-func gatesFromRows(rows []enginesqlite.EngineGate) ([]Gate, error) {
+// gatesFromRows returns the gates of a read at now.
+func gatesFromRows(rows []enginesqlite.EngineGate, now time.Time) ([]Gate, error) {
 	gates := make([]Gate, 0, len(rows))
 	for i := range rows {
 		g, err := gateFromRow(&rows[i])
 		if err != nil {
 			return nil, err
 		}
+		g.ExpireOnRead(now)
 		gates = append(gates, g)
 	}
 	return gates, nil

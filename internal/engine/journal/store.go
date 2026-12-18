@@ -91,6 +91,8 @@ type Tx struct {
 	// the same transaction.
 	Platform store.Tx
 	now      time.Time
+	// changedGates is true once the Tx changed a gate (ChangedGates).
+	changedGates bool
 }
 
 // Now is the transaction's clock: every time that the store sets in it is this one.

@@ -337,6 +337,34 @@ func TestRepeatedBegin(t *testing.T) {
 	}
 }
 
+// A repeated begin shows the gate of its step as every read does: expired once its time
+// passed, also before a write records it.
+func TestRepeatedBeginShowsAnExpiredGate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	c := f.attach(t, "shim").mergeCall(`{}`)
+	first := f.begin(t, c)
+	require.NoError(t, f.engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+		gate, err := tx.InsertGate(ctx, &journal.Gate{
+			ProjectID: f.project, Kind: journal.GateKindApproval, Status: journal.GateStatusPending,
+			RunID: f.run.ID, Seq: first.Step.Seq, OriginRunID: f.run.ID, OnTimeout: journal.GateTimeoutDeny,
+			ExpiresAt: tx.Now(),
+		})
+		if err != nil {
+			return err
+		}
+		st := first.Step
+		st.Status, st.GateID = journal.StepStatusAwaitingGate, &gate.ID
+		_, err = tx.UpdateStep(ctx, &st)
+		return err
+	}))
+
+	answer := f.begin(t, c)
+	assert.Equal(t, calls.ActionWait, answer.Action)
+	assert.Equal(t, journal.GateStatusExpired, answer.Gate.Status)
+}
+
 // A client call id belongs to one call. Another call with it would get an answer that is
 // not its own, so it gets none.
 func TestReusedClientCallID(t *testing.T) {

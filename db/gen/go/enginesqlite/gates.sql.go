@@ -14,32 +14,43 @@ import (
 const cancelRunGates = `-- name: CancelRunGates :exec
 UPDATE engine_gates
 SET status = 'cancelled'
-WHERE run_id = ?1 AND status = 'pending'
+WHERE run_id = ?1 AND status = 'pending' AND expires_at > ?2
 `
 
-func (q *Queries) CancelRunGates(ctx context.Context, runID uuid.UUID) error {
-	_, err := q.exec(ctx, q.cancelRunGatesStmt, cancelRunGates, runID)
+type CancelRunGatesParams struct {
+	RunID uuid.UUID
+	Now   int64
+}
+
+// Cancels the run's pending gates whose time has not passed. A gate that expired stays
+// pending in the row, and every read shows it expired: it stays expired.
+func (q *Queries) CancelRunGates(ctx context.Context, arg CancelRunGatesParams) error {
+	_, err := q.exec(ctx, q.cancelRunGatesStmt, cancelRunGates, arg.RunID, arg.Now)
 	return err
 }
 
 const countGates = `-- name: CountGates :one
 SELECT count(*) FROM engine_gates
 WHERE project_id = ?1
-  AND (status = ?2 OR ?2 IS NULL)
-  AND (kind = ?3 OR ?3 IS NULL)
-  AND (run_id = CAST(?4 AS TEXT) OR ?4 IS NULL)
+  AND (CASE WHEN status = 'pending' AND expires_at <= ?2 THEN 'expired' ELSE status END
+         = CAST(?3 AS TEXT) OR ?3 IS NULL)
+  AND (kind = ?4 OR ?4 IS NULL)
+  AND (run_id = CAST(?5 AS TEXT) OR ?5 IS NULL)
 `
 
 type CountGatesParams struct {
 	ProjectID uuid.UUID
+	Now       int64
 	Status    *string
 	Kind      *string
 	RunID     *string
 }
 
+// The filters of ListGates.
 func (q *Queries) CountGates(ctx context.Context, arg CountGatesParams) (int64, error) {
 	row := q.queryRow(ctx, q.countGatesStmt, countGates,
 		arg.ProjectID,
+		arg.Now,
 		arg.Status,
 		arg.Kind,
 		arg.RunID,
@@ -251,15 +262,17 @@ func (q *Queries) InsertGate(ctx context.Context, arg InsertGateParams) (EngineG
 const listGates = `-- name: ListGates :many
 SELECT id, project_id, kind, status, run_id, seq, origin_run_id, server, tool, args_hash, input_ref, candidates, policy_version, policy_rule, on_timeout, requested_at, expires_at, decision_id, verdict, scope, edited_input_ref, supplied_output_ref, candidate_seq, comment, decided_by, decided_at, consumed_run_id, consumed_seq FROM engine_gates
 WHERE project_id = ?1
-  AND (status = ?2 OR ?2 IS NULL)
-  AND (kind = ?3 OR ?3 IS NULL)
-  AND (run_id = CAST(?4 AS TEXT) OR ?4 IS NULL)
+  AND (CASE WHEN status = 'pending' AND expires_at <= ?2 THEN 'expired' ELSE status END
+         = CAST(?3 AS TEXT) OR ?3 IS NULL)
+  AND (kind = ?4 OR ?4 IS NULL)
+  AND (run_id = CAST(?5 AS TEXT) OR ?5 IS NULL)
 ORDER BY requested_at DESC, id DESC
-LIMIT ?6 OFFSET ?5
+LIMIT ?7 OFFSET ?6
 `
 
 type ListGatesParams struct {
 	ProjectID  uuid.UUID
+	Now        int64
 	Status     *string
 	Kind       *string
 	RunID      *string
@@ -267,11 +280,14 @@ type ListGatesParams struct {
 	PageLimit  int64
 }
 
-// Newest first. A NULL filter matches every gate. The run filter binds as text, so
-// that it can be NULL; the run_id column is a uuid.UUID otherwise.
+// Newest first. A NULL filter matches every gate. The status filter checks expiry on
+// read: a pending gate whose expires_at is not after now counts as expired. The
+// filters bind as text, so that they can be NULL; the run_id column is a uuid.UUID
+// otherwise.
 func (q *Queries) ListGates(ctx context.Context, arg ListGatesParams) ([]EngineGate, error) {
 	rows, err := q.query(ctx, q.listGatesStmt, listGates,
 		arg.ProjectID,
+		arg.Now,
 		arg.Status,
 		arg.Kind,
 		arg.RunID,
@@ -403,7 +419,7 @@ SET status = ?1,
     decided_at = ?12,
     consumed_run_id = ?13,
     consumed_seq = ?14
-WHERE id = ?15 AND status = ?16
+WHERE id = ?15
 RETURNING id, project_id, kind, status, run_id, seq, origin_run_id, server, tool, args_hash, input_ref, candidates, policy_version, policy_rule, on_timeout, requested_at, expires_at, decision_id, verdict, scope, edited_input_ref, supplied_output_ref, candidate_seq, comment, decided_by, decided_at, consumed_run_id, consumed_seq
 `
 
@@ -423,12 +439,10 @@ type UpdateGateParams struct {
 	ConsumedRunID     *uuid.UUID
 	ConsumedSeq       *int64
 	ID                uuid.UUID
-	ExpectedStatus    string
 }
 
 // Writes the columns that change after a gate opens: its status, its holder, its
-// decision and the step that consumed it. It writes nothing when the gate is not in
-// expected_status.
+// decision and the step that consumed it.
 func (q *Queries) UpdateGate(ctx context.Context, arg UpdateGateParams) (EngineGate, error) {
 	row := q.queryRow(ctx, q.updateGateStmt, updateGate,
 		arg.Status,
@@ -446,7 +460,6 @@ func (q *Queries) UpdateGate(ctx context.Context, arg UpdateGateParams) (EngineG
 		arg.ConsumedRunID,
 		arg.ConsumedSeq,
 		arg.ID,
-		arg.ExpectedStatus,
 	)
 	var i EngineGate
 	err := row.Scan(
