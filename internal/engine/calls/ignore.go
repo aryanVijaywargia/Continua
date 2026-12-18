@@ -80,16 +80,51 @@ func (p argPath) remove(v any) any {
 	return v
 }
 
-// policyRules is the part of the policy document that the journal reads for a call key: the
-// rules of each server, in order. The verdicts and the rest of the document are for the
-// policy (#594).
+// policyRule is the part of a tool rule of the policy document that the journal reads. The
+// verdicts and the rest of the document are for the policy (#594).
+type policyRule struct {
+	Match      string   `json:"match"`
+	IgnoreArgs []string `json:"ignore_args"`
+	// Idempotent is true for a tool that a user knows is safe to send again (design 3.4).
+	Idempotent bool `json:"idempotent"`
+	// When is the predicate of the rule, which only the policy evaluates.
+	When json.RawMessage `json:"when"`
+}
+
+// policyRules are the rules of each server in the policy document, in order.
 type policyRules struct {
 	Servers map[string]struct {
-		Tools []struct {
-			Match      string   `json:"match"`
-			IgnoreArgs []string `json:"ignore_args"`
-		} `json:"tools"`
+		Tools []policyRule `json:"tools"`
 	} `json:"servers"`
+}
+
+// firstRule returns the first rule of the server in the run's policy whose match names the
+// tool, and where it is for an error: its version and its index. It returns nil when the run
+// has no policy, or no rule names the tool.
+func firstRule(ctx context.Context, tx *journal.Tx, run *journal.Run, server, tool string) (*policyRule, string, error) {
+	if run.PolicyVersion == nil {
+		return nil, "", nil
+	}
+	policy, err := tx.Policy(ctx, *run.PolicyVersion)
+	if err != nil {
+		return nil, "", err
+	}
+	var doc policyRules
+	if err := json.Unmarshal(policy.Doc, &doc); err != nil {
+		return nil, "", fmt.Errorf("%w: version %d: %w", ErrInvalidPolicy, policy.Version, err)
+	}
+	rules := doc.Servers[server].Tools
+	for i := range rules {
+		where := fmt.Sprintf("version %d, rule %d of server %q", policy.Version, i, server)
+		matched, err := matchTool(rules[i].Match, tool)
+		if err != nil {
+			return nil, "", fmt.Errorf("%s: %w", where, err)
+		}
+		if matched {
+			return &rules[i], where, nil
+		}
+	}
+	return nil, "", nil
 }
 
 // ignoredArgs returns the paths of the arguments that the run's policy leaves out of the
@@ -109,36 +144,49 @@ func ignoredArgs(ctx context.Context, tx *journal.Tx, run *journal.Run, c *Call)
 	if c.Kind == journal.StepKindStep {
 		tool = c.StepName
 	}
-	if run.PolicyVersion == nil || c.Kind != journal.StepKindTool && c.Kind != journal.StepKindStep || tool == nil {
+	if c.Kind != journal.StepKindTool && c.Kind != journal.StepKindStep || tool == nil {
 		return nil, nil
 	}
-	policy, err := tx.Policy(ctx, *run.PolicyVersion)
-	if err != nil {
+	rule, where, err := firstRule(ctx, tx, run, sdkServer, *tool)
+	if rule == nil || err != nil {
 		return nil, err
 	}
-	var doc policyRules
-	if err := json.Unmarshal(policy.Doc, &doc); err != nil {
-		return nil, fmt.Errorf("%w: version %d: %w", ErrInvalidPolicy, policy.Version, err)
-	}
-	for i, rule := range doc.Servers[sdkServer].Tools {
-		matched, err := matchTool(rule.Match, *tool)
+	paths := make([]argPath, 0, len(rule.IgnoreArgs))
+	for _, text := range rule.IgnoreArgs {
+		p, err := parseArgPath(text)
 		if err != nil {
-			return nil, fmt.Errorf("version %d, rule %d of server %q: %w", policy.Version, i, sdkServer, err)
+			return nil, fmt.Errorf("%s: %w", where, err)
 		}
-		if !matched {
-			continue
-		}
-		paths := make([]argPath, 0, len(rule.IgnoreArgs))
-		for _, text := range rule.IgnoreArgs {
-			p, err := parseArgPath(text)
-			if err != nil {
-				return nil, fmt.Errorf("version %d, rule %d of server %q: %w", policy.Version, i, sdkServer, err)
-			}
-			paths = append(paths, p)
-		}
-		return paths, nil
+		paths = append(paths, p)
 	}
-	return nil, nil
+	return paths, nil
+}
+
+// idempotent reports whether the run's policy says that the call of the step is safe to send
+// upstream again: the first rule whose match names its tool has idempotent: true (design 3.4).
+// The rules of an MCP tool are those of its server, and those of an SDK tool or step are under
+// the server sdk, as for ignoredArgs. The MCP idempotentHint is not trusted, and a begin cannot
+// say it: only a user's policy can. A rule with a when is not idempotent here, because only the
+// policy (#594) can tell whether the arguments meet it: such a write waits on a gate.
+func idempotent(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step) (bool, error) {
+	server, tool := sdkServer, st.Tool
+	switch st.Kind {
+	case journal.StepKindMCP:
+		if st.Server == nil || *st.Server == sdkServer {
+			return false, nil
+		}
+		server = *st.Server
+	case journal.StepKindStep:
+		tool = st.StepName
+	case journal.StepKindTool:
+	case journal.StepKindModel, journal.StepKindUndo:
+		return false, nil
+	}
+	if tool == nil {
+		return false, nil
+	}
+	rule, _, err := firstRule(ctx, tx, run, server, *tool)
+	return rule != nil && rule.Idempotent && rule.When == nil, err
 }
 
 // matchTool reports whether a rule's match names the tool: one of its patterns, which "|"

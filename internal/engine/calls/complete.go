@@ -34,16 +34,19 @@ type Completion struct {
 
 // Complete records the end of a step of the project's run and closes its span. A
 // completion that the caller sends again changes nothing. A late one also settles a step
-// in doubt: the result shows that the call ran. The executor needs no attachment, and the
-// run can have ended: the call went upstream, so what came back belongs in the journal.
+// in doubt: the result shows that the call ran, and the pending in_doubt gate of the step is
+// cancelled (settleGate). The executor needs no attachment, and the run can have ended: the
+// call went upstream, so what came back belongs in the journal.
 //
 // A result over journal.MaxPayloadBytes completes the step too. The journal keeps the
 // start of it, and no caller runs the call again.
 //
-// A write whose outcome is unknown becomes in_doubt. Its span stays open, as that of each
-// step in doubt, until the step is settled. The pass then counts as denied for the call: when
-// the outcome arrives, the next equal call of the pass gets it. An undelivered end does the
-// same: the agent can live on, and make the call again in another session.
+// A write whose outcome is unknown becomes in_doubt, not failed. Its span stays open, as that
+// of each step in doubt, until the step is settled. An equal call waits on an in_doubt gate
+// meanwhile, unless the policy marks the tool idempotent (inDoubt). The pass counts as denied
+// for the call: when the outcome arrives, the next equal call of the pass gets it. An
+// undelivered end does the same: the agent can live on, and make the call again in another
+// session.
 //
 // A caller that abandoned the step and then completes it contradicts itself. The step stays
 // abandoned, and Complete logs a warning: the call went upstream, and the journal says that
@@ -125,6 +128,9 @@ func Complete(
 		if st, err = tx.UpdateStep(ctx, &st); err != nil {
 			return err
 		}
+		if err := settleGate(ctx, tx, &st); err != nil {
+			return err
+		}
 		span.StartTime, span.EndTime = *st.StartedAt, &now
 		return tx.UpdateStepSpan(ctx, run.TraceID, st.SpanID, &span)
 	})
@@ -181,10 +187,30 @@ func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.
 	if err := tx.DropPassCall(ctx, &updated); err != nil {
 		return journal.Step{}, err
 	}
+	if err := settleGate(ctx, tx, &updated); err != nil {
+		return journal.Step{}, err
+	}
 	message := "The call did not go upstream."
 	return updated, tx.UpdateStepSpan(ctx, run.TraceID, updated.SpanID, &journal.SpanState{
 		Status: spanFailed, StatusMessage: &message, StartTime: *updated.StartedAt, EndTime: &now,
 	})
+}
+
+// settleGate cancels the in_doubt gate of a step that is no longer in doubt: its outcome
+// arrived, or it did not go upstream. Nobody has to check the target system any more. Only a
+// pending gate is cancelled: a decided or expired one stays as it is, for its claim (#589).
+func settleGate(ctx context.Context, tx *journal.Tx, st *journal.Step) error {
+	if st.GateID == nil {
+		return nil
+	}
+	gate, err := tx.Gate(ctx, *st.GateID)
+	if err != nil || gate.Kind != journal.GateKindInDoubt || gate.Status != journal.GateStatusPending || gate.Expired(tx.Now()) {
+		return err
+	}
+	_, err = tx.UpdateGate(ctx, gate.ID, journal.GateStatusPending, func(g *journal.Gate) {
+		g.Status = journal.GateStatusCancelled
+	})
+	return err
 }
 
 // withdrawWait is how long Withdraw waits for the end of the attachment of the executor. The

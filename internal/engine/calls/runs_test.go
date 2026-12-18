@@ -474,7 +474,7 @@ func TestAWriteInDoubtIsFoundInEachRun(t *testing.T) {
 					tc := tt.leave(f, c, run)
 
 					_, retry := c.call(`{}`, tc)
-					assert.Equal(t, calls.ActionDeny, retry.Action)
+					assert.Equal(t, calls.ActionWait, retry.Action)
 					assert.Equal(t, run, retry.Step.RunID)
 					time.Sleep(idle)
 					c.end(call, &write, calls.Completion{Result: json.RawMessage(`"late"`)})
@@ -512,7 +512,7 @@ func TestAWriteInDoubtOfAnEarlierPassAfterTheIdleTime(t *testing.T) {
 		second.call(`"other"`, traced(1))
 		time.Sleep(idle)
 		_, retry := second.call(`{}`, nil)
-		assert.Equal(t, calls.ActionDeny, retry.Action)
+		assert.Equal(t, calls.ActionWait, retry.Action)
 		assert.Equal(t, write.Step.RunID, retry.Step.RunID)
 
 		time.Sleep(idle)
@@ -646,7 +646,7 @@ func TestRandomConnectionsRunNoWriteInDoubt(t *testing.T) {
 				}
 				run[args] = append(run[args], call.Occurrence)
 				if _, unknown := doubt[args]; unknown {
-					require.Equal(t, calls.ActionDeny, answer.Action, story)
+					require.Equal(t, calls.ActionWait, answer.Action, story)
 					continue
 				}
 				if answer.Action != calls.ActionExecute {

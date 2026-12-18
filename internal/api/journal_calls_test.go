@@ -502,8 +502,11 @@ func TestOutcomesAndToolCatalogs(t *testing.T) {
 		`{"client_call_id":"c1","error":"the stream broke","outcome_unknown":true}`)
 	assert.Equal(t, StepStatusInDoubt, step.Status)
 	assert.Equal(t, "the stream broke", *step.Error)
-	denied := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{"pr":1}`))
-	assert.Equal(t, CallActionDeny, denied.Action)
+	held := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{"pr":1}`))
+	assert.Equal(t, CallActionWait, held.Action)
+	require.NotNil(t, held.Gate)
+	assert.Equal(t, GateKindInDoubt, held.Gate.Kind)
+	assert.Equal(t, GateStatusPending, held.Gate.Status)
 
 	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c3", `{"pr":2}`))
 	rec := call(f.router, http.MethodPost, runPath+"/calls/2:abandon", `{"client_call_id":"c1"}`)

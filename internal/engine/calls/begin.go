@@ -57,9 +57,13 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 //  6. otherArguments: for a step with a name, the one of a gone agent with the same number
 //     and other arguments, unless the pass is on its own for the name or was denied for it.
 //  7. heldUp: a write that may have run, in another pass or for another call of this one,
-//     is denied. One that a live agent made too waits for that agent a moment.
+//     is denied, or waits on the in_doubt gate of a step in doubt (inDoubt). One that a live
+//     agent made too waits for that agent a moment.
 //  8. begun: the call runs, as a new step. In a replay run the replay set decides first
 //     (replayed): the call can get a recorded outcome, or wait on a divergence gate.
+//
+// A step in doubt of rules 4 and 6 is a write that may have run: the call waits on its in_doubt
+// gate, or runs it again when it is idempotent (inDoubt). A read of a gone agent runs again.
 //
 // The outcome of rules 4 to 6 can be one that this agent got already, when its executor cannot
 // tell (maybeSameAgent). Then the call is denied, and the next equal one gets it by rule 2.
@@ -238,8 +242,7 @@ func (b *beginning) atOccurrence(ctx context.Context, sameArgs bool) (a Answer, 
 		case hasOutcome(st):
 			a, err = b.replay(ctx, st)
 		case st.Status == journal.StepStatusInDoubt:
-			// The step stays with its call, whose late result can still settle it.
-			a, err = b.deny(ctx, st, inDoubt)
+			a, err = b.inDoubt(ctx, st)
 		default:
 			// A read runs again. The call can be a write for this pass.
 			if a, found, err := b.heldUp(ctx); found || err != nil {
@@ -407,10 +410,12 @@ func (b *beginning) resume(ctx context.Context, st *journal.Step) (Answer, error
 	return b.take(ctx, st)
 }
 
-// runAgain gives the call a read that ran when its executor died. The read runs with the
-// arguments and the effect of this call: those of a step with a name can differ.
+// runAgain gives the call a read that ran when its executor died, or an idempotent write in
+// doubt (inDoubt). The step runs with the arguments and the effect of this call: those of a
+// read with a name can differ. It keeps its step key, so the idempotency key that goes upstream
+// is the same.
 func (b *beginning) runAgain(ctx context.Context, st *journal.Step) (Answer, error) {
-	if st.Effect != journal.StepEffectRead {
+	if st.Effect != journal.StepEffectRead && st.Status != journal.StepStatusInDoubt {
 		// A gone executor has no running write: the supervisor marked it.
 		return Answer{}, fmt.Errorf("step %d of run %s runs without an executor", st.Seq, st.RunID)
 	}
@@ -421,6 +426,7 @@ func (b *beginning) runAgain(ctx context.Context, st *journal.Step) (Answer, err
 	now := b.tx.Now()
 	st.Diverged = !b.sameArgs(st)
 	st.Input, st.ArgsHash, st.Effect = &input, &b.call.argsHash, b.call.effect()
+	st.Status, st.Error = journal.StepStatusRunning, nil
 	st.Attempt++
 	st.StartedAt = &now
 	a, err := b.take(ctx, st)
@@ -444,8 +450,8 @@ func (b *beginning) take(ctx context.Context, st *journal.Step) (Answer, error) 
 	return b.answerFor(ctx, &updated)
 }
 
-// heldUp is the last check before a call runs. It denies a write while an equal write of
-// the run is in doubt, also when the executor of that one is live again: its result is
+// heldUp is the last check before a call runs. A write waits while an equal write of the
+// run is in doubt (inDoubt), also when the executor of that one is live again: its result is
 // still not known. It fails while nobody knows whether an equal write that runs is in
 // doubt. A step with a name is equal with any arguments. It is denied too when another call
 // of the pass got its outcome, and when the pass was denied for its name: then nothing
@@ -463,7 +469,7 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 		switch {
 		case !b.sameCall(st):
 		case st.Status == journal.StepStatusInDoubt:
-			a, err := b.deny(ctx, st, inDoubt)
+			a, err := b.inDoubt(ctx, st)
 			return a, true, err
 		case st.ExecutorID != nil:
 			if _, err := b.gone(*st.ExecutorID); err != nil {
@@ -628,8 +634,54 @@ func (b *beginning) openSpan(ctx context.Context, st *journal.Step, now time.Tim
 	})
 }
 
-// inDoubt denies a call for a step in doubt.
-const inDoubt = "This call may have run, but its result was lost. It does not run again. Check whether it took effect."
+// inDoubtReason denies a call for a step in doubt that has no gate.
+const inDoubtReason = "This call may have run, but its result was lost. It does not run again. Check whether it took effect."
+
+// inDoubt answers a call that meets an equal write in doubt: it may have run, and its result
+// is lost (design 3.4). The write never runs again by itself:
+//
+//   - A write that the run's policy marks idempotent, with the arguments that ran, runs again
+//     as a read does (runAgain). It keeps its idempotency key.
+//   - Any other call waits on the in_doubt gate of the step. The first call that meets the step
+//     opens the gate, and each later one waits on the same gate. A user checks the target
+//     system and decides; the claim of the decision is #589.
+//
+// The step stays with its call, whose late result can still settle it: that cancels the gate
+// (settleGate). The pass of a call that waits counts as denied for the step, as after a
+// denial, so that its next equal call gets that result.
+func (b *beginning) inDoubt(ctx context.Context, st *journal.Step) (Answer, error) {
+	if b.sameArgs(st) {
+		if retry, err := idempotent(ctx, b.tx, b.run, st); err != nil {
+			return Answer{}, err
+		} else if retry {
+			return b.runAgain(ctx, st)
+		}
+	}
+	if st.GateID == nil {
+		gate, err := b.openGate(ctx, st, journal.GateKindInDoubt, nil)
+		if err != nil {
+			return Answer{}, err
+		}
+		st.GateID = &gate.ID
+		if *st, err = b.tx.UpdateStep(ctx, st); err != nil {
+			return Answer{}, err
+		}
+	}
+	if err := b.tx.DenyCall(ctx, st, b.call.ClientCallID, b.call.PassID); err != nil {
+		return Answer{}, err
+	}
+	return b.answerFor(ctx, st)
+}
+
+// openGate opens a pending gate of this kind for the step, which holds it.
+func (b *beginning) openGate(ctx context.Context, st *journal.Step, kind journal.GateKind, candidates []int64) (journal.Gate, error) {
+	return b.tx.InsertGate(ctx, &journal.Gate{
+		ProjectID: b.run.ProjectID, Kind: kind, Status: journal.GateStatusPending,
+		RunID: st.RunID, Seq: st.Seq, OriginRunID: st.RunID, Server: st.Server,
+		Tool: st.Tool, ArgsHash: st.ArgsHash, Input: st.Input, Candidates: candidates,
+		OnTimeout: journal.GateTimeoutDeny, ExpiresAt: b.tx.Now().Add(gateTimeout),
+	})
+}
 
 // answerFor answers for a step as it is.
 func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, error) {
@@ -639,9 +691,7 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 	case journal.StepStatusCompleted, journal.StepStatusReplayed:
 		return Answer{Step: *st, Action: ActionReplay}, nil
 	case journal.StepStatusAwaitingGate:
-		gate, err := b.tx.Gate(ctx, *st.GateID)
-		gate.ExpireOnRead(b.tx.Now())
-		return Answer{Step: *st, Action: ActionWait, Gate: &gate}, err
+		return b.wait(ctx, st)
 	case journal.StepStatusFailed:
 		reason := "The call failed."
 		if st.Error != nil {
@@ -649,7 +699,10 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 		}
 		return deny(st, reason), nil
 	case journal.StepStatusInDoubt:
-		return deny(st, inDoubt), nil
+		if st.GateID != nil {
+			return b.wait(ctx, st)
+		}
+		return deny(st, inDoubtReason), nil
 	case journal.StepStatusAbandoned:
 		return deny(st, "The caller gave this call up before it ran."), nil
 	case journal.StepStatusSuperseded:
@@ -657,6 +710,13 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 	case journal.StepStatusPending:
 	}
 	return Answer{}, fmt.Errorf("step %d of run %s has no answer for a caller: it is %s", st.Seq, st.RunID, st.Status)
+}
+
+// wait answers that the call waits on the gate of the step, as the gate is now.
+func (b *beginning) wait(ctx context.Context, st *journal.Step) (Answer, error) {
+	gate, err := b.tx.Gate(ctx, *st.GateID)
+	gate.ExpireOnRead(b.tx.Now())
+	return Answer{Step: *st, Action: ActionWait, Gate: &gate}, err
 }
 
 func deny(st *journal.Step, reason string) Answer {
