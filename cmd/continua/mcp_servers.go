@@ -33,7 +33,11 @@ value from its own environment when a session opens. A header without a variable
 as it is, in a file that only its owner can read. "continua mcp list" shows only the names
 of the headers.
 
-At /mcp/r/RUN_KEY/NAME, all the sessions of the agent are one run with this key.
+At /mcp/r/RUN_KEY/NAME, all the sessions of the agent are one run with this key. A call
+that the agent made before, and that ran, does not run again for an agent that starts again:
+it gets the result. On MCP 2026-07-28 that holds only after 10 minutes without a request,
+because the agent has no session: an agent that starts again sooner is the same agent to
+Continua, and its calls run again.
 
 The servers are in mcp-servers.json in CONTINUA_HOME. The front works only on SQLite: with
 DATABASE_URL this command refuses.`,
