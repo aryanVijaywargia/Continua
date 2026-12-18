@@ -12,7 +12,7 @@ each server, in one of two ways:
   Streamable HTTP, in front of an HTTP MCP server that you add with `continua mcp add`.
 
 Each `tools/call` that passes becomes a step of a run, with a span in the trace of the run,
-before it goes to the server. Nothing else of the agent passes through Continua.
+before it goes to the server. Nothing else of the agent is recorded as a step.
 
 Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents/cursor),
 [Hermes](/guides/agents/hermes), [OpenClaw](/guides/agents/openclaw).
@@ -21,8 +21,8 @@ Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents
 
 | What the agent does | Recorded | Notes |
 | --- | --- | --- |
-| A `tools/call` to an MCP server behind the shim or the front | Yes | One step and one span: server, tool, arguments, result, status, times. A call that ran is not sent again to the server in the same run |
-| `initialize`, `tools/list`, `ping`, resources, prompts, notifications | No | They pass through unchanged and make no step |
+| A `tools/call` to an MCP server behind the shim or the front | Yes | One step and one span: server, tool, arguments, result, status, times. When a later agent process in the same run makes an equal call, it gets the recorded result, and the call is not sent again. Inside one agent process, an equal write runs again |
+| `initialize`, `tools/list`, `ping`, resources, prompts, notifications | No step | They pass through unchanged and make no step. The last full `tools/list` result of a server is kept as the tool catalog of the run (`GET /v1/runs/{id}/tool-catalogs/{server}`) |
 | A `tools/call` to an MCP server that the agent reaches directly | No | Continua does not see it |
 | Built-in tools of the agent: file read and edit, shell, web fetch, search, subagents | No | For example the Bash, Edit, Write, Read and WebFetch tools of Claude Code, and the edits and terminal commands of Cursor. They do not use MCP |
 | Model calls: prompts, completions, tokens, cost | No | The gateway sees no model call. To record them, send traces with the [Python SDK](/sdk/python/overview) or [OpenTelemetry](/guides/opentelemetry) |
@@ -32,8 +32,9 @@ Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents
 
 What a recorded call gives you today:
 
-- **No second write after a restart in the same run.** A call that finished gets its recorded
-  result. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
+- **No second write after a restart in the same run.** When a later agent process makes an
+  equal call, a call that finished gets its recorded result. Inside one agent process, an
+  equal write runs again. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
   is denied with a message to the model.
 - **A restart of Continua during a call** does not lose the call through the shim: the shim
   waits and records the result when Continua is back. Through the front it does: the front
@@ -76,7 +77,7 @@ P7, the client facts of Claude Code 2.1.350:
 | Hold of a call with progress every 5 s | no cut in 240 s; 47 progress messages passed through the shim |
 | Hold of a call through the front | no cut in 240 s, without progress |
 | A server restart during an HTTP call | the model sees "MCP server "NAME" connection closed before the tool call was answered. The tool may have run: check whether it did before running it again." |
-| A shim killed with `kill -9` | the model sees `Connection closed`, but only when the MCP server ends too: on macOS the server stays alive, and Claude Code waited 3 minutes for it in our test |
+| A shim killed with `kill -9` | the model sees `Connection closed`, but only when the MCP server ends too: on macOS the server stays alive, and Claude Code waited 3 minutes for it in our test ([#750](https://github.com/aryanVijaywargia/Continua/issues/750)) |
 
 ## Agents we did not test
 

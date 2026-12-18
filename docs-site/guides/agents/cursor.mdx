@@ -10,9 +10,10 @@ and model calls of Cursor: see [What Continua records](/guides/agents/coverage).
 <Warning>
   Not yet verified end to end. This guide follows the MCP documentation of Cursor, and the
   Continua side is the same as in the [Claude Code guide](/guides/agents/claude-code), which
-  we tested. We did not run the Cursor agent through Continua. `continua run` and the HTTP
-  front at `/mcp/` are on `main` and come with the next release after 0.2.0: until then,
-  build `continua` from source, as [Installation](/guides/installation#built-binary) shows.
+  we tested. We did not run the Cursor agent through Continua. `continua mcp wrap`,
+  `continua run` and the HTTP front at `/mcp/` are on `main` and are not in release 0.2.0:
+  until the next release, build `continua` from source, as
+  [Installation](/guides/installation#built-binary) shows.
 </Warning>
 
 ## Set it up
@@ -72,7 +73,10 @@ continua mcp add docs --url https://mcp.example.com/mcp --header 'Authorization:
 }
 ```
 
-The `continua` server reads `DOCS_TOKEN` from its own environment. You can also run
+The `continua` server reads `DOCS_TOKEN` from its own environment. When the `continua` server runs with `CONTINUA_AUTH_TOKEN`, each request to `/mcp/...`
+needs `Authorization: Bearer <token>`. Continua does not send this header to the MCP server. Add it
+to the server in `mcp.json`:
+`"headers": { "Authorization": "Bearer ${env:CONTINUA_AUTH_TOKEN}" }`. You can also run
 `continua mcp wrap --name docs --url ...` as a stdio server, as for a command.
 
 ## Which run a call goes to
@@ -81,14 +85,17 @@ Cursor is an editor that stays open, so `continua run -- cursor` does not help: 
 can end while the editor stays. Continua finds the run of each call by
 [its rules](/concepts/overview#the-run-of-a-call):
 
-- A run that `continua run` did not start does not end by itself: it stays open, and the Runs page shows
-  it as running.
-- The MCP sessions of one agent process share a run. After 10 minutes without a call, the
-  next call starts a new run.
-- For one run per task, use the front with a run key in the URL, for example
-  `http://127.0.0.1:8080/mcp/r/ticket-7/docs`. All sessions on this URL are one run, so after
-  a restart of Cursor a call that already ran gets its recorded result and does not run
-  again.
+- A run that `continua run` did not start does not end by itself: it stays open, and the
+  Runs page shows it as running.
+- **Through the shim**, the MCP sessions of one agent process share a run. After 10 minutes
+  without a call, the next call starts a new run.
+- **Through the front without a run key**, each MCP session is a pass and a run of its own.
+- **Through the front with a run key** in the URL, for example
+  `http://127.0.0.1:8080/mcp/r/ticket-7/docs`, all sessions on this URL are one run. After a
+  restart of Cursor, a call that already ran gets its recorded result and does not run again.
+  This holds for MCP 2025-11-25 and earlier. With MCP 2026-07-28 a client has no session, so
+  Cursor started again within 10 minutes is the same agent process to Continua, and an equal
+  call runs again. We do not know which MCP version Cursor uses.
 
 A call that may have run, but whose result is lost, is denied in its run, with a message that
 tells the model to check and to ask you. The limits of the

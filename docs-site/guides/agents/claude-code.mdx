@@ -12,9 +12,9 @@ tools of Claude Code (Bash, Edit, Write, Read, WebFetch and the others) or the m
 See [What Continua records](/guides/agents/coverage).
 
 <Warning>
-  This is a preview, and it needs the SQLite store (the default). `continua mcp wrap` is in
-  release 0.2.0. `continua run` and the HTTP front at `/mcp/` are on `main` and come with
-  the next release: until then, build `continua` from source, as
+  This is a preview, and it needs the SQLite store (the default). `continua mcp wrap`,
+  `continua run` and the HTTP front at `/mcp/` are on `main` and are not in release 0.2.0.
+  Until the next release, build `continua` from source, as
   [Installation](/guides/installation#built-binary) shows. We tested this guide with
   Claude Code 2.1.350.
 </Warning>
@@ -103,7 +103,9 @@ claude mcp add --transport http docs http://127.0.0.1:8080/mcp/docs
 
 `${DOCS_TOKEN}` is read from the environment of the `continua` server when a session opens,
 so start the server with `DOCS_TOKEN` set. Continua stores the name of the variable, not its
-value.
+value. When the `continua` server runs with `CONTINUA_AUTH_TOKEN`, each request to `/mcp/...`
+needs `Authorization: Bearer <token>`. Continua does not send this header to the MCP server. Add `--header 'Authorization: Bearer ${CONTINUA_AUTH_TOKEN}'` to
+`claude mcp add`: Claude Code reads the variable when it connects.
 
 **Through a shim.** `continua mcp wrap` connects to the HTTP server itself, and Claude Code
 starts it as a stdio server:
@@ -139,7 +141,9 @@ How to stay in the same run:
 
   Each `continua run` is a new run. A new run does not use the results of an earlier run.
 - **HTTP, with a run key.** Put a run key in the URL: `http://127.0.0.1:8080/mcp/r/ticket-7/docs`.
-  All sessions on this URL are one run.
+  All sessions on this URL are one run. Claude Code 2.1.350 uses MCP 2025-11-25, which has
+  sessions, so the front sees a restart. With MCP 2026-07-28 it could not: a client that
+  starts again within 10 minutes is the same agent process, and its equal calls run again.
 
 On the **Runs** page, a step whose result went to a later process shows `resumed`. A step
 that may have run is `in doubt`: look in the system that the tool writes to.
@@ -160,8 +164,11 @@ Know these limits:
 - **A changed call runs.** A call with other arguments is a new call. It runs, and nothing
   stops it. Approval and divergence gates are not built yet.
 - **A run that ended takes no calls.** After `continua run` exits, start a new run.
-- **After `kill -9` of the shim**, on macOS the MCP server can stay alive. Claude Code saw
-  `Connection closed` only when the server ended, 3 minutes later in our test.
+- **After `kill -9` of the shim**, the MCP server gets a SIGTERM on Linux. On macOS and
+  Windows only its input closes, so a server that does not end then stays alive, and it keeps
+  the standard error of Claude Code open. On macOS, Claude Code saw `Connection closed` only
+  when the server ended, 3 minutes later in our test
+  ([#750](https://github.com/aryanVijaywargia/Continua/issues/750)).
 - **The front lives in the Continua server.** When the server stops, open HTTP calls fail.
 
 ## Find your way
