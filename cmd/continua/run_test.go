@@ -34,7 +34,7 @@ func toyAgent() {
 		session := openSession(name, os.Args[1] == "few", nil)
 		defer func() { _ = session.Close() }()
 		for range 2 {
-			printAppended(session, os.Args[3], name)
+			printAppended(session, nil, os.Args[3], name)
 		}
 	}
 }
@@ -44,7 +44,22 @@ func toyAgent() {
 func sessionsAgent() {
 	for range 4 {
 		session := openSession("toy", true, os.Args[2:])
-		printAppended(session, os.Args[1], "one")
+		printAppended(session, nil, os.Args[1], "one")
+		_ = session.Close()
+	}
+}
+
+// tracedSessionsAgent is an agent that opens an MCP session for each of its 4 calls, and sends
+// a trace on the first and the third only. The first argument is the file, and the second the
+// traceparent.
+func tracedSessionsAgent() {
+	for i, line := range []string{"a", "b", "c", "d"} {
+		session := openSession("toy", false, nil)
+		var meta mcp.Meta
+		if i%2 == 0 {
+			meta = mcp.Meta{"traceparent": os.Args[2]}
+		}
+		printAppended(session, meta, os.Args[1], line)
 		_ = session.Close()
 	}
 }
@@ -76,10 +91,10 @@ func openSession(name string, few bool, launcher []string) *mcp.ClientSession {
 	return session
 }
 
-// printAppended calls append_line and prints the texts of its result in one line.
-func printAppended(session *mcp.ClientSession, path, line string) {
+// printAppended calls append_line with the meta and prints the texts of its result in one line.
+func printAppended(session *mcp.ClientSession, meta mcp.Meta, path, line string) {
 	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "append_line", Arguments: map[string]any{"path": path, "line": line},
+		Meta: meta, Name: "append_line", Arguments: map[string]any{"path": path, "line": line},
 	})
 	if err != nil {
 		panic(err)
@@ -210,6 +225,31 @@ func TestRunOfAnAgentWithASessionForEachCall(t *testing.T) {
 		}
 		assert.Equal(t, 1, written)
 	})
+}
+
+// An agent that opens a session for each call, and sends a trace on some calls only, writes one
+// run. A script starts it twice, without `continua run`. The agent that starts again with the
+// same trace gets the results, and no call runs twice (#735).
+func TestAnAgentWithATraceOnSomeCalls(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	t.Setenv("CONTINUA_ENDPOINT", server)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "counter")
+	traceparent := "00-" + strings.Repeat("ab", 16) + "-" + strings.Repeat("cd", 8) + "-01"
+	cmd := exec.Command("sh", "-c", `"$0" "$@"; "$0" "$@"`, self, path, traceparent)
+	cmd.Env = append(os.Environ(), testProgramEnv+"=traced sessions", "GORACE=atexit_sleep_ms=0 "+os.Getenv("GORACE"))
+	a := newAgent(t, startCommand(t, cmd))
+	var got []string
+	for line := range a.lines {
+		got = append(got, strings.TrimSpace(line))
+	}
+	assert.Equal(t, slices.Repeat([]string{"appended a", "appended b", "appended c", "appended d"}, 2), got)
+	assert.Zero(t, a.exit())
+	assert.Equal(t, []string{"a", "b", "c", "d"}, linesOf(path))
+	run := onlyRun(t, server)
+	requireSteps(t, server, run.Id, "completed", "completed", "completed", "completed")
 }
 
 // runSessions runs the sessions agent twice in one `continua run`. It returns what the agents

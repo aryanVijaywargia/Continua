@@ -174,12 +174,13 @@ Know these limits:
   agent whose input and output are both pipes of its own, such as
   `cat prompt.txt | claude -p | tee log` in a script, or the CLI that an agent SDK starts. On
   Windows, and when Continua may not read a process, it does not find the agent at all: then
-  each MCP session is a pass of its own. A call that can get an earlier result is denied first:
-  "This call did not run. An equal call in this MCP session gets the recorded result, and one
-  in a new session can be denied again. Make the call again." With a program for each session,
-  or with a session for each call on Windows, each equal write after the first one is denied.
-  On Windows, keep one MCP session for each start of the agent. `continua run` does not help
-  there: it puts the sessions in one run, but cannot tell them apart.
+  each MCP session is a pass of its own, and does not share the run of the other sessions. A
+  call that can get an earlier result is denied first: "This call did not run. An equal call
+  in this MCP session gets the recorded result, and one in a new session can be denied again.
+  Make the call again." With a program for each session, or with a session for each call on
+  Windows, each equal write after the first one is denied. On Windows, keep one MCP session for
+  each start of the agent. `continua run` does not help there: it puts the sessions in one run,
+  but cannot tell them apart.
 - **Each SDK step needs its own name.** Steps with one name are told apart by their
   arguments, or else by their number. When a new pass calls them in another order and a step
   got the result of another one, the server marks it as `diverged` and denies the other one.
@@ -302,9 +303,11 @@ Continua finds the run of each call. The first of these rules that applies decid
    processes that started it, and Continua compares them with those of each `continua run`. It
    does this only for a client on the same machine, and on macOS and Linux. It does not find the
    run when a process between the two has ended.
-5. The run of the last call of the same `continua mcp wrap`. After 10 minutes without a call the
-   next one starts a new run. But a run that rule 1 or rule 3 found, or that started with a
-   trace, keeps the calls without a trace for as long as `continua mcp wrap` runs.
+5. The run of the last call of the MCP session. A new session takes the run of the newest
+   session of the same agent process. So the sessions of one agent process share their run, also
+   when each call opens a session of its own and only some calls send a trace. After 10 minutes
+   without a call the next one starts a new run. But a run that rule 1 or rule 3 found, or that
+   started with a trace, keeps the calls without a trace for as long as the agent process runs.
 6. A new run.
 
 A trace that has no run gets one only when it is the first trace of a connection. An agent that

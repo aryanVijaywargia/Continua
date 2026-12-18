@@ -328,7 +328,46 @@ func TestAPassForEachSession(t *testing.T) {
 	})
 }
 
-// Without `continua run` each session has its own run. A write in doubt is still found there.
+// An agent life can open a session for each call, and send a trace on some calls only. Its
+// sessions still share one run (#735), so a restart that sends the trace again finds each of
+// its writes there, and runs none of them again.
+func TestALifeWithATraceOnSomeCalls(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		time.Sleep(time.Second) // the server sees the end of a session at once
+		writes := []struct {
+			args  string
+			trace *calls.TraceContext
+		}{{`"a"`, traced(1)}, {`"b"`, nil}, {`"c"`, traced(1)}, {`"d"`, nil}}
+		use := func(l *life, args string, tc *calls.TraceContext) calls.Answer {
+			c := l.connect(t)
+			defer c.die()
+			call, answer := c.call(args, tc)
+			if answer.Action == calls.ActionExecute {
+				c.end(call, &answer, calls.Completion{Result: json.RawMessage(args)})
+			}
+			return answer
+		}
+		first := &life{f: f, pass: "first", group: "first", unfixed: true}
+		run := use(first, writes[0].args, writes[0].trace).Step.RunID
+		for _, call := range writes[1:] {
+			answer := use(first, call.args, call.trace)
+			assert.Equal(t, calls.ActionExecute, answer.Action)
+			assert.Equal(t, run, answer.Step.RunID, call.args)
+		}
+		second := &life{f: f, pass: "second", group: "second", unfixed: true}
+		for _, call := range writes {
+			answer := use(second, call.args, call.trace)
+			assert.Equal(t, calls.ActionReplay, answer.Action, call.args)
+			assert.Equal(t, run, answer.Step.RunID, call.args)
+			assert.JSONEq(t, call.args, string(answer.Value))
+		}
+	})
+}
+
+// Without `continua run` the sessions of one agent life share the run of the first one (#735).
+// A write that the life wants again runs again there, and a write in doubt is found there.
 func TestTheSessionsOfAnAgentWithoutAFixedRun(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -346,7 +385,7 @@ func TestTheSessionsOfAnAgentWithoutAFixedRun(t *testing.T) {
 		one.die()
 		second := session("2").write(t)
 		assert.Equal(t, calls.ActionExecute, second.Action)
-		assert.NotEqual(t, first.Step.RunID, second.Step.RunID)
+		assert.Equal(t, first.Step.RunID, second.Step.RunID)
 
 		_, retry := session("3").call(`"other"`, nil)
 		assert.Equal(t, calls.ActionDeny, retry.Action)
@@ -460,6 +499,10 @@ func TestRandomSessionsRunEachWriteOnce(t *testing.T) {
 		{name: "agents that cannot be told apart", agents: 1, restarts: 3, open: 2, parent: true},
 		{name: "a trace for some calls, and idle time", agents: 1, restarts: 3, open: 1, traces: true, idle: true},
 		{name: "a trace for some calls, and lost answers", agents: 1, restarts: 3, open: 1, traces: true, lost: true},
+		// The sessions of one life share its run (#735): a trace on some of the calls would split it.
+		{name: "a session for each call, and a trace for some calls", agents: 1, restarts: 3, traces: true},
+		{name: "sessions at the same time, and a trace for some calls", agents: 1, restarts: 3, open: 2, traces: true},
+		{name: "two agents, each with a trace for some calls", agents: 2, restarts: 2, traces: true},
 		// Without a fixed run each start of the agent is a new run, which runs its writes again.
 		{name: "no fixed run, and lost answers", unfixed: true, lost: true, agents: 1},
 		{name: "no fixed run, sessions at the same time, and lost answers", unfixed: true, lost: true, agents: 1, open: 2},
@@ -525,7 +568,7 @@ func (m *sessionModel) run(seed int) {
 // start begins a life of the agent, which makes its program from the start.
 func (m *sessionModel) start(a *sessionAgent) {
 	a.lives++
-	a.life = life{f: m.f, pass: fmt.Sprintf("%s-%d", a.name, a.lives), group: a.name, unfixed: m.mode.unfixed}
+	a.life = life{f: m.f, pass: fmt.Sprintf("%s-%d", a.name, a.lives), group: a.name, unfixed: m.mode.unfixed || m.mode.traces}
 	if !m.mode.parent {
 		a.group = a.pass
 	}
@@ -555,7 +598,7 @@ func (m *sessionModel) step(a *sessionAgent) (done bool) {
 		m.logf("%s dies", a.pass)
 		m.end(a)
 		m.start(a)
-	case len(a.sessions) > 0 && m.chance(8) && !m.mode.traces:
+	case len(a.sessions) > 0 && m.chance(8):
 		i := m.random.IntN(len(a.sessions))
 		m.logf("%s ends", a.sessions[i].id)
 		m.endSession(a, a.sessions[i])
@@ -579,14 +622,7 @@ func (m *sessionModel) session(a *sessionAgent) *session {
 	if m.mode.open > 0 && len(a.sessions) > 0 && (len(a.sessions) == m.mode.open || m.chance(2)) {
 		return a.sessions[m.random.IntN(len(a.sessions))]
 	}
-	var s *session
-	if m.mode.traces {
-		c := m.f.connect(m.t, &journal.Executor{ID: a.pass, CaptureGroup: &a.group})
-		c.pass = a.pass
-		s = &session{connection: c}
-	} else {
-		s = &session{connection: a.connect(m.t)}
-	}
+	s := &session{connection: a.connect(m.t)}
 	if m.mode.lost {
 		s.lose = func() bool {
 			if m.chance(4) {
@@ -642,10 +678,8 @@ func (m *sessionModel) call(a *sessionAgent) {
 			s.end(call, &answer, calls.Completion{Result: answer.Value, Undelivered: &gone})
 			a.owed[step] = true
 			a.todo[key]++
-			if !m.mode.traces {
-				m.endSession(a, s)
-				a.sessions = slices.DeleteFunc(a.sessions, func(other *session) bool { return other == s })
-			}
+			m.endSession(a, s)
+			a.sessions = slices.DeleteFunc(a.sessions, func(other *session) bool { return other == s })
 			return
 		}
 		a.got[step], a.owed[step] = true, false

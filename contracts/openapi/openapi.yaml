@@ -1728,8 +1728,10 @@ paths:
            run of the nearest `continua run` process in its `pid_chain`. When that run is in
            another project, the call gets `409` with code `run_in_other_project`.
         6. The connection of the executor has a run: the last one that rule 2, 4 or 7 gave
-           it. It is used until it ends, or until 10 minutes after its last call began or
-           ended. A `traceparent` whose trace has no run leaves it too, unless the trace
+           it. An executor that has none yet has the connection of the newest executor of
+           its `pass_id` that has one: all the MCP sessions of one agent process share their
+           run, also when a trace is on some of their calls only. It is used until it ends,
+           or until 10 minutes after its last call began or ended. A `traceparent` whose trace has no run leaves it too, unless the trace
            context of an earlier call gave it: an agent can start a trace for each call. A
            call without a `traceparent` does not leave a run that a trace context gave, also
            not after 10 minutes: an equal write of an earlier pass can be `in_doubt` there.
@@ -8197,7 +8199,8 @@ components:
             One life of the agent: one agent process, from its start to its end, or one SDK
             attempt. Every MCP session of that process sends the same `pass_id`, each with
             its own executor, because an agent can open a session for each call. What one of
-            them got is used up for all. An agent that starts again has a new `pass_id`.
+            them got is used up for all, and they share their run (rule 6 of `resolveCall`).
+            An agent that starts again has a new `pass_id`.
 
             No two passes have the same `pass_id`, also not in different runs: the server
             looks for the calls of a pass that are `in_doubt` in all runs. A process ID is

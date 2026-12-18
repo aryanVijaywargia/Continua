@@ -78,6 +78,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getPassCallWithAnyArgsStmt, err = db.PrepareContext(ctx, getPassCallWithAnyArgs); err != nil {
 		return nil, fmt.Errorf("error preparing query GetPassCallWithAnyArgs: %w", err)
 	}
+	if q.getPassExecutorStmt, err = db.PrepareContext(ctx, getPassExecutor); err != nil {
+		return nil, fmt.Errorf("error preparing query GetPassExecutor: %w", err)
+	}
 	if q.getPayloadStmt, err = db.PrepareContext(ctx, getPayload); err != nil {
 		return nil, fmt.Errorf("error preparing query GetPayload: %w", err)
 	}
@@ -294,6 +297,11 @@ func (q *Queries) Close() error {
 	if q.getPassCallWithAnyArgsStmt != nil {
 		if cerr := q.getPassCallWithAnyArgsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getPassCallWithAnyArgsStmt: %w", cerr)
+		}
+	}
+	if q.getPassExecutorStmt != nil {
+		if cerr := q.getPassExecutorStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getPassExecutorStmt: %w", cerr)
 		}
 	}
 	if q.getPayloadStmt != nil {
@@ -558,6 +566,7 @@ type Queries struct {
 	getOldestOutcomeStmt           *sql.Stmt
 	getPassCallStmt                *sql.Stmt
 	getPassCallWithAnyArgsStmt     *sql.Stmt
+	getPassExecutorStmt            *sql.Stmt
 	getPayloadStmt                 *sql.Stmt
 	getProjectGateStmt             *sql.Stmt
 	getProjectRunStmt              *sql.Stmt
@@ -623,6 +632,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getOldestOutcomeStmt:           q.getOldestOutcomeStmt,
 		getPassCallStmt:                q.getPassCallStmt,
 		getPassCallWithAnyArgsStmt:     q.getPassCallWithAnyArgsStmt,
+		getPassExecutorStmt:            q.getPassExecutorStmt,
 		getPayloadStmt:                 q.getPayloadStmt,
 		getProjectGateStmt:             q.getProjectGateStmt,
 		getProjectRunStmt:              q.getProjectRunStmt,

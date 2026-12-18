@@ -12,7 +12,7 @@ import (
 )
 
 const getExecutor = `-- name: GetExecutor :one
-SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding FROM engine_executors WHERE executor_id = ?
+SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding, pass_id FROM engine_executors WHERE executor_id = ?
 `
 
 func (q *Queries) GetExecutor(ctx context.Context, executorID string) (EngineExecutor, error) {
@@ -33,6 +33,39 @@ func (q *Queries) GetExecutor(ctx context.Context, executorID string) (EngineExe
 		&i.UpdatedAt,
 		&i.UpstreamSha256,
 		&i.RunBinding,
+		&i.PassID,
+	)
+	return i, err
+}
+
+const getPassExecutor = `-- name: GetPassExecutor :one
+SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding, pass_id FROM engine_executors
+WHERE pass_id = ?1 AND run_id IS NOT NULL AND run_binding IN ('context', 'connection')
+ORDER BY updated_at DESC
+LIMIT 1
+`
+
+// The newest executor of the pass with the run of a trace context or of a connection: the
+// run that a new MCP session of the same agent life joins (#735).
+func (q *Queries) GetPassExecutor(ctx context.Context, passID *string) (EngineExecutor, error) {
+	row := q.queryRow(ctx, q.getPassExecutorStmt, getPassExecutor, passID)
+	var i EngineExecutor
+	err := row.Scan(
+		&i.ExecutorID,
+		&i.Kind,
+		&i.Server,
+		&i.UpstreamArgv,
+		&i.UpstreamUrl,
+		&i.Cwd,
+		&i.PidChain,
+		&i.ClientInfo,
+		&i.CaptureGroup,
+		&i.RunID,
+		&i.RegisteredAt,
+		&i.UpdatedAt,
+		&i.UpstreamSha256,
+		&i.RunBinding,
+		&i.PassID,
 	)
 	return i, err
 }
@@ -40,12 +73,12 @@ func (q *Queries) GetExecutor(ctx context.Context, executorID string) (EngineExe
 const registerExecutor = `-- name: RegisterExecutor :one
 INSERT INTO engine_executors (
     executor_id, kind, server, upstream_argv, upstream_url, upstream_sha256, cwd, pid_chain,
-    client_info, capture_group, run_id, run_binding, registered_at, updated_at
+    client_info, capture_group, run_id, run_binding, pass_id, registered_at, updated_at
 ) VALUES (
     ?1, ?2, ?3, ?4,
     ?5, ?6, ?7, ?8,
     ?9, ?10, ?11, ?12,
-    ?13, ?13
+    ?13, ?14, ?14
 )
 ON CONFLICT (executor_id) DO UPDATE
 SET kind = excluded.kind,
@@ -59,8 +92,9 @@ SET kind = excluded.kind,
     capture_group = excluded.capture_group,
     run_id = coalesce(excluded.run_id, engine_executors.run_id),
     run_binding = coalesce(excluded.run_binding, engine_executors.run_binding),
+    pass_id = coalesce(excluded.pass_id, engine_executors.pass_id),
     updated_at = excluded.updated_at
-RETURNING executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding
+RETURNING executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding, pass_id
 `
 
 type RegisterExecutorParams struct {
@@ -76,11 +110,12 @@ type RegisterExecutorParams struct {
 	CaptureGroup   *string
 	RunID          *uuid.UUID
 	RunBinding     *string
+	PassID         *string
 	Now            int64
 }
 
 // Registering an executor again updates it and keeps its first registered_at. Without a
-// run_id it also keeps the run that it is bound to.
+// run_id it also keeps the run that it is bound to, and without a pass_id its pass.
 func (q *Queries) RegisterExecutor(ctx context.Context, arg RegisterExecutorParams) (EngineExecutor, error) {
 	row := q.queryRow(ctx, q.registerExecutorStmt, registerExecutor,
 		arg.ExecutorID,
@@ -95,6 +130,7 @@ func (q *Queries) RegisterExecutor(ctx context.Context, arg RegisterExecutorPara
 		arg.CaptureGroup,
 		arg.RunID,
 		arg.RunBinding,
+		arg.PassID,
 		arg.Now,
 	)
 	var i EngineExecutor
@@ -113,6 +149,7 @@ func (q *Queries) RegisterExecutor(ctx context.Context, arg RegisterExecutorPara
 		&i.UpdatedAt,
 		&i.UpstreamSha256,
 		&i.RunBinding,
+		&i.PassID,
 	)
 	return i, err
 }
