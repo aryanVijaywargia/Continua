@@ -18,6 +18,8 @@ var (
 	}
 	// changeSignals come when the command stops or ends.
 	changeSignals = []os.Signal{syscall.SIGCHLD}
+	// continueSignal wakes this process after it stopped with the command.
+	continueSignal os.Signal = syscall.SIGCONT
 )
 
 // sentToGroup reports whether the command got the signal too. The terminal sends the signal
@@ -41,19 +43,21 @@ func sentToGroup(sig syscall.Signal) bool {
 }
 
 // stopWith stops this process when the command has stopped itself, as an editor or an agent
-// does for Ctrl-Z. A shell waits for this process, and would not see otherwise that the job
-// stopped. When the job goes on, so does this process, and passes the SIGCONT on.
+// does for Ctrl-Z, and reports whether it did. A shell waits for this process, and would not
+// see otherwise that the job stopped. When the job goes on, so does this process, and passes
+// the SIGCONT on.
 //
 // Ctrl-Z can also stop both. Then this process goes on with the command, and finds only the
 // old news that the command stopped.
-func stopWith(pid int) {
+func stopWith(pid int) bool {
 	for range 2 {
 		if p, err := readProcess(pid); err != nil || !p.stopped {
-			return
+			return false
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	_ = unix.Kill(unix.Getpid(), unix.SIGSTOP)
+	return true
 }
 
 // endWith returns the exit code after a signal ended the command. When the signal asked it to

@@ -81,30 +81,10 @@ func TestRunOfACommandThatCrashes(t *testing.T) {
 func TestRunStopsWithItsCommand(t *testing.T) {
 	setSQLiteServeTestEnv(t)
 	_, server := startServerProcess(t)
-	t.Setenv("CONTINUA_ENDPOINT", server)
-	a := startAgent(t, nil, "run", "command", "--", "sh", "-c", "echo $$; kill -STOP $$; echo awake; kill -STOP $$; exit 4")
-	pid, err := strconv.Atoi(strings.TrimSpace(a.next()))
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		if t.Failed() {
-			_ = syscall.Kill(pid, syscall.SIGKILL) // a stopped process does not end with its parent
-		}
-	})
+	a, _ := startScript(t, server, "echo $$; kill -STOP $$; echo awake; kill -STOP $$; exit 4")
 	wake := func() {
 		t.Helper()
-		var status syscall.WaitStatus
-		waited := make(chan error, 1)
-		go func() {
-			_, err := syscall.Wait4(a.cmd.Process.Pid, &status, syscall.WUNTRACED, nil)
-			waited <- err
-		}()
-		select {
-		case err := <-waited:
-			require.NoError(t, err)
-		case <-time.After(30 * time.Second):
-			require.FailNow(t, "continua run did not stop with its command")
-		}
-		require.EqualValues(t, 0x7f, status&0xff, "it stopped. Stopped() is false for SIGSTOP on macOS")
+		a.waitStopped()
 		require.NoError(t, a.cmd.Process.Signal(syscall.SIGCONT))
 	}
 	wake()
@@ -112,6 +92,84 @@ func TestRunStopsWithItsCommand(t *testing.T) {
 	wake()
 	assert.Equal(t, 4, a.exit())
 	assert.Equal(t, api.RunStatusFailed, onlyRun(t, server).Status)
+}
+
+// A change of the command that comes while `continua run` is stopped is old when the SIGCONT
+// comes: `continua run` passes the SIGCONT on, and does not stop again. On Linux the command
+// also sends a change when it goes on (#744).
+func TestRunGoesOnAfterAnOldChange(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	a, pid := startScript(t, server, "echo $$; kill -STOP $$; echo again; kill -STOP $$; echo awake; exit 4")
+	a.waitStopped()
+	require.NoError(t, syscall.Kill(pid, syscall.SIGCONT)) // to the command alone
+	assert.Equal(t, "again\n", a.next())
+	require.Eventually(t, func() bool {
+		state, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+		return err == nil && strings.HasPrefix(string(state), "T")
+	}, 30*time.Second, 5*time.Millisecond, "the command stops again")
+	require.NoError(t, a.cmd.Process.Signal(syscall.SIGCONT))
+	assert.Equal(t, "awake\n", a.next())
+	assert.Equal(t, 4, a.exit())
+}
+
+// startScript runs `continua run` with a script for sh that prints its pid first, and returns
+// that pid.
+func startScript(t *testing.T, server, script string) (a *testAgent, pid int) {
+	t.Helper()
+	t.Setenv("CONTINUA_ENDPOINT", server)
+	a = startAgent(t, nil, "run", "command", "--", "sh", "-c", script)
+	pid, err := strconv.Atoi(strings.TrimSpace(a.next()))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if t.Failed() {
+			_ = syscall.Kill(pid, syscall.SIGKILL) // a stopped process does not end with its parent
+		}
+	})
+	a.deadline(pid)
+	return a, pid
+}
+
+// waitStopped waits until `continua run` stops.
+func (a *testAgent) waitStopped() {
+	a.t.Helper()
+	var status syscall.WaitStatus
+	waited := make(chan error, 1)
+	go func() {
+		_, err := syscall.Wait4(a.cmd.Process.Pid, &status, syscall.WUNTRACED, nil)
+		waited <- err
+	}()
+	select {
+	case err := <-waited:
+		require.NoError(a.t, err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(a.t, "continua run did not stop with its command")
+	}
+	require.EqualValues(a.t, 0x7f, status&0xff, "it stopped. Stopped() is false for SIGSTOP on macOS")
+}
+
+// jobDeadline is the time for a test of job control. Its processes can stay stopped, and then
+// the test would wait for the timeout of the package, which shows no reason.
+const jobDeadline = 2 * time.Minute
+
+// deadline fails the test after jobDeadline, and kills the agent and the processes of pids.
+func (a *testAgent) deadline(pids ...int) {
+	done, over := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(over)
+		select {
+		case <-done:
+		case <-time.After(jobDeadline):
+			a.t.Errorf("the test is not done after %s: a process of the job stays stopped. The test kills them", jobDeadline)
+			for _, pid := range append(pids, a.cmd.Process.Pid) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	}()
+	a.t.Cleanup(func() {
+		close(done)
+		<-over
+	})
 }
 
 // A user can end the wait for a continua that does not come back.
@@ -211,6 +269,7 @@ func TestRunOnATerminal(t *testing.T) {
 	self, err := os.Executable()
 	require.NoError(t, err)
 	a := startInTerminal(t, server, "run", self, "command", "--", self, "signals")
+	a.deadline()
 	a.until("run: ")
 	a.send("hello")
 	a.until("line: hello")
@@ -238,6 +297,7 @@ func TestRunIsAJob(t *testing.T) {
 	self, err := os.Executable()
 	require.NoError(t, err)
 	a := startInTerminal(t, server, "run", "bash", "--norc", "--noprofile", "--noediting", "-i")
+	a.deadline()
 	// bash 5 drops what the user types before its prompt: at its start, and when it takes the
 	// terminal back from a job. The terminal shows the typed line at once, so only bash prints
 	// the sum.
