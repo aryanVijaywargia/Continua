@@ -71,6 +71,12 @@ func (o *agentOutput) write(line []byte) {
 	o.changed.Broadcast()
 }
 
+// answer writes the answer to a call. A line that the shim wrote counts as read: MCP does not
+// say what the agent read.
+func (o *agentOutput) answer(line []byte, _ func()) {
+	o.write(line)
+}
+
 // relay writes a message of the upstream. A stdio agent gets each one in the same way.
 func (o *agentOutput) relay(line []byte, _ string) {
 	o.write(line)

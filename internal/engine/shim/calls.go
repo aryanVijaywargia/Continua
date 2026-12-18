@@ -145,6 +145,9 @@ func (s *shim) decide(c *call) {
 	if tc := c.request.TraceContext; tc != nil && tc.Baggage != nil {
 		named, _ = (&calls.TraceContext{Baggage: *tc.Baggage}).RunID()
 	}
+	if !s.awaitRecords(c) {
+		return
+	}
 	c.begun = s.passes.begin(named, c.key)
 	if c.begun.back != nil && !s.awaitGiveBack(c) {
 		return
@@ -358,7 +361,11 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 	if answer.Reason != nil {
 		result = withNote(result, "Continua: "+*answer.Reason)
 	}
-	s.agent.write(resultLine(c.id, result))
+	s.agent.answer(resultLine(c.id, result), func() {
+		recorded := &step{run: answer.RunId, seq: answer.Seq}
+		s.passes.keep(c.begun, recorded)
+		s.giveBack(c.begun, recorded)
+	})
 	s.drop(c)
 }
 
@@ -407,6 +414,28 @@ func (s *shim) awaitGiveBack(c *call) bool {
 	s.refuse(c, "This call was not sent to the MCP server, because Continua did not take back in time the recorded result "+
 		"of an equal call that the agent cancelled. Make sure that Continua runs (`continua serve`), and make the same "+
 		"call again: it gets that result.")
+	return false
+}
+
+// awaitRecords waits until continua has the records that change what an equal call of the
+// pass gets: that the agent did not get the answer to one (lost), or cancelled one that may
+// have run (cutOff). A begin before that would run the call again. It refuses the call when
+// the records take longer than the begin wait.
+func (s *shim) awaitRecords(c *call) bool {
+	held := s.passes.held(c.key)
+	if held == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(c.waiting, s.beginWait)
+	defer cancel()
+	select {
+	case <-held:
+		return true
+	case <-ctx.Done():
+	case <-s.attached.Done():
+	}
+	s.refuse(c, "This call was not sent to the MCP server, because Continua did not record in time what happened to an "+
+		"equal call before it. Make sure that Continua runs (`continua serve`), and make the same call again.")
 	return false
 }
 
@@ -488,7 +517,7 @@ func (s *shim) failed(m *message, sent bool, cause error) {
 // cutOff handles a request that the agent cancelled, and whose request to the upstream ended
 // for that: no answer can come. A call that may have run is in doubt at once, and not only
 // at the end of the shim, so that the next equal call of the pass is denied and does not run
-// as a new one while the session goes on.
+// as a new one while the session goes on. That call waits for the record.
 func (s *shim) cutOff(m *message, sent bool) {
 	c := s.take(idKey(m.id))
 	if c == nil {
@@ -505,8 +534,7 @@ func (s *shim) cutOff(m *message, sent bool) {
 			"The call may have run.", s.cfg.Server)
 		unknown := true
 		record := s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown})
-		s.inBackground("the end of a call of "+s.cfg.Server+"/"+*c.request.Tool,
-			func(ctx context.Context) error { return record(ctx, true) })
+		s.lost(c, record)
 	}
 }
 
@@ -538,14 +566,35 @@ func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool
 		err := record(ctx, undelivered)
 		cancel()
 		changed := !undelivered && s.undelivered(c)
-		s.agent.write(answer)
-		s.finish(c)
 		undelivered = undelivered || changed
+		if undelivered {
+			s.agent.answer(answer, func() {})
+		} else {
+			s.agent.answer(answer, func() { s.lost(c, record) })
+		}
+		s.finish(c)
 		if changed && err == nil {
 			err = record(s.ctx, undelivered)
 		}
-		s.persist("the end of a call of "+s.cfg.Server+"/"+*c.request.Tool,
-			func(ctx context.Context) error { return record(ctx, undelivered) }, err)
+		s.persist(s.endOf(c), func(ctx context.Context) error { return record(ctx, undelivered) }, err)
+	}()
+}
+
+// endOf names the record of the end of a call.
+func (s *shim) endOf(c *call) string {
+	return "the end of a call of " + s.cfg.Server + "/" + *c.request.Tool
+}
+
+// lost records that the agent did not get the answer of a call after all, so that the next
+// equal call of the pass gets it. That call waits for the record (awaitRecords).
+func (s *shim) lost(c *call, record func(ctx context.Context, undelivered bool) error) {
+	done := s.passes.hold(c.key)
+	s.records.add()
+	go func() {
+		defer s.records.done()
+		defer done()
+		again := func(ctx context.Context) error { return record(ctx, true) }
+		s.persist(s.endOf(c), again, again(s.ctx))
 	}()
 }
 
@@ -727,6 +776,14 @@ type passes struct {
 	// result goes back. Their run is the one that the baggage names, or zero: an agent can start
 	// a new trace for each call, so the trace does not tell two identical calls apart.
 	left map[callInRun]*begun
+	// holds are the records that the next equal call waits for, by call key (awaitRecords).
+	holds map[string]*hold
+}
+
+// hold is the records of one call key that are on their way. done is closed after the last.
+type hold struct {
+	n    int
+	done chan struct{}
 }
 
 type callInRun struct {
@@ -742,7 +799,41 @@ type occurrences struct {
 }
 
 func newPasses() *passes {
-	return &passes{made: map[callInRun]*occurrences{}, left: map[callInRun]*begun{}}
+	return &passes{made: map[callInRun]*occurrences{}, left: map[callInRun]*begun{}, holds: map[string]*hold{}}
+}
+
+// hold makes the next call with this call key wait until release: a record that changes its
+// answer is on its way.
+func (p *passes) hold(key string) (release func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	h := p.holds[key]
+	if h == nil {
+		h = &hold{done: make(chan struct{})}
+		p.holds[key] = h
+	}
+	h.n++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if h.n--; h.n == 0 {
+				delete(p.holds, key)
+				close(h.done)
+			}
+		})
+	}
+}
+
+// held returns what a call with this call key waits for, or nil.
+func (p *passes) held(key string) <-chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if h := p.holds[key]; h != nil {
+		return h.done
+	}
+	return nil
 }
 
 // begin returns the begin of the next call with this call key. named is the run that its

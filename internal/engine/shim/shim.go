@@ -146,6 +146,9 @@ type agent interface {
 	// relay sends a message of the upstream that came with the response to the request with
 	// the idKey related, or with no response for "".
 	relay(line []byte, related string)
+	// answer sends the answer to a tools/call. It calls lost when the agent does not get it,
+	// as far as the shim can tell: the HTTP front saw its client leave first.
+	answer(line []byte, lost func())
 	// waitForRoom holds back a fast upstream while the agent has a lot to read.
 	waitForRoom()
 	// close returns when the agent has read every message, or ctx ends. No message goes to

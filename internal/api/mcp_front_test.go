@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,10 +41,18 @@ type frontFixture struct {
 	router http.Handler
 	// url is the address of the continua server.
 	url string
-	// writes counts the runs of the tool append. A call of hold waits for release.
-	writes  atomic.Int32
-	holding chan struct{}
-	release chan struct{}
+	// writes counts the runs of the tools append and hold. A call of hold waits for release,
+	// and signals cancelled when its caller cancels it first.
+	writes    atomic.Int32
+	holding   chan struct{}
+	cancelled chan struct{}
+	release   chan struct{}
+	released  sync.Once
+}
+
+// releaseHold lets the calls of hold end.
+func (f *frontFixture) releaseHold() {
+	f.released.Do(func() { close(f.release) })
 }
 
 type appendArgs struct {
@@ -59,7 +70,7 @@ func newFrontFixture(t *testing.T) *frontFixture {
 	t.Cleanup(server.engine.Close)
 	router := newProjectRouter(server, db)
 	server.mcpServersFile = filepath.Join(t.TempDir(), "mcp-servers.json")
-	f := &frontFixture{server: server, router: router, holding: make(chan struct{}, 10), release: make(chan struct{})}
+	f := &frontFixture{server: server, router: router, holding: make(chan struct{}, 10), cancelled: make(chan struct{}, 10), release: make(chan struct{})}
 
 	toy := mcp.NewServer(&mcp.Implementation{Name: "toy", Version: "1.0.0"}, nil)
 	mcp.AddTool(toy, &mcp.Tool{Name: "append"}, func(_ context.Context, _ *mcp.CallToolRequest, args appendArgs) (*mcp.CallToolResult, any, error) {
@@ -67,9 +78,14 @@ func newFrontFixture(t *testing.T) *frontFixture {
 		return textResult("appended " + args.Line), nil, nil
 	})
 	// hold is a write that takes its time, and does not stop when its caller cancels it.
-	mcp.AddTool(toy, &mcp.Tool{Name: "hold"}, func(_ context.Context, _ *mcp.CallToolRequest, args appendArgs) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(toy, &mcp.Tool{Name: "hold"}, func(ctx context.Context, _ *mcp.CallToolRequest, args appendArgs) (*mcp.CallToolResult, any, error) {
 		f.holding <- struct{}{}
-		<-f.release
+		select {
+		case <-f.release:
+		case <-ctx.Done():
+			f.cancelled <- struct{}{}
+			<-f.release
+		}
 		f.writes.Add(1)
 		return textResult("held " + args.Line), nil, nil
 	})
@@ -82,6 +98,7 @@ func newFrontFixture(t *testing.T) *frontFixture {
 		require.NoError(t, upstreams.New(server.mcpServersFile).Add(&upstreams.Server{Name: name, URL: upstream.URL + "/mcp"}))
 	}
 
+	t.Cleanup(f.releaseHold) // before the upstreams close, which waits for the calls
 	front := httptest.NewServer(router)
 	t.Cleanup(front.Close)
 	t.Cleanup(server.StopMCPFront) // before the server and the engine close
@@ -196,12 +213,15 @@ func TestMCPFrontRunKey(t *testing.T) {
 }
 
 // A client that cancels a write while it runs, or leaves, does not make it run twice: the
-// next equal call of its session gets the recorded result.
+// next equal call of its session gets the recorded result, or is denied. The cancel reaches
+// the upstream before the write ends: notifications/cancelled before 2026-07-28, the end of
+// the request after. TestMCPFrontLostAnswer has the other order.
 func TestMCPFrontCancelledWrite(t *testing.T) {
-	for _, version := range []string{sessionVersion, sessionlessVersion} {
+	// The SDK cancels a call of a session only in a server with sessions.
+	for version, server := range map[string]string{sessionVersion: "sessions-toy", sessionlessVersion: "toy"} {
 		t.Run(version, func(t *testing.T) {
 			f := newFrontFixture(t)
-			session := f.connect(t, "/mcp/toy", version)
+			session := f.connect(t, "/mcp/"+server, version)
 			ctx, cancel := context.WithCancel(t.Context())
 			called := make(chan error, 1)
 			go func() {
@@ -211,7 +231,12 @@ func TestMCPFrontCancelledWrite(t *testing.T) {
 			waitFor(t, f.holding)
 			cancel()
 			require.Error(t, <-called)
-			close(f.release)
+			if version == sessionVersion {
+				waitFor(t, f.cancelled) // notifications/cancelled
+			} else {
+				f.requireStep(t, StepStatusInDoubt) // the shim records it at once
+			}
+			f.releaseHold()
 			require.Eventually(t, func() bool { return f.writes.Load() == 1 }, frontTimeout, time.Millisecond)
 
 			// Before 2026-07-28 the result can come after the cancel, and continua keeps it for
@@ -238,7 +263,7 @@ func TestMCPFrontClientLeavesMidCall(t *testing.T) {
 	left := make(chan struct{})
 	go func() {
 		defer close(left)
-		resp, err := c.post(ctx, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hold","arguments":{"line":"x"}}}`)
+		resp, err := c.post(ctx, holdCall(2))
 		if err == nil {
 			defer func() { _ = resp.Body.Close() }()
 			_, err = io.ReadAll(resp.Body)
@@ -248,15 +273,122 @@ func TestMCPFrontClientLeavesMidCall(t *testing.T) {
 	waitFor(t, f.holding)
 	cancel()
 	<-left
-	close(f.release)
+	f.releaseHold()
 	f.requireNoRunningStep(t)
 
-	resp, err := c.post(t.Context(), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hold","arguments":{"line":"x"}}}`)
+	resp, err := c.post(t.Context(), holdCall(3))
 	require.NoError(t, err)
 	answer := c.answer(resp)
 	assert.Contains(t, answer, `"id":3`)
 	assert.Contains(t, answer, "held x")
 	assert.EqualValues(t, 1, f.writes.Load(), "the write runs once")
+}
+
+// The answer of a write reaches the front, and the stream of its client is dead: the client
+// left, and the front did not see it before. The answer is lost, and the next equal call of
+// the session gets the recorded result. The write does not run again.
+func TestMCPFrontLostAnswer(t *testing.T) {
+	f := newFrontFixture(t)
+	c := &rawClient{t: t, url: f.url + "/mcp/toy"}
+	c.initialize()
+
+	req := httptest.NewRequest(http.MethodPost, "/mcp/toy", strings.NewReader(holdCall(2)))
+	c.setHeaders(req)
+	dead := &deadStream{header: http.Header{}}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		f.router.ServeHTTP(dead, req)
+	}()
+	waitFor(t, f.holding)
+	f.releaseHold()
+	waitFor(t, served)
+	require.Equal(t, http.StatusOK, dead.status, "the stream started")
+
+	resp, err := c.post(t.Context(), holdCall(3))
+	require.NoError(t, err)
+	answer := c.answer(resp)
+	assert.Contains(t, answer, `"id":3`)
+	assert.Contains(t, answer, "held x")
+	assert.EqualValues(t, 1, f.writes.Load(), "the write runs once")
+}
+
+// deadStream is the response of a client that is gone: the status goes, and no byte of the
+// body does.
+type deadStream struct {
+	header http.Header
+	status int
+}
+
+func (d *deadStream) Header() http.Header { return d.header }
+
+func (d *deadStream) WriteHeader(status int) { d.status = status }
+
+func (*deadStream) Write([]byte) (int, error) { return 0, errors.New("the client is gone") }
+
+// An agent before 2026-07-28 that dies without DELETE and starts again on the same run key
+// opens a new session. The front ends the sessions of its earlier life, so the new one gets
+// the outcomes of the calls that the earlier one made: of a call that it got the answer of,
+// and of one whose answer it did not get. No write runs twice.
+func TestMCPFrontAgentStartsAgain(t *testing.T) {
+	f := newFrontFixture(t)
+	path := f.url + "/mcp/r/ticket-9/sessions-toy"
+	first := &rawClient{t: t, url: path}
+	first.initialize()
+	resp, err := first.post(t.Context(), appendCall(2))
+	require.NoError(t, err)
+	assert.Contains(t, first.answer(resp), "appended x")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		if resp, err := first.post(ctx, holdCall(3)); err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+	}()
+	waitFor(t, f.holding)
+	cancel() // the agent dies
+	<-left
+	f.releaseHold()
+	require.Eventually(t, func() bool { return f.writes.Load() == 2 }, frontTimeout, time.Millisecond)
+	f.requireNoRunningStep(t)
+
+	second := &rawClient{t: t, url: path}
+	second.initialize()
+	for i, call := range []struct{ body, result string }{{appendCall(4), "appended x"}, {holdCall(5), "held x"}} {
+		resp, err := second.post(t.Context(), call.body)
+		require.NoError(t, err)
+		assert.Contains(t, second.answer(resp), call.result, "call %d", i)
+	}
+	assert.EqualValues(t, 2, f.writes.Load(), "no write runs twice")
+	runs := f.runs(t)
+	require.Len(t, runs, 1)
+	assert.Len(t, runs[0].Steps, 2)
+}
+
+func holdCall(id int) string {
+	return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"hold","arguments":{"line":"x"}}}`, id)
+}
+
+func appendCall(id int) string {
+	return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"append","arguments":{"line":"x"}}}`, id)
+}
+
+// requireStep waits until the journal has a step with the status.
+func (f *frontFixture) requireStep(t *testing.T, status StepStatus) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		for _, run := range f.runs(t) {
+			for _, step := range run.Steps {
+				if step.Status == status {
+					return true
+				}
+			}
+		}
+		return false
+	}, frontTimeout, 10*time.Millisecond)
 }
 
 // requireNoRunningStep waits until no step of the journal is running.
@@ -293,13 +425,17 @@ type rawClient struct {
 func (c *rawClient) post(ctx context.Context, body string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, strings.NewReader(body))
 	require.NoError(c.t, err)
+	c.setHeaders(req)
+	return http.DefaultClient.Do(req)
+}
+
+func (c *rawClient) setHeaders(req *http.Request) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if c.session != "" {
 		req.Header.Set("Mcp-Session-Id", c.session)
 		req.Header.Set("MCP-Protocol-Version", sessionVersion)
 	}
-	return http.DefaultClient.Do(req)
 }
 
 // answer returns the data of the last event of a response, or its JSON body.
@@ -342,8 +478,11 @@ func (c *rawClient) initialize() {
 // The front answers what it does not serve with an HTTP status and a JSON-RPC error.
 func TestMCPFrontRefusals(t *testing.T) {
 	f := newFrontFixture(t)
-	const meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}`
-	toolCall := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"append",` + meta + `}}`
+	const (
+		meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
+		bare = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}`
+	)
+	toolCall := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"append","arguments":{"line":"x"},` + meta + `}}`
 	sessionless := map[string]string{"MCP-Protocol-Version": sessionlessVersion, "Mcp-Method": "tools/call", "Mcp-Name": "append"}
 	for _, tc := range []struct {
 		name, method, path, body string
@@ -367,6 +506,14 @@ func TestMCPFrontRefusals(t *testing.T) {
 		{"no Mcp-Method", http.MethodPost, "/mcp/toy", toolCall, map[string]string{"MCP-Protocol-Version": sessionlessVersion},
 			http.StatusBadRequest, -32020},
 		{"an unknown server", http.MethodPost, "/mcp/nothing", toolCall, sessionless, http.StatusNotFound, -32603},
+		{"no clientCapabilities", http.MethodPost, "/mcp/toy",
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"append",` + bare + `}}`, sessionless,
+			http.StatusBadRequest, -32602},
+		{"a version without sessions in a session", http.MethodPost, "/mcp/toy", `{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+			map[string]string{"Mcp-Session-Id": "gone", "MCP-Protocol-Version": "1999-01-01"}, http.StatusBadRequest, -32600},
+		{"a notification of 2026-07-28", http.MethodPost, "/mcp/toy", `{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`,
+			map[string]string{"MCP-Protocol-Version": sessionlessVersion, "Mcp-Method": "notifications/roots/list_changed"},
+			http.StatusAccepted, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req, err := http.NewRequestWithContext(t.Context(), tc.method, f.url+tc.path, strings.NewReader(tc.body))
@@ -380,6 +527,9 @@ func TestMCPFrontRefusals(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { _ = resp.Body.Close() }()
 			assert.Equal(t, tc.status, resp.StatusCode)
+			if tc.code == 0 {
+				return
+			}
 			var answer struct {
 				Error struct {
 					Code    int    `json:"code"`
@@ -391,6 +541,23 @@ func TestMCPFrontRefusals(t *testing.T) {
 		})
 	}
 	assert.Zero(t, f.writes.Load())
+
+	// A request of 2026-07-28 ignores an Mcp-Session-Id.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.url+"/mcp/toy", strings.NewReader(toolCall))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Mcp-Session-Id", "gone")
+	for name, value := range sessionless {
+		req.Header.Set(name, value)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Contains(t, string(body), "appended x")
 
 	// A path under /mcp that the front does not have is a JSON 404 of the API, not the console.
 	rec := call(f.router, http.MethodGet, "/mcp/r/key", "")

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +33,13 @@ const (
 	// codeHeaderMismatch is the JSON-RPC error of a request whose headers do not match its
 	// body (2026-07-28).
 	codeHeaderMismatch = -32020
+	// sessionlessVersion is the first version of MCP without sessions.
+	sessionlessVersion = "2026-07-28"
 )
+
+// sessionVersions are the versions of MCP with sessions, for the MCP-Protocol-Version header
+// of a request in a session.
+var sessionVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 
 // Upstream is an MCP server that the front reaches.
 type Upstream struct {
@@ -70,10 +77,13 @@ type FrontOptions struct {
 //     Mcp-Session-Id of its own. The session of the upstream is a different one, which the
 //     front renews when the upstream ends it. DELETE ends the session, and so does the
 //     front after frontIdle without a request or an open stream. Then the client gets 404
-//     and initializes again.
-//   - A request of 2026-07-28 has no session. The requests of one client to one route share
-//     a session: the same address and the same clientInfo. The session ends after frontIdle
-//     without a request, and the next request has a new one.
+//     and initializes again. On a route with a run key, an initialize of a client (the same
+//     address and clientInfo) ends its earlier sessions first (restart).
+//   - A request of 2026-07-28 has no session, and ignores an Mcp-Session-Id. The requests
+//     of one client to one route share a session: the same address and the same
+//     clientInfo. The session ends after frontIdle without a request, and the next request
+//     has a new one. So an agent that starts again sooner is the same pass, and an equal
+//     call that its earlier process got the answer of runs again: the front cannot tell.
 //
 // Each call finds its run by the resolve order of /v1/calls:resolve: the trace context of
 // the call, the run key of the path (rule 5), then the session (rule 6). So without a run
@@ -193,6 +203,8 @@ func (f *Front) end(s *frontSession) {
 type frontSession struct {
 	id    string
 	route Route
+	// agent is the client that opened a session before 2026-07-28.
+	agent sharedKey
 	shim  *shim
 	conn  *frontConn
 
@@ -350,23 +362,29 @@ func (f *Front) post(w http.ResponseWriter, r *http.Request, route Route) {
 func (f *Front) session(w http.ResponseWriter, r *http.Request, route Route, m *message) (s *frontSession, created, ok bool) {
 	id := r.Header.Get(sessionHeader)
 	meta := m.meta()
+	// A request of 2026-07-28 has no session: it ignores an Mcp-Session-Id.
+	sessionless := meta.ProtocolVersion >= sessionlessVersion
 	switch {
 	case m.method == methodInitialize:
+		var params struct {
+			ClientInfo *contract.ClientInfo `json:"clientInfo"`
+		}
+		_ = json.Unmarshal(m.params, &params)
+		agent := agentKey(route, r, params.ClientInfo)
+		if route.RunKey != "" {
+			f.restart(agent)
+		}
 		s, ok = f.start(w, r, route, m, func(s *frontSession) {
-			s.id = uuid.NewString()
+			s.id, s.agent = uuid.NewString(), agent
 			f.sessions[s.id] = s
 		})
 		return s, ok, ok
-	case id != "":
-		f.mu.Lock()
-		s = f.sessions[id]
-		f.mu.Unlock()
-		if s == nil || s.route != route {
-			writeRPCError(w, http.StatusNotFound, m.id, codeInvalidRequest,
-				"The MCP session ended, or this endpoint does not have it. Initialize a new one.")
-			return nil, false, false
-		}
-		return s, false, true
+	case id != "" && !sessionless:
+		s = f.byID(w, r, route, m.id)
+		return s, false, s != nil
+	case meta.ProtocolVersion == "" && !m.isRequest() && r.Header.Get("MCP-Protocol-Version") >= sessionlessVersion:
+		w.WriteHeader(http.StatusAccepted) // a notification of 2026-07-28 belongs to no session
+		return nil, false, false
 	case meta.ProtocolVersion == "":
 		writeRPCError(w, http.StatusBadRequest, m.id, codeInvalidRequest,
 			"The request has no Mcp-Session-Id. Send initialize first, or the request metadata of MCP 2026-07-28.")
@@ -376,13 +394,12 @@ func (f *Front) session(w http.ResponseWriter, r *http.Request, route Route, m *
 		writeRPCError(w, http.StatusBadRequest, m.id, codeHeaderMismatch, "Header mismatch: "+problem)
 		return nil, false, false
 	}
-	key := sharedKey{route: route, host: clientHost(r)}
-	if info := meta.ClientInfo; info != nil {
-		key.client = info.Name
-		if info.Version != nil {
-			key.clientVersion = *info.Version
-		}
+	if m.isRequest() && meta.Capabilities == nil {
+		writeRPCError(w, http.StatusBadRequest, m.id, codeInvalidParams,
+			"The request has no _meta field io.modelcontextprotocol/clientCapabilities.")
+		return nil, false, false
 	}
+	key := agentKey(route, r, meta.ClientInfo)
 	f.mu.Lock()
 	s = f.shared[key]
 	f.mu.Unlock()
@@ -395,6 +412,38 @@ func (f *Front) session(w http.ResponseWriter, r *http.Request, route Route, m *
 		}
 	})
 	return s, false, ok
+}
+
+// agentKey names a client on a route: its address and its clientInfo.
+func agentKey(route Route, r *http.Request, info *contract.ClientInfo) sharedKey {
+	key := sharedKey{route: route, host: clientHost(r)}
+	if info != nil {
+		key.client = info.Name
+		if info.Version != nil {
+			key.clientVersion = *info.Version
+		}
+	}
+	return key
+}
+
+// restart ends the sessions of an agent that initializes again on a route with a run key, as
+// DELETE does. A client that opens a new session there is the agent that started again: its
+// earlier sessions would live on until they are idle, and their executors with them, so the
+// new pass would run again the calls that the earlier one made (#585). After the end, those
+// calls are of an agent that is gone, and the new pass gets their outcomes.
+func (f *Front) restart(agent sharedKey) {
+	f.mu.Lock()
+	var ended []*frontSession
+	for id, s := range f.sessions {
+		if s.agent == agent {
+			delete(f.sessions, id)
+			ended = append(ended, s)
+		}
+	}
+	f.mu.Unlock()
+	for _, s := range ended {
+		f.end(s)
+	}
 }
 
 // start opens a session, and add puts it in a map. When the front closed, or add takes
@@ -504,12 +553,18 @@ func (f *Front) exchange(w http.ResponseWriter, r *http.Request, s *frontSession
 		s.conn.leave(ex)
 		f.drop(s)
 	case err != nil:
+		// The answer, when it came, is lost: the shim tells continua.
 		s.conn.leave(ex)
 		s.shim.fromAgent(cancelLine(id))
 	case sse:
+		if r.Context().Err() != nil {
+			s.conn.leave(ex) // when unsure, the client did not get it
+		}
 	case answer != nil:
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(answer)
+		if _, err := w.Write(answer); err != nil || r.Context().Err() != nil {
+			s.conn.leave(ex)
+		}
 	default:
 		writeRPCError(w, http.StatusNotFound, m.id, codeInternalError, "The MCP session ended before the answer.")
 	}
@@ -541,6 +596,9 @@ func (f *Front) follow(
 	defer quiet.Stop()
 	for {
 		lines, done := conn.take(st)
+		if len(lines) > 0 && ctx.Err() != nil {
+			return ctx.Err() // a line written now would count as read
+		}
 		for _, line := range lines {
 			if err := send(line); err != nil {
 				return err
@@ -567,7 +625,7 @@ func (f *Front) follow(
 // get opens the stream of a session before 2026-07-28, for the messages of the upstream
 // that belong to no request.
 func (f *Front) get(w http.ResponseWriter, r *http.Request, route Route) {
-	s := f.byID(w, r, route)
+	s := f.byID(w, r, route, nil)
 	if s == nil {
 		return
 	}
@@ -585,7 +643,7 @@ func (f *Front) get(w http.ResponseWriter, r *http.Request, route Route) {
 
 // delete ends a session before 2026-07-28.
 func (f *Front) delete(w http.ResponseWriter, r *http.Request, route Route) {
-	s := f.byID(w, r, route)
+	s := f.byID(w, r, route, nil)
 	if s == nil {
 		return
 	}
@@ -594,20 +652,26 @@ func (f *Front) delete(w http.ResponseWriter, r *http.Request, route Route) {
 }
 
 // byID returns the session that the request names, or answers it: 405 for a request
-// without a session, which 2026-07-28 has no GET or DELETE for.
-func (f *Front) byID(w http.ResponseWriter, r *http.Request, route Route) *frontSession {
+// without a session, which 2026-07-28 has no GET or DELETE for, and 400 for a version of MCP
+// that has no sessions. messageID is the id of the request in the body, or nil.
+func (f *Front) byID(w http.ResponseWriter, r *http.Request, route Route, messageID json.RawMessage) *frontSession {
 	id := r.Header.Get(sessionHeader)
 	if id == "" {
 		w.Header().Set("Allow", "POST")
-		writeRPCError(w, http.StatusMethodNotAllowed, nil, codeInvalidRequest,
+		writeRPCError(w, http.StatusMethodNotAllowed, messageID, codeInvalidRequest,
 			"GET and DELETE need the Mcp-Session-Id of a session that initialize opened.")
+		return nil
+	}
+	if version := r.Header.Get("MCP-Protocol-Version"); version != "" && !slices.Contains(sessionVersions, version) {
+		writeRPCError(w, http.StatusBadRequest, messageID, codeInvalidRequest,
+			fmt.Sprintf("MCP-Protocol-Version %q is not a version of MCP with sessions.", version))
 		return nil
 	}
 	f.mu.Lock()
 	s := f.sessions[id]
 	f.mu.Unlock()
 	if s == nil || s.route != route {
-		writeRPCError(w, http.StatusNotFound, nil, codeInvalidRequest,
+		writeRPCError(w, http.StatusNotFound, messageID, codeInvalidRequest,
 			"The MCP session ended, or this endpoint does not have it. Initialize a new one.")
 		return nil
 	}

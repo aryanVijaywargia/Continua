@@ -44,6 +44,8 @@ type exchange struct {
 	// the request by another id, which is unique in the session.
 	clientID       json.RawMessage
 	clientKey, key string
+	// lost is called when the answer of the shim, the final line, does not reach the client.
+	lost func()
 }
 
 // frontConn is the agent of a shim in the HTTP front: the requests of its clients, each
@@ -103,16 +105,22 @@ func (c *frontConn) frontID(clientID json.RawMessage) (json.RawMessage, bool) {
 	return json.RawMessage(`"` + key[1:] + `"`), true
 }
 
-// leave ends the stream of a request whose client is gone. Its answer is dropped.
+// leave ends the stream of a request whose client is gone, or did not get its last line. An
+// answer that came for it is lost then, and an answer that comes later does not find it.
 func (c *frontConn) leave(ex *exchange) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.forget(ex)
 	for _, line := range ex.lines {
 		c.unread -= len(line)
 	}
 	ex.lines = nil
+	lost := ex.lost // set with the answer
+	ex.lost = nil
 	c.room.Broadcast()
+	c.mu.Unlock()
+	if lost != nil {
+		lost()
+	}
 }
 
 // forget removes a request from the maps. The caller holds mu.
@@ -184,39 +192,53 @@ func (c *frontConn) push(st *stream, line []byte) {
 }
 
 func (c *frontConn) write(line []byte) {
-	c.relay(line, "")
+	c.send(line, "", nil)
 }
 
-// relay sends a message to the stream that it belongs to: an answer ends the stream of its
-// request, a message that came with the response to a request goes to the stream of that
-// request, and any other one to the stream of the session.
 func (c *frontConn) relay(line []byte, related string) {
+	c.send(line, related, nil)
+}
+
+func (c *frontConn) answer(line []byte, lost func()) {
+	if !c.send(line, "", lost) {
+		lost()
+	}
+}
+
+// send passes a message to the stream that it belongs to: an answer ends the stream of its
+// request, a message that came with the response to a request goes to the stream of that
+// request, and any other one to the stream of the session. It returns false for an answer
+// that no client waits for any more. lost goes with the answer to its request.
+func (c *frontConn) send(line []byte, related string, lost func()) (sent bool) {
 	m := parseMessage(line)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return
+		return false
 	}
 	if m.isResponse() {
-		if ex := c.exchanges[idKey(m.id)]; ex != nil {
-			c.forget(ex)
-			c.push(ex.stream, withID(line, m.id, ex.clientID))
-			ex.final = true
+		ex := c.exchanges[idKey(m.id)]
+		if ex == nil {
+			return false // the client left
 		}
-		return // without a request, nobody waits for it
+		c.forget(ex)
+		c.push(ex.stream, withID(line, m.id, ex.clientID))
+		ex.final, ex.lost = true, lost
+		return true
 	}
 	if ex := c.exchanges[related]; ex != nil {
 		c.push(ex.stream, line)
-		return
+		return true
 	}
 	if c.listener != nil {
 		c.push(c.listener, line)
-		return
+		return true
 	}
 	if len(c.queued) == maxQueued {
 		c.queued = c.queued[1:]
 	}
 	c.queued = append(c.queued, line)
+	return true
 }
 
 func (c *frontConn) waitForRoom() {
