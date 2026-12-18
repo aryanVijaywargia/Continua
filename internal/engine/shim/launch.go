@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
+	"github.com/continua-ai/continua/internal/engine/proc"
 )
 
 const (
@@ -145,8 +146,8 @@ func (l *launch) create() (syscall.Signal, error) {
 		Origin: contract.RunOriginGateway, Name: name, RunKey: &key,
 		Launch: &contract.RunLaunch{Argv: shownArgs(l.cfg.Argv), Cwd: cwd},
 	}
-	if self, err := readProcess(os.Getpid()); err == nil {
-		request.Process = &contract.ProcessIdentity{Pid: int64(os.Getpid()), StartTime: self.start}
+	if self, err := proc.Read(os.Getpid()); err == nil {
+		request.Process = &contract.ProcessIdentity{Pid: int64(os.Getpid()), StartTime: self.Start}
 	}
 	var run contract.Run
 	done := make(chan error, 1)
