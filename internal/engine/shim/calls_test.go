@@ -1135,12 +1135,45 @@ func TestAReplayListsTheRecordedTools(t *testing.T) {
 	require.Len(t, sent, 1)
 	assert.Equal(t, "/v1/runs/"+run.String()+"/tool-catalogs/toy", sent[0].path)
 
-	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":"2"}}`)
-	assert.Contains(t, s.next(), `"live"`)
+	for id, params := range map[int]string{2: `{"cursor":"2"}`, 3: `{"cursor":2}`, 4: `{"cursor":{}}`} {
+		s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/list","params":%s}`, id, params))
+		assert.Contains(t, s.next(), `"live"`, "a page after the first, or a cursor that is no string: %s", params)
+	}
 	replaying.Store(false)
-	s.send(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
+	s.send(`{"jsonrpc":"2.0","id":5,"method":"tools/list"}`)
 	assert.Contains(t, s.next(), `"live"`)
-	assert.Len(t, f.sent("recorded tools"), 2)
+	s.send(`{"jsonrpc":"2.0","id":6,"method":"tools/list"}`)
+	assert.Contains(t, s.next(), `"live"`)
+	assert.Len(t, f.sent("recorded tools"), 2, "a run that does not replay never starts to")
+}
+
+// A shim that continua finds the run for knows it after its first call.
+func TestAResolvedReplayListsTheRecordedTools(t *testing.T) {
+	f := newFakeContinua(t)
+	f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+		if op != "recorded tools" {
+			return false
+		}
+		_, _ = io.WriteString(w, `{"tools":[{"name":"recorded"}]}`)
+		return true
+	}
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		if m.method == methodToolsList {
+			answerJSON(w, m, `{"tools":[{"name":"live"}]}`)
+			return
+		}
+		answerJSON(w, m, doneResult)
+	}, nil)
+	s := startShim(t, f, server.URL)
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	assert.Contains(t, s.next(), `"live"`, "no run before the first call")
+	s.call(2)
+	s.next()
+	s.send(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
+	assert.Contains(t, s.next(), `"recorded"`)
+	sent := f.sent("recorded tools")
+	require.Len(t, sent, 1)
+	assert.Equal(t, "/v1/runs/"+f.run.String()+"/tool-catalogs/toy", sent[0].path)
 }
 
 // A call that waits on a gate, such as a write of a replay that its recording does not have,
