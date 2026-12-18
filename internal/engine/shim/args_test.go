@@ -108,7 +108,7 @@ func TestShownArgsHaveNoSecrets(t *testing.T) {
 		for _, part := range []string{secret[:8], secret[len(secret)-8:], "123456789", "correct", "horse"} {
 			assert.NotContains(t, text, part, "%q", argv)
 		}
-		assert.Contains(t, text, hidden, "%q", argv)
+		assert.Contains(t, text, Hidden, "%q", argv)
 	}
 }
 

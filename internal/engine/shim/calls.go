@@ -197,6 +197,11 @@ func waitReason(gate *contract.Gate) string {
 	case gate != nil && gate.Kind == contract.GateKindDivergence:
 		return "This call did not run: it differs from the recorded run, and waits for a decision in Continua. " +
 			"This version of the shim cannot wait for one."
+	case gate != nil && gate.OriginRunId != gate.RunId:
+		// An armed replay holds the writes of a shim without a run of its own (#592).
+		return fmt.Sprintf("This call did not run: replay run %s is armed, and holds the writes of shims that no run "+
+			"names. It waits for a decision in Continua, and this version of the shim cannot wait for one. Bind, "+
+			"release or cancel that run, or start this agent with `continua run`.", gate.OriginRunId)
 	}
 	return "This call did not run. It waits for a decision in Continua, and this version of the shim cannot wait for one."
 }

@@ -5,7 +5,10 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/proc"
 )
 
 // maxCandidates is the most recorded steps that a divergence gate offers in place of the
@@ -64,19 +67,25 @@ func (b *beginning) replayed(ctx context.Context) (Answer, bool, error) {
 			return Answer{}, false, err
 		}
 	}
-	a, err := b.gated(ctx, candidates)
+	a, err := b.gated(ctx, journal.GateKindDivergence, candidates, b.run.ID)
 	return a, true, err
 }
 
-// serve makes a step for the call that serves the outcome of the recorded step, and nothing
-// goes upstream. The step keeps a reference to the recorded payload, which it does not copy.
+// serve makes a step for the call that serves the outcome of the recorded step, or the output
+// that a fork put in its place (override), and nothing goes upstream. The step keeps a reference
+// to the payload, which it does not copy. Either way the recorded step is consumed, so an
+// override is served once, to the call that hits its step.
 func (b *beginning) serve(ctx context.Context, recorded *journal.Step) (Answer, error) {
 	st, err := b.newStep(ctx)
 	if err != nil {
 		return Answer{}, err
 	}
 	st.Status, st.Output, st.IsError, st.EndedAt = journal.StepStatusReplayed, recorded.Output, recorded.IsError, st.StartedAt
-	if recorded.Status == journal.StepStatusFailed {
+	switch output := override(b.run, recorded); {
+	case output != nil:
+		// A fork's override replaces the outcome, an error too.
+		st.Output, st.IsError = output, false
+	case recorded.Status == journal.StepStatusFailed:
 		st.Status, st.Error = journal.StepStatusFailed, recorded.Error
 	}
 	st.SourceRunID, st.SourceSeq = &recorded.RunID, &recorded.Seq
@@ -110,19 +119,19 @@ func (b *beginning) serve(ctx context.Context, recorded *journal.Step) (Answer, 
 	return b.answerFor(ctx, &inserted)
 }
 
-// gated makes a step for the call that waits on a new divergence gate. The call does not
-// run before a user decides.
-func (b *beginning) gated(ctx context.Context, candidates []int64) (Answer, error) {
+// gated makes a step for the call that waits on a new gate of this kind, which the run origin
+// opened. The call does not run before a user decides.
+func (b *beginning) gated(ctx context.Context, kind journal.GateKind, candidates []int64, origin uuid.UUID) (Answer, error) {
 	st, err := b.newStep(ctx)
 	if err != nil {
 		return Answer{}, err
 	}
-	st.Status, st.Diverged = journal.StepStatusAwaitingGate, true
+	st.Status, st.Diverged = journal.StepStatusAwaitingGate, b.diverged
 	inserted, err := b.tx.InsertStep(ctx, st)
 	if err != nil {
 		return Answer{}, err
 	}
-	gate, err := b.openGate(ctx, &inserted, journal.GateKindDivergence, candidates)
+	gate, err := b.openGate(ctx, &inserted, kind, candidates, origin)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -135,4 +144,34 @@ func (b *beginning) gated(ctx context.Context, candidates []int64) (Answer, erro
 		return Answer{}, err
 	}
 	return b.answerFor(ctx, &updated)
+}
+
+// armed holds a write of an executor that has no run of its own while the project has an armed
+// replay of its server (#592). The executor can be one of the agent that the replay is for,
+// which lost both its CONTINUA_RUN_ID and the `continua run` process among its ancestors: then
+// its call would run live, and repeat a recorded write. So the call waits on an approval gate in
+// its own run, which names the replay as the run that opened it.
+//
+// The arm ends when a caller binds to the replay run, when the replay run ends or goes live, as
+// `continua run` ends it when its command exits, or when the process of `continua run --fork`
+// that the replay has is gone. A call of a run that replays is the replay's own: replayed
+// decides it. A replay whose source run was deleted does not know its set, and holds nothing.
+func (b *beginning) armed(ctx context.Context) (Answer, bool, error) {
+	if _, replaying := b.run.ReplaySet(); replaying || !b.call.unbound || b.call.Server == nil ||
+		b.call.effect() != journal.StepEffectWrite {
+		return Answer{}, false, nil
+	}
+	replays, err := b.tx.ArmedReplays(ctx, b.run.ProjectID, *b.call.Server)
+	if err != nil {
+		return Answer{}, false, err
+	}
+	for i := range replays {
+		// The process came from this machine (fork, bind): its pid and start are of this
+		// system. Reading them is a system call, and waits for nothing.
+		if p := replays[i].Process; p == nil || !proc.Gone(int(p.PID), p.StartTime) {
+			a, err := b.gated(ctx, journal.GateKindApproval, nil, replays[i].ID)
+			return a, true, err
+		}
+	}
+	return Answer{}, false, nil
 }

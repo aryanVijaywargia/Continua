@@ -447,3 +447,29 @@ func TestWait(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 }
+
+// A divergence gate does not consume its candidates: a later hit can use one first. A decision
+// that picks a used one fails, and one that picks an unused one wins (#592).
+func TestUseRecordedTakesAnUnusedStep(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	g := f.openGate(t, journal.GateKindDivergence, time.Hour)
+	source := uuid.New()
+	f.write(t, func(ctx context.Context, tx *journal.Tx) error {
+		st, err := f.insertStep(ctx, tx, f.run.ID)
+		if err != nil {
+			return err
+		}
+		st.Status, st.SourceRunID, st.SourceSeq = journal.StepStatusReplayed, &source, ptr(int64(3))
+		_, err = tx.UpdateStep(ctx, &st)
+		return err
+	})
+
+	_, err := f.decide(&g, gates.Decision{ID: "d1", Verdict: journal.GateVerdictUseRecorded, CandidateSeq: ptr(int64(3))})
+	require.ErrorIs(t, err, gates.ErrInvalidDecision)
+	assert.Equal(t, journal.GateStatusPending, f.gate(t, g.ID).Status)
+	decided, err := f.decide(&g, gates.Decision{ID: "d2", Verdict: journal.GateVerdictUseRecorded, CandidateSeq: ptr(int64(5))})
+	require.NoError(t, err)
+	assert.Equal(t, journal.GateStatusApproved, decided.Status)
+	assert.Equal(t, int64(5), *decided.Decision.CandidateSeq)
+}
