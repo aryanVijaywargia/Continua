@@ -1,0 +1,87 @@
+---
+title: "What Continua records from an agent"
+description: "The coverage table of the MCP gateway: what it sees and what it does not see, and the numbers of our tests with a real agent."
+---
+
+Continua records an agent through its MCP servers. You put Continua between the agent and
+each server, in one of two ways:
+
+- **The shim**, `continua mcp wrap`. The agent starts it as a stdio MCP server, and it runs
+  the real server (a command) or connects to it (`--url`).
+- **The front**, `http://127.0.0.1:8080/mcp/NAME`. The Continua server itself serves
+  Streamable HTTP, in front of an HTTP MCP server that you add with `continua mcp add`.
+
+Each `tools/call` that passes becomes a step of a run, with a span in the trace of the run,
+before it goes to the server. Nothing else of the agent is recorded as a step.
+
+Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents/cursor),
+[Hermes](/guides/agents/hermes), [OpenClaw](/guides/agents/openclaw).
+
+## Coverage
+
+| What the agent does | Recorded | Notes |
+| --- | --- | --- |
+| A `tools/call` to an MCP server behind the shim or the front | Yes | One step and one span: server, tool, arguments, result, status, times. When a later agent process in the same run makes an equal call, it gets the recorded result, and the call is not sent again. Inside one agent process, an equal write runs again |
+| `initialize`, `tools/list`, `ping`, resources, prompts, notifications | No step | They pass through unchanged and make no step. The last full `tools/list` result of a server is kept as the tool catalog of the run (`GET /v1/runs/{id}/tool-catalogs/{server}`) |
+| A `tools/call` to an MCP server that the agent reaches directly | No | Continua does not see it |
+| Built-in tools of the agent: file read and edit, shell, web fetch, search, subagents | No | For example the Bash, Edit, Write, Read and WebFetch tools of Claude Code, and the edits and terminal commands of Cursor. They do not use MCP |
+| Model calls: prompts, completions, tokens, cost | No | The gateway sees no model call. To record them, send traces with the [Python SDK](/sdk/python/overview) or [OpenTelemetry](/guides/opentelemetry) |
+| Hooks, skills, slash commands, rules files of the agent | No | |
+| A changed call (other arguments) in a run that is started again | Yes, as a new step | It runs. Approval and divergence gates are not built yet |
+| A read tool in a run that is started again | Yes | It gets the recorded result, like a write, because Continua does not trust `readOnlyHint` yet. The result can be old |
+
+What a recorded call gives you today:
+
+- **No second write after a restart in the same run.** When a later agent process makes an
+  equal call, a call that finished gets its recorded result. Inside one agent process, an
+  equal write runs again. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
+  is denied with a message to the model.
+- **A restart of Continua during a call** does not lose the call through the shim: the shim
+  waits and records the result when Continua is back. Through the front it does: the front
+  runs in the Continua server.
+- **Not yet built:** approval gates, divergence gates, fork, undo, and a policy that trusts
+  read-only tools. Their endpoints answer `501 not_implemented`.
+
+## Test results with a real agent
+
+We ran the prototype probes of the engine design (P1 to P5 and P7) on Claude Code 2.1.350,
+headless (`claude -p --model haiku`), on macOS, on 2026-12-19. The MCP server was a toy
+server whose `append_line` tool appends one line to a file: the number of lines counts the
+writes that reached the server. Approval gates are not built, so P2 and P3 test a held call
+and a restart without an approval.
+
+| Probe | What we did | Shim (stdio) | Front (HTTP) |
+| --- | --- | --- | --- |
+| P1 capture | One task with 2 or 3 tool calls | pass: 3 calls, 3 steps, 3 spans, 1 write | pass: 2 calls, 2 steps, 2 spans, 1 write |
+| P1 pass-through | Compare the bytes with and without Continua | `initialize`, `tools/list` (912 bytes) and `ping` byte-identical for MCP 2025-06-18 and 2025-11-25 | the `tools/list` result is byte-identical (887 bytes); the front writes the envelope keys in another order and mints its own `Mcp-Session-Id` |
+| P2 Continua killed during a call | `kill -9` of the server while a write waited upstream; restart after 3 s | pass: the call returned its result, no error; step `completed`; 1 write | fail by design: the call failed with "connection closed before the tool call was answered"; step `in_doubt`; 1 write |
+| P3 agent killed, then started again | `kill -9` of Claude Code and the shim during the second call; the same task again in the same `continua run` | pass: the first write got its recorded result (`resumed`), 0 new writes; the call that was cut off is `in_doubt` and was denied | not run |
+| P4 the same task again | Claude Code ran a task, then a new Claude Code ran it again with one more write | not run (P3 covers it) | pass with a run key: the first write got its recorded result, 1 new write for the new line; the read got its old result |
+| P5 shim killed after the upstream call | `kill -9` of the shim while the write waited upstream; then the same task in the same run | pass: step `in_doubt`; the next process was denied; 1 write | not applicable |
+| P7 client facts | See the next table | | |
+
+P5 at every crash point is the process test `TestCrashBoundaries` in `cmd/continua`: the
+shim, the server or both killed with `kill -9` before begin, before the upstream call, after
+it, and after complete, 9 cases. All 9 pass: a write reaches the server at most once.
+
+P7, the client facts of Claude Code 2.1.350:
+
+| Fact | Value |
+| --- | --- |
+| MCP version that it asks for | `2025-11-25`, over stdio and over HTTP |
+| `_meta` keys on `tools/call` | `claudecode/toolUseId`, `progressToken` |
+| `_meta.traceparent` | not sent |
+| Progress token | sent on every `tools/call` |
+| Environment of a stdio server | all of it: `CONTINUA_RUN_ID` of `continua run` reached the server |
+| Hold of a call without progress | no cut in 240 s, the length of our test (stdio) |
+| Hold of a call with progress every 5 s | no cut in 240 s; 47 progress messages passed through the shim |
+| Hold of a call through the front | no cut in 240 s, without progress |
+| A server restart during an HTTP call | the model sees "MCP server "NAME" connection closed before the tool call was answered. The tool may have run: check whether it did before running it again." |
+| A shim killed with `kill -9` | the model sees `Connection closed`, but only when the MCP server ends too: on macOS the server stays alive, and Claude Code waited 3 minutes for it in our test ([#750](https://github.com/aryanVijaywargia/Continua/issues/750)) |
+
+## Agents we did not test
+
+Hermes and OpenClaw are not installed on the machine of these tests, so the probes did not
+run on them. The exit rule of the design needs P1 to P5 on Hermes or OpenClaw too, so that
+part is open. We did not run Cursor end to end either. Their guides follow the official
+documentation of each agent, and say so.

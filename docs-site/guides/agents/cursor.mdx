@@ -1,0 +1,102 @@
+---
+title: "Cursor"
+description: "Record the MCP tool calls of the Cursor agent as runs."
+---
+
+Continua sits between the Cursor agent and its MCP servers. Each MCP tool call becomes a step
+of a run before it goes to the server. Continua does not record the edits, terminal commands
+and model calls of Cursor: see [What Continua records](/guides/agents/coverage).
+
+<Warning>
+  Not yet verified end to end. This guide follows the MCP documentation of Cursor, and the
+  Continua side is the same as in the [Claude Code guide](/guides/agents/claude-code), which
+  we tested. We did not run the Cursor agent through Continua. `continua mcp wrap`,
+  `continua run` and the HTTP front at `/mcp/` are on `main` and are not in release 0.2.0:
+  until the next release, build `continua` from source, as
+  [Installation](/guides/installation#built-binary) shows.
+</Warning>
+
+## Set it up
+
+<Steps>
+  <Step title="Start Continua">
+    ```bash
+    continua
+    ```
+
+    Open `http://127.0.0.1:8080/engine/runs`. This is the **Runs** page.
+  </Step>
+  <Step title="Add an MCP server through Continua">
+    Cursor reads MCP servers from `.cursor/mcp.json` in the project, and from
+    `~/.cursor/mcp.json` for all projects. Put `continua mcp wrap` in front of the command of
+    the server:
+
+    ```json
+    {
+      "mcpServers": {
+        "files": {
+          "command": "continua",
+          "args": ["mcp", "wrap", "--name", "files", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "${workspaceFolder}"],
+          "env": { "CONTINUA_ENDPOINT": "http://127.0.0.1:8080" }
+        }
+      }
+    }
+    ```
+
+    Use the full path of `continua` when Cursor does not find it on its `PATH`. Turn the
+    server on in the MCP settings of Cursor, and check its logs in the Output panel, under
+    **MCP Logs**.
+  </Step>
+  <Step title="Use the tools">
+    Ask the agent to use a tool of `files`, for example to write a file with the MCP tool.
+    An edit that Cursor makes itself is not an MCP call, and Continua does not see it.
+  </Step>
+  <Step title="See the run">
+    On the **Runs** page, the run has a step for each MCP tool call. Select a step to open
+    its span with the arguments and the result.
+  </Step>
+</Steps>
+
+## HTTP MCP servers
+
+Add the server to Continua, then give Cursor the URL of Continua:
+
+```bash
+continua mcp add docs --url https://mcp.example.com/mcp --header 'Authorization: Bearer ${DOCS_TOKEN}'
+```
+
+```json
+{
+  "mcpServers": {
+    "docs": { "url": "http://127.0.0.1:8080/mcp/docs" }
+  }
+}
+```
+
+The `continua` server reads `DOCS_TOKEN` from its own environment. When the `continua` server runs with `CONTINUA_AUTH_TOKEN`, each request to `/mcp/...`
+needs `Authorization: Bearer <token>`. Continua does not send this header to the MCP server. Add it
+to the server in `mcp.json`:
+`"headers": { "Authorization": "Bearer ${env:CONTINUA_AUTH_TOKEN}" }`. You can also run
+`continua mcp wrap --name docs --url ...` as a stdio server, as for a command.
+
+## Which run a call goes to
+
+Cursor is an editor that stays open, so `continua run -- cursor` does not help: the command
+can end while the editor stays. Continua finds the run of each call by
+[its rules](/concepts/overview#the-run-of-a-call):
+
+- A run that `continua run` did not start does not end by itself: it stays open, and the
+  Runs page shows it as running.
+- **Through the shim**, the MCP sessions of one agent process share a run. After 10 minutes
+  without a call, the next call starts a new run.
+- **Through the front without a run key**, each MCP session is a pass and a run of its own.
+- **Through the front with a run key** in the URL, for example
+  `http://127.0.0.1:8080/mcp/r/ticket-7/docs`, all sessions on this URL are one run. After a
+  restart of Cursor, a call that already ran gets its recorded result and does not run again.
+  This holds for MCP 2025-11-25 and earlier. With MCP 2026-07-28 a client has no session, so
+  Cursor started again within 10 minutes is the same agent process to Continua, and an equal
+  call runs again. We do not know which MCP version Cursor uses.
+
+A call that may have run, but whose result is lost, is denied in its run, with a message that
+tells the model to check and to ask you. The limits of the
+[Claude Code guide](/guides/agents/claude-code#start-again-without-a-second-write) apply too.

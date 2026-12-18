@@ -53,6 +53,16 @@
             ]
           },
           {
+            "group": "Agents",
+            "pages": [
+              "guides/agents/coverage",
+              "guides/agents/claude-code",
+              "guides/agents/cursor",
+              "guides/agents/hermes",
+              "guides/agents/openclaw"
+            ]
+          },
+          {
             "group": "Operate",
             "pages": [
               "guides/managing-projects",

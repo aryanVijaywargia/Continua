@@ -1,0 +1,182 @@
+---
+title: "Claude Code"
+description: "Record the MCP tool calls of Claude Code as runs, and start a run again without a second write."
+---
+
+Continua sits between Claude Code and its MCP servers. Each MCP tool call becomes a step of
+a run before it goes to the server. When you start Claude Code again in the same run, a call
+that already ran gets its recorded result and does not run again.
+
+Continua records only the MCP tool calls that go through it. It does not record the built-in
+tools of Claude Code (Bash, Edit, Write, Read, WebFetch and the others) or the model calls.
+See [What Continua records](/guides/agents/coverage).
+
+<Warning>
+  This is a preview, and it needs the SQLite store (the default). `continua mcp wrap`,
+  `continua run` and the HTTP front at `/mcp/` are on `main` and are not in release 0.2.0.
+  Until the next release, build `continua` from source, as
+  [Installation](/guides/installation#built-binary) shows. We tested this guide with
+  Claude Code 2.1.350.
+</Warning>
+
+## First run
+
+You need `continua` on your `PATH`, Claude Code, and Node.js for the example MCP server.
+
+<Steps>
+  <Step title="Start Continua">
+    In a terminal of its own:
+
+    ```bash
+    continua
+    ```
+
+    It prints its URL, by default `http://127.0.0.1:8080`. Open
+    `http://127.0.0.1:8080/engine/runs` in a browser. This is the **Runs** page.
+  </Step>
+  <Step title="Add an MCP server through Continua">
+    In your project folder, put `continua mcp wrap` in front of the command of the server:
+
+    ```bash
+    claude mcp add --transport stdio files -- \
+      continua mcp wrap --name files -- npx -y @modelcontextprotocol/server-filesystem "$PWD"
+    ```
+
+    `--name files` is the name of the server in Continua. Check that Claude Code connects:
+
+    ```bash
+    claude mcp list
+    ```
+
+    The line of `files` says `✔ Connected`. When Continua listens on another port, add
+    `--env CONTINUA_ENDPOINT=http://127.0.0.1:PORT` after `--transport stdio`.
+  </Step>
+  <Step title="Run Claude Code as one run">
+    ```bash
+    continua run --name first-run -- claude -p \
+      "Use the files MCP tools: write hello.txt with the text hi, then read it back." \
+      --allowedTools "mcp__files__*"
+    ```
+
+    `continua run` keeps the terminal, the signals and the exit code of the command. You can
+    also start an interactive session with `continua run -- claude`. Ask for the MCP tools by
+    name: a file that Claude Code writes with its own Write tool is not recorded.
+  </Step>
+  <Step title="See the run">
+    On the **Runs** page, the run `first-run` is `completed`. Select it to see its steps,
+    such as `files/write_file`, each with its effect, status and
+    duration. Select a step to open its span with the arguments and the result.
+  </Step>
+</Steps>
+
+## The project configuration file
+
+`claude mcp add` writes to `~/.claude.json` by default. To share the servers with your team,
+use `claude mcp add --scope project`, or write `.mcp.json` in the project root:
+
+```json
+{
+  "mcpServers": {
+    "files": {
+      "command": "continua",
+      "args": ["mcp", "wrap", "--name", "files", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "."]
+    }
+  }
+}
+```
+
+Claude Code gives its environment to the MCP servers that it starts, so `CONTINUA_ENDPOINT`,
+`CONTINUA_PROJECT` and the `CONTINUA_RUN_ID` of `continua run` reach `continua mcp wrap`. Put
+them in `env` when you start Claude Code from a program that does not set them.
+
+## HTTP MCP servers
+
+For a Streamable HTTP server you have two choices.
+
+**Through the Continua server (the front).** Add the server to Continua once, then give
+Claude Code the URL of Continua:
+
+```bash
+continua mcp add docs --url https://mcp.example.com/mcp --header 'Authorization: Bearer ${DOCS_TOKEN}'
+claude mcp add --transport http docs http://127.0.0.1:8080/mcp/docs
+```
+
+`${DOCS_TOKEN}` is read from the environment of the `continua` server when a session opens,
+so start the server with `DOCS_TOKEN` set. Continua stores the name of the variable, not its
+value. When the `continua` server runs with `CONTINUA_AUTH_TOKEN`, each request to `/mcp/...`
+needs `Authorization: Bearer <token>`. Continua does not send this header to the MCP server.
+Add `--header 'Authorization: Bearer ${CONTINUA_AUTH_TOKEN}'` to `claude mcp add`. Claude Code
+reads the variable when it connects, so set `CONTINUA_AUTH_TOKEN` in the environment of Claude
+Code too. If it is not set, Claude Code sends the text `${CONTINUA_AUTH_TOKEN}` as it is.
+
+**Through a shim.** `continua mcp wrap` connects to the HTTP server itself, and Claude Code
+starts it as a stdio server:
+
+```bash
+claude mcp add --transport stdio docs -- \
+  continua mcp wrap --name docs --url https://mcp.example.com/mcp --header 'Authorization: Bearer ${DOCS_TOKEN}'
+```
+
+Here `DOCS_TOKEN` comes from the environment of Claude Code. The shim survives a restart of
+Continua during a call; the front does not (see the table below).
+
+## Start again without a second write
+
+A run keeps the result of each call. When Claude Code starts again **in the same run**, each
+call first gets the result that the earlier process left for it, and the server does not see
+the call again. A call that may have run, but whose result is lost, is denied: it does not
+run, and the model gets this text as the result of the tool:
+
+```text
+This call may have run, but its result was lost. It does not run again. Check whether it
+took effect. Do not call the tool again. Ask the user what to do.
+```
+
+How to stay in the same run:
+
+- **stdio, with `continua run`.** Start Claude Code again inside the same `continua run`, for
+  example in a script that runs it a second time when the first exits with an error:
+
+  ```bash
+  TASK="Fix the failing test" continua run --name ticket-7 -- sh -c 'claude -p "$TASK" || claude -p "$TASK"'
+  ```
+
+  Each `continua run` is a new run. A new run does not use the results of an earlier run.
+- **HTTP, with a run key.** Put a run key in the URL: `http://127.0.0.1:8080/mcp/r/ticket-7/docs`.
+  All sessions on this URL are one run. Claude Code 2.1.350 uses MCP 2025-11-25, which has
+  sessions, so the front sees a restart. With MCP 2026-07-28 it could not: a client that
+  starts again within 10 minutes is the same agent process, and its equal calls run again.
+
+On the **Runs** page, a step whose result went to a later process shows `resumed`. A step
+that may have run is `in doubt`: look in the system that the tool writes to.
+
+What we measured with Claude Code 2.1.350 and a toy server that counts its writes:
+
+| Case | stdio (`continua mcp wrap`) | HTTP front (`/mcp/...`) |
+| --- | --- | --- |
+| Claude Code started again in the same run, same task | the finished write got its recorded result: 0 new writes (after a `kill -9` of Claude Code and the shim) | the same with a run key: 0 new writes (after a clean exit) |
+| `kill -9` of Continua for 3 seconds during a call | the call returned its result, no error | the call failed: "connection closed before the tool call was answered. The tool may have run"; the step is `in doubt` |
+| `kill -9` of the shim during a write | the step is `in doubt`; the next start was denied, 0 new writes | not applicable |
+
+Know these limits:
+
+- **Every tool is a write.** Continua does not trust `readOnlyHint` yet, so a read gets its
+  recorded result too. In our test, a `count_lines` call in the second process returned the
+  old count of 1 line when the file had 2.
+- **A changed call runs.** A call with other arguments is a new call. It runs, and nothing
+  stops it. Approval and divergence gates are not built yet.
+- **A run that ended takes no calls.** After `continua run` exits, start a new run.
+- **After `kill -9` of the shim**, the MCP server gets a SIGTERM on Linux. On macOS and
+  Windows only its input closes, so a server that does not end then stays alive, and it keeps
+  the standard error of Claude Code open. On macOS, Claude Code saw `Connection closed` only
+  when the server ended, 3 minutes later in our test
+  ([#750](https://github.com/aryanVijaywargia/Continua/issues/750)).
+- **The front lives in the Continua server.** When the server stops, open HTTP calls fail.
+
+## Find your way
+
+- [What Continua records](/guides/agents/coverage): the coverage table and the test numbers.
+- [Record the calls to an MCP server](/concepts/overview#record-the-calls-to-an-mcp-server):
+  every rule of `continua mcp wrap`.
+- [The run of a call](/concepts/overview#the-run-of-a-call): how Continua picks the run.
+- [Engine runs console](/debugger/engine-runs#engine-v2-runs): the Runs page.
