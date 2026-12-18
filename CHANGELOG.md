@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With redaction on, the cursor of `get_trace_events` holds no span id of the producer, and a trace search tests all the span filters on one span (#712)
 - AI preview: a chat that was open when the server answered "not found" now always starts a new chat. Before, the chat could stay on a deleted thread when its actions were applied out of order (#624)
 - The trace digest of an engine v2 run does not count a call abandoned before it went upstream as a failed span, an error event or a root cause; `totals.abandoned_call_count` counts such calls. The digest knows them by their status message until #710 marks them (#710)
+- An agent that cancels a call whose recorded result comes after the cancel, and keeps that MCP session open, no longer runs the write again in another open session. `continua mcp wrap` gives the result back at once, and not at the end of the session, and the next equal call of the same session waits until Continua has it back (#742)
 
 ## [0.2.0] - 2026-12-18
 
