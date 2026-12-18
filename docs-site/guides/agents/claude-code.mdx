@@ -104,8 +104,10 @@ claude mcp add --transport http docs http://127.0.0.1:8080/mcp/docs
 `${DOCS_TOKEN}` is read from the environment of the `continua` server when a session opens,
 so start the server with `DOCS_TOKEN` set. Continua stores the name of the variable, not its
 value. When the `continua` server runs with `CONTINUA_AUTH_TOKEN`, each request to `/mcp/...`
-needs `Authorization: Bearer <token>`. Continua does not send this header to the MCP server. Add `--header 'Authorization: Bearer ${CONTINUA_AUTH_TOKEN}'` to
-`claude mcp add`: Claude Code reads the variable when it connects.
+needs `Authorization: Bearer <token>`. Continua does not send this header to the MCP server.
+Add `--header 'Authorization: Bearer ${CONTINUA_AUTH_TOKEN}'` to `claude mcp add`. Claude Code
+reads the variable when it connects, so set `CONTINUA_AUTH_TOKEN` in the environment of Claude
+Code too. If it is not set, Claude Code sends the text `${CONTINUA_AUTH_TOKEN}` as it is.
 
 **Through a shim.** `continua mcp wrap` connects to the HTTP server itself, and Claude Code
 starts it as a stdio server:
