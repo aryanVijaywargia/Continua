@@ -57,6 +57,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getActivePolicyStmt, err = db.PrepareContext(ctx, getActivePolicy); err != nil {
 		return nil, fmt.Errorf("error preparing query GetActivePolicy: %w", err)
 	}
+	if q.getArmedReplayOfServerStmt, err = db.PrepareContext(ctx, getArmedReplayOfServer); err != nil {
+		return nil, fmt.Errorf("error preparing query GetArmedReplayOfServer: %w", err)
+	}
+	if q.getArmedRunOfGroupStmt, err = db.PrepareContext(ctx, getArmedRunOfGroup); err != nil {
+		return nil, fmt.Errorf("error preparing query GetArmedRunOfGroup: %w", err)
+	}
 	if q.getDeniedCallStmt, err = db.PrepareContext(ctx, getDeniedCall); err != nil {
 		return nil, fmt.Errorf("error preparing query GetDeniedCall: %w", err)
 	}
@@ -92,6 +98,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getProjectRunStmt, err = db.PrepareContext(ctx, getProjectRun); err != nil {
 		return nil, fmt.Errorf("error preparing query GetProjectRun: %w", err)
+	}
+	if q.getReplayConsumerStmt, err = db.PrepareContext(ctx, getReplayConsumer); err != nil {
+		return nil, fmt.Errorf("error preparing query GetReplayConsumer: %w", err)
 	}
 	if q.getReplayHitStmt, err = db.PrepareContext(ctx, getReplayHit); err != nil {
 		return nil, fmt.Errorf("error preparing query GetReplayHit: %w", err)
@@ -285,6 +294,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getActivePolicyStmt: %w", cerr)
 		}
 	}
+	if q.getArmedReplayOfServerStmt != nil {
+		if cerr := q.getArmedReplayOfServerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getArmedReplayOfServerStmt: %w", cerr)
+		}
+	}
+	if q.getArmedRunOfGroupStmt != nil {
+		if cerr := q.getArmedRunOfGroupStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getArmedRunOfGroupStmt: %w", cerr)
+		}
+	}
 	if q.getDeniedCallStmt != nil {
 		if cerr := q.getDeniedCallStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getDeniedCallStmt: %w", cerr)
@@ -343,6 +362,11 @@ func (q *Queries) Close() error {
 	if q.getProjectRunStmt != nil {
 		if cerr := q.getProjectRunStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getProjectRunStmt: %w", cerr)
+		}
+	}
+	if q.getReplayConsumerStmt != nil {
+		if cerr := q.getReplayConsumerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getReplayConsumerStmt: %w", cerr)
 		}
 	}
 	if q.getReplayHitStmt != nil {
@@ -615,6 +639,8 @@ type Queries struct {
 	deleteUnreferencedPayloadsStmt *sql.Stmt
 	endRunTraceStmt                *sql.Stmt
 	getActivePolicyStmt            *sql.Stmt
+	getArmedReplayOfServerStmt     *sql.Stmt
+	getArmedRunOfGroupStmt         *sql.Stmt
 	getDeniedCallStmt              *sql.Stmt
 	getExecutorStmt                *sql.Stmt
 	getGateStmt                    *sql.Stmt
@@ -627,6 +653,7 @@ type Queries struct {
 	getPolicyStmt                  *sql.Stmt
 	getProjectGateStmt             *sql.Stmt
 	getProjectRunStmt              *sql.Stmt
+	getReplayConsumerStmt          *sql.Stmt
 	getReplayHitStmt               *sql.Stmt
 	getReplayStepLeftStmt          *sql.Stmt
 	getRunStmt                     *sql.Stmt
@@ -688,6 +715,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteUnreferencedPayloadsStmt: q.deleteUnreferencedPayloadsStmt,
 		endRunTraceStmt:                q.endRunTraceStmt,
 		getActivePolicyStmt:            q.getActivePolicyStmt,
+		getArmedReplayOfServerStmt:     q.getArmedReplayOfServerStmt,
+		getArmedRunOfGroupStmt:         q.getArmedRunOfGroupStmt,
 		getDeniedCallStmt:              q.getDeniedCallStmt,
 		getExecutorStmt:                q.getExecutorStmt,
 		getGateStmt:                    q.getGateStmt,
@@ -700,6 +729,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getPolicyStmt:                  q.getPolicyStmt,
 		getProjectGateStmt:             q.getProjectGateStmt,
 		getProjectRunStmt:              q.getProjectRunStmt,
+		getReplayConsumerStmt:          q.getReplayConsumerStmt,
 		getReplayHitStmt:               q.getReplayHitStmt,
 		getReplayStepLeftStmt:          q.getReplayStepLeftStmt,
 		getRunStmt:                     q.getRunStmt,

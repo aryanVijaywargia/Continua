@@ -172,6 +172,104 @@ func (q *Queries) EndRunTrace(ctx context.Context, arg EndRunTraceParams) error 
 	return err
 }
 
+const getArmedReplayOfServer = `-- name: GetArmedReplayOfServer :one
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+WHERE engine_runs.project_id = ?1 AND engine_runs.status = 'armed'
+  AND engine_runs.mode = 'replay' AND engine_runs.replay_released = 0
+  AND (engine_runs.source_run_id IS NULL
+    OR (SELECT count(*) FROM engine_steps AS call
+        WHERE call.run_id = engine_runs.source_run_id AND call.server = ?2) > 0)
+ORDER BY engine_runs.id
+LIMIT 1
+`
+
+type GetArmedReplayOfServerParams struct {
+	ProjectID uuid.UUID
+	Server    *string
+}
+
+// The oldest armed run of the project that replays the calls of the server: its source run has
+// a call of the server, or was deleted, so that what it replays is not known (#592). A run
+// that went live (replay_released) replays nothing.
+func (q *Queries) GetArmedReplayOfServer(ctx context.Context, arg GetArmedReplayOfServerParams) (EngineRun, error) {
+	row := q.queryRow(ctx, q.getArmedReplayOfServerStmt, getArmedReplayOfServer, arg.ProjectID, arg.Server)
+	var i EngineRun
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Origin,
+		&i.Name,
+		&i.RunKey,
+		&i.Status,
+		&i.Mode,
+		&i.SourceRunID,
+		&i.ReplayThroughSeq,
+		&i.ReplayReleased,
+		&i.Overrides,
+		&i.CaptureGroup,
+		&i.Launch,
+		&i.ProcessPid,
+		&i.ProcessStartTime,
+		&i.PolicyVersion,
+		&i.ToolCatalogRef,
+		&i.TraceID,
+		&i.SessionID,
+		&i.OutputRef,
+		&i.Error,
+		&i.LastCallAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
+const getArmedRunOfGroup = `-- name: GetArmedRunOfGroup :one
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+WHERE project_id = ?1 AND status = 'armed' AND capture_group = ?2
+ORDER BY id
+LIMIT 1
+`
+
+type GetArmedRunOfGroupParams struct {
+	ProjectID    uuid.UUID
+	CaptureGroup *string
+}
+
+// The oldest armed run of the project that waits for the next run of the capture group.
+func (q *Queries) GetArmedRunOfGroup(ctx context.Context, arg GetArmedRunOfGroupParams) (EngineRun, error) {
+	row := q.queryRow(ctx, q.getArmedRunOfGroupStmt, getArmedRunOfGroup, arg.ProjectID, arg.CaptureGroup)
+	var i EngineRun
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Origin,
+		&i.Name,
+		&i.RunKey,
+		&i.Status,
+		&i.Mode,
+		&i.SourceRunID,
+		&i.ReplayThroughSeq,
+		&i.ReplayReleased,
+		&i.Overrides,
+		&i.CaptureGroup,
+		&i.Launch,
+		&i.ProcessPid,
+		&i.ProcessStartTime,
+		&i.PolicyVersion,
+		&i.ToolCatalogRef,
+		&i.TraceID,
+		&i.SessionID,
+		&i.OutputRef,
+		&i.Error,
+		&i.LastCallAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
 const getProjectRun = `-- name: GetProjectRun :one
 SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs WHERE id = ?1 AND project_id = ?2
 `
