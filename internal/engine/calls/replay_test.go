@@ -169,7 +169,7 @@ func TestUseRecordedConsumesTheRecordedStep(t *testing.T) {
 	f.replay(t, 0)
 
 	agent := f.attach(t, "agent")
-	var waiting []journal.Gate
+	waiting := make([]journal.Gate, 0, 2)
 	for _, args := range []string{`{"pr": 8}`, `{"pr": 9}`} {
 		answer := f.begin(t, agent.mergeCall(args))
 		gate := f.gateOf(t, &answer)
