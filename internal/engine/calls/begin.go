@@ -637,6 +637,31 @@ func (b *beginning) openSpan(ctx context.Context, st *journal.Step, now time.Tim
 // inDoubtReason denies a call for a step in doubt that has no gate.
 const inDoubtReason = "This call may have run, but its result was lost. It does not run again. Check whether it took effect."
 
+// AskTheUser ends what an executor tells the agent of a call that stays denied, or waits on a
+// gate that it cannot hold: the same call gets the same answer until somebody finds out what
+// is true.
+const AskTheUser = "Do not call the tool again. Ask the user what to do."
+
+// The texts for the agent of a call that meets a write in doubt with an in_doubt gate.
+const (
+	// mayHaveRun says why the call is held: the earlier equal call is not this one.
+	mayHaveRun = "An equal call may have run before, and its result was lost. "
+	// checkIt keeps the agent from making the write another way, such as with another tool
+	// or other arguments, which no gate would catch.
+	checkIt = "Check whether it took effect, and do not do it another way."
+	// WaitsInDoubt is for a call that waits on the gate. An executor that cannot hold the call
+	// until the decision tells the agent this, and then AskTheUser.
+	WaitsInDoubt = mayHaveRun + "This call did not run: it waits for a decision in Continua. " + checkIt
+)
+
+// expiredReasons deny a call whose gate expired without a decision, and denies the call on
+// timeout, by the kind of the gate.
+var expiredReasons = map[journal.GateKind]string{
+	journal.GateKindApproval:   "This call did not run: nobody approved it in time.",
+	journal.GateKindDivergence: "This call did not run: it differs from the recorded run, and nobody decided in time.",
+	journal.GateKindInDoubt:    mayHaveRun + "Nobody decided in time, so this call does not run. " + checkIt,
+}
+
 // inDoubt answers a call that meets an equal write in doubt: it may have run, and its result
 // is lost (design 3.4). The write never runs again by itself:
 //
@@ -712,11 +737,18 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 	return Answer{}, fmt.Errorf("step %d of run %s has no answer for a caller: it is %s", st.Seq, st.RunID, st.Status)
 }
 
-// wait answers that the call waits on the gate of the step, as the gate is now.
+// wait answers that the call waits on the gate of the step, as the gate is now. A gate that
+// expired and denies on timeout waits for nothing any more: the call is denied.
 func (b *beginning) wait(ctx context.Context, st *journal.Step) (Answer, error) {
 	gate, err := b.tx.Gate(ctx, *st.GateID)
+	if err != nil {
+		return Answer{}, err
+	}
 	gate.ExpireOnRead(b.tx.Now())
-	return Answer{Step: *st, Action: ActionWait, Gate: &gate}, err
+	if gate.Status == journal.GateStatusExpired && gate.OnTimeout == journal.GateTimeoutDeny {
+		return deny(st, expiredReasons[gate.Kind]), nil
+	}
+	return Answer{Step: *st, Action: ActionWait, Gate: &gate}, nil
 }
 
 func deny(st *journal.Step, reason string) Answer {

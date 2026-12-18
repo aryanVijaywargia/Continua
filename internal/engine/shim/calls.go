@@ -179,14 +179,26 @@ func (s *shim) decide(c *call) {
 		reason := *answer.Reason
 		if !strings.HasSuffix(reason, calls.MakeAgain) {
 			// The same call gets the same answer until somebody finds out what is true.
-			reason += " Do not call the tool again. Ask the user what to do."
+			reason += " " + calls.AskTheUser
 		}
 		s.refuse(c, reason)
 	default:
-		// A gate: an approval (#588), or a call of a replay that its recording does not have
-		// (#590). The claim of a decision comes with #589; until then the shim cannot wait.
-		s.refuse(c, "This call did not run. It waits for a decision in Continua, and this version of the shim cannot wait for one.")
+		// A gate. The claim of a decision comes with #589; until then the shim cannot wait.
+		s.refuse(c, waitReason(answer.Gate))
 	}
+}
+
+// waitReason tells the agent why its call waits on the gate. An in_doubt gate holds an equal
+// write that may have run (#591): the agent must not make it another way.
+func waitReason(gate *contract.Gate) string {
+	switch {
+	case gate != nil && gate.Kind == contract.GateKindInDoubt:
+		return calls.WaitsInDoubt + " " + calls.AskTheUser
+	case gate != nil && gate.Kind == contract.GateKindDivergence:
+		return "This call did not run: it differs from the recorded run, and waits for a decision in Continua. " +
+			"This version of the shim cannot wait for one."
+	}
+	return "This call did not run. It waits for a decision in Continua, and this version of the shim cannot wait for one."
 }
 
 // maxRecounts is how often one call can move to another run before it fails. Continua finds

@@ -150,8 +150,9 @@ Know these limits:
   dies before it reports the result, or when it reports that the answer is lost, the step is
   `in_doubt`. The first equal call of the run opens a gate of kind `in_doubt` on the step, and
   that call and each later equal call wait on this gate: check the system that the tool writes
-  to. The agent gets an error that says that the call waits for a decision, because no caller
-  can hold a call until the decision yet. The process can still report the result late. That
+  to. The agent gets an error that says that the earlier call may have run, that it must not
+  make it another way, and that it must ask you, because no caller can hold a call until the
+  decision yet. When the gate expires, each equal call is denied with the same warning. The process can still report the result late. That
   cancels the gate, and an agent that then makes the call again gets this result, and the call
   does not run. A decision on the gate does not settle the step yet: when no result arrives,
   the call stays held in this run, also when you start the agent again. For an SDK step, this

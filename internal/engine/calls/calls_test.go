@@ -358,31 +358,65 @@ func TestRepeatedBegin(t *testing.T) {
 }
 
 // A repeated begin shows the gate of its step as every read does: expired once its time
-// passed, also before a write records it.
-func TestRepeatedBeginShowsAnExpiredGate(t *testing.T) {
+// passed, also before a write records it. A gate that denies on timeout holds nothing any
+// more, so the call is denied, with a reason for its kind of gate.
+func TestRepeatedBeginAfterTheGateExpired(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	f := newFixture(t, shortGrace)
-	c := f.attach(t, "shim").mergeCall(`{}`)
-	first := f.begin(t, c)
-	require.NoError(t, f.engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
-		gate, err := tx.InsertGate(ctx, &journal.Gate{
-			ProjectID: f.project, Kind: journal.GateKindApproval, Status: journal.GateStatusPending,
-			RunID: f.run.ID, Seq: first.Step.Seq, OriginRunID: f.run.ID, OnTimeout: journal.GateTimeoutDeny,
-			ExpiresAt: tx.Now(),
-		})
-		if err != nil {
-			return err
-		}
-		st := first.Step
-		st.Status, st.GateID = journal.StepStatusAwaitingGate, &gate.ID
-		_, err = tx.UpdateStep(ctx, &st)
-		return err
-	}))
+	tests := []struct {
+		name      string
+		kind      journal.GateKind
+		status    journal.StepStatus
+		onTimeout journal.GateTimeoutAction
+		want      calls.Action
+		reason    string
+	}{
+		{
+			name: "an approval that denies", kind: journal.GateKindApproval, status: journal.StepStatusAwaitingGate,
+			onTimeout: journal.GateTimeoutDeny, want: calls.ActionDeny, reason: "nobody approved it in time",
+		},
+		{
+			name: "an approval that allows", kind: journal.GateKindApproval, status: journal.StepStatusAwaitingGate,
+			onTimeout: journal.GateTimeoutAllow, want: calls.ActionWait,
+		},
+		{
+			name: "a divergence", kind: journal.GateKindDivergence, status: journal.StepStatusAwaitingGate,
+			onTimeout: journal.GateTimeoutDeny, want: calls.ActionDeny, reason: "differs from the recorded run",
+		},
+		{
+			name: "a write in doubt", kind: journal.GateKindInDoubt, status: journal.StepStatusInDoubt,
+			onTimeout: journal.GateTimeoutDeny, want: calls.ActionDeny, reason: "may have run before",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newFixture(t, shortGrace)
+			c := f.attach(t, "shim").mergeCall(`{}`)
+			first := f.begin(t, c)
+			require.NoError(t, f.engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+				gate, err := tx.InsertGate(ctx, &journal.Gate{
+					ProjectID: f.project, Kind: tt.kind, Status: journal.GateStatusPending,
+					RunID: f.run.ID, Seq: first.Step.Seq, OriginRunID: f.run.ID, OnTimeout: tt.onTimeout,
+					ExpiresAt: tx.Now(),
+				})
+				if err != nil {
+					return err
+				}
+				st := first.Step
+				st.Status, st.GateID = tt.status, &gate.ID
+				_, err = tx.UpdateStep(ctx, &st)
+				return err
+			}))
 
-	answer := f.begin(t, c)
-	assert.Equal(t, calls.ActionWait, answer.Action)
-	assert.Equal(t, journal.GateStatusExpired, answer.Gate.Status)
+			answer := f.begin(t, c)
+			assert.Equal(t, tt.want, answer.Action)
+			assert.Contains(t, answer.Reason, tt.reason)
+			if tt.want == calls.ActionWait {
+				assert.Equal(t, journal.GateStatusExpired, answer.Gate.Status)
+			}
+		})
+	}
 }
 
 // A client call id belongs to one call. Another call with it would get an answer that is
@@ -844,6 +878,10 @@ func TestACallInDoubtRunsAgainOnlyWhenItIsSafe(t *testing.T) {
 		{
 			name: "a rule that only the policy can check", first: merge,
 			policy: `{"servers": {"github": {"tools": [{"match": "merge", "idempotent": true, "when": {"path": "$.pr", "op": "==", "value": 1}}]}}}`,
+		},
+		{
+			name: "a rule with a when of null", first: merge, wantRun: true,
+			policy: `{"servers": {"github": {"tools": [{"match": "merge", "idempotent": true, "when": null}]}}}`,
 		},
 		{
 			name: "a rule before the idempotent one", first: merge,

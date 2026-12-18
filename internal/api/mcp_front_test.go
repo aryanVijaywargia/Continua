@@ -241,13 +241,15 @@ func TestMCPFrontCancelledWrite(t *testing.T) {
 
 			// Before 2026-07-28 the result can come after the cancel, and continua keeps it for
 			// the next equal call. Without it the outcome is unknown, and the call waits on an
-			// in_doubt gate, which the front cannot hold yet (#589).
+			// in_doubt gate, which the front cannot hold yet (#589): the model hears that the
+			// write may have run, and must not make it again.
 			text, isError := callText(t, session, "hold", "x")
 			assert.EqualValues(t, 1, f.writes.Load(), "the write runs once")
 			if !isError {
 				assert.Contains(t, text, "held x", "the recorded result")
 			} else {
-				assert.Contains(t, text, "It waits for a decision in Continua")
+				assert.Contains(t, text, "may have run")
+				assert.Contains(t, text, "Do not call the tool again")
 			}
 		})
 	}
