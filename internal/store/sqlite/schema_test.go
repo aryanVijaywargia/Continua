@@ -167,8 +167,8 @@ func postgresSchema(t *testing.T, pool *pgxpool.Pool) map[string]string {
 
 // sqliteSchema describes the platform tables of db. It leaves out the virtual table
 // fts_meta and its shadow tables, the search index that Postgres keeps in the
-// search_vector columns (#614), and the tables of the semantic index, which only this store
-// has (#618).
+// search_vector columns (#614), and the tables of the semantic index (#618) and of the
+// payload index (#624), which only this store has.
 func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 	t.Helper()
 	described := map[string]string{}
@@ -177,7 +177,7 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 		SELECT m.name, c.name, c.type, c."notnull", COALESCE(c.dflt_value, '')
 		FROM sqlite_schema AS m, pragma_table_info(m.name) AS c
 		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')
-		  AND m.name != 'schema_versions' AND m.name NOT LIKE 'span\_vec%' ESCAPE '\'`)
+		  AND m.name != 'schema_versions' AND m.name NOT LIKE 'span\_vec%' ESCAPE '\' AND m.name NOT LIKE 'fts\_payload%' ESCAPE '\'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -194,7 +194,7 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 		        FROM pragma_index_xinfo(il.name) AS x WHERE x.key)
 		FROM sqlite_schema AS m, pragma_index_list(m.name) AS il
 		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')
-		  AND m.name != 'schema_versions' AND m.name NOT LIKE 'span\_vec%' ESCAPE '\' AND il.origin != 'pk'`)
+		  AND m.name != 'schema_versions' AND m.name NOT LIKE 'span\_vec%' ESCAPE '\' AND m.name NOT LIKE 'fts\_payload%' ESCAPE '\' AND il.origin != 'pk'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -209,7 +209,7 @@ func sqliteSchema(t *testing.T, db *sql.DB) map[string]string {
 		SELECT m.name || '.' || f."from", f."table" || '.' || f."to" || ' ON DELETE ' || f.on_delete
 		FROM sqlite_schema AS m, pragma_foreign_key_list(m.name) AS f
 		WHERE m.name IN (SELECT name FROM pragma_table_list WHERE type = 'table')
-		  AND m.name NOT LIKE 'span\_vec%' ESCAPE '\'`)
+		  AND m.name NOT LIKE 'span\_vec%' ESCAPE '\' AND m.name NOT LIKE 'fts\_payload%' ESCAPE '\'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {

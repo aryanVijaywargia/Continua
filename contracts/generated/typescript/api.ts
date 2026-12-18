@@ -2993,7 +2993,7 @@ export interface components {
         SearchMode: "keyword" | "semantic" | "hybrid";
         /**
          * Format: double
-         * @description The part of the project's spans and traces that the semantic index has read. Under 1, semantic matches can be missing.
+         * @description The part of the project's spans and traces that the semantic index has read, or of its spans that the payload index has read (in_payloads). Under 1, matches can be missing.
          */
         SearchIndexCoverage: number;
         TraceSearchRequest: {
@@ -3044,6 +3044,11 @@ export interface components {
             /** @description Keywords or a part of a name, status message or span id; no NUL character */
             query: string;
             mode?: components["schemas"]["SearchMode"];
+            /**
+             * @description Match whole words of the query in the first 16 KiB of each span's input and output, ranked, instead of in names, status messages and ids. Keyword mode only, on the SQLite store. A search first indexes unread spans for up to 2 seconds; index_coverage gives the part read. When the project redacts secrets and personal data, the index holds the redacted text.
+             * @default false
+             */
+            in_payloads: boolean;
             filters?: components["schemas"]["SpanSearchFilter"][];
             /** @default 20 */
             limit: number;

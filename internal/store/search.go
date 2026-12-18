@@ -118,6 +118,11 @@ type SpanSearch struct {
 	// Unranked orders the spans newest first, not by rank, so the order does not tell where
 	// the Query matched.
 	Unranked bool
+	// InPayloads, which needs a PayloadStore, matches the words of the Query in the payload
+	// text that PayloadStore.IndexPayloads stored, and nowhere else. The text has the form
+	// that PayloadsRedacted names: an index of the other form finds no span.
+	InPayloads       bool
+	PayloadsRedacted bool
 }
 
 // Validate returns the conditions of s.Filters. It fails with ErrInvalidQuery, and with
@@ -125,6 +130,9 @@ type SpanSearch struct {
 func (s *SpanSearch) Validate() ([]Condition, error) {
 	if err := checkSearchText(s.Query); err != nil {
 		return nil, fmt.Errorf("%w: it %w", ErrInvalidQuery, err)
+	}
+	if s.InPayloads && s.Near != nil {
+		return nil, fmt.Errorf("%w: a search of payload text has no semantic mode", ErrInvalidQuery)
 	}
 	return ValidateSpanFilters(s.Filters)
 }
