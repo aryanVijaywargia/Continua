@@ -199,14 +199,21 @@ func (l *launch) follow(cmd *exec.Cmd, changes <-chan os.Signal) *commandEnd {
 		defer close(done)
 		_ = cmd.Wait() // the state has the result
 	}()
+	// stopped is true from when this process stops with the command until it passes the SIGCONT
+	// on. A change that comes in that time is old: the command is still stopped, and this
+	// process would stop again and wait for a SIGCONT that does not come (#744).
+	stopped := false
 	for {
 		select {
 		case got := <-l.signals:
 			if sig := got.(syscall.Signal); !sentToGroup(sig) {
 				_ = cmd.Process.Signal(sig) // it fails only when the command has ended
 			}
+			stopped = stopped && got != continueSignal
 		case <-changes:
-			stopWith(cmd.Process.Pid)
+			if !stopped {
+				stopped = stopWith(cmd.Process.Pid)
+			}
 		case <-done:
 			end := &commandEnd{code: cmd.ProcessState.ExitCode()}
 			if status := cmd.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() {
