@@ -3,6 +3,8 @@ package calls_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/proc"
 )
 
 // fork forks the fixture's run, and makes the fork the fixture's run. It returns the source.
@@ -24,6 +27,25 @@ func (f *fixture) fork(t *testing.T, fork *calls.Fork) journal.Run {
 }
 
 func through(n int64) *int64 { return &n }
+
+// self is the process of the test, which lives until the test ends.
+func self(t *testing.T) journal.Process {
+	t.Helper()
+	info, err := proc.Read(os.Getpid())
+	require.NoError(t, err)
+	return journal.Process{PID: int64(os.Getpid()), StartTime: info.Start}
+}
+
+// unboundWrite makes a write to the server from the executor of a shim that nothing binds to a
+// run, and returns its answer.
+func (f *fixture) unboundWrite(t *testing.T, id, server, args string) calls.Answer {
+	t.Helper()
+	c := f.connect(t, &journal.Executor{ID: id}).mergeCall(args)
+	c.Server = &server
+	answer, err := calls.Resolve(context.Background(), f.engine, f.project, c)
+	require.NoError(t, err)
+	return answer
+}
 
 // A fork through step N serves the N recorded results, and then runs live (#592).
 func TestAForkServesNRecordedResultsThenRunsLive(t *testing.T) {
@@ -201,6 +223,7 @@ func TestAnArmedReplayHoldsTheWritesOfUnboundShims(t *testing.T) {
 				require.Equal(t, calls.ActionWait, answer.Action, args)
 				assert.Equal(t, journal.GateKindApproval, answer.Gate.Kind)
 				assert.Equal(t, journal.GateStatusPending, answer.Gate.Status)
+				assert.Equal(t, fork.ID, answer.Gate.OriginRunID, "the gate names the armed replay")
 				assert.NotEqual(t, fork.ID, answer.Step.RunID, "the gate is in the run of the shim")
 				assert.NotEqual(t, source.ID, answer.Step.RunID)
 				assert.Equal(t, journal.StepStatusAwaitingGate, answer.Step.Status)
@@ -270,7 +293,7 @@ func TestBindAndReleaseARun(t *testing.T) {
 	live := f.run
 	f.fork(t, &calls.Fork{})
 
-	process, launch := journal.Process{PID: 7, StartTime: 3}, &journal.Launch{Argv: []string{"claude"}, Cwd: "/work"}
+	process, launch := self(t), &journal.Launch{Argv: []string{"claude"}, Cwd: "/work"}
 	bound, err := calls.BindRun(ctx, f.engine, f.project, f.run.ID, process, launch)
 	require.NoError(t, err)
 	assert.Equal(t, &process, bound.Process)
@@ -279,8 +302,9 @@ func TestBindAndReleaseARun(t *testing.T) {
 	again, err := calls.BindRun(ctx, f.engine, f.project, f.run.ID, process, nil)
 	require.NoError(t, err)
 	assert.Equal(t, bound, again)
-	_, err = calls.BindRun(ctx, f.engine, f.project, f.run.ID, journal.Process{PID: 8, StartTime: 3}, nil)
-	require.ErrorIs(t, err, calls.ErrNotArmed)
+	other := journal.Process{PID: process.PID, StartTime: process.StartTime + 1}
+	_, err = calls.BindRun(ctx, f.engine, f.project, f.run.ID, other, nil)
+	require.ErrorIs(t, err, calls.ErrNotArmed, "the run has a process that lives")
 	_, err = calls.BindRun(ctx, f.engine, f.project, live.ID, process, nil)
 	require.ErrorIs(t, err, calls.ErrNotArmed)
 
@@ -298,4 +322,106 @@ func TestBindAndReleaseARun(t *testing.T) {
 	f.endRun(t, f.project, f.run.ID)
 	_, err = calls.ReleaseRun(ctx, f.engine, f.project, f.run.ID)
 	require.ErrorIs(t, err, calls.ErrRunEnded)
+}
+
+// An arm that nobody will bind holds nothing: one whose `continua run --fork` process is gone,
+// one whose source run was deleted, and one whose replay set has no call of the server.
+func TestAStaleArmHoldsNothing(t *testing.T) {
+	t.Parallel()
+	gone := journal.Process{PID: 1 << 30, StartTime: 1}
+	tests := []struct {
+		name         string
+		fork         calls.Fork
+		deleteSource bool
+	}{
+		{name: "a process that is gone", fork: calls.Fork{Process: &gone}},
+		{name: "a source that was deleted", deleteSource: true},
+		{name: "through step 0", fork: calls.Fork{ThroughSeq: through(0)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			f.record(t, f.attach(t, "recorder").mergeCall(`{"pr": 1}`), `{"merged": 1}`)
+			source := f.fork(t, &tt.fork)
+			if tt.deleteSource {
+				f.exec(t, fmt.Sprintf(`DELETE FROM traces WHERE id = '%s'`, source.TraceID))
+			}
+			for i, server := range []string{"github", "slack"} {
+				answer := f.unboundWrite(t, fmt.Sprintf("shim %d", i), server, `{"pr": 2}`)
+				assert.Equal(t, calls.ActionExecute, answer.Action, server)
+			}
+			assert.Equal(t, journal.RunStatusArmed, f.detail(t).Status)
+		})
+	}
+
+	// The process of `continua run --fork` holds while it lives, and a new one can bind the run
+	// when it is gone.
+	f := newFixture(t, shortGrace)
+	f.record(t, f.attach(t, "recorder").mergeCall(`{"pr": 1}`), `{"merged": 1}`)
+	live := self(t)
+	f.run = f.fork(t, &calls.Fork{Process: &live})
+	assert.Equal(t, calls.ActionWait, f.unboundWrite(t, "shim", "github", `{"pr": 2}`).Action)
+	f.fork(t, &calls.Fork{Process: &gone})
+	bound, err := calls.BindRun(context.Background(), f.engine, f.project, f.run.ID, live, nil)
+	require.NoError(t, err)
+	assert.Equal(t, &live, bound.Process)
+}
+
+// A fork without through_seq replays the steps that its source has when it forks: a source that
+// still runs does not add to the set.
+func TestAForkReplaysTheStepsOfItsSourceAtTheFork(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	recorder := f.attach(t, "recorder")
+	f.record(t, recorder.mergeCall(`{"pr": 1}`), `{"merged": 1}`)
+	source := f.fork(t, &calls.Fork{})
+	fork := f.run
+	assert.Equal(t, int64(1), *fork.ReplayThroughSeq)
+
+	f.run = source
+	f.record(t, recorder.mergeCall(`{"pr": 2}`), `{"merged": 2}`)
+	f.run = fork
+	agent := f.attach(t, "agent")
+	assert.Equal(t, calls.ActionReplay, f.begin(t, agent.mergeCall(`{"pr": 1}`)).Action)
+	assert.Equal(t, calls.ActionExecute, f.begin(t, agent.mergeCall(`{"pr": 2}`)).Action, "an extra call")
+}
+
+// A run that replayed and went live is not the replay of an armed fork: its unbound writes wait
+// as those of a live run do.
+func TestAnArmedReplayHoldsTheWritesOfAReleasedReplay(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	f.record(t, f.attach(t, "recorder").mergeCall(`{"pr": 1}`), `{"merged": 1}`)
+	source := f.run
+	group := "pid:40:5"
+	f.fork(t, &calls.Fork{CaptureGroup: &group})
+	shim := f.connect(t, &journal.Executor{ID: "member", CaptureGroup: &group})
+	_, answer := shim.call(`{"pr": 1}`, nil)
+	require.Equal(t, calls.ActionReplay, answer.Action)
+	released := f.run
+	_, err := calls.ReleaseRun(context.Background(), f.engine, f.project, released.ID)
+	require.NoError(t, err)
+
+	f.run = source
+	f.fork(t, &calls.Fork{})
+	_, answer = shim.call(`{"pr": 2}`, nil)
+	require.Equal(t, calls.ActionWait, answer.Action)
+	assert.Equal(t, released.ID, answer.Step.RunID)
+	assert.Equal(t, f.run.ID, answer.Gate.OriginRunID)
+}
+
+// CONTINUA_RUN_ID binds an armed run only in the project of the shim: a shim of another project
+// does not end the arm.
+func TestAShimOfAnotherProjectDoesNotBindAFork(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	f.record(t, f.attach(t, "recorder").mergeCall(`{"pr": 1}`), `{"merged": 1}`)
+	f.fork(t, &calls.Fork{})
+	e, err := calls.RegisterExecutor(context.Background(), f.engine, f.otherProject(t), &journal.Executor{
+		ID: "other", Kind: journal.ExecutorKindShim, Cwd: "/work", RunID: &f.run.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, f.run.ID, *e.RunID)
+	assert.Equal(t, journal.RunStatusArmed, f.detail(t).Status)
 }

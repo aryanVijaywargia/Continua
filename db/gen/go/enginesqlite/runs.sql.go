@@ -172,58 +172,6 @@ func (q *Queries) EndRunTrace(ctx context.Context, arg EndRunTraceParams) error 
 	return err
 }
 
-const getArmedReplayOfServer = `-- name: GetArmedReplayOfServer :one
-SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
-WHERE engine_runs.project_id = ?1 AND engine_runs.status = 'armed'
-  AND engine_runs.mode = 'replay' AND engine_runs.replay_released = 0
-  AND (engine_runs.source_run_id IS NULL
-    OR (SELECT count(*) FROM engine_steps AS call
-        WHERE call.run_id = engine_runs.source_run_id AND call.server = ?2) > 0)
-ORDER BY engine_runs.id
-LIMIT 1
-`
-
-type GetArmedReplayOfServerParams struct {
-	ProjectID uuid.UUID
-	Server    *string
-}
-
-// The oldest armed run of the project that replays the calls of the server: its source run has
-// a call of the server, or was deleted, so that what it replays is not known (#592). A run
-// that went live (replay_released) replays nothing.
-func (q *Queries) GetArmedReplayOfServer(ctx context.Context, arg GetArmedReplayOfServerParams) (EngineRun, error) {
-	row := q.queryRow(ctx, q.getArmedReplayOfServerStmt, getArmedReplayOfServer, arg.ProjectID, arg.Server)
-	var i EngineRun
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.Origin,
-		&i.Name,
-		&i.RunKey,
-		&i.Status,
-		&i.Mode,
-		&i.SourceRunID,
-		&i.ReplayThroughSeq,
-		&i.ReplayReleased,
-		&i.Overrides,
-		&i.CaptureGroup,
-		&i.Launch,
-		&i.ProcessPid,
-		&i.ProcessStartTime,
-		&i.PolicyVersion,
-		&i.ToolCatalogRef,
-		&i.TraceID,
-		&i.SessionID,
-		&i.OutputRef,
-		&i.Error,
-		&i.LastCallAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.EndedAt,
-	)
-	return i, err
-}
-
 const getArmedRunOfGroup = `-- name: GetArmedRunOfGroup :one
 SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
 WHERE project_id = ?1 AND status = 'armed' AND capture_group = ?2
@@ -529,6 +477,73 @@ func (q *Queries) GetRunByTraceID(ctx context.Context, arg GetRunByTraceIDParams
 		&i.EndedAt,
 	)
 	return i, err
+}
+
+const listArmedReplaysOfServer = `-- name: ListArmedReplaysOfServer :many
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+WHERE engine_runs.project_id = ?1 AND engine_runs.status = 'armed'
+  AND engine_runs.mode = 'replay' AND engine_runs.replay_released = 0
+  AND EXISTS (SELECT 1 FROM engine_steps AS call
+    WHERE call.run_id = engine_runs.source_run_id AND call.server = ?2
+      AND (engine_runs.replay_through_seq IS NULL OR call.seq <= engine_runs.replay_through_seq))
+ORDER BY engine_runs.id
+`
+
+type ListArmedReplaysOfServerParams struct {
+	ProjectID uuid.UUID
+	Server    *string
+}
+
+// The armed runs of the project that replay a call of the server, the oldest first (#592): their
+// replay set has a call of the server. A run whose source run was deleted does not know its set,
+// and a run that went live (replay_released) replays nothing.
+func (q *Queries) ListArmedReplaysOfServer(ctx context.Context, arg ListArmedReplaysOfServerParams) ([]EngineRun, error) {
+	rows, err := q.query(ctx, q.listArmedReplaysOfServerStmt, listArmedReplaysOfServer, arg.ProjectID, arg.Server)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineRun{}
+	for rows.Next() {
+		var i EngineRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Origin,
+			&i.Name,
+			&i.RunKey,
+			&i.Status,
+			&i.Mode,
+			&i.SourceRunID,
+			&i.ReplayThroughSeq,
+			&i.ReplayReleased,
+			&i.Overrides,
+			&i.CaptureGroup,
+			&i.Launch,
+			&i.ProcessPid,
+			&i.ProcessStartTime,
+			&i.PolicyVersion,
+			&i.ToolCatalogRef,
+			&i.TraceID,
+			&i.SessionID,
+			&i.OutputRef,
+			&i.Error,
+			&i.LastCallAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listRuns = `-- name: ListRuns :many

@@ -1216,3 +1216,13 @@ func TestACallThatWaitsDoesNotRun(t *testing.T) {
 		})
 	}
 }
+
+// A write that an armed replay holds names the replay, so that the user knows what to release.
+func TestTheWaitOfAHeldWriteNamesTheReplay(t *testing.T) {
+	t.Parallel()
+	replay := uuid.New()
+	held := waitReason(&contract.Gate{Kind: contract.GateKindApproval, RunId: uuid.New(), OriginRunId: replay})
+	assert.Contains(t, held, replay.String())
+	own := uuid.New()
+	assert.NotContains(t, waitReason(&contract.Gate{Kind: contract.GateKindApproval, RunId: own, OriginRunId: own}), "replay")
+}

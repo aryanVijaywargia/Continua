@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/proc"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/ingest"
 )
@@ -24,7 +25,8 @@ var (
 
 // Fork is how a fork replays its source run (design 3.6).
 type Fork struct {
-	// ThroughSeq is the last source step to replay; nil is the whole source run, and 0 none.
+	// ThroughSeq is the last source step to replay; nil is the last step that the source run has
+	// now, and 0 none.
 	ThroughSeq *int64
 	// Overrides are the results that the fork serves in place of the recorded ones.
 	Overrides []Override
@@ -44,9 +46,10 @@ type Override struct {
 }
 
 // ForkRun makes an armed replay run of the project's run: its replay set is the source's steps
-// through f.ThroughSeq (#592). It has the mode replay and the source's policy version from the
-// start, so the calls hash as the source's did and the shim reads the recorded tool catalogs
-// from its first tools/list.
+// through f.ThroughSeq (#592), or through its last step now: a source that still runs does not
+// add to the set. It has the mode replay and the source's policy version from the start, so the
+// calls hash as the source's did and the shim reads the recorded tool catalogs from its first
+// tools/list.
 //
 // The run is armed until a caller binds to it (bind): a shim of the `continua run` process, a
 // shim with its id, the next run of its capture group, or a call with its id. While it is armed,
@@ -66,7 +69,8 @@ func ForkRun(
 			return err
 		}
 		if source.Status == journal.RunStatusArmed {
-			return fmt.Errorf("%w: run %s is armed and has no step yet: bind it to start it", ErrInvalidFork, source.ID)
+			return fmt.Errorf("%w: run %s is armed and has no step yet: bind it, as `continua run --fork %s` "+
+				"without --through does", ErrInvalidFork, source.ID, source.ID)
 		}
 		if f.Process != nil {
 			run, err = tx.RunByProcess(ctx, *f.Process)
@@ -77,9 +81,17 @@ func ForkRun(
 				return err
 			}
 		}
+		through := f.ThroughSeq
+		if through == nil {
+			last, err := tx.LastSeq(ctx, source.ID)
+			if err != nil {
+				return err
+			}
+			through = &last
+		}
 		fork := &journal.Run{
 			ProjectID: projectID, Origin: source.Origin, Name: source.Name, Status: journal.RunStatusArmed,
-			Mode: journal.RunModeReplay, SourceRunID: &source.ID, ReplayThroughSeq: f.ThroughSeq,
+			Mode: journal.RunModeReplay, SourceRunID: &source.ID, ReplayThroughSeq: through,
 			CaptureGroup: f.CaptureGroup, Launch: f.Launch, Process: f.Process, PolicyVersion: source.PolicyVersion,
 		}
 		if fork.Launch == nil {
@@ -155,11 +167,9 @@ func overrides(
 	return out, nil
 }
 
-// override returns the output that the run serves in place of the recorded step's, or nil.
+// override returns the output that the run serves in place of the recorded step's, or nil. The
+// recorded step is one of the run's replay set.
 func override(run *journal.Run, recorded *journal.Step) *journal.PayloadRef {
-	if run.SourceRunID == nil || *run.SourceRunID != recorded.RunID {
-		return nil
-	}
 	for i := range run.Overrides {
 		if run.Overrides[i].Seq == recorded.Seq {
 			return &run.Overrides[i].Output
@@ -169,8 +179,8 @@ func override(run *journal.Run, recorded *journal.Step) *journal.PayloadRef {
 }
 
 // BindRun binds the `continua run` process p to the project's armed run, which has no process
-// yet, such as a fork armed in the console (#592). The shims that the process starts join the
-// run. Binding the same process again changes nothing.
+// yet, such as a fork armed in the console, or a process that is gone (#592). The shims that the
+// process starts join the run. Binding the same process again changes nothing.
 func BindRun(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, p journal.Process, launch *journal.Launch,
 ) (run journal.Run, err error) {
@@ -181,7 +191,7 @@ func BindRun(
 			return err
 		case run.Process != nil && *run.Process == p:
 			return nil
-		case run.Status != journal.RunStatusArmed || run.Process != nil:
+		case run.Status != journal.RunStatusArmed || run.Process != nil && !proc.Gone(int(run.Process.PID), run.Process.StartTime):
 			return fmt.Errorf("run %s is %s: %w", run.ID, run.Status, ErrNotArmed)
 		}
 		run.Process = &p

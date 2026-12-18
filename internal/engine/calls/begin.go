@@ -686,7 +686,7 @@ func (b *beginning) inDoubt(ctx context.Context, st *journal.Step) (Answer, erro
 		}
 	}
 	if st.GateID == nil {
-		gate, err := b.openGate(ctx, st, journal.GateKindInDoubt, nil)
+		gate, err := b.openGate(ctx, st, journal.GateKindInDoubt, nil, st.RunID)
 		if err != nil {
 			return Answer{}, err
 		}
@@ -701,11 +701,14 @@ func (b *beginning) inDoubt(ctx context.Context, st *journal.Step) (Answer, erro
 	return b.answerFor(ctx, st)
 }
 
-// openGate opens a pending gate of this kind for the step, which holds it.
-func (b *beginning) openGate(ctx context.Context, st *journal.Step, kind journal.GateKind, candidates []int64) (journal.Gate, error) {
+// openGate opens a pending gate of this kind for the step, which holds it. origin is the run
+// that opened it: the run of the step, or the armed replay that holds the call (armed).
+func (b *beginning) openGate(
+	ctx context.Context, st *journal.Step, kind journal.GateKind, candidates []int64, origin uuid.UUID,
+) (journal.Gate, error) {
 	return b.tx.InsertGate(ctx, &journal.Gate{
 		ProjectID: b.run.ProjectID, Kind: kind, Status: journal.GateStatusPending,
-		RunID: st.RunID, Seq: st.Seq, OriginRunID: st.RunID, Server: st.Server,
+		RunID: st.RunID, Seq: st.Seq, OriginRunID: origin, Server: st.Server,
 		Tool: st.Tool, ArgsHash: st.ArgsHash, Input: st.Input, Candidates: candidates,
 		OnTimeout: journal.GateTimeoutDeny, ExpiresAt: b.tx.Now().Add(gateTimeout),
 	})

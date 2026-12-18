@@ -57,9 +57,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getActivePolicyStmt, err = db.PrepareContext(ctx, getActivePolicy); err != nil {
 		return nil, fmt.Errorf("error preparing query GetActivePolicy: %w", err)
 	}
-	if q.getArmedReplayOfServerStmt, err = db.PrepareContext(ctx, getArmedReplayOfServer); err != nil {
-		return nil, fmt.Errorf("error preparing query GetArmedReplayOfServer: %w", err)
-	}
 	if q.getArmedRunOfGroupStmt, err = db.PrepareContext(ctx, getArmedRunOfGroup); err != nil {
 		return nil, fmt.Errorf("error preparing query GetArmedRunOfGroup: %w", err)
 	}
@@ -152,6 +149,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.insertTakenCallStmt, err = db.PrepareContext(ctx, insertTakenCall); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertTakenCall: %w", err)
+	}
+	if q.listArmedReplaysOfServerStmt, err = db.PrepareContext(ctx, listArmedReplaysOfServer); err != nil {
+		return nil, fmt.Errorf("error preparing query ListArmedReplaysOfServer: %w", err)
 	}
 	if q.listGatesStmt, err = db.PrepareContext(ctx, listGates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListGates: %w", err)
@@ -292,11 +292,6 @@ func (q *Queries) Close() error {
 	if q.getActivePolicyStmt != nil {
 		if cerr := q.getActivePolicyStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getActivePolicyStmt: %w", cerr)
-		}
-	}
-	if q.getArmedReplayOfServerStmt != nil {
-		if cerr := q.getArmedReplayOfServerStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing getArmedReplayOfServerStmt: %w", cerr)
 		}
 	}
 	if q.getArmedRunOfGroupStmt != nil {
@@ -452,6 +447,11 @@ func (q *Queries) Close() error {
 	if q.insertTakenCallStmt != nil {
 		if cerr := q.insertTakenCallStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertTakenCallStmt: %w", cerr)
+		}
+	}
+	if q.listArmedReplaysOfServerStmt != nil {
+		if cerr := q.listArmedReplaysOfServerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listArmedReplaysOfServerStmt: %w", cerr)
 		}
 	}
 	if q.listGatesStmt != nil {
@@ -639,7 +639,6 @@ type Queries struct {
 	deleteUnreferencedPayloadsStmt *sql.Stmt
 	endRunTraceStmt                *sql.Stmt
 	getActivePolicyStmt            *sql.Stmt
-	getArmedReplayOfServerStmt     *sql.Stmt
 	getArmedRunOfGroupStmt         *sql.Stmt
 	getDeniedCallStmt              *sql.Stmt
 	getExecutorStmt                *sql.Stmt
@@ -671,6 +670,7 @@ type Queries struct {
 	insertPolicyStmt               *sql.Stmt
 	insertStepStmt                 *sql.Stmt
 	insertTakenCallStmt            *sql.Stmt
+	listArmedReplaysOfServerStmt   *sql.Stmt
 	listGatesStmt                  *sql.Stmt
 	listOpenWritesStmt             *sql.Stmt
 	listReplayCandidatesStmt       *sql.Stmt
@@ -715,7 +715,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteUnreferencedPayloadsStmt: q.deleteUnreferencedPayloadsStmt,
 		endRunTraceStmt:                q.endRunTraceStmt,
 		getActivePolicyStmt:            q.getActivePolicyStmt,
-		getArmedReplayOfServerStmt:     q.getArmedReplayOfServerStmt,
 		getArmedRunOfGroupStmt:         q.getArmedRunOfGroupStmt,
 		getDeniedCallStmt:              q.getDeniedCallStmt,
 		getExecutorStmt:                q.getExecutorStmt,
@@ -747,6 +746,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertPolicyStmt:               q.insertPolicyStmt,
 		insertStepStmt:                 q.insertStepStmt,
 		insertTakenCallStmt:            q.insertTakenCallStmt,
+		listArmedReplaysOfServerStmt:   q.listArmedReplaysOfServerStmt,
 		listGatesStmt:                  q.listGatesStmt,
 		listOpenWritesStmt:             q.listOpenWritesStmt,
 		listReplayCandidatesStmt:       q.listReplayCandidatesStmt,

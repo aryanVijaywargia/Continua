@@ -116,18 +116,17 @@ SET status = sqlc.arg(status),
     version = version + 1
 WHERE id = sqlc.arg(trace_id);
 
--- name: GetArmedReplayOfServer :one
--- The oldest armed run of the project that replays the calls of the server: its source run has
--- a call of the server, or was deleted, so that what it replays is not known (#592). A run
--- that went live (replay_released) replays nothing.
+-- name: ListArmedReplaysOfServer :many
+-- The armed runs of the project that replay a call of the server, the oldest first (#592): their
+-- replay set has a call of the server. A run whose source run was deleted does not know its set,
+-- and a run that went live (replay_released) replays nothing.
 SELECT * FROM engine_runs
 WHERE engine_runs.project_id = sqlc.arg(project_id) AND engine_runs.status = 'armed'
   AND engine_runs.mode = 'replay' AND engine_runs.replay_released = 0
-  AND (engine_runs.source_run_id IS NULL
-    OR (SELECT count(*) FROM engine_steps AS call
-        WHERE call.run_id = engine_runs.source_run_id AND call.server = sqlc.arg(server)) > 0)
-ORDER BY engine_runs.id
-LIMIT 1;
+  AND EXISTS (SELECT 1 FROM engine_steps AS call
+    WHERE call.run_id = engine_runs.source_run_id AND call.server = sqlc.arg(server)
+      AND (engine_runs.replay_through_seq IS NULL OR call.seq <= engine_runs.replay_through_seq))
+ORDER BY engine_runs.id;
 
 -- name: GetArmedRunOfGroup :one
 -- The oldest armed run of the project that waits for the next run of the capture group.

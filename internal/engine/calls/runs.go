@@ -18,13 +18,16 @@ import (
 // RegisterExecutor stores the executor e. Without a RunID it gets the run of the nearest
 // `continua run` process in its process chain: an agent does not always give the
 // CONTINUA_RUN_ID of its environment to the MCP servers that it starts. Either run is fixed
-// for the executor, and an armed run is bound from then on (#592).
+// for the executor, and an armed run is bound from then on (#592): the run of the process
+// chain, or the run of the RunID in the project of the request, projectID. A run of another
+// project stays armed: the calls of the executor fail there (ErrOtherProject).
 func RegisterExecutor(
-	ctx context.Context, engine *supervisor.Supervisor, e *journal.Executor,
+	ctx context.Context, engine *supervisor.Supervisor, projectID uuid.UUID, e *journal.Executor,
 ) (executor journal.Executor, err error) {
 	err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 		var run journal.Run
 		var err error
+		chained := false
 		if e.RunID != nil {
 			if run, err = tx.Run(ctx, *e.RunID); err != nil {
 				return err
@@ -38,10 +41,12 @@ func RegisterExecutor(
 			if err != nil {
 				return err
 			}
-			e.RunID = &run.ID
+			e.RunID, chained = &run.ID, true
 		}
 		if e.RunID != nil {
 			e.RunBinding = journal.RunBindingFixed
+		}
+		if chained || e.RunID != nil && run.ProjectID == projectID {
 			if err := bind(ctx, tx, &run); err != nil {
 				return err
 			}

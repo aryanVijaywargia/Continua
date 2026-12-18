@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/proc"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
@@ -581,7 +583,10 @@ func TestForkReleaseAndBind(t *testing.T) {
 	assert.Equal(t, released, postOK[Run](t, f, forkPath+"/release", ``))
 
 	armed := postOK[ForkRunResponse](t, f, sourcePath+"/fork", `{}`).Run
-	bound := postOK[Run](t, f, "/v1/runs/"+armed.Id.String()+"/bind", `{"process":{"pid":7,"start_time":1700000000000}}`)
+	self, err := proc.Read(os.Getpid())
+	require.NoError(t, err)
+	bound := postOK[Run](t, f, "/v1/runs/"+armed.Id.String()+"/bind",
+		fmt.Sprintf(`{"process":{"pid":%d,"start_time":%d}}`, os.Getpid(), self.Start))
 	assert.Equal(t, RunStatusArmed, bound.Status, "a shim binds it, not the process")
 
 	for _, tt := range []struct {
@@ -594,7 +599,7 @@ func TestForkReleaseAndBind(t *testing.T) {
 		{"/v1/runs/" + uuid.NewString() + "/fork", `{}`, "not_found", http.StatusNotFound},
 		{sourcePath + "/release", ``, "run_not_replay", http.StatusConflict},
 		{sourcePath + "/bind", `{"process":{"pid":7,"start_time":1}}`, "run_not_armed", http.StatusConflict},
-		{"/v1/runs/" + armed.Id.String() + "/bind", `{"process":{"pid":8,"start_time":1}}`, "run_not_armed", http.StatusConflict},
+		{"/v1/runs/" + armed.Id.String() + "/bind", `{"process":{"pid":8,"start_time":1}}`, "run_not_armed", http.StatusConflict}, // its process lives
 	} {
 		rec := call(f.router, http.MethodPost, tt.path, tt.body)
 		assert.Equal(t, tt.status, rec.Code, "%s %s: %s", tt.path, tt.body, rec.Body.String())
