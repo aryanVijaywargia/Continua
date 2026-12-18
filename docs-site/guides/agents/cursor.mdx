@@ -97,6 +97,6 @@ can end while the editor stays. Continua finds the run of each call by
   Cursor started again within 10 minutes is the same agent process to Continua, and an equal
   call runs again. We do not know which MCP version Cursor uses.
 
-A call that may have run, but whose result is lost, is denied in its run, with a message that
-tells the model to check and to ask you. The limits of the
+A call that may have run, but whose result is lost, does not run again in its run: it waits on
+a gate of kind `in_doubt`, and the model gets an error that says so. The limits of the
 [Claude Code guide](/guides/agents/claude-code#start-again-without-a-second-write) apply too.

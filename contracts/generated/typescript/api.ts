@@ -682,10 +682,10 @@ export interface paths {
          *
          *     A repeated begin with the same `client_call_id` makes no new step and changes
          *     nothing. It answers for the step as it is: `execute` while the step runs,
-         *     `replay` once it has a result, `wait` while it waits on a gate, and `deny` for a
-         *     call that was denied, failed without a result, was abandoned or superseded, is
-         *     `in_doubt`, or was taken over by a later pass. Only claimCall takes a gate's
-         *     decision.
+         *     `replay` once it has a result, `wait` while it waits on a gate or is `in_doubt`
+         *     with an `in_doubt` gate, and `deny` for a call that was denied, failed without a
+         *     result, was abandoned or superseded, is `in_doubt` without a gate, or was taken
+         *     over by a later pass. Only claimCall takes a gate's decision.
          *
          *     A pass is one life of an agent process, with all its MCP sessions, each of which has
          *     its own executor (see `pass_id`). A new pass of the run replays the history of the
@@ -703,7 +703,8 @@ export interface paths {
          *        another pass for it any more. Rule 6 is next.
          *     3. A gone agent left a step with the same arguments and `occurrence`. A recorded
          *        result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
-         *        read that has neither runs again.
+         *        read that has neither runs again. A write that is `in_doubt` is held as in
+         *        rule 6.
          *     4. A gone agent left an outcome for the same arguments at another `occurrence`. The
          *        call gets the oldest one.
          *     5. The call has a `step_name`, and a gone agent left a step with this name and
@@ -711,10 +712,16 @@ export interface paths {
          *        with `diverged`. A read that runs again runs with the new arguments. This rule
          *        ends for a name when the pass gets `execute` for a new step with it, or `deny`
          *        by rule 6.
-         *     6. The call is a write that may have run. It gets `deny`: while an equal write of
-         *        the run is `in_doubt`, also when the executor of that one is attached again;
-         *        when another call of the pass got the outcome of this one by rule 5; and after
-         *        the pass was denied for the same `step_name`.
+         *     6. The call is a write that may have run. While an equal write of the run is
+         *        `in_doubt`, also when the executor of that one is attached again, the call gets
+         *        `wait` on the gate of kind `in_doubt` of that step: a user checks the target
+         *        system and decides. The first call that meets the step opens the gate, and each
+         *        later one waits on the same gate. A result that comes later cancels the gate
+         *        while it is `pending`. When the run's policy marks the tool `idempotent` and the
+         *        arguments are those that ran, the step runs again instead, with no gate, as a
+         *        read does: `execute` with the same `idempotency_key` and the next `attempt`.
+         *        The call gets `deny` when another call of the pass got the outcome of this one
+         *        by rule 5, and after the pass was denied for the same `step_name`.
          *     7. The call gets `execute`, as a new step.
          *
          *     Two passes whose executors have the same `capture_group`, or one that is `unknown`,
@@ -722,16 +729,21 @@ export interface paths {
          *     a call that it wants. So the call gets `deny`, and the next equal call of the pass
          *     gets the outcome by rule 1.
          *
+         *     A tool is `idempotent` when the first rule of the run's policy whose `match` names
+         *     it says `idempotent: true` and has no `when`: the rules of the MCP server for an MCP
+         *     tool, and those of the server `sdk` for an SDK tool or step. The MCP
+         *     `idempotentHint` and the begin itself cannot say it.
+         *
          *     Calls are equal when they have the same call key and arguments. For rule 6, two
          *     calls with one `step_name` are equal with any arguments. A pass that completed a
          *     write with `outcome_unknown`, or any call with `undelivered`, counts as denied for
-         *     it. So does a pass whose executor withdrew the call (withdrawCall): an answer that
+         *     it. So does a pass whose call got `wait` on an `in_doubt` gate. So does a pass whose executor withdrew the call (withdrawCall): an answer that
          *     the agent did not get does not use up the outcome. An abandoned step did not run,
          *     so no rule gives it to a call.
          *
          *     A denied call stays denied when it is repeated. A write without an outcome stays
          *     `in_doubt` in each later pass too, so a new pass does not help before the outcome
-         *     arrives.
+         *     arrives or a user decides on its gate.
          *
          *     A replay run (`mode: replay`) serves the recorded steps of its source run up to
          *     `replay_through_seq`, its replay set, before rule 7: a replay never repeats a
@@ -830,16 +842,17 @@ export interface paths {
          *     An `error` says that the upstream refused the call, and the step becomes `failed`.
          *     A caller that lost the answer, because the upstream died or the connection broke,
          *     sends `outcome_unknown` with the `error`: the call may have run, so a write becomes
-         *     `in_doubt`. While it is, the server denies each equal call of the run. A result that
-         *     comes later still settles it, and then the next equal call of the pass gets that
-         *     result. A read becomes `failed`.
+         *     `in_doubt`, not `failed`. While it is, each equal call of the run waits on its
+         *     `in_doubt` gate, or runs it again when the tool is `idempotent` (see beginCall). A
+         *     result that comes later still settles it, cancels its pending gate, and then the
+         *     next equal call of the pass gets that result. A read becomes `failed`.
          *
          *     Only the caller that holds the step can complete it, named by `client_call_id`;
          *     another one gets `409` with code `call_not_held`. A repeated request changes
          *     nothing and returns the step. The executor needs no attachment, so it can still
          *     report a result after it closed the attachment or lost it. Such a late result
-         *     settles a step that is `in_doubt`. The server records it also when the run has
-         *     ended.
+         *     settles a step that is `in_doubt`, and cancels its `in_doubt` gate while that is
+         *     `pending`. The server records it also when the run has ended.
          *
          *     A result over 8 MiB does not fail the call. The step completes, and the journal
          *     keeps the start of the result in its place: `output.truncated` is true. The
@@ -873,7 +886,7 @@ export interface paths {
          *     claimCall. The step must be `running`, or `in_doubt` because the caller lost its
          *     attachment. It becomes `abandoned`, which a retry treats as not run: the same call
          *     gets a new step, or what an earlier pass left for it. A `consumed` gate becomes
-         *     `approved` again. A repeated request changes nothing and returns the step. A step
+         *     `approved` again, and a pending `in_doubt` gate of the step `cancelled`. A repeated request changes nothing and returns the step. A step
          *     that the caller completed with `outcome_unknown` went upstream, so it stays
          *     `in_doubt` and the request gets `409 call_not_held`.
          *
@@ -4376,10 +4389,20 @@ export interface components {
             executor_id: string;
             client_call_id: string;
         };
-        /** @enum {string} */
+        /**
+         * @description `approval`: the policy asks for an approval. `divergence`: a write of a replay that
+         *     its recording does not have. `in_doubt`: a write that may have run and has no
+         *     result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
+         *     the result arrives before a decision.
+         *
+         * @enum {string}
+         */
         GateKind: "approval" | "divergence" | "in_doubt";
         /**
-         * @description An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+         * @description An `approved` gate becomes `consumed` when a call claims it, and `approved` again
+         *     when that call is abandoned. A gate is `cancelled` when its run is cancelled, and a
+         *     pending `in_doubt` gate when its step gets its result.
+         *
          * @enum {string}
          */
         GateStatus: "pending" | "approved" | "rejected" | "expired" | "cancelled" | "consumed";
