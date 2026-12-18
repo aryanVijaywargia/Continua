@@ -185,10 +185,11 @@ func (l *launch) create() (syscall.Signal, error) {
 }
 
 // fork binds the process to the run to fork when it is armed and has no process, as one that
-// the console armed, and else forks the run.
+// the console armed, and else forks the run. With --through it only forks: an armed run has a
+// replay set of its own, and continua refuses to fork it.
 func (l *launch) fork(ctx context.Context, create *contract.CreateRunRequest, run *contract.Run) error {
 	path := "/v1/runs/" + l.cfg.Fork.String()
-	if create.Process != nil {
+	if create.Process != nil && l.cfg.Through == nil {
 		err := l.send(ctx, true, path+"/bind", &contract.BindRunRequest{Process: *create.Process, Launch: create.Launch}, run)
 		var answered *apiError
 		if !errors.As(err, &answered) || answered.code != "run_not_armed" {

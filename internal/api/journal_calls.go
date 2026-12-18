@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/shim"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 )
 
@@ -406,12 +408,18 @@ func (s *Server) ForkRun(w http.ResponseWriter, r *http.Request, id RunId) {
 }
 
 // launchCommand returns the shell command that starts the agent of the run's launch on the
-// armed run, or nil for a run without a launch.
+// armed run, in its working directory when it has one. It is nil for a run without a launch, and
+// for one with an argument that was not recorded (shim.Hidden): that command would run as it is.
 func launchCommand(run *journal.Run) *string {
-	if run.Launch == nil || len(run.Launch.Argv) == 0 {
+	if run.Launch == nil || len(run.Launch.Argv) == 0 ||
+		slices.ContainsFunc(run.Launch.Argv, func(arg string) bool { return strings.Contains(arg, shim.Hidden) }) {
 		return nil
 	}
-	words := []string{"cd", shellQuote(run.Launch.Cwd), "&&", "continua", "run", "--fork", run.ID.String(), "--"}
+	var words []string
+	if run.Launch.Cwd != "" {
+		words = []string{"cd", shellQuote(run.Launch.Cwd), "&&"}
+	}
+	words = append(words, "continua", "run", "--fork", run.ID.String(), "--")
 	for _, arg := range run.Launch.Argv {
 		words = append(words, shellQuote(arg))
 	}

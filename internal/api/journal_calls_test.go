@@ -606,3 +606,15 @@ func TestForkReleaseAndBind(t *testing.T) {
 		assert.Equal(t, tt.code, decodeJSONBody[Error](t, rec).Code, tt.path)
 	}
 }
+
+// A launch command runs as it is: it has a cd only with a working directory, and there is none
+// for a launch with an argument that the run did not record.
+func TestLaunchCommand(t *testing.T) {
+	t.Parallel()
+	run := &journal.Run{ID: uuid.New()}
+	assert.Nil(t, launchCommand(run), "no launch")
+	run.Launch = &journal.Launch{Argv: []string{"claude", "-p", "hi"}}
+	assert.Equal(t, "continua run --fork "+run.ID.String()+" -- claude -p hi", *launchCommand(run))
+	run.Launch.Argv = []string{"claude", "--api-key=[HIDDEN]"}
+	assert.Nil(t, launchCommand(run), "an argument that was not recorded")
+}

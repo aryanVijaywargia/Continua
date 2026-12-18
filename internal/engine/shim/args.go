@@ -9,8 +9,9 @@ import (
 	"github.com/continua-ai/continua/internal/ai/redact"
 )
 
-// hidden is what continua shows in place of a part of the upstream that can be a secret.
-const hidden = "[HIDDEN]"
+// Hidden is what continua shows in place of a part of a command that can be a secret: of an
+// upstream, or of the launch of `continua run`.
+const Hidden = "[HIDDEN]"
 
 var (
 	// assignment is NAME=VALUE or --flag=VALUE.
@@ -48,7 +49,7 @@ func shownArgs(argv []string) []string {
 		case i == 0:
 			shown[i] = arg
 		case namesSecret(argv[i-1]) && !strings.HasPrefix(arg, "--"):
-			shown[i] = hidden
+			shown[i] = Hidden
 		default:
 			shown[i] = shownArg(arg)
 		}
@@ -62,14 +63,14 @@ func shownArg(arg string) string {
 		isVariable := !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "/") || envFlag.MatchString(name)
 		switch {
 		case !plain(name):
-			return hidden
+			return Hidden
 		case isVariable || secretName(name):
-			return name + "=" + hidden
+			return name + "=" + Hidden
 		}
 		return name + "=" + shownValue(value)
 	}
 	if hasValue(arg) {
-		return arg[:2] + hidden
+		return arg[:2] + Hidden
 	}
 	return shownValue(arg)
 }
@@ -86,7 +87,7 @@ func shownValue(value string) string {
 	case plain(value):
 		return value
 	}
-	return hidden
+	return Hidden
 }
 
 // shownURL hides the user, the query and the fragment of a URL, and a host or a path that
@@ -94,23 +95,23 @@ func shownValue(value string) string {
 func shownURL(text string) string {
 	u, err := url.Parse(text)
 	if err != nil {
-		return hidden
+		return Hidden
 	}
 	shown := u.Scheme + "://"
 	if u.User != nil {
-		shown += hidden + "@"
+		shown += Hidden + "@"
 	}
 	if !plain(u.Host) {
-		return shown + hidden
+		return shown + Hidden
 	}
 	shown += u.Host
 	if path := u.EscapedPath(); plain(path) {
 		shown += path
 	} else {
-		shown += "/" + hidden
+		shown += "/" + Hidden
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		shown += "?" + hidden
+		shown += "?" + Hidden
 	}
 	return shown
 }

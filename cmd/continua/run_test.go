@@ -539,8 +539,20 @@ func TestRunAFork(t *testing.T) {
 			if tt.name == "an armed fork" {
 				require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPost,
 					server+"/v1/runs/"+source.Id.String()+"/fork", `{"through_seq":3}`, &armed))
-				assert.Contains(t, *armed.LaunchCommand, "continua run --fork "+armed.Run.Id.String()+" -- ")
+				// The launch did not record the temporary path of the counter, which looks like a
+				// secret: a command with [HIDDEN] in it would not run.
+				assert.Nil(t, armed.LaunchCommand)
 				flags = []string{"--fork", armed.Run.Id.String()}
+				// An armed run has its replay set: --through cannot change it, and the command
+				// does not start.
+				self, err := os.Executable()
+				require.NoError(t, err)
+				a := startAgent(t, nil, "run", "agent", flags[0], flags[1], "--through", "2", "--", self, tt.environment, "one,two", path)
+				for line := range a.lines {
+					assert.Fail(t, "the command started", line)
+				}
+				assert.NotZero(t, a.exit())
+				assert.Contains(t, a.stderr.String(), "without --through")
 			}
 			assert.Equal(t, printed, runAgent(t, path, tt.environment, flags...))
 			assert.Equal(t, []string{"one", "one", "two", "two", "two"}, linesOf(path))
@@ -593,12 +605,15 @@ func TestAnArmedForkHoldsAnUnboundShim(t *testing.T) {
 
 	unbound := startWrapped(t, server, "", wrapArgs(t)...)
 	unbound.call(1, "append_line", appendArgs(path, "two"))
-	assert.Contains(t, unbound.nextResult(1, true), "waits for a decision in Continua")
+	held := unbound.nextResult(1, true)
+	assert.Contains(t, held, "waits for a decision in Continua")
+	assert.Contains(t, held, armed.Run.Id.String(), "the text names the run to release")
 	assert.Equal(t, []string{"one"}, linesOf(path), "the call did not go upstream")
 	var pending api.GateList
 	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/gates?status=pending", "", &pending))
 	require.Len(t, pending.Gates, 1)
 	assert.Equal(t, api.GateKindApproval, pending.Gates[0].Kind)
+	assert.Equal(t, armed.Run.Id, pending.Gates[0].OriginRunId, "the gate names the armed run")
 
 	var cancelled api.Run
 	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPost, server+"/v1/runs/"+armed.Run.Id.String()+"/cancel", "", &cancelled))
