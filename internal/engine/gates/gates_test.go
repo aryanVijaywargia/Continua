@@ -199,15 +199,17 @@ func TestADecisionKeepsTheHolderOfAnAdoption(t *testing.T) {
 	assert.Equal(t, decided, f.gate(t, g.ID))
 }
 
-// A decision on a gate whose time passed records the expiry and fails with the gate.
-// So does a decision on a cancelled gate.
+// A decision on a gate whose time passed records the expiry and fails with the gate,
+// also after a cancel of its run. A decision on a cancelled gate fails too.
 func TestADecisionOnAClosedGate(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	expired := f.openGate(t, journal.GateKindApproval, 0)
 	cancelled := f.openGate(t, journal.GateKindApproval, time.Hour)
+	// The cancel of the run leaves the gate that expired before it expired.
 	_, err := calls.EndRun(context.Background(), f.engine, f.project, f.run.ID, &calls.RunEnd{Status: journal.RunStatusCancelled})
 	require.NoError(t, err)
-	expired := f.openGate(t, journal.GateKindApproval, 0)
+	assert.Equal(t, journal.GateStatusExpired, f.gate(t, expired.ID).Status)
 
 	for g, want := range map[*journal.Gate]journal.GateStatus{
 		&expired: journal.GateStatusExpired, &cancelled: journal.GateStatusCancelled,
@@ -364,12 +366,13 @@ func TestWait(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		g := f.openGate(t, journal.GateKindApproval, time.Hour)
-		waited := make(chan journal.Gate)
+		waited, parked := make(chan journal.Gate), gates.Parked(g.ID)
 		go func() {
 			got, err := gates.Wait(ctx, f.engine, f.project, g.ID, long)
 			assert.NoError(t, err)
 			waited <- got
 		}()
+		<-parked
 		decided, err := f.decide(&g, gates.Decision{ID: "d1", Verdict: journal.GateVerdictReject})
 		require.NoError(t, err)
 		assert.Equal(t, decided, <-waited)
@@ -379,12 +382,13 @@ func TestWait(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		g := f.openGate(t, journal.GateKindApproval, time.Hour)
-		waited := make(chan journal.Gate)
+		waited, parked := make(chan journal.Gate), gates.Parked(g.ID)
 		go func() {
 			got, err := gates.Wait(ctx, f.engine, f.project, g.ID, long)
 			assert.NoError(t, err)
 			waited <- got
 		}()
+		<-parked
 		_, err := calls.EndRun(ctx, f.engine, f.project, f.run.ID, &calls.RunEnd{Status: journal.RunStatusCancelled})
 		require.NoError(t, err)
 		assert.Equal(t, journal.GateStatusCancelled, (<-waited).Status)

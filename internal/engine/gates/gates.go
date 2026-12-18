@@ -197,6 +197,10 @@ func (d *Decision) record(
 	return decision, nil
 }
 
+// parked runs when a wait has read its gate pending and waits for a change. Tests use it
+// to decide only once the wait waits.
+var parked = func(uuid.UUID) {}
+
 // Wait waits until the project's gate with this id is no longer pending, or expires, and
 // returns it. It returns the pending gate when wait passes first, and when the server
 // stops. It changes nothing, and wakes only when a transaction that changed a gate
@@ -211,12 +215,16 @@ func Wait(
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	for {
+		// Every commit that changes any gate wakes every wait, and each wait reads its gate
+		// again. That is on purpose: one local operator decides few gates, and a wait per
+		// gate would need a registry that each write path keeps.
 		changes := engine.GateChanges()
 		g, err := reads.GetGate(ctx, projectID, id)
 		if err != nil || g.Status != journal.GateStatusPending {
 			return g, err
 		}
 		expiry := time.NewTimer(time.Until(g.ExpiresAt))
+		parked(id)
 		select {
 		case <-changes:
 		case <-expiry.C:
