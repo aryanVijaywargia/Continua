@@ -1888,7 +1888,7 @@ class ForkOverride(BaseModel):
 class ForkRunRequest(BaseModel):
     through_seq: int | None = Field(
         None,
-        description="The last source step to replay. Absent means the whole run, and 0 no step.",
+        description="The last source step to replay, and 0 no step. Absent means the last step that the\nsource run has now: a source that still runs does not add to the set.\n",
         ge=0,
     )
     overrides: list[ForkOverride] | None = None
@@ -2217,7 +2217,8 @@ class Gate(BaseModel):
     )
     seq: int
     origin_run_id: UUID = Field(
-        ..., description="The run that opened the gate. Adoption does not change it."
+        ...,
+        description="The run that opened the gate. Adoption does not change it. For an `approval` gate\nthat an armed fork opened to hold the write of a shim without a run of its own, it is\nthe fork: bind, release or cancel it to end the hold.\n",
     )
     server: str | None = None
     tool: str | None = None
@@ -3058,7 +3059,7 @@ class ForkRunResponse(BaseModel):
     run: Run
     launch_command: str | None = Field(
         None,
-        description="The shell command that starts the agent on the fork with `continua run --fork`, in\nthe recorded working directory. `[HIDDEN]` stands for each argument that the source\nrun did not record. Absent when the source run has no recorded launch.\n",
+        description="The shell command that starts the agent on the fork with `continua run --fork`, in\nthe recorded working directory when there is one. Absent when the run has no recorded\nlaunch, and when an argument of the launch was not recorded (`[HIDDEN]`): then run\n`continua run --fork <id> -- <command>` with the command.\n",
     )
 
 
@@ -3246,7 +3247,7 @@ class RunDigestCall(BaseModel):
     )
     source_seq: int | None = Field(
         None,
-        description="The step of the source run whose result a `replayed` call served",
+        description="The step of the source run whose result a `replayed` call served, or that a `use_recorded` decision on the call's gate chose",
     )
     gate: RunDigestGate | None = None
     undo_state: UndoState | None = Field(None, description="Absent for `none`")

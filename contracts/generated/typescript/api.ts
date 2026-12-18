@@ -582,11 +582,13 @@ export interface paths {
          *
          *     The run stays `armed` until a caller binds to it, and is `open` from then on: a shim with
          *     its id in `CONTINUA_RUN_ID`, a shim under its `process`, the next run of its
-         *     `capture_group`, or a call with its id. While it is armed, a write of an MCP server of
-         *     the source run, from a shim that nothing binds to a run, waits on an `approval` gate in
-         *     its own run and does not go upstream. `continua run --fork` sends `process` and ends the
-         *     run when its command exits, which also ends the arm. A fork with the `process` of a
-         *     `continua run` that has a live fork of this run already returns that fork.
+         *     `capture_group`, or a call with its id. While it is armed, a write to an MCP server that
+         *     the replay set calls, from a shim that nothing binds to a run, waits on an `approval` gate
+         *     in its own run whose `origin_run_id` is the fork, and does not go upstream. A fork that
+         *     went live, a fork whose source run was deleted, and a fork whose `process` is gone hold
+         *     nothing. `continua run --fork` sends `process` and ends the run when its command exits,
+         *     which also ends the arm. A fork with the `process` of a `continua run` that has a live
+         *     fork of this run already returns that fork. An armed run cannot be forked: bind it.
          *
          *     The response has the command that starts the agent on the new run. `undo_after` is
          *     not implemented yet and answers `501`.
@@ -634,7 +636,8 @@ export interface paths {
         /**
          * Bind a `continua run` process to an armed run
          * @description For a fork or replay run that is `armed` with no process, such as one armed in
-         *     the console: `continua run --fork` with the id of the armed run sends it. A shim whose
+         *     the console, or with a process that is gone: `continua run --fork` with the id of the
+         *     armed run sends it, unless it has `--through`. A shim whose
          *     process chain has this process joins the run, and the run becomes `open`. The
          *     binding ends when `continua run` calls finishRun. Binding the same process again
          *     changes nothing; a run that is not armed, or that has another process, gets `409` with
@@ -4076,7 +4079,7 @@ export interface components {
             diverged?: boolean;
             /**
              * Format: int64
-             * @description The step of the source run whose result a `replayed` call served
+             * @description The step of the source run whose result a `replayed` call served, or that a `use_recorded` decision on the call's gate chose
              */
             source_seq?: number;
             gate?: components["schemas"]["RunDigestGate"];
@@ -4135,7 +4138,9 @@ export interface components {
         ForkRunRequest: {
             /**
              * Format: int64
-             * @description The last source step to replay. Absent means the whole run, and 0 no step.
+             * @description The last source step to replay, and 0 no step. Absent means the last step that the
+             *     source run has now: a source that still runs does not add to the set.
+             *
              */
             through_seq?: number;
             overrides?: components["schemas"]["ForkOverride"][];
@@ -4155,8 +4160,9 @@ export interface components {
         ForkRunResponse: {
             run: components["schemas"]["Run"];
             /** @description The shell command that starts the agent on the fork with `continua run --fork`, in
-             *     the recorded working directory. `[HIDDEN]` stands for each argument that the source
-             *     run did not record. Absent when the source run has no recorded launch.
+             *     the recorded working directory when there is one. Absent when the run has no recorded
+             *     launch, and when an argument of the launch was not recorded (`[HIDDEN]`): then run
+             *     `continua run --fork <id> -- <command>` with the command.
              *      */
             launch_command?: string;
         };
@@ -4487,7 +4493,10 @@ export interface components {
             seq: number;
             /**
              * Format: uuid
-             * @description The run that opened the gate. Adoption does not change it.
+             * @description The run that opened the gate. Adoption does not change it. For an `approval` gate
+             *     that an armed fork opened to hold the write of a shim without a run of its own, it is
+             *     the fork: bind, release or cancel it to end the hold.
+             *
              */
             origin_run_id: string;
             server?: string;
