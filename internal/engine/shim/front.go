@@ -372,7 +372,7 @@ func (f *Front) session(w http.ResponseWriter, r *http.Request, route Route, m *
 		_ = json.Unmarshal(m.params, &params)
 		agent := agentKey(route, r, params.ClientInfo)
 		if route.RunKey != "" {
-			f.restart(agent)
+			f.restart(&agent)
 		}
 		s, ok = f.start(w, r, route, m, func(s *frontSession) {
 			s.id, s.agent = uuid.NewString(), agent
@@ -431,11 +431,11 @@ func agentKey(route Route, r *http.Request, info *contract.ClientInfo) sharedKey
 // earlier sessions would live on until they are idle, and their executors with them, so the
 // new pass would run again the calls that the earlier one made (#585). After the end, those
 // calls are of an agent that is gone, and the new pass gets their outcomes.
-func (f *Front) restart(agent sharedKey) {
+func (f *Front) restart(agent *sharedKey) {
 	f.mu.Lock()
 	var ended []*frontSession
 	for id, s := range f.sessions {
-		if s.agent == agent {
+		if s.agent == *agent {
 			delete(f.sessions, id)
 			ended = append(ended, s)
 		}
@@ -530,6 +530,8 @@ func (f *Front) exchange(w http.ResponseWriter, r *http.Request, s *frontSession
 	if created {
 		w.Header().Set(sessionHeader, s.id)
 	}
+	// An exchange that did not leave gave its client the answer, if it had one.
+	defer s.conn.ended(ex, false)
 	s.shim.fromAgent(withID(m.line, m.id, id))
 	// A tool call can last longer than the write timeout of the server.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})

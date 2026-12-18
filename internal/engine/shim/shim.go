@@ -146,9 +146,10 @@ type agent interface {
 	// relay sends a message of the upstream that came with the response to the request with
 	// the idKey related, or with no response for "".
 	relay(line []byte, related string)
-	// answer sends the answer to a tools/call. It calls lost when the agent does not get it,
-	// as far as the shim can tell: the HTTP front saw its client leave first.
-	answer(line []byte, lost func())
+	// answer sends the answer to a tools/call. It calls end once, with lost true when the
+	// agent did not get it as far as the shim can tell: the HTTP front saw its client leave
+	// first. Until then the next equal call of the pass waits.
+	answer(line []byte, end func(lost bool))
 	// waitForRoom holds back a fast upstream while the agent has a lot to read.
 	waitForRoom()
 	// close returns when the agent has read every message, or ctx ends. No message goes to
@@ -402,9 +403,10 @@ func (s *shim) fromAgent(line []byte) {
 			if !c.cancelSent() {
 				return // the upstream does not know the request
 			}
-			// It stays in flight, because a result can still come. Nobody waits for it: without
-			// one, the step is in doubt when the shim ends.
+			// It stays in flight, because a result can still come. Nobody waits for it, but the
+			// next equal call does.
 			s.finish(c)
+			s.awaitLate(c)
 		}
 	case methodInitialize:
 		s.link.identify(m.initializedBy())

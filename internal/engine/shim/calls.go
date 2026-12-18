@@ -39,6 +39,8 @@ type call struct {
 	unread <-chan sentBegin
 	// finished ends the wait of the shim for an answer, once.
 	finished sync.Once
+	// settled is closed when continua has the end of the call that came from the upstream.
+	settled chan struct{}
 
 	mu              sync.Mutex
 	sent, cancelled bool
@@ -89,7 +91,7 @@ func (s *shim) callTool(m *message) {
 	}
 	id, meta := string(m.id), m.meta()
 	c := &call{
-		message: *m, meta: meta, key: key, arrived: time.Now(),
+		message: *m, meta: meta, key: key, arrived: time.Now(), settled: make(chan struct{}),
 		request: contract.CallBeginRequest{
 			ExecutorId: s.executorID, PassId: s.passID, JsonrpcId: &id,
 			Kind: contract.CallKindMcp, Server: &s.cfg.Server, Tool: &tool, Args: args, TraceContext: meta.traceContext(),
@@ -361,10 +363,12 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 	if answer.Reason != nil {
 		result = withNote(result, "Continua: "+*answer.Reason)
 	}
-	s.agent.answer(resultLine(c.id, result), func() {
-		recorded := &step{run: answer.RunId, seq: answer.Seq}
-		s.passes.keep(c.begun, recorded)
-		s.giveBack(c.begun, recorded)
+	s.agent.answer(resultLine(c.id, result), func(lost bool) {
+		if lost {
+			recorded := &step{run: answer.RunId, seq: answer.Seq}
+			s.passes.keep(c.begun, recorded)
+			s.giveBack(c.begun, recorded)
+		}
 	})
 	s.drop(c)
 }
@@ -443,7 +447,7 @@ func (s *shim) awaitRecords(c *call) bool {
 func (s *shim) answered(c *call, m *message) {
 	st, cancelled := c.state()
 	// The error of a cancelled call does not say whether the call ran. Its step stays
-	// running, so it is in doubt when the shim ends.
+	// running, and awaitLate puts it in doubt.
 	if st == nil || cancelled && m.result == nil {
 		s.agent.write(m.line)
 		s.finish(c)
@@ -556,8 +560,10 @@ func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) 
 
 // settle records the end of a call and then gives the agent its answer. When continua is
 // away the agent does not wait for it: settle goes on until continua has the record. It
-// does not wait for the agent.
+// does not wait for the agent. The next equal call of the pass waits until the agent got the
+// answer or lost it, since a lost answer is recorded again.
 func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool) error, answer []byte) {
+	release := s.passes.hold(c.key)
 	s.records.add()
 	go func() {
 		defer s.records.done()
@@ -567,16 +573,53 @@ func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool
 		cancel()
 		changed := !undelivered && s.undelivered(c)
 		undelivered = undelivered || changed
-		if undelivered {
-			s.agent.answer(answer, func() {})
-		} else {
-			s.agent.answer(answer, func() { s.lost(c, record) })
-		}
+		s.agent.answer(answer, func(lost bool) {
+			if lost && !undelivered {
+				s.lost(c, record)
+			}
+			release()
+		})
 		s.finish(c)
 		if changed && err == nil {
 			err = record(s.ctx, undelivered)
 		}
 		s.persist(s.endOf(c), func(ctx context.Context) error { return record(ctx, undelivered) }, err)
+		close(c.settled)
+	}()
+}
+
+// lateWait is how long the result of a cancelled call can take before the next equal call
+// learns that the call is in doubt.
+const lateWait = time.Second
+
+// awaitLate handles a call that the agent cancelled after it went upstream. Its result can
+// still come, and continua records it then: the next equal call of the pass gets it. Until
+// then the next equal call waits (awaitRecords), and would run again. So after lateWait
+// without the result, the shim records that the call is in doubt, and the next equal call is
+// denied until the result comes. The end of the session puts the call in doubt too.
+func (s *shim) awaitLate(c *call) {
+	st, _ := c.state()
+	if st == nil {
+		return // continua does not have the call
+	}
+	release := s.passes.hold(c.key)
+	s.records.add()
+	go func() {
+		defer s.records.done()
+		defer release()
+		select {
+		case <-c.settled:
+			return
+		case <-s.attached.Done():
+			return
+		case <-time.After(min(lateWait, s.beginWait/2)):
+		}
+		text := fmt.Sprintf("The agent cancelled the call after it went to the MCP server %s, and the result did not "+
+			"come. The call may have run.", s.cfg.Server)
+		unknown := true
+		record := s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown})
+		again := func(ctx context.Context) error { return record(ctx, true) }
+		s.persist(s.endOf(c), again, again(s.ctx))
 	}()
 }
 
@@ -818,7 +861,8 @@ func (p *passes) hold(key string) (release func()) {
 		once.Do(func() {
 			p.mu.Lock()
 			defer p.mu.Unlock()
-			if h.n--; h.n == 0 {
+			h.n--
+			if h.n == 0 {
 				delete(p.holds, key)
 				close(h.done)
 			}

@@ -44,8 +44,8 @@ type exchange struct {
 	// the request by another id, which is unique in the session.
 	clientID       json.RawMessage
 	clientKey, key string
-	// lost is called when the answer of the shim, the final line, does not reach the client.
-	lost func()
+	// end is called once the answer of the shim, the final line, reached the client or not.
+	end func(lost bool)
 }
 
 // frontConn is the agent of a shim in the HTTP front: the requests of its clients, each
@@ -114,12 +114,19 @@ func (c *frontConn) leave(ex *exchange) {
 		c.unread -= len(line)
 	}
 	ex.lines = nil
-	lost := ex.lost // set with the answer
-	ex.lost = nil
 	c.room.Broadcast()
 	c.mu.Unlock()
-	if lost != nil {
-		lost()
+	c.ended(ex, true)
+}
+
+// ended tells the shim whether the client of the request got its answer, once.
+func (c *frontConn) ended(ex *exchange, lost bool) {
+	c.mu.Lock()
+	end := ex.end // set with the answer
+	ex.end = nil
+	c.mu.Unlock()
+	if end != nil {
+		end(lost)
 	}
 }
 
@@ -199,17 +206,17 @@ func (c *frontConn) relay(line []byte, related string) {
 	c.send(line, related, nil)
 }
 
-func (c *frontConn) answer(line []byte, lost func()) {
-	if !c.send(line, "", lost) {
-		lost()
+func (c *frontConn) answer(line []byte, end func(lost bool)) {
+	if !c.send(line, "", end) {
+		end(true)
 	}
 }
 
 // send passes a message to the stream that it belongs to: an answer ends the stream of its
 // request, a message that came with the response to a request goes to the stream of that
 // request, and any other one to the stream of the session. It returns false for an answer
-// that no client waits for any more. lost goes with the answer to its request.
-func (c *frontConn) send(line []byte, related string, lost func()) (sent bool) {
+// that no client waits for any more. end goes with the answer to its request.
+func (c *frontConn) send(line []byte, related string, end func(lost bool)) (sent bool) {
 	m := parseMessage(line)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -223,7 +230,7 @@ func (c *frontConn) send(line []byte, related string, lost func()) (sent bool) {
 		}
 		c.forget(ex)
 		c.push(ex.stream, withID(line, m.id, ex.clientID))
-		ex.final, ex.lost = true, lost
+		ex.final, ex.end = true, end
 		return true
 	}
 	if ex := c.exchanges[related]; ex != nil {

@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -249,6 +250,50 @@ func TestRemoteCancelWithoutSession(t *testing.T) {
 	s.end()
 	assert.Empty(t, server.received(methodCancelled))
 	assert.Empty(t, f.sent("abandon"))
+}
+
+// Before 2026-07-28 a call that the agent cancelled after it went upstream can still get its
+// result. The next equal call waits for it. Without it, the shim records that the call is in
+// doubt before that call begins, so continua does not run it again in silence (#585).
+func TestRemoteCancelInSession(t *testing.T) {
+	f := newFakeContinua(t)
+	gone := make(chan struct{})
+	server := newSessionServer(t, func(w http.ResponseWriter, r *http.Request, m *message) {
+		if m.method == methodToolsCall && string(m.id) == "1" {
+			events(w, ": working\n\n")
+			<-gone // no result
+			return
+		}
+		answerJSON(w, m, doneResult)
+	}, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMethodNotAllowed) })
+	s := startShim(t, f, server.URL)
+	s.send(initializeLine)
+	s.next()
+	s.send(initializedLine)
+	s.call(1)
+	require.Eventually(t, func() bool { return len(server.received(methodToolsCall)) == 1 }, testTimeout, time.Millisecond)
+	s.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
+	s.call(2)
+	assert.Equal(t, doneLine(2), s.next())
+
+	end := requireSent[completeRequest](t, f, "complete", 2)
+	assert.NotNil(t, end.Result, "the second call")
+	f.mu.Lock()
+	var ops []string
+	for _, r := range f.requests {
+		if r.op == "begin" || r.op == "complete" {
+			ops = append(ops, r.op)
+		}
+	}
+	first := f.sentLocked("complete")[0]
+	f.mu.Unlock()
+	assert.Equal(t, []string{"begin", "complete", "begin", "complete"}, ops, "the second call begins after the record")
+	var unknown completeRequest
+	require.NoError(t, json.Unmarshal(first.body, &unknown))
+	assert.True(t, *unknown.OutcomeUnknown)
+	assert.True(t, *unknown.Undelivered)
+	close(gone)
+	s.end()
 }
 
 // A call that gets no answer is abandoned when it did not run for sure. Otherwise its
