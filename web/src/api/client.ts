@@ -1110,6 +1110,8 @@ export async function fetchRuns(params: {
   status?: RunStatus;
   /** The exact name of the runs. */
   name?: string;
+  /** Leaves out the output, launch, overrides and tool catalog of each run. */
+  metadataOnly?: boolean;
   limit: number;
   offset: number;
 }): Promise<RunList> {
@@ -1118,6 +1120,7 @@ export async function fetchRuns(params: {
     offset: String(params.offset),
     ...(params.status ? { status: params.status } : {}),
     ...(params.name !== undefined ? { name: params.name } : {}),
+    ...(params.metadataOnly ? { metadata_only: 'true' } : {}),
   });
   return fetchAPI<RunList>(`/v1/runs?${query}`);
 }

@@ -281,6 +281,7 @@ describe('fork actions on the steps of a run', () => {
       (url) => url.searchParams.get('status') === 'armed'
     );
     expect(list.searchParams.get('name')).toBe('release-agent');
+    expect(list.searchParams.get('metadata_only')).toBe('true');
 
     await user.click(forks.getByRole('button', { name: `Release fork ${ARMED_ID}` }));
     await waitFor(() => expect(getRequests(fetchMock, `/v1/runs/${ARMED_ID}/release`)).toHaveLength(1));
@@ -411,6 +412,55 @@ describe('the gate dialog', () => {
 
     expect(gates.getByText('Decision: Use the recorded result (recorded step 3)')).toBeInTheDocument();
     expect(gates.queryByRole('button', { name: /^Decide/ })).toBeNull();
+  });
+
+  it('picks another candidate when a new read of the run no longer has the picked one', async () => {
+    const run = forkRun([gate()]);
+    let decisions = 0;
+    serve({
+      runs: [SOURCE, run],
+      decide: () => {
+        decisions += 1;
+        if (decisions > 1) {
+          return jsonResponse(gate({ status: 'approved' }));
+        }
+        // A later hit used step 2 meanwhile.
+        run.gates = [gate({ candidates: [3] })];
+        return jsonResponse(
+          { code: 'invalid_request', message: 'invalid decision: step 3 used recorded step 2 already' },
+          400
+        );
+      },
+    });
+    const { dialog, user } = await openGate([gate()]);
+    await dialog.findByRole('table', { name: 'Argument diff' });
+
+    await user.click(dialog.getByRole('button', { name: 'Decide' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('used recorded step 2 already');
+    await waitFor(() =>
+      expect(dialog.queryByRole('radio', { name: 'Step 2 github/create_issue' })).toBeNull()
+    );
+    expect(dialog.getByRole('radio', { name: 'Step 3 github/create_issue' })).toBeChecked();
+    await user.click(dialog.getByRole('button', { name: 'Decide' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const bodies = fetchMock.mock.calls
+      .filter(([input]) => readRequestUrl(input as RequestInput).includes('/decision'))
+      .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as { candidate_seq: number });
+    expect(bodies.map((body) => body.candidate_seq)).toEqual([2, 3]);
+  });
+
+  it('keeps Tab inside the dialog', async () => {
+    serve({ runs: [SOURCE, forkRun([gate({ kind: 'approval', candidates: undefined })])] });
+    const { dialog, user } = await openGate([gate()]);
+    const close = dialog.getByRole('button', { name: 'Close' });
+    const decide = dialog.getByRole('button', { name: 'Decide' });
+
+    decide.focus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(decide).toHaveFocus();
   });
 
   it('does not offer to use a recorded result when no candidate is left', async () => {

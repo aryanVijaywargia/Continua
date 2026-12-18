@@ -1,4 +1,4 @@
-import type { GateKind, GateVerdict } from '../../api/client';
+import type { Gate, GateKind, GateVerdict } from '../../api/client';
 
 /** One verdict that the server takes on a gate of some kind, as the dialog offers it. */
 export interface GateChoice {
@@ -65,6 +65,14 @@ export const GATE_CHOICES: Record<GateKind, readonly GateChoice[]> = {
     REJECT,
   ],
 };
+
+/** "github/create_issue", or the tool alone, or "step N" for a gate without one. */
+export function gateToolName(gate: Gate): string {
+  if (gate.server) {
+    return `${gate.server}/${gate.tool ?? ''}`;
+  }
+  return gate.tool ?? `step ${gate.seq}`;
+}
 
 export const GATE_KIND_LABELS: Record<GateKind, string> = {
   approval: 'Approval',

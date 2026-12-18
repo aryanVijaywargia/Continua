@@ -5,6 +5,7 @@ import { Btn } from '../../components/DebuggerKit';
 import { DateTime } from '../../components/ui/DateTime';
 import { ENGINE_RUNS_POLL_MS, plural } from '../engineRuns/engineRunsView';
 import { queryErrorMessage } from '../traceDetail/queryError';
+import { forkCommandPrefix } from './journalRunsView';
 
 /** The most armed runs with the name of a run that the panel reads to find its forks. */
 const ARMED_FORKS_LIMIT = 200;
@@ -44,6 +45,19 @@ function ReleaseButton({ run }: { run: Run }) {
   );
 }
 
+/** How to start an agent on an armed fork without a launch command. */
+export function ForkStartHint({ runId }: { runId: string }) {
+  return (
+    <>
+      <code className="font-mono [overflow-wrap:anywhere]">
+        {forkCommandPrefix(runId)}&lt;command&gt;
+      </code>
+      , or set <code className="font-mono">CONTINUA_RUN_ID={runId}</code> in the environment of the
+      agent
+    </>
+  );
+}
+
 /** Where a replay run comes from, how far it replays, and its Release action. */
 export function ForkLineage({ run, runTo }: { run: Run; runTo: (runId: string) => To }) {
   if (run.mode !== 'replay') {
@@ -68,9 +82,7 @@ export function ForkLineage({ run, runTo }: { run: Run; runTo: (runId: string) =
       </p>
       {run.status === 'armed' ? (
         <p className="m-0 text-fg-2">
-          No agent has joined this fork yet. Start one with{' '}
-          <code className="font-mono">continua run --fork {run.id} -- &lt;command&gt;</code>, or set{' '}
-          <code className="font-mono">CONTINUA_RUN_ID={run.id}</code> in its environment.
+          No agent has joined this fork yet. Start one with <ForkStartHint runId={run.id} />.
         </p>
       ) : null}
       {run.replay_released ? (
@@ -92,7 +104,14 @@ export function ArmedForks({ run, runTo }: { run: Run; runTo: (runId: string) =>
   // A fork has the name of its source; the list has no filter by source.
   const query = useQuery({
     queryKey: ['journal-forks', run.id, run.name],
-    queryFn: () => fetchRuns({ status: 'armed', name: run.name, limit: ARMED_FORKS_LIMIT, offset: 0 }),
+    queryFn: () =>
+      fetchRuns({
+        status: 'armed',
+        name: run.name,
+        metadataOnly: true,
+        limit: ARMED_FORKS_LIMIT,
+        offset: 0,
+      }),
     enabled: run.status !== 'armed',
     refetchInterval: ENGINE_RUNS_POLL_MS,
   });

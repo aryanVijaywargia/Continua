@@ -63,3 +63,8 @@ export function stepHasOutcome(step: RunStep): boolean {
     (step.status === 'completed' || step.status === 'replayed' || step.status === 'failed')
   );
 }
+
+/** The start of the command that starts an agent on an armed fork; the agent's command follows. */
+export function forkCommandPrefix(runId: string): string {
+  return `continua run --fork ${runId} -- `;
+}

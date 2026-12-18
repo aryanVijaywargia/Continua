@@ -12,7 +12,7 @@ import { JsonViewer } from '../../components/JsonViewer';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ActionDialog, JsonField } from './ActionDialog';
 import { argumentDiff } from './argumentDiff';
-import { GATE_CHOICES, GATE_KIND_LABELS } from './gateChoices';
+import { GATE_CHOICES, GATE_KIND_LABELS, gateToolName } from './gateChoices';
 import { parseJson } from './jsonText';
 import { runStepName } from './journalRunsView';
 import { useJournalRun } from './useJournalRun';
@@ -38,7 +38,16 @@ function newDecisionId(): string {
  * gate's kind. For a divergence gate it shows how the call's arguments differ from those of the
  * recorded step that is picked.
  */
-export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void }) {
+export function GateDialog({
+  gate,
+  onClose,
+  sourceRunId,
+}: {
+  gate: Gate;
+  onClose: () => void;
+  /** The source run of the gate's run, whose steps are the candidates. */
+  sourceRunId: string | undefined;
+}) {
   const queryClient = useQueryClient();
   const choices = GATE_CHOICES[gate.kind];
   const candidates = gate.candidates ?? [];
@@ -46,7 +55,10 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
     // use_recorded needs a candidate: without one the first choice is the next.
     choices.find((choice) => choice.verdict !== 'use_recorded' || candidates.length > 0)!.verdict
   );
-  const [candidateSeq, setCandidateSeq] = useState<number | undefined>(candidates[0]);
+  const [pickedSeq, setCandidateSeq] = useState<number | undefined>(candidates[0]);
+  // A poll can take the picked candidate away: a later hit or decision used it.
+  const candidateSeq =
+    pickedSeq !== undefined && candidates.includes(pickedSeq) ? pickedSeq : candidates[0];
   const [resultText, setResultText] = useState('');
   const [comment, setComment] = useState('');
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -84,11 +96,9 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
     mutation.mutate(request);
   };
 
-  const tool = gate.server ? `${gate.server}/${gate.tool ?? ''}` : (gate.tool ?? `step ${gate.seq}`);
-
   return (
     <ActionDialog
-      title={`${GATE_KIND_LABELS[gate.kind]}: ${tool}`}
+      title={`${GATE_KIND_LABELS[gate.kind]}: ${gateToolName(gate)}`}
       onClose={onClose}
       onSubmit={submit}
       footer={
@@ -109,7 +119,7 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
           callArgs={callArgs.value}
           candidateSeq={candidateSeq}
           candidates={candidates}
-          originRunId={gate.origin_run_id}
+          sourceRunId={sourceRunId}
           onPick={setCandidateSeq}
         />
       ) : (
@@ -191,24 +201,23 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
 
 /**
  * The recorded steps that a divergence gate's call can use, and the argument diff between the
- * call and the one that is picked. The candidates are steps of the source run of the run that
- * opened the gate.
+ * call and the one that is picked. The candidates are steps of the source run of the gate's run,
+ * as the server reads them.
  */
 function CandidateDiff({
   callArgs,
   candidateSeq,
   candidates,
   onPick,
-  originRunId,
+  sourceRunId,
 }: {
   callArgs: unknown;
   candidateSeq: number | undefined;
   candidates: number[];
   onPick: (seq: number) => void;
-  originRunId: string;
+  sourceRunId: string | undefined;
 }) {
-  const origin = useJournalRun(originRunId);
-  const source = useJournalRun(origin.data?.source_run_id);
+  const source = useJournalRun(sourceRunId);
   const steps = new Map((source.data?.steps ?? []).map((step) => [step.seq, step]));
   const picked = candidateSeq === undefined ? undefined : steps.get(candidateSeq);
 
@@ -240,9 +249,9 @@ function CandidateDiff({
           );
         })}
       </fieldset>
-      {source.error || origin.error ? (
+      {source.error ? (
         <p className="m-0 text-xs text-err">
-          Could not load the recording: {queryErrorMessage(source.error ?? origin.error)}
+          Could not load the recording: {queryErrorMessage(source.error)}
         </p>
       ) : picked ? (
         <ArgumentDiff callArgs={callArgs} step={picked} />
@@ -273,7 +282,12 @@ function ArgumentDiff({ callArgs, step }: { callArgs: unknown; step: RunStep }) 
       </p>
     );
   }
-  const show = (value: unknown) => (value === undefined ? '—' : JSON.stringify(value));
+  // A long value scrolls in its cell.
+  const show = (value: unknown) => (
+    <div className="max-h-24 overflow-y-auto">
+      {value === undefined ? '—' : JSON.stringify(value)}
+    </div>
+  );
   return (
     <table aria-label="Argument diff" className="w-full border-collapse font-mono text-xs">
       <thead>

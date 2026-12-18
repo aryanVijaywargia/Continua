@@ -14,7 +14,8 @@ import { Btn } from '../../components/DebuggerKit';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ActionDialog, JsonField } from './ActionDialog';
 import { formatJson, parseJson } from './jsonText';
-import { runStepName } from './journalRunsView';
+import { forkCommandPrefix, runStepName } from './journalRunsView';
+import { ForkStartHint } from './RunForks';
 import { usePayloadValue } from './usePayloadValue';
 
 /**
@@ -163,7 +164,6 @@ function ForkArmed({
   runTo: (runId: string) => To;
 }) {
   const forkId = fork.run.id;
-  const manualCommand = `continua run --fork ${forkId} -- `;
 
   return (
     <ActionDialog
@@ -216,22 +216,13 @@ function ForkArmed({
           <p className="m-0">
             The server gives no launch command: this run has no recorded command, or a part of
             the command was not recorded because it can hold a secret. Start the agent on the fork
-            yourself:
+            yourself with <ForkStartHint runId={forkId} />.
           </p>
-          <div className="flex items-center gap-2">
-            <code className="flex-1 font-mono [overflow-wrap:anywhere]">
-              {manualCommand}&lt;command&gt;
-            </code>
-            <CopyButton
-              className="text-xs text-accent hover:underline"
-              idleLabel="Copy"
-              value={manualCommand}
-            />
-          </div>
-          <p className="m-0">
-            Or set <code className="font-mono">CONTINUA_RUN_ID={forkId}</code> in the environment
-            of the agent.
-          </p>
+          <CopyButton
+            className="self-start text-xs text-accent hover:underline"
+            idleLabel="Copy the start of the command"
+            value={forkCommandPrefix(forkId)}
+          />
         </section>
       )}
       {run.origin === 'gateway' ? (

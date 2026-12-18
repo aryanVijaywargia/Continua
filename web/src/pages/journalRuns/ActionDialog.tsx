@@ -1,9 +1,38 @@
-import { useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { X } from 'lucide-react';
 
+const FOCUSABLE =
+  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/** Keeps Tab and Shift+Tab inside the dialog: from its last control to its first, and back. */
+function keepFocusInside(dialog: HTMLElement, event: KeyboardEvent<HTMLElement>) {
+  const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
+  if (focusable.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey && (active === first || active === dialog)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 /**
- * A modal dialog of the run panel. It takes the focus when it opens and gives it back when it
- * closes; Escape closes it. With onSubmit its body is a form.
+ * A modal dialog of the run panel. It takes the focus when it opens, keeps it inside while it
+ * is open, and gives it back when it closes; Escape closes it. With onSubmit its body is a form.
  */
 export function ActionDialog({
   children,
@@ -60,6 +89,8 @@ export function ActionDialog({
           if (event.key === 'Escape') {
             event.stopPropagation();
             onClose();
+          } else if (event.key === 'Tab') {
+            keepFocusInside(event.currentTarget, event);
           }
         }}
       >
