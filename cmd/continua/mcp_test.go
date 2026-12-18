@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1006,6 +1007,77 @@ func TestWrapLosesAnswersInTheRunOfAWrite(t *testing.T) {
 	}
 }
 
+// An agent cancels a write whose begin got the recorded result of an earlier agent, and its
+// session ends before the shim has that answer: the answer is lost, comes late, or continua
+// restarts. The same agent makes the write again in a new session. It gets the recorded
+// result, and the write does not run again (#584). The shim does not wait for the answer.
+func TestWrapWithdrawsACallWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// end ends the session of a, and loses the answer that the proxy holds. It returns the
+		// server that runs next. env is that of the server.
+		end func(t *testing.T, a *testAgent, proxy *continuaProxy, process *testProcess, server string, env []string) string
+	}{
+		{"the answer is dropped", func(t *testing.T, a *testAgent, proxy *continuaProxy, _ *testProcess, server string, _ []string) string {
+			require.NoError(t, a.stdin.Close())
+			close(proxy.drop)
+			return server
+		}},
+		{"the answer comes late", func(t *testing.T, a *testAgent, _ *continuaProxy, _ *testProcess, server string, _ []string) string {
+			require.NoError(t, a.stdin.Close())
+			return server
+		}},
+		{"continua restarts", func(t *testing.T, a *testAgent, proxy *continuaProxy, process *testProcess, _ string, env []string) string {
+			process.kill()
+			proxy.setTarget(t, "")
+			close(proxy.drop)
+			require.NoError(t, a.stdin.Close())
+			_, server := startServerProcess(t, env...)
+			proxy.setTarget(t, server)
+			return server
+		}},
+		{"a signal ends the session", func(t *testing.T, a *testAgent, _ *continuaProxy, _ *testProcess, server string, _ []string) string {
+			require.NoError(t, a.cmd.Process.Signal(syscall.SIGTERM))
+			return server
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := serverEnv(t, noStartGrace)
+			process, server := startServerProcess(t, env...)
+			run := createRun(t, server).Id.String()
+			path := filepath.Join(t.TempDir(), "counter")
+			args := append([]string{"--begin-wait", "5s"}, wrapArgs(t)...)
+			earlier := startNextAgent(t, server, run, args...)
+			earlier.call(1, "append_line", appendArgs(path, "one"))
+			assert.Equal(t, "appended one", earlier.nextResult(1, false))
+			assert.Zero(t, earlier.exit())
+
+			proxy := newContinuaProxy(t, server)
+			proxy.stop, proxy.after = ":resolve", true
+			a := startWrapped(t, proxy.URL, run, args...)
+			a.call(1, "append_line", appendArgs(path, "one"))
+			<-proxy.held
+			a.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
+			ended := time.Now()
+			server = tt.end(t, a, proxy, process, server, env)
+			a.exit()
+			if tt.name != "continua restarts" {
+				assert.Less(t, time.Since(ended), 3*time.Second, "the shim does not wait for the begin")
+			}
+
+			again := startWrapped(t, server, run, args...)
+			again.call(1, "append_line", appendArgs(path, "one"))
+			answer := again.next()
+			assert.Equal(t, []string{"one"}, linesOf(path), "the write runs once")
+			assert.Contains(t, answer, "This call did not run. This is the recorded result of an earlier equal call.")
+			assert.Zero(t, again.exit())
+		})
+	}
+}
+
 // continuaProxy stands between a shim and the server. A test can stop it at a request, to
 // kill either of them at that point, and point it at the next server. Without a server it
 // closes each connection.
@@ -1016,17 +1088,19 @@ type continuaProxy struct {
 	target *url.URL
 	seen   strings.Builder
 	// stop holds the next request whose path ends with it. The proxy has passed it to the
-	// server before, when after is true. held is closed then.
+	// server before, when after is true. held is closed then. The proxy holds it until the
+	// client gives up, or drops it when drop is closed.
 	stop  string
 	after bool
 	held  chan struct{}
+	drop  chan struct{}
 	// lose has a value for each next begin: true loses its answer after the server got it.
 	lose []bool
 }
 
 func newContinuaProxy(t *testing.T, server string) *continuaProxy {
 	t.Helper()
-	p := &continuaProxy{held: make(chan struct{})}
+	p := &continuaProxy{held: make(chan struct{}), drop: make(chan struct{})}
 	p.setTarget(t, server)
 	p.Server = httptest.NewServer(p)
 	t.Cleanup(p.Close)
@@ -1069,7 +1143,11 @@ func (p *continuaProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		forward.ServeHTTP(httptest.NewRecorder(), r)
 	}
 	close(p.held)
-	<-r.Context().Done()
+	select {
+	case <-r.Context().Done():
+	case <-p.drop:
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (p *continuaProxy) setTarget(t *testing.T, server string) {

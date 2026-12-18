@@ -273,6 +273,17 @@ func (r reader) StepByClientCallID(ctx context.Context, runID uuid.UUID, clientC
 	return stepFromRow(&row)
 }
 
+// StepsOfCall returns the steps that the call with this id of the executor holds, in any run.
+func (r reader) StepsOfCall(ctx context.Context, executorID, clientCallID string) ([]Step, error) {
+	rows, err := r.q.ListStepsOfCall(ctx, enginesqlite.ListStepsOfCallParams{
+		ClientCallID: &clientCallID, ExecutorID: &executorID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the steps of call %q of executor %q: %w", clientCallID, executorID, err)
+	}
+	return stepsFromRows(rows)
+}
+
 // StepByKey returns the run's step with this step key.
 func (r reader) StepByKey(ctx context.Context, runID uuid.UUID, stepKey string) (Step, error) {
 	row, err := r.q.GetStepByKey(ctx, enginesqlite.GetStepByKeyParams{RunID: runID, StepKey: stepKey})

@@ -156,6 +156,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listStepsDeniedStmt, err = db.PrepareContext(ctx, listStepsDenied); err != nil {
 		return nil, fmt.Errorf("error preparing query ListStepsDenied: %w", err)
 	}
+	if q.listStepsOfCallStmt, err = db.PrepareContext(ctx, listStepsOfCall); err != nil {
+		return nil, fmt.Errorf("error preparing query ListStepsOfCall: %w", err)
+	}
 	if q.listStepsOwedStmt, err = db.PrepareContext(ctx, listStepsOwed); err != nil {
 		return nil, fmt.Errorf("error preparing query ListStepsOwed: %w", err)
 	}
@@ -429,6 +432,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listStepsDeniedStmt: %w", cerr)
 		}
 	}
+	if q.listStepsOfCallStmt != nil {
+		if cerr := q.listStepsOfCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listStepsOfCallStmt: %w", cerr)
+		}
+	}
 	if q.listStepsOwedStmt != nil {
 		if cerr := q.listStepsOwedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listStepsOwedStmt: %w", cerr)
@@ -592,6 +600,7 @@ type Queries struct {
 	listRunsStmt                   *sql.Stmt
 	listStepsByOccurrenceStmt      *sql.Stmt
 	listStepsDeniedStmt            *sql.Stmt
+	listStepsOfCallStmt            *sql.Stmt
 	listStepsOwedStmt              *sql.Stmt
 	listUnsettledCallsStmt         *sql.Stmt
 	markStepsInDoubtStmt           *sql.Stmt
@@ -658,6 +667,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listRunsStmt:                   q.listRunsStmt,
 		listStepsByOccurrenceStmt:      q.listStepsByOccurrenceStmt,
 		listStepsDeniedStmt:            q.listStepsDeniedStmt,
+		listStepsOfCallStmt:            q.listStepsOfCallStmt,
 		listStepsOwedStmt:              q.listStepsOwedStmt,
 		listUnsettledCallsStmt:         q.listUnsettledCallsStmt,
 		markStepsInDoubtStmt:           q.markStepsInDoubtStmt,

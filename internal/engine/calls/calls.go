@@ -56,6 +56,8 @@ var (
 	ErrOtherProject = errors.New("the run of this process is in another project")
 	// ErrNotAttached reports a call by an executor that holds no attachment.
 	ErrNotAttached = errors.New("the executor holds no attachment")
+	// ErrAttached reports a withdrawal by an executor that still holds its attachment.
+	ErrAttached = errors.New("the executor holds an attachment")
 	// ErrCallIDReused reports a client call id that another call of the run has.
 	ErrCallIDReused = errors.New("another call of the run has this client call id")
 	// ErrNotHeld reports a result from a caller that does not hold the step, or for a

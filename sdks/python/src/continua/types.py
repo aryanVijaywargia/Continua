@@ -2114,6 +2114,11 @@ class CallAbandonRequest(BaseModel):
     client_call_id: str = Field(..., min_length=1)
 
 
+class CallWithdrawRequest(BaseModel):
+    executor_id: str = Field(..., min_length=1)
+    client_call_id: str = Field(..., min_length=1)
+
+
 class GateKind(Enum):
     approval = "approval"
     divergence = "divergence"

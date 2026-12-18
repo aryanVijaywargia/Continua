@@ -127,6 +127,7 @@ POST /v1/runs/{id}/calls/{seq}:abandon (the call did not go upstream)
 PUT  /v1/runs/{id}/tool-catalogs/{server}
 GET  /v1/runs/{id}/tool-catalogs/{server}
 POST /v1/calls:resolve                 (a begin that finds or opens the run)
+POST /v1/calls:withdraw                (a begin without an answer, after the session ended)
 GET  /v1/payloads/{sha256}
 POST /v1/executors
 GET  /v1/executors/{id}
@@ -224,9 +225,13 @@ Some clients give an MCP server only a few variables of their environment, so se
   a call, the agent gets an error that says that the call may have run. When the answer of
   Continua is lost before a call, the call does not go to the MCP server. The agent can make the
   same call again, and gets the recorded result if an earlier start of the command made it.
+  When the session ends before that answer, the command withdraws the call. Then the next equal
+  call of the agent gets the recorded result, and a step that did not run becomes `abandoned`.
 - **The end of the agent.** The calls that run are `in_doubt` at once, so the next agent on the
   same run does not repeat them. The command waits up to 30 seconds for their results and
-  records them.
+  records them. It also withdraws the calls that have no answer from Continua yet. So when
+  Continua does not answer, the command can end up to 30 seconds after the end of its input.
+  After a signal it ends in less than 2 seconds.
 - **Signals of `continua run`.** It passes each signal on to the command, but cannot see who
   sent it. A SIGINT or SIGQUIT that you send with `kill` to `continua run` alone, while it is in
   the foreground of a terminal, does not reach the command. A signal that you send to the whole

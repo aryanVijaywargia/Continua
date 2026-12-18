@@ -23,8 +23,10 @@
 //
 // When the answer of continua to a begin is lost, the call does not go upstream. Continua
 // can have answered with the recorded result of an earlier pass, so the next identical call
-// repeats that begin, with its client_call_id, and gets that answer. After the end of the
-// agent nobody can ask any more, and a step that the begin made is in doubt.
+// repeats that begin, with its client_call_id, and gets that answer. Continua answers no begin
+// after the end of the session, which ends the attachment. Then the shim withdraws the call
+// (client.withdraw), and continua abandons the step of the answer, or gives its recorded
+// result back to the pass.
 //
 // The agent. A pass is one life of the agent process (findAgent), and each MCP session of it
 // has a shim. So what one session got is used up for the others: when the agent does not get
@@ -34,8 +36,9 @@
 // The end of the agent. The shim ends its attachment as soon as the agent is gone, as its
 // own death does, and sends no more calls upstream. The server marks the calls in flight
 // in_doubt, so the shim of the next agent, on the same run, does not repeat them. The shim
-// waits for their results and records them, which settles them. After a signal it waits for
-// less than a second, and it ends the upstream before it ends itself.
+// waits for their results and records them, which settles them, and withdraws the calls whose
+// begin has no answer. It waits up to drainTimeout for continua. After a signal it waits for
+// about a second, and it ends the upstream before it ends itself.
 //
 // Runs. Continua finds the run of each call (calls.Resolve): the trace context of the call
 // comes first, then the run of `continua run`, then the connection.
