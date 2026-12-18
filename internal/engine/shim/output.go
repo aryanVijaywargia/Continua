@@ -11,10 +11,10 @@ import (
 // maxUnread is how many bytes can wait for the agent before the messages of the upstream do.
 const maxUnread = 16 << 20
 
-// agentOutput writes messages to the agent in the background, in their order. The results
-// of the calls go to continua also when the agent does not read.
+// agentOutput writes messages to the standard output of the shim in the background, in
+// their order. The results of the calls go to continua also when the agent does not read.
 type agentOutput struct {
-	w io.Writer
+	w io.WriteCloser
 	// gone is called when the agent has closed its end.
 	gone func()
 
@@ -28,7 +28,7 @@ type agentOutput struct {
 	closed bool
 }
 
-func newAgentOutput(w io.Writer, gone func()) *agentOutput {
+func newAgentOutput(w io.WriteCloser, gone func()) *agentOutput {
 	o := &agentOutput{w: w, gone: gone}
 	o.changed = sync.NewCond(&o.mu)
 	return o
@@ -71,7 +71,11 @@ func (o *agentOutput) write(line []byte) {
 	o.changed.Broadcast()
 }
 
-// waitForRoom holds back a fast upstream while the agent has a lot to read.
+// relay writes a message of the upstream. A stdio agent gets each one in the same way.
+func (o *agentOutput) relay(line []byte, _ string) {
+	o.write(line)
+}
+
 func (o *agentOutput) waitForRoom() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -80,7 +84,8 @@ func (o *agentOutput) waitForRoom() {
 	}
 }
 
-// close returns when the agent has read every line, or ctx ends.
+// close returns when the agent has read every line, or ctx ends, and then closes the
+// output.
 func (o *agentOutput) close(ctx context.Context) {
 	end := func() {
 		o.mu.Lock()
@@ -88,6 +93,7 @@ func (o *agentOutput) close(ctx context.Context) {
 		o.closed = true
 		o.changed.Broadcast()
 	}
+	defer func() { _ = o.w.Close() }()
 	defer end()
 	defer context.AfterFunc(ctx, end)()
 	o.mu.Lock()
@@ -100,13 +106,15 @@ func (o *agentOutput) close(ctx context.Context) {
 // logger writes lines to the standard error of the shim. An agent that does not read it
 // must not stop the calls, so a line that finds the queue full is dropped.
 type logger struct {
-	lines chan string
-	stop  chan struct{}
-	done  chan struct{}
+	// prefix starts each line.
+	prefix string
+	lines  chan string
+	stop   chan struct{}
+	done   chan struct{}
 }
 
-func newLogger(w io.Writer) *logger {
-	l := &logger{lines: make(chan string, 64), stop: make(chan struct{}), done: make(chan struct{})}
+func newLogger(w io.Writer, prefix string) *logger {
+	l := &logger{prefix: prefix, lines: make(chan string, 64), stop: make(chan struct{}), done: make(chan struct{})}
 	go func() {
 		defer close(l.done)
 		for {
@@ -129,7 +137,7 @@ func newLogger(w io.Writer) *logger {
 
 func (l *logger) printf(format string, args ...any) {
 	select {
-	case l.lines <- "continua mcp wrap: " + fmt.Sprintf(format, args...) + "\n":
+	case l.lines <- l.prefix + fmt.Sprintf(format, args...) + "\n":
 	default:
 	}
 }

@@ -175,7 +175,7 @@ func (r *remote) request(ctx context.Context, m *message) (sent bool, err error)
 		if m.method == methodInitialize {
 			r.initialized(resp, line)
 		}
-		r.shim.fromUpstream(line)
+		r.shim.fromUpstreamFor(line, idKey(m.id))
 	})
 }
 

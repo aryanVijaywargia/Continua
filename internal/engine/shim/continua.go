@@ -143,8 +143,12 @@ type client struct {
 }
 
 func newClient(to *Continua) *client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = (&net.Dialer{Timeout: dialTimeout}).DialContext
+	transport := to.Transport
+	if transport == nil {
+		dialing := http.DefaultTransport.(*http.Transport).Clone()
+		dialing.DialContext = (&net.Dialer{Timeout: dialTimeout}).DialContext
+		transport = dialing
+	}
 	c := &client{endpoint: strings.TrimRight(to.Endpoint, "/"), header: http.Header{}, http: &http.Client{Transport: transport}}
 	if to.Project != "" {
 		c.header.Set(projectHeader, to.Project)
