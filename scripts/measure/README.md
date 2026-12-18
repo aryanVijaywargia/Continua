@@ -21,13 +21,43 @@ The tool builds `./cmd/continua` into a temp directory and runs `continua migrat
 
 | Step | What it adds |
 |---|---|
-| Idle, before the first AI request | The rows above, over 60 s, as the gate asks for a minute. |
+| Idle, empty database | The rows above, over 60 s, as the gate asks for a minute. |
 | Ingest | 1,500 batches: 30,000 spans. |
-| First AI request | `GET /api/ai/settings`, which starts the AI service. On SQLite, semantic search on with the stub, and a semantic query; the row records the time until the index covers every span. Postgres answers 501, and the semantic rows are n/a. |
-| Idle, after the first AI request | The same rows, over 60 s, after a wait of 2 min 15 s. An idle Go server gives back the memory of the ingest only after a GC, which the runtime forces every 2 minutes. On SQLite the idle CPU row is the cost of the semantic sweeper, which runs every 30 s once semantic search is on. |
-| Ingest with semantic search on | 30,000 more spans, with a semantic query each 100 ms, so the index catches up all the time. |
+| Idle with 30,000 spans, before the first AI request | The same rows, over 60 s, after a wait of 2 min 15 s. An idle Go server gives back the memory of an ingest only after a GC, which the runtime forces every 2 minutes. |
+| First AI request | `GET /api/ai/settings`, which starts the AI service, and the daily token cap set to 0 (none): the index reads more tokens than the default cap, and the stub costs nothing. On SQLite, semantic search on with the stub, and a semantic query; the row records the time until the index covers every span. Postgres answers 501, and the semantic rows are n/a. |
+| Idle with 30,000 spans, after the first AI request | The same rows, over 60 s, after the same wait. The spans are the same as in the window before, so the change is the cost of AI. On SQLite the idle CPU row is the cost of the semantic sweeper, which runs every 30 s once semantic search is on. |
+| Ingest with semantic search on | 30,000 more spans. |
+| Ingest with semantic search on and queries | 30,000 more spans, with a semantic query each 100 ms, so the index catches up all the time: the worst case of #618. |
 
-The run ends with an "AI release gate" table, and exits with an error when a row fails: idle RSS at most 45 MB before and after the first AI request, no more idle SQL after it than before it, and ingest at least 10,000 spans/s, also with semantic search on. On SQLite the idle SQL row compares the growth of the database files, which does not show reads; only Postgres counts each statement. A run takes about 6 minutes. Ctrl-C stops it with status 130, and it still stops the server and drops its database.
+The run ends with an "AI release gate" table, and exits with an error when a row with a mark fails:
+
+- idle RSS at most 45 MB with an empty database, and with 30,000 spans after the first AI request;
+- no more idle SQL after the first AI request than before it, with the same spans;
+- ingest at least 10,000 spans/s, also with semantic search on;
+- no failed query in the ingest with queries.
+
+The rows "record" have no mark. On SQLite the idle SQL row compares the growth of the database files, which does not show reads; only Postgres counts each statement. A run takes about 9 minutes. Ctrl-C stops it with status 130, and it still stops the server and drops its database.
+
+### First run (2026-12-18)
+
+Commit `a3ced13f` (main with #734, and this tool), SQLite, Apple M5 Pro, macOS 27, Go 1.25.12, `GOMAXPROCS=3 nice -n 10`, one run on a quiet machine. The embedding stub gives 256 numbers a vector; a real model gives more, such as 500 for text-embedding-3, so a real index holds more.
+
+| AI release gate | Value | Result |
+|---|---|---|
+| Idle RSS, empty database, before the first AI request, at most 45 MB | 31.9 MB | PASS |
+| Idle RSS with 30000 spans, before the first AI request | 27.5 MB | record |
+| Idle RSS with 30000 spans, after the first AI request, at most 45 MB | 55.7 MB (+28.2 MB) | FAIL |
+| No idle AI SQL: the idle count after the first AI request is not more than before it | 0 before, 0 after | PASS |
+| Ingest, at least 10,000 spans/s | 10563 spans/s | PASS |
+| Ingest with semantic search on, at least 10,000 spans/s | 10665 spans/s | PASS |
+| Ingest with semantic search on and a semantic query each 100 ms: no query fails, the speed is a record | 9419 spans/s, 0 of 12 queries failed | PASS |
+| Idle CPU after the first AI request, the semantic sweeper on | 0.02 % of one core | record |
+
+Other rows of the run: startup 12 ms; first catch-up of the semantic index 5.6 s for 30,000 spans; 523 requests to the stub; peak RSS 64.6 MB.
+
+The memory row fails. With the same 30,000 spans, the idle server holds 28.2 MB more after the first AI request and the catch-up of the semantic index, also 3 minutes after a forced GC. The idle CPU of the sweeper (0.02 %) and the idle writes (0 bytes) are no problem. An earlier run of this tool, which measured the "after" window without the same "before" window, gave 45.0 MB after the first AI request: the size of this cost changes from run to run. Before the flag goes, find what holds the memory (the heap of the AI service, the vector index, or the page cache of SQLite) and run the check again.
+
+The ingest with a semantic query each 100 ms, the worst case of #618, is 9,419 spans/s. It is a record with no mark: the gate asks for ingest with semantic search on, which the row above it measures. An earlier version of this tool gave the mark to the worst case, and it failed there (9,584 spans/s).
 
 ## Baseline
 

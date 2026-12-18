@@ -27,7 +27,7 @@ CONTINUA_AI_PROVIDER=anthropic CONTINUA_AI_MODEL=<hosted model> make ai-gate
 | Host/Origin | `TestNewRouter_HostOriginGuardsEveryAIRoute` (each AI and MCP route), `TestMCPRequestChecks` (`internal/api`) | CI `test-go` |
 | Web: Vitest and Playwright against the fake provider | `web/src/components/ai`, `web/src/pages` AI tests; `web/e2e-ai/*.spec.ts` (`make test-web-ai`) | CI `test-js`, `test-web-smoke` |
 | Answer quality | `scripts/aieval`: CI runs it with the scripted model (`make ai-eval-smoke`) as a check of the harness | **Owner**: `make ai-gate` |
-| Resources | `scripts/measure` with `MEASURE_AI=1` (`make measure-ai`) | **Owner**: `make ai-gate` |
+| Resources | `scripts/measure` with `MEASURE_AI=1` (`make measure-ai`). The first run, on SQLite on 2026-12-18, is in `scripts/measure/README.md`: every row passes except the idle RSS after the first AI request (55.7 MB with 30,000 spans, 28.2 MB more than before it) | **Owner**: `make ai-gate`; the memory row needs a fix first |
 
 ## Before you run it
 
