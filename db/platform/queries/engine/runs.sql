@@ -27,6 +27,19 @@ SELECT * FROM engine_runs
 WHERE trace_id = (SELECT traces.id FROM traces
                   WHERE traces.project_id = sqlc.arg(project_id) AND traces.trace_id = sqlc.arg(external_trace_id));
 
+-- name: GetRunByTakenTrace :one
+-- The run that took in the project's trace with this external trace id.
+SELECT engine_runs.* FROM engine_run_traces
+JOIN engine_runs ON engine_runs.id = engine_run_traces.run_id
+WHERE engine_run_traces.project_id = sqlc.arg(project_id)
+  AND engine_run_traces.external_trace_id = sqlc.arg(external_trace_id);
+
+-- name: TakeTrace :exec
+-- A trace that a run took in keeps the first run.
+INSERT INTO engine_run_traces (project_id, external_trace_id, run_id)
+VALUES (sqlc.arg(project_id), sqlc.arg(external_trace_id), sqlc.arg(run_id))
+ON CONFLICT (project_id, external_trace_id) DO NOTHING;
+
 -- name: GetRunByProcess :one
 -- The run of a `continua run` process, in any project: one that goes on before one that ended,
 -- then the newest.

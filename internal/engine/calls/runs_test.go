@@ -522,6 +522,9 @@ func TestAWriteInDoubtOfAnEarlierPassAfterTheIdleTime(t *testing.T) {
 		assert.Equal(t, write.Step.RunID, other.Step.RunID, "the call with the new trace was no idle time")
 		time.Sleep(idle)
 		_, other = second.call(`"other"`, traced(2))
+		assert.Equal(t, write.Step.RunID, other.Step.RunID, "the run took the trace in (#735)")
+		time.Sleep(idle)
+		_, other = second.call(`"other"`, traced(3))
 		assert.NotEqual(t, write.Step.RunID, other.Step.RunID, "a new trace after the idle time")
 	})
 }

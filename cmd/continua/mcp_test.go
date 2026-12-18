@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -1078,6 +1079,76 @@ func TestWrapWithdrawsACallWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// An agent cancels a write whose begin got the recorded result of an earlier agent, and the
+// answer comes after the cancel, while the session stays open. The shim gives the result back
+// at once, so the next equal call of any session of the agent gets it, and the write does not
+// run again (#742). The next call of the same session waits until continua has the result
+// back, also when continua restarts first.
+func TestWrapGivesBackACancelledReplayAtOnce(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		// same makes the next call in the session of the cancelled one, and restart restarts
+		// continua before the result goes back.
+		same, restart bool
+	}{
+		{"in another session", false, false},
+		{"in the same session", true, false},
+		{"in the same session, after a restart of continua", true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := serverEnv(t, noStartGrace)
+			process, server := startServerProcess(t, env...)
+			runID := createRun(t, server).Id
+			run, path := runID.String(), filepath.Join(t.TempDir(), "counter")
+			earlier := startNextAgent(t, server, run, wrapArgs(t)...)
+			earlier.call(1, "append_line", appendArgs(path, "one"))
+			assert.Equal(t, "appended one", earlier.nextResult(1, false))
+			assert.Zero(t, earlier.exit())
+
+			proxy := newContinuaProxy(t, server)
+			proxy.stop, proxy.after = ":resolve", true
+			one := startWrapped(t, proxy.URL, run, wrapArgs(t)...)
+			one.call(1, "append_line", appendArgs(path, "one"))
+			<-proxy.held
+			one.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
+			one.send(`{"jsonrpc":"2.0","id":9,"method":"ping"}`)
+			assert.Contains(t, one.next(), `"id":9`, "the shim has the cancel")
+			if tt.restart {
+				process.kill()
+				proxy.setTarget(t, "")
+			}
+			close(proxy.release)
+			again := one
+			if tt.restart {
+				// The result cannot go back yet, and the next call waits for it.
+				require.Eventually(t, func() bool { return strings.Contains(proxy.bodies(), `"undelivered":true`) },
+					30*time.Second, time.Millisecond)
+			} else {
+				require.Eventually(t, func() bool { return proxy.answeredCount(":complete") == 1 }, 30*time.Second, time.Millisecond)
+			}
+			if !tt.same {
+				again = startWrapped(t, server, run, wrapArgs(t)...)
+			}
+			again.call(2, "append_line", appendArgs(path, "one"))
+			if tt.restart {
+				_, server = startServerProcess(t, env...)
+				proxy.setTarget(t, server)
+			}
+			assert.Equal(t, "appended one", again.nextRecorded(2))
+			assert.Equal(t, []string{"one"}, linesOf(path), "the write runs once")
+			assert.Zero(t, again.exit())
+			if again != one {
+				assert.Zero(t, one.exit())
+			}
+			steps := runDetail(t, server, runID).Steps
+			require.Len(t, steps, 1, "the write has one step")
+			assert.Contains(t, []api.StepStatus{api.StepStatusCompleted, api.StepStatusReplayed}, steps[0].Status)
+		})
+	}
+}
+
 // continuaProxy stands between a shim and the server. A test can stop it at a request, to
 // kill either of them at that point, and point it at the next server. Without a server it
 // closes each connection.
@@ -1089,18 +1160,22 @@ type continuaProxy struct {
 	seen   strings.Builder
 	// stop holds the next request whose path ends with it. The proxy has passed it to the
 	// server before, when after is true. held is closed then. The proxy holds it until the
-	// client gives up, or drops it when drop is closed.
-	stop  string
-	after bool
-	held  chan struct{}
-	drop  chan struct{}
+	// client gives up, or drops it when drop is closed. With after, closing release passes
+	// the answer of the server on.
+	stop    string
+	after   bool
+	held    chan struct{}
+	drop    chan struct{}
+	release chan struct{}
 	// lose has a value for each next begin: true loses its answer after the server got it.
 	lose []bool
+	// answered has the paths of the requests whose answer the proxy passed on.
+	answered []string
 }
 
 func newContinuaProxy(t *testing.T, server string) *continuaProxy {
 	t.Helper()
-	p := &continuaProxy{held: make(chan struct{}), drop: make(chan struct{})}
+	p := &continuaProxy{held: make(chan struct{}), drop: make(chan struct{}), release: make(chan struct{})}
 	p.setTarget(t, server)
 	p.Server = httptest.NewServer(p)
 	t.Cleanup(p.Close)
@@ -1137,17 +1212,39 @@ func (p *continuaProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !stopped {
 		forward.ServeHTTP(w, r)
+		p.mu.Lock()
+		p.answered = append(p.answered, r.URL.Path)
+		p.mu.Unlock()
 		return
 	}
+	answer := httptest.NewRecorder()
 	if after {
-		forward.ServeHTTP(httptest.NewRecorder(), r)
+		forward.ServeHTTP(answer, r)
 	}
 	close(p.held)
 	select {
 	case <-r.Context().Done():
 	case <-p.drop:
 		panic(http.ErrAbortHandler)
+	case <-p.release:
+		maps.Copy(w.Header(), answer.Header())
+		w.WriteHeader(answer.Code)
+		_, _ = io.Copy(w, answer.Body)
 	}
+}
+
+// answeredCount returns the number of answers that the proxy passed on to requests whose path
+// ends with suffix.
+func (p *continuaProxy) answeredCount(suffix string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for _, path := range p.answered {
+		if strings.HasSuffix(path, suffix) {
+			n++
+		}
+	}
+	return n
 }
 
 func (p *continuaProxy) setTarget(t *testing.T, server string) {

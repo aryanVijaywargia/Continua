@@ -1277,7 +1277,8 @@ type CallBeginRequest struct {
 	// PassId One life of the agent: one agent process, from its start to its end, or one SDK
 	// attempt. Every MCP session of that process sends the same `pass_id`, each with
 	// its own executor, because an agent can open a session for each call. What one of
-	// them got is used up for all. An agent that starts again has a new `pass_id`.
+	// them got is used up for all, and they share their run (rule 6 of `resolveCall`).
+	// An agent that starts again has a new `pass_id`.
 	//
 	// No two passes have the same `pass_id`, also not in different runs: the server
 	// looks for the calls of a pass that are `in_doubt` in all runs. A process ID is
@@ -1377,12 +1378,15 @@ type CallCompleteRequest struct {
 	// over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
 	Result interface{} `json:"result,omitempty"`
 
-	// Undelivered True when the agent does not get this end of the call, because its MCP session
-	// ended first. The next equal call of the pass, in any session, then gets it and
-	// does not run. Send it again with `true` when the session ends after the step was
-	// completed and before the answer is written, also for a step that answered
-	// `replay`. Without it, the server takes a step as undelivered that is `in_doubt`
-	// because the attachment of its executor ended.
+	// Undelivered True when the agent does not get this end of the call, because it cancelled the
+	// call or its MCP session ended first. The next equal call of the pass, in any
+	// session, then gets it and does not run. Send it again with `true` when the session
+	// ends after the step was completed and before the answer is written, also for a
+	// step that answered `replay`. Send it at once, also while the session goes on, and
+	// send no begin of an equal call before the server has it: until then the outcome is
+	// used up for the pass, and that call runs again. Without it, the server takes a
+	// step as undelivered that is `in_doubt` because the attachment of its executor
+	// ended.
 	Undelivered *bool `json:"undelivered,omitempty"`
 }
 

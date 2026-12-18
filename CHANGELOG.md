@@ -15,11 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The owner of the engine v2 journal deletes each stored payload that no run, step or gate uses any more: when the engine starts, and then every 24 hours. Each transaction checks at most 100 payloads, with an index on each reference column. An AI thread that is about an engine v2 run, or that read it, is deleted with the run, also when its trace stays (#684)
 
 ### Fixed
+- The MCP sessions of one agent process share one engine v2 run, also when the agent opens a session for each call and sends a trace on some calls only. Before, such an agent spread one life over several runs, and after a restart with the same trace a write could run again. A run that keeps a call with a new trace takes that trace in, so a restart finds the run by the trace also after 10 minutes (#735)
 - An idle SQLite server no longer keeps about 12 MB more memory after a large read, such as the first catch-up and query of the semantic search: each read connection's page cache is 500 KiB instead of SQLite's 2 MB (#737)
 - AI preview: the redactor finds cookies, objects below a secret key, JSON that is cut short, more token formats and Authorization schemes, and keeps code, ids and the counts of a model's tokens. A key that the AI settings could not remove from the credentials file no longer hides a newer key in the keychain, and `localhoſt` is no longer a loopback host (#670)
 - With redaction on, the cursor of `get_trace_events` holds no span id of the producer, and a trace search tests all the span filters on one span (#712)
 - AI preview: a chat that was open when the server answered "not found" now always starts a new chat. Before, the chat could stay on a deleted thread when its actions were applied out of order (#624)
 - The trace digest of an engine v2 run does not count a call abandoned before it went upstream as a failed span, an error event or a root cause; `totals.abandoned_call_count` counts such calls. The digest knows them by their status message until #710 marks them (#710)
+- An agent that cancels a call whose recorded result comes after the cancel, and keeps that MCP session open, no longer runs the write again in another open session. `continua mcp wrap` gives the result back at once, and not at the end of the session, and the next equal call of the same session waits until Continua has it back (#742)
 - On Linux, `continua run` could stop again when its stopped job went on, and then stay stopped: a change of the command from before the SIGCONT stopped it before it passed the SIGCONT on. It now ignores such a change until it has passed the SIGCONT on (#744)
 
 ## [0.2.0] - 2026-12-18

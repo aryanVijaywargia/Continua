@@ -870,14 +870,21 @@ export interface paths {
          *     3. The pass has an equal call whose outcome it does not know: its write is
          *        `in_doubt`, or it was denied and did not get the outcome since then. The call
          *        joins the run of that one, so no new run lets a write run twice.
-         *     4. The trace of the `traceparent` has a run in the project.
+         *     4. The trace of the `traceparent` has a run in the project, or a run took the trace
+         *        in (rule 6).
          *     5. The executor has a fixed run: its `run_id` from `CONTINUA_RUN_ID`, or else the
          *        run of the nearest `continua run` process in its `pid_chain`. When that run is in
          *        another project, the call gets `409` with code `run_in_other_project`.
          *     6. The connection of the executor has a run: the last one that rule 2, 4 or 7 gave
-         *        it. It is used until it ends, or until 10 minutes after its last call began or
-         *        ended. A `traceparent` whose trace has no run leaves it too, unless the trace
-         *        context of an earlier call gave it: an agent can start a trace for each call. A
+         *        it. For a call without a `traceparent`, an executor that has none yet has the
+         *        connection of the newest executor of its `pass_id` that has one, and so has an
+         *        executor that leaves its own: all the MCP sessions of one agent process share
+         *        their run, also when a trace is on some of their calls only. A new session whose
+         *        first call has a trace that no run has starts a run for that trace. The run is
+         *        used until it ends, or until 10 minutes after its last call began or ended. A
+         *        `traceparent` whose trace has no run leaves it too, unless the trace context of an
+         *        earlier call gave it: an agent can start a trace for each call. Then the run takes
+         *        that trace in, and rule 4 finds the run for it later, also after 10 minutes. A
          *        call without a `traceparent` does not leave a run that a trace context gave, also
          *        not after 10 minutes: an equal write of an earlier pass can be `in_doubt` there.
          *     7. The server creates a run, on the trace of the `traceparent` if there is one.
@@ -4157,7 +4164,8 @@ export interface components {
             /** @description One life of the agent: one agent process, from its start to its end, or one SDK
              *     attempt. Every MCP session of that process sends the same `pass_id`, each with
              *     its own executor, because an agent can open a session for each call. What one of
-             *     them got is used up for all. An agent that starts again has a new `pass_id`.
+             *     them got is used up for all, and they share their run (rule 6 of `resolveCall`).
+             *     An agent that starts again has a new `pass_id`.
              *
              *     No two passes have the same `pass_id`, also not in different runs: the server
              *     looks for the calls of a pass that are `in_doubt` in all runs. A process ID is
@@ -4290,12 +4298,15 @@ export interface components {
              * @default false
              */
             outcome_unknown: boolean;
-            /** @description True when the agent does not get this end of the call, because its MCP session
-             *     ended first. The next equal call of the pass, in any session, then gets it and
-             *     does not run. Send it again with `true` when the session ends after the step was
-             *     completed and before the answer is written, also for a step that answered
-             *     `replay`. Without it, the server takes a step as undelivered that is `in_doubt`
-             *     because the attachment of its executor ended.
+            /** @description True when the agent does not get this end of the call, because it cancelled the
+             *     call or its MCP session ended first. The next equal call of the pass, in any
+             *     session, then gets it and does not run. Send it again with `true` when the session
+             *     ends after the step was completed and before the answer is written, also for a
+             *     step that answered `replay`. Send it at once, also while the session goes on, and
+             *     send no begin of an equal call before the server has it: until then the outcome is
+             *     used up for the pass, and that call runs again. Without it, the server takes a
+             *     step as undelivered that is `in_doubt` because the attachment of its executor
+             *     ended.
              *      */
             undelivered?: boolean;
         };
