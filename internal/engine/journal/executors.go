@@ -119,9 +119,9 @@ func (r reader) Executor(ctx context.Context, id string) (Executor, error) {
 }
 
 // PassExecutor returns the newest executor of the pass that is bound to the run of a trace
-// context or of a connection (#735).
-func (r reader) PassExecutor(ctx context.Context, passID string) (Executor, error) {
-	row, err := r.q.GetPassExecutor(ctx, &passID)
+// context or of a connection in the project (#735).
+func (r reader) PassExecutor(ctx context.Context, projectID uuid.UUID, passID string) (Executor, error) {
+	row, err := r.q.GetPassExecutor(ctx, enginesqlite.GetPassExecutorParams{PassID: &passID, ProjectID: projectID})
 	if err != nil {
 		return Executor{}, rowErr(err, fmt.Sprintf("executor of pass %q", passID))
 	}

@@ -63,13 +63,17 @@ func TestRegisterExecutor(t *testing.T) {
 }
 
 // A new executor of a pass finds the newest executor of the pass with the run of a trace
-// context or of a connection. A fixed run is the executor's own, and is not passed on.
+// context or of a connection in its project. A fixed run is the executor's own, and is not
+// passed on.
 func TestPassExecutor(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
 		f := newFixture(t)
 		first, second := f.createRun(t, nil), f.createRun(t, nil)
+		project, err := f.db.GetOrCreateProjectByName(ctx, "other")
+		require.NoError(t, err)
+		other := f.createRun(t, func(r *journal.Run) { r.ProjectID = project.ID })
 		register := func(id, pass string, run *journal.Run, binding journal.RunBinding) {
 			time.Sleep(time.Second)
 			e := &journal.Executor{ID: id, Kind: journal.ExecutorKindShim, Cwd: "/work", PassID: &pass}
@@ -84,7 +88,7 @@ func TestPassExecutor(t *testing.T) {
 		newest := func(pass string) (string, error) {
 			var id string
 			err := f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
-				e, err := tx.PassExecutor(ctx, pass)
+				e, err := tx.PassExecutor(ctx, f.project, pass)
 				id = e.ID
 				return err
 			})
@@ -99,6 +103,7 @@ func TestPassExecutor(t *testing.T) {
 		register("fixed", "pass-1", &first, journal.RunBindingFixed)
 		register("no run", "pass-1", nil, "")
 		register("other pass", "pass-2", &first, journal.RunBindingConnection)
+		register("other project", "pass-1", &other, journal.RunBindingConnection)
 		got, err = newest("pass-1")
 		require.NoError(t, err)
 		assert.Equal(t, "connection", got)

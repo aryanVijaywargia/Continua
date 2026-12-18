@@ -30,9 +30,11 @@ RETURNING *;
 SELECT * FROM engine_executors WHERE executor_id = ?;
 
 -- name: GetPassExecutor :one
--- The newest executor of the pass with the run of a trace context or of a connection: the
--- run that a new MCP session of the same agent life joins (#735).
-SELECT * FROM engine_executors
-WHERE pass_id = sqlc.arg(pass_id) AND run_id IS NOT NULL AND run_binding IN ('context', 'connection')
-ORDER BY updated_at DESC
+-- The newest executor of the pass with the run of a trace context or of a connection in the
+-- project: the run that a new MCP session of the same agent life joins (#735).
+SELECT engine_executors.* FROM engine_executors
+JOIN engine_runs ON engine_runs.id = engine_executors.run_id
+WHERE engine_executors.pass_id = sqlc.arg(pass_id) AND engine_runs.project_id = sqlc.arg(project_id)
+  AND engine_executors.run_binding IN ('context', 'connection')
+ORDER BY engine_executors.updated_at DESC
 LIMIT 1;

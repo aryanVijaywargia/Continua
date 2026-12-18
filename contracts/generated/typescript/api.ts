@@ -870,16 +870,21 @@ export interface paths {
          *     3. The pass has an equal call whose outcome it does not know: its write is
          *        `in_doubt`, or it was denied and did not get the outcome since then. The call
          *        joins the run of that one, so no new run lets a write run twice.
-         *     4. The trace of the `traceparent` has a run in the project.
+         *     4. The trace of the `traceparent` has a run in the project, or a run took the trace
+         *        in (rule 6).
          *     5. The executor has a fixed run: its `run_id` from `CONTINUA_RUN_ID`, or else the
          *        run of the nearest `continua run` process in its `pid_chain`. When that run is in
          *        another project, the call gets `409` with code `run_in_other_project`.
          *     6. The connection of the executor has a run: the last one that rule 2, 4 or 7 gave
-         *        it. An executor that has none yet has the connection of the newest executor of
-         *        its `pass_id` that has one: all the MCP sessions of one agent process share their
-         *        run, also when a trace is on some of their calls only. It is used until it ends,
-         *        or until 10 minutes after its last call began or ended. A `traceparent` whose trace has no run leaves it too, unless the trace
-         *        context of an earlier call gave it: an agent can start a trace for each call. A
+         *        it. For a call without a `traceparent`, an executor that has none yet has the
+         *        connection of the newest executor of its `pass_id` that has one, and so has an
+         *        executor that leaves its own: all the MCP sessions of one agent process share
+         *        their run, also when a trace is on some of their calls only. A new session whose
+         *        first call has a trace that no run has starts a run for that trace. The run is
+         *        used until it ends, or until 10 minutes after its last call began or ended. A
+         *        `traceparent` whose trace has no run leaves it too, unless the trace context of an
+         *        earlier call gave it: an agent can start a trace for each call. Then the run takes
+         *        that trace in, and rule 4 finds the run for it later, also after 10 minutes. A
          *        call without a `traceparent` does not leave a run that a trace context gave, also
          *        not after 10 minutes: an equal write of an earlier pass can be `in_doubt` there.
          *     7. The server creates a run, on the trace of the `traceparent` if there is one.

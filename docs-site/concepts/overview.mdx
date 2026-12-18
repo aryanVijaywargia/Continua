@@ -310,14 +310,18 @@ Continua finds the run of each call. The first of these rules that applies decid
    run when a process between the two has ended.
 5. The run of the last call of the MCP session. A new session takes the run of the newest
    session of the same agent process. So the sessions of one agent process share their run, also
-   when each call opens a session of its own and only some calls send a trace. After 10 minutes
-   without a call the next one starts a new run. But a run that rule 1 or rule 3 found, or that
+   when each call opens a session of its own and only some calls send a trace. But a new session
+   whose first call has a trace that no run has starts a run for that trace. After 10 minutes
+   without a call the next one starts a new run, or joins a newer run of another session of the
+   same agent process. But a run that rule 1 or rule 3 found, or that
    started with a trace, keeps the calls without a trace for as long as the agent process runs.
 6. A new run.
 
 A trace that has no run gets one only when it is the first trace of a connection. An agent that
-starts a trace for each call does not get a run for each call. Runs of one agent process have
-the same `capture_group`. A call cannot join a run of another project, and not one that ended.
+starts a trace for each call does not get a run for each call. A run that keeps a call with a
+new trace takes that trace in, so rule 3 finds the run for that trace later, also after 10
+minutes. Runs of one agent process have the same `capture_group`. A call cannot join a run of
+another project, and not one that ended.
 
 ## Contracts and generation
 

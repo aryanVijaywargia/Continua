@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -459,6 +460,90 @@ func TestALifeWithATraceOnSomeCalls(t *testing.T) {
 	})
 }
 
+// A life sends trace A, then a new trace B. The next life sends the same traces, but waits
+// more than the idle time before B. B finds the run of its write by the trace, also when the
+// first life sent it in the session of A, and the write does not run again (#735). A new
+// session whose first call has B starts a run for B; the session of A keeps B in its run.
+func TestANewTraceAfterTheIdleTimeOfTheNextLife(t *testing.T) {
+	t.Parallel()
+	for _, perCall := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a session for each call %t", perCall), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				ran := map[string]int{}
+				live := func(l *life, wait bool) (runs []uuid.UUID) {
+					var c *connection
+					for i, tc := range []*calls.TraceContext{traced(901), traced(902)} {
+						if i == 1 && wait {
+							time.Sleep(idle + time.Second)
+						}
+						if c == nil || perCall {
+							if c != nil {
+								c.die()
+							}
+							c = l.connect(t)
+						}
+						args := fmt.Sprintf(`{"k":%d}`, i)
+						call, answer := c.call(args, tc)
+						if answer.Action == calls.ActionExecute {
+							ran[args]++
+							c.end(call, &answer, calls.Completion{Result: json.RawMessage(`"ok"`)})
+						}
+						runs = append(runs, answer.Step.RunID)
+					}
+					c.die()
+					return runs
+				}
+				first := live(&life{f: f, pass: "one", group: "one", unfixed: true}, false)
+				assert.Equal(t, perCall, first[0] != first[1])
+				assert.Equal(t, first, live(&life{f: f, pass: "two", group: "two", unfixed: true}, true))
+				assert.Equal(t, map[string]int{`{"k":0}`: 1, `{"k":1}`: 1}, ran)
+			})
+		})
+	}
+}
+
+// A new life whose first call has no trace has no run to find, and starts one: without
+// `continua run` or a trace, a new agent process is new work. A new life that the server
+// cannot tell from the earlier one, because they have one parent, finds the run by the trace,
+// and is denied before it gets the recorded result.
+func TestTheFirstCallOfANewLife(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		time.Sleep(time.Second) // the server sees the end of a session at once
+		write := func(c *connection, args string, tc *calls.TraceContext) calls.Answer {
+			call, answer := c.call(args, tc)
+			if answer.Action == calls.ActionExecute {
+				c.end(call, &answer, calls.Completion{Result: json.RawMessage(args)})
+			}
+			return answer
+		}
+		c := (&life{f: f, pass: "first", group: "parent", unfixed: true}).connect(t)
+		untraced := write(c, `"a"`, nil)
+		withTrace := write(c, `"b"`, traced(7))
+		require.Equal(t, calls.ActionExecute, withTrace.Action)
+		c.die()
+
+		c = (&life{f: f, pass: "second", group: "second", unfixed: true}).connect(t)
+		answer := write(c, `"a"`, nil)
+		assert.Equal(t, calls.ActionExecute, answer.Action)
+		assert.NotEqual(t, untraced.Step.RunID, answer.Step.RunID)
+		c.die()
+
+		sibling := &life{f: f, pass: "sibling", group: "parent", unfixed: true}
+		c = sibling.connect(t)
+		answer = write(c, `"b"`, traced(7))
+		assert.Equal(t, calls.ActionDeny, answer.Action, "it can be the first life")
+		c.die()
+		answer = write(sibling.connect(t), `"b"`, traced(7))
+		assert.Equal(t, calls.ActionReplay, answer.Action)
+		assert.Equal(t, withTrace.Step.RunID, answer.Step.RunID)
+		assert.JSONEq(t, `"b"`, string(answer.Value))
+	})
+}
+
 // Without `continua run` the sessions of one agent life share the run of the first one (#735).
 // A write that the life wants again runs again there, and a write in doubt is found there.
 func TestTheSessionsOfAnAgentWithoutAFixedRun(t *testing.T) {
@@ -488,6 +573,24 @@ func TestTheSessionsOfAnAgentWithoutAFixedRun(t *testing.T) {
 		assert.Equal(t, calls.ActionReplay, retry.Action)
 		_, retry = session("5").call(`"other"`, nil)
 		assert.Equal(t, calls.ActionExecute, retry.Action)
+	})
+}
+
+// A session whose run is idle joins the newer run that another session of its agent life
+// started after the idle time, and does not start a third one (#735).
+func TestAnIdleSessionJoinsTheNewestRunOfItsLife(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		l := &life{f: f, pass: "agent", group: "agent", unfixed: true}
+		idler := l.connect(t)
+		first := idler.write(t)
+		time.Sleep(idle + time.Second)
+		_, second := l.connect(t).call(`"b"`, nil)
+		assert.NotEqual(t, first.Step.RunID, second.Step.RunID)
+		_, third := idler.call(`"c"`, nil)
+		assert.Equal(t, calls.ActionExecute, third.Action)
+		assert.Equal(t, second.Step.RunID, third.Step.RunID)
 	})
 }
 
