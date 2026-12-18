@@ -1404,7 +1404,7 @@ func TestWrapConfig(t *testing.T) {
 			wantError: "CONTINUA_AUTH_TOKEN has a character that an HTTP header does not allow",
 		},
 		{
-			name: "unset variable", server: "s", url: "http://x", headers: []string{"A: $NO_SUCH_VAR"},
+			name: "unset variable", server: "s", url: "http://x", headers: []string{"A: ${NO_SUCH_VAR}"},
 			wantError: "the environment variable NO_SUCH_VAR is not set",
 		},
 		{
