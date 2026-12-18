@@ -143,7 +143,7 @@ func (r *remote) start(m *message) {
 		switch {
 		case err == nil || r.ctx.Err() != nil:
 		case ctx.Err() != nil:
-			r.shim.take(key) // the agent cancelled it, and no result can come
+			r.shim.cutOff(m, sent) // the agent cancelled it, and no result can come
 		default:
 			r.shim.failed(m, sent, err)
 		}

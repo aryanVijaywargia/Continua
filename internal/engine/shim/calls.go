@@ -485,6 +485,31 @@ func (s *shim) failed(m *message, sent bool, cause error) {
 	s.settle(c, s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown}), answer)
 }
 
+// cutOff handles a request that the agent cancelled, and whose request to the upstream ended
+// for that: no answer can come. A call that may have run is in doubt at once, and not only
+// at the end of the shim, so that the next equal call of the pass is denied and does not run
+// as a new one while the session goes on.
+func (s *shim) cutOff(m *message, sent bool) {
+	c := s.take(idKey(m.id))
+	if c == nil {
+		return // no call, and the agent waits for no answer
+	}
+	defer s.finish(c)
+	st, _ := c.state()
+	switch {
+	case st == nil:
+	case !sent:
+		s.abandon(c, st)
+	default:
+		text := fmt.Sprintf("The agent cancelled the call after it went to the MCP server %s, so its result is lost. "+
+			"The call may have run.", s.cfg.Server)
+		unknown := true
+		record := s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown})
+		s.inBackground("the end of a call of "+s.cfg.Server+"/"+*c.request.Tool,
+			func(ctx context.Context) error { return record(ctx, true) })
+	}
+}
+
 // completion returns the request that records the end of a call.
 func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) func(ctx context.Context, undelivered bool) error {
 	end.ClientCallId = c.request.ClientCallId
