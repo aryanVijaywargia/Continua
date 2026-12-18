@@ -259,6 +259,20 @@ func TestDecisionsAndTheirGates(t *testing.T) {
 			},
 		},
 		{
+			name: "run a call in doubt live", kind: journal.GateKindInDoubt,
+			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictApprove},
+			want:     &journal.GateDecision{Verdict: journal.GateVerdictApprove, Scope: journal.GateScopeOnce},
+		},
+		{
+			name: "a call in doubt with edits", kind: journal.GateKindInDoubt,
+			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`{"pr": 8}`)},
+			wantErr:  gates.ErrInvalidDecision,
+		},
+		{
+			name: "go live on a call in doubt", kind: journal.GateKindInDoubt,
+			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictGoLive}, wantErr: gates.ErrInvalidDecision,
+		},
+		{
 			name: "go live", kind: journal.GateKindDivergence, decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictGoLive},
 			want: &journal.GateDecision{Verdict: journal.GateVerdictGoLive, Scope: journal.GateScopeOnce},
 		},
