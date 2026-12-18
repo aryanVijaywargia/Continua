@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `continua mcp wrap` records the tool calls of an agent to a stdio or Streamable HTTP MCP server, sends no call twice after a crash, and leaves no MCP server behind when a signal ends it (#150)
+- Setup guides for Claude Code, Cursor, Hermes and OpenClaw, and a coverage table of what the MCP gateway records and does not record, with the probe results on Claude Code. The Hermes, OpenClaw and Cursor guides are not yet verified end to end (#587)
 - `continua run -- COMMAND` records an agent as one run: the calls of each `continua mcp wrap` that the agent starts join it, also when the agent does not pass `CONTINUA_RUN_ID` on. A `continua mcp wrap` outside of it starts a new run after 10 minutes without a call. When an MCP session ends before the answer of Continua to a call, `POST /v1/calls:withdraw` gives the recorded result back, so the next equal call of the agent gets it and the write does not run twice (#584)
 - AI preview: the session page has a copilot panel, as the trace page has. A chat in the panel can be deleted, and a cited trace or step opens its page, whose Back link returns to the chat. The setting **Trace AI runs**, off by default, makes each AI run a trace in the project `continua-ai`, with the times, tokens and sizes of its model turns and tool calls but no question, answer or recorded data (#624)
 - AI preview: the release gate has an answer-quality eval of 31 questions over the `continua demo` traces, a resource check with the AI service on (`make measure-ai`), and `make ai-gate`, which runs both on a hosted model, a local Ollama model and Claude Code over MCP. CI runs the eval with the scripted model. New tests cover each tool's project boundary, unknown filter fields and ops, an injection corpus and the Host/Origin checks of each AI route (#625)
@@ -45,7 +47,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release archives for macOS, Linux and Windows on amd64 and arm64, built by GoReleaser with the web UI embedded, and a `FROM scratch` Docker image that runs as user 65532 (#463)
 - Install a release with Homebrew (this repository is the tap, `Casks/continua.rb`) or with `install.sh`, which checks the SHA-256 checksum and installs `continua` to `~/.local/bin` without sudo (#464)
 - Python wheels for macOS, Linux and Windows on amd64 and arm64 that contain the Python SDK and the `continua` binary, built from the release archives. Each release uploads them to PyPI as `continua-sdk` (#465)
-- `continua mcp wrap` records the tool calls of an agent to a stdio or Streamable HTTP MCP server, sends no call twice after a crash, and leaves no MCP server behind when a signal ends it (#150)
 - Add batch ingestion pipeline with idempotency, payload truncation, and trace/span/event processing
 - Initial project scaffold
 - OpenAPI contract-first API design
