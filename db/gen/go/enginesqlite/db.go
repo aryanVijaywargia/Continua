@@ -84,6 +84,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getPayloadStmt, err = db.PrepareContext(ctx, getPayload); err != nil {
 		return nil, fmt.Errorf("error preparing query GetPayload: %w", err)
 	}
+	if q.getPolicyStmt, err = db.PrepareContext(ctx, getPolicy); err != nil {
+		return nil, fmt.Errorf("error preparing query GetPolicy: %w", err)
+	}
 	if q.getProjectGateStmt, err = db.PrepareContext(ctx, getProjectGate); err != nil {
 		return nil, fmt.Errorf("error preparing query GetProjectGate: %w", err)
 	}
@@ -325,6 +328,11 @@ func (q *Queries) Close() error {
 	if q.getPayloadStmt != nil {
 		if cerr := q.getPayloadStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getPayloadStmt: %w", cerr)
+		}
+	}
+	if q.getPolicyStmt != nil {
+		if cerr := q.getPolicyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getPolicyStmt: %w", cerr)
 		}
 	}
 	if q.getProjectGateStmt != nil {
@@ -616,6 +624,7 @@ type Queries struct {
 	getPassCallWithAnyArgsStmt     *sql.Stmt
 	getPassExecutorStmt            *sql.Stmt
 	getPayloadStmt                 *sql.Stmt
+	getPolicyStmt                  *sql.Stmt
 	getProjectGateStmt             *sql.Stmt
 	getProjectRunStmt              *sql.Stmt
 	getReplayHitStmt               *sql.Stmt
@@ -688,6 +697,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getPassCallWithAnyArgsStmt:     q.getPassCallWithAnyArgsStmt,
 		getPassExecutorStmt:            q.getPassExecutorStmt,
 		getPayloadStmt:                 q.getPayloadStmt,
+		getPolicyStmt:                  q.getPolicyStmt,
 		getProjectGateStmt:             q.getProjectGateStmt,
 		getProjectRunStmt:              q.getProjectRunStmt,
 		getReplayHitStmt:               q.getReplayHitStmt,

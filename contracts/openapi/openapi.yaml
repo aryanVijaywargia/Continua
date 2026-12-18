@@ -1566,8 +1566,9 @@ paths:
         - Miss, while the set has a step that no step of the run consumed: a write gets `wait`
           on a new gate of kind `divergence`. Its `candidates` are the unconsumed steps of the
           same tool or `step_name` (changed arguments), or none (an unknown call). A read
-          and a call of kind `model` run, as `diverged` steps. A write of the source that is
-          `running` or `in_doubt` may have run, so it stays in the set for good.
+          and a call of kind `model` run, as `diverged` steps. A write of the source without
+          an outcome stays in the set for good: one that is `running` or `in_doubt` may have
+          run, and one that is `awaiting_gate` or `pending` can run once somebody decides.
         - Extra call: every step of the set is consumed. The call runs by rule 7: this is the
           fork frontier.
 
@@ -1576,10 +1577,13 @@ paths:
         tool counts as a write in a replay too (see `effect_hint`), so only an SDK tool with
         `effect_hint: read` runs on a miss.
 
-        The `ignore_args` of the active policy leave paths out of `args_hash`, and so out of
-        the call key: those of the first rule of the call's server (`sdk` for an SDK tool or
-        step) whose `match` names the tool or step name. A call with other values there is
-        equal.
+        For an SDK tool or step, the `ignore_args` of the run's policy leave paths out of
+        `args_hash`, and so out of the call key of a tool: those of the first rule of the
+        server `sdk` whose `match` names the tool or step name. A call with other values there
+        is equal. The run's policy is the version that was active when the run was made
+        (`policy_version`), so a later policy does not make a recorded call look new; a replay
+        run keeps the version of its source run. An MCP call hashes all its arguments, because
+        the shim counts its calls by their key before it begins one.
 
         The server can see the end of an executor a little late. So a write that another
         pass made too, and whose executor still holds its attachment, waits up to 250 ms
@@ -7788,6 +7792,9 @@ components:
         policy_version:
           type: integer
           format: int64
+          description: |
+            The policy version that was active when the run was made, or the one of the source
+            run for a replay run. The `ignore_args` of the run's calls come from it.
         tool_catalog_ref:
           $ref: '#/components/schemas/PayloadRef'
           x-continua-untrusted: run.tool_catalog

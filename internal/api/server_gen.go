@@ -2571,8 +2571,11 @@ type Run struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
-	Output        *PayloadRef        `json:"output,omitempty"`
-	Overrides     *[]RunOverride     `json:"overrides,omitempty"`
+	Output    *PayloadRef    `json:"output,omitempty"`
+	Overrides *[]RunOverride `json:"overrides,omitempty"`
+
+	// PolicyVersion The policy version that was active when the run was made, or the one of the source
+	// run for a replay run. The `ignore_args` of the run's calls come from it.
 	PolicyVersion *int64             `json:"policy_version,omitempty"`
 	ProjectId     openapi_types.UUID `json:"project_id"`
 
@@ -2636,8 +2639,11 @@ type RunDetail struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
-	Output        *PayloadRef        `json:"output,omitempty"`
-	Overrides     *[]RunOverride     `json:"overrides,omitempty"`
+	Output    *PayloadRef    `json:"output,omitempty"`
+	Overrides *[]RunOverride `json:"overrides,omitempty"`
+
+	// PolicyVersion The policy version that was active when the run was made, or the one of the source
+	// run for a replay run. The `ignore_args` of the run's calls come from it.
 	PolicyVersion *int64             `json:"policy_version,omitempty"`
 	ProjectId     openapi_types.UUID `json:"project_id"`
 

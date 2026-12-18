@@ -183,23 +183,35 @@ type newCall struct {
 	unsettled bool
 }
 
-func prepareCall(ctx context.Context, engine *supervisor.Supervisor, c *Call) (*newCall, error) {
+func prepareCall(c *Call) (*newCall, error) {
 	if err := c.validate(); err != nil {
-		return nil, err
-	}
-	ignored, err := ignoredArgs(ctx, engine, c)
-	if err != nil {
 		return nil, err
 	}
 	input, err := journal.PreparePayload(c.Args)
 	if err != nil {
 		return nil, err
 	}
-	argsHash, err := hashArgs(input.Value(), ignored)
+	argsHash, err := hashArgs(input.Value(), nil)
 	if err != nil {
 		return nil, err
 	}
 	return &newCall{Call: c, argsHash: argsHash, key: c.callKey(argsHash), input: input, span: input.SpanPayload()}, nil
+}
+
+// inRun returns the call as the run keys it: without the arguments that the run's policy
+// ignores (ignoredArgs). It returns c when the policy ignores none.
+func (c *newCall) inRun(ctx context.Context, tx *journal.Tx, run *journal.Run) (*newCall, error) {
+	ignored, err := ignoredArgs(ctx, tx, run, c.Call)
+	if err != nil || len(ignored) == 0 {
+		return c, err
+	}
+	argsHash, err := hashArgs(c.input.Value(), ignored)
+	if err != nil {
+		return nil, err
+	}
+	keyed := *c
+	keyed.argsHash, keyed.key = argsHash, c.callKey(argsHash)
+	return &keyed, nil
 }
 
 // Begin journals a call of the project's run and answers what the caller does with it.
@@ -243,7 +255,7 @@ func begin(
 	ctx context.Context, engine *supervisor.Supervisor, c *Call,
 	findRun func(context.Context, *journal.Tx, *newCall) (journal.Run, error),
 ) (Answer, error) {
-	prepared, err := prepareCall(ctx, engine, c)
+	prepared, err := prepareCall(c)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -277,7 +289,11 @@ func begin(
 				changed = &RunChangedError{RunID: run.ID}
 				return nil
 			}
-			answer, err = newBeginning(tx, engine, &run, prepared, waited).answer(ctx)
+			keyed, err := prepared.inRun(ctx, tx, &run)
+			if err != nil {
+				return err
+			}
+			answer, err = newBeginning(tx, engine, &run, keyed, waited).answer(ctx)
 			return err
 		})
 		if errors.As(err, &undecided) {

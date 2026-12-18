@@ -35,6 +35,15 @@ func (r reader) ActivePolicy(ctx context.Context) (Policy, error) {
 	return policyFromRow(row), nil
 }
 
+// Policy returns one version of the policy, or ErrNotFound.
+func (r reader) Policy(ctx context.Context, version int64) (Policy, error) {
+	row, err := r.q.GetPolicy(ctx, version)
+	if err != nil {
+		return Policy{}, rowErr(err, fmt.Sprintf("policy version %d", version))
+	}
+	return policyFromRow(row), nil
+}
+
 // ActivePolicy returns the active policy version, or ErrNotFound when none is stored.
 func (s *Store) ActivePolicy(ctx context.Context) (Policy, error) {
 	return read(ctx, s, fmt.Errorf("active policy: %w", ErrNotFound), func(r reader) (Policy, error) {

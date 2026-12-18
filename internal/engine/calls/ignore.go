@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
 )
 
 // ErrInvalidPolicy reports a policy document that the journal cannot apply to a call.
@@ -93,34 +92,27 @@ type policyRules struct {
 	} `json:"servers"`
 }
 
-// ignoredArgs returns the paths of the arguments that the active policy leaves out of the
+// ignoredArgs returns the paths of the arguments that the run's policy leaves out of the
 // argument hash of the call, so that volatile values such as request ids or times do not keep
-// a call from matching its recorded one (design 2.4). They are the ignore_args of the first rule
-// of the call's server whose match names the tool, or the step name of an SDK call. That rule's
-// when is not checked: the key of a call cannot depend on the values that it leaves out. A model
-// call has no rule.
-func ignoredArgs(ctx context.Context, engine *supervisor.Supervisor, c *Call) ([]argPath, error) {
-	server, tool := sdkServer, c.Tool
-	switch {
-	case c.Kind == journal.StepKindModel:
-		return nil, nil
-	case c.Server != nil:
-		server = *c.Server
-	}
-	if tool == nil {
+// a call from matching its recorded one (design 2.4). The run keeps the policy version that was
+// active when it was made: a later policy never makes a recorded call look new. A replay run
+// keeps the version of its source run (#592), so its calls hash as the recorded ones; with
+// another version a call misses the replay set, and a write waits on a gate.
+//
+// The paths are the ignore_args of the first rule under the server sdk whose match names the
+// tool or step name. That rule's when is not checked: the key of a call cannot depend on the
+// values that it leaves out. Only SDK tools and steps have them: a caller counts its calls by
+// their key before it begins one, and the shim cannot know the policy of the run (#590), so an
+// MCP call hashes all its arguments. So no MCP server, also one named sdk, gets these rules.
+func ignoredArgs(ctx context.Context, tx *journal.Tx, run *journal.Run, c *Call) ([]argPath, error) {
+	tool := c.Tool
+	if c.Kind == journal.StepKindStep {
 		tool = c.StepName
 	}
-	if tool == nil {
+	if run.PolicyVersion == nil || c.Kind != journal.StepKindTool && c.Kind != journal.StepKindStep || tool == nil {
 		return nil, nil
 	}
-	reads, err := engine.Journal(ctx)
-	if err != nil {
-		return nil, err
-	}
-	policy, err := reads.ActivePolicy(ctx)
-	if errors.Is(err, journal.ErrNotFound) {
-		return nil, nil
-	}
+	policy, err := tx.Policy(ctx, *run.PolicyVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -128,10 +120,10 @@ func ignoredArgs(ctx context.Context, engine *supervisor.Supervisor, c *Call) ([
 	if err := json.Unmarshal(policy.Doc, &doc); err != nil {
 		return nil, fmt.Errorf("%w: version %d: %w", ErrInvalidPolicy, policy.Version, err)
 	}
-	for i, rule := range doc.Servers[server].Tools {
+	for i, rule := range doc.Servers[sdkServer].Tools {
 		matched, err := matchTool(rule.Match, *tool)
 		if err != nil {
-			return nil, fmt.Errorf("version %d, rule %d of server %q: %w", policy.Version, i, server, err)
+			return nil, fmt.Errorf("version %d, rule %d of server %q: %w", policy.Version, i, sdkServer, err)
 		}
 		if !matched {
 			continue
@@ -140,7 +132,7 @@ func ignoredArgs(ctx context.Context, engine *supervisor.Supervisor, c *Call) ([
 		for _, text := range rule.IgnoreArgs {
 			p, err := parseArgPath(text)
 			if err != nil {
-				return nil, fmt.Errorf("version %d, rule %d of server %q: %w", policy.Version, i, server, err)
+				return nil, fmt.Errorf("version %d, rule %d of server %q: %w", policy.Version, i, sdkServer, err)
 			}
 			paths = append(paths, p)
 		}

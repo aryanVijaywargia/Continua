@@ -14,8 +14,8 @@ import (
 )
 
 // Key returns the call key of c. A caller counts the occurrences of its calls by it. It hashes
-// all the arguments: the server leaves out the paths that the policy ignores (ignoredArgs), so
-// the key in its answers can differ.
+// all the arguments. For an SDK tool, the run's policy can leave paths out (ignoredArgs): the
+// key of the step in the answer is the one that the run counts.
 func (c *Call) Key() (string, error) {
 	argsHash, err := hashArgs(c.Args, nil)
 	if err != nil {
