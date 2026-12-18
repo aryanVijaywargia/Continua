@@ -10,6 +10,7 @@ The tool builds `./cmd/continua` into a temp directory and runs `continua migrat
 |---|---|
 | Startup to healthy | From process start to the first `200` from `/api/health`. Median of 3 starts. |
 | Idle RSS and CPU | One server, from 11 s after it is healthy (Postgres has then flushed the startup statistics) for 30 s. `ps` on macOS, `/proc` on Linux. |
+| Idle memory | The RSS at the end of the same window, without the clean pages of files, such as the code of the binary: the OS drops those at once when it needs memory, and reads them again from the file. The physical footprint of `vmmap --summary` on macOS (the Memory column of Activity Monitor), `RssAnon` plus `RssShmem` of `/proc/<pid>/status` on Linux. |
 | Idle growth of continua.db and its WAL | SQLite: the change in the size of `continua.db` and `continua.db-wal` over the same 30 s. A commit appends its pages to the WAL, so an idle server that writes grows it. |
 | Idle SQL transactions | Postgres: `xact_commit + xact_rollback` of the database in `pg_stat_database`, over the same 30 s. |
 | Ingest | 250 `POST /v1/ingest` batches from 4 clients to the same server. One batch is 1 trace, 20 spans and 10 events, about 31 KB of JSON. |
@@ -31,12 +32,12 @@ The tool builds `./cmd/continua` into a temp directory and runs `continua migrat
 
 The run ends with an "AI release gate" table, and exits with an error when a row with a mark fails:
 
-- idle RSS at most 45 MB with an empty database, and with 30,000 spans after the first AI request;
+- idle memory at most 45 MB with an empty database, and with 30,000 spans after the first AI request;
 - no more idle SQL after the first AI request than before it, with the same spans;
 - ingest at least 10,000 spans/s, also with semantic search on;
 - no failed query in the ingest with queries.
 
-The rows "record" have no mark. On SQLite the idle SQL row compares the growth of the database files, which does not show reads; only Postgres counts each statement. A run takes about 9 minutes. Ctrl-C stops it with status 130, and it still stops the server and drops its database.
+The rows "record" have no mark. The memory rows show the RSS too. The mark is on the idle memory and not on the RSS since #737: on macOS the RSS of the same idle server, before any AI request, was 27.5 MB in one run and 46.2 MB in another, as the OS kept the clean pages of the binary resident (about 16 to 22 MB) or not. On SQLite the idle SQL row compares the growth of the database files, which does not show reads; only Postgres counts each statement. A run takes about 9 minutes. Ctrl-C stops it with status 130, and it still stops the server and drops its database.
 
 ### First run (2026-12-18)
 
@@ -58,6 +59,38 @@ Other rows of the run: startup 12 ms; first catch-up of the semantic index 5.6 s
 The memory row fails. With the same 30,000 spans, the idle server holds 28.2 MB more after the first AI request and the catch-up of the semantic index, also 3 minutes after a forced GC. The idle CPU of the sweeper (0.02 %) and the idle writes (0 bytes) are no problem. An earlier run of this tool, which measured the "after" window without the same "before" window, gave 45.0 MB after the first AI request: the size of this cost changes from run to run. Before the flag goes, find what holds the memory (the heap of the AI service, the vector index, or the page cache of SQLite) and run the check again.
 
 The ingest with a semantic query each 100 ms, the worst case of #618, is 9,419 spans/s. It is a record with no mark: the gate asks for ingest with semantic search on, which the row above it measures. An earlier version of this tool gave the mark to the worst case, and it failed there (9,584 spans/s).
+
+### What held the memory (#737)
+
+A server with a debug listener (not in the tree) gave heap profiles, `runtime/metrics`, the allocator counters of `modernc.org/libc` and `vmmap` before and after the first AI request and the catch-up, each after a forced GC:
+
+- The Go runtime held 18.5 MB of mapped memory before and after, and its live heap stayed at 3 to 4.6 MB. The AI service, the agent and the semantic index hold nothing that counts.
+- The C heap of SQLite (`modernc.org/libc`) grew from 9.1 MB to 20.1 to 22.1 MB, in 1 MiB slabs of 64 KiB pages, also when the number of its live allocations went back to the value before. The catch-up and the semantic queries read every span and every vector through the four read connections, and each filled its page cache up to SQLite's default of 2 MB. The allocator puts a 4 KiB page into an 8 KiB slot, and keeps the slabs when SQLite frees them; on macOS its `MADV_DONTNEED` does not take the pages away. The four read connections held about 13 MB more.
+- With `cache_size` 500 KiB on the read connections, the C heap grew to 13.1 MB instead of 22.1 MB. The write connection, which ingest uses, keeps 2 MB. Reads of the trace list took 0.3 ms more (0.8 ms instead of 0.5 ms with 30,000 spans), and the searches took as long (28 to 70 ms).
+- The rest of the RSS is the clean pages of the binary, about 16 to 22 MB, which the OS keeps resident or not. They made the RSS of the same idle server, before any AI request, 27.5 MB in one run and 46.2 MB in another. So the mark is now on the idle memory without them.
+
+Commit `64024f56` with #737, SQLite, the same machine and settings as the first run, the RSS shown in brackets. Without the change (`cache_size` of SQLite's default):
+
+| AI release gate | Value | Result |
+|---|---|---|
+| Idle memory, empty database, before the first AI request, at most 45 MB | 15.5 MB (RSS 31.9 MB) | PASS |
+| Idle memory with 30000 spans, before the first AI request | 26.2 MB (RSS 35.9 MB) | record |
+| Idle memory with 30000 spans, after the first AI request, at most 45 MB | 42.7 MB, +16.5 MB (RSS 58.8 MB, +22.9 MB) | PASS |
+
+With it, two runs in a row:
+
+| AI release gate | Run 1 | Run 2 | Result |
+|---|---|---|---|
+| Idle memory, empty database, before the first AI request, at most 45 MB | 15.5 MB (RSS 32.1 MB) | 15.4 MB (RSS 31.9 MB) | PASS |
+| Idle memory with 30000 spans, before the first AI request | 25.9 MB (RSS 46.2 MB) | 25.7 MB (RSS 46.2 MB) | record |
+| Idle memory with 30000 spans, after the first AI request, at most 45 MB | 30.2 MB, +4.3 MB (RSS 51.8 MB, +5.6 MB) | 30.6 MB, +4.9 MB (RSS 51.7 MB, +5.5 MB) | PASS |
+| No idle AI SQL: the idle count after the first AI request is not more than before it | 0 before, 0 after | 0 before, 0 after | PASS |
+| Ingest, at least 10,000 spans/s | 11396 spans/s | 11430 spans/s | PASS |
+| Ingest with semantic search on, at least 10,000 spans/s | 10559 spans/s | 10710 spans/s | PASS |
+| Ingest with semantic search on and a semantic query each 100 ms: no query fails, the speed is a record | 9353 spans/s, 0 of 14 failed | 9255 spans/s, 0 of 14 failed | PASS |
+| Idle CPU after the first AI request, the semantic sweeper on | 0.02 % of one core | 0.02 % of one core | record |
+
+Other rows of the two runs: startup 12 and 18 ms; first catch-up 5.1 s; 524 and 527 requests to the stub; peak RSS 58.3 and 60.5 MB.
 
 ## Baseline
 

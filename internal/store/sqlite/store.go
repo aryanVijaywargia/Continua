@@ -88,8 +88,13 @@ const (
 	writePragmas = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)" +
 		"&_pragma=checkpoint_fullfsync(1)&_pragma=foreign_keys(1)&_pragma=analysis_limit(1000)&_txlock=immediate"
 	// readPragmas configure the read connections. Open has switched the file to WAL
-	// before the first of them opens.
-	readPragmas = "_pragma=busy_timeout(5000)&_pragma=query_only(1)"
+	// before the first of them opens. A scan, such as a semantic search, fills a read
+	// connection's page cache, and modernc.org/sqlite's allocator keeps that memory
+	// when the server is idle again. A 4 KiB page takes an 8 KiB slot there, so the
+	// four caches at SQLite's default of 2 MB held about 13 MB (#737). At 500 KiB the
+	// OS file cache serves what they miss: the measured reads took as long, or 0.3 ms
+	// more.
+	readPragmas = "_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=cache_size(-500)"
 	// readConns is the size of the read pool.
 	readConns = 4
 	// optimizeInterval is how often the store refreshes the planner's statistics.
