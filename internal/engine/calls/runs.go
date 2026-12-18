@@ -18,26 +18,33 @@ import (
 // RegisterExecutor stores the executor e. Without a RunID it gets the run of the nearest
 // `continua run` process in its process chain: an agent does not always give the
 // CONTINUA_RUN_ID of its environment to the MCP servers that it starts. Either run is fixed
-// for the executor.
+// for the executor, and an armed run is bound from then on (#592).
 func RegisterExecutor(
 	ctx context.Context, engine *supervisor.Supervisor, e *journal.Executor,
 ) (executor journal.Executor, err error) {
 	err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+		var run journal.Run
+		var err error
 		if e.RunID != nil {
-			if _, err := tx.Run(ctx, *e.RunID); err != nil {
+			if run, err = tx.Run(ctx, *e.RunID); err != nil {
 				return err
 			}
-			e.RunBinding = journal.RunBindingFixed
 		}
 		for i := 0; e.RunID == nil && i < len(e.PIDChain); i++ {
-			run, err := tx.RunByProcess(ctx, e.PIDChain[i])
+			run, err = tx.RunByProcess(ctx, e.PIDChain[i])
 			if errors.Is(err, journal.ErrNotFound) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			e.RunID, e.RunBinding = &run.ID, journal.RunBindingFixed
+			e.RunID = &run.ID
+		}
+		if e.RunID != nil {
+			e.RunBinding = journal.RunBindingFixed
+			if err := bind(ctx, tx, &run); err != nil {
+				return err
+			}
 		}
 		executor, err = tx.RegisterExecutor(ctx, e)
 		return err
@@ -70,7 +77,16 @@ func createRun(
 	case !errors.Is(err, journal.ErrNotFound):
 		return journal.Run{}, err
 	}
-	run, _, err := tx.CreateRun(ctx, r, func() (uuid.UUID, error) {
+	run, _, err := tx.CreateRun(ctx, r, runTrace(ctx, tx, r, tc, source))
+	return run, err
+}
+
+// runTrace returns the newTrace of Tx.CreateRun: it starts the trace that tc names, or a new
+// one, with the name of the run.
+func runTrace(
+	ctx context.Context, tx *journal.Tx, r *journal.Run, tc *TraceContext, source ingest.TraceNameSource,
+) func() (uuid.UUID, error) {
+	return func() (uuid.UUID, error) {
 		traceID, _ := tc.parent()
 		if traceID == nil {
 			id := newTraceID()
@@ -85,8 +101,7 @@ func createRun(
 			return uuid.Nil, err
 		}
 		return trace.ID, nil
-	})
-	return run, err
+	}
 }
 
 // RunEnd is how a run ends.
@@ -166,11 +181,15 @@ const idleWindow = 10 * time.Minute
 //     call has a new trace starts a run for that trace. A run that keeps a call with a new
 //     trace takes that trace in (Tx.TakeTrace), so rule 4 finds the run by it later, also
 //     after the idleWindow.
-//  7. A new run, on the caller's trace.
+//  7. The oldest armed run that waits for the next run of the executor's capture group (#592),
+//     else a new run, on the caller's trace.
+//
+// A call that rules 4, 6 or 7 give a live run is unbound: nothing named its run, and an armed
+// replay holds its writes (armed).
 //
 // The run key in the URL of the HTTP front (#585) comes between 5 and 6.
 func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *newCall) (journal.Run, error) {
-	c.unsettled = false
+	c.unsettled, c.unbound = false, false
 	if c.OccurrenceRunID != nil {
 		if known, err := tx.KnowsCall(ctx, *c.OccurrenceRunID, c.ClientCallID); err != nil {
 			return journal.Run{}, err
@@ -199,6 +218,7 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 	if traceID != nil {
 		run, err := tx.RunByTrace(ctx, projectID, *traceID)
 		if err == nil {
+			c.unbound = true
 			err = connect(ctx, tx, &executor, &run, journal.RunBindingContext)
 		}
 		if !errors.Is(err, journal.ErrNotFound) {
@@ -230,6 +250,7 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 			return journal.Run{}, err
 		}
 		if run.ProjectID == projectID && !leaves {
+			c.unbound = true
 			if traceID != nil {
 				if err := tx.TakeTrace(ctx, projectID, *traceID, run.ID); err != nil {
 					return journal.Run{}, err
@@ -239,14 +260,24 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 			return run, err
 		}
 	}
-	run, err := createRun(ctx, tx, runOf(projectID, &executor), c.Trace, ingest.TraceNameFallback)
-	if err != nil {
-		return journal.Run{}, err
-	}
 	binding := journal.RunBindingConnection
 	if traceID != nil {
 		binding = journal.RunBindingContext
 	}
+	if executor.CaptureGroup != nil {
+		run, err := tx.ArmedRunOfGroup(ctx, projectID, *executor.CaptureGroup)
+		if err == nil {
+			err = connect(ctx, tx, &executor, &run, binding)
+		}
+		if !errors.Is(err, journal.ErrNotFound) {
+			return run, err
+		}
+	}
+	run, err := createRun(ctx, tx, runOf(projectID, &executor), c.Trace, ingest.TraceNameFallback)
+	if err != nil {
+		return journal.Run{}, err
+	}
+	c.unbound = true
 	err = connect(ctx, tx, &executor, &run, binding)
 	return run, err
 }

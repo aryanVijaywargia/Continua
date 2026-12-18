@@ -534,11 +534,14 @@ func equal[T comparable](a, b *T) bool {
 }
 
 // begun makes a new step for the call. In a replay run the replay set comes first
-// (replayed). Each other call runs: the verdict of the policy (#595) and an approval gate
+// (replayed), and in the run of an executor without a run of its own an armed replay (armed).
+// Each other call runs: the verdict of the policy (#595) and an approval gate
 // (#588) belong here, before the step begins to run.
 func (b *beginning) begun(ctx context.Context) (Answer, error) {
-	if a, found, err := b.replayed(ctx); found || err != nil {
-		return a, err
+	for _, held := range []func(context.Context) (Answer, bool, error){b.replayed, b.armed} {
+		if a, found, err := held(ctx); found || err != nil {
+			return a, err
+		}
 	}
 	st, err := b.newStep(ctx)
 	if err != nil {

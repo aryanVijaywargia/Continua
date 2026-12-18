@@ -26,21 +26,18 @@ func (f *fixture) record(t *testing.T, c *calls.Call, result string) journal.Ste
 	return f.complete(t, &answer, c.ClientCallID, result)
 }
 
-// replay makes a new run that replays the fixture's run through the step through (all of
-// them for 0), and makes it the fixture's run. The fork API (#592) is the one that makes it
-// later.
+// replay forks the fixture's run through the step through (all of them for 0), and makes the
+// fork the fixture's run. The fork keeps the mode replay and the policy version of its source
+// from the start.
 func (f *fixture) replay(t *testing.T, through int64) journal.Run {
 	t.Helper()
 	source := f.run
-	run, err := calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
-	require.NoError(t, err)
-	throughSeq := "NULL"
+	fork := &calls.Fork{}
 	if through > 0 {
-		throughSeq = fmt.Sprint(through)
+		fork.ThroughSeq = &through
 	}
-	// As the fork does (#592): the replay keeps the policy version of its source.
-	f.exec(t, fmt.Sprintf(`UPDATE engine_runs SET mode = 'replay', source_run_id = '%s', replay_through_seq = %s,
-		policy_version = (SELECT policy_version FROM engine_runs WHERE id = '%[1]s') WHERE id = '%[3]s'`, source.ID, throughSeq, run.ID))
+	run, err := calls.ForkRun(context.Background(), f.engine, f.project, source.ID, fork)
+	require.NoError(t, err)
 	f.run = run
 	return source
 }
