@@ -346,7 +346,7 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 		// The outcome of a call that was denied is for that call, which is counted.
 		m.require(m.pass.denied[c.seq] || !m.pass.count(keys, false, false), "%s is dropped: it got the outcome of another pass", item.id)
 	case calls.ActionDeny, calls.ActionWait:
-		m.require(c.action == calls.ActionDeny || answer.Gate.Kind == journal.GateKindInDoubt, "%s waits on a gate %+v", item.id, answer.Gate)
+		m.require(c.action == calls.ActionDeny || answer.Gate != nil && answer.Gate.Kind == journal.GateKindInDoubt, "%s waits on a gate %+v", item.id, answer.Gate)
 		m.pass.denied[c.seq] = true
 		m.pass.told[item.id]++
 		m.pass.count([]string{item.id, item.step}, false, true)

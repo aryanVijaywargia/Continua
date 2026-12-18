@@ -857,7 +857,7 @@ func (m *sessionModel) call(a *sessionAgent) {
 		s.flying = append(s.flying, &flyingCall{Call: call, key: key, answer: answer})
 	case calls.ActionDeny, calls.ActionWait:
 		// The shim refuses a call that waits on a gate: for the agent it is a denial.
-		m.require(answer.Action == calls.ActionDeny || answer.Gate.Kind == journal.GateKindInDoubt, "write %s waits on a gate %+v", key, answer.Gate)
+		m.require(answer.Action == calls.ActionDeny || answer.Gate != nil && answer.Gate.Kind == journal.GateKindInDoubt, "write %s waits on a gate %+v", key, answer.Gate)
 		m.denied++
 		a.owed[step] = true
 		a.told[key]++

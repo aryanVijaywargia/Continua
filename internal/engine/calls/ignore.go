@@ -87,8 +87,9 @@ type policyRule struct {
 	IgnoreArgs []string `json:"ignore_args"`
 	// Idempotent is true for a tool that a user knows is safe to send again (design 3.4).
 	Idempotent bool `json:"idempotent"`
-	// When is the predicate of the rule, which only the policy evaluates.
-	When json.RawMessage `json:"when"`
+	// When is the predicate of the rule, which only the policy evaluates. A pointer, so that
+	// "when": null is no predicate, as a rule without when.
+	When *json.RawMessage `json:"when"`
 }
 
 // policyRules are the rules of each server in the policy document, in order.
