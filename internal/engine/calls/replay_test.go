@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
+	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
 )
 
@@ -154,6 +155,42 @@ func TestChangedArgumentsOfAWriteOpenADivergenceGate(t *testing.T) {
 	// A gate does not consume a recorded step: the call with the recorded arguments gets it.
 	hit := f.begin(t, agent.mergeCall(`{"pr": 1}`))
 	assert.Equal(t, calls.ActionReplay, hit.Action)
+}
+
+// A use_recorded decision consumes the recorded step that it picks: a decision on another gate
+// cannot pick it, and a later call with its arguments does not get it (#592).
+func TestUseRecordedConsumesTheRecordedStep(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	recorder := f.attach(t, "recorder")
+	for _, pr := range []string{"1", "2", "3"} {
+		f.record(t, recorder.mergeCall(`{"pr": `+pr+`}`), `{"merged": `+pr+`}`)
+	}
+	f.replay(t, 0)
+
+	agent := f.attach(t, "agent")
+	var waiting []journal.Gate
+	for _, args := range []string{`{"pr": 8}`, `{"pr": 9}`} {
+		answer := f.begin(t, agent.mergeCall(args))
+		gate := f.gateOf(t, &answer)
+		require.Equal(t, []int64{1, 2, 3}, gate.Candidates, args)
+		waiting = append(waiting, gate)
+	}
+	candidate := int64(3)
+	decide := func(g *journal.Gate, id string) error {
+		_, err := gates.Decide(context.Background(), f.engine, f.project, g.ID, &gates.Decision{
+			ID: id, Verdict: journal.GateVerdictUseRecorded, CandidateSeq: &candidate, DecidedBy: "local",
+		})
+		return err
+	}
+	require.NoError(t, decide(&waiting[0], "d1"))
+	require.ErrorIs(t, decide(&waiting[1], "d2"), gates.ErrInvalidDecision, "the first decision took step 3")
+	assert.Equal(t, journal.GateStatusPending, f.gateOf(t, &calls.Answer{Action: calls.ActionWait, Gate: &waiting[1]}).Status)
+
+	answer := f.begin(t, agent.mergeCall(`{"pr": 3}`))
+	gate := f.gateOf(t, &answer)
+	assert.Equal(t, journal.GateKindDivergence, gate.Kind, "no hit: step 3 is used")
+	assert.Equal(t, []int64{1, 2}, gate.Candidates)
 }
 
 func TestAMissOfAReplay(t *testing.T) {
