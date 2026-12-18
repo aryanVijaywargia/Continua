@@ -39,6 +39,10 @@ type Server struct {
 	engineSchema        *engineSchema
 	// engine runs engine v2. It is nil on a server that stores its data in Postgres.
 	engine *supervisor.Supervisor
+	// mcpServersFile has the upstreams of the MCP front of engine v2 (#585), and mcpFront
+	// is the front.
+	mcpServersFile string
+	mcpFront       mcpFront
 	// journal is what NewReadServer got.
 	journal *journal.Store
 	// attachHeartbeat is how often an attach stream writes a newline.
@@ -113,6 +117,7 @@ func newConfiguredServer(p serverParams) *Server {
 	server.authToken = p.Config.Server.AuthToken
 	server.version = p.Version
 	server.engine = p.Engine
+	server.mcpServersFile = p.Config.Database.MCPServersFile()
 	if p.Config.AI.Enabled {
 		server.aiService = sync.OnceValue(func() *ai.Service { return ai.NewService(p.Store, &p.Config.AI) })
 		server.aiRunner = sync.OnceValue(func() *agent.Runner {

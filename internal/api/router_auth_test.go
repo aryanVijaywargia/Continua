@@ -205,7 +205,7 @@ func TestNewRouter_TokenLeavesConsolePagesOpen(t *testing.T) {
 }
 
 // The page-read exemption in middleware.BearerToken holds only while every
-// API route lives under /api/ or /v1/: a route mounted anywhere else would
+// API route lives under /api/, /v1/ or /mcp/: a route mounted anywhere else would
 // answer a GET without the token.
 func TestNewRouter_EveryAPIRouteLivesUnderAPIOrV1(t *testing.T) {
 	router, _ := newIngestRouter(t, "router-auth-token")
@@ -214,7 +214,8 @@ func TestNewRouter_EveryAPIRouteLivesUnderAPIOrV1(t *testing.T) {
 
 	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if route != "/*" {
-			assert.Truef(t, strings.HasPrefix(route, "/api/") || strings.HasPrefix(route, "/v1/"), "%s %s", method, route)
+			assert.Truef(t, strings.HasPrefix(route, "/api/") || strings.HasPrefix(route, "/v1/") ||
+				strings.HasPrefix(route, "/mcp/"), "%s %s", method, route)
 		}
 		return nil
 	})

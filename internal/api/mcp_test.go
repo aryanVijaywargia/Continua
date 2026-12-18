@@ -123,7 +123,9 @@ func TestMCPRequestChecks(t *testing.T) {
 		{name: "an unknown project", url: on + "/v1/mcp?project_id=01a276ed-7dbb-730d-8b9c-91fa106b5c06", want: http.StatusNotFound, wantBody: "project_not_found"},
 		{name: "a stream", url: on + "/v1/mcp", method: http.MethodGet, want: http.StatusMethodNotAllowed},
 		{name: "the preview is off", url: off + "/v1/mcp", want: http.StatusNotFound, wantBody: "no API route answers"},
-		{name: "the path of the engine", url: on + "/mcp/files", want: http.StatusMethodNotAllowed},
+		{name: "the path of the engine", url: on + "/mcp/files", want: http.StatusNotImplemented, wantBody: "engine_unavailable"},
+		{name: "a stream of the engine without a token", url: on + "/mcp/files", method: http.MethodGet, noToken: true,
+			want: http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			method := tc.method
