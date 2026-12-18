@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The MCP sessions of one agent process share one engine v2 run, also when the agent opens a session for each call and sends a trace on some calls only. Before, such an agent spread one life over several runs, and after a restart with the same trace a write could run again. A run that keeps a call with a new trace takes that trace in, so a restart finds the run by the trace also after 10 minutes (#735)
+- An idle SQLite server no longer keeps about 12 MB more memory after a large read, such as the first catch-up and query of the semantic search: each read connection's page cache is 500 KiB instead of SQLite's 2 MB (#737)
 - AI preview: the redactor finds cookies, objects below a secret key, JSON that is cut short, more token formats and Authorization schemes, and keeps code, ids and the counts of a model's tokens. A key that the AI settings could not remove from the credentials file no longer hides a newer key in the keychain, and `localhoſt` is no longer a loopback host (#670)
 - With redaction on, the cursor of `get_trace_events` holds no span id of the producer, and a trace search tests all the span filters on one span (#712)
 - AI preview: a chat that was open when the server answered "not found" now always starts a new chat. Before, the chat could stay on a deleted thread when its actions were applied out of order (#624)

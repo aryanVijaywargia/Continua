@@ -100,6 +100,7 @@ func TestOpenConfiguresTheConnections(t *testing.T) {
 		{s.write, "busy_timeout", "5000"},
 		{s.read, "query_only", "1"},
 		{s.read, "busy_timeout", "5000"},
+		{s.read, "cache_size", "-500"}, // 500 KiB: an idle server keeps what a scan fills (#737)
 	}
 	for _, tt := range tests {
 		var got string

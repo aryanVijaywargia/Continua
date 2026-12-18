@@ -35,6 +35,15 @@ func TestParseCPUTime(t *testing.T) {
 	}
 }
 
+func TestParseSize(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]int64{"512K": 512 << 10, "25.5M": 51 << 19, "1G": 1 << 30, "4096": 4096} {
+		got, err := parseSize(value)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, value)
+	}
+}
+
 // The embedding stub answers as the OpenAI client of the server reads it: one vector of
 // each text, the same for the same text.
 func TestEmbedServer(t *testing.T) {
