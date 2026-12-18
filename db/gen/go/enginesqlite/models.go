@@ -30,6 +30,7 @@ type EngineExecutor struct {
 	UpdatedAt      int64
 	UpstreamSha256 *string
 	RunBinding     *string
+	PassID         *string
 }
 
 type EngineGate struct {

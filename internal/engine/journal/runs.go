@@ -2,6 +2,7 @@ package journal
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -239,6 +240,19 @@ func (t *Tx) UpdateRun(ctx context.Context, r *Run) (Run, error) {
 	return runFromRow(&row)
 }
 
+// TakeTrace records that the run took in a trace of its project that no run had: a call with
+// that trace stayed in it. RunByTrace finds the run by the trace then. A trace keeps the first
+// run that took it in.
+func (t *Tx) TakeTrace(ctx context.Context, projectID uuid.UUID, externalTraceID string, runID uuid.UUID) error {
+	err := t.q.TakeTrace(ctx, enginesqlite.TakeTraceParams{
+		ProjectID: projectID, ExternalTraceID: externalTraceID, RunID: runID,
+	})
+	if err != nil {
+		return fmt.Errorf("record trace %s in run %s: %w", externalTraceID, runID, err)
+	}
+	return nil
+}
+
 // TouchRun sets the time of the run's last call to the transaction's time.
 func (t *Tx) TouchRun(ctx context.Context, id uuid.UUID) error {
 	now := t.now.UnixMicro()
@@ -263,11 +277,17 @@ func (t *Tx) EndRunTrace(ctx context.Context, r *Run) error {
 	return nil
 }
 
-// RunByTrace returns the run of the project's trace with this external id.
+// RunByTrace returns the run of the project's trace with this external id: the run on the
+// trace, or else the one that took it in (TakeTrace).
 func (r reader) RunByTrace(ctx context.Context, projectID uuid.UUID, externalTraceID string) (Run, error) {
 	row, err := r.q.GetRunByTraceID(ctx, enginesqlite.GetRunByTraceIDParams{
 		ProjectID: projectID, ExternalTraceID: externalTraceID,
 	})
+	if errors.Is(err, sql.ErrNoRows) {
+		row, err = r.q.GetRunByTakenTrace(ctx, enginesqlite.GetRunByTakenTraceParams{
+			ProjectID: projectID, ExternalTraceID: externalTraceID,
+		})
+	}
 	if err != nil {
 		return Run{}, rowErr(err, "run of trace "+externalTraceID)
 	}

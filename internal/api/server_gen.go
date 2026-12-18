@@ -1277,7 +1277,8 @@ type CallBeginRequest struct {
 	// PassId One life of the agent: one agent process, from its start to its end, or one SDK
 	// attempt. Every MCP session of that process sends the same `pass_id`, each with
 	// its own executor, because an agent can open a session for each call. What one of
-	// them got is used up for all. An agent that starts again has a new `pass_id`.
+	// them got is used up for all, and they share their run (rule 6 of `resolveCall`).
+	// An agent that starts again has a new `pass_id`.
 	//
 	// No two passes have the same `pass_id`, also not in different runs: the server
 	// looks for the calls of a pass that are `in_doubt` in all runs. A process ID is

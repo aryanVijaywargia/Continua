@@ -1,14 +1,14 @@
 -- name: RegisterExecutor :one
 -- Registering an executor again updates it and keeps its first registered_at. Without a
--- run_id it also keeps the run that it is bound to.
+-- run_id it also keeps the run that it is bound to, and without a pass_id its pass.
 INSERT INTO engine_executors (
     executor_id, kind, server, upstream_argv, upstream_url, upstream_sha256, cwd, pid_chain,
-    client_info, capture_group, run_id, run_binding, registered_at, updated_at
+    client_info, capture_group, run_id, run_binding, pass_id, registered_at, updated_at
 ) VALUES (
     sqlc.arg(executor_id), sqlc.arg(kind), sqlc.narg(server), sqlc.narg(upstream_argv),
     sqlc.narg(upstream_url), sqlc.narg(upstream_sha256), sqlc.arg(cwd), sqlc.arg(pid_chain),
     sqlc.narg(client_info), sqlc.narg(capture_group), sqlc.narg(run_id), sqlc.narg(run_binding),
-    sqlc.arg(now), sqlc.arg(now)
+    sqlc.narg(pass_id), sqlc.arg(now), sqlc.arg(now)
 )
 ON CONFLICT (executor_id) DO UPDATE
 SET kind = excluded.kind,
@@ -22,8 +22,19 @@ SET kind = excluded.kind,
     capture_group = excluded.capture_group,
     run_id = coalesce(excluded.run_id, engine_executors.run_id),
     run_binding = coalesce(excluded.run_binding, engine_executors.run_binding),
+    pass_id = coalesce(excluded.pass_id, engine_executors.pass_id),
     updated_at = excluded.updated_at
 RETURNING *;
 
 -- name: GetExecutor :one
 SELECT * FROM engine_executors WHERE executor_id = ?;
+
+-- name: GetPassExecutor :one
+-- The newest executor of the pass with the run of a trace context or of a connection in the
+-- project: the run that a new MCP session of the same agent life joins (#735).
+SELECT engine_executors.* FROM engine_executors
+JOIN engine_runs ON engine_runs.id = engine_executors.run_id
+WHERE engine_executors.pass_id = sqlc.arg(pass_id) AND engine_runs.project_id = sqlc.arg(project_id)
+  AND engine_executors.run_binding IN ('context', 'connection')
+ORDER BY engine_executors.updated_at DESC
+LIMIT 1;
