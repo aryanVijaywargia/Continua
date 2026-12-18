@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
+	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
 )
 
@@ -26,21 +27,18 @@ func (f *fixture) record(t *testing.T, c *calls.Call, result string) journal.Ste
 	return f.complete(t, &answer, c.ClientCallID, result)
 }
 
-// replay makes a new run that replays the fixture's run through the step through (all of
-// them for 0), and makes it the fixture's run. The fork API (#592) is the one that makes it
-// later.
+// replay forks the fixture's run through the step through (all of them for 0), and makes the
+// fork the fixture's run. The fork keeps the mode replay and the policy version of its source
+// from the start.
 func (f *fixture) replay(t *testing.T, through int64) journal.Run {
 	t.Helper()
 	source := f.run
-	run, err := calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
-	require.NoError(t, err)
-	throughSeq := "NULL"
+	fork := &calls.Fork{}
 	if through > 0 {
-		throughSeq = fmt.Sprint(through)
+		fork.ThroughSeq = &through
 	}
-	// As the fork does (#592): the replay keeps the policy version of its source.
-	f.exec(t, fmt.Sprintf(`UPDATE engine_runs SET mode = 'replay', source_run_id = '%s', replay_through_seq = %s,
-		policy_version = (SELECT policy_version FROM engine_runs WHERE id = '%[1]s') WHERE id = '%[3]s'`, source.ID, throughSeq, run.ID))
+	run, err := calls.ForkRun(context.Background(), f.engine, f.project, source.ID, fork)
+	require.NoError(t, err)
 	f.run = run
 	return source
 }
@@ -157,6 +155,42 @@ func TestChangedArgumentsOfAWriteOpenADivergenceGate(t *testing.T) {
 	// A gate does not consume a recorded step: the call with the recorded arguments gets it.
 	hit := f.begin(t, agent.mergeCall(`{"pr": 1}`))
 	assert.Equal(t, calls.ActionReplay, hit.Action)
+}
+
+// A use_recorded decision consumes the recorded step that it picks: a decision on another gate
+// cannot pick it, and a later call with its arguments does not get it (#592).
+func TestUseRecordedConsumesTheRecordedStep(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	recorder := f.attach(t, "recorder")
+	for _, pr := range []string{"1", "2", "3"} {
+		f.record(t, recorder.mergeCall(`{"pr": `+pr+`}`), `{"merged": `+pr+`}`)
+	}
+	f.replay(t, 0)
+
+	agent := f.attach(t, "agent")
+	waiting := make([]journal.Gate, 0, 2)
+	for _, args := range []string{`{"pr": 8}`, `{"pr": 9}`} {
+		answer := f.begin(t, agent.mergeCall(args))
+		gate := f.gateOf(t, &answer)
+		require.Equal(t, []int64{1, 2, 3}, gate.Candidates, args)
+		waiting = append(waiting, gate)
+	}
+	candidate := int64(3)
+	decide := func(g *journal.Gate, id string) error {
+		_, err := gates.Decide(context.Background(), f.engine, f.project, g.ID, &gates.Decision{
+			ID: id, Verdict: journal.GateVerdictUseRecorded, CandidateSeq: &candidate, DecidedBy: "local",
+		})
+		return err
+	}
+	require.NoError(t, decide(&waiting[0], "d1"))
+	require.ErrorIs(t, decide(&waiting[1], "d2"), gates.ErrInvalidDecision, "the first decision took step 3")
+	assert.Equal(t, journal.GateStatusPending, f.gateOf(t, &calls.Answer{Action: calls.ActionWait, Gate: &waiting[1]}).Status)
+
+	answer := f.begin(t, agent.mergeCall(`{"pr": 3}`))
+	gate := f.gateOf(t, &answer)
+	assert.Equal(t, journal.GateKindDivergence, gate.Kind, "no hit: step 3 is used")
+	assert.Equal(t, []int64{1, 2}, gate.Candidates)
 }
 
 func TestAMissOfAReplay(t *testing.T) {

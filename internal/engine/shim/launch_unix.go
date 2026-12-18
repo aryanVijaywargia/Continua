@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/continua-ai/continua/internal/engine/proc"
 )
 
 var (
@@ -51,7 +53,7 @@ func sentToGroup(sig syscall.Signal) bool {
 // old news that the command stopped.
 func stopWith(pid int) bool {
 	for range 2 {
-		if p, err := readProcess(pid); err != nil || !p.stopped {
+		if p, err := proc.Read(pid); err != nil || !p.Stopped {
 			return false
 		}
 		time.Sleep(20 * time.Millisecond)

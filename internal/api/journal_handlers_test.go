@@ -36,9 +36,6 @@ func TestEngineV2RoutesAnswerNotImplemented(t *testing.T) {
 	run := "/v1/runs/" + uuid.NewString()
 
 	routes := []struct{ method, path, operation string }{
-		{http.MethodPost, run + "/fork", "forkRun"},
-		{http.MethodPost, run + "/release", "releaseRun"},
-		{http.MethodPost, run + "/bind", "bindRun"},
 		{http.MethodPost, run + "/calls/7:claim", "claimCall"},
 		{http.MethodGet, run + "/undo", "getUndoPlan"},
 		{http.MethodPost, run + "/undo", "undoRun"},
@@ -319,6 +316,9 @@ func TestServerWithoutEngineV2(t *testing.T) {
 		{http.MethodGet, run + "/digest"},
 		{http.MethodPost, run + "/finish"},
 		{http.MethodPost, run + "/cancel"},
+		{http.MethodPost, run + "/fork"},
+		{http.MethodPost, run + "/release"},
+		{http.MethodPost, run + "/bind"},
 		{http.MethodPost, run + "/calls:begin"},
 		{http.MethodPost, run + "/calls/7:complete"},
 		{http.MethodPost, run + "/calls/7:abandon"},

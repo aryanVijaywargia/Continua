@@ -162,6 +162,7 @@ export function JournalRuns() {
           projectId={projectId}
           returnTo={`${location.pathname}${location.search}`}
           runId={selectedRunId}
+          runTo={(runId) => pageWith({ run: runId })}
           onClose={() => {
             // The Close button goes away with the panel, so the focus returns to the row, or
             // to the tab when the list does not show the run.

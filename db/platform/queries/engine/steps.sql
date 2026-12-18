@@ -295,3 +295,9 @@ WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc
        WHERE consumer.run_id = sqlc.arg(run_id) AND consumer.source_seq = engine_steps.seq) = 0
 ORDER BY engine_steps.seq
 LIMIT 1;
+
+-- name: GetReplayConsumer :one
+-- The step of the replay run that consumed the recorded step source_seq of its source.
+SELECT seq FROM engine_steps
+WHERE run_id = sqlc.arg(run_id) AND source_seq = sqlc.arg(source_seq)
+LIMIT 1;

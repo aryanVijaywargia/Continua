@@ -45,7 +45,7 @@ func (f *fixture) connect(t *testing.T, e *journal.Executor) *connection {
 	t.Helper()
 	ctx := context.Background()
 	e.Kind, e.Cwd = journal.ExecutorKindShim, "/work"
-	_, err := calls.RegisterExecutor(ctx, f.engine, e)
+	_, err := calls.RegisterExecutor(ctx, f.engine, f.project, e)
 	require.NoError(t, err)
 	detach, err := f.engine.Attach(ctx, e.ID)
 	require.NoError(t, err)
@@ -380,7 +380,7 @@ func TestProcessChain(t *testing.T) {
 		{name: "environment first", run: &outerRun.ID, chain: []journal.Process{inner}, want: &outerRun.ID},
 	}
 	for _, tt := range tests {
-		e, err := calls.RegisterExecutor(ctx, f.engine, &journal.Executor{
+		e, err := calls.RegisterExecutor(ctx, f.engine, f.project, &journal.Executor{
 			ID: tt.name, Kind: journal.ExecutorKindShim, Cwd: "/work", RunID: tt.run, PIDChain: tt.chain,
 		})
 		require.NoError(t, err, tt.name)
@@ -391,7 +391,7 @@ func TestProcessChain(t *testing.T) {
 	f.endRun(t, f.project, innerRun.ID)
 	next := f.newRunOn(t, f.project, nil, &inner)
 	f.endRun(t, f.project, f.newRunOn(t, f.project, nil, &inner).ID)
-	e, err := calls.RegisterExecutor(ctx, f.engine, &journal.Executor{
+	e, err := calls.RegisterExecutor(ctx, f.engine, f.project, &journal.Executor{
 		ID: "again", Kind: journal.ExecutorKindShim, Cwd: "/work", PIDChain: []journal.Process{inner},
 	})
 	require.NoError(t, err)

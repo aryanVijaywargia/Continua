@@ -40,18 +40,6 @@ func writeNotImplemented(w http.ResponseWriter, operationID string) {
 		"Engine v2 does not implement "+operationID+" yet.")
 }
 
-func (*Server) ForkRun(w http.ResponseWriter, _ *http.Request, _ RunId) {
-	writeNotImplemented(w, "forkRun")
-}
-
-func (*Server) ReleaseRun(w http.ResponseWriter, _ *http.Request, _ RunId) {
-	writeNotImplemented(w, "releaseRun")
-}
-
-func (*Server) BindRun(w http.ResponseWriter, _ *http.Request, _ RunId) {
-	writeNotImplemented(w, "bindRun")
-}
-
 func (*Server) ClaimCall(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
 	writeNotImplemented(w, "claimCall")
 }
@@ -70,7 +58,7 @@ func (*Server) MarkUndoDone(w http.ResponseWriter, _ *http.Request, _ RunId, _ S
 
 // RegisterExecutor implements ServerInterface.
 func (s *Server) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
-	engine, ok := s.engineV2(w)
+	engine, projectID, ok := s.engineV2Project(w, r)
 	if !ok {
 		return
 	}
@@ -97,7 +85,7 @@ func (s *Server) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
 	if !fromLoopback(r) {
 		req.PidChain = []ProcessIdentity{} // the pids of another machine
 	}
-	executor, err := calls.RegisterExecutor(r.Context(), engine, executorFromAPI(&req))
+	executor, err := calls.RegisterExecutor(r.Context(), engine, projectID, executorFromAPI(&req))
 	if err != nil {
 		writeEngineV2Error(w, r, err)
 		return
@@ -247,6 +235,12 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, calls.ErrRunEnded):
 		writeError(w, http.StatusConflict, "run_ended", err.Error())
+	case errors.Is(err, calls.ErrInvalidFork):
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, calls.ErrNotReplay):
+		writeError(w, http.StatusConflict, "run_not_replay", err.Error())
+	case errors.Is(err, calls.ErrNotArmed):
+		writeError(w, http.StatusConflict, "run_not_armed", err.Error())
 	case errors.As(err, &changed):
 		writeJSON(w, http.StatusConflict, EngineConflictError{
 			Code: "run_changed", Message: changed.Error(), RunId: &changed.RunID,

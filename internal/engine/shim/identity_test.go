@@ -18,6 +18,7 @@ import (
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
 	"github.com/continua-ai/continua/internal/engine/calls"
+	"github.com/continua-ai/continua/internal/engine/proc"
 )
 
 func TestAncestors(t *testing.T) {
@@ -25,11 +26,11 @@ func TestAncestors(t *testing.T) {
 	chain := ancestors(os.Getpid())
 	require.NotEmpty(t, chain)
 	assert.EqualValues(t, os.Getppid(), chain[0].Pid)
-	self, err := readProcess(os.Getpid())
+	self, err := proc.Read(os.Getpid())
 	require.NoError(t, err)
-	assert.Equal(t, os.Getppid(), self.parent)
-	assert.False(t, self.stopped)
-	started := self.start
+	assert.Equal(t, os.Getppid(), self.Parent)
+	assert.False(t, self.Stopped)
+	started := self.Start
 	for _, p := range chain {
 		assert.LessOrEqual(t, p.StartTime, started)
 		started = p.StartTime
@@ -55,8 +56,8 @@ func TestReadAStoppedProcess(t *testing.T) {
 	}{{syscall.SIGSTOP, true}, {syscall.SIGCONT, false}} {
 		require.NoError(t, cmd.Process.Signal(sent.signal))
 		require.Eventually(t, func() bool {
-			p, err := readProcess(cmd.Process.Pid)
-			return err == nil && p.stopped == sent.stopped && p.parent == os.Getpid()
+			p, err := proc.Read(cmd.Process.Pid)
+			return err == nil && p.Stopped == sent.stopped && p.Parent == os.Getpid()
 		}, testTimeout, time.Millisecond, "%v", sent.signal)
 	}
 }

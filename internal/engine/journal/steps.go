@@ -103,7 +103,7 @@ type Step struct {
 	JSONRPCID      *string
 	ExecutorID     *string
 	// SourceRunID and SourceSeq name the recorded step whose result a replayed step
-	// served.
+	// served, or that a use_recorded decision on the step's gate chose. The step consumes it.
 	SourceRunID *uuid.UUID
 	SourceSeq   *int64
 	// Resumed is true when a new pass of the run got this step's recorded result.

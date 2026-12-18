@@ -114,6 +114,35 @@ func (d *Decision) fits(g *journal.Gate) error {
 	return nil
 }
 
+// useRecorded makes the step of the gate consume the recorded step of a use_recorded decision,
+// which must be unused in the run of the gate (#592). A divergence gate does not consume its
+// candidates, so a later hit, or a decision on another gate, can have taken one since the gate
+// opened. From now on no hit and no other decision gets it.
+func (d *Decision) useRecorded(ctx context.Context, tx *journal.Tx, g *journal.Gate) error {
+	if d.CandidateSeq == nil {
+		return nil
+	}
+	seq, err := tx.ReplayConsumer(ctx, g.RunID, *d.CandidateSeq)
+	switch {
+	case err == nil:
+		return fmt.Errorf("%w: step %d of run %s used recorded step %d already; choose another candidate",
+			ErrInvalidDecision, seq, g.RunID, *d.CandidateSeq)
+	case !errors.Is(err, journal.ErrNotFound):
+		return err
+	}
+	run, err := tx.Run(ctx, g.RunID)
+	if err != nil {
+		return err
+	}
+	st, err := tx.Step(ctx, g.RunID, g.Seq)
+	if err != nil {
+		return err
+	}
+	st.SourceRunID, st.SourceSeq = run.SourceRunID, d.CandidateSeq
+	_, err = tx.UpdateStep(ctx, &st)
+	return err
+}
+
 // Decide records d as the decision on the project's gate with this id, and returns the
 // gate. The same decision id again returns the gate as it is and changes nothing. A
 // decision on a gate that is decided, expired or cancelled fails with a ConflictError.
@@ -156,6 +185,9 @@ func Decide(
 			return nil
 		}
 		if err := d.fits(&stored); err != nil {
+			return err
+		}
+		if err := d.useRecorded(ctx, tx, &stored); err != nil {
 			return err
 		}
 		decision, err := d.record(ctx, tx, editedArgs, result)

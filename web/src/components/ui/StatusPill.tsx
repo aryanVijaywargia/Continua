@@ -28,6 +28,11 @@ const STATUS_PILLS: Record<string, { label: string; tone: PillTone }> = {
   PENDING: { label: 'Pending', tone: 'waiting' },
   ABANDONED: { label: 'Abandoned', tone: 'stopped' },
   SUPERSEDED: { label: 'Superseded', tone: 'stopped' },
+  // The states of an engine v2 gate.
+  APPROVED: { label: 'Approved', tone: 'ok' },
+  REJECTED: { label: 'Rejected', tone: 'failed' },
+  EXPIRED: { label: 'Expired', tone: 'stopped' },
+  CONSUMED: { label: 'Used', tone: 'ok' },
 };
 
 const TONE_TEXT: Record<PillTone, string> = {

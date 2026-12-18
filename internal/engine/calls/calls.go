@@ -181,6 +181,9 @@ type newCall struct {
 	span     journal.SpanPayload
 	// unsettled is true when resolveRun found the run by an unsettled equal call.
 	unsettled bool
+	// unbound is true when nothing named the run of the call: resolveRun found it by the
+	// trace or the connection, or made it. An armed replay holds its writes (armed).
+	unbound bool
 }
 
 func prepareCall(c *Call) (*newCall, error) {
@@ -288,6 +291,9 @@ func begin(
 				// Not an error here: the transaction keeps a run that findRun created.
 				changed = &RunChangedError{RunID: run.ID}
 				return nil
+			}
+			if err := bind(ctx, tx, &run); err != nil {
+				return err
 			}
 			keyed, err := prepared.inRun(ctx, tx, &run)
 			if err != nil {

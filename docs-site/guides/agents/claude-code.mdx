@@ -167,7 +167,8 @@ Know these limits:
   recorded result too. In our test, a `count_lines` call in the second process returned the
   old count of 1 line when the file had 2.
 - **A changed call runs.** A call with other arguments is a new call. It runs, and nothing
-  stops it. Only a replay run gates a changed write, and nothing makes a replay run yet (#592).
+  stops it. Only a fork gates a changed write: start Claude Code with
+  `continua run --fork <run> -- claude`.
 - **A run that ended takes no calls.** After `continua run` exits, start a new run.
 - **After `kill -9` of the shim**, the MCP server gets a SIGTERM on Linux. On macOS and
   Windows only its input closes, so a server that does not end then stays alive, and it keeps

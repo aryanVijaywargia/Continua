@@ -1,6 +1,6 @@
 ---
 title: "Engine runs console"
-description: "Inspect engine runs: the steps of engine v2 runs, and Go workflow runs with pending work and projection repair."
+description: "Inspect engine runs: the steps, forks and gates of engine v2 runs, and Go workflow runs with pending work and projection repair."
 ---
 
 The Engine runs console at `/engine/runs` is the operator surface for the durable engine.
@@ -45,7 +45,49 @@ A step row opens the span of the step on the [Trace detail](/debugger/trace-deta
 input** and **Load full output** load the whole value from the journal
 (`GET /v1/payloads/{sha256}`). Of a value over 8 MiB, the journal keeps only the start.
 
-The page only reads. To open it does not start the engine or create its tables.
+To open the page does not start the engine or create its tables. Only the actions below
+write.
+
+### Fork a run
+
+Each step has two actions next to its row:
+
+- **Fork from here** arms a fork of the run through that step (`POST /v1/runs/{id}/fork` with
+  `through_seq`). The fork replays steps 1 to N: a call that matches one of them gets its
+  recorded result, and nothing goes upstream. Calls after that run live.
+- **Edit output and fork** does the same, and the fork serves the output that you write in
+  place of the recorded one, once. Only a step with a result has it.
+
+When later steps of the run are writes, the dialog lists them: the fork does not undo them.
+
+The console does not start the agent. After it arms the fork, it shows the command that starts
+the agent on the fork, with a **Copy command** button. When the server returns no command
+(the run has no recorded command, or an argument of it was not recorded because it can hold a
+secret), start the agent yourself with `continua run --fork <id> -- <command>`, or set
+`CONTINUA_RUN_ID=<id>` in its environment. For a gateway run, give the agent the same task:
+Continua cannot send its prompt again.
+
+A fork shows its source run and how far it replays. A run shows its armed forks. **Release**
+(`POST /v1/runs/{id}/release`) drops the rest of a fork's replay set: its later calls run live
+under the normal policy.
+
+### Decide a gate
+
+The run shows the gates of its calls. **Decide** on a pending gate opens a dialog with only
+the choices that the gate takes (`POST /v1/gates/{id}/decision`):
+
+| Gate | Choices |
+| --- | --- |
+| Divergence: a write of a replay that its recording does not have | Use the recorded result, Run live, Supply a result, Reject, Go live from here |
+| In doubt: a write that may have run | It ran: supply its result; It did not run: run it live; Reject |
+| Approval | Approve, Reject |
+
+For a divergence gate the dialog lists the unused recorded steps that the call can use, and
+shows how the call's arguments differ from those of the one you pick. A rejected call gets
+your comment in its tool error.
+
+While a fork is armed, a write of an agent that no run binds waits on an approval gate in its
+own run. That gate links the fork: bind, release, or cancel the fork to end the hold.
 
 ## Runs list
 
