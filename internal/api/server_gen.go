@@ -2228,7 +2228,10 @@ type GateDecision struct {
 	// the run. `run_tool`: this tool for the rest of the run.
 	Scope GateScope `json:"scope"`
 
-	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+	// gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+	// is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+	// or `reject`.
 	Verdict GateVerdict `json:"verdict"`
 }
 
@@ -2251,7 +2254,10 @@ type GateDecisionRequest struct {
 	// the run. `run_tool`: this tool for the rest of the run.
 	Scope *GateScope `json:"scope,omitempty"`
 
-	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+	// gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+	// is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+	// or `reject`.
 	Verdict GateVerdict `json:"verdict"`
 }
 
@@ -2279,7 +2285,10 @@ type GateStatus string
 // GateTimeoutAction What an expired gate does with its call
 type GateTimeoutAction string
 
-// GateVerdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+// GateVerdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+// gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+// is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+// or `reject`.
 type GateVerdict string
 
 // IngestEventInput defines model for IngestEventInput.
@@ -2816,7 +2825,10 @@ type RunDigestGate struct {
 	// pending `in_doubt` gate when its step gets its result.
 	Status GateStatus `json:"status"`
 
-	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+	// gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+	// is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+	// or `reject`.
 	Verdict *GateVerdict `json:"verdict,omitempty"`
 }
 

@@ -2155,7 +2155,11 @@ class GateStatus(Enum):
 
 class GateVerdict(Enum):
     """
-    `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+    `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+    gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+    is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+    or `reject`.
+
     """
 
     approve = "approve"

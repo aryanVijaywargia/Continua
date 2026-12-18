@@ -1495,9 +1495,14 @@ paths:
         Calls are equal when they have the same call key and arguments. For rule 6, two
         calls with one `step_name` are equal with any arguments. A pass that completed a
         write with `outcome_unknown`, or any call with `undelivered`, counts as denied for
-        it. So does a pass whose call got `wait` on an `in_doubt` gate. So does a pass whose executor withdrew the call (withdrawCall): an answer that
-        the agent did not get does not use up the outcome. An abandoned step did not run,
+        it. So does a pass whose call got `wait` on an `in_doubt` gate. So does a pass whose
+        executor withdrew the call (withdrawCall): an answer that the agent did not get does
+        not use up the outcome. An abandoned step did not run,
         so no rule gives it to a call.
+
+        A call whose gate expired and has `on_timeout: deny` gets `deny`, also when its
+        begin is repeated: for an `in_doubt` gate with the same warning that the earlier call
+        may have run.
 
         A denied call stays denied when it is repeated. A write without an outcome stays
         `in_doubt` in each later pass too, so a new pass does not help before the outcome
@@ -1692,9 +1697,10 @@ paths:
         claimCall. The step must be `running`, or `in_doubt` because the caller lost its
         attachment. It becomes `abandoned`, which a retry treats as not run: the same call
         gets a new step, or what an earlier pass left for it. A `consumed` gate becomes
-        `approved` again, and a pending `in_doubt` gate of the step `cancelled`. A repeated request changes nothing and returns the step. A step
-        that the caller completed with `outcome_unknown` went upstream, so it stays
-        `in_doubt` and the request gets `409 call_not_held`.
+        `approved` again, and a pending `in_doubt` gate of the step `cancelled`. A repeated
+        request changes nothing and returns the step. A step that the caller completed with
+        `outcome_unknown` went upstream, so it stays `in_doubt` and the request gets
+        `409 call_not_held`.
       tags:
         - Calls
       parameters:
@@ -2147,7 +2153,9 @@ paths:
         returns `409` with the stored one. A decision on a gate that expired or was
         cancelled returns `409` too; on an expired gate it records the expiry.
 
-        An approval gate takes `approve` and `reject`. `approve` takes `edited_args`,
+        An approval gate takes `approve` and `reject`. An `in_doubt` gate takes
+        `supply_result`, `approve` and `reject`, and its `approve` takes no `edited_args`:
+        it runs the call that may have run, as it was. `approve` takes `edited_args`,
         `supply_result` takes `result`, and `use_recorded` takes one of the gate's
         `candidates` as `candidate_seq`; no other verdict takes these fields. A `null`
         `edited_args`, or a `null` `result` with another verdict than `supply_result`,
@@ -8954,7 +8962,11 @@ components:
         - GateVerdictUseRecorded
         - GateVerdictSupplyResult
         - GateVerdictGoLive
-      description: '`use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.'
+      description: |
+        `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+        gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+        is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+        or `reject`.
     GateScope:
       type: string
       enum:
