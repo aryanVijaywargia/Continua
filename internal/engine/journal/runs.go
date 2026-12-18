@@ -335,8 +335,10 @@ func (s *Store) RunByKey(ctx context.Context, projectID uuid.UUID, name, runKey 
 	})
 }
 
-// GetRun returns the project's run with this id, with its steps and gates.
+// GetRun returns the project's run with this id, with its steps and gates. A gate whose
+// time passed is expired.
 func (s *Store) GetRun(ctx context.Context, projectID, id uuid.UUID) (RunDetail, error) {
+	now := time.Now()
 	return read(ctx, s, fmt.Errorf("run %s: %w", id, ErrNotFound), func(r reader) (RunDetail, error) {
 		row, err := r.q.GetProjectRun(ctx, enginesqlite.GetProjectRunParams{ID: id, ProjectID: projectID})
 		if err != nil {
@@ -350,7 +352,7 @@ func (s *Store) GetRun(ctx context.Context, projectID, id uuid.UUID) (RunDetail,
 		if err != nil {
 			return RunDetail{}, err
 		}
-		gates, err := r.runGates(ctx, id)
+		gates, err := r.runGates(ctx, id, now)
 		if err != nil {
 			return RunDetail{}, err
 		}

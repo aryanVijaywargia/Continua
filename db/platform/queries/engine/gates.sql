@@ -28,27 +28,31 @@ WHERE run_id = sqlc.arg(run_id) OR origin_run_id = sqlc.arg(run_id)
 ORDER BY requested_at, id;
 
 -- name: ListGates :many
--- Newest first. A NULL filter matches every gate. The run filter binds as text, so
--- that it can be NULL; the run_id column is a uuid.UUID otherwise.
+-- Newest first. A NULL filter matches every gate. The status filter checks expiry on
+-- read: a pending gate whose expires_at is not after now counts as expired. The
+-- filters bind as text, so that they can be NULL; the run_id column is a uuid.UUID
+-- otherwise.
 SELECT * FROM engine_gates
 WHERE project_id = sqlc.arg(project_id)
-  AND (status = sqlc.narg(status) OR sqlc.narg(status) IS NULL)
+  AND (CASE WHEN status = 'pending' AND expires_at <= sqlc.arg(now) THEN 'expired' ELSE status END
+         = CAST(sqlc.narg(status) AS TEXT) OR sqlc.narg(status) IS NULL)
   AND (kind = sqlc.narg(kind) OR sqlc.narg(kind) IS NULL)
   AND (run_id = CAST(sqlc.narg(run_id) AS TEXT) OR sqlc.narg(run_id) IS NULL)
 ORDER BY requested_at DESC, id DESC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
 -- name: CountGates :one
+-- The filters of ListGates.
 SELECT count(*) FROM engine_gates
 WHERE project_id = sqlc.arg(project_id)
-  AND (status = sqlc.narg(status) OR sqlc.narg(status) IS NULL)
+  AND (CASE WHEN status = 'pending' AND expires_at <= sqlc.arg(now) THEN 'expired' ELSE status END
+         = CAST(sqlc.narg(status) AS TEXT) OR sqlc.narg(status) IS NULL)
   AND (kind = sqlc.narg(kind) OR sqlc.narg(kind) IS NULL)
   AND (run_id = CAST(sqlc.narg(run_id) AS TEXT) OR sqlc.narg(run_id) IS NULL);
 
 -- name: UpdateGate :one
 -- Writes the columns that change after a gate opens: its status, its holder, its
--- decision and the step that consumed it. It writes nothing when the gate is not in
--- expected_status.
+-- decision and the step that consumed it.
 UPDATE engine_gates
 SET status = sqlc.arg(status),
     run_id = sqlc.arg(run_id),
@@ -64,7 +68,7 @@ SET status = sqlc.arg(status),
     decided_at = sqlc.narg(decided_at),
     consumed_run_id = sqlc.narg(consumed_run_id),
     consumed_seq = sqlc.narg(consumed_seq)
-WHERE id = sqlc.arg(id) AND status = sqlc.arg(expected_status)
+WHERE id = sqlc.arg(id)
 RETURNING *;
 
 -- name: CancelRunGates :exec
