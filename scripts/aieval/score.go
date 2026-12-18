@@ -30,11 +30,24 @@ type question struct {
 	// Expect holds groups of patterns. An answer is correct when each group has a pattern
 	// that matches it.
 	Expect [][]string `json:"expect"`
+	// Reject holds patterns of wrong answers, such as a wrong count or a negation, that
+	// expect alone lets pass. An answer that matches one is not correct.
+	Reject []string `json:"reject"`
 	// Evidence names what a good answer cites: trace:<name>, span:<trace name>/<span_id>
 	// or session:<SDK session id>.
 	Evidence []string `json:"evidence"`
 
 	expect [][]*regexp.Regexp
+	reject []*regexp.Regexp
+}
+
+// compile compiles a pattern of the questions file: case and newlines do not matter.
+func compile(id, pattern string) (*regexp.Regexp, error) {
+	re, err := regexp.Compile("(?is)" + pattern)
+	if err != nil {
+		return nil, fmt.Errorf("question %s: %w", id, err)
+	}
+	return re, nil
 }
 
 func loadQuestions(data []byte) ([]question, error) {
@@ -55,13 +68,20 @@ func loadQuestions(data []byte) ([]question, error) {
 			}
 			var res []*regexp.Regexp
 			for _, pattern := range group {
-				re, err := regexp.Compile("(?is)" + pattern)
+				re, err := compile(q.ID, pattern)
 				if err != nil {
-					return nil, fmt.Errorf("question %s: %w", q.ID, err)
+					return nil, err
 				}
 				res = append(res, re)
 			}
 			q.expect = append(q.expect, res)
+		}
+		for _, pattern := range q.Reject {
+			re, err := compile(q.ID, pattern)
+			if err != nil {
+				return nil, err
+			}
+			q.reject = append(q.reject, re)
 		}
 	}
 	return file.Questions, nil
@@ -140,8 +160,10 @@ type answer struct {
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
 	// read holds the citation keys of what the run read.
-	read         map[string]bool
-	ToolCalls    int64   `json:"tool_calls"`
+	read      map[string]bool
+	ToolCalls int64 `json:"tool_calls"`
+	// ToolErrors counts the tool calls that failed.
+	ToolErrors   int64   `json:"tool_errors"`
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
 	Seconds      float64 `json:"seconds"`
@@ -154,8 +176,10 @@ type result struct {
 	Question string `json:"question"`
 	Known    string `json:"known_answer"`
 	Correct  bool   `json:"correct"`
-	// Missing are the groups of expect that no pattern matched.
-	Missing [][]string `json:"missing,omitempty"`
+	// Missing are the groups of expect that no pattern matched, and Rejected the
+	// patterns of reject that matched.
+	Missing  [][]string `json:"missing,omitempty"`
+	Rejected []string   `json:"rejected,omitempty"`
 	// Evidence are the citations that show as evidence, and UnverifiedShown those of them
 	// that the run did not read or the demo data does not hold.
 	Evidence        []string `json:"evidence"`
@@ -186,6 +210,12 @@ func score(q *question, a *answer, d *demo) (result, error) {
 		if !matched {
 			r.Correct = false
 			r.Missing = append(r.Missing, q.Expect[i])
+		}
+	}
+	for i, re := range q.reject {
+		if re.MatchString(a.Text) {
+			r.Correct = false
+			r.Rejected = append(r.Rejected, q.Reject[i])
 		}
 	}
 	for _, m := range citation.FindAllStringSubmatch(a.Text, -1) {

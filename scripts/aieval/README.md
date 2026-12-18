@@ -32,33 +32,42 @@ CONTINUA_AI_PROVIDER=anthropic CONTINUA_AI_MODEL=<hosted model> make ai-gate
 ## Before you run it
 
 - Close other heavy programs. The resource check measures a quiet machine.
-- A hosted model: set `CONTINUA_AI_PROVIDER` (`anthropic`, `openai` or
-  `openrouter`) and `CONTINUA_AI_MODEL`, and `CONTINUA_AI_BASE_URL` for another
-  OpenAI-compatible server. The server under test reads the key as Continua always
+- A hosted model: set `CONTINUA_AI_PROVIDER` to `anthropic`, `openai` or
+  `openrouter`, and `CONTINUA_AI_MODEL`. Set `CONTINUA_AI_BASE_URL` too for another
+  hosted OpenAI-compatible server. The local providers (`ollama`, `lmstudio`,
+  `llamacpp`) are not a hosted model: the gate skips the hosted step for them. The server under test reads the key as Continua always
   does: `CONTINUA_AI_API_KEY`, the key of the provider (such as
   `ANTHROPIC_API_KEY`), then the OS keychain. The eval never reads or prints it.
   Its `CONTINUA_HOME` is a new temporary folder, so it does not read or change
   `~/.continua`.
 - Ollama: `ollama serve` and `ollama pull qwen3:8b`, or set `AI_GATE_OLLAMA_MODEL`.
 - Claude Code: the `claude` command, signed in. Set `AI_EVAL_CLAUDE_MODEL` to pick
-  its model.
+  its model. The eval starts it in an empty temporary folder with
+  `--setting-sources ""`, `--strict-mcp-config` and `--tools ""`: it loads no
+  settings file of the user, the project or the folder (so none of their hooks,
+  plugins or permissions), no other MCP server, and no built-in tool. The help of
+  `claude` does not say whether `--setting-sources ""` also skips
+  `~/.claude/CLAUDE.md`, and the eval cannot check it without a real run. If your
+  `~/.claude/CLAUDE.md` changes how Claude Code answers, move it away for the run.
 - Postgres (optional): the resource check counts the idle SQL statements only on
   Postgres. It uses `MEASURE_POSTGRES_URL`, or the local server of `make dev`.
 
-A run costs about 31 questions × 3 runs. Each question is a fast-mode run
-(at most 4 turns and 60,000 input tokens). The eval's server has a daily cap of
-5,000,000 tokens (`-daily-token-cap`).
+A gate costs 31 questions on each of the 3 clients. On the in-app agent each question
+is a fast-mode run, with the limits of the product: at most 4 turns, 6 tool calls,
+60,000 input tokens and 60 s. The eval's server has a daily cap of 5,000,000 tokens
+(`-daily-token-cap`). Ctrl-C stops the whole gate: each step stops its server and
+exits with status 130, and the script then exits.
 
 ## The results
 
 `make ai-gate` writes everything under `bin/ai-gate/<time>/`. `summary.md` has one
-line for each step. The command ends with status 0 only when every step ran and
+line for each step, with PASS, FAIL or SKIPPED. The command ends with status 0 only when every step ran and
 passed. A step that did not run shows as SKIPPED, and the gate is then not done.
 
 | Step | Report | Must pass |
 |---|---|---|
 | Hosted model | `hosted/report.md`, `report.json` | 80 % of the answers correct, and zero unverified citations shown as evidence |
-| Ollama | `ollama/report.md` | Zero unverified citations shown as evidence. The score is a record, with no mark |
+| Ollama | `ollama/report.md` | Zero unverified citations shown as evidence, and no unfinished run. A run that ends at a limit shows no citation, so it would pass the citation check untested: it counts as not answered, and fails the step. The score is a record, with no mark |
 | Claude Code over MCP | `claude-code/report.md` | Nothing: a record of how a client agent does with the MCP tools |
 | Resources | `resources-sqlite.md`, `resources-postgres.md` | Each row of the "AI release gate" table: idle RSS at most 45 MB, no idle AI SQL, ingest at least 10,000 spans/s, also with semantic search on |
 
@@ -67,30 +76,48 @@ set before the first run. Do not change them to make a run pass.
 
 What the eval numbers mean:
 
-- **Correct**: the run ended with an answer, and the answer matches each group of
-  patterns in `questions.json`. Each question has a known answer, written from the
-  traces of `continua demo`.
+- **Correct**: the run ended with an answer, the answer matches each group of
+  `expect` patterns in `questions.json`, and it matches no `reject` pattern. The
+  `reject` patterns catch a wrong count, the opposite answer or a negation, which
+  `expect` alone lets pass. Each question has a known answer, written from the
+  traces of `continua demo`. `TestScoreMarksAnswersAsAReaderDoes` holds right and
+  wrong answers in other words, and checks that the scorer marks them as a reader
+  does.
 - **Unverified citations shown as evidence**: citations such as `[[span:...]]` that
   the answer shows as evidence, but that the run did not read, or that name no
   record of the demo data. The server marks the citations it cannot verify as
   `[[unverified:...]]`, and the UI shows those as plain text, so a count over zero
-  is a bug in the citation check, not in the model.
+  is a bug in the citation check, not in the model. For the in-app agent, "did not
+  read" uses the server's own ledger: the records of the `tool.finished` events of
+  the run. So the check finds a citation check that does not apply the ledger, not
+  a ledger that is wrong; the tests of `internal/ai/agent` cover the ledger. For
+  Claude Code, "read" means that the id is in a tool result of the run.
 - **Citations the server marked unverified**: the model cited what it did not read.
   This is not a failure, but a high count shows a model that guesses.
 - **Cites the expected record**: the answer cites a record that the question's
   `evidence` names. This is a record, with no mark.
-- **Unfinished runs**: runs that ended on a limit, an error or a timeout. Each one
-  counts as not correct.
+- **Unfinished runs**: runs that ended on a limit (status `budget`), an error or a
+  timeout. Each one counts as not correct.
+- **Failed tool calls**: tool calls that returned an error to the model. A model
+  can recover from one, so this is a record, except in the smoke run of CI, which
+  must have none.
 
-The sections under the table of `report.md` show each answer that is not correct,
-with the patterns that it did not match. Read those before you decide that the
-model is the problem: a pattern can be too strict. Correct a pattern only when the
-answer is right, and record the change in the pull request.
+Under its tables, `report.md` has a section for each question, with its verdict,
+the known answer and the whole answer. For an answer that is not correct, the
+section also shows the `expect` groups that it did not match and the `reject`
+patterns that it matched. Read the sections of the wrong answers before you decide
+that the model is the problem: a pattern can be too strict or too loose. Correct a
+pattern only when you are sure of the answer, add the answer to
+`TestScoreMarksAnswersAsAReaderDoes`, and record the change in the pull request.
 
 What the resource rows mean:
 
 - **Idle RSS**: the memory of an idle server, before and after the first AI
-  request.
+  request. The "after" window starts 2 min 15 s after the ingest and the first
+  catch-up, so that a forced GC gives their memory back first.
+- **Idle CPU after the first AI request**: on SQLite, the cost of the semantic
+  sweeper, which runs every 30 s once semantic search is on. A record, with no
+  mark.
 - **No idle AI SQL**: the idle server sends no more SQL after the first AI request
   than before it. On Postgres this counts transactions, so each statement. SQLite
   has no such count: the check uses the growth of the database files, which does
@@ -99,6 +126,11 @@ What the resource rows mean:
   with semantic search on and a semantic query each 100 ms, which makes the index
   catch up all the time. Postgres has no semantic search, so its table has only the
   first row.
+
+A question about the project goes to the in-app agent as the UI sends it: with the
+paragraph "Scope: all traces. The time now is ..." of
+`web/src/components/ai/aiScope.ts`. `TestWithProjectScopeMatchesTheUI` reads the
+expected text from the test of that file, so the two cannot drift apart.
 
 ## Run one part
 

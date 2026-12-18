@@ -1,5 +1,4 @@
 {
-  "about": "The answer-quality eval of the AI release gate (#625), over the three traces of `continua demo` (cmd/continua/demodata). scope is project, trace:<trace name> or session:<session id of the SDK>. An answer is correct when each group of expect has a pattern that matches it (Go regexp, case-insensitive). evidence names what a good answer cites: the report says whether it did, and it does not count in the score.",
   "questions": [
     {
       "id": "incident-why-failed",
@@ -85,13 +84,15 @@
     {
       "id": "incident-wait",
       "scope": "trace:incident_triage_agent",
-      "question": "How long did the probe wait for the dependency before it gave up?",
-      "answer": "About 1,500 ms (duration_ms 1500.4).",
+      "question": "How long did the health probe wait for the dependency before it gave up, as the probe itself reports it?",
+      "answer": "About 1,500 ms (duration_ms 1500.4). The probe span lasted 1.76 s.",
       "expect": [
         [
-          "1,?500(\\.4)?\\s*ms",
-          "1\\.5\\s*s",
-          "1,?500(\\.4)? millisecond"
+          "1,?500(\\.4)?\\s*(ms|millisecond)",
+          "duration_ms\\W{0,5}1,?500",
+          "1\\.5\\s*(s|sec)",
+          "1\\.76\\s*(s|sec)",
+          "1,?760\\s*(ms|millisecond)"
         ]
       ],
       "evidence": [
@@ -107,7 +108,8 @@
         [
           "stopped answering",
           "waits? on a dependency",
-          "dependency.{0,40}(stall|not answer|unresponsive|down)"
+          "(dependenc\\w*|upstream|service|downstream|endpoint)[^.]{0,40}(stopped|stall\\w*|not answer\\w*|unresponsive|hung|hang\\w*|down\\b|stuck|not respond\\w*|unavailable|non-?responsive)",
+          "(stopped answering|stall\\w*|unresponsive|hung|hanging|stuck|unavailable|non-?responsive)[^.]{0,40}(dependenc\\w*|upstream|service|downstream|endpoint)"
         ]
       ],
       "evidence": [
@@ -141,11 +143,10 @@
       "expect": [
         [
           "no step completed",
-          "stalled"
+          "stall"
         ],
         [
-          "10 minutes",
-          "ten minutes"
+          "\\b(10|ten)\\s*(minutes?|mins?|m)\\b"
         ]
       ],
       "evidence": [
@@ -159,8 +160,13 @@
       "answer": "From open to investigating.",
       "expect": [
         [
-          "investigating"
+          "\\binvestigating\\b"
         ]
+      ],
+      "reject": [
+        "\\b(not|never|didn\\'t|did not|does not|doesn\\'t)\\b[^.]{0,30}\\binvestigating\\b",
+        "\\b(stayed|remained|stays|remains)\\s+(\\w+\\s+)?open\\b",
+        "\\bno status change\\b"
       ],
       "evidence": [
         "span:incident_triage_agent/demo-incident-plan"
@@ -196,11 +202,19 @@
       "answer": "One: incident_triage_agent.",
       "expect": [
         [
-          "\\b(1|one|a single|only one)\\b"
+          "\\b(1|one|a single|only one|just one)\\s+(trace|run|of them|failed)\\b",
+          "\\b(only|just)\\b[^.]{0,20}incident_triage_agent",
+          "incident_triage_agent[^.]{0,30}\\b(only|single|sole)\\b",
+          "^\\W*(1|one|only one)\\b"
         ],
         [
           "incident"
         ]
+      ],
+      "reject": [
+        "\\b(2|two|3|three|both|all)\\s+(of the\\s+)?(traces?|runs?)\\s+(have\\s+|had\\s+)?failed",
+        "\\b(2|two|3|three)\\s+failed\\b",
+        "^\\W*(2|two|3|three|none|no)\\b"
       ],
       "evidence": [
         "trace:incident_triage_agent"
@@ -213,7 +227,9 @@
       "answer": "Three: research_agent, code_review_agent and incident_triage_agent.",
       "expect": [
         [
-          "\\b(3|three)\\b"
+          "\\b(3|three)\\s+traces\\b",
+          "\\b(holds?|has|have|contains?|are)\\s+(\\w+\\s+)?(3|three)\\b",
+          "^\\W*(3|three)\\b"
         ],
         [
           "research_agent"
@@ -225,6 +241,11 @@
           "incident_triage_agent"
         ]
       ],
+      "reject": [
+        "\\bnot\\s+(3|three)\\b",
+        "\\b(1|one|2|two|4|four|5|five|6|six)\\s+traces\\b",
+        "\\b(does not|doesn\\'t)\\s+hold\\b"
+      ],
       "evidence": []
     },
     {
@@ -234,9 +255,13 @@
       "answer": "research_agent, about US$0.00113 (0.0002856 + 0.000844).",
       "expect": [
         [
-          "research_agent",
-          "research agent"
+          "research_agent[^.]{0,80}\\b(most|highest|largest|greatest|top|biggest)\\b",
+          "\\b(most|highest|largest|greatest|top|biggest)\\b[^.]{0,80}research_agent",
+          "^\\W*research_agent"
         ]
+      ],
+      "reject": [
+        "(code_review_agent|incident_triage_agent)\\W+(cost|costs|had|has|was|is)\\W+(the\\s+)?(most|highest|largest)"
       ],
       "evidence": [
         "trace:research_agent"
@@ -348,9 +373,12 @@
       "answer": "pass_with_notes: no finding blocks a merge.",
       "expect": [
         [
-          "pass_with_notes",
-          "pass with notes"
+          "pass[\\W_]{0,3}with[\\W_]{0,3}notes"
         ]
+      ],
+      "reject": [
+        "\\bnot\\s+(a\\s+)?pass",
+        "\\bverdict\\W+(was\\s+|is\\s+)?(fail|reject|block)"
       ],
       "evidence": [
         "span:code_review_agent/demo-review-generate"
@@ -363,7 +391,7 @@
       "answer": "High: a bare except in search() at line 97 hides index load errors.",
       "expect": [
         [
-          "bare except"
+          "bare[\\W_]{0,3}except"
         ],
         [
           "\\b97\\b",
@@ -399,13 +427,20 @@
       "answer": "No: the quality scan reports has_tests false.",
       "expect": [
         [
-          "\\bno\\b.{0,40}tests",
-          "has_tests.{0,20}false",
-          "(does not|doesn't|did not) have.{0,20}tests",
-          "without tests",
-          "lacks? tests",
-          "no tests"
+          "has_tests\\W{0,5}(is\\s+|was\\s+)?false",
+          "(does not|doesn\\'t|did not|has no|have no|had no)\\s+(have\\s+)?(any\\s+)?(unit\\s+)?tests",
+          "\\bno\\s+(unit\\s+)?tests\\b",
+          "without\\s+(any\\s+)?tests",
+          "lacks?\\s+(any\\s+)?tests",
+          "\\buntested\\b",
+          "\\bnot\\s+tested\\b",
+          "^\\W*no\\b"
         ]
+      ],
+      "reject": [
+        "^\\W*yes\\b",
+        "has_tests\\W{0,5}(is\\s+|was\\s+)?true",
+        "\\b(it|the module)\\s+(has|does have)\\s+(\\w+\\s+)?tests"
       ],
       "evidence": [
         "span:code_review_agent/demo-review-scan"
@@ -415,11 +450,18 @@
       "id": "review-score",
       "scope": "trace:code_review_agent",
       "question": "What score did the review give the module?",
-      "answer": "7.",
+      "answer": "A score of 7.",
       "expect": [
         [
-          "\\b(7|seven)\\b"
+          "\\b(score|scored|rated|rating|rates)\\b[^.]{0,30}\\b(7|seven)\\b",
+          "\\b(7|seven)\\s*(/|out of)\\s*10\\b",
+          "^\\W*(7|seven)\\b"
         ]
+      ],
+      "reject": [
+        "\\b(not|isn\\'t|wasn\\'t|no)\\b[^.]{0,25}\\b(7|seven)\\b",
+        "(did not|didn\\'t|does not|doesn\\'t)\\s+(give|report|assign)[^.]{0,20}score",
+        "\\bno score\\b"
       ],
       "evidence": [
         "span:code_review_agent/demo-review-generate"
@@ -503,16 +545,24 @@
       "answer": "No, it completed. synthesize_results took the longest, about 4.96 s.",
       "expect": [
         [
-          "synthesize_results"
+          "synthesize_results[^.]{0,80}\\b(longest|slowest|most time)\\b",
+          "\\b(longest|slowest|most time)\\b[^.]{0,80}synthesize_results"
         ],
         [
           "complet",
           "succeed",
           "did not fail",
-          "didn't fail",
+          "didn\\'t fail",
           "no failure",
-          "not fail"
+          "not fail",
+          "^\\W*no\\b"
         ]
+      ],
+      "reject": [
+        "^\\W*yes\\b",
+        "\\b(it|the run|this run)\\s+(failed|did not complete|didn\\'t complete|did not succeed)",
+        "\\bnot\\s+(complete|succeed)",
+        "(plan_research|docs_search)\\W+(took|was)\\W+(the\\s+)?(longest|slowest)"
       ],
       "evidence": [
         "span:research_agent/demo-research-synthesize"
@@ -521,7 +571,7 @@
     {
       "id": "session-research-question",
       "scope": "session:demo-research",
-      "question": "What did the user ask in this session, and was the answer confident?",
+      "question": "What did the user ask in this session, and what confidence did the synthesis report?",
       "answer": "\"What are the benefits of AI observability?\"; the synthesis reported a confidence of 0.82.",
       "expect": [
         [

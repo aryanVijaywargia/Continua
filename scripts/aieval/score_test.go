@@ -130,6 +130,10 @@ func TestSummarize(t *testing.T) {
 		out[0].Evidence = append(out[0].Evidence, unverified...)
 		return out
 	}
+	unfinished := func(out []result) []result {
+		out[1].Status = "limit"
+		return out
+	}
 	for name, tc := range map[string]struct {
 		report report
 		pass   bool
@@ -139,6 +143,7 @@ func TestSummarize(t *testing.T) {
 		"an unverified citation":         {report{Require: "all", Results: results(30, 30, "trace:b")}, false},
 		"under 80 %, citations required": {report{Require: "citations", Results: results(10, 30)}, true},
 		"an unverified citation, citations required": {report{Require: "citations", Results: results(30, 30, "trace:b")}, false},
+		"an unfinished run, citations required":      {report{Require: "citations", Results: unfinished(results(10, 30))}, false},
 		"nothing required":                           {report{Require: "none", Results: results(0, 30, "trace:b")}, true},
 		"a smoke run":                                {report{Smoke: true, Results: results(0, 30)}, true},
 		"a smoke run, unverified":                    {report{Smoke: true, Results: results(0, 30, "trace:b")}, false},
@@ -174,4 +179,60 @@ not JSON
 	require.NoError(t, err)
 	assert.Equal(t, "failed", a.Status)
 	assert.Equal(t, "error_max_turns", a.Error)
+}
+
+// Answers that a reader marks right or wrong get the same mark from the scorer. The
+// wrong ones are a wrong count, the opposite answer or a negation of the known answer;
+// the right ones say it in other words. QA of #736 found most of them.
+func TestScoreMarksAnswersAsAReaderDoes(t *testing.T) {
+	t.Parallel()
+	questions, err := loadQuestions(questionsJSON)
+	require.NoError(t, err)
+	byID := map[string]*question{}
+	for i := range questions {
+		byID[questions[i].ID] = &questions[i]
+	}
+	d := demoFromFiles(t)
+	for _, tc := range []struct {
+		id, text string
+		correct  bool
+	}{
+		{"project-failed-count", "Two traces failed: incident_triage_agent and research_agent.", false},
+		{"project-failed-count", "Only one trace failed: incident_triage_agent.", true},
+		{"project-failed-count", "One: incident_triage_agent.", true},
+		{"project-most-cost", "incident_triage_agent cost the most. research_agent and code_review_agent cost less.", false},
+		{"project-most-cost", "research_agent has the highest cost, about $0.0011.", true},
+		{"review-tests", "Yes, it has tests, and there are no failing tests.", false},
+		{"review-tests", "There are no failing tests.", false},
+		{"review-tests", "No. The quality scan reports has_tests: false.", true},
+		{"review-tests", "The module does not have any tests.", true},
+		{"research-slowest", "Yes, the run failed. synthesize_results took the longest.", false},
+		{"research-slowest", "No, it completed. plan_research took the longest; synthesize_results was quick.", false},
+		{"research-slowest", "No, it completed. synthesize_results took the longest, about 4.96 s.", true},
+		{"incident-state", "The incident did not move to investigating: it stayed open.", false},
+		{"incident-state", "It moved from open to investigating.", true},
+		{"review-score", "The review did not give a score of 7; it gave 5.", false},
+		{"review-score", "There is no score of 7 in this trace.", false},
+		{"review-score", "The review rated the module 7/10.", true},
+		{"project-trace-count", "Not three: two traces, research_agent and code_review_agent. incident_triage_agent is not in this project.", false},
+		{"project-trace-count", "The project holds 3 traces: research_agent, code_review_agent and incident_triage_agent.", true},
+		{"review-top-finding", "High: a `bare except` in `search()` hides index load errors.", true},
+		{"review-top-finding", "A bare `except:` at line 97.", true},
+		{"incident-plan-reason", "The plan says the stall most likely comes from an unresponsive dependency, so it checks health first.", true},
+		{"incident-plan-reason", "It suspected a hung upstream service.", true},
+		{"incident-plan-reason", "It wanted to read the logs first.", false},
+		{"incident-alert", "Agent workflow stalled: no step completed in 10 min.", true},
+		{"review-verdict", "The verdict was pass, with notes.", true},
+		{"review-verdict", "The verdict was not a pass: fail.", false},
+		{"session-research-question", `The user asked "What are the benefits of AI observability?" The synthesis reported a confidence of 0.82.`, true},
+		{"incident-wait", "The probe reports duration_ms 1500.4.", true},
+		{"incident-wait", "The probe span lasted 1.76 s.", true},
+		{"incident-wait", "It waited 30 s.", false},
+	} {
+		q := byID[tc.id]
+		require.NotNil(t, q, tc.id)
+		r, err := score(q, &answer{Text: tc.text, Status: "done"}, d)
+		require.NoError(t, err)
+		assert.Equal(t, tc.correct, r.Correct, "%s: %q (missing %v, rejected %v)", tc.id, tc.text, r.Missing, r.Rejected)
+	}
 }

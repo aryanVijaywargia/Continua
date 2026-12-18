@@ -52,8 +52,14 @@ func main() {
 	// stops the server and drops the database.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx)
+	interrupted := ctx.Err() != nil
 	stop()
-	if err != nil {
+	switch {
+	case interrupted:
+		// 130, as a shell gives a command that SIGINT ended, so that make ai-gate stops.
+		slog.Error("measure stopped by a signal")
+		os.Exit(130)
+	case err != nil:
 		slog.Error("measure failed", "err", err)
 		os.Exit(1)
 	}

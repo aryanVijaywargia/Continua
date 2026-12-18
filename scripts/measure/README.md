@@ -24,10 +24,10 @@ The tool builds `./cmd/continua` into a temp directory and runs `continua migrat
 | Idle, before the first AI request | The rows above, over 60 s, as the gate asks for a minute. |
 | Ingest | 1,500 batches: 30,000 spans. |
 | First AI request | `GET /api/ai/settings`, which starts the AI service. On SQLite, semantic search on with the stub, and a semantic query; the row records the time until the index covers every span. Postgres answers 501, and the semantic rows are n/a. |
-| Idle, after the first AI request | The same rows, over 60 s. |
+| Idle, after the first AI request | The same rows, over 60 s, after a wait of 2 min 15 s. An idle Go server gives back the memory of the ingest only after a GC, which the runtime forces every 2 minutes. On SQLite the idle CPU row is the cost of the semantic sweeper, which runs every 30 s once semantic search is on. |
 | Ingest with semantic search on | 30,000 more spans, with a semantic query each 100 ms, so the index catches up all the time. |
 
-The run ends with an "AI release gate" table, and exits with an error when a row fails: idle RSS at most 45 MB before and after the first AI request, no more idle SQL after it than before it, and ingest at least 10,000 spans/s, also with semantic search on. On SQLite the idle SQL row compares the growth of the database files, which does not show reads; only Postgres counts each statement. A run takes about 3 minutes.
+The run ends with an "AI release gate" table, and exits with an error when a row fails: idle RSS at most 45 MB before and after the first AI request, no more idle SQL after it than before it, and ingest at least 10,000 spans/s, also with semantic search on. On SQLite the idle SQL row compares the growth of the database files, which does not show reads; only Postgres counts each statement. A run takes about 6 minutes. Ctrl-C stops it with status 130, and it still stops the server and drops its database.
 
 ## Baseline
 

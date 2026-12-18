@@ -63,8 +63,14 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, &o)
+	interrupted := ctx.Err() != nil
 	stop()
-	if err != nil {
+	switch {
+	case interrupted:
+		// 130, as a shell gives a command that SIGINT ended, so that make ai-gate stops.
+		slog.Error("aieval stopped by a signal")
+		os.Exit(130)
+	case err != nil:
 		slog.Error("aieval failed", "err", err)
 		os.Exit(1)
 	}
@@ -82,6 +88,12 @@ func run(ctx context.Context, o *options) (err error) {
 	}
 	if o.only != "" {
 		questions = only(questions, strings.Split(o.only, ","))
+	}
+	if len(questions) == 0 {
+		return fmt.Errorf("-only %q: no question has these ids", o.only)
+	}
+	if o.require != "all" && o.require != "citations" && o.require != "none" {
+		return fmt.Errorf("-require %q: want all, citations or none", o.require)
 	}
 	if o.label == "" {
 		o.label = o.client
@@ -148,9 +160,6 @@ func run(ctx context.Context, o *options) (err error) {
 		return fmt.Errorf("-client %q: want server or claude-code", o.client)
 	}
 
-	if o.require != "all" && o.require != "citations" && o.require != "none" {
-		return fmt.Errorf("-require %q: want all, citations or none", o.require)
-	}
 	rep := report{Label: o.label, Smoke: o.smoke, Require: o.require, Started: time.Now().UTC(), Model: info, Commit: commit()}
 	for i := range questions {
 		q := &questions[i]
@@ -222,6 +231,7 @@ type report struct {
 	CitedExpected   int     `json:"cited_expected"`
 	WithEvidence    int     `json:"questions_with_evidence"`
 	ToolCalls       int64   `json:"tool_calls"`
+	ToolErrors      int64   `json:"tool_errors"`
 	InputTokens     int64   `json:"input_tokens"`
 	OutputTokens    int64   `json:"output_tokens"`
 	Unfinished      int     `json:"unfinished"`
@@ -254,6 +264,7 @@ func (r *report) summarize() {
 			}
 		}
 		r.ToolCalls += res.ToolCalls
+		r.ToolErrors += res.ToolErrors
 		r.InputTokens += res.InputTokens
 		r.OutputTokens += res.OutputTokens
 	}
@@ -261,9 +272,9 @@ func (r *report) summarize() {
 		r.CorrectRate = float64(r.Correct) / float64(r.Questions)
 	}
 	if r.Smoke {
-		r.Pass = r.Questions > 0 && r.Unfinished == 0 && r.Verified > 0 && r.UnverifiedShown <= passUnverifiedShow
-		r.Verdict = fmt.Sprintf("SMOKE %s: %d questions, %d unfinished, %d verified citations, %d unverified shown as evidence",
-			passWord(r.Pass), r.Questions, r.Unfinished, r.Verified, r.UnverifiedShown)
+		r.Pass = r.Questions > 0 && r.Unfinished == 0 && r.ToolErrors == 0 && r.Verified > 0 && r.UnverifiedShown <= passUnverifiedShow
+		r.Verdict = fmt.Sprintf("SMOKE %s: %d questions, %d unfinished, %d failed tool calls, %d verified citations, %d unverified shown as evidence",
+			passWord(r.Pass), r.Questions, r.Unfinished, r.ToolErrors, r.Verified, r.UnverifiedShown)
 		return
 	}
 	correct, cited := r.CorrectRate >= passCorrect, r.UnverifiedShown <= passUnverifiedShow
@@ -271,12 +282,14 @@ func (r *report) summarize() {
 	case "all":
 		r.Pass = correct && cited
 	case "citations":
-		r.Pass = cited
+		// A run that ends at a limit shows no citation, so it would pass the check
+		// untested: it counts as not answered, and fails the run.
+		r.Pass = cited && r.Unfinished == 0
 	default:
 		r.Pass = true
 	}
-	r.Verdict = fmt.Sprintf("%s (requires %s): %d of %d correct (%.0f %%, the mark is %.0f %%), %d unverified citations shown as evidence (the mark is %d)",
-		passWord(r.Pass), r.Require, r.Correct, r.Questions, 100*r.CorrectRate, 100*passCorrect, r.UnverifiedShown, passUnverifiedShow)
+	r.Verdict = fmt.Sprintf("%s (requires %s): %d of %d correct (%.0f %%, the mark is %.0f %%), %d unverified citations shown as evidence (the mark is %d), %d unfinished",
+		passWord(r.Pass), r.Require, r.Correct, r.Questions, 100*r.CorrectRate, 100*passCorrect, r.UnverifiedShown, passUnverifiedShow, r.Unfinished)
 }
 
 func passWord(pass bool) string {
@@ -303,6 +316,7 @@ func (r *report) write(dir string) error {
 	fmt.Fprintf(&b, "| Correct | %d of %d |\n| Unverified citations shown as evidence | %d |\n", r.Correct, r.Questions, r.UnverifiedShown)
 	fmt.Fprintf(&b, "| Verified citations | %d |\n| Citations the server marked unverified | %d |\n", r.Verified, r.Demoted)
 	fmt.Fprintf(&b, "| Cites the expected record | %d of %d |\n| Unfinished runs | %d |\n", r.CitedExpected, r.WithEvidence, r.Unfinished)
+	fmt.Fprintf(&b, "| Failed tool calls | %d |\n", r.ToolErrors)
 	fmt.Fprintf(&b, "| Tool calls | %d |\n| Input tokens | %d |\n| Output tokens | %d |\n\n", r.ToolCalls, r.InputTokens, r.OutputTokens)
 	fmt.Fprintf(&b, "| Question | Correct | Unverified shown | Tool calls | Tokens in/out | Seconds | Status |\n|---|---|---|---|---|---|---|\n")
 	for i := range r.Results {
@@ -312,12 +326,12 @@ func (r *report) write(dir string) error {
 	}
 	for i := range r.Results {
 		res := &r.Results[i]
-		if res.Correct && len(res.UnverifiedShown) == 0 {
-			continue
-		}
-		fmt.Fprintf(&b, "\n## %s\n\n%s\n\nKnown answer: %s\n\n", res.ID, res.Question, res.Known)
+		fmt.Fprintf(&b, "\n## %s: %s\n\n%s\n\nKnown answer: %s\n\n", res.ID, verdictOf(res), res.Question, res.Known)
 		if len(res.Missing) > 0 {
 			fmt.Fprintf(&b, "No match for: `%v`\n\n", res.Missing)
+		}
+		if len(res.Rejected) > 0 {
+			fmt.Fprintf(&b, "Matches a wrong answer: `%s`\n\n", strings.Join(res.Rejected, "`, `"))
 		}
 		if len(res.UnverifiedShown) > 0 {
 			fmt.Fprintf(&b, "Unverified, shown as evidence: `%s`\n\n", strings.Join(res.UnverifiedShown, "`, `"))
@@ -328,6 +342,17 @@ func (r *report) write(dir string) error {
 		fmt.Fprintf(&b, "Answer:\n\n```text\n%s\n```\n", strings.ReplaceAll(res.Text, "```", "'''"))
 	}
 	return os.WriteFile(filepath.Join(dir, "report.md"), []byte(b.String()), 0o644)
+}
+
+// verdictOf names the outcome of one answer in the heading of its section.
+func verdictOf(res *result) string {
+	switch {
+	case len(res.UnverifiedShown) > 0:
+		return "unverified citation shown"
+	case res.Correct:
+		return "correct"
+	}
+	return "not correct"
 }
 
 func yesNo(v bool) string {

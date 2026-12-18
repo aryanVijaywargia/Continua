@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // claudeClient asks Claude Code, `claude -p`, with `continua mcp serve` on the demo
@@ -46,14 +47,14 @@ func (cl *claudeClient) prompt(q *question) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	scope := "The question is about all the traces of the project."
+	scope, question := "The question is about all the traces of the project.", withProjectScope(q.Question, time.Now())
 	if kind != "project" {
-		scope = fmt.Sprintf("The question is about the %s with the id %s.", kind, id)
+		scope, question = fmt.Sprintf("The question is about the %s with the id %s.", kind, id), q.Question
 	}
 	return "Answer the question from the recorded agent runs that the continua tools return. " + scope +
 		" Cite each trace, span or session that supports the answer as [[trace:<trace id>]], " +
 		"[[span:<trace id>/<span_id>]] or [[session:<session id>]], with ids from the tool results only." +
-		"\n\nQuestion: " + q.Question, nil
+		"\n\nQuestion: " + question, nil
 }
 
 // streamLine holds the fields of a line of --output-format stream-json that the eval reads.
@@ -66,6 +67,7 @@ type streamLine struct {
 		Content []struct {
 			Type    string          `json:"type"`
 			Content json.RawMessage `json:"content"`
+			IsError bool            `json:"is_error"`
 		} `json:"content"`
 	} `json:"message"`
 	Usage struct {
@@ -84,6 +86,9 @@ func (cl *claudeClient) ask(ctx context.Context, q *question) (answer, error) {
 	args := []string{
 		"-p", prompt, "--mcp-config", cl.config, "--strict-mcp-config", "--tools", "",
 		"--allowedTools", "mcp__continua", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+		// No settings files of the user, the project or the folder: no hooks, plugins or
+		// permissions of the owner's setup take part in the eval.
+		"--setting-sources", "",
 	}
 	if cl.model != "" {
 		args = append(args, "--model", cl.model)
@@ -125,6 +130,9 @@ func (d *demo) readStream(stream io.Reader) (answer, error) {
 				a.ToolCalls++
 			case "tool_result":
 				results.Write(part.Content)
+				if part.IsError {
+					a.ToolErrors++
+				}
 			}
 		}
 		if line.Type == "result" {

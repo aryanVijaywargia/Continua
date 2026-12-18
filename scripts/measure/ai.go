@@ -27,6 +27,11 @@ const (
 	// queryEvery is how often a semantic query starts a catch-up while the second ingest
 	// runs, the worst case of #618.
 	queryEvery = 100 * time.Millisecond
+	// gcSettle is the wait before the idle window after the first AI request. The ingest
+	// and the catch-up before it grow the heap, and an idle Go server gives memory back
+	// only after a GC: the runtime forces one every 2 minutes, and then returns the free
+	// pages. Without the wait the row would measure the ingest, not AI.
+	gcSettle = 2*time.Minute + 15*time.Second
 	// embedDimensions is the size of the stub's vectors.
 	embedDimensions = 256
 )
@@ -123,6 +128,9 @@ func measureAI(ctx context.Context, srv *server, db database, stub *embedServer,
 		res.catchUp = time.Since(start)
 	}
 
+	if err := pause(ctx, gcSettle); err != nil {
+		return nil, err
+	}
 	if res.idle, err = measureIdle(ctx, srv.cmd.Process.Pid, db, aiIdleWindow); err != nil {
 		return nil, err
 	}
@@ -232,7 +240,7 @@ func call(ctx context.Context, baseURL, method, path string, body any) error {
 
 func (r *aiResult) print(db database) {
 	fmt.Printf("| Idle RSS after the first AI request%s | %.1f MB |\n", r.label(), megabytes(r.idle.rss))
-	fmt.Printf("| Idle CPU after the first AI request (%s) | %.2f %% of one core |\n", aiIdleWindow, r.idle.cpuPercent)
+	fmt.Printf("| Idle CPU after the first AI request%s (%s) | %.2f %% of one core |\n", r.sweeper(), aiIdleWindow, r.idle.cpuPercent)
 	fmt.Printf("| %s, after the first AI request | %s |\n", db.writesLabel(), r.idle.writes)
 	if !r.semantic {
 		fmt.Println("| Semantic search | n/a: the Postgres store has no semantic index |")
@@ -245,6 +253,15 @@ func (r *aiResult) print(db database) {
 	if r.firstQueryError != "" {
 		fmt.Printf("\nFirst failed query: %s\n", r.firstQueryError)
 	}
+}
+
+// sweeper names the semantic sweeper, which runs every 30 s once semantic search is on,
+// in the idle CPU row.
+func (r *aiResult) sweeper() string {
+	if r.semantic {
+		return ", the semantic sweeper on"
+	}
+	return ""
 }
 
 func (r *aiResult) label() string {
@@ -280,6 +297,8 @@ func (r *aiResult) gate(before idleResult, spansPerS float64) error {
 		rate := float64(r.spans) / r.ingest.Seconds()
 		rows = append(rows, row{"Ingest with semantic search on, at least 10,000 spans/s", fmt.Sprintf("%.0f spans/s", rate), rate >= gateSpansPerS && r.queryErrors == 0})
 	}
+	rows = append(rows, row{"Idle CPU after the first AI request" + r.sweeper() + ", a record with no mark",
+		fmt.Sprintf("%.2f %% of one core", r.idle.cpuPercent), true})
 	fmt.Printf("\n| AI release gate | Value | Result |\n|---|---|---|\n")
 	failed := 0
 	for _, row := range rows {

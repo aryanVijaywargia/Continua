@@ -1,20 +1,22 @@
 #!/bin/sh
 # The owner's part of the AI release gate (#625), in one command: make ai-gate.
 #
-# 1. The answer-quality eval on a hosted model: the one that CONTINUA_AI_PROVIDER and
-#    CONTINUA_AI_MODEL name. It must pass both marks: 80 % correct, and no unverified
-#    citation shown as evidence. The server reads the key from the environment (such as
-#    ANTHROPIC_API_KEY) or from the OS keychain, as it always does. This script never
-#    reads or prints it.
+# 1. The answer-quality eval on a hosted model: the one that CONTINUA_AI_PROVIDER
+#    (anthropic, openai or openrouter) and CONTINUA_AI_MODEL name. It must pass both
+#    marks: 80 % correct, and no unverified citation shown as evidence. The server reads
+#    the key from the environment (such as ANTHROPIC_API_KEY) or from the OS keychain, as
+#    it always does. This script never reads or prints it.
 # 2. The eval on a local Ollama model, AI_GATE_OLLAMA_MODEL (default qwen3:8b). It must
-#    show no unverified citation as evidence; its score is a record, with no mark.
+#    show no unverified citation as evidence, and each run must end with an answer; its
+#    score is a record, with no mark.
 # 3. The eval through Claude Code over MCP, signed in as it is. Its numbers are a record.
 # 4. The resource check on SQLite, and on Postgres when one runs (MEASURE_POSTGRES_URL).
 #
 # Each step writes its report under bin/ai-gate/<time>/, and summary.md lists the
-# verdicts. The exit status is 0 only when every step ran and passed.
-# scripts/aieval/README.md says what each result means.
+# verdicts. The exit status is 0 only when every step ran and passed. Ctrl-C stops the
+# whole gate. scripts/aieval/README.md says what each result means.
 set -u
+trap 'exit 130' INT TERM
 
 cd "$(dirname "$0")/.." || exit 1
 out="bin/ai-gate/$(date +%Y%m%d-%H%M%S)"
@@ -26,6 +28,19 @@ note() {
 	echo "$1" | tee -a "$summary"
 }
 
+# step runs a command. A command that a signal stopped (status 130 or more) stops the
+# gate; another failure fails it at the end.
+step() {
+	"$@"
+	rc=$?
+	if [ "$rc" -ge 128 ]; then
+		note "- stopped by a signal"
+		exit "$rc"
+	fi
+	[ "$rc" -eq 0 ] || status=1
+	return "$rc"
+}
+
 # verdict adds the verdict line of a report to the summary.
 verdict() {
 	if [ -f "$2/report.md" ]; then
@@ -35,28 +50,47 @@ verdict() {
 	fi
 }
 
+# resources runs the resource check of one store and adds its verdict to the summary.
+resources() {
+	if step env MEASURE_AI=1 MEASURE_STORE="$1" "$out/measure" > "$out/resources-$1.md"; then
+		note "- resources ($1): PASS: $out/resources-$1.md"
+	else
+		note "- resources ($1): FAIL: $out/resources-$1.md"
+	fi
+}
+
 echo "# AI release gate, commit $(git rev-parse --short HEAD)" > "$summary"
 echo >> "$summary"
 
-if ! go build -o "$out/continua" ./cmd/continua; then
+# Plain binaries, not go run, which turns the status 130 of a stopped command into 1.
+if ! go build -o "$out/continua" ./cmd/continua || ! go build -o "$out/aieval" ./scripts/aieval ||
+	! go build -o "$out/measure" ./scripts/measure; then
 	note "- build: FAIL"
 	exit 1
 fi
 
 provider="${CONTINUA_AI_PROVIDER:-}"
-if [ -n "$provider" ] && [ "$provider" != "ollama" ] && [ -n "${CONTINUA_AI_MODEL:-}" ]; then
-	go run ./scripts/aieval -bin "$out/continua" -label hosted -out "$out/hosted" || status=1
-	verdict "hosted model ($provider, $CONTINUA_AI_MODEL)" "$out/hosted"
-else
-	note "- hosted model: SKIPPED: set CONTINUA_AI_PROVIDER and CONTINUA_AI_MODEL to a hosted model"
+case "$provider" in
+anthropic | openai | openrouter)
+	if [ -n "${CONTINUA_AI_MODEL:-}" ]; then
+		step "$out/aieval" -bin "$out/continua" -label hosted -out "$out/hosted"
+		verdict "hosted model ($provider, $CONTINUA_AI_MODEL)" "$out/hosted"
+	else
+		note "- hosted model: SKIPPED: set CONTINUA_AI_MODEL"
+		status=1
+	fi
+	;;
+*)
+	note "- hosted model: SKIPPED: set CONTINUA_AI_PROVIDER to anthropic, openai or openrouter, and CONTINUA_AI_MODEL"
 	status=1
-fi
+	;;
+esac
 
 ollama_model="${AI_GATE_OLLAMA_MODEL:-qwen3:8b}"
 if curl -fsS -o "$out/ollama-tags.json" http://localhost:11434/api/tags; then
-	CONTINUA_AI_PROVIDER=ollama CONTINUA_AI_BASE_URL= CONTINUA_AI_MODEL="$ollama_model" \
+	step env CONTINUA_AI_PROVIDER=ollama CONTINUA_AI_BASE_URL= CONTINUA_AI_MODEL="$ollama_model" \
 		CONTINUA_AI_FAST_MODEL= CONTINUA_AI_API_KEY= \
-		go run ./scripts/aieval -bin "$out/continua" -require citations -label ollama -out "$out/ollama" || status=1
+		"$out/aieval" -bin "$out/continua" -require citations -label ollama -out "$out/ollama"
 	verdict "Ollama ($ollama_model)" "$out/ollama"
 else
 	note "- Ollama: SKIPPED: no Ollama server at localhost:11434 (ollama serve; ollama pull $ollama_model)"
@@ -64,20 +98,18 @@ else
 fi
 
 if command -v claude > "$out/claude-path.txt"; then
-	go run ./scripts/aieval -bin "$out/continua" -client claude-code -require none -label claude-code -out "$out/claude-code" || status=1
+	step "$out/aieval" -bin "$out/continua" -client claude-code -require none -label claude-code -out "$out/claude-code"
 	verdict "Claude Code over MCP" "$out/claude-code"
 else
 	note "- Claude Code over MCP: SKIPPED: no claude command"
 	status=1
 fi
 
-note "- resources (SQLite): $out/resources-sqlite.md"
-MEASURE_AI=1 go run ./scripts/measure > "$out/resources-sqlite.md" || status=1
+resources sqlite
 if [ -n "${MEASURE_POSTGRES_URL:-}" ] || pg_isready -q -h localhost 2>&1; then
-	note "- resources (Postgres): $out/resources-postgres.md"
-	MEASURE_AI=1 MEASURE_STORE=postgres go run ./scripts/measure > "$out/resources-postgres.md" || status=1
+	resources postgres
 else
-	note "- resources (Postgres): SKIPPED: no Postgres at localhost or MEASURE_POSTGRES_URL, which counts the idle SQL statements"
+	note "- resources (postgres): SKIPPED: no Postgres at localhost or MEASURE_POSTGRES_URL, which counts the idle SQL statements"
 fi
 
 echo

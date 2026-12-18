@@ -235,6 +235,7 @@ type runEvent struct {
 	Type     string `json:"type"`
 	Text     string `json:"text"`
 	Status   string `json:"status"`
+	Failed   bool   `json:"failed"`
 	Entities []struct {
 		Kind    string `json:"kind"`
 		ID      string `json:"id"`
@@ -245,6 +246,15 @@ type runEvent struct {
 		OutputTokens int64 `json:"output_tokens"`
 		ToolCalls    int64 `json:"tool_calls"`
 	} `json:"usage"`
+}
+
+// message is the question as the UI sends it: a question about the project gets the
+// paragraph of its scope and the time.
+func (s *serverClient) message(q *question, kind string) string {
+	if kind == "project" {
+		return withProjectScope(q.Question, time.Now())
+	}
+	return q.Question
 }
 
 // ask asks the question in a new thread about its scope, and reads the run's events to
@@ -264,7 +274,7 @@ func (s *serverClient) ask(ctx context.Context, q *question) (answer, error) {
 		return answer{}, err
 	}
 	resp, err := s.c.send(ctx, http.MethodPost, "/api/ai/threads/"+created.ID+"/runs"+query,
-		map[string]any{"message": q.Question, "mode": s.mode})
+		map[string]any{"message": s.message(q, kind), "mode": s.mode})
 	if err != nil {
 		return answer{}, err
 	}
@@ -291,6 +301,10 @@ func (s *serverClient) ask(ctx context.Context, q *question) (answer, error) {
 			a.read[key] = true
 		}
 		switch event.Type {
+		case "tool.finished":
+			if event.Failed {
+				a.ToolErrors++
+			}
 		case "text.delta":
 			text.WriteString(event.Text)
 		case "error":
