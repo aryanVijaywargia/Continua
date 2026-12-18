@@ -251,3 +251,45 @@ ON CONFLICT (run_id, client_call_id) DO NOTHING;
 
 -- name: GetDeniedCall :one
 SELECT * FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?;
+
+-- name: GetReplayHit :one
+-- The oldest step of the replay set with an outcome for the call, which no step of the replay
+-- run consumed: none has it as its source_seq. (A count, because sqlc does not see the
+-- parameters in a NOT EXISTS.)
+SELECT * FROM engine_steps
+WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc.arg(through_seq)
+  AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND engine_steps.server IS sqlc.narg(server) AND engine_steps.tool IS sqlc.narg(tool)
+  AND engine_steps.args_hash = sqlc.arg(args_hash) AND engine_steps.step_name IS sqlc.narg(step_name)
+  AND engine_steps.kind = sqlc.arg(kind)
+  AND (SELECT count(*) FROM engine_steps AS consumer
+       WHERE consumer.run_id = sqlc.arg(run_id) AND consumer.source_seq = engine_steps.seq) = 0
+ORDER BY engine_steps.seq
+LIMIT 1;
+
+-- name: ListReplayCandidates :many
+-- The steps of the replay set with an outcome that the call can use in place of its own: of
+-- the same tool or step name, with any arguments, and not consumed. The oldest first.
+SELECT engine_steps.seq FROM engine_steps
+WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc.arg(through_seq)
+  AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND engine_steps.server IS sqlc.narg(server) AND engine_steps.tool IS sqlc.narg(tool)
+  AND engine_steps.step_name IS sqlc.narg(step_name) AND engine_steps.kind = sqlc.arg(kind)
+  AND (SELECT count(*) FROM engine_steps AS consumer
+       WHERE consumer.run_id = sqlc.arg(run_id) AND consumer.source_seq = engine_steps.seq) = 0
+ORDER BY engine_steps.seq
+LIMIT sqlc.arg(max_candidates);
+
+-- name: GetReplayStepLeft :one
+-- The first step of the replay set that no step of the replay run consumed. A write that runs
+-- or is in doubt in the source is left for good: it may have run, and it has no outcome to
+-- consume. A compensation is not a call of the agent.
+SELECT engine_steps.seq FROM engine_steps
+WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc.arg(through_seq)
+  AND engine_steps.kind <> 'undo'
+  AND (engine_steps.status IN ('completed', 'replayed', 'failed')
+    OR engine_steps.effect = 'write' AND engine_steps.status IN ('running', 'in_doubt'))
+  AND (SELECT count(*) FROM engine_steps AS consumer
+       WHERE consumer.run_id = sqlc.arg(run_id) AND consumer.source_seq = engine_steps.seq) = 0
+ORDER BY engine_steps.seq
+LIMIT 1;

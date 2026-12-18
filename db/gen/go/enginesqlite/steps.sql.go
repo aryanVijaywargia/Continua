@@ -305,6 +305,113 @@ func (q *Queries) GetPassCallWithAnyArgs(ctx context.Context, arg GetPassCallWit
 	return seq, err
 }
 
+const getReplayHit = `-- name: GetReplayHit :one
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
+WHERE engine_steps.run_id = ?1 AND engine_steps.seq <= ?2
+  AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND engine_steps.server IS ?3 AND engine_steps.tool IS ?4
+  AND engine_steps.args_hash = ?5 AND engine_steps.step_name IS ?6
+  AND engine_steps.kind = ?7
+  AND (SELECT count(*) FROM engine_steps AS consumer
+       WHERE consumer.run_id = ?8 AND consumer.source_seq = engine_steps.seq) = 0
+ORDER BY engine_steps.seq
+LIMIT 1
+`
+
+type GetReplayHitParams struct {
+	SourceRunID uuid.UUID
+	ThroughSeq  int64
+	Server      *string
+	Tool        *string
+	ArgsHash    *string
+	StepName    *string
+	Kind        string
+	RunID       uuid.UUID
+}
+
+// The oldest step of the replay set with an outcome for the call, which no step of the replay
+// run consumed: none has it as its source_seq. (A count, because sqlc does not see the
+// parameters in a NOT EXISTS.)
+func (q *Queries) GetReplayHit(ctx context.Context, arg GetReplayHitParams) (EngineStep, error) {
+	row := q.queryRow(ctx, q.getReplayHitStmt, getReplayHit,
+		arg.SourceRunID,
+		arg.ThroughSeq,
+		arg.Server,
+		arg.Tool,
+		arg.ArgsHash,
+		arg.StepName,
+		arg.Kind,
+		arg.RunID,
+	)
+	var i EngineStep
+	err := row.Scan(
+		&i.RunID,
+		&i.Seq,
+		&i.StepKey,
+		&i.PassID,
+		&i.Occurrence,
+		&i.Kind,
+		&i.Server,
+		&i.Tool,
+		&i.StepName,
+		&i.ArgsHash,
+		&i.Effect,
+		&i.Status,
+		&i.InputRef,
+		&i.EffectiveInputRef,
+		&i.OutputRef,
+		&i.IsError,
+		&i.Error,
+		&i.Attempt,
+		&i.ClientCallID,
+		&i.JsonrpcID,
+		&i.ExecutorID,
+		&i.SourceRunID,
+		&i.SourceSeq,
+		&i.Resumed,
+		&i.Diverged,
+		&i.GateID,
+		&i.CompensatesSeq,
+		&i.CompletionOrder,
+		&i.UndoState,
+		&i.UndoSpec,
+		&i.PolicyVersion,
+		&i.PolicyRule,
+		&i.SpanID,
+		&i.StartedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
+const getReplayStepLeft = `-- name: GetReplayStepLeft :one
+SELECT engine_steps.seq FROM engine_steps
+WHERE engine_steps.run_id = ?1 AND engine_steps.seq <= ?2
+  AND engine_steps.kind <> 'undo'
+  AND (engine_steps.status IN ('completed', 'replayed', 'failed')
+    OR engine_steps.effect = 'write' AND engine_steps.status IN ('running', 'in_doubt'))
+  AND (SELECT count(*) FROM engine_steps AS consumer
+       WHERE consumer.run_id = ?3 AND consumer.source_seq = engine_steps.seq) = 0
+ORDER BY engine_steps.seq
+LIMIT 1
+`
+
+type GetReplayStepLeftParams struct {
+	SourceRunID uuid.UUID
+	ThroughSeq  int64
+	RunID       uuid.UUID
+}
+
+// The first step of the replay set that no step of the replay run consumed. A write that runs
+// or is in doubt in the source is left for good: it may have run, and it has no outcome to
+// consume. A compensation is not a call of the agent.
+func (q *Queries) GetReplayStepLeft(ctx context.Context, arg GetReplayStepLeftParams) (int64, error) {
+	row := q.queryRow(ctx, q.getReplayStepLeftStmt, getReplayStepLeft, arg.SourceRunID, arg.ThroughSeq, arg.RunID)
+	var seq int64
+	err := row.Scan(&seq)
+	return seq, err
+}
+
 const getStep = `-- name: GetStep :one
 SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps WHERE run_id = ? AND seq = ?
 `
@@ -755,6 +862,63 @@ func (q *Queries) ListOpenWrites(ctx context.Context, arg ListOpenWritesParams) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReplayCandidates = `-- name: ListReplayCandidates :many
+SELECT engine_steps.seq FROM engine_steps
+WHERE engine_steps.run_id = ?1 AND engine_steps.seq <= ?2
+  AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND engine_steps.server IS ?3 AND engine_steps.tool IS ?4
+  AND engine_steps.step_name IS ?5 AND engine_steps.kind = ?6
+  AND (SELECT count(*) FROM engine_steps AS consumer
+       WHERE consumer.run_id = ?7 AND consumer.source_seq = engine_steps.seq) = 0
+ORDER BY engine_steps.seq
+LIMIT ?8
+`
+
+type ListReplayCandidatesParams struct {
+	SourceRunID   uuid.UUID
+	ThroughSeq    int64
+	Server        *string
+	Tool          *string
+	StepName      *string
+	Kind          string
+	RunID         uuid.UUID
+	MaxCandidates int64
+}
+
+// The steps of the replay set with an outcome that the call can use in place of its own: of
+// the same tool or step name, with any arguments, and not consumed. The oldest first.
+func (q *Queries) ListReplayCandidates(ctx context.Context, arg ListReplayCandidatesParams) ([]int64, error) {
+	rows, err := q.query(ctx, q.listReplayCandidatesStmt, listReplayCandidates,
+		arg.SourceRunID,
+		arg.ThroughSeq,
+		arg.Server,
+		arg.Tool,
+		arg.StepName,
+		arg.Kind,
+		arg.RunID,
+		arg.MaxCandidates,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		items = append(items, seq)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

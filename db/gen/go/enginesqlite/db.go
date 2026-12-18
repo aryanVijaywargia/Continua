@@ -90,6 +90,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getProjectRunStmt, err = db.PrepareContext(ctx, getProjectRun); err != nil {
 		return nil, fmt.Errorf("error preparing query GetProjectRun: %w", err)
 	}
+	if q.getReplayHitStmt, err = db.PrepareContext(ctx, getReplayHit); err != nil {
+		return nil, fmt.Errorf("error preparing query GetReplayHit: %w", err)
+	}
+	if q.getReplayStepLeftStmt, err = db.PrepareContext(ctx, getReplayStepLeft); err != nil {
+		return nil, fmt.Errorf("error preparing query GetReplayStepLeft: %w", err)
+	}
 	if q.getRunStmt, err = db.PrepareContext(ctx, getRun); err != nil {
 		return nil, fmt.Errorf("error preparing query GetRun: %w", err)
 	}
@@ -140,6 +146,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listOpenWritesStmt, err = db.PrepareContext(ctx, listOpenWrites); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOpenWrites: %w", err)
+	}
+	if q.listReplayCandidatesStmt, err = db.PrepareContext(ctx, listReplayCandidates); err != nil {
+		return nil, fmt.Errorf("error preparing query ListReplayCandidates: %w", err)
 	}
 	if q.listRunGatesStmt, err = db.PrepareContext(ctx, listRunGates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRunGates: %w", err)
@@ -328,6 +337,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getProjectRunStmt: %w", cerr)
 		}
 	}
+	if q.getReplayHitStmt != nil {
+		if cerr := q.getReplayHitStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getReplayHitStmt: %w", cerr)
+		}
+	}
+	if q.getReplayStepLeftStmt != nil {
+		if cerr := q.getReplayStepLeftStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getReplayStepLeftStmt: %w", cerr)
+		}
+	}
 	if q.getRunStmt != nil {
 		if cerr := q.getRunStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getRunStmt: %w", cerr)
@@ -411,6 +430,11 @@ func (q *Queries) Close() error {
 	if q.listOpenWritesStmt != nil {
 		if cerr := q.listOpenWritesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listOpenWritesStmt: %w", cerr)
+		}
+	}
+	if q.listReplayCandidatesStmt != nil {
+		if cerr := q.listReplayCandidatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listReplayCandidatesStmt: %w", cerr)
 		}
 	}
 	if q.listRunGatesStmt != nil {
@@ -594,6 +618,8 @@ type Queries struct {
 	getPayloadStmt                 *sql.Stmt
 	getProjectGateStmt             *sql.Stmt
 	getProjectRunStmt              *sql.Stmt
+	getReplayHitStmt               *sql.Stmt
+	getReplayStepLeftStmt          *sql.Stmt
 	getRunStmt                     *sql.Stmt
 	getRunByKeyStmt                *sql.Stmt
 	getRunByProcessStmt            *sql.Stmt
@@ -611,6 +637,7 @@ type Queries struct {
 	insertTakenCallStmt            *sql.Stmt
 	listGatesStmt                  *sql.Stmt
 	listOpenWritesStmt             *sql.Stmt
+	listReplayCandidatesStmt       *sql.Stmt
 	listRunGatesStmt               *sql.Stmt
 	listRunStepsStmt               *sql.Stmt
 	listRunningExecutorsStmt       *sql.Stmt
@@ -663,6 +690,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getPayloadStmt:                 q.getPayloadStmt,
 		getProjectGateStmt:             q.getProjectGateStmt,
 		getProjectRunStmt:              q.getProjectRunStmt,
+		getReplayHitStmt:               q.getReplayHitStmt,
+		getReplayStepLeftStmt:          q.getReplayStepLeftStmt,
 		getRunStmt:                     q.getRunStmt,
 		getRunByKeyStmt:                q.getRunByKeyStmt,
 		getRunByProcessStmt:            q.getRunByProcessStmt,
@@ -680,6 +709,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertTakenCallStmt:            q.insertTakenCallStmt,
 		listGatesStmt:                  q.listGatesStmt,
 		listOpenWritesStmt:             q.listOpenWritesStmt,
+		listReplayCandidatesStmt:       q.listReplayCandidatesStmt,
 		listRunGatesStmt:               q.listRunGatesStmt,
 		listRunStepsStmt:               q.listRunStepsStmt,
 		listRunningExecutorsStmt:       q.listRunningExecutorsStmt,
