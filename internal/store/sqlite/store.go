@@ -117,6 +117,10 @@ type Store struct {
 	// transaction runs them with WithTx.
 	writeQ *platformsqlite.Queries
 
+	// payloadLocks holds a chan struct{} of capacity 1 for each project whose payload index
+	// catches up. It holds a value while a catch-up runs.
+	payloadLocks sync.Map
+
 	stopOptimize chan struct{}
 	optimizeDone chan struct{}
 	closeOnce    sync.Once

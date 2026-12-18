@@ -3,11 +3,14 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/ai/llm"
 )
 
 func TestParseCPUTime(t *testing.T) {
@@ -30,4 +33,21 @@ func TestParseCPUTime(t *testing.T) {
 			assert.InDelta(t, tc.want, got, float64(time.Millisecond))
 		})
 	}
+}
+
+// The embedding stub answers as the OpenAI client of the server reads it: one vector of
+// each text, the same for the same text.
+func TestEmbedServer(t *testing.T) {
+	t.Parallel()
+	stub := newEmbedServer()
+	t.Cleanup(stub.Close)
+	embedder, err := llm.NewEmbedder(&llm.Config{Provider: "openai", BaseURL: stub.URL + "/v1", Model: "stub-embed", APIKey: "not-a-real-key"})
+	require.NoError(t, err)
+	got, err := embedder.Embed(context.Background(), []string{"plan", "search", "plan"}, false)
+	require.NoError(t, err)
+	require.Len(t, got.Vectors, 3)
+	assert.Len(t, got.Vectors[0], embedDimensions)
+	assert.Equal(t, got.Vectors[0], got.Vectors[2])
+	assert.NotEqual(t, got.Vectors[0], got.Vectors[1])
+	assert.Equal(t, int64(1), stub.requests.Load())
 }

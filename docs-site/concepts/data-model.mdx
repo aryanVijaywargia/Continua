@@ -215,6 +215,24 @@ of a project. They hold vectors and ids, not text.
   which has no vector. Deleting the span or the trace deletes the row
 - `span_vec`: the vectors
 
+### Payload index (preview)
+
+Only the SQLite store has these tables, and they stay empty until the first search with
+`in_payloads` in a project. Each search adds unread spans for up to 2 seconds, in batches of
+200 rowids or about 1 MB of payload. A batch reads and redacts its spans first, and then
+writes the words of those that did not change meanwhile in one short write transaction.
+After each batch it waits twice as long as the batch took, so ingest keeps most of the
+write lock. One search of a project at a time adds spans; another one only searches.
+
+- `fts_payload`: a contentless FTS5 index of the first 16 KB of the input and of the output
+  of each span. It holds which spans have each word, not the text and not where the word
+  is (`detail=none`). With redaction on, the words are those of the redacted text
+- `fts_payload_state`: one row for each project with an index: whether it is redacted, the
+  last span rowid that it read, and how many of the project's spans it read
+- `fts_payload_docs`: one row for each indexed span. `stale` marks a span whose payload
+  changed after the index read it, and whose words the index no longer has. Deleting the
+  span, the trace or the project deletes the row and the words
+
 ## Identity rules
 
 - `sessions.external_id` is the user-facing session identifier

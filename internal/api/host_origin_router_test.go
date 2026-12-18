@@ -3,10 +3,13 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/api/middleware"
@@ -109,4 +112,39 @@ func TestNewRouter_HostOriginGuard(t *testing.T) {
 			require.Equal(t, tt.want, rec.Code, rec.Body.String())
 		})
 	}
+}
+
+// Every AI route and the MCP endpoint sit behind the guard: a DNS rebinding page or a
+// page of another site cannot read the AI settings, start a run that sends recorded data
+// to the model, or call a tool (#625).
+func TestNewRouter_HostOriginGuardsEveryAIRoute(t *testing.T) {
+	router := newAIRouter(t, testutil.NewStore(t), config.AIConfig{Enabled: true}, "")
+	routes, ok := router.(chi.Routes)
+	require.True(t, ok)
+	param := regexp.MustCompile(`\{[^}]+\}`)
+	var checked []string
+	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if !strings.HasPrefix(route, "/api/ai/") && route != mcpPath {
+			return nil
+		}
+		checked = append(checked, method+" "+route)
+		path := param.ReplaceAllString(route, uuid.NewString())
+		for _, page := range []struct{ host, origin, code string }{
+			{host: "evil.example", code: "host_not_allowed"},
+			{host: "example.com", origin: "http://evil.example", code: "origin_not_allowed"},
+		} {
+			rec := serveAI(t, router, method, path, `{}`, func(r *http.Request) {
+				r.Host = page.host
+				if page.origin != "" {
+					r.Header.Set("Origin", page.origin)
+				}
+			})
+			assert.Equal(t, http.StatusForbidden, rec.Code, "%s %s from %+v", method, route, page)
+			assert.Contains(t, rec.Body.String(), page.code, "%s %s", method, route)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Contains(t, checked, http.MethodPost+" /api/ai/threads/{id}/runs")
+	assert.Contains(t, checked, http.MethodPost+" "+mcpPath)
 }
