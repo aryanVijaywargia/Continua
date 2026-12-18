@@ -1,0 +1,98 @@
+---
+title: "OpenClaw"
+description: "Record the MCP tool calls of the OpenClaw assistant as runs."
+---
+
+Continua sits between OpenClaw and its MCP servers. Each MCP tool call becomes a step of a run
+before it goes to the server. Continua does not record the built-in tools and the model calls
+of OpenClaw: see [What Continua records](/guides/agents/coverage).
+
+<Warning>
+  Not yet verified end to end. OpenClaw is not installed on the machine of our tests, so this
+  guide follows the MCP documentation of OpenClaw, and the probes of the
+  [coverage page](/guides/agents/coverage#test-results-with-a-real-agent) did not run on it.
+  `continua run` and the HTTP front at `/mcp/` are on `main` and come with the next release
+  after 0.2.0: until then, build `continua` from source, as
+  [Installation](/guides/installation#built-binary) shows.
+</Warning>
+
+## Set it up
+
+<Steps>
+  <Step title="Start Continua">
+    ```bash
+    continua
+    ```
+
+    Open `http://127.0.0.1:8080/engine/runs`. This is the **Runs** page.
+  </Step>
+  <Step title="Add an MCP server through Continua">
+    OpenClaw reads its MCP servers from `mcp.servers` in `~/.openclaw/openclaw.json`. Put
+    `continua mcp wrap` in front of the command of the server:
+
+    ```json5
+    {
+      mcp: {
+        servers: {
+          files: {
+            command: "continua",
+            args: ["mcp", "wrap", "--name", "files", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "/path/to/project"],
+            env: { CONTINUA_ENDPOINT: "http://127.0.0.1:8080" },
+          },
+        },
+      },
+    }
+    ```
+
+    Set `CONTINUA_ENDPOINT`, and `CONTINUA_PROJECT` when you use another project, in `env`.
+    Use the full path of `continua` when it is not on the `PATH` of the gateway.
+  </Step>
+  <Step title="Load the server">
+    The OpenClaw gateway reads the changed file by itself. Check the server with
+    `openclaw mcp probe files` or `openclaw mcp status --verbose`. The tools of the server
+    have names such as `files__write_file`.
+  </Step>
+  <Step title="See the run">
+    Ask OpenClaw to use a tool of `files`. On the **Runs** page, the run has a step for each
+    MCP tool call.
+  </Step>
+</Steps>
+
+## HTTP MCP servers
+
+Add the server to Continua, then give OpenClaw the URL of Continua. Set `transport` to
+`streamable-http`: without it, OpenClaw uses the older SSE transport, which the front does
+not serve.
+
+```bash
+continua mcp add docs --url https://mcp.example.com/mcp --header 'Authorization: Bearer ${DOCS_TOKEN}'
+```
+
+```json5
+{
+  mcp: {
+    servers: {
+      docs: { url: "http://127.0.0.1:8080/mcp/docs", transport: "streamable-http" },
+    },
+  },
+}
+```
+
+The `continua` server reads `DOCS_TOKEN` from its own environment.
+
+## Which run a call goes to
+
+The OpenClaw gateway runs for a long time. Continua finds the run of each call by
+[its rules](/concepts/overview#the-run-of-a-call):
+
+- A run that `continua run` did not start does not end by itself: it stays open, and the Runs page shows
+  it as running.
+- The MCP sessions of one gateway process share a run. After 10 minutes without a call, the
+  next call starts a new run.
+- For one run per task, use the front with a run key in the URL, for example
+  `http://127.0.0.1:8080/mcp/r/ticket-7/docs`. After a restart of the gateway, a call that
+  already ran gets its recorded result and does not run again.
+
+OpenClaw waits 60 seconds for a tool call by default (`requestTimeoutMs`). A call that may
+have run, but whose result is lost, is denied in its run, with a message that tells the model
+to check and to ask you.

@@ -1,0 +1,92 @@
+---
+title: "Hermes"
+description: "Record the MCP tool calls of the Hermes agent as runs."
+---
+
+Continua sits between Hermes and its MCP servers. Each MCP tool call becomes a step of a run
+before it goes to the server. Continua does not record the built-in tools and the model calls
+of Hermes: see [What Continua records](/guides/agents/coverage).
+
+<Warning>
+  Not yet verified end to end. Hermes is not installed on the machine of our tests, so this
+  guide follows the MCP documentation of Hermes, and the probes of the
+  [coverage page](/guides/agents/coverage#test-results-with-a-real-agent) did not run on it.
+  `continua run` and the HTTP front at `/mcp/` are on `main` and come with the next release
+  after 0.2.0: until then, build `continua` from source, as
+  [Installation](/guides/installation#built-binary) shows.
+</Warning>
+
+## Set it up
+
+<Steps>
+  <Step title="Start Continua">
+    ```bash
+    continua
+    ```
+
+    Open `http://127.0.0.1:8080/engine/runs`. This is the **Runs** page.
+  </Step>
+  <Step title="Add an MCP server through Continua">
+    Hermes reads its MCP servers from `mcp_servers` in `~/.hermes/config.yaml`. Put
+    `continua mcp wrap` in front of the command of the server:
+
+    ```yaml
+    mcp_servers:
+      files:
+        command: "continua"
+        args: ["mcp", "wrap", "--name", "files", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "/path/to/project"]
+        env:
+          CONTINUA_ENDPOINT: "http://127.0.0.1:8080"
+    ```
+
+    Hermes gives a stdio server only its `env` and a few safe variables, such as `PATH` and
+    `HOME`. So set `CONTINUA_ENDPOINT`, and `CONTINUA_PROJECT` when you use another
+    project, in `env`. Use the full path of `continua` when it is not on that `PATH`.
+  </Step>
+  <Step title="Load the server">
+    Run `/reload mcp` in Hermes, or restart it. `hermes mcp list` lists the servers, and
+    `hermes mcp test files` checks the connection. The tools of the server have names such as
+    `mcp_files_write_file`.
+  </Step>
+  <Step title="See the run">
+    Ask Hermes to use a tool of `files`. On the **Runs** page, the run has a step for each MCP
+    tool call.
+  </Step>
+</Steps>
+
+## HTTP MCP servers
+
+Add the server to Continua, then give Hermes the URL of Continua:
+
+```bash
+continua mcp add docs --url https://mcp.example.com/mcp --header 'Authorization: Bearer ${DOCS_TOKEN}'
+```
+
+```yaml
+mcp_servers:
+  docs:
+    url: "http://127.0.0.1:8080/mcp/docs"
+```
+
+Hermes uses Streamable HTTP for a `url` by default, which the front needs. The `continua`
+server reads `DOCS_TOKEN` from its own environment.
+
+## Which run a call goes to
+
+Hermes can run as a long-lived gateway. Continua finds the run of each call by
+[its rules](/concepts/overview#the-run-of-a-call):
+
+- A run that `continua run` did not start does not end by itself: it stays open, and the Runs page shows
+  it as running.
+- The MCP sessions of one Hermes process share a run. After 10 minutes without a call, the
+  next call starts a new run. A gateway that works for days makes many runs.
+- `continua run -- hermes` makes one run of one Hermes process. Hermes does not pass
+  `CONTINUA_RUN_ID` to the server, so `continua mcp wrap` finds the run by its processes, on
+  macOS and Linux.
+- For one run per task, use the front with a run key in the URL, for example
+  `http://127.0.0.1:8080/mcp/r/ticket-7/docs`. After a restart of Hermes, a call that already
+  ran gets its recorded result and does not run again.
+
+Hermes waits 300 seconds for a tool call by default (`timeout` of the server). A call that may
+have run, but whose result is lost, is denied in its run, with a message that tells the model
+to check and to ask you.
