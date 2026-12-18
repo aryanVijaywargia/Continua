@@ -342,6 +342,52 @@ func (q *Queries) GetRunByProcess(ctx context.Context, arg GetRunByProcessParams
 	return i, err
 }
 
+const getRunByTakenTrace = `-- name: GetRunByTakenTrace :one
+SELECT engine_runs.id, engine_runs.project_id, engine_runs.origin, engine_runs.name, engine_runs.run_key, engine_runs.status, engine_runs.mode, engine_runs.source_run_id, engine_runs.replay_through_seq, engine_runs.replay_released, engine_runs.overrides, engine_runs.capture_group, engine_runs.launch, engine_runs.process_pid, engine_runs.process_start_time, engine_runs.policy_version, engine_runs.tool_catalog_ref, engine_runs.trace_id, engine_runs.session_id, engine_runs.output_ref, engine_runs.error, engine_runs.last_call_at, engine_runs.created_at, engine_runs.updated_at, engine_runs.ended_at FROM engine_run_traces
+JOIN engine_runs ON engine_runs.id = engine_run_traces.run_id
+WHERE engine_run_traces.project_id = ?1
+  AND engine_run_traces.external_trace_id = ?2
+`
+
+type GetRunByTakenTraceParams struct {
+	ProjectID       uuid.UUID
+	ExternalTraceID string
+}
+
+// The run that took in the project's trace with this external trace id.
+func (q *Queries) GetRunByTakenTrace(ctx context.Context, arg GetRunByTakenTraceParams) (EngineRun, error) {
+	row := q.queryRow(ctx, q.getRunByTakenTraceStmt, getRunByTakenTrace, arg.ProjectID, arg.ExternalTraceID)
+	var i EngineRun
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Origin,
+		&i.Name,
+		&i.RunKey,
+		&i.Status,
+		&i.Mode,
+		&i.SourceRunID,
+		&i.ReplayThroughSeq,
+		&i.ReplayReleased,
+		&i.Overrides,
+		&i.CaptureGroup,
+		&i.Launch,
+		&i.ProcessPid,
+		&i.ProcessStartTime,
+		&i.PolicyVersion,
+		&i.ToolCatalogRef,
+		&i.TraceID,
+		&i.SessionID,
+		&i.OutputRef,
+		&i.Error,
+		&i.LastCallAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
 const getRunByTraceID = `-- name: GetRunByTraceID :one
 SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
 WHERE trace_id = (SELECT traces.id FROM traces
@@ -504,6 +550,24 @@ type StartRunTraceParams struct {
 // (../sqlite/traces.sql, UpsertTrace).
 func (q *Queries) StartRunTrace(ctx context.Context, arg StartRunTraceParams) error {
 	_, err := q.exec(ctx, q.startRunTraceStmt, startRunTrace, arg.RunID, arg.Now, arg.TraceID)
+	return err
+}
+
+const takeTrace = `-- name: TakeTrace :exec
+INSERT INTO engine_run_traces (project_id, external_trace_id, run_id)
+VALUES (?1, ?2, ?3)
+ON CONFLICT (project_id, external_trace_id) DO NOTHING
+`
+
+type TakeTraceParams struct {
+	ProjectID       uuid.UUID
+	ExternalTraceID string
+	RunID           uuid.UUID
+}
+
+// A trace that a run took in keeps the first run.
+func (q *Queries) TakeTrace(ctx context.Context, arg TakeTraceParams) error {
+	_, err := q.exec(ctx, q.takeTraceStmt, takeTrace, arg.ProjectID, arg.ExternalTraceID, arg.RunID)
 	return err
 }
 

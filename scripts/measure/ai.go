@@ -270,6 +270,8 @@ func call(ctx context.Context, baseURL, method, path string, body any) error {
 func (r *aiResult) print(db database) {
 	fmt.Printf("| Idle RSS with %d spans, before the first AI request | %.1f MB |\n", r.spans, megabytes(r.before.rss))
 	fmt.Printf("| Idle RSS with %d spans, after the first AI request%s | %.1f MB |\n", r.spans, r.label(), megabytes(r.after.rss))
+	fmt.Printf("| Idle memory with %d spans, before the first AI request | %.1f MB |\n", r.spans, megabytes(r.before.memory))
+	fmt.Printf("| Idle memory with %d spans, after the first AI request%s | %.1f MB |\n", r.spans, r.label(), megabytes(r.after.memory))
 	fmt.Printf("| Idle CPU with %d spans, before the first AI request (%s) | %.2f %% of one core |\n", r.spans, aiIdleWindow, r.before.cpuPercent)
 	fmt.Printf("| Idle CPU with %d spans, after the first AI request%s (%s) | %.2f %% of one core |\n", r.spans, r.sweeper(), aiIdleWindow, r.after.cpuPercent)
 	fmt.Printf("| %s, before the first AI request | %s |\n", db.writesLabel(), r.before.writes)
@@ -306,15 +308,27 @@ func (r *aiResult) label() string {
 
 // The resource marks of the AI release gate (#625).
 const (
-	gateIdleRSS   = 45 << 20
-	gateSpansPerS = 10_000
+	gateIdleMemory = 45 << 20
+	gateSpansPerS  = 10_000
 )
+
+// idleMemory is the value of an idle memory row: the memory without the clean pages of
+// files, which the mark is for, and the RSS, each with its change since before when
+// before is not nil.
+func idleMemory(idle idleResult, before *idleResult) string {
+	if before == nil {
+		return fmt.Sprintf("%.1f MB (RSS %.1f MB)", megabytes(idle.memory), megabytes(idle.rss))
+	}
+	return fmt.Sprintf("%.1f MB, %+.1f MB (RSS %.1f MB, %+.1f MB)", megabytes(idle.memory),
+		megabytes(idle.memory-before.memory), megabytes(idle.rss), megabytes(idle.rss-before.rss))
+}
 
 // gate prints the resource rows of the AI release gate, and fails when one fails. Each
 // "after" row compares with the idle server that holds the same spans before the first
 // AI request. The idle SQL is on Postgres the transactions, which count each statement
 // outside a transaction; on SQLite, which has no such count, the growth of the database
-// files.
+// files. The memory rows mark the memory without the clean pages of files, which the RSS
+// of the same server counts or not from run to run (privateMemory).
 func (r *aiResult) gate(empty idleResult, spansPerS float64) error {
 	type row struct {
 		name, value string
@@ -323,10 +337,10 @@ func (r *aiResult) gate(empty idleResult, spansPerS float64) error {
 	}
 	mark := func(pass bool) *bool { return &pass }
 	rows := []row{
-		{"Idle RSS, empty database, before the first AI request, at most 45 MB", fmt.Sprintf("%.1f MB", megabytes(empty.rss)), mark(empty.rss <= gateIdleRSS)},
-		{fmt.Sprintf("Idle RSS with %d spans, before the first AI request", r.spans), fmt.Sprintf("%.1f MB", megabytes(r.before.rss)), nil},
-		{fmt.Sprintf("Idle RSS with %d spans, after the first AI request, at most 45 MB", r.spans),
-			fmt.Sprintf("%.1f MB (%+.1f MB)", megabytes(r.after.rss), megabytes(r.after.rss-r.before.rss)), mark(r.after.rss <= gateIdleRSS)},
+		{"Idle memory, empty database, before the first AI request, at most 45 MB", idleMemory(empty, nil), mark(empty.memory <= gateIdleMemory)},
+		{fmt.Sprintf("Idle memory with %d spans, before the first AI request", r.spans), idleMemory(r.before, nil), nil},
+		{fmt.Sprintf("Idle memory with %d spans, after the first AI request, at most 45 MB", r.spans),
+			idleMemory(r.after, &r.before), mark(r.after.memory <= gateIdleMemory)},
 		{"No idle AI SQL: the idle count after the first AI request is not more than before it",
 			fmt.Sprintf("%d before, %d after", r.before.delta, r.after.delta), mark(r.after.delta <= r.before.delta)},
 		{"Ingest, at least 10,000 spans/s", fmt.Sprintf("%.0f spans/s", spansPerS), mark(spansPerS >= gateSpansPerS)},

@@ -78,6 +78,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getPassCallWithAnyArgsStmt, err = db.PrepareContext(ctx, getPassCallWithAnyArgs); err != nil {
 		return nil, fmt.Errorf("error preparing query GetPassCallWithAnyArgs: %w", err)
 	}
+	if q.getPassExecutorStmt, err = db.PrepareContext(ctx, getPassExecutor); err != nil {
+		return nil, fmt.Errorf("error preparing query GetPassExecutor: %w", err)
+	}
 	if q.getPayloadStmt, err = db.PrepareContext(ctx, getPayload); err != nil {
 		return nil, fmt.Errorf("error preparing query GetPayload: %w", err)
 	}
@@ -95,6 +98,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getRunByProcessStmt, err = db.PrepareContext(ctx, getRunByProcess); err != nil {
 		return nil, fmt.Errorf("error preparing query GetRunByProcess: %w", err)
+	}
+	if q.getRunByTakenTraceStmt, err = db.PrepareContext(ctx, getRunByTakenTrace); err != nil {
+		return nil, fmt.Errorf("error preparing query GetRunByTakenTrace: %w", err)
 	}
 	if q.getRunByTraceIDStmt, err = db.PrepareContext(ctx, getRunByTraceID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetRunByTraceID: %w", err)
@@ -191,6 +197,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.startRunTraceStmt, err = db.PrepareContext(ctx, startRunTrace); err != nil {
 		return nil, fmt.Errorf("error preparing query StartRunTrace: %w", err)
+	}
+	if q.takeTraceStmt, err = db.PrepareContext(ctx, takeTrace); err != nil {
+		return nil, fmt.Errorf("error preparing query TakeTrace: %w", err)
 	}
 	if q.updateGateStmt, err = db.PrepareContext(ctx, updateGate); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateGate: %w", err)
@@ -299,6 +308,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getPassCallWithAnyArgsStmt: %w", cerr)
 		}
 	}
+	if q.getPassExecutorStmt != nil {
+		if cerr := q.getPassExecutorStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getPassExecutorStmt: %w", cerr)
+		}
+	}
 	if q.getPayloadStmt != nil {
 		if cerr := q.getPayloadStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getPayloadStmt: %w", cerr)
@@ -327,6 +341,11 @@ func (q *Queries) Close() error {
 	if q.getRunByProcessStmt != nil {
 		if cerr := q.getRunByProcessStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getRunByProcessStmt: %w", cerr)
+		}
+	}
+	if q.getRunByTakenTraceStmt != nil {
+		if cerr := q.getRunByTakenTraceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getRunByTakenTraceStmt: %w", cerr)
 		}
 	}
 	if q.getRunByTraceIDStmt != nil {
@@ -489,6 +508,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing startRunTraceStmt: %w", cerr)
 		}
 	}
+	if q.takeTraceStmt != nil {
+		if cerr := q.takeTraceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing takeTraceStmt: %w", cerr)
+		}
+	}
 	if q.updateGateStmt != nil {
 		if cerr := q.updateGateStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing updateGateStmt: %w", cerr)
@@ -566,12 +590,14 @@ type Queries struct {
 	getOldestOutcomeStmt           *sql.Stmt
 	getPassCallStmt                *sql.Stmt
 	getPassCallWithAnyArgsStmt     *sql.Stmt
+	getPassExecutorStmt            *sql.Stmt
 	getPayloadStmt                 *sql.Stmt
 	getProjectGateStmt             *sql.Stmt
 	getProjectRunStmt              *sql.Stmt
 	getRunStmt                     *sql.Stmt
 	getRunByKeyStmt                *sql.Stmt
 	getRunByProcessStmt            *sql.Stmt
+	getRunByTakenTraceStmt         *sql.Stmt
 	getRunByTraceIDStmt            *sql.Stmt
 	getStepStmt                    *sql.Stmt
 	getStepByClientCallIDStmt      *sql.Stmt
@@ -604,6 +630,7 @@ type Queries struct {
 	registerExecutorStmt           *sql.Stmt
 	setRunLastCallStmt             *sql.Stmt
 	startRunTraceStmt              *sql.Stmt
+	takeTraceStmt                  *sql.Stmt
 	updateGateStmt                 *sql.Stmt
 	updateRunStmt                  *sql.Stmt
 	updateStepStmt                 *sql.Stmt
@@ -632,12 +659,14 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getOldestOutcomeStmt:           q.getOldestOutcomeStmt,
 		getPassCallStmt:                q.getPassCallStmt,
 		getPassCallWithAnyArgsStmt:     q.getPassCallWithAnyArgsStmt,
+		getPassExecutorStmt:            q.getPassExecutorStmt,
 		getPayloadStmt:                 q.getPayloadStmt,
 		getProjectGateStmt:             q.getProjectGateStmt,
 		getProjectRunStmt:              q.getProjectRunStmt,
 		getRunStmt:                     q.getRunStmt,
 		getRunByKeyStmt:                q.getRunByKeyStmt,
 		getRunByProcessStmt:            q.getRunByProcessStmt,
+		getRunByTakenTraceStmt:         q.getRunByTakenTraceStmt,
 		getRunByTraceIDStmt:            q.getRunByTraceIDStmt,
 		getStepStmt:                    q.getStepStmt,
 		getStepByClientCallIDStmt:      q.getStepByClientCallIDStmt,
@@ -670,6 +699,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		registerExecutorStmt:           q.registerExecutorStmt,
 		setRunLastCallStmt:             q.setRunLastCallStmt,
 		startRunTraceStmt:              q.startRunTraceStmt,
+		takeTraceStmt:                  q.takeTraceStmt,
 		updateGateStmt:                 q.updateGateStmt,
 		updateRunStmt:                  q.updateRunStmt,
 		updateStepStmt:                 q.updateStepStmt,

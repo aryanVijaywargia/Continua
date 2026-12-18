@@ -90,6 +90,45 @@ func TestCreateRunNeedsItsOwnTrace(t *testing.T) {
 	}
 }
 
+// A run finds its own trace, and the traces that it took in (#735). A trace keeps the first
+// run that took it in, and goes with the run.
+func TestRunByTrace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	first, second := f.createRun(t, nil), f.createRun(t, nil)
+	other, err := f.db.GetOrCreateProjectByName(ctx, "other")
+	require.NoError(t, err)
+	find := func(project uuid.UUID, trace string) (uuid.UUID, error) {
+		var run journal.Run
+		err := f.j.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+			var err error
+			run, err = tx.RunByTrace(ctx, project, trace)
+			return err
+		})
+		return run.ID, err
+	}
+	var own string
+	require.NoError(t, f.db.ReadDB().QueryRowContext(ctx, "SELECT trace_id FROM traces WHERE id = ?", first.TraceID.String()).Scan(&own))
+	got, err := find(f.project, own)
+	require.NoError(t, err)
+	assert.Equal(t, first.ID, got)
+
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		require.NoError(t, tx.TakeTrace(ctx, f.project, "taken", first.ID))
+		require.NoError(t, tx.TakeTrace(ctx, f.project, "taken", second.ID))
+	})
+	got, err = find(f.project, "taken")
+	require.NoError(t, err)
+	assert.Equal(t, first.ID, got)
+	_, err = find(other.ID, "taken")
+	require.ErrorIs(t, err, journal.ErrNotFound)
+
+	f.exec(t, "DELETE FROM engine_runs WHERE id = ?", first.ID)
+	_, err = find(f.project, "taken")
+	require.ErrorIs(t, err, journal.ErrNotFound)
+}
+
 // Every field of a run reads back as it was written, at create and after an update.
 func TestRunRoundTrip(t *testing.T) {
 	t.Parallel()

@@ -232,8 +232,8 @@ func TestRacingFirstWritesCreateTheTablesOnce(t *testing.T) {
 			}
 
 			assert.Equal(t, []string{
-				"engine_denied_calls", "engine_executors", "engine_gates", "engine_pass_calls", "engine_payloads", "engine_policy", "engine_runs",
-				"engine_steps", "engine_taken_calls",
+				"engine_denied_calls", "engine_executors", "engine_gates", "engine_pass_calls", "engine_payloads", "engine_policy",
+				"engine_run_traces", "engine_runs", "engine_steps", "engine_taken_calls",
 			}, engineTables(t, f.db))
 			migrations, err := fs.Glob(engineschema.Migrations, "*.sql")
 			require.NoError(t, err)
@@ -500,6 +500,7 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		}},
 		{"GetPassCall :one", []string{passCalls + " AND args_hash=?)"}},
 		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
+		{"ListStepsOfCall :many", []string{steps + "idx_engine_steps_call (client_call_id=? AND executor_id=?)"}},
 	} {
 		t.Run(tt.query, func(t *testing.T) {
 			_, query, found := strings.Cut(string(source), "-- name: "+tt.query+"\n")

@@ -60,15 +60,20 @@ type Executor struct {
 	CaptureGroup *string
 	// RunID is the run that the executor is bound to, and RunBinding how it got it. Without a
 	// run it is "".
-	RunID        *uuid.UUID
-	RunBinding   RunBinding
+	RunID      *uuid.UUID
+	RunBinding RunBinding
+	// PassID is the life of the agent process that the executor works for (#735). It is set
+	// with a run of a trace context or of a connection, which the next executor of the pass
+	// takes.
+	PassID       *string
 	RegisteredAt time.Time
 	UpdatedAt    time.Time
 }
 
 // RegisterExecutor stores e, or updates the executor with the same id. RegisteredAt
 // keeps the time of the first registration, and UpdatedAt is the transaction's time. A nil
-// RunID keeps the run that the executor is bound to, and its binding.
+// RunID keeps the run that the executor is bound to, and its binding, and a nil PassID its
+// pass.
 func (t *Tx) RegisterExecutor(ctx context.Context, e *Executor) (Executor, error) {
 	// The column is NOT NULL: an executor with no known parent has an empty chain.
 	pidChain, err := json.Marshal(append([]Process{}, e.PIDChain...))
@@ -88,6 +93,7 @@ func (t *Tx) RegisterExecutor(ctx context.Context, e *Executor) (Executor, error
 		ClientInfo:     c.encode(e.ClientInfo),
 		CaptureGroup:   e.CaptureGroup,
 		RunID:          e.RunID,
+		PassID:         e.PassID,
 		Now:            t.now.UnixMicro(),
 	}
 	if c.err != nil {
@@ -112,6 +118,16 @@ func (r reader) Executor(ctx context.Context, id string) (Executor, error) {
 	return executorFromRow(&row)
 }
 
+// PassExecutor returns the newest executor of the pass that is bound to the run of a trace
+// context or of a connection in the project (#735).
+func (r reader) PassExecutor(ctx context.Context, projectID uuid.UUID, passID string) (Executor, error) {
+	row, err := r.q.GetPassExecutor(ctx, enginesqlite.GetPassExecutorParams{PassID: &passID, ProjectID: projectID})
+	if err != nil {
+		return Executor{}, rowErr(err, fmt.Sprintf("executor of pass %q", passID))
+	}
+	return executorFromRow(&row)
+}
+
 // Executor returns the executor with this id.
 func (s *Store) Executor(ctx context.Context, id string) (Executor, error) {
 	return read(ctx, s, fmt.Errorf("executor %q: %w", id, ErrNotFound), func(r reader) (Executor, error) {
@@ -129,6 +145,7 @@ func executorFromRow(row *enginesqlite.EngineExecutor) (Executor, error) {
 		Cwd:            row.Cwd,
 		CaptureGroup:   row.CaptureGroup,
 		RunID:          row.RunID,
+		PassID:         row.PassID,
 		RegisteredAt:   fromMicros(row.RegisteredAt),
 		UpdatedAt:      fromMicros(row.UpdatedAt),
 	}

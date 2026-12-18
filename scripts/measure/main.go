@@ -156,6 +156,7 @@ func run(ctx context.Context) error {
 	fmt.Println("|---|---|")
 	fmt.Printf("| Startup to healthy (median of %d) | %d ms |\n", startupRuns, startups[len(startups)/2].Milliseconds())
 	fmt.Printf("| Idle RSS | %.1f MB |\n", megabytes(idle.rss))
+	fmt.Printf("| Idle memory: RSS without the clean pages of files | %.1f MB |\n", megabytes(idle.memory))
 	fmt.Printf("| Idle CPU (%s) | %.2f %% of one core |\n", window, idle.cpuPercent)
 	fmt.Printf("| %s | %s |\n", db.writesLabel(), idle.writes)
 	fmt.Printf("| Ingest %d spans (%d batches, %d clients, sync) | %.2f s, %.0f spans/s |\n", spans, batches, ingestClients, ingestTime.Seconds(), float64(spans)/ingestTime.Seconds())
@@ -171,7 +172,9 @@ func run(ctx context.Context) error {
 
 // idleResult is the cost of the server over an idle window.
 type idleResult struct {
-	rss        int64
+	rss int64
+	// memory is the part of rss that the OS cannot drop at once (see privateMemory).
+	memory     int64
 	cpuPercent float64
 	// writes is the database's row of the report, and delta the count it shows.
 	writes string
@@ -198,12 +201,17 @@ func measureIdle(ctx context.Context, pid int, db database, window time.Duration
 	if err != nil {
 		return idleResult{}, err
 	}
+	memory, err := privateMemory(pid)
+	if err != nil {
+		return idleResult{}, err
+	}
 	writesAfter, err := db.writes(ctx)
 	if err != nil {
 		return idleResult{}, err
 	}
 	return idleResult{
 		rss:        rss,
+		memory:     memory,
 		cpuPercent: 100 * (cpuAfter - cpuBefore).Seconds() / window.Seconds(),
 		writes:     db.idleWrites(writesBefore, writesAfter, window),
 		delta:      writesAfter - writesBefore,
@@ -523,6 +531,62 @@ func usage(pid int) (int64, time.Duration, error) {
 		return 0, 0, err
 	}
 	return rssKB * 1024, cpu, nil
+}
+
+// privateMemory returns the memory of a running process without the clean pages of the
+// files that it maps, such as the code of its binary: the OS drops those at once when it
+// needs the memory, and reads them again from the file. RSS counts them while they stay
+// resident, and on macOS that changes from run to run by up to 20 MB (#737). On macOS
+// the value is the physical footprint, the Memory column of Activity Monitor; on Linux,
+// RssAnon plus RssShmem.
+func privateMemory(pid int) (int64, error) {
+	if runtime.GOOS == "linux" {
+		return procPrivateMemory(pid)
+	}
+	out, err := exec.Command("vmmap", "--summary", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return 0, fmt.Errorf("vmmap: %w", err)
+	}
+	for line := range strings.Lines(string(out)) {
+		if value, ok := strings.CutPrefix(line, "Physical footprint:"); ok {
+			return parseSize(strings.TrimSpace(value))
+		}
+	}
+	return 0, fmt.Errorf("vmmap: no physical footprint in %q", out)
+}
+
+// parseSize parses a size of vmmap, such as 512K, 25.7M or 1.2G.
+func parseSize(value string) (int64, error) {
+	shift := map[byte]int{'K': 10, 'M': 20, 'G': 30}
+	unit, ok := shift[value[len(value)-1]]
+	if ok {
+		value = value[:len(value)-1]
+	}
+	n, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return 0, fmt.Errorf("vmmap size %q: %w", value, err)
+	}
+	return int64(n * float64(int64(1)<<unit)), nil
+}
+
+func procPrivateMemory(pid int) (int64, error) {
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	if err != nil {
+		return 0, err
+	}
+	var kb int64
+	for line := range strings.Lines(string(status)) {
+		name, value, _ := strings.Cut(line, ":")
+		if name != "RssAnon" && name != "RssShmem" {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(value), " kB"), 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("/proc/%d/status %s: %w", pid, name, err)
+		}
+		kb += n
+	}
+	return kb * 1024, nil
 }
 
 // parseCPUTime parses the ps time column, [[hh:]mm:]ss[.cc].

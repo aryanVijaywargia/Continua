@@ -146,11 +146,17 @@ const idleWindow = 10 * time.Minute
 //  3. The run with an equal call of the pass whose outcome the pass does not know. Without an
 //     occurrence run, the call is answered with that run (RunChangedError): its answer settles
 //     the equal call, so only rule 1 finds the run again for a begin that is sent again.
-//  4. The run of the caller's trace.
+//  4. The run of the caller's trace, or the run that took the trace in (rule 6).
 //  5. The fixed run of the executor: of CONTINUA_RUN_ID, or of the `continua run` process that
 //     started it.
 //  6. The run of the connection, unless it ended, or the call starts a new piece of work: after
-//     the idleWindow, or with a new trace (leavesConnection).
+//     the idleWindow, or with a new trace (leavesConnection). For a call without a trace, an
+//     executor without a run has the connection of the newest executor of its pass, and so has
+//     one that leaves its own (#735). So all the MCP sessions of one agent life share their
+//     run: else a trace on some of their calls only splits the life. A new session whose first
+//     call has a new trace starts a run for that trace. A run that keeps a call with a new
+//     trace takes that trace in (Tx.TakeTrace), so rule 4 finds the run by it later, also
+//     after the idleWindow.
 //  7. A new run, on the caller's trace.
 //
 // The run key in the URL of the HTTP front (#585) comes between 5 and 6.
@@ -167,6 +173,7 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 	if err != nil {
 		return journal.Run{}, err
 	}
+	executor.PassID = &c.PassID // connect records it with the run
 	if id, ok := c.Trace.RunID(); ok {
 		run, err := projectRun(ctx, tx, projectID, id)
 		if err != nil {
@@ -189,23 +196,38 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 			return run, err
 		}
 	}
-	if executor.RunID != nil {
-		run, err := tx.Run(ctx, *executor.RunID)
+	connections := []*journal.Executor{&executor}
+	if traceID == nil {
+		if connections, err = passConnections(ctx, tx, projectID, &executor); err != nil {
+			return journal.Run{}, err
+		}
+	}
+	for _, connection := range connections {
+		if connection.RunID == nil {
+			continue
+		}
+		run, err := tx.Run(ctx, *connection.RunID)
 		if err != nil {
 			return journal.Run{}, err
 		}
-		if executor.RunBinding == journal.RunBindingFixed {
+		if connection.RunBinding == journal.RunBindingFixed {
 			if run.ProjectID != projectID {
 				return journal.Run{}, fmt.Errorf("%w: start it with the CONTINUA_PROJECT of that run", ErrOtherProject)
 			}
 			return run, nil
 		}
-		leaves, err := leavesConnection(ctx, tx, &executor, &run, traceID != nil)
+		leaves, err := leavesConnection(ctx, tx, connection.RunBinding, &run, traceID != nil)
 		if err != nil {
 			return journal.Run{}, err
 		}
 		if run.ProjectID == projectID && !leaves {
-			return run, nil
+			if traceID != nil {
+				if err := tx.TakeTrace(ctx, projectID, *traceID, run.ID); err != nil {
+					return journal.Run{}, err
+				}
+			}
+			err = connect(ctx, tx, &executor, &run, connection.RunBinding)
+			return run, err
 		}
 	}
 	run, err := createRun(ctx, tx, runOf(projectID, &executor), c.Trace, ingest.TraceNameFallback)
@@ -237,6 +259,22 @@ func unsettledRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *n
 	return journal.Run{}, journal.ErrNotFound
 }
 
+// passConnections returns the connections that a call without a trace can join, in order: the
+// one of the executor, then the newest one of its pass in the project, when its run is another
+// (#735). Another session of the agent life can have started a run with a trace, or a new one
+// after the idleWindow. A call with a new trace does not look for them: a new session whose
+// first call has a new trace starts a run for that trace.
+func passConnections(
+	ctx context.Context, tx *journal.Tx, projectID uuid.UUID, e *journal.Executor,
+) ([]*journal.Executor, error) {
+	newest, err := tx.PassExecutor(ctx, projectID, *e.PassID)
+	sameRun := err == nil && e.RunID != nil && *newest.RunID == *e.RunID
+	if errors.Is(err, journal.ErrNotFound) || sameRun {
+		return []*journal.Executor{e}, nil
+	}
+	return []*journal.Executor{e, &newest}, err
+}
+
 // connect makes the run the one of the executor's connection, which its next calls without
 // a trace context join. It does not replace a fixed run.
 func connect(
@@ -252,9 +290,10 @@ func connect(
 }
 
 // leavesConnection reports whether a call starts a new run and does not join run, the one of
-// its connection. newTrace is true when the call has a trace that no run has. The first such
-// trace gets its own run, so the calls are in the trace of the agent. The later ones do not:
-// an agent can start a trace for each call, and would get a run for each.
+// its connection, which got it by binding. newTrace is true when the call has a trace that no
+// run has. The first such trace gets its own run, so the calls are in the trace of the agent.
+// The later ones do not: an agent can start a trace for each call, and would get a run for each.
+// A run that keeps such a call takes its trace in, so the trace has a run from then on.
 //
 // A call that still runs does not keep the run: the server does not know the ones that the
 // agent cancelled, and their steps run until the executor is gone. Their results still go to
@@ -264,12 +303,12 @@ func connect(
 // have left a write in doubt there, which only this run shows. The price is that such a
 // connection keeps all its calls without a new trace in one run, however many days it lives.
 func leavesConnection(
-	ctx context.Context, tx *journal.Tx, e *journal.Executor, run *journal.Run, newTrace bool,
+	ctx context.Context, tx *journal.Tx, binding journal.RunBinding, run *journal.Run, newTrace bool,
 ) (bool, error) {
-	if ended(run) || newTrace && e.RunBinding == journal.RunBindingConnection {
+	if ended(run) || newTrace && binding == journal.RunBindingConnection {
 		return true, nil
 	}
-	if !newTrace && e.RunBinding == journal.RunBindingContext {
+	if !newTrace && binding == journal.RunBindingContext {
 		return false, nil
 	}
 	last := run.CreatedAt

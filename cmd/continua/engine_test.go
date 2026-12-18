@@ -97,9 +97,10 @@ var testPrograms = map[string]func(){
 		_ = cmd.Wait()
 		os.Exit(cmd.ProcessState.ExitCode())
 	},
-	"agent":    toyAgent,
-	"sessions": sessionsAgent,
-	"command":  toyCommand,
+	"agent":           toyAgent,
+	"sessions":        sessionsAgent,
+	"traced sessions": tracedSessionsAgent,
+	"command":         toyCommand,
 }
 
 // testProcess is a running program of testPrograms.
