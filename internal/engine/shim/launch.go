@@ -30,7 +30,13 @@ const (
 type LaunchConfig struct {
 	// Name is the name of the run. "" is the name of the program.
 	Name string
-	Argv []string
+	// Fork is a run to fork, or an armed run that no process has, for which Launch runs the
+	// command in place of a new run (#592). The command does not start when there is no such
+	// run: it would run live what the fork must replay.
+	Fork *uuid.UUID
+	// Through is the last step of Fork to replay; nil is all of them.
+	Through *int64
+	Argv    []string
 	// Continua is the server that records the run.
 	Continua
 	// Stdin, Stdout and Stderr are those of the command. Launch writes to Stderr only when it
@@ -69,9 +75,13 @@ func Launch(cfg *LaunchConfig) (exitCode int, err error) {
 	}
 	defer signal.Stop(signals)
 	l := &launch{cfg: cfg, client: newClient(&cfg.Continua), signals: signals}
-	if sig := l.create(); sig != 0 {
+	sig, err := l.create()
+	if sig != 0 {
 		l.end(&commandEnd{signal: sig}, nil)
 		return endWith(sig), nil
+	}
+	if err != nil {
+		return 0, err
 	}
 	cmd := &exec.Cmd{
 		Path: program, Args: cfg.Argv, Env: l.environment(), Stdin: cfg.Stdin, Stdout: cfg.Stdout, Stderr: cfg.Stderr,
@@ -113,14 +123,18 @@ func (l *launch) printf(format string, args ...any) {
 	_, _ = fmt.Fprintf(l.cfg.Stderr, "continua run: "+format+"\n", args...)
 }
 
-// create creates the run. It returns a signal that ended the wait for it, or 0.
-func (l *launch) create() syscall.Signal {
+// create creates the run, or the fork. It returns a signal that ended the wait for it, or 0, and
+// for a fork that it could not make, why.
+func (l *launch) create() (syscall.Signal, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), launchWait)
 	defer cancel()
 	cwd, err := os.Getwd()
 	if err != nil {
+		if l.cfg.Fork != nil {
+			return 0, fmt.Errorf("fork run %s: the working directory is not known: %w", l.cfg.Fork, err)
+		}
 		l.printf("this run is not recorded, because its working directory is not known: %v", err)
-		return 0
+		return 0, nil
 	}
 	name := l.cfg.Name
 	if name == "" {
@@ -137,6 +151,10 @@ func (l *launch) create() syscall.Signal {
 	var run contract.Run
 	done := make(chan error, 1)
 	go func() {
+		if l.cfg.Fork != nil {
+			done <- l.fork(ctx, request, &run)
+			return
+		}
 		done <- l.send(ctx, true, "/v1/runs", request, &run)
 	}()
 	for {
@@ -145,22 +163,43 @@ func (l *launch) create() syscall.Signal {
 			switch {
 			case err == nil:
 				l.run = &run.Id
+			case l.cfg.Fork != nil:
+				return 0, fmt.Errorf("fork run %s: %s", l.cfg.Fork, l.client.cause(err))
 			case unreachable(err):
 				l.printf("this run is not recorded. %s. Start Continua with `continua serve` to record the next one.", l.client.cause(err))
 			default:
 				l.printf("this run is not recorded. %s.", l.client.cause(err))
 			}
-			return 0
+			return 0, nil
 		case got := <-l.signals:
 			if sig := got.(syscall.Signal); endsCommand(sig) {
 				cancel()
 				if <-done == nil {
 					l.run = &run.Id
 				}
-				return sig
+				return sig, nil
 			}
 		}
 	}
+}
+
+// fork binds the process to the run to fork when it is armed and has no process, as one that
+// the console armed, and else forks the run.
+func (l *launch) fork(ctx context.Context, create *contract.CreateRunRequest, run *contract.Run) error {
+	path := "/v1/runs/" + l.cfg.Fork.String()
+	if create.Process != nil {
+		err := l.send(ctx, true, path+"/bind", &contract.BindRunRequest{Process: *create.Process, Launch: create.Launch}, run)
+		var answered *apiError
+		if !errors.As(err, &answered) || answered.code != "run_not_armed" {
+			return err
+		}
+	}
+	var forked contract.ForkRunResponse
+	err := l.send(ctx, true, path+"/fork", &contract.ForkRunRequest{
+		ThroughSeq: l.cfg.Through, Launch: create.Launch, Process: create.Process,
+	}, &forked)
+	*run = forked.Run
+	return err
 }
 
 // send sends a request to continua until it has an answer or ctx ends. With hurried it waits
