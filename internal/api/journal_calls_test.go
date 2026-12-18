@@ -536,3 +536,68 @@ func TestOutcomesAndToolCatalogs(t *testing.T) {
 		map[string]any{"name": "merge", "annotations": map[string]any{"readOnlyHint": false}},
 	}}}, ref.Value)
 }
+
+// A fork on the wire: the armed run, its overrides with their digits, the launch command, and
+// the release (#592).
+func TestForkReleaseAndBind(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	source := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"release agent",
+		"launch":{"argv":["claude","-p","it's done"],"cwd":"/my work"}}`)
+	sourcePath := "/v1/runs/" + source.Id.String()
+	for i, args := range []string{`{"pr":1}`, `{"pr":2}`} {
+		begun := postOK[CallBeginResponse](t, f, sourcePath+"/calls:begin", beginBody(fmt.Sprintf("c%d", i), args))
+		postOK[RunStep](t, f, fmt.Sprintf("%s/calls/%d:complete", sourcePath, begun.Seq),
+			fmt.Sprintf(`{"client_call_id":"c%d","result":{"merged":%d}}`, i, i+1))
+	}
+
+	rec := call(f.router, http.MethodPost, sourcePath+"/fork",
+		`{"through_seq":1,"overrides":[{"seq":1,"output":{"id":9007199254740993}}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"value":{"id":9007199254740993}`)
+	forked := decodeJSONBody[ForkRunResponse](t, rec)
+	fork := forked.Run
+	assert.Equal(t, RunStatusArmed, fork.Status)
+	assert.Equal(t, RunModeReplay, fork.Mode)
+	assert.Equal(t, source.Id, *fork.SourceRunId)
+	assert.Equal(t, int64(1), *fork.ReplayThroughSeq)
+	assert.Equal(t, "release agent", fork.Name)
+	require.Len(t, *fork.Overrides, 1)
+	assert.Equal(t, `cd '/my work' && continua run --fork `+fork.Id.String()+` -- claude -p 'it'\''s done'`,
+		*forked.LaunchCommand)
+
+	forkPath := "/v1/runs/" + fork.Id.String()
+	rec = call(f.router, http.MethodPost, forkPath+"/calls:begin",
+		`{"client_call_id":"f1","executor_id":"shim-1","pass_id":"p2","occurrence":1,"kind":"mcp","server":"github","tool":"merge","args":{"pr":1}}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"result":{"id":9007199254740993}`)
+	begun := decodeJSONBody[CallBeginResponse](t, rec)
+	assert.Equal(t, CallActionReplay, begun.Action)
+	assert.Equal(t, StepRef{RunId: source.Id, Seq: 1}, *begun.Source)
+	assert.Equal(t, RunStatusOpen, getOK[RunDetail](t, f, forkPath).Status)
+
+	released := postOK[Run](t, f, forkPath+"/release", ``)
+	assert.True(t, released.ReplayReleased)
+	assert.Equal(t, released, postOK[Run](t, f, forkPath+"/release", ``))
+
+	armed := postOK[ForkRunResponse](t, f, sourcePath+"/fork", `{}`).Run
+	bound := postOK[Run](t, f, "/v1/runs/"+armed.Id.String()+"/bind", `{"process":{"pid":7,"start_time":1700000000000}}`)
+	assert.Equal(t, RunStatusArmed, bound.Status, "a shim binds it, not the process")
+
+	for _, tt := range []struct {
+		path, body, code string
+		status           int
+	}{
+		{sourcePath + "/fork", `{"through_seq":1,"overrides":[{"seq":2,"output":{}}]}`, "invalid_request", http.StatusBadRequest},
+		{sourcePath + "/fork", `{"overrides":[{"seq":9,"output":{}}]}`, "invalid_request", http.StatusBadRequest},
+		{sourcePath + "/fork", `{"undo_after":true}`, errNotImplemented, http.StatusNotImplemented},
+		{"/v1/runs/" + uuid.NewString() + "/fork", `{}`, "not_found", http.StatusNotFound},
+		{sourcePath + "/release", ``, "run_not_replay", http.StatusConflict},
+		{sourcePath + "/bind", `{"process":{"pid":7,"start_time":1}}`, "run_not_armed", http.StatusConflict},
+		{"/v1/runs/" + armed.Id.String() + "/bind", `{"process":{"pid":8,"start_time":1}}`, "run_not_armed", http.StatusConflict},
+	} {
+		rec := call(f.router, http.MethodPost, tt.path, tt.body)
+		assert.Equal(t, tt.status, rec.Code, "%s %s: %s", tt.path, tt.body, rec.Body.String())
+		assert.Equal(t, tt.code, decodeJSONBody[Error](t, rec).Code, tt.path)
+	}
+}

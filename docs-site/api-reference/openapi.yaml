@@ -1263,12 +1263,25 @@ paths:
   /v1/runs/{id}/fork:
     post:
       operationId: forkRun
-      summary: Fork a run from a step (not implemented yet)
+      summary: Fork a run from a step
       description: |
-        Creates an `armed` replay run with this run as its source. Recorded steps up to
-        `through_seq` form the replay set: a matching call gets the recorded (or
-        overridden) result and nothing goes upstream. The response has the command
-        that starts the agent on the new run.
+        Creates an `armed` replay run with this run as its source, the mode `replay` and the
+        source's `policy_version`. Recorded steps up to `through_seq` form the replay set: a
+        matching call gets the recorded result, or the override of its step, and nothing goes
+        upstream. Each recorded step and each override is used once. Once the set is used up,
+        calls run live. An override replaces the result of one source step that has an outcome,
+        at or before `through_seq`.
+
+        The run stays `armed` until a caller binds to it, and is `open` from then on: a shim with
+        its id in `CONTINUA_RUN_ID`, a shim under its `process`, the next run of its
+        `capture_group`, or a call with its id. While it is armed, a write of an MCP server of
+        the source run, from a shim that nothing binds to a run, waits on an `approval` gate in
+        its own run and does not go upstream. `continua run --fork` sends `process` and ends the
+        run when its command exits, which also ends the arm. A fork with the `process` of a
+        `continua run` that has a live fork of this run already returns that fork.
+
+        The response has the command that starts the agent on the new run. `undo_after` is
+        not implemented yet and answers `501`.
       tags:
         - Runs
       parameters:
@@ -1294,13 +1307,20 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/EngineConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '501':
           $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
   /v1/runs/{id}/release:
     post:
       operationId: releaseRun
-      summary: Drop the rest of a run's replay set (not implemented yet)
-      description: '"Go live": the run drops its unconsumed replay set, and later calls follow the normal policy.'
+      summary: Drop the rest of a run's replay set
+      description: |
+        "Go live": the replay run drops its unconsumed replay set, and its later calls follow
+        the normal policy. Releasing a released run changes nothing. A run that replays no run
+        gets `409` with code `run_not_replay`, and one that ended `409` with code `run_ended`.
       tags:
         - Runs
       parameters:
@@ -1319,15 +1339,20 @@ paths:
         '409':
           $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
   /v1/runs/{id}/bind:
     post:
       operationId: bindRun
-      summary: Bind a `continua run` process to an armed run (not implemented yet)
+      summary: Bind a `continua run` process to an armed run
       description: |
         For a fork or replay run that is `armed` with no process, such as one armed in
-        the console. A shim whose process chain has this process joins the run, and the
-        run becomes `open`. The binding ends when `continua run` calls finishRun.
+        the console: `continua run --fork` with the id of the armed run sends it. A shim whose
+        process chain has this process joins the run, and the run becomes `open`. The
+        binding ends when `continua run` calls finishRun. Binding the same process again
+        changes nothing; a run that is not armed, or that has another process, gets `409` with
+        code `run_not_armed`.
       tags:
         - Runs
       parameters:
@@ -1354,7 +1379,9 @@ paths:
         '409':
           $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
   /v1/runs/{id}/tool-catalogs/{server}:
     put:
       operationId: putRunToolCatalog
@@ -4146,7 +4173,8 @@ components:
         attachment, and `executor_attached` that the executor of a withdrawal still holds
         one. Code `client_call_id_reused` means that another call has this
         `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
-        `run_in_other_project` are for resolveCall. Code `invalid_policy` means that the
+        `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
+        and `run_not_armed` for bindRun. Code `invalid_policy` means that the
         stored policy has a rule that the server cannot apply to the call, such as an
         `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin.
 
@@ -8448,7 +8476,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: The last source step to replay. Absent means the whole run.
+          description: The last source step to replay. Absent means the whole run, and 0 no step.
         overrides:
           type: array
           items:
@@ -8459,7 +8487,9 @@ components:
           description: Undo the source run's steps after `through_seq` before the fork starts
         capture_group:
           type: string
-          description: Arm the fork for the next run of this capture group
+          description: |
+            Arm the fork for the next run of this capture group: the next call of a shim of
+            the group that would start a new run joins the fork.
         launch:
           $ref: '#/components/schemas/RunLaunch'
         process:
@@ -8474,7 +8504,10 @@ components:
           $ref: '#/components/schemas/Run'
         launch_command:
           type: string
-          description: The shell command that starts the agent on the fork. Absent when the source run has no recorded launch.
+          description: |
+            The shell command that starts the agent on the fork with `continua run --fork`, in
+            the recorded working directory. `[HIDDEN]` stands for each argument that the source
+            run did not record. Absent when the source run has no recorded launch.
     StepRef:
       type: object
       required:

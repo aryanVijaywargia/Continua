@@ -1888,7 +1888,7 @@ class ForkOverride(BaseModel):
 class ForkRunRequest(BaseModel):
     through_seq: int | None = Field(
         None,
-        description="The last source step to replay. Absent means the whole run.",
+        description="The last source step to replay. Absent means the whole run, and 0 no step.",
         ge=0,
     )
     overrides: list[ForkOverride] | None = None
@@ -1897,7 +1897,8 @@ class ForkRunRequest(BaseModel):
         description="Undo the source run's steps after `through_seq` before the fork starts",
     )
     capture_group: str | None = Field(
-        None, description="Arm the fork for the next run of this capture group"
+        None,
+        description="Arm the fork for the next run of this capture group: the next call of a shim of\nthe group that would start a new run joins the fork.\n",
     )
     launch: RunLaunch | None = None
     process: ProcessIdentity | None = Field(
@@ -3057,7 +3058,7 @@ class ForkRunResponse(BaseModel):
     run: Run
     launch_command: str | None = Field(
         None,
-        description="The shell command that starts the agent on the fork. Absent when the source run has no recorded launch.",
+        description="The shell command that starts the agent on the fork with `continua run --fork`, in\nthe recorded working directory. `[HIDDEN]` stands for each argument that the source\nrun did not record. Absent when the source run has no recorded launch.\n",
     )
 
 

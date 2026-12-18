@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 
@@ -89,9 +91,7 @@ func (s *Server) CreateRun(w http.ResponseWriter, r *http.Request) {
 		ProjectID: projectID, Origin: journal.RunOrigin(req.Origin), Name: req.Name, RunKey: req.RunKey,
 		CaptureGroup: req.CaptureGroup,
 	}
-	if req.Launch != nil {
-		run.Launch = &journal.Launch{Argv: req.Launch.Argv, Cwd: req.Launch.Cwd}
-	}
+	run.Launch = launchFromAPI(req.Launch)
 	if req.Process != nil && fromLoopback(r) { // or it is a process of another machine
 		run.Process = &journal.Process{PID: req.Process.Pid, StartTime: req.Process.StartTime}
 	}
@@ -366,4 +366,109 @@ func (s *Server) GetPayload(w http.ResponseWriter, r *http.Request, hash string)
 	// The stored bytes, as their hash names them: an encoder could write them differently.
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(payload)
+}
+
+// ForkRun implements ServerInterface.
+func (s *Server) ForkRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		ForkRunRequest
+		// Overrides keeps the digits of large numbers in the outputs, which the generated
+		// field loses.
+		Overrides []struct {
+			Seq    int64           `json:"seq"`
+			Output json.RawMessage `json:"output"`
+		} `json:"overrides"`
+	}
+	if !decodeEngineRequest(w, r, &req) {
+		return
+	}
+	if req.UndoAfter != nil && *req.UndoAfter {
+		writeError(w, http.StatusNotImplemented, errNotImplemented, "Engine v2 does not implement undo_after yet.")
+		return
+	}
+	fork := &calls.Fork{ThroughSeq: req.ThroughSeq, CaptureGroup: req.CaptureGroup, Launch: launchFromAPI(req.Launch)}
+	for _, o := range req.Overrides {
+		fork.Overrides = append(fork.Overrides, calls.Override{Seq: o.Seq, Output: o.Output})
+	}
+	if req.Process != nil && fromLoopback(r) { // or it is a process of another machine
+		fork.Process = &journal.Process{PID: req.Process.Pid, StartTime: req.Process.StartTime}
+	}
+	run, err := calls.ForkRun(r.Context(), engine, projectID, id, fork)
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ForkRunResponse{Run: runToAPI(&run), LaunchCommand: launchCommand(&run)})
+}
+
+// launchCommand returns the shell command that starts the agent of the run's launch on the
+// armed run, or nil for a run without a launch.
+func launchCommand(run *journal.Run) *string {
+	if run.Launch == nil || len(run.Launch.Argv) == 0 {
+		return nil
+	}
+	words := []string{"cd", shellQuote(run.Launch.Cwd), "&&", "continua", "run", "--fork", run.ID.String(), "--"}
+	for _, arg := range run.Launch.Argv {
+		words = append(words, shellQuote(arg))
+	}
+	command := strings.Join(words, " ")
+	return &command
+}
+
+// shellQuote returns s as one word of a POSIX shell.
+func shellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_./=:,+@%", r)
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func launchFromAPI(launch *RunLaunch) *journal.Launch {
+	if launch == nil {
+		return nil
+	}
+	return &journal.Launch{Argv: launch.Argv, Cwd: launch.Cwd}
+}
+
+// ReleaseRun implements ServerInterface.
+func (s *Server) ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	run, err := calls.ReleaseRun(r.Context(), engine, projectID, id)
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, runToAPI(&run))
+}
+
+// BindRun implements ServerInterface.
+func (s *Server) BindRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	var req BindRunRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	if !fromLoopback(r) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Only a process on the machine of the server can bind a run.")
+		return
+	}
+	run, err := calls.BindRun(r.Context(), engine, projectID, id,
+		journal.Process{PID: req.Process.Pid, StartTime: req.Process.StartTime}, launchFromAPI(req.Launch))
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, runToAPI(&run))
 }

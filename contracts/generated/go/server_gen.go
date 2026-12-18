@@ -2109,7 +2109,8 @@ type ForkOverride struct {
 
 // ForkRunRequest defines model for ForkRunRequest.
 type ForkRunRequest struct {
-	// CaptureGroup Arm the fork for the next run of this capture group
+	// CaptureGroup Arm the fork for the next run of this capture group: the next call of a shim of
+	// the group that would start a new run joins the fork.
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
 	// Launch The command that started the agent, for people to read. `continua run` sends only the
@@ -2121,7 +2122,7 @@ type ForkRunRequest struct {
 	// Process One process. The start time tells a process apart from a later one with the same pid.
 	Process *ProcessIdentity `json:"process,omitempty"`
 
-	// ThroughSeq The last source step to replay. Absent means the whole run.
+	// ThroughSeq The last source step to replay. Absent means the whole run, and 0 no step.
 	ThroughSeq *int64 `json:"through_seq,omitempty"`
 
 	// UndoAfter Undo the source run's steps after `through_seq` before the fork starts
@@ -2130,7 +2131,9 @@ type ForkRunRequest struct {
 
 // ForkRunResponse defines model for ForkRunResponse.
 type ForkRunResponse struct {
-	// LaunchCommand The shell command that starts the agent on the fork. Absent when the source run has no recorded launch.
+	// LaunchCommand The shell command that starts the agent on the fork with `continua run --fork`, in
+	// the recorded working directory. `[HIDDEN]` stands for each argument that the source
+	// run did not record. Absent when the source run has no recorded launch.
 	LaunchCommand *string `json:"launch_command,omitempty"`
 	Run           Run     `json:"run"`
 }
@@ -4775,7 +4778,7 @@ type ServerInterface interface {
 	// Get a run with its steps and gates
 	// (GET /v1/runs/{id})
 	GetRun(w http.ResponseWriter, r *http.Request, id RunId, params GetRunParams)
-	// Bind a `continua run` process to an armed run (not implemented yet)
+	// Bind a `continua run` process to an armed run
 	// (POST /v1/runs/{id}/bind)
 	BindRun(w http.ResponseWriter, r *http.Request, id RunId)
 	// Abandon a call before it goes upstream
@@ -4799,10 +4802,10 @@ type ServerInterface interface {
 	// Finish a run
 	// (POST /v1/runs/{id}/finish)
 	FinishRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Fork a run from a step (not implemented yet)
+	// Fork a run from a step
 	// (POST /v1/runs/{id}/fork)
 	ForkRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Drop the rest of a run's replay set (not implemented yet)
+	// Drop the rest of a run's replay set
 	// (POST /v1/runs/{id}/release)
 	ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId)
 	// Get a server's tool catalog for a run
@@ -5255,7 +5258,7 @@ func (_ Unimplemented) GetRun(w http.ResponseWriter, r *http.Request, id RunId, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Bind a `continua run` process to an armed run (not implemented yet)
+// Bind a `continua run` process to an armed run
 // (POST /v1/runs/{id}/bind)
 func (_ Unimplemented) BindRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -5303,13 +5306,13 @@ func (_ Unimplemented) FinishRun(w http.ResponseWriter, r *http.Request, id RunI
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Fork a run from a step (not implemented yet)
+// Fork a run from a step
 // (POST /v1/runs/{id}/fork)
 func (_ Unimplemented) ForkRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Drop the rest of a run's replay set (not implemented yet)
+// Drop the rest of a run's replay set
 // (POST /v1/runs/{id}/release)
 func (_ Unimplemented) ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
