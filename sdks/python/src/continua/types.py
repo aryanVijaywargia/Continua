@@ -2110,7 +2110,7 @@ class CallCompleteRequest(BaseModel):
     )
     undelivered: bool | None = Field(
         None,
-        description="True when the agent does not get this end of the call, because its MCP session\nended first. The next equal call of the pass, in any session, then gets it and\ndoes not run. Send it again with `true` when the session ends after the step was\ncompleted and before the answer is written, also for a step that answered\n`replay`. Without it, the server takes a step as undelivered that is `in_doubt`\nbecause the attachment of its executor ended.\n",
+        description="True when the agent does not get this end of the call, because it cancelled the\ncall or its MCP session ended first. The next equal call of the pass, in any\nsession, then gets it and does not run. Send it again with `true` when the session\nends after the step was completed and before the answer is written, also for a\nstep that answered `replay`. Send it at once, also while the session goes on, and\nsend no begin of an equal call before the server has it: until then the outcome is\nused up for the pass, and that call runs again. Without it, the server takes a\nstep as undelivered that is `in_doubt` because the attachment of its executor\nended.\n",
     )
 
 

@@ -31,7 +31,9 @@
 // The agent. A pass is one life of the agent process (findAgent), and each MCP session of it
 // has a shim. So what one session got is used up for the others: when the agent does not get
 // an answer, because it cancelled the call or its session ended, the shim tells continua, and
-// the next equal call of any session gets that result.
+// the next equal call of any session gets that result. The shim tells continua at once, also
+// while the session goes on, and the next equal call of the session waits until continua has
+// the result back: before, continua counts it as used up, and the call would run again.
 //
 // The end of the agent. The shim ends its attachment as soon as the agent is gone, as its
 // own death does, and sends no more calls upstream. The server marks the calls in flight
@@ -224,10 +226,6 @@ func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err erro
 	case <-s.attached.Done():
 	case <-s.upstream.ended():
 	}
-	for _, b := range s.passes.end() {
-		s.giveBack(b, b.recorded)
-	}
-
 	end := &ending{signalled, killed}
 	results, cancel := end.within(drainTimeout, 800*time.Millisecond)
 	defer cancel()

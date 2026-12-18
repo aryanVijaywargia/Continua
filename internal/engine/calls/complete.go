@@ -26,9 +26,9 @@ type Completion struct {
 	// OutcomeUnknown is true for an Error that does not say whether the call ran: the
 	// upstream died before it answered, or the connection broke.
 	OutcomeUnknown bool
-	// Undelivered is true when the agent does not get this end of the call, because its MCP
-	// session ended first. Nil is for a caller that does not say: then a step that is in doubt
-	// because its executor is gone counts as undelivered.
+	// Undelivered is true when the agent does not get this end of the call, because it
+	// cancelled the call or its MCP session ended first. Nil is for a caller that does not say:
+	// then a step that is in doubt because its executor is gone counts as undelivered.
 	Undelivered *bool
 }
 
