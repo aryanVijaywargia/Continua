@@ -330,6 +330,7 @@ func TestServerWithoutEngineV2(t *testing.T) {
 		{http.MethodPut, run + "/tool-catalogs/github"},
 		{http.MethodGet, run + "/tool-catalogs/github"},
 		{http.MethodPost, "/v1/calls:resolve"},
+		{http.MethodPost, "/v1/calls:withdraw"},
 		{http.MethodGet, "/v1/payloads/" + strings.Repeat("ab", 32)},
 	} {
 		rec := call(router, route[0], route[1], `{}`)
@@ -368,6 +369,7 @@ func TestEngineV2ErrorCodes(t *testing.T) {
 		{&calls.RunChangedError{}, http.StatusConflict, "run_changed"},
 		{calls.ErrOtherProject, http.StatusConflict, "run_in_other_project"},
 		{calls.ErrNotAttached, http.StatusConflict, "executor_not_attached"},
+		{calls.ErrAttached, http.StatusConflict, "executor_attached"},
 		{calls.ErrCallIDReused, http.StatusConflict, "client_call_id_reused"},
 		{calls.ErrNotHeld, http.StatusConflict, "call_not_held"},
 		{journal.ErrPayloadTooLarge, http.StatusRequestEntityTooLarge, "payload_too_large"},

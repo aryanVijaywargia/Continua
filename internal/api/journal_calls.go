@@ -296,6 +296,23 @@ func (s *Server) AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, s
 	writeJSON(w, http.StatusOK, stepToAPI(&step))
 }
 
+// WithdrawCall implements ServerInterface.
+func (s *Server) WithdrawCall(w http.ResponseWriter, r *http.Request) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	var req CallWithdrawRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	if err := calls.Withdraw(r.Context(), engine, projectID, req.ExecutorId, req.ClientCallId); err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // PutRunToolCatalog implements ServerInterface.
 func (s *Server) PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName) {
 	engine, projectID, ok := s.engineV2Project(w, r)

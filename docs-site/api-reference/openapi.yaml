@@ -1471,7 +1471,9 @@ paths:
         Calls are equal when they have the same call key and arguments. For rule 6, two
         calls with one `step_name` are equal with any arguments. A pass that completed a
         write with `outcome_unknown`, or any call with `undelivered`, counts as denied for
-        it. An abandoned step did not run, so no rule gives it to a call.
+        it. So does a pass whose executor withdrew the call (withdrawCall): an answer that
+        the agent did not get does not use up the outcome. An abandoned step did not run,
+        so no rule gives it to a call.
 
         A denied call stays denied when it is repeated. A write without an outcome stays
         `in_doubt` in each later pass too, so a new pass does not help before the outcome
@@ -1729,6 +1731,52 @@ paths:
           $ref: '#/components/responses/EngineConflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '501':
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
+  /v1/calls:withdraw:
+    post:
+      operationId: withdrawCall
+      summary: Withdraw a call whose begin got no answer
+      description: |
+        For an executor that sent a begin, did not get the answer, and can no longer send the
+        begin again, because the MCP session of the call ended and with it the attachment.
+        The agent did not get the answer, whatever it was, and the call did not go upstream.
+        The call is named by `executor_id` and `client_call_id`, in any run of the project:
+        the executor does not know the run that the server chose.
+
+        A step that the call holds without an outcome becomes `abandoned`, as with
+        abandonCall. A recorded result or error that the call got goes back to its pass,
+        which counts as denied for it, as after a completion with `undelivered`: the next
+        equal call of the pass gets it. A call that was denied, that got no step, or whose
+        step a later pass took over leaves nothing to do. A repeated request changes
+        nothing.
+
+        The executor must hold no attachment: while it does, a begin of the call can still
+        come, and take what the withdrawal gave back. After the end of the attachment the
+        server answers no begin of the executor, so what it answered before is final. The
+        server waits up to 1 s for that end, and during the start grace. An executor that
+        still holds its attachment then gets `409` with code `executor_attached`.
+      tags:
+        - Calls
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallWithdrawRequest'
+      responses:
+        '204':
+          description: The call is withdrawn
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
         '501':
           $ref: '#/components/responses/JournalUnavailable'
         '503':
@@ -2125,7 +2173,8 @@ paths:
         gone, also when it still waits for the results of calls, and does not attach
         again. While the attachment is open, the caller counts as alive, and a new pass
         runs its own calls instead of resuming those of this executor. The executor can
-        still report late results with completeCall after it closed the request.
+        still report late results with completeCall after it closed the request, and
+        withdraw the calls whose begin got no answer with withdrawCall.
 
         The server answers `200` at once, then writes a newline every 10 s. It ends the
         body only when it stops; the executor then attaches again to the next server.
@@ -3987,7 +4036,8 @@ components:
         The request conflicts with the engine's state, for example a call on a finished
         run (code `run_ended`), or a claim or abandon by a caller that does not hold the
         step. Code `executor_not_attached` means that the executor of a call holds no
-        attachment. Code `client_call_id_reused` means that another call has this
+        attachment, and `executor_attached` that the executor of a withdrawal still holds
+        one. Code `client_call_id_reused` means that another call has this
         `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
         `run_in_other_project` are for resolveCall.
 
@@ -8726,6 +8776,18 @@ components:
       required:
         - client_call_id
       properties:
+        client_call_id:
+          type: string
+          minLength: 1
+    CallWithdrawRequest:
+      type: object
+      required:
+        - executor_id
+        - client_call_id
+      properties:
+        executor_id:
+          type: string
+          minLength: 1
         client_call_id:
           type: string
           minLength: 1

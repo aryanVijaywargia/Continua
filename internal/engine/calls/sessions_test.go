@@ -214,6 +214,99 @@ func TestARecordedResultThatTheAgentDidNotGet(t *testing.T) {
 	})
 }
 
+// A session can end before the answer to a begin reaches the agent, or with the answer lost.
+// Then the executor withdraws the call, without the answer and without the run: the recorded
+// result goes back to the pass, and a step without an outcome is abandoned.
+func TestAWithdrawnCall(t *testing.T) {
+	t.Parallel()
+	withdraw := func(f *fixture, c *connection, call *calls.Call) error {
+		return calls.Withdraw(context.Background(), f.engine, f.project, c.id, call.ClientCallID)
+	}
+	t.Run("a recorded result", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t, shortGrace)
+			first := f.agentLife("first").connect(t)
+			first.write(t)
+			first.die()
+
+			second := f.agentLife("second")
+			c := second.connect(t)
+			call, answer := c.call(`{}`, nil)
+			require.Equal(t, calls.ActionReplay, answer.Action)
+			c.die()
+			require.NoError(t, withdraw(f, c, call))
+			require.NoError(t, withdraw(f, c, call), "a repeated withdrawal changes nothing")
+			again := second.connect(t).write(t)
+			assert.Equal(t, calls.ActionReplay, again.Action)
+			assert.JSONEq(t, `"first session 1-1"`, string(again.Value))
+			assert.Equal(t, calls.ActionExecute, second.connect(t).write(t).Action)
+		})
+	})
+	t.Run("a step without an outcome", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t, shortGrace)
+			agent := f.agentLife("agent")
+			c := agent.connect(t)
+			call, answer := c.call(`{}`, nil)
+			require.Equal(t, calls.ActionExecute, answer.Action)
+			c.die()
+			require.NoError(t, withdraw(f, c, call))
+			steps := f.detail(t).Steps
+			require.Len(t, steps, 1)
+			assert.Equal(t, journal.StepStatusAbandoned, steps[0].Status)
+			assert.Equal(t, calls.ActionExecute, agent.connect(t).write(t).Action)
+		})
+	})
+	t.Run("a call that went upstream", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t, shortGrace)
+			c := f.agentLife("agent").connect(t)
+			call, answer := c.call(`{}`, nil)
+			c.loseAnswer(call, &answer)
+			c.die()
+			require.NoError(t, withdraw(f, c, call))
+			assert.Equal(t, journal.StepStatusInDoubt, f.detail(t).Steps[0].Status)
+		})
+	})
+	t.Run("an executor that is still attached", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t, shortGrace)
+			c := f.agentLife("agent").connect(t)
+			call, _ := c.call(`{}`, nil)
+			start := time.Now()
+			require.ErrorIs(t, withdraw(f, c, call), calls.ErrAttached)
+			assert.Equal(t, time.Second, time.Since(start))
+			assert.Equal(t, journal.StepStatusRunning, f.detail(t).Steps[0].Status)
+			go func() {
+				time.Sleep(100 * time.Millisecond)
+				c.die()
+			}()
+			require.NoError(t, withdraw(f, c, call), "it waits for the end of the attachment")
+			assert.Equal(t, journal.StepStatusAbandoned, f.detail(t).Steps[0].Status)
+		})
+	})
+	t.Run("another call or project", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t, shortGrace)
+			c := f.agentLife("agent").connect(t)
+			call, _ := c.call(`{}`, nil)
+			c.die()
+			ctx := context.Background()
+			require.ErrorIs(t, calls.Withdraw(ctx, f.engine, f.project, c.id, ""), calls.ErrInvalidCall)
+			require.NoError(t, calls.Withdraw(ctx, f.engine, f.project, c.id, "another call"))
+			require.NoError(t, calls.Withdraw(ctx, f.engine, f.project, "another executor", call.ClientCallID))
+			err := calls.Withdraw(ctx, f.engine, f.otherProject(t), c.id, call.ClientCallID)
+			require.ErrorIs(t, err, journal.ErrNotFound)
+			assert.Equal(t, journal.StepStatusInDoubt, f.detail(t).Steps[0].Status)
+		})
+	})
+}
+
 // Two sessions of one agent at the same time both run their calls.
 func TestTwoSessionsOfOneAgent(t *testing.T) {
 	t.Parallel()

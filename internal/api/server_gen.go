@@ -1389,6 +1389,12 @@ type CallCompleteRequest struct {
 // CallKind defines model for CallKind.
 type CallKind string
 
+// CallWithdrawRequest defines model for CallWithdrawRequest.
+type CallWithdrawRequest struct {
+	ClientCallId string `json:"client_call_id"`
+	ExecutorId   string `json:"executor_id"`
+}
+
 // ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
 type ClientInfo struct {
 	Name    string  `json:"name"`
@@ -4261,6 +4267,9 @@ type SearchTracesJSONRequestBody = TraceSearchRequest
 // ResolveCallJSONRequestBody defines body for ResolveCall for application/json ContentType.
 type ResolveCallJSONRequestBody = CallBeginRequest
 
+// WithdrawCallJSONRequestBody defines body for WithdrawCall for application/json ContentType.
+type WithdrawCallJSONRequestBody = CallWithdrawRequest
+
 // ClaimRemoteActivityTasksJSONRequestBody defines body for ClaimRemoteActivityTasks for application/json ContentType.
 type ClaimRemoteActivityTasksJSONRequestBody = EngineRemoteActivityClaimRequest
 
@@ -4598,6 +4607,9 @@ type ServerInterface interface {
 	// Resolve the run of a call, then begin it
 	// (POST /v1/calls:resolve)
 	ResolveCall(w http.ResponseWriter, r *http.Request)
+	// Withdraw a call whose begin got no answer
+	// (POST /v1/calls:withdraw)
+	WithdrawCall(w http.ResponseWriter, r *http.Request)
 	// Claim remote engine activity tasks
 	// (POST /v1/engine/activities/claim)
 	ClaimRemoteActivityTasks(w http.ResponseWriter, r *http.Request)
@@ -4958,6 +4970,12 @@ func (_ Unimplemented) GetSpanPayload(w http.ResponseWriter, r *http.Request, id
 // Resolve the run of a call, then begin it
 // (POST /v1/calls:resolve)
 func (_ Unimplemented) ResolveCall(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Withdraw a call whose begin got no answer
+// (POST /v1/calls:withdraw)
+func (_ Unimplemented) WithdrawCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -6846,6 +6864,26 @@ func (siw *ServerInterfaceWrapper) ResolveCall(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ResolveCall(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawCall operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawCall(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawCall(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8820,6 +8858,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/calls:resolve", wrapper.ResolveCall)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/calls:withdraw", wrapper.WithdrawCall)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/engine/activities/claim", wrapper.ClaimRemoteActivityTasks)

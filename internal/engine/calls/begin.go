@@ -63,7 +63,9 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 //
 // An abandoned step did not run, so no rule gives it to a call. A write whose caller lost the
 // answer (Completion.OutcomeUnknown) is in doubt, and its pass counts as denied for it. So does
-// a pass whose MCP session ended before the answer (Completion.Undelivered).
+// a pass whose MCP session ended before the answer (Completion.Undelivered), or before the
+// answer to the begin (Withdraw): an answer that the agent did not get does not use up the
+// outcome.
 //
 // Rule 3 has a price. A write that runs beside a pass that died unseen (leaveWait) puts the
 // new pass on its own, and its next equal calls run too.

@@ -21,3 +21,9 @@ CREATE INDEX idx_engine_denied_calls_pass ON engine_denied_calls (pass_id, run_i
 DROP INDEX idx_engine_steps_outcome;
 CREATE INDEX idx_engine_steps_outcome ON engine_steps (run_id, pass_id, args_hash, tool, step_name, seq)
     WHERE status IN ('completed', 'replayed', 'failed');
+
+-- The steps that a call holds, in any run: an executor that lost the answer to a begin
+-- withdraws the call by its client_call_id after the end of its attachment, and does not know
+-- the run of the call.
+CREATE INDEX idx_engine_steps_call ON engine_steps (client_call_id, executor_id)
+    WHERE client_call_id IS NOT NULL;

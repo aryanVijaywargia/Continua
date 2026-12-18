@@ -30,6 +30,11 @@ SELECT * FROM engine_steps WHERE run_id = ? AND seq = ?;
 -- name: GetStepByClientCallID :one
 SELECT * FROM engine_steps WHERE run_id = ? AND client_call_id = ?;
 
+-- name: ListStepsOfCall :many
+-- The steps that the call of the executor holds, in any run.
+SELECT * FROM engine_steps WHERE client_call_id = sqlc.arg(client_call_id) AND executor_id = sqlc.arg(executor_id)
+ORDER BY run_id, seq;
+
 -- name: GetStepByKey :one
 SELECT * FROM engine_steps WHERE run_id = ? AND step_key = ?;
 

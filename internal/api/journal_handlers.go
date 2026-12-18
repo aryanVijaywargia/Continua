@@ -274,6 +274,8 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "run_in_other_project", err.Error())
 	case errors.Is(err, calls.ErrNotAttached):
 		writeError(w, http.StatusConflict, "executor_not_attached", err.Error())
+	case errors.Is(err, calls.ErrAttached):
+		writeError(w, http.StatusConflict, "executor_attached", err.Error())
 	case errors.Is(err, calls.ErrCallIDReused):
 		writeError(w, http.StatusConflict, "client_call_id_reused", err.Error())
 	case errors.Is(err, calls.ErrNotHeld):

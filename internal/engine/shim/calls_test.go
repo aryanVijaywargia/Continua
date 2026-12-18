@@ -24,6 +24,7 @@ type (
 	beginRequest    = contract.CallBeginRequest
 	completeRequest = contract.CallCompleteRequest
 	abandonRequest  = contract.CallAbandonRequest
+	withdrawRequest = contract.CallWithdrawRequest
 )
 
 func TestACallIsJournaled(t *testing.T) {
@@ -861,17 +862,21 @@ func TestTheAgentEndsDuringACall(t *testing.T) {
 	case <-time.After(testTimeout):
 		require.FailNow(t, "the shim stays attached after the end of the agent")
 	}
-	close(answerBegin)
 	for id := 2; id <= 3; id++ {
 		assert.Equal(t, "This call did not run, because the agent ended first.", s.nextToolError(id))
 	}
+	// The begin of call 2 has no answer yet, and no begin can get one now.
+	withdrawn := requireSent[withdrawRequest](t, f, "withdraw", 1)
+	second := requireSent[beginRequest](t, f, "begin", 2)
+	assert.Equal(t, withdrawRequest{ExecutorId: second.ExecutorId, ClientCallId: second.ClientCallId}, withdrawn)
+	close(answerBegin)
 	close(release)
 	assert.Equal(t, doneLine(1), s.next())
 	<-s.ended
 	end := requireSent[completeRequest](t, f, "complete", 1)
 	assert.NotNil(t, end.Result)
 	assert.True(t, *end.Undelivered)
-	requireSent[abandonRequest](t, f, "abandon", 1)
+	assert.Empty(t, f.sent("abandon"))
 	assert.Len(t, f.sent("begin"), 2, "a call after the end of the attachment has no begin")
 	assert.Len(t, server.received(methodToolsCall), 1)
 }
@@ -915,38 +920,33 @@ func TestAResultThatTheAgentDoesNotGet(t *testing.T) {
 		assert.True(t, *again.Undelivered)
 		assert.NotNil(t, again.Result)
 	})
-	t.Run("the session ends before a recorded result", func(t *testing.T) {
-		t.Parallel()
-		f := newFakeContinua(t)
-		held, release := hold(f, "begin", recorded)
-		s := startShim(t, f, newDoneServer(t).URL)
-		s.call(1)
-		<-held
-		require.NoError(t, s.in.Close())
-		<-f.detached
-		close(release)
-		end := requireSent[completeRequest](t, f, "complete", 1)
-		assert.True(t, *end.Undelivered)
-		assert.Equal(t, requireSent[beginRequest](t, f, "begin", 1).ClientCallId, end.ClientCallId)
-		assert.Equal(t, "/v1/runs/"+f.run.String()+"/calls/1:complete", f.sent("complete")[0].path)
-	})
-	t.Run("the session ends after a cancelled call", func(t *testing.T) {
-		t.Parallel()
-		f := newFakeContinua(t)
-		held, release := hold(f, "begin", recorded)
-		s := startShim(t, f, newDoneServer(t).URL)
-		s.call(1)
-		<-held
-		s.send(cancel)
-		s.send(ping)
-		assert.Equal(t, doneLine(9), s.next())
-		// The answer to the begin comes after the end of the session, which ends the
-		// attachment that a new begin would need.
-		require.NoError(t, s.in.Close())
-		<-f.detached
-		close(release)
-		assert.True(t, *requireSent[completeRequest](t, f, "complete", 1).Undelivered)
-	})
+	// No begin gets an answer after the end of the session, which ends the attachment. So the
+	// shim does not wait for the answer of the begin on its way, and withdraws the call: the
+	// answer can be lost or late, and continua gives back the recorded result.
+	for _, cancelled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the session ends without the answer, cancelled %t", cancelled), func(t *testing.T) {
+			t.Parallel()
+			f := newFakeContinua(t)
+			held, release := hold(f, "begin", recorded)
+			s := startShim(t, f, newDoneServer(t).URL)
+			s.call(1)
+			<-held
+			if cancelled {
+				s.send(cancel)
+				s.send(ping)
+				assert.Equal(t, doneLine(9), s.next())
+			}
+			require.NoError(t, s.in.Close())
+			<-f.detached
+			withdrawn := requireSent[withdrawRequest](t, f, "withdraw", 1)
+			begin := requireSent[beginRequest](t, f, "begin", 1)
+			assert.Equal(t, withdrawRequest{ExecutorId: begin.ExecutorId, ClientCallId: begin.ClientCallId}, withdrawn)
+			close(release)
+			<-s.ended
+			assert.Empty(t, f.sent("complete"))
+			assert.Len(t, f.sent("withdraw"), 1)
+		})
+	}
 }
 
 // The agent can have wanted a new call, so it sees that a result is recorded.
