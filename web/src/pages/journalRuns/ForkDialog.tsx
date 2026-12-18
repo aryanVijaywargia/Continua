@@ -109,7 +109,7 @@ export function ForkDialog({
               error={fieldError}
               label={`Output of step ${step.seq} ${runStepName(step)} (JSON)`}
               help="The fork serves this output in place of the recorded one, once."
-              value={recorded.loading && outputText === null ? '' : text}
+              value={text}
               onChange={setOutputText}
             />
           </>

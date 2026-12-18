@@ -4,7 +4,7 @@ import type { Gate, RunDetail } from '../../api/client';
 import { Btn } from '../../components/DebuggerKit';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { GateDialog } from './GateDialog';
-import { GATE_KIND_LABELS } from './gateChoices';
+import { GATE_CHOICES, GATE_KIND_LABELS } from './gateChoices';
 
 /** The gates that the run's calls wait or waited on, with a Decide action for each pending one. */
 export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string) => To }) {
@@ -42,7 +42,9 @@ export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string
               </div>
               {gate.decision ? (
                 <span className="text-fg-2">
-                  Decision: {gate.decision.verdict}
+                  Decision:{' '}
+                  {GATE_CHOICES[gate.kind].find((choice) => choice.verdict === gate.decision?.verdict)
+                    ?.label ?? gate.decision.verdict}
                   {gate.decision.candidate_seq !== undefined
                     ? ` (recorded step ${gate.decision.candidate_seq})`
                     : ''}

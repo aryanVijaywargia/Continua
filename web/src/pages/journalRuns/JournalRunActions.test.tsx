@@ -392,6 +392,27 @@ describe('the gate dialog', () => {
     expect(await dialog.findByRole('alert')).toHaveTextContent('has decision d-1 already');
   });
 
+  it('shows the decision of a gate that is no longer pending', async () => {
+    const decided = gate({
+      status: 'approved',
+      decision: {
+        decision_id: 'd-1',
+        verdict: 'use_recorded',
+        candidate_seq: 3,
+        scope: 'once',
+        decided_by: 'local',
+        decided_at: '2026-12-16T10:03:00.000Z',
+      },
+    });
+    serve({ runs: [SOURCE, forkRun([decided])] });
+
+    renderTraceRoutes([`/engine/runs?run=${FORK_ID}`]);
+    const gates = within(await (await findPanel()).findByRole('region', { name: 'Gates' }));
+
+    expect(gates.getByText('Decision: Use the recorded result (recorded step 3)')).toBeInTheDocument();
+    expect(gates.queryByRole('button', { name: /^Decide/ })).toBeNull();
+  });
+
   it('does not offer to use a recorded result when no candidate is left', async () => {
     const noCandidates = gate({ candidates: [] });
     serve({ runs: [SOURCE, forkRun([noCandidates])] });
