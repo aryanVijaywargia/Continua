@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -448,42 +450,95 @@ func TestCall_DigestOfALongRunIsNotCut(t *testing.T) {
 	assert.Equal(t, steps[59].SpanID, small.NotableCalls[0].SpanID, "the last failure stays")
 }
 
-// A call reads the caller's project only: an id from another project is not found,
-// lists hold no row of it, and no argument can name a project.
+// A call reads the caller's project only: for each tool, an id from another project is not
+// found, and a list, a search or a count holds no row of it. No argument can name a project.
 func TestCall_StaysInTheCallersProject(t *testing.T) {
 	w := newWorld(t)
-	ctx := context.Background()
-
-	require.NotNil(t, w.otherTrace.SessionID)
-	otherSession := *w.otherTrace.SessionID
-	for _, tc := range []struct {
-		tool string
-		args map[string]any
-	}{
-		{"get_trace", map[string]any{"id": w.otherTrace.ID}},
-		{"list_spans", map[string]any{"id": w.otherTrace.ID}},
-		{"get_span", map[string]any{"id": w.otherTrace.ID, "span_uuid": w.otherSpan.ID}},
-		{"get_span", map[string]any{"id": w.baseline.ID, "span_uuid": w.otherSpan.ID}},
-		{"get_trace_digest", map[string]any{"id": w.otherTrace.ID}},
-		{"find_in_trace", map[string]any{"id": w.otherTrace.ID, "pattern": "Three"}},
-		{"get_trace_events", map[string]any{"id": w.otherTrace.ID}},
-		{"get_session", map[string]any{"id": otherSession}},
-		{"get_session_narrative", map[string]any{"id": otherSession}},
-		{"compare_sessions", map[string]any{"id": w.sessionID, "baseline_trace_id": w.otherTrace.ID, "candidate_trace_id": w.candidate.ID}},
-	} {
-		_, err := w.dispatcher.Call(ctx, w.project.ID, tc.tool, mustJSON(t, tc.args))
-		var respErr *tools.ResponseError
-		require.ErrorAs(t, err, &respErr, "%s %v", tc.tool, tc.args)
-		assert.Equal(t, http.StatusNotFound, respErr.Status, "%s %v", tc.tool, tc.args)
-	}
 	if w.runs != nil {
 		w.addRuns(t)
-		_, err := w.dispatcher.Call(ctx, w.project.ID, "get_run_digest", mustJSON(t, map[string]any{"id": w.otherRun.ID}))
-		var respErr *tools.ResponseError
-		require.ErrorAs(t, err, &respErr)
-		assert.Equal(t, http.StatusNotFound, respErr.Status)
-		assert.Len(t, w.call(t, "list_runs", nil)["runs"], 1)
 	}
+	ctx := context.Background()
+	require.NotNil(t, w.otherTrace.SessionID)
+	otherSession := *w.otherTrace.SessionID
+	notFound := func(calls ...map[string]any) func(t *testing.T, tool string) {
+		return func(t *testing.T, tool string) {
+			for _, args := range calls {
+				_, err := w.dispatcher.Call(ctx, w.project.ID, tool, mustJSON(t, args))
+				var respErr *tools.ResponseError
+				require.ErrorAs(t, err, &respErr, "%v", args)
+				assert.Equal(t, http.StatusNotFound, respErr.Status, "%v", args)
+			}
+		}
+	}
+	// The other project has a trace and a span of the names that these queries find here.
+	search := func(args map[string]any) func(t *testing.T, tool string) {
+		return func(t *testing.T, tool string) {
+			list := strings.TrimPrefix(tool, "search_")
+			assert.Len(t, w.call(t, tool, args)[list], 2)
+			args["filters"] = []any{map[string]any{"field": "session_id", "op": "eq", "value": otherSession}}
+			assert.Empty(t, w.call(t, tool, args)[list])
+		}
+	}
+	cases := map[string]func(t *testing.T, tool string){
+		"get_trace":             notFound(map[string]any{"id": w.otherTrace.ID}),
+		"list_spans":            notFound(map[string]any{"id": w.otherTrace.ID}),
+		"get_trace_digest":      notFound(map[string]any{"id": w.otherTrace.ID}),
+		"find_in_trace":         notFound(map[string]any{"id": w.otherTrace.ID, "pattern": "Three"}),
+		"get_trace_events":      notFound(map[string]any{"id": w.otherTrace.ID}),
+		"get_session":           notFound(map[string]any{"id": otherSession}),
+		"get_session_narrative": notFound(map[string]any{"id": otherSession}),
+		"get_run_digest":        notFound(map[string]any{"id": w.otherRun.ID}),
+		"get_span": notFound(
+			map[string]any{"id": w.otherTrace.ID, "span_uuid": w.otherSpan.ID},
+			map[string]any{"id": w.baseline.ID, "span_uuid": w.otherSpan.ID},
+		),
+		"compare_sessions": notFound(
+			map[string]any{"id": w.sessionID, "baseline_trace_id": w.otherTrace.ID, "candidate_trace_id": w.candidate.ID},
+			map[string]any{"id": otherSession, "baseline_trace_id": w.baseline.ID, "candidate_trace_id": w.candidate.ID},
+		),
+		"list_traces": func(t *testing.T, tool string) {
+			assert.Empty(t, w.call(t, tool, map[string]any{"session_id": otherSession})["traces"])
+			assert.Empty(t, w.call(t, tool, map[string]any{"q": "x&project_id=" + w.other.ID.String()})["traces"])
+			traces := w.call(t, tool, nil)["traces"].([]any)
+			for _, trace := range traces {
+				assert.NotEqual(t, w.otherTrace.ID.String(), trace.(map[string]any)["id"])
+			}
+			assert.Len(t, traces, 2)
+		},
+		// Both projects have a session with the external id checkout-session.
+		"list_sessions": func(t *testing.T, tool string) {
+			sessions := w.call(t, tool, map[string]any{"q": "checkout-session"})["sessions"].([]any)
+			require.Len(t, sessions, 1)
+			assert.Equal(t, w.sessionID.String(), sessions[0].(map[string]any)["id"])
+		},
+		"list_runs": func(t *testing.T, tool string) {
+			runs := w.call(t, tool, nil)["runs"].([]any)
+			require.Len(t, runs, 1)
+			assert.Equal(t, w.run.ID.String(), runs[0].(map[string]any)["id"])
+		},
+		"search_traces": search(map[string]any{"query": "checkout_agent"}),
+		"search_spans":  search(map[string]any{"query": "plan"}),
+		"aggregate": func(t *testing.T, tool string) {
+			for _, entity := range []string{"traces", "spans"} {
+				args := map[string]any{"entity": entity, "measures": []string{"count"}, "start_time_from": t0, "start_time_to": t0.Add(time.Hour)}
+				assert.Equal(t, []any{map[string]any{"count": 2.0}}, w.call(t, tool, args)["groups"], entity)
+				args["filters"] = []any{map[string]any{"field": "session_id", "op": "eq", "value": otherSession}}
+				assert.Equal(t, []any{map[string]any{"count": 0.0}}, w.call(t, tool, args)["groups"], entity)
+			}
+		},
+	}
+	for _, tool := range tools.Registry {
+		check, ok := cases[tool.Name]
+		require.True(t, ok, "add a case for the tool %s", tool.Name)
+		t.Run(tool.Name, func(t *testing.T) {
+			if w.runs == nil && strings.HasPrefix(tool.Path, "/v1/runs") {
+				t.Skip("this store has no engine runs")
+			}
+			check(t, tool.Name)
+		})
+	}
+	assert.Len(t, cases, len(tools.Registry), "a case names no tool")
+
 	// An argument stays in its place in the URL: it adds no path segment and no query.
 	for _, id := range []string{
 		"..", "../../v1/ingest", "%2e%2e",
@@ -494,34 +549,6 @@ func TestCall_StaysInTheCallersProject(t *testing.T) {
 		var respErr *tools.ResponseError
 		require.ErrorAs(t, err, &respErr, id)
 	}
-	assert.Empty(t, w.call(t, "list_traces", map[string]any{"session_id": otherSession})["traces"])
-	assert.Empty(t, w.call(t, "list_traces", map[string]any{"q": "x&project_id=" + w.other.ID.String()})["traces"])
-
-	traces := w.call(t, "list_traces", nil)["traces"].([]any)
-	for _, trace := range traces {
-		assert.NotEqual(t, w.otherTrace.ID.String(), trace.(map[string]any)["id"])
-	}
-	assert.Len(t, traces, 2)
-
-	// The other project's trace and span have the names that these queries find here.
-	for tool, args := range map[string]map[string]any{
-		"search_traces": {"query": "checkout_agent"},
-		"search_spans":  {"query": "plan"},
-	} {
-		list := strings.TrimPrefix(tool, "search_")
-		assert.Len(t, w.call(t, tool, args)[list], 2, tool)
-		args["filters"] = []any{map[string]any{"field": "session_id", "op": "eq", "value": otherSession}}
-		assert.Empty(t, w.call(t, tool, args)[list], tool)
-	}
-
-	// The other project has a trace and a span of these names too.
-	for _, entity := range []string{"traces", "spans"} {
-		args := map[string]any{"entity": entity, "measures": []string{"count"}, "start_time_from": t0, "start_time_to": t0.Add(time.Hour)}
-		assert.Equal(t, []any{map[string]any{"count": 2.0}}, w.call(t, "aggregate", args)["groups"], entity)
-		args["filters"] = []any{map[string]any{"field": "session_id", "op": "eq", "value": otherSession}}
-		assert.Equal(t, []any{map[string]any{"count": 0.0}}, w.call(t, "aggregate", args)["groups"], entity)
-	}
-
 	_, err := w.dispatcher.Call(ctx, w.project.ID, "list_traces", mustJSON(t, map[string]any{"project_id": w.other.ID}))
 	require.ErrorIs(t, err, tools.ErrInvalidArguments)
 }
@@ -709,6 +736,53 @@ func TestCall_RejectsArgumentsTheToolDoesNotTake(t *testing.T) {
 	var respErr *tools.ResponseError
 	require.ErrorAs(t, err, &respErr)
 	assert.Equal(t, http.StatusBadRequest, respErr.Status)
+}
+
+// Each tool that takes typed filters refuses a field or an op that the filters do not
+// name, and aggregate refuses a measure or a dimension that it does not name: no
+// argument becomes a part of a query.
+func TestCall_RejectsUnknownFilterFieldsAndOps(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	refused := func(t *testing.T, tool string, args map[string]any) {
+		t.Helper()
+		_, err := w.dispatcher.Call(ctx, w.project.ID, tool, mustJSON(t, args))
+		var respErr *tools.ResponseError
+		require.ErrorAs(t, err, &respErr, "%s %v", tool, args)
+		assert.Equal(t, http.StatusBadRequest, respErr.Status, "%s %v: %s", tool, args, respErr.Body)
+	}
+	window := map[string]any{"entity": "spans", "measures": []string{"count"}, "start_time_from": t0, "start_time_to": t0.Add(time.Hour)}
+	needs := map[string]map[string]any{"search_traces": {}, "search_spans": {}, "aggregate": window}
+	for _, tool := range tools.Registry {
+		if !slices.Contains(tool.BodyParams, "filters") {
+			continue
+		}
+		base, ok := needs[tool.Name]
+		require.True(t, ok, "add the arguments that the tool %s needs", tool.Name)
+		for _, filter := range []map[string]any{
+			{"field": "color", "op": "eq", "value": "red"},
+			{"field": "name; DROP TABLE spans", "op": "eq", "value": "a"},
+			{"field": "name", "op": "regex", "value": ".*"},
+			{"field": "name", "op": "gte", "value": "a"},
+			{"field": "name", "op": "eq OR 1=1", "value": "a"},
+		} {
+			args := maps.Clone(base)
+			args["filters"] = []any{filter}
+			refused(t, tool.Name, args)
+		}
+		delete(needs, tool.Name)
+	}
+	assert.Empty(t, needs, "a tool that the case names takes no filters")
+
+	for field, value := range map[string]any{
+		"measures": []string{"max(id)"},
+		"group_by": []string{"user_id"},
+		"order_by": "count; DROP TABLE spans",
+	} {
+		args := maps.Clone(window)
+		args[field] = value
+		refused(t, "aggregate", args)
+	}
 }
 
 // A list over the cap keeps the first items that fit, says so, and gives the offset of

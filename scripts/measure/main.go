@@ -52,8 +52,14 @@ func main() {
 	// stops the server and drops the database.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx)
+	interrupted := ctx.Err() != nil
 	stop()
-	if err != nil {
+	switch {
+	case interrupted:
+		// 130, as a shell gives a command that SIGINT ended, so that make ai-gate stops.
+		slog.Error("measure stopped by a signal")
+		os.Exit(130)
+	case err != nil:
 		slog.Error("measure failed", "err", err)
 		os.Exit(1)
 	}
@@ -84,6 +90,15 @@ func run(ctx context.Context) error {
 	}
 	defer db.close()
 	env := append(os.Environ(), append(db.env(), "HOST=127.0.0.1")...)
+	aiMode := os.Getenv("MEASURE_AI") == "1"
+	window, batches := idleWindow, ingestBatches
+	var stub *embedServer
+	if aiMode {
+		window, batches = aiIdleWindow, aiIngestBatches
+		stub = newEmbedServer()
+		defer stub.Close()
+		env = append(env, stub.env()...)
+	}
 
 	migrate := exec.CommandContext(ctx, bin, "migrate", "up")
 	migrate.Env = env
@@ -109,32 +124,19 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = srv.cmd.Process.Kill() }() // stops the server on an early return
-	if err := pause(ctx, idleSettle); err != nil {
-		return err
-	}
-	_, cpuBefore, err := usage(srv.cmd.Process.Pid)
+	idle, err := measureIdle(ctx, srv.cmd.Process.Pid, db, window)
 	if err != nil {
 		return err
 	}
-	writesBefore, err := db.writes(ctx)
+	ingestTime, err := ingest(ctx, srv.baseURL, "measure", batches)
 	if err != nil {
 		return err
 	}
-	if err := pause(ctx, idleWindow); err != nil {
-		return err
-	}
-	idleRSS, cpuAfter, err := usage(srv.cmd.Process.Pid)
-	if err != nil {
-		return err
-	}
-	writesAfter, err := db.writes(ctx)
-	if err != nil {
-		return err
-	}
-
-	ingestTime, err := ingest(ctx, srv.baseURL)
-	if err != nil {
-		return err
+	var ai *aiResult
+	if aiMode {
+		if ai, err = measureAI(ctx, srv, db, stub, batches); err != nil {
+			return err
+		}
 	}
 	state, err := srv.stop()
 	if err != nil {
@@ -145,17 +147,67 @@ func run(ctx context.Context) error {
 	if out, err := exec.Command("git", "rev-parse", "--short", "HEAD").Output(); err == nil {
 		commit = strings.TrimSpace(string(out))
 	}
-	spans := ingestBatches * spansPerBatch
+	spans := batches * spansPerBatch
 	fmt.Printf("Commit %s, %s/%s, %s, %s\n\n", commit, runtime.GOOS, runtime.GOARCH, runtime.Version(), db.name())
+	if aiMode {
+		fmt.Printf("MEASURE_AI=1: the AI preview is on, with a local embedding stub. The first rows are before the first AI request.\n\n")
+	}
 	fmt.Println("| Metric | Value |")
 	fmt.Println("|---|---|")
 	fmt.Printf("| Startup to healthy (median of %d) | %d ms |\n", startupRuns, startups[len(startups)/2].Milliseconds())
-	fmt.Printf("| Idle RSS | %.1f MB |\n", megabytes(idleRSS))
-	fmt.Printf("| Idle CPU (%s) | %.2f %% of one core |\n", idleWindow, 100*(cpuAfter-cpuBefore).Seconds()/idleWindow.Seconds())
-	fmt.Printf("| %s | %s |\n", db.writesLabel(), db.idleWrites(writesBefore, writesAfter))
-	fmt.Printf("| Ingest %d spans (%d batches, %d clients, sync) | %.2f s, %.0f spans/s |\n", spans, ingestBatches, ingestClients, ingestTime.Seconds(), float64(spans)/ingestTime.Seconds())
+	fmt.Printf("| Idle RSS | %.1f MB |\n", megabytes(idle.rss))
+	fmt.Printf("| Idle CPU (%s) | %.2f %% of one core |\n", window, idle.cpuPercent)
+	fmt.Printf("| %s | %s |\n", db.writesLabel(), idle.writes)
+	fmt.Printf("| Ingest %d spans (%d batches, %d clients, sync) | %.2f s, %.0f spans/s |\n", spans, batches, ingestClients, ingestTime.Seconds(), float64(spans)/ingestTime.Seconds())
+	if ai != nil {
+		ai.print(db)
+	}
 	fmt.Printf("| Peak RSS (whole run, includes ingest) | %.1f MB |\n", megabytes(peakRSS(state)))
+	if ai != nil {
+		return ai.gate(idle, float64(spans)/ingestTime.Seconds())
+	}
 	return nil
+}
+
+// idleResult is the cost of the server over an idle window.
+type idleResult struct {
+	rss        int64
+	cpuPercent float64
+	// writes is the database's row of the report, and delta the count it shows.
+	writes string
+	delta  int64
+}
+
+// measureIdle waits idleSettle, then measures the server over window.
+func measureIdle(ctx context.Context, pid int, db database, window time.Duration) (idleResult, error) {
+	if err := pause(ctx, idleSettle); err != nil {
+		return idleResult{}, err
+	}
+	_, cpuBefore, err := usage(pid)
+	if err != nil {
+		return idleResult{}, err
+	}
+	writesBefore, err := db.writes(ctx)
+	if err != nil {
+		return idleResult{}, err
+	}
+	if err := pause(ctx, window); err != nil {
+		return idleResult{}, err
+	}
+	rss, cpuAfter, err := usage(pid)
+	if err != nil {
+		return idleResult{}, err
+	}
+	writesAfter, err := db.writes(ctx)
+	if err != nil {
+		return idleResult{}, err
+	}
+	return idleResult{
+		rss:        rss,
+		cpuPercent: 100 * (cpuAfter - cpuBefore).Seconds() / window.Seconds(),
+		writes:     db.idleWrites(writesBefore, writesAfter, window),
+		delta:      writesAfter - writesBefore,
+	}, nil
 }
 
 type server struct {
@@ -235,7 +287,7 @@ type database interface {
 	// writes between two counts, in the row that writesLabel names.
 	writes(ctx context.Context) (int64, error)
 	writesLabel() string
-	idleWrites(before, after int64) string
+	idleWrites(before, after int64, window time.Duration) string
 	close()
 }
 
@@ -278,7 +330,7 @@ func (d *sqliteDatabase) writes(context.Context) (int64, error) {
 
 func (d *sqliteDatabase) writesLabel() string { return "Idle growth of continua.db and its WAL" }
 
-func (d *sqliteDatabase) idleWrites(before, after int64) string {
+func (d *sqliteDatabase) idleWrites(before, after int64, _ time.Duration) string {
 	return fmt.Sprintf("%d bytes", after-before)
 }
 
@@ -339,8 +391,8 @@ func (d *postgresDatabase) writes(ctx context.Context) (int64, error) {
 
 func (d *postgresDatabase) writesLabel() string { return "Idle SQL transactions" }
 
-func (d *postgresDatabase) idleWrites(before, after int64) string {
-	return fmt.Sprintf("%.1f per second", float64(after-before)/idleWindow.Seconds())
+func (d *postgresDatabase) idleWrites(before, after int64, window time.Duration) string {
+	return fmt.Sprintf("%d in %s, %.1f per second", after-before, window, float64(after-before)/window.Seconds())
 }
 
 // close drops the database, also after a cancelled run.
@@ -351,11 +403,12 @@ func (d *postgresDatabase) close() {
 	d.admin.Close()
 }
 
-// ingest posts ingestBatches synchronous batches from ingestClients clients.
-func ingest(ctx context.Context, baseURL string) (time.Duration, error) {
-	bodies := make(chan []byte, ingestBatches)
-	for i := range ingestBatches {
-		body, err := json.Marshal(batch(i))
+// ingest posts n synchronous batches from ingestClients clients. prefix keeps the
+// traces of two ingests apart.
+func ingest(ctx context.Context, baseURL, prefix string, n int) (time.Duration, error) {
+	bodies := make(chan []byte, n)
+	for i := range n {
+		body, err := json.Marshal(batch(prefix, i))
 		if err != nil {
 			return 0, err
 		}
@@ -404,8 +457,8 @@ func post(ctx context.Context, baseURL string, body []byte) error {
 
 // batch is one trace with spansPerBatch spans and an event on every second
 // span, about 1 KB of payload per span.
-func batch(i int) map[string]any {
-	traceID := fmt.Sprintf("measure-%d", i)
+func batch(prefix string, i int) map[string]any {
+	traceID := fmt.Sprintf("%s-%d", prefix, i)
 	t0 := time.Now().UTC()
 	at := func(ms int) string { return t0.Add(time.Duration(ms) * time.Millisecond).Format(time.RFC3339Nano) }
 	blob := strings.Repeat("x", 500)
