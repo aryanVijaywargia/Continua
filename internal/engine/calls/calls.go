@@ -30,6 +30,10 @@
 // the step is attached again. A pass that lost the answer of its own write is owed it in the
 // same way. A read that ran may run again.
 //
+// Replay (#590). A replay run replays the recorded steps of its source run (its replay set) to
+// the calls that a pass makes for the first time in it: replayed has the rules. Its own steps
+// resume as those of any run.
+//
 // A caller that does not send a call upstream abandons it (Abandon). Then the call did not
 // run, and the next equal one is answered as if it was never made.
 package calls
