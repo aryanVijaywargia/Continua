@@ -30,7 +30,7 @@ const testTimeout = 20 * time.Second
 
 // continuaRequest is one request that the shim sent to continua.
 type continuaRequest struct {
-	// op is register, attach, begin, complete, abandon, withdraw or catalog.
+	// op is register, attach, begin, complete, abandon, withdraw, catalog or recorded tools.
 	op   string
 	path string
 	body []byte
@@ -70,7 +70,7 @@ func (f *fakeContinua) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if strings.Contains(r.URL.Path, "/tool-catalogs/") {
-		op = "catalog"
+		op = map[string]string{http.MethodPut: "catalog", http.MethodGet: "recorded tools"}[r.Method]
 	}
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
@@ -93,6 +93,8 @@ func (f *fakeContinua) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.detached <- struct{}{}
 	case "begin":
 		_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":%d,"action":"execute"}`, f.run, seq)
+	case "recorded tools":
+		apiFailure(w, http.StatusNotFound, "not_found") // the run does not replay
 	default:
 		_, _ = io.WriteString(w, `{}`)
 	}

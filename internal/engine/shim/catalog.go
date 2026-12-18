@@ -3,6 +3,8 @@ package shim
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"sync"
 
 	"github.com/google/uuid"
@@ -141,5 +143,40 @@ func (s *shim) storeCatalog(run uuid.UUID) {
 			return s.client.putToolCatalog(ctx, run, s.cfg.Server, result)
 		}
 		s.persist("the tools of "+s.cfg.Server, put, put(s.ctx))
+	}()
+}
+
+// listTools answers a tools/list of the agent. A shim on a replay run answers the first page
+// with the tools of the recording, the snapshot of the source run, so that the agent sees the
+// tools that it called then (#590). Each other tools/list goes upstream.
+func (s *shim) listTools(m *message) {
+	var cursor string
+	_ = json.Unmarshal(m.fields()["cursor"], &cursor)
+	if s.cfg.RunID == nil || m.id == nil || cursor != "" {
+		s.catalog.asked(m)
+		s.sendUpstream(m)
+		return
+	}
+	run := *s.cfg.RunID
+	s.answers.add()
+	go func() {
+		defer s.answers.done()
+		ctx, cancel := context.WithTimeout(s.ctx, s.beginWait)
+		defer cancel()
+		err := s.link.ready(ctx)
+		var recorded json.RawMessage
+		if err == nil {
+			recorded, err = s.client.replayToolCatalog(ctx, run, s.cfg.Server)
+		}
+		var refused *apiError
+		switch {
+		case err == nil:
+			s.agent.write(resultLine(m.id, recorded))
+			return
+		case !errors.As(err, &refused) || refused.status != http.StatusNotFound:
+			s.log.printf("asked continua for the recorded tools of %s and sent tools/list upstream: %v", s.cfg.Server, err)
+		}
+		s.catalog.asked(m)
+		s.sendUpstream(m)
 	}()
 }

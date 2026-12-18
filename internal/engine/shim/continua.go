@@ -512,3 +512,11 @@ func (l *link) ready(ctx context.Context) error {
 		}
 	}
 }
+
+// replayToolCatalog returns the snapshot that a replay run answers tools/list with: the one of
+// its source run. A run that does not replay has none (an apiError with status 404).
+func (c *client) replayToolCatalog(ctx context.Context, run uuid.UUID, server string) (json.RawMessage, error) {
+	var catalog json.RawMessage
+	err := c.do(ctx, http.MethodGet, "/v1/runs/"+run.String()+"/tool-catalogs/"+url.PathEscape(server)+"?replay=true", nil, &catalog)
+	return catalog, err
+}

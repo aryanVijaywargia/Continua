@@ -541,7 +541,7 @@ func TestReplayOfATruncatedResult(t *testing.T) {
 	}
 	s := startShim(t, f, server.URL)
 	s.call(1)
-	assert.Contains(t, s.nextToolError(1), "This call ran before, in this run, and does not run again.")
+	assert.Contains(t, s.nextToolError(1), "This call ran before, in this run or in the run that it replays, and does not run again.")
 	assert.Empty(t, server.received(methodToolsCall))
 }
 
@@ -1107,4 +1107,63 @@ func TestARecordedResultSaysSo(t *testing.T) {
 		assert.Empty(t, server.received(methodToolsCall))
 		assert.Empty(t, f.sent("complete"))
 	}
+}
+
+// A shim on a replay run answers tools/list with the tools of the recording. A run that does
+// not replay, and the next page of a list, get the tools of the upstream.
+func TestAReplayListsTheRecordedTools(t *testing.T) {
+	f := newFakeContinua(t)
+	recorded := `{"tools":[{"name":"recorded","n":1e400}]}`
+	var replaying atomic.Bool
+	replaying.Store(true)
+	f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+		if op != "recorded tools" || !replaying.Load() {
+			return false
+		}
+		_, _ = io.WriteString(w, recorded)
+		return true
+	}
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		answerJSON(w, m, `{"tools":[{"name":"live"}]}`)
+	}, nil)
+	run := uuid.New()
+	s := startShim(t, f, server.URL, func(cfg *Config) { cfg.RunID = &run })
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	answer := s.next()
+	assert.Equal(t, `{"jsonrpc":"2.0","id":1,"result":`+recorded+`}`, answer, "the numbers keep their digits")
+	sent := f.sent("recorded tools")
+	require.Len(t, sent, 1)
+	assert.Equal(t, "/v1/runs/"+run.String()+"/tool-catalogs/toy", sent[0].path)
+
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":"2"}}`)
+	assert.Contains(t, s.next(), `"live"`)
+	replaying.Store(false)
+	s.send(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
+	assert.Contains(t, s.next(), `"live"`)
+	assert.Len(t, f.sent("recorded tools"), 2)
+}
+
+// A call that waits on a gate, such as a write of a replay that its recording does not have,
+// does not go upstream: the shim cannot wait for a decision yet (#589).
+func TestACallThatWaitsDoesNotRun(t *testing.T) {
+	f := newFakeContinua(t)
+	f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+		if op != "begin" {
+			return false
+		}
+		_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":1,"action":"wait","gate":{"id":%q,"kind":"divergence"}}`, f.run, uuid.New())
+		return true
+	}
+	var upstream atomic.Int64
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		if m.method == methodToolsCall {
+			upstream.Add(1)
+		}
+		answerJSON(w, m, doneResult)
+	}, nil)
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	assert.Contains(t, s.nextToolError(1), "It waits for a decision in Continua")
+	assert.Zero(t, upstream.Load())
+	assert.Empty(t, f.sent("complete"))
 }
