@@ -149,8 +149,13 @@ func (s *Server) DecideGate(w http.ResponseWriter, r *http.Request, id GateId) {
 	if !decodeEngineRequest(w, r, &req) {
 		return
 	}
+	// A client that writes each field sends null for the ones without a value. Only a
+	// supplied result can be null.
 	if string(req.EditedArgs) == "null" {
-		req.EditedArgs = nil // a client that writes each field, also the one without a value
+		req.EditedArgs = nil
+	}
+	if string(req.Result) == "null" && req.Verdict != GateVerdictSupplyResult {
+		req.Result = nil
 	}
 	var scope journal.GateScope
 	if req.Scope != nil {

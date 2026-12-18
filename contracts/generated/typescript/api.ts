@@ -1131,8 +1131,10 @@ export interface paths {
          *
          *     An approval gate takes `approve` and `reject`. `approve` takes `edited_args`,
          *     `supply_result` takes `result`, and `use_recorded` takes one of the gate's
-         *     `candidates` as `candidate_seq`; no other verdict takes these fields. `scope` is
-         *     `once` when it is not given. The decider is `local`.
+         *     `candidates` as `candidate_seq`; no other verdict takes these fields. A `null`
+         *     `edited_args`, or a `null` `result` with another verdict than `supply_result`,
+         *     counts as not given; with `supply_result`, `null` is the result. `scope` is `once`
+         *     when it is not given. The decider is `local`.
          *
          */
         post: operations["decideGate"];

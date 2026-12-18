@@ -21,6 +21,11 @@ import (
 // ttl.
 func openGate(t *testing.T, f *callsFixture, run *Run, ttl time.Duration) Gate {
 	t.Helper()
+	return openGateOfKind(t, f, run, journal.GateKindApproval, ttl)
+}
+
+func openGateOfKind(t *testing.T, f *callsFixture, run *Run, kind journal.GateKind, ttl time.Duration) Gate {
+	t.Helper()
 	var gate journal.Gate
 	require.NoError(t, f.server.engine.WithTx(context.Background(), func(ctx context.Context, tx *journal.Tx) error {
 		key := "github/merge#" + uuid.NewString()
@@ -34,7 +39,7 @@ func openGate(t *testing.T, f *callsFixture, run *Run, ttl time.Duration) Gate {
 			return err
 		}
 		gate, err = tx.InsertGate(ctx, &journal.Gate{
-			ProjectID: run.ProjectId, Kind: journal.GateKindApproval, Status: journal.GateStatusPending,
+			ProjectID: run.ProjectId, Kind: kind, Status: journal.GateStatusPending,
 			RunID: run.Id, Seq: step.Seq, OriginRunID: run.Id, Server: &server, Tool: &tool,
 			OnTimeout: journal.GateTimeoutDeny, ExpiresAt: tx.Now().Add(ttl),
 		})
@@ -94,6 +99,27 @@ func TestDecideGate(t *testing.T) {
 
 	assert.Equal(t, GateCount{}, getOK[GateCount](t, f, "/v1/gates/count?status=pending"))
 	assert.Equal(t, GateList{Gates: []Gate{decided}, Total: 1}, getOK[GateList](t, f, "/v1/gates?run_id="+run.Id.String()))
+}
+
+// A client that writes each field of a decision sends null for the ones without a
+// value. With supply_result, null is the result.
+func TestDecisionsWithNullFields(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	approval := openGate(t, f, &run, time.Hour)
+	decided := postOK[Gate](t, f, "/v1/gates/"+approval.Id+"/decision",
+		`{"decision_id":"d1","verdict":"approve","edited_args":null,"result":null,"candidate_seq":null,"scope":null,"comment":null}`)
+	assert.Equal(t, GateStatusApproved, decided.Status)
+	assert.Nil(t, decided.Decision.EditedArgs)
+	assert.Nil(t, decided.Decision.Result)
+
+	inDoubt := openGateOfKind(t, f, &run, journal.GateKindInDoubt, time.Hour)
+	decided = postOK[Gate](t, f, "/v1/gates/"+inDoubt.Id+"/decision",
+		`{"decision_id":"d1","verdict":"supply_result","edited_args":null,"result":null}`)
+	require.NotNil(t, decided.Decision.Result)
+	assert.Equal(t, PayloadRef{SizeBytes: 4, Value: nil}, *decided.Decision.Result)
+	assert.Contains(t, call(f.router, http.MethodGet, "/v1/gates/"+inDoubt.Id, "").Body.String(), `"result":{"size_bytes":4,"value":null}`)
 }
 
 // Requests that the gate endpoints refuse.
