@@ -69,8 +69,9 @@ func (r reader) ReplayCandidates(ctx context.Context, set *ReplaySet, c *PassCal
 }
 
 // ReplaySetLeft reports whether the set has a step that the replay run did not consume. A
-// write of the source that runs or is in doubt stays left: it may have run, and has no
-// outcome to consume.
+// write of the source without an outcome stays left: one that runs or is in doubt may have
+// run, and one that waits on a gate or is pending can run once somebody decides. It reads the
+// steps of the source from the first each time (#592 can keep where it got to).
 func (r reader) ReplaySetLeft(ctx context.Context, set *ReplaySet) (bool, error) {
 	_, err := r.q.GetReplayStepLeft(ctx, enginesqlite.GetReplayStepLeftParams{
 		SourceRunID: set.SourceRunID, ThroughSeq: set.ThroughSeq, RunID: set.RunID,

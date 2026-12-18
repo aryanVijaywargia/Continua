@@ -281,14 +281,16 @@ ORDER BY engine_steps.seq
 LIMIT sqlc.arg(max_candidates);
 
 -- name: GetReplayStepLeft :one
--- The first step of the replay set that no step of the replay run consumed. A write that runs
--- or is in doubt in the source is left for good: it may have run, and it has no outcome to
--- consume. A compensation is not a call of the agent.
+-- The first step of the replay set that no step of the replay run consumed (design 3.2). A
+-- write of the source without an outcome is left for good: one that runs or is in doubt may
+-- have run, and one that waits on a gate or is pending can run once somebody decides. None of
+-- them has an outcome to consume. A step that did not run and will not (abandoned, superseded)
+-- and a read without an outcome are not left. A compensation is not a call of the agent.
 SELECT engine_steps.seq FROM engine_steps
 WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc.arg(through_seq)
   AND engine_steps.kind <> 'undo'
   AND (engine_steps.status IN ('completed', 'replayed', 'failed')
-    OR engine_steps.effect = 'write' AND engine_steps.status IN ('running', 'in_doubt'))
+    OR engine_steps.effect = 'write' AND engine_steps.status IN ('running', 'in_doubt', 'awaiting_gate', 'pending'))
   AND (SELECT count(*) FROM engine_steps AS consumer
        WHERE consumer.run_id = sqlc.arg(run_id) AND consumer.source_seq = engine_steps.seq) = 0
 ORDER BY engine_steps.seq
