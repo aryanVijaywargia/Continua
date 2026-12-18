@@ -2124,6 +2124,14 @@ class CallWithdrawRequest(BaseModel):
 
 
 class GateKind(Enum):
+    """
+    `approval`: the policy asks for an approval. `divergence`: a write of a replay that
+    its recording does not have. `in_doubt`: a write that may have run and has no
+    result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
+    the result arrives before a decision.
+
+    """
+
     approval = "approval"
     divergence = "divergence"
     in_doubt = "in_doubt"
@@ -2131,7 +2139,10 @@ class GateKind(Enum):
 
 class GateStatus(Enum):
     """
-    An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+    An `approved` gate becomes `consumed` when a call claims it, and `approved` again
+    when that call is abandoned. A gate is `cancelled` when its run is cancelled, and a
+    pending `in_doubt` gate when its step gets its result.
+
     """
 
     pending = "pending"
@@ -2144,7 +2155,11 @@ class GateStatus(Enum):
 
 class GateVerdict(Enum):
     """
-    `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+    `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+    gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+    is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+    or `reject`.
+
     """
 
     approve = "approve"

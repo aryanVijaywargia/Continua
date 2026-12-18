@@ -91,12 +91,23 @@ func (d *Decision) validate() error {
 	return nil
 }
 
+// inDoubtVerdicts are the choices of design 3.4 for a call that may have run: mark it as done
+// and supply its result, mark it as not done and run it live (approve), or reject it.
+var inDoubtVerdicts = []journal.GateVerdict{
+	journal.GateVerdictSupplyResult, journal.GateVerdictApprove, journal.GateVerdictReject,
+}
+
 // fits checks the decision against the gate it decides.
 func (d *Decision) fits(g *journal.Gate) error {
 	switch {
 	case g.Kind == journal.GateKindApproval &&
 		d.Verdict != journal.GateVerdictApprove && d.Verdict != journal.GateVerdictReject:
 		return fmt.Errorf("%w: an approval gate takes approve or reject, not %s", ErrInvalidDecision, d.Verdict)
+	case g.Kind == journal.GateKindInDoubt && !slices.Contains(inDoubtVerdicts, d.Verdict):
+		return fmt.Errorf("%w: an in_doubt gate takes supply_result, approve or reject, not %s", ErrInvalidDecision, d.Verdict)
+	case g.Kind == journal.GateKindInDoubt && d.EditedArgs != nil:
+		// Other arguments make another call, which the gate is not about.
+		return fmt.Errorf("%w: an in_doubt gate runs the call that may have run, so it takes no edited_args", ErrInvalidDecision)
 	case d.CandidateSeq != nil && !slices.Contains(g.Candidates, *d.CandidateSeq):
 		return fmt.Errorf("%w: step %d is not a candidate of gate %s", ErrInvalidDecision, *d.CandidateSeq, g.ID)
 	}

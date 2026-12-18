@@ -2154,7 +2154,12 @@ type Gate struct {
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
 	Input *PayloadRef `json:"input,omitempty"`
-	Kind  GateKind    `json:"kind"`
+
+	// Kind `approval`: the policy asks for an approval. `divergence`: a write of a replay that
+	// its recording does not have. `in_doubt`: a write that may have run and has no
+	// result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
+	// the result arrives before a decision.
+	Kind GateKind `json:"kind"`
 
 	// OnTimeout What an expired gate does with its call
 	OnTimeout GateTimeoutAction `json:"on_timeout"`
@@ -2170,7 +2175,9 @@ type Gate struct {
 	Seq    int64              `json:"seq"`
 	Server *string            `json:"server,omitempty"`
 
-	// Status An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+	// Status An `approved` gate becomes `consumed` when a call claims it, and `approved` again
+	// when that call is abandoned. A gate is `cancelled` when its run is cancelled, and a
+	// pending `in_doubt` gate when its step gets its result.
 	Status GateStatus `json:"status"`
 	Tool   *string    `json:"tool,omitempty"`
 }
@@ -2221,7 +2228,10 @@ type GateDecision struct {
 	// the run. `run_tool`: this tool for the rest of the run.
 	Scope GateScope `json:"scope"`
 
-	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+	// gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+	// is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+	// or `reject`.
 	Verdict GateVerdict `json:"verdict"`
 }
 
@@ -2244,11 +2254,17 @@ type GateDecisionRequest struct {
 	// the run. `run_tool`: this tool for the rest of the run.
 	Scope *GateScope `json:"scope,omitempty"`
 
-	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+	// gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+	// is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+	// or `reject`.
 	Verdict GateVerdict `json:"verdict"`
 }
 
-// GateKind defines model for GateKind.
+// GateKind `approval`: the policy asks for an approval. `divergence`: a write of a replay that
+// its recording does not have. `in_doubt`: a write that may have run and has no
+// result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
+// the result arrives before a decision.
 type GateKind string
 
 // GateList defines model for GateList.
@@ -2261,13 +2277,18 @@ type GateList struct {
 // the run. `run_tool`: this tool for the rest of the run.
 type GateScope string
 
-// GateStatus An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+// GateStatus An `approved` gate becomes `consumed` when a call claims it, and `approved` again
+// when that call is abandoned. A gate is `cancelled` when its run is cancelled, and a
+// pending `in_doubt` gate when its step gets its result.
 type GateStatus string
 
 // GateTimeoutAction What an expired gate does with its call
 type GateTimeoutAction string
 
-// GateVerdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+// GateVerdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+// gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+// is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+// or `reject`.
 type GateVerdict string
 
 // IngestEventInput defines model for IngestEventInput.
@@ -2785,19 +2806,29 @@ type RunDigestGate struct {
 	EditedInput *bool `json:"edited_input,omitempty"`
 
 	// ExpiresAt Only a pending gate has it
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-	Kind        GateKind   `json:"kind"`
-	PolicyRule  *string    `json:"policy_rule,omitempty"`
-	RequestedAt time.Time  `json:"requested_at"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// Kind `approval`: the policy asks for an approval. `divergence`: a write of a replay that
+	// its recording does not have. `in_doubt`: a write that may have run and has no
+	// result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
+	// the result arrives before a decision.
+	Kind        GateKind  `json:"kind"`
+	PolicyRule  *string   `json:"policy_rule,omitempty"`
+	RequestedAt time.Time `json:"requested_at"`
 
 	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
 	// the run. `run_tool`: this tool for the rest of the run.
 	Scope *GateScope `json:"scope,omitempty"`
 
-	// Status An `approved` gate becomes `consumed` when a call claims it, and `approved` again when that call is abandoned.
+	// Status An `approved` gate becomes `consumed` when a call claims it, and `approved` again
+	// when that call is abandoned. A gate is `cancelled` when its run is cancelled, and a
+	// pending `in_doubt` gate when its step gets its result.
 	Status GateStatus `json:"status"`
 
-	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence and in-doubt gates.
+	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
+	// gate takes the choices of a call that may have run: `supply_result` (it ran, and this
+	// is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
+	// or `reject`.
 	Verdict *GateVerdict `json:"verdict,omitempty"`
 }
 

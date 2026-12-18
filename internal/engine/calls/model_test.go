@@ -273,7 +273,7 @@ func (m *model) runProgram(pass int) {
 				m.logf("dies")
 				return
 			}
-			if action != calls.ActionDeny {
+			if !told(action) {
 				break
 			}
 		}
@@ -345,12 +345,11 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 		}
 		// The outcome of a call that was denied is for that call, which is counted.
 		m.require(m.pass.denied[c.seq] || !m.pass.count(keys, false, false), "%s is dropped: it got the outcome of another pass", item.id)
-	case calls.ActionDeny:
+	case calls.ActionDeny, calls.ActionWait:
+		m.require(c.action == calls.ActionDeny || answer.Gate != nil && answer.Gate.Kind == journal.GateKindInDoubt, "%s waits on a gate %+v", item.id, answer.Gate)
 		m.pass.denied[c.seq] = true
 		m.pass.told[item.id]++
 		m.pass.count([]string{item.id, item.step}, false, true)
-	case calls.ActionWait:
-		m.require(false, "no call waits")
 	}
 	return c.action, true
 }
@@ -508,7 +507,13 @@ func (m *model) resend(c *modelCall) {
 	// After a restart of the server, the executor can be back before the start grace ends.
 	// Its call then still runs, and gets the same answer.
 	m.require(answer.Action != calls.ActionExecute || before == journal.StepStatusRunning, "%s was %s and runs again", c.ClientCallID, before)
-	m.require(c.action != calls.ActionDeny || answer.Action == calls.ActionDeny, "%s was denied, and is now %s", c.ClientCallID, answer.Action)
+	m.require(!told(c.action) || told(answer.Action), "%s was denied, and is now %s", c.ClientCallID, answer.Action)
+}
+
+// told reports whether the agent hears that its call did not run: it was denied, or waits on
+// an in_doubt gate, which the shim refuses (#591).
+func told(action calls.Action) bool {
+	return action == calls.ActionDeny || action == calls.ActionWait
 }
 
 // modelSeeds returns the number of seeds of a random test: 20, or CONTINUA_MODEL_SEEDS.

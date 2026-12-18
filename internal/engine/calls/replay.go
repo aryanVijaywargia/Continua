@@ -13,9 +13,9 @@ import (
 // would otherwise put them all in the gate.
 const maxCandidates = 50
 
-// divergenceTimeout is how long a divergence gate waits for a decision. Then it expires, and
-// the call does not run. It is the default gate_timeout of the policy (design 4.1).
-const divergenceTimeout = 24 * time.Hour
+// gateTimeout is how long a divergence or in_doubt gate waits for a decision. Then it expires,
+// and the call does not run. It is the default gate_timeout of the policy (design 4.1).
+const gateTimeout = 24 * time.Hour
 
 // replayed matches a new call of a replay run to the replay set (design 3.3, #590): the
 // recorded steps of its source run up to replay_through_seq. A replay never repeats a
@@ -122,12 +122,7 @@ func (b *beginning) gated(ctx context.Context, candidates []int64) (Answer, erro
 	if err != nil {
 		return Answer{}, err
 	}
-	gate, err := b.tx.InsertGate(ctx, &journal.Gate{
-		ProjectID: b.run.ProjectID, Kind: journal.GateKindDivergence, Status: journal.GateStatusPending,
-		RunID: inserted.RunID, Seq: inserted.Seq, OriginRunID: inserted.RunID, Server: inserted.Server,
-		Tool: inserted.Tool, ArgsHash: inserted.ArgsHash, Input: inserted.Input, Candidates: candidates,
-		OnTimeout: journal.GateTimeoutDeny, ExpiresAt: b.tx.Now().Add(divergenceTimeout),
-	})
+	gate, err := b.openGate(ctx, &inserted, journal.GateKindDivergence, candidates)
 	if err != nil {
 		return Answer{}, err
 	}

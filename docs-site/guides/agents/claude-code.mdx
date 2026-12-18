@@ -124,12 +124,14 @@ Continua during a call; the front does not (see the table below).
 
 A run keeps the result of each call. When Claude Code starts again **in the same run**, each
 call first gets the result that the earlier process left for it, and the server does not see
-the call again. A call that may have run, but whose result is lost, is denied: it does not
-run, and the model gets this text as the result of the tool:
+the call again. A call that may have run, but whose result is lost, does not run again. Each
+equal call waits on a gate of kind `in_doubt` in the inbox, and the model gets this text as
+the result of the tool:
 
 ```text
-This call may have run, but its result was lost. It does not run again. Check whether it
-took effect. Do not call the tool again. Ask the user what to do.
+An equal call may have run before, and its result was lost. This call did not run: it waits
+for a decision in Continua. Check whether it took effect, and do not do it another way. Do not
+call the tool again. Ask the user what to do.
 ```
 
 How to stay in the same run:
@@ -148,7 +150,8 @@ How to stay in the same run:
   starts again within 10 minutes is the same agent process, and its equal calls run again.
 
 On the **Runs** page, a step whose result went to a later process shows `resumed`. A step
-that may have run is `in doubt`: look in the system that the tool writes to.
+that may have run is `in doubt`, with an `in_doubt` gate: look in the system that the tool
+writes to.
 
 What we measured with Claude Code 2.1.350 and a toy server that counts its writes:
 

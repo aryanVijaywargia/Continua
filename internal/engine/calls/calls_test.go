@@ -131,6 +131,20 @@ func (f *fixture) begin(t *testing.T, c *calls.Call) calls.Answer {
 	return answer
 }
 
+// assertInDoubt checks that the call waits on the pending in_doubt gate of the step with this
+// seq: an equal write may have run, and a user decides (#591).
+func assertInDoubt(t *testing.T, answer *calls.Answer, seq int64) {
+	t.Helper()
+	assert.Equal(t, calls.ActionWait, answer.Action)
+	assert.Equal(t, seq, answer.Step.Seq)
+	if assert.NotNil(t, answer.Gate) {
+		assert.Equal(t, journal.GateKindInDoubt, answer.Gate.Kind)
+		assert.Equal(t, journal.GateStatusPending, answer.Gate.Status)
+		assert.Equal(t, seq, answer.Gate.Seq)
+		assert.Equal(t, answer.Gate.ID, *answer.Step.GateID)
+	}
+}
+
 func (f *fixture) complete(t *testing.T, answer *calls.Answer, clientCallID, result string) journal.Step {
 	t.Helper()
 	step, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, answer.Step.Seq,
@@ -284,6 +298,8 @@ func TestRepeatedBegin(t *testing.T) {
 	tests := []struct {
 		status journal.StepStatus
 		errMsg *string
+		// noGate is true for a step that no gate holds.
+		noGate bool
 		want   calls.Action
 		reason string
 	}{
@@ -294,10 +310,11 @@ func TestRepeatedBegin(t *testing.T) {
 		{status: journal.StepStatusFailed, errMsg: &failure, want: calls.ActionDeny, reason: failure},
 		{status: journal.StepStatusSuperseded, want: calls.ActionDeny, reason: "took over the approval"},
 		{status: journal.StepStatusAbandoned, want: calls.ActionDeny, reason: "gave this call up"},
-		{status: journal.StepStatusInDoubt, want: calls.ActionDeny, reason: "may have run"},
+		{status: journal.StepStatusInDoubt, want: calls.ActionWait},
+		{status: journal.StepStatusInDoubt, noGate: true, want: calls.ActionDeny, reason: "may have run"},
 	}
 	for _, tt := range tests {
-		t.Run(string(tt.status), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s, no gate %t", tt.status, tt.noGate), func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			f := newFixture(t, shortGrace)
@@ -316,6 +333,9 @@ func TestRepeatedBegin(t *testing.T) {
 				}
 				st := first.Step
 				st.Status, st.Error, st.GateID = tt.status, tt.errMsg, &gate.ID
+				if tt.noGate {
+					st.GateID = nil
+				}
 				st.Output = &journal.PayloadRef{Value: json.RawMessage(`{"merged":true}`), Size: 15}
 				_, err = tx.UpdateStep(ctx, &st)
 				return err
@@ -338,31 +358,65 @@ func TestRepeatedBegin(t *testing.T) {
 }
 
 // A repeated begin shows the gate of its step as every read does: expired once its time
-// passed, also before a write records it.
-func TestRepeatedBeginShowsAnExpiredGate(t *testing.T) {
+// passed, also before a write records it. A gate that denies on timeout holds nothing any
+// more, so the call is denied, with a reason for its kind of gate.
+func TestRepeatedBeginAfterTheGateExpired(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	f := newFixture(t, shortGrace)
-	c := f.attach(t, "shim").mergeCall(`{}`)
-	first := f.begin(t, c)
-	require.NoError(t, f.engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
-		gate, err := tx.InsertGate(ctx, &journal.Gate{
-			ProjectID: f.project, Kind: journal.GateKindApproval, Status: journal.GateStatusPending,
-			RunID: f.run.ID, Seq: first.Step.Seq, OriginRunID: f.run.ID, OnTimeout: journal.GateTimeoutDeny,
-			ExpiresAt: tx.Now(),
-		})
-		if err != nil {
-			return err
-		}
-		st := first.Step
-		st.Status, st.GateID = journal.StepStatusAwaitingGate, &gate.ID
-		_, err = tx.UpdateStep(ctx, &st)
-		return err
-	}))
+	tests := []struct {
+		name      string
+		kind      journal.GateKind
+		status    journal.StepStatus
+		onTimeout journal.GateTimeoutAction
+		want      calls.Action
+		reason    string
+	}{
+		{
+			name: "an approval that denies", kind: journal.GateKindApproval, status: journal.StepStatusAwaitingGate,
+			onTimeout: journal.GateTimeoutDeny, want: calls.ActionDeny, reason: "nobody approved it in time",
+		},
+		{
+			name: "an approval that allows", kind: journal.GateKindApproval, status: journal.StepStatusAwaitingGate,
+			onTimeout: journal.GateTimeoutAllow, want: calls.ActionWait,
+		},
+		{
+			name: "a divergence", kind: journal.GateKindDivergence, status: journal.StepStatusAwaitingGate,
+			onTimeout: journal.GateTimeoutDeny, want: calls.ActionDeny, reason: "differs from the recorded run",
+		},
+		{
+			name: "a write in doubt", kind: journal.GateKindInDoubt, status: journal.StepStatusInDoubt,
+			onTimeout: journal.GateTimeoutDeny, want: calls.ActionDeny, reason: "may have run before",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newFixture(t, shortGrace)
+			c := f.attach(t, "shim").mergeCall(`{}`)
+			first := f.begin(t, c)
+			require.NoError(t, f.engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+				gate, err := tx.InsertGate(ctx, &journal.Gate{
+					ProjectID: f.project, Kind: tt.kind, Status: journal.GateStatusPending,
+					RunID: f.run.ID, Seq: first.Step.Seq, OriginRunID: f.run.ID, OnTimeout: tt.onTimeout,
+					ExpiresAt: tx.Now(),
+				})
+				if err != nil {
+					return err
+				}
+				st := first.Step
+				st.Status, st.GateID = tt.status, &gate.ID
+				_, err = tx.UpdateStep(ctx, &st)
+				return err
+			}))
 
-	answer := f.begin(t, c)
-	assert.Equal(t, calls.ActionWait, answer.Action)
-	assert.Equal(t, journal.GateStatusExpired, answer.Gate.Status)
+			answer := f.begin(t, c)
+			assert.Equal(t, tt.want, answer.Action)
+			assert.Contains(t, answer.Reason, tt.reason)
+			if tt.want == calls.ActionWait {
+				assert.Equal(t, journal.GateStatusExpired, answer.Gate.Status)
+			}
+		})
+	}
 }
 
 // A client call id belongs to one call. Another call with it would get an answer that is
@@ -568,8 +622,8 @@ func TestAWriteWaitsForAPassThatLeaves(t *testing.T) {
 	}{
 		{name: "result", before: merge, next: merge, want: calls.ActionReplay, wantAfter: leaves},
 		{name: "result of another occurrence", before: second, next: merge, want: calls.ActionReplay, wantAfter: leaves},
-		{name: "no result", before: merge, running: true, next: merge, want: calls.ActionDeny, wantAfter: leaves},
-		{name: "no result of another occurrence", before: second, running: true, next: merge, want: calls.ActionDeny, wantAfter: leaves},
+		{name: "no result", before: merge, running: true, next: merge, want: calls.ActionWait, wantAfter: leaves},
+		{name: "no result of another occurrence", before: second, running: true, next: merge, want: calls.ActionWait, wantAfter: leaves},
 		{
 			name: "step with other arguments", before: func(a *agent) *calls.Call { return a.stepCall("charge", `{"at":1}`) },
 			next: func(a *agent) *calls.Call { return a.stepCall("charge", `{"at":2}`) }, want: calls.ActionReplay, wantAfter: leaves,
@@ -698,7 +752,8 @@ func TestALateCallerOfATakenStep(t *testing.T) {
 }
 
 // A write that ran when its executor died may have taken effect. No pass runs it again,
-// however often an agent repeats it, until its result is known.
+// however often an agent repeats it, until its result is known: each call waits on the one
+// in_doubt gate of the step, and the late result cancels it (#591).
 func TestAWriteInDoubtNeverRunsAgain(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, shortGrace)
@@ -712,17 +767,25 @@ func TestAWriteInDoubtNeverRunsAgain(t *testing.T) {
 		c := second.mergeCall(`{"pr":1}`)
 		for range 2 {
 			answer := f.begin(t, c)
-			assert.Equal(t, calls.ActionDeny, answer.Action)
-			assert.Contains(t, answer.Reason, "may have run")
-			assert.Equal(t, began.Step.Seq, answer.Step.Seq)
+			assertInDoubt(t, &answer, began.Step.Seq)
 		}
 	}
 	assert.Equal(t, calls.ActionExecute, f.begin(t, second.mergeCall(`{"pr":2}`)).Action, "another call runs")
-	assert.Equal(t, journal.StepStatusInDoubt, f.detail(t).Steps[0].Status)
+	detail := f.detail(t)
+	assert.Equal(t, journal.StepStatusInDoubt, detail.Steps[0].Status)
+	require.Len(t, detail.Gates, 1)
+	gate := detail.Gates[0]
+	assert.Equal(t, journal.GateKindInDoubt, gate.Kind)
+	assert.Equal(t, journal.GateStatusPending, gate.Status)
+	assert.Equal(t, began.Step.Seq, gate.Seq)
+	assert.Equal(t, began.Step.Input, gate.Input)
+	assert.Equal(t, journal.GateTimeoutDeny, gate.OnTimeout)
+	assert.Equal(t, &gate.ID, detail.Steps[0].GateID)
 
 	// The result arrives late, over a new connection: the step is no longer in doubt.
 	step := f.complete(t, &began, lost.ClientCallID, `{"merged":true}`)
 	assert.Equal(t, journal.StepStatusCompleted, step.Status)
+	assert.Equal(t, journal.GateStatusCancelled, f.detail(t).Gates[0].Status, "nobody has to decide")
 	third := f.attach(t, "shim-3")
 	answer := f.begin(t, third.mergeCall(`{"pr":1}`))
 	assert.Equal(t, calls.ActionReplay, answer.Action)
@@ -759,8 +822,7 @@ func TestAnUnknownOutcome(t *testing.T) {
 
 	for _, pass := range []*agent{shim, f.attach(t, "shim-2")} {
 		answer := f.begin(t, pass.mergeCall(`{"pr":1}`))
-		assert.Equal(t, calls.ActionDeny, answer.Action, pass.id)
-		assert.Contains(t, answer.Reason, "may have run")
+		assertInDoubt(t, &answer, began.Step.Seq)
 		assert.Equal(t, calls.ActionExecute, f.begin(t, pass.mergeCall(`{"pr":2}`)).Action, "another call runs")
 	}
 	step = f.complete(t, &began, write.ClientCallID, `{"merged":true}`)
@@ -769,6 +831,113 @@ func TestAnUnknownOutcome(t *testing.T) {
 	assert.Equal(t, "completed", f.spans(t)[0].Status)
 	assert.Equal(t, calls.ActionReplay, f.begin(t, shim.mergeCall(`{"pr":1}`)).Action, "the call was denied")
 	assert.Equal(t, calls.ActionExecute, f.begin(t, shim.mergeCall(`{"pr":1}`)).Action)
+}
+
+// A call in doubt may have run. A read, and a write that the run's policy marks idempotent,
+// run again as the same step, with the same idempotency key and no gate. Every other write
+// waits on an in_doubt gate (design 3.4, #591).
+func TestACallInDoubtRunsAgainOnlyWhenItIsSafe(t *testing.T) {
+	t.Parallel()
+	write := journal.StepEffectWrite
+	charge := func(a *agent) *calls.Call {
+		c := a.readCall(`{"amount":5}`)
+		tool := "charge"
+		c.Tool, c.EffectHint = &tool, &write
+		return c
+	}
+	merge := func(a *agent) *calls.Call { return a.mergeCall(`{"pr":1}`) }
+	tests := []struct {
+		name   string
+		policy string
+		first  func(*agent) *calls.Call
+		// next is the call of the next pass, or the first call again.
+		next func(*agent) *calls.Call
+		// unknown loses the answer of the first call in its own pass, which makes it again.
+		unknown bool
+		wantRun bool
+	}{
+		{name: "a read", first: func(a *agent) *calls.Call { return a.readCall(`{}`) }, wantRun: true},
+		{name: "a write", first: merge},
+		{name: "a write whose answer is lost", first: merge, unknown: true},
+		{
+			name: "an idempotent MCP tool", first: merge, wantRun: true,
+			policy: `{"servers": {"github": {"tools": [{"match": "merge", "idempotent": true}]}}}`,
+		},
+		{
+			name: "an idempotent MCP tool whose answer is lost", first: merge, unknown: true, wantRun: true,
+			policy: `{"servers": {"github": {"tools": [{"match": "merge", "idempotent": true}]}}}`,
+		},
+		{
+			name: "an idempotent SDK tool", first: charge, wantRun: true,
+			policy: `{"servers": {"sdk": {"tools": [{"match": "charge", "idempotent": true}]}}}`,
+		},
+		{
+			name: "an SDK tool under its MCP name", first: charge,
+			policy: `{"servers": {"github": {"tools": [{"match": "charge", "idempotent": true}]}}}`,
+		},
+		{
+			name: "a rule that only the policy can check", first: merge,
+			policy: `{"servers": {"github": {"tools": [{"match": "merge", "idempotent": true, "when": {"path": "$.pr", "op": "==", "value": 1}}]}}}`,
+		},
+		{
+			name: "a rule with a when of null", first: merge, wantRun: true,
+			policy: `{"servers": {"github": {"tools": [{"match": "merge", "idempotent": true, "when": null}]}}}`,
+		},
+		{
+			name: "a rule before the idempotent one", first: merge,
+			policy: `{"servers": {"github": {"tools": [{"match": "merge"}, {"match": "*", "idempotent": true}]}}}`,
+		},
+		{
+			name: "an idempotent step with other arguments", policy: `{"servers": {"sdk": {"tools": [{"match": "charge", "idempotent": true}]}}}`,
+			first: func(a *agent) *calls.Call { return a.stepCall("charge", `{"at":1}`) },
+			next:  func(a *agent) *calls.Call { return a.stepCall("charge", `{"at":2}`) },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			if tt.policy != "" {
+				f.usePolicy(t, tt.policy)
+			}
+			next := tt.next
+			if next == nil {
+				next = tt.first
+			}
+			first := f.attach(t, "shim-1")
+			c := tt.first(first)
+			began := f.begin(t, c)
+			require.Equal(t, calls.ActionExecute, began.Action)
+			again := first
+			if tt.unknown {
+				broke := "the stream broke"
+				_, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, began.Step.Seq,
+					&calls.Completion{ClientCallID: c.ClientCallID, Error: &broke, OutcomeUnknown: true})
+				require.NoError(t, err)
+			} else {
+				first.die()
+				again = f.attach(t, "shim-2")
+			}
+
+			answer := f.begin(t, next(again))
+			if !tt.wantRun {
+				assertInDoubt(t, &answer, began.Step.Seq)
+				assert.Equal(t, journal.StepStatusInDoubt, f.detail(t).Steps[0].Status)
+				return
+			}
+			assert.Equal(t, calls.ActionExecute, answer.Action)
+			assert.Equal(t, began.Step.Seq, answer.Step.Seq)
+			assert.Equal(t, int64(2), answer.Step.Attempt)
+			assert.Equal(t, calls.IdempotencyKey(&began.Step), calls.IdempotencyKey(&answer.Step))
+			assert.Equal(t, journal.StepStatusRunning, answer.Step.Status)
+			assert.Nil(t, answer.Step.Error)
+			assert.Empty(t, f.detail(t).Gates)
+			step := f.complete(t, &answer, *answer.Step.ClientCallID, `"done"`)
+			assert.Equal(t, journal.StepStatusCompleted, step.Status)
+			require.Len(t, f.spans(t), 1)
+			assert.Equal(t, "completed", f.spans(t)[0].Status)
+		})
+	}
 }
 
 // The agent of a call with an unknown outcome saw an error. When the outcome arrives before
@@ -976,14 +1145,13 @@ func TestARetryAfterADenialNeverRuns(t *testing.T) {
 
 			second := f.attach(t, "shim-2")
 			denied := second.mergeCall(`{"pr":1}`)
-			require.Equal(t, calls.ActionDeny, f.begin(t, denied).Action)
+			require.Equal(t, calls.ActionWait, f.begin(t, denied).Action)
 			if tt.backBefore {
 				f.attach(t, "shim-1")
 			}
 			for _, c := range []*calls.Call{denied, second.mergeCall(`{"pr":1}`)} {
 				answer := f.begin(t, c)
-				assert.Equal(t, calls.ActionDeny, answer.Action)
-				assert.Contains(t, answer.Reason, "may have run")
+				assertInDoubt(t, &answer, began.Step.Seq)
 			}
 
 			done := f.complete(t, &began, lost.ClientCallID, `{"merged":true}`)
@@ -1022,7 +1190,7 @@ func TestALateErrorAfterADenial(t *testing.T) {
 	began := f.begin(t, lost)
 	first.die()
 	second := f.attach(t, "shim-2")
-	require.Equal(t, calls.ActionDeny, f.begin(t, second.mergeCall(`{}`)).Action)
+	require.Equal(t, calls.ActionWait, f.begin(t, second.mergeCall(`{}`)).Action)
 
 	f.attach(t, "shim-1")
 	refused := "connection refused"
@@ -1050,7 +1218,7 @@ func TestANewPassGetsResultsOfOtherOccurrences(t *testing.T) {
 	first.die()
 	second := f.attach(t, "shim-2")
 	for range 2 {
-		require.Equal(t, calls.ActionDeny, f.begin(t, second.mergeCall(`{}`)).Action)
+		require.Equal(t, calls.ActionWait, f.begin(t, second.mergeCall(`{}`)).Action)
 	}
 	f.complete(t, &began, lost.ClientCallID, `"first"`)
 	require.Equal(t, calls.ActionReplay, f.begin(t, second.mergeCall(`{}`)).Action)
@@ -1103,8 +1271,7 @@ func TestAWriteInDoubtOfALivePass(t *testing.T) {
 	second := f.attach(t, "shim-2")
 	for _, other := range []*calls.Call{second.mergeCall(`{}`), first.mergeCall(`{}`)} {
 		answer := f.begin(t, other)
-		assert.Equal(t, calls.ActionDeny, answer.Action)
-		assert.Equal(t, began.Step.Seq, answer.Step.Seq)
+		assertInDoubt(t, &answer, began.Step.Seq)
 	}
 	f.complete(t, &began, c.ClientCallID, `"done"`)
 	// Each denied pass gets the result once, also the one whose step it is: its agent saw
@@ -1165,7 +1332,7 @@ func TestAbandonedCalls(t *testing.T) {
 		first.die()
 		second := f.attach(t, "shim-2")
 		denied := second.mergeCall(`{}`)
-		require.Equal(t, calls.ActionDeny, f.begin(t, denied).Action)
+		require.Equal(t, calls.ActionWait, f.begin(t, denied).Action)
 		_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, 1, c.ClientCallID)
 		require.NoError(t, err)
 
@@ -1408,7 +1575,7 @@ func TestANamedReadRunsAgainWithItsNewArguments(t *testing.T) {
 
 	// The new pass said that the step writes, so it is in doubt when that pass dies.
 	second.die()
-	assert.Equal(t, calls.ActionDeny, f.begin(t, f.attach(t, "sdk-3").stepCall("fetch", `{"at":2}`)).Action)
+	assert.Equal(t, calls.ActionWait, f.begin(t, f.attach(t, "sdk-3").stepCall("fetch", `{"at":2}`)).Action)
 }
 
 // The step that a live pass ran again with its own arguments is its own: an equal call of
@@ -1446,7 +1613,8 @@ func TestAReadDoesNotRunAgainAsAWriteInDoubt(t *testing.T) {
 
 	second := f.attach(t, "sdk-2")
 	for range 2 {
-		assert.Equal(t, calls.ActionDeny, f.begin(t, second.stepCall("sync", `{}`)).Action)
+		answer := f.begin(t, second.stepCall("sync", `{}`))
+		assertInDoubt(t, &answer, 1)
 	}
 }
 
@@ -1468,8 +1636,7 @@ func TestANamedWriteAfterADenial(t *testing.T) {
 	user1, user2 := `{"user":1}`, `{"user":2,"at":2}`
 	for _, args := range []string{user1, user1, user2} {
 		answer := f.begin(t, second.stepCall("charge", args))
-		assert.Equal(t, calls.ActionDeny, answer.Action)
-		assert.Contains(t, answer.Reason, "may have run")
+		assertInDoubt(t, &answer, began.Step.Seq)
 	}
 	f.complete(t, &began, lost.ClientCallID, `"charged 1"`)
 	for _, tt := range []struct {
@@ -1599,7 +1766,7 @@ func TestAnEqualWriteDuringTheStartGrace(t *testing.T) {
 				f.engine = supervisor.New(f.db, grace)
 				defer f.engine.Close()
 				second := f.attach(t, "shim-2")
-				want := calls.ActionDeny
+				want := calls.ActionWait
 				var wg sync.WaitGroup
 				defer wg.Wait()
 				if comesBack {

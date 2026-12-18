@@ -134,6 +134,16 @@ func (a *testAgent) exit() int {
 	return a.cmd.ProcessState.ExitCode()
 }
 
+// assertInDoubt checks what the shim tells the agent of a call that waits on the in_doubt gate
+// of an equal write (#591): that write may have run, so the agent must not make it again, also
+// not another way. The shim cannot hold the call until the decision yet (#589).
+func assertInDoubt(t *testing.T, text string) {
+	t.Helper()
+	for _, want := range []string{"may have run", "do not do it another way", "waits for a decision", "Do not call the tool again. Ask the user"} {
+		assert.Contains(t, text, want)
+	}
+}
+
 // wrapArgs are the arguments of `continua mcp wrap` for the toy.
 func wrapArgs(t *testing.T, toyArgs ...string) []string {
 	t.Helper()
@@ -567,7 +577,7 @@ func TestWrapTheNextAgentDoesNotRepeatAWrite(t *testing.T) {
 
 	second := startNextAgent(t, server, run.Id.String(), wrapArgs(t)...)
 	second.call(1, "append_line", write)
-	assert.Contains(t, second.nextResult(1, true), "Ask the user")
+	assertInDoubt(t, second.nextResult(1, true))
 	release()
 	requireSteps(t, server, run.Id, "completed")
 	require.NoError(t, first.cmd.Wait(), "the shim of the dead agent ends by itself")
@@ -682,7 +692,7 @@ func TestWrapWhenTheServerDies(t *testing.T) {
 
 			a = startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
 			a.call(1, "append_line", die)
-			assert.Contains(t, a.nextResult(1, true), "This call may have run, but its result was lost.")
+			assertInDoubt(t, a.nextResult(1, true))
 			assert.Equal(t, []string{"one"}, linesOf(path))
 		})
 	}
@@ -707,7 +717,7 @@ func TestWrapAnAnswerThatIsNotJSON(t *testing.T) {
 
 	a = startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
 	a.call(1, "append_line", write)
-	assert.Contains(t, a.nextResult(1, true), "This call may have run, but its result was lost.")
+	assertInDoubt(t, a.nextResult(1, true))
 	assert.Equal(t, []string{"one"}, linesOf(path))
 }
 
@@ -938,7 +948,7 @@ func TestWrapTheSessionsOfAnAgent(t *testing.T) {
 		session := func() *testAgent { return startWrapped(t, server, run.String(), wrapArgs(t)...) }
 		end(t, write(session(), slow(path)), path)
 		requireSteps(t, server, run, "in_doubt")
-		assert.Contains(t, write(session(), slow(path)).nextResult(1, true), "Ask the user")
+		assertInDoubt(t, write(session(), slow(path)).nextResult(1, true))
 		requireSteps(t, server, run, "completed")
 		assert.Equal(t, "appended one", write(session(), slow(path)).nextRecorded(1))
 		assert.Len(t, linesOf(path), 1)
@@ -1346,7 +1356,7 @@ func TestWrapCrashBoundaries(t *testing.T) {
 			}
 			text := a.nextResult(1, tt.wantStep == inDoubt)
 			if tt.wantStep == inDoubt {
-				assert.Contains(t, text, "This call may have run, but its result was lost. It does not run again.")
+				assertInDoubt(t, text)
 			} else {
 				assert.Equal(t, "appended one", text)
 			}

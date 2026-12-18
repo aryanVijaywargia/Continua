@@ -35,7 +35,8 @@ What a recorded call gives you today:
 - **No second write after a restart in the same run.** When a later agent process makes an
   equal call, a call that finished gets its recorded result. Inside one agent process, an
   equal write runs again. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
-  is denied with a message to the model.
+  waits on a gate of kind `in_doubt`. The model gets an error that says that the call may have
+  run, not to make it another way, and to ask the user.
 - **A restart of Continua during a call** does not lose the call through the shim: the shim
   waits and records the result when Continua is back. Through the front it does: the front
   runs in the Continua server.

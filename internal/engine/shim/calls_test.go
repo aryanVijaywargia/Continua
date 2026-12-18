@@ -1177,26 +1177,42 @@ func TestAResolvedReplayListsTheRecordedTools(t *testing.T) {
 }
 
 // A call that waits on a gate, such as a write of a replay that its recording does not have,
-// does not go upstream: the shim cannot wait for a decision yet (#589).
+// does not go upstream: the shim cannot wait for a decision yet (#589). The error says why the
+// call waits, by the kind of the gate.
 func TestACallThatWaitsDoesNotRun(t *testing.T) {
-	f := newFakeContinua(t)
-	f.answer = func(op string, _ int, w http.ResponseWriter) bool {
-		if op != "begin" {
-			return false
-		}
-		_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":1,"action":"wait","gate":{"id":%q,"kind":"divergence"}}`, f.run, uuid.New())
-		return true
+	for _, tt := range []struct {
+		kind string
+		want []string
+	}{
+		{kind: "approval", want: []string{"It waits for a decision in Continua"}},
+		{kind: "divergence", want: []string{"It differs from the recorded run", "waits for a decision in Continua"}},
+		// The write may have run: the agent must not make it another way (#591).
+		{kind: "in_doubt", want: []string{"may have run before", "do not do it another way", calls.AskTheUser}},
+	} {
+		t.Run(tt.kind, func(t *testing.T) {
+			f := newFakeContinua(t)
+			f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+				if op != "begin" {
+					return false
+				}
+				_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":1,"action":"wait","gate":{"id":%q,"kind":%q}}`, f.run, uuid.New(), tt.kind)
+				return true
+			}
+			var upstream atomic.Int64
+			server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+				if m.method == methodToolsCall {
+					upstream.Add(1)
+				}
+				answerJSON(w, m, doneResult)
+			}, nil)
+			s := startShim(t, f, server.URL)
+			s.call(1)
+			text := s.nextToolError(1)
+			for _, want := range tt.want {
+				assert.Contains(t, strings.ToLower(text), strings.ToLower(want))
+			}
+			assert.Zero(t, upstream.Load())
+			assert.Empty(t, f.sent("complete"))
+		})
 	}
-	var upstream atomic.Int64
-	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
-		if m.method == methodToolsCall {
-			upstream.Add(1)
-		}
-		answerJSON(w, m, doneResult)
-	}, nil)
-	s := startShim(t, f, server.URL)
-	s.call(1)
-	assert.Contains(t, s.nextToolError(1), "It waits for a decision in Continua")
-	assert.Zero(t, upstream.Load())
-	assert.Empty(t, f.sent("complete"))
 }

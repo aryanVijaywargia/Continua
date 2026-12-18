@@ -98,7 +98,7 @@ func TestAnAgentWhoseSessionEndsDuringAWrite(t *testing.T) {
 		running bool
 		want    []calls.Action
 	}{
-		{name: "no result", want: []calls.Action{calls.ActionDeny, calls.ActionDeny}},
+		{name: "no result", want: []calls.Action{calls.ActionWait, calls.ActionWait}},
 		{name: "a late result", early: true, want: []calls.Action{calls.ActionReplay, calls.ActionExecute}},
 		{name: "a late result that the agent did not get", early: true, undelivered: &yes, want: []calls.Action{calls.ActionReplay, calls.ActionExecute}},
 		{name: "a result that the agent did not get", early: true, undelivered: &yes, running: true, want: []calls.Action{calls.ActionReplay, calls.ActionExecute}},
@@ -566,7 +566,7 @@ func TestTheSessionsOfAnAgentWithoutAFixedRun(t *testing.T) {
 		assert.Equal(t, first.Step.RunID, second.Step.RunID)
 
 		_, retry := session("3").call(`"other"`, nil)
-		assert.Equal(t, calls.ActionDeny, retry.Action)
+		assert.Equal(t, calls.ActionWait, retry.Action)
 		assert.Equal(t, lost.Step.RunID, retry.Step.RunID)
 		one.end(call, &lost, calls.Completion{Result: json.RawMessage(`"late"`)})
 		_, retry = session("4").call(`"other"`, nil)
@@ -855,7 +855,9 @@ func (m *sessionModel) call(a *sessionAgent) {
 	switch answer.Action {
 	case calls.ActionExecute:
 		s.flying = append(s.flying, &flyingCall{Call: call, key: key, answer: answer})
-	case calls.ActionDeny:
+	case calls.ActionDeny, calls.ActionWait:
+		// The shim refuses a call that waits on a gate: for the agent it is a denial.
+		m.require(answer.Action == calls.ActionDeny || answer.Gate != nil && answer.Gate.Kind == journal.GateKindInDoubt, "write %s waits on a gate %+v", key, answer.Gate)
 		m.denied++
 		a.owed[step] = true
 		a.told[key]++
@@ -880,8 +882,6 @@ func (m *sessionModel) call(a *sessionAgent) {
 		}
 		a.got[step], a.owed[step] = true, false
 		a.told[key]++
-	case calls.ActionWait:
-		m.require(false, "no call waits")
 	}
 	if m.mode.open == 0 && answer.Action != calls.ActionExecute {
 		m.endSession(a, s)
