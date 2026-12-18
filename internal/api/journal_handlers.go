@@ -3,11 +3,14 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
@@ -22,6 +25,9 @@ import (
 // errNotImplemented is the code of the 501 that an engine v2 endpoint answers before
 // it is built.
 const errNotImplemented = "not_implemented"
+
+// maxPIDChain bounds how many processes one registration looks up.
+const maxPIDChain = 64
 
 // sha256Pattern is a SHA-256 as the contract writes it.
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -103,20 +109,43 @@ func (s *Server) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	var executor journal.Executor
-	if err := engine.WithTx(r.Context(), func(ctx context.Context, tx *journal.Tx) (err error) {
-		if req.RunId != nil {
-			if _, err := tx.Run(ctx, *req.RunId); err != nil {
-				return err
-			}
-		}
-		executor, err = tx.RegisterExecutor(ctx, executorFromAPI(&req))
-		return err
-	}); err != nil {
+	if len(req.PidChain) > maxPIDChain {
+		writeError(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("pid_chain has at most %d processes", maxPIDChain))
+		return
+	}
+	if !fromLoopback(r) {
+		req.PidChain = []ProcessIdentity{} // the pids of another machine
+	}
+	executor, err := calls.RegisterExecutor(r.Context(), engine, executorFromAPI(&req))
+	if err != nil {
 		writeEngineV2Error(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, executorToAPI(engine, &executor))
+	out := executorToAPI(engine, &executor)
+	if req.RunId == nil && executor.RunID != nil {
+		if out.RunProject, err = s.runProject(r.Context(), engine, *executor.RunID); err != nil {
+			writeEngineV2Error(w, r, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// runProject returns the name of the project of the run.
+func (s *Server) runProject(ctx context.Context, engine *supervisor.Supervisor, runID uuid.UUID) (*string, error) {
+	reads, err := engine.Journal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	run, err := reads.Run(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	project, err := s.store.GetProject(ctx, run.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("get the project of run %s: %w", runID, err)
+	}
+	return &project.Name, nil
 }
 
 // GetExecutor implements ServerInterface.
@@ -209,6 +238,7 @@ func (s *Server) engineV2(w http.ResponseWriter) (*supervisor.Supervisor, bool) 
 // writeEngineV2Error answers an error of the engine's supervisor or journal.
 func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 	var busy *store.ConflictError
+	var changed *calls.RunChangedError
 	switch {
 	// Before ErrOwnedElsewhere: the error of a read that cannot migrate is both.
 	case errors.Is(err, journal.ErrSchemaOutdated):
@@ -236,8 +266,16 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, calls.ErrRunEnded):
 		writeError(w, http.StatusConflict, "run_ended", err.Error())
+	case errors.As(err, &changed):
+		writeJSON(w, http.StatusConflict, EngineConflictError{
+			Code: "run_changed", Message: changed.Error(), RunId: &changed.RunID,
+		})
+	case errors.Is(err, calls.ErrOtherProject):
+		writeError(w, http.StatusConflict, "run_in_other_project", err.Error())
 	case errors.Is(err, calls.ErrNotAttached):
 		writeError(w, http.StatusConflict, "executor_not_attached", err.Error())
+	case errors.Is(err, calls.ErrAttached):
+		writeError(w, http.StatusConflict, "executor_attached", err.Error())
 	case errors.Is(err, calls.ErrCallIDReused):
 		writeError(w, http.StatusConflict, "client_call_id_reused", err.Error())
 	case errors.Is(err, calls.ErrNotHeld):

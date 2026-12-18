@@ -3,11 +3,12 @@
 -- run_id it also keeps the run that it is bound to.
 INSERT INTO engine_executors (
     executor_id, kind, server, upstream_argv, upstream_url, upstream_sha256, cwd, pid_chain,
-    client_info, capture_group, run_id, registered_at, updated_at
+    client_info, capture_group, run_id, run_binding, registered_at, updated_at
 ) VALUES (
     sqlc.arg(executor_id), sqlc.arg(kind), sqlc.narg(server), sqlc.narg(upstream_argv),
     sqlc.narg(upstream_url), sqlc.narg(upstream_sha256), sqlc.arg(cwd), sqlc.arg(pid_chain),
-    sqlc.narg(client_info), sqlc.narg(capture_group), sqlc.narg(run_id), sqlc.arg(now), sqlc.arg(now)
+    sqlc.narg(client_info), sqlc.narg(capture_group), sqlc.narg(run_id), sqlc.narg(run_binding),
+    sqlc.arg(now), sqlc.arg(now)
 )
 ON CONFLICT (executor_id) DO UPDATE
 SET kind = excluded.kind,
@@ -20,6 +21,7 @@ SET kind = excluded.kind,
     client_info = excluded.client_info,
     capture_group = excluded.capture_group,
     run_id = coalesce(excluded.run_id, engine_executors.run_id),
+    run_binding = coalesce(excluded.run_binding, engine_executors.run_binding),
     updated_at = excluded.updated_at
 RETURNING *;
 

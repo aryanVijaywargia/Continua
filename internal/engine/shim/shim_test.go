@@ -30,7 +30,7 @@ const testTimeout = 20 * time.Second
 
 // continuaRequest is one request that the shim sent to continua.
 type continuaRequest struct {
-	// op is register, attach, begin, complete, abandon or catalog.
+	// op is register, attach, begin, complete, abandon, withdraw or catalog.
 	op   string
 	path string
 	body []byte
@@ -62,7 +62,9 @@ func newFakeContinua(t *testing.T) *fakeContinua {
 
 func (f *fakeContinua) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	op := map[string]string{"/v1/executors": "register", "/v1/calls:resolve": "begin"}[r.URL.Path]
-	for suffix, name := range map[string]string{"/attach": "attach", ":begin": "begin", ":complete": "complete", ":abandon": "abandon"} {
+	for suffix, name := range map[string]string{
+		"/attach": "attach", ":begin": "begin", ":complete": "complete", ":abandon": "abandon", ":withdraw": "withdraw",
+	} {
 		if strings.HasSuffix(r.URL.Path, suffix) {
 			op = name
 		}
@@ -152,7 +154,7 @@ func startShim(t *testing.T, f *fakeContinua, address string, configure ...func(
 	}
 	stderr, err := os.Create(s.stderr)
 	require.NoError(t, err)
-	cfg := &Config{Server: "toy", URL: address, Header: http.Header{}, Endpoint: f.URL, Stdin: inRead, Stdout: outWrite, Stderr: stderr}
+	cfg := &Config{Server: "toy", URL: address, Header: http.Header{}, Continua: Continua{Endpoint: f.URL}, Stdin: inRead, Stdout: outWrite, Stderr: stderr}
 	for _, c := range configure {
 		c(cfg)
 	}

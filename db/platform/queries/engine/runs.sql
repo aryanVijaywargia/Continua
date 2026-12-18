@@ -27,6 +27,14 @@ SELECT * FROM engine_runs
 WHERE trace_id = (SELECT traces.id FROM traces
                   WHERE traces.project_id = sqlc.arg(project_id) AND traces.trace_id = sqlc.arg(external_trace_id));
 
+-- name: GetRunByProcess :one
+-- The run of a `continua run` process, in any project: one that goes on before one that ended,
+-- then the newest.
+SELECT * FROM engine_runs
+WHERE process_pid = sqlc.arg(process_pid) AND process_start_time = sqlc.arg(process_start_time)
+ORDER BY status IN ('completed', 'failed', 'cancelled'), id DESC
+LIMIT 1;
+
 -- name: GetProjectRun :one
 SELECT * FROM engine_runs WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id);
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -13,6 +14,36 @@ import (
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
 )
+
+// RegisterExecutor stores the executor e. Without a RunID it gets the run of the nearest
+// `continua run` process in its process chain: an agent does not always give the
+// CONTINUA_RUN_ID of its environment to the MCP servers that it starts. Either run is fixed
+// for the executor.
+func RegisterExecutor(
+	ctx context.Context, engine *supervisor.Supervisor, e *journal.Executor,
+) (executor journal.Executor, err error) {
+	err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+		if e.RunID != nil {
+			if _, err := tx.Run(ctx, *e.RunID); err != nil {
+				return err
+			}
+			e.RunBinding = journal.RunBindingFixed
+		}
+		for i := 0; e.RunID == nil && i < len(e.PIDChain); i++ {
+			run, err := tx.RunByProcess(ctx, e.PIDChain[i])
+			if errors.Is(err, journal.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			e.RunID, e.RunBinding = &run.ID, journal.RunBindingFixed
+		}
+		executor, err = tx.RegisterExecutor(ctx, e)
+		return err
+	})
+	return executor, err
+}
 
 // CreateRun opens the live run r on the trace that tc names, or on a new one. A repeated
 // create with the same name and run key returns the first run.
@@ -101,43 +132,155 @@ func EndRun(
 	return run, err
 }
 
-// resolveRun returns the run that a call without a run id joins, and creates it when
-// there is none: the run that the baggage names, else the run of the caller's trace, else
-// the run that the executor is bound to, as long as it goes on.
+// idleWindow is how long the connection of an executor can be silent before its next call
+// starts a new run: a long-lived agent keeps one connection for days.
+const idleWindow = 10 * time.Minute
+
+// resolveRun returns the run that a call without a run id joins, and creates it when there
+// is none. Only what can name a run for sure comes before the fixed run of the executor. A
+// write that runs twice is worse than two pieces of work in one run, so in doubt the call
+// joins a run that is there. The first rule that applies decides:
 //
-// The process chain of the executor and the 10 minutes between calls that end a run
-// (design 2.2) are not here yet: they come with the identity of runs (#584).
-func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *Call) (journal.Run, error) {
-	if id, ok := c.Trace.runID(); ok {
-		return projectRun(ctx, tx, projectID, id)
+//  1. A begin that is sent again stays in its run.
+//  2. The run that the baggage names, in this project only.
+//  3. The run with an equal call of the pass whose outcome the pass does not know. Without an
+//     occurrence run, the call is answered with that run (RunChangedError): its answer settles
+//     the equal call, so only rule 1 finds the run again for a begin that is sent again.
+//  4. The run of the caller's trace.
+//  5. The fixed run of the executor: of CONTINUA_RUN_ID, or of the `continua run` process that
+//     started it.
+//  6. The run of the connection, unless it ended, or the call starts a new piece of work: after
+//     the idleWindow, or with a new trace (leavesConnection).
+//  7. A new run, on the caller's trace.
+//
+// The run key in the URL of the HTTP front (#585) comes between 5 and 6.
+func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *newCall) (journal.Run, error) {
+	c.unsettled = false
+	if c.OccurrenceRunID != nil {
+		if known, err := tx.KnowsCall(ctx, *c.OccurrenceRunID, c.ClientCallID); err != nil {
+			return journal.Run{}, err
+		} else if known {
+			return projectRun(ctx, tx, projectID, *c.OccurrenceRunID)
+		}
 	}
 	executor, err := tx.Executor(ctx, c.ExecutorID)
 	if err != nil {
 		return journal.Run{}, err
 	}
-	if traceID, _ := c.Trace.parent(); traceID != nil {
+	if id, ok := c.Trace.RunID(); ok {
+		run, err := projectRun(ctx, tx, projectID, id)
+		if err != nil {
+			return journal.Run{}, err
+		}
+		err = connect(ctx, tx, &executor, &run, journal.RunBindingContext)
+		return run, err
+	}
+	if run, err := unsettledRun(ctx, tx, projectID, c); !errors.Is(err, journal.ErrNotFound) {
+		c.unsettled = err == nil
+		return run, err
+	}
+	traceID, _ := c.Trace.parent()
+	if traceID != nil {
 		run, err := tx.RunByTrace(ctx, projectID, *traceID)
+		if err == nil {
+			err = connect(ctx, tx, &executor, &run, journal.RunBindingContext)
+		}
 		if !errors.Is(err, journal.ErrNotFound) {
 			return run, err
 		}
-		return createRun(ctx, tx, runOf(projectID, &executor), c.Trace, ingest.TraceNameFallback)
 	}
 	if executor.RunID != nil {
 		run, err := tx.Run(ctx, *executor.RunID)
 		if err != nil {
 			return journal.Run{}, err
 		}
-		if run.ProjectID == projectID && !ended(&run) {
+		if executor.RunBinding == journal.RunBindingFixed {
+			if run.ProjectID != projectID {
+				return journal.Run{}, fmt.Errorf("%w: start it with the CONTINUA_PROJECT of that run", ErrOtherProject)
+			}
+			return run, nil
+		}
+		leaves, err := leavesConnection(ctx, tx, &executor, &run, traceID != nil)
+		if err != nil {
+			return journal.Run{}, err
+		}
+		if run.ProjectID == projectID && !leaves {
 			return run, nil
 		}
 	}
-	run, err := createRun(ctx, tx, runOf(projectID, &executor), nil, ingest.TraceNameFallback)
+	run, err := createRun(ctx, tx, runOf(projectID, &executor), c.Trace, ingest.TraceNameFallback)
 	if err != nil {
 		return journal.Run{}, err
 	}
-	executor.RunID = &run.ID
-	_, err = tx.RegisterExecutor(ctx, &executor)
+	binding := journal.RunBindingConnection
+	if traceID != nil {
+		binding = journal.RunBindingContext
+	}
+	err = connect(ctx, tx, &executor, &run, binding)
 	return run, err
+}
+
+// unsettledRun returns the newest run of the project that has an equal call of the pass whose
+// outcome the pass does not know. There the call is denied, or gets the outcome; in another
+// run it would run beside the one that may have run.
+func unsettledRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *newCall) (journal.Run, error) {
+	runs, err := tx.UnsettledRuns(ctx, &journal.PassCall{PassID: c.PassID, Key: c.key})
+	if err != nil {
+		return journal.Run{}, err
+	}
+	for _, id := range runs {
+		run, err := projectRun(ctx, tx, projectID, id)
+		if !errors.Is(err, journal.ErrNotFound) {
+			return run, err
+		}
+	}
+	return journal.Run{}, journal.ErrNotFound
+}
+
+// connect makes the run the one of the executor's connection, which its next calls without
+// a trace context join. It does not replace a fixed run.
+func connect(
+	ctx context.Context, tx *journal.Tx, e *journal.Executor, run *journal.Run, binding journal.RunBinding,
+) error {
+	if e.RunBinding == journal.RunBindingFixed || ended(run) ||
+		e.RunID != nil && *e.RunID == run.ID && e.RunBinding == binding {
+		return nil
+	}
+	e.RunID, e.RunBinding = &run.ID, binding
+	_, err := tx.RegisterExecutor(ctx, e)
+	return err
+}
+
+// leavesConnection reports whether a call starts a new run and does not join run, the one of
+// its connection. newTrace is true when the call has a trace that no run has. The first such
+// trace gets its own run, so the calls are in the trace of the agent. The later ones do not:
+// an agent can start a trace for each call, and would get a run for each.
+//
+// A call that still runs does not keep the run: the server does not know the ones that the
+// agent cancelled, and their steps run until the executor is gone. Their results still go to
+// the run that they are in.
+//
+// A run from a trace context has no idle time for the calls without one: an earlier pass can
+// have left a write in doubt there, which only this run shows. The price is that such a
+// connection keeps all its calls without a new trace in one run, however many days it lives.
+func leavesConnection(
+	ctx context.Context, tx *journal.Tx, e *journal.Executor, run *journal.Run, newTrace bool,
+) (bool, error) {
+	if ended(run) || newTrace && e.RunBinding == journal.RunBindingConnection {
+		return true, nil
+	}
+	if !newTrace && e.RunBinding == journal.RunBindingContext {
+		return false, nil
+	}
+	last := run.CreatedAt
+	if run.LastCallAt != nil {
+		last = *run.LastCallAt
+	}
+	if tx.Now().Sub(last) < idleWindow {
+		return false, nil
+	}
+	end, err := tx.LastStepEnd(ctx, run.ID)
+	return tx.Now().Sub(end) >= idleWindow, err
 }
 
 // runOf returns a new run for the calls of an executor. Its name is the agent's, which
@@ -145,6 +288,9 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *Cal
 func runOf(projectID uuid.UUID, e *journal.Executor) *journal.Run {
 	run := &journal.Run{
 		ProjectID: projectID, Origin: journal.RunOriginGateway, Name: string(e.Kind), CaptureGroup: e.CaptureGroup,
+	}
+	if e.CaptureGroup != nil && *e.CaptureGroup == UnknownAgent {
+		run.CaptureGroup = nil
 	}
 	if e.Kind == journal.ExecutorKindSDK {
 		run.Origin = journal.RunOriginSDK

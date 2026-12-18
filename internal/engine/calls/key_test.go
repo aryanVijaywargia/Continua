@@ -117,7 +117,7 @@ func TestTraceContextRunID(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, ok := (&TraceContext{Baggage: tt.baggage}).runID()
+			got, ok := (&TraceContext{Baggage: tt.baggage}).RunID()
 			assert.Equal(t, tt.valid, ok)
 			if tt.valid {
 				assert.Equal(t, id, got)

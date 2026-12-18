@@ -211,6 +211,23 @@ func resultLine(id, result json.RawMessage) []byte {
 	return encodeLine(&response{JSONRPC: "2.0", ID: id, Result: result})
 }
 
+// withNote adds a text for the model to a recorded tool result.
+func withNote(result json.RawMessage, note string) json.RawMessage {
+	var fields map[string]any
+	dec := json.NewDecoder(bytes.NewReader(result))
+	dec.UseNumber()
+	if dec.Decode(&fields) != nil || fields == nil {
+		return result // no tool result
+	}
+	content, _ := fields["content"].([]any)
+	fields["content"] = append(content, textContent{Type: "text", Text: note})
+	noted, err := json.Marshal(fields)
+	if err != nil {
+		return result
+	}
+	return noted
+}
+
 // errorLine answers the request id with a JSON-RPC error.
 func errorLine(id json.RawMessage, code int, text string) []byte {
 	return encodeLine(&response{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: text}})

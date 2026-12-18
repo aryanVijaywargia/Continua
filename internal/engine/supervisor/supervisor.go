@@ -117,6 +117,8 @@ type Supervisor struct {
 	// attached counts the attachments of each executor that has one, and marking the
 	// drops of each executor whose steps are not marked yet.
 	attached, marking map[string]int
+	// groups has the capture group of each executor with an attachment and a group.
+	groups map[string]string
 	// changed is closed, and replaced, when the liveness of an executor may have changed.
 	changed chan struct{}
 }
@@ -131,6 +133,7 @@ func New(db *sqlite.Store, grace time.Duration) *Supervisor {
 		starting: make(chan struct{}, 1),
 		attached: make(map[string]int),
 		marking:  make(map[string]int),
+		groups:   make(map[string]string),
 		changed:  make(chan struct{}),
 	}
 	s.stopping, s.stop = context.WithCancel(context.Background())
@@ -306,7 +309,8 @@ func (s *Supervisor) Attach(ctx context.Context, executorID string) (detach func
 	if err != nil {
 		return nil, err
 	}
-	if _, err := reads.Executor(ctx, executorID); err != nil {
+	executor, err := reads.Executor(ctx, executorID)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.Start(ctx); err != nil {
@@ -315,6 +319,9 @@ func (s *Supervisor) Attach(ctx context.Context, executorID string) (detach func
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.attached[executorID]++
+	if executor.CaptureGroup != nil {
+		s.groups[executorID] = *executor.CaptureGroup
+	}
 	s.broadcast()
 	return sync.OnceFunc(func() { s.detach(executorID) }), nil
 }
@@ -322,6 +329,9 @@ func (s *Supervisor) Attach(ctx context.Context, executorID string) (detach func
 func (s *Supervisor) detach(executorID string) {
 	s.mu.Lock()
 	decrement(s.attached, executorID)
+	if s.attached[executorID] == 0 {
+		delete(s.groups, executorID)
+	}
 	mark := s.attached[executorID] == 0 && s.graceOver
 	if mark {
 		s.marking[executorID]++
@@ -444,6 +454,18 @@ func (s *Supervisor) liveness(executorID string) Liveness {
 	default:
 		return LivenessGone
 	}
+}
+
+// LiveInGroup returns the executors of the capture group that hold an attachment.
+func (s *Supervisor) LiveInGroup(group string) (executorIDs []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, g := range s.groups {
+		if g == group {
+			executorIDs = append(executorIDs, id)
+		}
+	}
+	return executorIDs
 }
 
 // AwaitLiveness starts the engine and waits until it knows whether the executor is live

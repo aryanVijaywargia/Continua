@@ -152,12 +152,7 @@ func (m *model) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
 //	CONTINUA_MODEL_SEEDS=1000 go test ./internal/engine/calls -run TestRandomPrograms -timeout 30m
 func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 	t.Parallel()
-	seeds := uint64(20)
-	if n := os.Getenv("CONTINUA_MODEL_SEEDS"); n != "" {
-		var err error
-		seeds, err = strconv.ParseUint(n, 10, 64)
-		require.NoError(t, err)
-	}
+	seeds := modelSeeds(t)
 	for _, mode := range []modelMode{
 		{name: "results are lost", retries: 2, restart: true},
 		{name: "late results", late: true, restart: true},
@@ -514,4 +509,16 @@ func (m *model) resend(c *modelCall) {
 	// Its call then still runs, and gets the same answer.
 	m.require(answer.Action != calls.ActionExecute || before == journal.StepStatusRunning, "%s was %s and runs again", c.ClientCallID, before)
 	m.require(c.action != calls.ActionDeny || answer.Action == calls.ActionDeny, "%s was denied, and is now %s", c.ClientCallID, answer.Action)
+}
+
+// modelSeeds returns the number of seeds of a random test: 20, or CONTINUA_MODEL_SEEDS.
+func modelSeeds(t *testing.T) uint64 {
+	t.Helper()
+	v := os.Getenv("CONTINUA_MODEL_SEEDS")
+	if v == "" {
+		return 20
+	}
+	n, err := strconv.ParseUint(v, 10, 64)
+	require.NoError(t, err)
+	return n
 }

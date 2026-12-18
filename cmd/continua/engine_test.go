@@ -71,6 +71,35 @@ var testPrograms = map[string]func(){
 		main()
 	},
 	"toy": toyMCPServer,
+	// The real `continua run`. The first argument of the process is the program that its
+	// command runs, when the command is this program again.
+	"run": func() {
+		if err := os.Setenv(testProgramEnv, os.Args[1]); err != nil {
+			panic(err)
+		}
+		os.Args = append([]string{"continua", "run"}, os.Args[2:]...)
+		main()
+	},
+	// An agent whose shim has the pipes of the test, which are the files 3 and 4.
+	"next agent": func() {
+		self, err := os.Executable()
+		if err != nil {
+			panic(err)
+		}
+		cmd := exec.Command(self, os.Args[1:]...)
+		cmd.Env = append(os.Environ(), testProgramEnv+"=wrap")
+		in, out := os.NewFile(3, "in"), os.NewFile(4, "out")
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, os.Stderr
+		if err := cmd.Start(); err != nil {
+			panic(err)
+		}
+		_, _ = in.Close(), out.Close() // or the test does not see that the shim closes them
+		_ = cmd.Wait()
+		os.Exit(cmd.ProcessState.ExitCode())
+	},
+	"agent":    toyAgent,
+	"sessions": sessionsAgent,
+	"command":  toyCommand,
 }
 
 // testProcess is a running program of testPrograms.
@@ -93,10 +122,17 @@ func startProcess(t *testing.T, env []string, program string, args ...string) *t
 	// Without the option in GORACE, each process with the race detector sleeps for a second
 	// when it ends.
 	cmd.Env = append(append(os.Environ(), testProgramEnv+"="+program, "GORACE=atexit_sleep_ms=0 "+os.Getenv("GORACE")), env...)
+	return startCommand(t, cmd)
+}
+
+// startCommand starts cmd. It is killed when the test ends.
+func startCommand(t *testing.T, cmd *exec.Cmd) *testProcess {
+	t.Helper()
 	// A process that this one started can live longer, with the same standard error.
 	cmd.WaitDelay = time.Second
 	p := &testProcess{cmd: cmd}
 	cmd.Stderr = io.MultiWriter(t.Output(), &p.stderr)
+	var err error
 	p.stdin, err = cmd.StdinPipe()
 	require.NoError(t, err)
 	p.stdout, err = cmd.StdoutPipe()

@@ -57,7 +57,11 @@ Environment:
   CONTINUA_ENDPOINT    URL of the Continua server (default http://localhost:8080)
   CONTINUA_PROJECT     Project of the runs (default: the project "default")
   CONTINUA_AUTH_TOKEN  Token of a Continua server that needs one
-  CONTINUA_RUN_ID      Run of the calls (default: a new run for each start of this command)`,
+  CONTINUA_RUN_ID      Run of the calls; "continua run" sets it
+
+Without CONTINUA_RUN_ID the calls join the run of a "continua run" that started the agent.
+Without one, each start of this command is a new run, and so is the first call after 10
+minutes without a call. The trace context of a call can name another run.`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, argv []string) error {
 			cfg, err := wrapConfig(name, address, headers, argv)
@@ -131,17 +135,14 @@ func wrapConfig(name, address string, headers, argv []string) (*shim.Config, err
 	}
 	cfg := &shim.Config{
 		Server: name, Argv: argv, URL: address, Header: http.Header{},
-		Endpoint: os.Getenv("CONTINUA_ENDPOINT"), Project: os.Getenv("CONTINUA_PROJECT"),
-		AuthToken: os.Getenv("CONTINUA_AUTH_TOKEN"), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
+		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 	}
-	if cfg.Endpoint == "" {
-		cfg.Endpoint = "http://localhost:8080"
+	var err error
+	if cfg.Continua, err = continuaServer(); err != nil {
+		return nil, err
 	}
-	for _, setting := range [][2]string{{"CONTINUA_ENDPOINT", cfg.Endpoint}, {"--url", cfg.URL}} {
-		u, err := url.Parse(setting[1])
-		if setting[1] != "" && (err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "") {
-			return nil, fmt.Errorf("%s is not an http:// or https:// URL", setting[0])
-		}
+	if address != "" && !isHTTP(address) {
+		return nil, errors.New("--url is not an http:// or https:// URL")
 	}
 	for _, header := range headers {
 		key, value, found := strings.Cut(header, ":")
@@ -165,19 +166,38 @@ func wrapConfig(name, address string, headers, argv []string) (*shim.Config, err
 		}
 		cfg.Header.Add(key, value)
 	}
-	for _, setting := range [][2]string{{"CONTINUA_AUTH_TOKEN", cfg.AuthToken}, {"CONTINUA_PROJECT", cfg.Project}} {
-		if !httpguts.ValidHeaderFieldValue(setting[1]) {
-			return nil, fmt.Errorf("%s has a character that an HTTP header does not allow", setting[0])
-		}
-	}
-	if id := os.Getenv("CONTINUA_RUN_ID"); id != "" {
+	if id := os.Getenv(shim.RunIDVariable); id != "" {
 		run, err := uuid.Parse(id)
 		if err != nil {
-			return nil, fmt.Errorf("CONTINUA_RUN_ID is not the id of a run: %w", err)
+			return nil, fmt.Errorf("%s is not the id of a run: %w", shim.RunIDVariable, err)
 		}
 		cfg.RunID = &run
 	}
 	return cfg, nil
+}
+
+// continuaServer reads the settings of the server from the environment.
+func continuaServer() (shim.Continua, error) {
+	to := shim.Continua{
+		Endpoint: os.Getenv("CONTINUA_ENDPOINT"), Project: os.Getenv("CONTINUA_PROJECT"), AuthToken: os.Getenv("CONTINUA_AUTH_TOKEN"),
+	}
+	if to.Endpoint == "" {
+		to.Endpoint = "http://localhost:8080"
+	}
+	if !isHTTP(to.Endpoint) {
+		return shim.Continua{}, errors.New("CONTINUA_ENDPOINT is not an http:// or https:// URL")
+	}
+	for _, setting := range [][2]string{{"CONTINUA_AUTH_TOKEN", to.AuthToken}, {"CONTINUA_PROJECT", to.Project}} {
+		if !httpguts.ValidHeaderFieldValue(setting[1]) {
+			return shim.Continua{}, fmt.Errorf("%s has a character that an HTTP header does not allow", setting[0])
+		}
+	}
+	return to, nil
+}
+
+func isHTTP(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // exitError ends the process with this code and without a message.

@@ -127,6 +127,7 @@ POST /v1/runs/{id}/calls/{seq}:abandon (the call did not go upstream)
 PUT  /v1/runs/{id}/tool-catalogs/{server}
 GET  /v1/runs/{id}/tool-catalogs/{server}
 POST /v1/calls:resolve                 (a begin that finds or opens the run)
+POST /v1/calls:withdraw                (a begin without an answer, after the session ended)
 GET  /v1/payloads/{sha256}
 POST /v1/executors
 GET  /v1/executors/{id}
@@ -152,10 +153,34 @@ Know these limits:
   result, and the call does not run. You cannot settle such a step yourself yet: when no
   result arrives, the call stays denied in this run, also when you start the agent again. For
   an SDK step, this is so for each write with the same step name.
+- **One agent process is one pass.** An agent can open an MCP session for each call. All
+  sessions of one agent process are one pass: a result that one of them got is used up for all
+  of them, and each further equal write runs. When a session ends, or the agent cancels a call,
+  before the agent got the result, the next equal call gets this result with a note that the
+  call did not run. When `continua mcp wrap` itself is killed between the record of a result
+  and the answer, the next equal call runs again.
 - **A new pass gets recorded results only until it runs the call itself.** When you start an
-  agent again in a run, each call first gets the result that an earlier pass left for it.
-  After the agent ran a call itself, each further equal call runs too. So two agents that
-  work in one run at the same time do not get each other's later results.
+  agent again in a run, each call first gets the result that an earlier agent left for it, but
+  only when that agent is gone. After the agent ran a call itself, each further equal call
+  runs too. So two agents that work in one run at the same time do not get each other's later
+  results.
+- **Two agents in one `continua run` share their results.** When one agent ends and another
+  one starts in the same run, the second one gets the recorded results of the first one for
+  its equal calls. Start each agent with a `continua run` of its own, also inside of the first
+  one, when they do different work.
+- **When Continua cannot tell the agents apart, the agent hears it.** `continua mcp wrap` finds
+  the agent at the other end of its standard input, also behind `sh`, `npx`, `uvx` and `env`.
+  Some processes look the same as an agent that a script starts again: a program that the
+  agent starts for each session between itself and the command, such as an MCP proxy, and an
+  agent whose input and output are both pipes of its own, such as
+  `cat prompt.txt | claude -p | tee log` in a script, or the CLI that an agent SDK starts. On
+  Windows, and when Continua may not read a process, it does not find the agent at all: then
+  each MCP session is a pass of its own. A call that can get an earlier result is denied first:
+  "This call did not run. An equal call in this MCP session gets the recorded result, and one
+  in a new session can be denied again. Make the call again." With a program for each session,
+  or with a session for each call on Windows, each equal write after the first one is denied.
+  On Windows, keep one MCP session for each start of the agent. `continua run` does not help
+  there: it puts the sessions in one run, but cannot tell them apart.
 - **Each SDK step needs its own name.** Steps with one name are told apart by their
   arguments, or else by their number. When a new pass calls them in another order and a step
   got the result of another one, the server marks it as `diverged` and denies the other one.
@@ -188,20 +213,28 @@ configuration, in front of the command of the MCP server:
 }
 ```
 
-Some clients give an MCP server only a few variables of their environment, so set the
-`CONTINUA_*` variables in `env`.
+Some clients give an MCP server only a few variables of their environment, so set
+`CONTINUA_ENDPOINT`, `CONTINUA_PROJECT` and `CONTINUA_AUTH_TOKEN` in `env` when you need them.
 
 - **Every message passes as it is.** Only `tools/call` waits until Continua has the call, and
-  its result until Continua has that. Each call is a step and a span. One start of the command
-  is one run, or the run in `CONTINUA_RUN_ID`.
+  its result until Continua has that. Each call is a step and a span of a run: see
+  [The run of a call](#the-run-of-a-call).
 - **A call goes to the MCP server once.** When Continua restarts during a call, the agent gets
   the result, and the command records it when Continua is back. When the MCP server dies during
   a call, the agent gets an error that says that the call may have run. When the answer of
   Continua is lost before a call, the call does not go to the MCP server. The agent can make the
   same call again, and gets the recorded result if an earlier start of the command made it.
+  When the session ends before that answer, the command withdraws the call. Then the next equal
+  call of the agent gets the recorded result, and a step that did not run becomes `abandoned`.
 - **The end of the agent.** The calls that run are `in_doubt` at once, so the next agent on the
   same run does not repeat them. The command waits up to 30 seconds for their results and
-  records them.
+  records them. It also withdraws the calls that have no answer from Continua yet. So when
+  Continua does not answer, the command can end up to 30 seconds after the end of its input.
+  After a signal it ends in less than 2 seconds.
+- **Signals of `continua run`.** It passes each signal on to the command, but cannot see who
+  sent it. A SIGINT or SIGQUIT that you send with `kill` to `continua run` alone, while it is in
+  the foreground of a terminal, does not reach the command. A signal that you send to the whole
+  process group reaches the command twice.
 - **Signals.** After SIGINT, SIGTERM or SIGHUP the MCP server and the processes that it started
   end in less than 2 seconds, and after a second signal at once. When the command itself is
   killed (SIGKILL), its MCP server gets a SIGTERM on Linux. On macOS and Windows only the input
@@ -230,6 +263,58 @@ Some clients give an MCP server only a few variables of their environment, so se
 
 `--url` works with Streamable HTTP servers, not with the older HTTP+SSE transport. It does
 not do an OAuth login: give the token with `--header`.
+
+### Record an agent as one run
+
+`continua run` runs a command as one run. The tool calls of every MCP server that the agent
+starts with `continua mcp wrap` are in this run:
+
+```bash
+continua run -- claude
+continua run --name nightly -- python agent.py
+```
+
+- **The command does not change.** It keeps the terminal, its input and output, its signals,
+  job control (Ctrl-Z and `fg`) and its exit code.
+- **The run ends with the command.** It is `completed` after the exit code 0, `cancelled` after
+  a signal such as Ctrl-C, and `failed` after any other end. When Continua restarts at that
+  moment, `continua run` waits up to 5 seconds for it. A run stays open when Continua is gone
+  for longer, or when `continua run` itself is killed (SIGKILL).
+- **Without Continua the command still runs.** The standard error says that the run is not
+  recorded.
+- **Each `continua run` is a new run,** also inside of another one. It does not start when you
+  set `CONTINUA_RUN_ID` yourself. To start an agent again in the same run, start it inside of
+  the command: `continua run -- ./retry.sh`. Two different agents in one run share their
+  results, so give each one its own `continua run`.
+- **The project.** The run is in the project of `CONTINUA_PROJECT`. A `continua mcp wrap` that
+  the agent gives no `CONTINUA_PROJECT` uses the project of the run that it finds by its
+  processes.
+- **Secrets.** Continua stores the command in the same form as that of an MCP server, with
+  `[HIDDEN]` in place of what can be a secret, and the working directory.
+
+### The run of a call
+
+Continua finds the run of each call. The first of these rules that applies decides:
+
+1. The run that the call names with the entry `continua.run` in the `baggage` of its `_meta`.
+2. When the agent does not know the outcome of an equal write yet, the run of that write. So a
+   new run never hides a call that may have run. This rule has no time limit: an equal write
+   in another conversation of the same agent process, for example days later in a desktop
+   client, goes to that run and is denied until the outcome is known.
+3. The run of the trace in the `traceparent` of its `_meta`.
+4. The run of `continua run`. `CONTINUA_RUN_ID` has it. Many clients do not give this variable
+   to an MCP server, so `continua mcp wrap` also sends the process IDs and the start times of the
+   processes that started it, and Continua compares them with those of each `continua run`. It
+   does this only for a client on the same machine, and on macOS and Linux. It does not find the
+   run when a process between the two has ended.
+5. The run of the last call of the same `continua mcp wrap`. After 10 minutes without a call the
+   next one starts a new run. But a run that rule 1 or rule 3 found, or that started with a
+   trace, keeps the calls without a trace for as long as `continua mcp wrap` runs.
+6. A new run.
+
+A trace that has no run gets one only when it is the first trace of a connection. An agent that
+starts a trace for each call does not get a run for each call. Runs of one agent process have
+the same `capture_group`. A call cannot join a run of another project, and not one that ended.
 
 ## Contracts and generation
 

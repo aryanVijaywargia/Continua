@@ -106,10 +106,11 @@ func newEngineServer(t *testing.T, path string) (*Server, http.Handler) {
 	return server, newProjectRouter(server, db)
 }
 
-// call sends body to the route and returns the response.
+// call sends body to the route, from this machine, and returns the response.
 func call(router http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "127.0.0.1:52100"
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
@@ -169,6 +170,11 @@ func TestRegisterExecutorRefusesABadRequest(t *testing.T) {
 		{
 			"unknown run", `{"executor_id":"s","kind":"shim","cwd":"/w","pid_chain":[],"run_id":"` + uuid.NewString() + `"}`,
 			"not_found", http.StatusNotFound,
+		},
+		{
+			"too many processes", `{"executor_id":"s","kind":"shim","cwd":"/w","pid_chain":[` +
+				strings.Repeat(`{"pid":1,"start_time":1},`, 64) + `{"pid":1,"start_time":1}]}`,
+			"invalid_request", http.StatusBadRequest,
 		},
 	} {
 		rec := call(router, http.MethodPost, "/v1/executors", tt.body)
@@ -324,6 +330,7 @@ func TestServerWithoutEngineV2(t *testing.T) {
 		{http.MethodPut, run + "/tool-catalogs/github"},
 		{http.MethodGet, run + "/tool-catalogs/github"},
 		{http.MethodPost, "/v1/calls:resolve"},
+		{http.MethodPost, "/v1/calls:withdraw"},
 		{http.MethodGet, "/v1/payloads/" + strings.Repeat("ab", 32)},
 	} {
 		rec := call(router, route[0], route[1], `{}`)
@@ -359,7 +366,10 @@ func TestEngineV2ErrorCodes(t *testing.T) {
 		{journal.ErrTraceHasRun, http.StatusConflict, "trace_has_run"},
 		{calls.ErrInvalidCall, http.StatusBadRequest, "invalid_request"},
 		{calls.ErrRunEnded, http.StatusConflict, "run_ended"},
+		{&calls.RunChangedError{}, http.StatusConflict, "run_changed"},
+		{calls.ErrOtherProject, http.StatusConflict, "run_in_other_project"},
 		{calls.ErrNotAttached, http.StatusConflict, "executor_not_attached"},
+		{calls.ErrAttached, http.StatusConflict, "executor_attached"},
 		{calls.ErrCallIDReused, http.StatusConflict, "client_call_id_reused"},
 		{calls.ErrNotHeld, http.StatusConflict, "call_not_held"},
 		{journal.ErrPayloadTooLarge, http.StatusRequestEntityTooLarge, "payload_too_large"},

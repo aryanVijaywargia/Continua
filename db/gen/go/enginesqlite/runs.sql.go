@@ -295,6 +295,53 @@ func (q *Queries) GetRunByKey(ctx context.Context, arg GetRunByKeyParams) (Engin
 	return i, err
 }
 
+const getRunByProcess = `-- name: GetRunByProcess :one
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+WHERE process_pid = ?1 AND process_start_time = ?2
+ORDER BY status IN ('completed', 'failed', 'cancelled'), id DESC
+LIMIT 1
+`
+
+type GetRunByProcessParams struct {
+	ProcessPid       *int64
+	ProcessStartTime *int64
+}
+
+// The run of a `continua run` process, in any project: one that goes on before one that ended,
+// then the newest.
+func (q *Queries) GetRunByProcess(ctx context.Context, arg GetRunByProcessParams) (EngineRun, error) {
+	row := q.queryRow(ctx, q.getRunByProcessStmt, getRunByProcess, arg.ProcessPid, arg.ProcessStartTime)
+	var i EngineRun
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Origin,
+		&i.Name,
+		&i.RunKey,
+		&i.Status,
+		&i.Mode,
+		&i.SourceRunID,
+		&i.ReplayThroughSeq,
+		&i.ReplayReleased,
+		&i.Overrides,
+		&i.CaptureGroup,
+		&i.Launch,
+		&i.ProcessPid,
+		&i.ProcessStartTime,
+		&i.PolicyVersion,
+		&i.ToolCatalogRef,
+		&i.TraceID,
+		&i.SessionID,
+		&i.OutputRef,
+		&i.Error,
+		&i.LastCallAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
 const getRunByTraceID = `-- name: GetRunByTraceID :one
 SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
 WHERE trace_id = (SELECT traces.id FROM traces

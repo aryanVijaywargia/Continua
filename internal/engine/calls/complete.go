@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -25,6 +26,10 @@ type Completion struct {
 	// OutcomeUnknown is true for an Error that does not say whether the call ran: the
 	// upstream died before it answered, or the connection broke.
 	OutcomeUnknown bool
+	// Undelivered is true when the agent does not get this end of the call, because its MCP
+	// session ended first. Nil is for a caller that does not say: then a step that is in doubt
+	// because its executor is gone counts as undelivered.
+	Undelivered *bool
 }
 
 // Complete records the end of a step of the project's run and closes its span. A
@@ -37,7 +42,8 @@ type Completion struct {
 //
 // A write whose outcome is unknown becomes in_doubt. Its span stays open, as that of each
 // step in doubt, until the step is settled. The pass then counts as denied for the call: when
-// the outcome arrives, the next equal call of the pass gets it.
+// the outcome arrives, the next equal call of the pass gets it. An undelivered end does the
+// same: the agent can live on, and make the call again in another session.
 //
 // A caller that abandoned the step and then completes it contradicts itself. The step stays
 // abandoned, and Complete logs a warning: the call went upstream, and the journal says that
@@ -81,6 +87,15 @@ func Complete(
 			return err
 		}
 		st = held
+		undelivered := st.Status == journal.StepStatusInDoubt && engine.Liveness(*st.ExecutorID) != supervisor.LivenessLive
+		if c.Undelivered != nil {
+			undelivered = *c.Undelivered
+		}
+		if undelivered {
+			if err := tx.DenyCall(ctx, &st, c.ClientCallID, *st.PassID); err != nil {
+				return err
+			}
+		}
 		if hasOutcome(&st) {
 			return nil
 		}
@@ -149,20 +164,102 @@ func Abandon(
 			// The caller completed the step with an unknown outcome, so it sent the call.
 			return fmt.Errorf("step %d of run %s went upstream: %w", seq, runID, ErrNotHeld)
 		}
-		now := tx.Now()
-		st.Status, st.EndedAt = journal.StepStatusAbandoned, &now
-		if st, err = tx.UpdateStep(ctx, &st); err != nil {
-			return err
-		}
-		if err := tx.DropPassCall(ctx, &st); err != nil {
-			return err
-		}
-		message := "The call did not go upstream."
-		return tx.UpdateStepSpan(ctx, run.TraceID, st.SpanID, &journal.SpanState{
-			Status: spanFailed, StatusMessage: &message, StartTime: *st.StartedAt, EndTime: &now,
-		})
+		st, err = abandon(ctx, tx, &run, &st)
+		return err
 	})
 	return st, err
+}
+
+// abandon makes a running or in_doubt step abandoned, and closes its span.
+func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step) (journal.Step, error) {
+	now := tx.Now()
+	st.Status, st.EndedAt = journal.StepStatusAbandoned, &now
+	updated, err := tx.UpdateStep(ctx, st)
+	if err != nil {
+		return journal.Step{}, err
+	}
+	if err := tx.DropPassCall(ctx, &updated); err != nil {
+		return journal.Step{}, err
+	}
+	message := "The call did not go upstream."
+	return updated, tx.UpdateStepSpan(ctx, run.TraceID, updated.SpanID, &journal.SpanState{
+		Status: spanFailed, StatusMessage: &message, StartTime: *updated.StartedAt, EndTime: &now,
+	})
+}
+
+// withdrawWait is how long Withdraw waits for the end of the attachment of the executor. The
+// executor ends it before it withdraws a call, and the server sees that end a little later, as
+// for leaveWait.
+const withdrawWait = time.Second
+
+// Withdraw records that the agent did not get the answer to the begin of the call with this
+// id, whatever that answer was, and that the call did not go upstream. The executor lost
+// that answer, or it came after the end of the MCP session, and the executor has no
+// attachment to send the begin again. A step that the call holds without an outcome is
+// abandoned. A recorded result that the call got goes back to its pass, which counts as
+// denied for it, as after an undelivered end: the next equal call of the pass gets it. A
+// denial already makes the pass owed. A call without a step, or one that another pass took
+// over, leaves nothing to do. A repeated request changes nothing.
+//
+// The executor must hold no attachment. While it does, a begin of the call can still come, and
+// take what the withdrawal gave back. After the end of the attachment the server answers no
+// begin of the executor, so what it answered before is final. Withdraw waits for that end up
+// to withdrawWait, and during the start grace.
+func Withdraw(ctx context.Context, engine *supervisor.Supervisor, projectID uuid.UUID, executorID, clientCallID string) error {
+	if executorID == "" || clientCallID == "" {
+		return fmt.Errorf("%w: executor_id and client_call_id are required", ErrInvalidCall)
+	}
+	until := time.Now().Add(withdrawWait)
+	for {
+		liveness, err := engine.AwaitLiveness(ctx, executorID)
+		if err != nil {
+			return err
+		}
+		if liveness == supervisor.LivenessLive {
+			if detached, err := engine.AwaitDetach(ctx, []string{executorID}, until); err != nil {
+				return err
+			} else if !detached {
+				return fmt.Errorf("executor %q: %w", executorID, ErrAttached)
+			}
+			continue // and wait for the marking of its steps
+		}
+		gone := false
+		err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+			// In the transaction, as in begin: no begin of the executor comes after this.
+			if gone = engine.Liveness(executorID) == supervisor.LivenessGone; !gone {
+				return nil
+			}
+			held, err := tx.StepsOfCall(ctx, executorID, clientCallID)
+			if err != nil {
+				return err
+			}
+			for i := range held {
+				if err := withdraw(ctx, tx, projectID, &held[i], clientCallID); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil || gone {
+			return err
+		}
+	}
+}
+
+// withdraw gives back the outcome of a step that the call holds, or abandons the step.
+func withdraw(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, st *journal.Step, clientCallID string) error {
+	run, err := projectRun(ctx, tx, projectID, st.RunID)
+	if err != nil {
+		return err
+	}
+	switch {
+	case hasOutcome(st):
+		return tx.DenyCall(ctx, st, clientCallID, *st.PassID)
+	case (st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt) && st.Error == nil:
+		_, err := abandon(ctx, tx, &run, st)
+		return err
+	}
+	return nil // abandoned, or completed with an unknown outcome: it went upstream
 }
 
 // heldStep returns the step of the project's run that the call with this id holds. With

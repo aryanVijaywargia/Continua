@@ -1222,7 +1222,9 @@ type AnalyticsQueryResponse struct {
 
 // BindRunRequest defines model for BindRunRequest.
 type BindRunRequest struct {
-	// Launch The command that started the agent. The server stores no environment value.
+	// Launch The command that started the agent, for people to read. `continua run` sends only the
+	// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+	// which can hold a secret. It sends no value of the environment.
 	Launch *RunLaunch `json:"launch,omitempty"`
 
 	// Process One process. The start time tells a process apart from a later one with the same pid.
@@ -1255,21 +1257,39 @@ type CallBeginRequest struct {
 	Kind      CallKind `json:"kind"`
 
 	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
-	// call key, plus one. It starts again at 1 in a new pass. The server does not
-	// count it. A denied call counts too. A call that the caller abandoned does not:
-	// an agent makes it again, and a later pass makes the two once.
+	// call key, plus one. It starts again at 1 in a new pass. The MCP sessions of one
+	// pass do not know of each other, so each can count its own calls. The server does
+	// not count it. A denied call counts too. A call that the caller abandoned does not:
+	// an agent makes it again, and a later pass makes the two once. In a new run the
+	// pass has no earlier call, so it starts again at 1 there too.
 	//
 	// A caller that compares arguments in its own way, such as by their text, can
 	// count other numbers than by the `args_hash` of the server. A new pass still gets
 	// each recorded result once.
 	Occurrence int32 `json:"occurrence"`
 
-	// PassId One pass of a caller over the run, such as one shim process or one SDK attempt.
-	// Each pass has its own executor: the server resumes the steps of a pass only
-	// after the attachment of its executor ended, so a new pass with the executor of
-	// the earlier one runs all its calls again. A program that starts its next pass
-	// itself closes the attachment of the last one first. beginCall then waits up to
-	// 250 ms for the server to see that; an explicit detach is future work.
+	// OccurrenceRunId The run for which the caller counted `occurrence`. When the call belongs to
+	// another run, it gets `409` with code `run_changed` and makes no step (see
+	// resolveCall). Without it, the server takes `occurrence` as it is, except for a
+	// call that joins the run of an unsettled equal call: that one gets `run_changed`.
+	OccurrenceRunId *openapi_types.UUID `json:"occurrence_run_id,omitempty"`
+
+	// PassId One life of the agent: one agent process, from its start to its end, or one SDK
+	// attempt. Every MCP session of that process sends the same `pass_id`, each with
+	// its own executor, because an agent can open a session for each call. What one of
+	// them got is used up for all. An agent that starts again has a new `pass_id`.
+	//
+	// No two passes have the same `pass_id`, also not in different runs: the server
+	// looks for the calls of a pass that are `in_doubt` in all runs. A process ID is
+	// not enough, because the system uses it again. A shim makes a UUID from the
+	// process ID, the start time and the boot of the machine. When it does not find
+	// the agent, it sends its `executor_id`, and `unknown` as its `capture_group`.
+	//
+	// The server resumes the steps of a pass only after the attachments of its
+	// executors ended, so a new pass with an executor of the earlier one runs all its
+	// calls again. A program that starts its next pass itself closes the attachments
+	// of the last one first. beginCall then waits up to 250 ms for the server to see
+	// that; an explicit detach is future work.
 	PassId string `json:"pass_id"`
 
 	// Server The MCP server name. Required for kind `mcp`.
@@ -1307,7 +1327,10 @@ type CallBeginResponse struct {
 	// IsError For `replay`. The recorded error flag.
 	IsError *bool `json:"is_error,omitempty"`
 
-	// Reason For `deny`. Why the call does not run.
+	// Reason For `deny`: why the call does not run. For `replay`: that the result is the one of
+	// an earlier call of this pass. The caller shows it to the agent with the result,
+	// because the agent can have wanted a new call. Without it the result is the history
+	// of an earlier agent.
 	Reason *string `json:"reason,omitempty"`
 
 	// Result For `replay`. The recorded result (any valid JSON).
@@ -1353,10 +1376,24 @@ type CallCompleteRequest struct {
 	// Result The full upstream result (any valid JSON). The journal keeps the start of one
 	// over 8 MiB. `null` is a result too, but with an `error` it counts as no result.
 	Result interface{} `json:"result,omitempty"`
+
+	// Undelivered True when the agent does not get this end of the call, because its MCP session
+	// ended first. The next equal call of the pass, in any session, then gets it and
+	// does not run. Send it again with `true` when the session ends after the step was
+	// completed and before the answer is written, also for a step that answered
+	// `replay`. Without it, the server takes a step as undelivered that is `in_doubt`
+	// because the attachment of its executor ended.
+	Undelivered *bool `json:"undelivered,omitempty"`
 }
 
 // CallKind defines model for CallKind.
 type CallKind string
+
+// CallWithdrawRequest defines model for CallWithdrawRequest.
+type CallWithdrawRequest struct {
+	ClientCallId string `json:"client_call_id"`
+	ExecutorId   string `json:"executor_id"`
+}
 
 // ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
 type ClientInfo struct {
@@ -1481,7 +1518,9 @@ type CreateRunRequest struct {
 	// CaptureGroup Groups the runs of the shims of one agent process
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
-	// Launch The command that started the agent. The server stores no environment value.
+	// Launch The command that started the agent, for people to read. `continua run` sends only the
+	// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+	// which can hold a secret. It sends no value of the environment.
 	Launch *RunLaunch `json:"launch,omitempty"`
 	Name   string     `json:"name"`
 
@@ -1497,6 +1536,15 @@ type CreateRunRequest struct {
 
 	// TraceContext W3C trace context that the agent or SDK propagates
 	TraceContext *TraceContext `json:"trace_context,omitempty"`
+}
+
+// EngineConflictError defines model for EngineConflictError.
+type EngineConflictError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+
+	// RunId For code `run_changed`. The run that the call belongs to.
+	RunId *openapi_types.UUID `json:"run_id,omitempty"`
 }
 
 // EngineControlResponse defines model for EngineControlResponse.
@@ -1941,12 +1989,19 @@ type Executor struct {
 	PidChain     []ProcessIdentity `json:"pid_chain"`
 	RegisteredAt time.Time         `json:"registered_at"`
 
-	// RunId The run the executor is bound to, from `CONTINUA_RUN_ID` or a process chain match
-	RunId          *openapi_types.UUID `json:"run_id,omitempty"`
-	Server         *string             `json:"server,omitempty"`
-	UpstreamArgv   *[]string           `json:"upstream_argv,omitempty"`
-	UpstreamSha256 *string             `json:"upstream_sha256,omitempty"`
-	UpstreamUrl    *string             `json:"upstream_url,omitempty"`
+	// RunId The run the executor is bound to, from `CONTINUA_RUN_ID`, a process chain match or
+	// its last call
+	RunId *openapi_types.UUID `json:"run_id,omitempty"`
+
+	// RunProject The name of the project of the run, in the answer to registerExecutor when the
+	// server found the run by the `pid_chain`. An agent does not always give
+	// `CONTINUA_PROJECT` to the MCP servers that it starts. A client that names no project
+	// then sends this one as `X-Continua-Project`, so its calls join the run.
+	RunProject     *string   `json:"run_project,omitempty"`
+	Server         *string   `json:"server,omitempty"`
+	UpstreamArgv   *[]string `json:"upstream_argv,omitempty"`
+	UpstreamSha256 *string   `json:"upstream_sha256,omitempty"`
+	UpstreamUrl    *string   `json:"upstream_url,omitempty"`
 }
 
 // ExecutorKind defines model for ExecutorKind.
@@ -1961,6 +2016,16 @@ type ExecutorPollRequest struct {
 
 // ExecutorRegisterRequest defines model for ExecutorRegisterRequest.
 type ExecutorRegisterRequest struct {
+	// CaptureGroup The agent process that the executor works for, as `<pid>-<start_time>` for a shim.
+	// It is the same text for each executor of one agent. The runs that the server
+	// creates for them get it.
+	//
+	// A shim names the process at the other end of its standard input, and not a program
+	// that only starts the shim, such as `sh`, `npx` or `uvx`. When that process can
+	// itself be a part of the agent, its parent is the `capture_group`, while the
+	// `pass_id` is of the process: then two passes have one `capture_group`, and can be
+	// one agent (see beginCall). `unknown` is for a shim that does not find the process.
+	// Without a `capture_group`, the `pass_id` tells the agents apart for sure.
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
 	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
@@ -1971,7 +2036,10 @@ type ExecutorRegisterRequest struct {
 	ExecutorId string       `json:"executor_id"`
 	Kind       ExecutorKind `json:"kind"`
 
-	// PidChain The executor's ancestor processes, parent first
+	// PidChain The executor's ancestor processes, parent first. They bind an executor without a
+	// `run_id` to the run of a `continua run` process. The server ignores them from a
+	// client that is not on its machine: a request that does not come from a loopback
+	// address, or that came through a proxy.
 	PidChain []ProcessIdentity `json:"pid_chain"`
 
 	// RunId The run from `CONTINUA_RUN_ID`, when the executor has it
@@ -2039,7 +2107,9 @@ type ForkRunRequest struct {
 	// CaptureGroup Arm the fork for the next run of this capture group
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
-	// Launch The command that started the agent. The server stores no environment value.
+	// Launch The command that started the agent, for people to read. `continua run` sends only the
+	// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+	// which can hold a secret. It sends no value of the environment.
 	Launch    *RunLaunch      `json:"launch,omitempty"`
 	Overrides *[]ForkOverride `json:"overrides,omitempty"`
 
@@ -2435,7 +2505,8 @@ type PolicyWarning struct {
 type ProcessIdentity struct {
 	Pid int64 `json:"pid"`
 
-	// StartTime The process start time, in Unix milliseconds, as the OS reports it
+	// StartTime The process start time in milliseconds, as the OS reports it: since 1970 on
+	// macOS, and since the start of the machine on Linux. The server only compares it.
 	StartTime int64 `json:"start_time"`
 }
 
@@ -2476,7 +2547,9 @@ type Run struct {
 	Id           openapi_types.UUID `json:"id"`
 	LastCallAt   *time.Time         `json:"last_call_at,omitempty"`
 
-	// Launch The command that started the agent. The server stores no environment value.
+	// Launch The command that started the agent, for people to read. `continua run` sends only the
+	// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+	// which can hold a secret. It sends no value of the environment.
 	Launch *RunLaunch `json:"launch,omitempty"`
 	Mode   RunMode    `json:"mode"`
 	Name   string     `json:"name"`
@@ -2539,7 +2612,9 @@ type RunDetail struct {
 	Id           openapi_types.UUID `json:"id"`
 	LastCallAt   *time.Time         `json:"last_call_at,omitempty"`
 
-	// Launch The command that started the agent. The server stores no environment value.
+	// Launch The command that started the agent, for people to read. `continua run` sends only the
+	// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+	// which can hold a secret. It sends no value of the environment.
 	Launch *RunLaunch `json:"launch,omitempty"`
 	Mode   RunMode    `json:"mode"`
 	Name   string     `json:"name"`
@@ -2790,7 +2865,9 @@ type RunDigestUndo struct {
 	Queued       int `json:"queued"`
 }
 
-// RunLaunch The command that started the agent. The server stores no environment value.
+// RunLaunch The command that started the agent, for people to read. `continua run` sends only the
+// program, the names of the flags and plain words, and `[HIDDEN]` in place of the rest,
+// which can hold a secret. It sends no value of the environment.
 type RunLaunch struct {
 	Argv []string `json:"argv"`
 	Cwd  string   `json:"cwd"`
@@ -3754,7 +3831,7 @@ type AIRemoteChange = Error
 type EngineBusy = Error
 
 // EngineConflict defines model for EngineConflict.
-type EngineConflict = Error
+type EngineConflict = EngineConflictError
 
 // EngineUnavailable defines model for EngineUnavailable.
 type EngineUnavailable = Error
@@ -4193,6 +4270,9 @@ type SearchTracesJSONRequestBody = TraceSearchRequest
 // ResolveCallJSONRequestBody defines body for ResolveCall for application/json ContentType.
 type ResolveCallJSONRequestBody = CallBeginRequest
 
+// WithdrawCallJSONRequestBody defines body for WithdrawCall for application/json ContentType.
+type WithdrawCallJSONRequestBody = CallWithdrawRequest
+
 // ClaimRemoteActivityTasksJSONRequestBody defines body for ClaimRemoteActivityTasks for application/json ContentType.
 type ClaimRemoteActivityTasksJSONRequestBody = EngineRemoteActivityClaimRequest
 
@@ -4530,6 +4610,9 @@ type ServerInterface interface {
 	// Resolve the run of a call, then begin it
 	// (POST /v1/calls:resolve)
 	ResolveCall(w http.ResponseWriter, r *http.Request)
+	// Withdraw a call whose begin got no answer
+	// (POST /v1/calls:withdraw)
+	WithdrawCall(w http.ResponseWriter, r *http.Request)
 	// Claim remote engine activity tasks
 	// (POST /v1/engine/activities/claim)
 	ClaimRemoteActivityTasks(w http.ResponseWriter, r *http.Request)
@@ -4890,6 +4973,12 @@ func (_ Unimplemented) GetSpanPayload(w http.ResponseWriter, r *http.Request, id
 // Resolve the run of a call, then begin it
 // (POST /v1/calls:resolve)
 func (_ Unimplemented) ResolveCall(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Withdraw a call whose begin got no answer
+// (POST /v1/calls:withdraw)
+func (_ Unimplemented) WithdrawCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -6778,6 +6867,26 @@ func (siw *ServerInterfaceWrapper) ResolveCall(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ResolveCall(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawCall operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawCall(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawCall(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8752,6 +8861,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/calls:resolve", wrapper.ResolveCall)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/calls:withdraw", wrapper.WithdrawCall)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/engine/activities/claim", wrapper.ClaimRemoteActivityTasks)
