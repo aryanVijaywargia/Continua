@@ -39,7 +39,7 @@ func TestWriteCanonical(t *testing.T) {
 func TestHashArgs(t *testing.T) {
 	t.Parallel()
 	hash := func(args string) string {
-		h, err := hashArgs(json.RawMessage(args))
+		h, err := hashArgs(json.RawMessage(args), nil)
 		require.NoError(t, err)
 		return h
 	}
@@ -124,4 +124,55 @@ func TestTraceContextRunID(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIgnoredArgs(t *testing.T) {
+	t.Parallel()
+	const args = `{"a": {"b": 1, "c": [1, {"d": 2}]}, "e": 3}`
+	tests := []struct{ path, want string }{
+		{"$.e", `{"a": {"b": 1, "c": [1, {"d": 2}]}}`},
+		{"$.a.b", `{"a": {"c": [1, {"d": 2}]}, "e": 3}`},
+		{"$.a.c[0]", `{"a": {"b": 1, "c": [null, {"d": 2}]}, "e": 3}`},
+		{"$.a.c[1].d", `{"a": {"b": 1, "c": [1, {}]}, "e": 3}`},
+		{"$.a.c[9]", args},
+		{"$.x.y", args},
+		{"$.e.f", args},
+		{"$[0]", args},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			t.Parallel()
+			p, err := parseArgPath(tt.path)
+			require.NoError(t, err)
+			got, err := hashArgs(json.RawMessage(args), []argPath{p})
+			require.NoError(t, err)
+			want, err := hashArgs(json.RawMessage(tt.want), nil)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	}
+	for _, invalid := range []string{"", "$", "a", "$.", "$..a", "$a", "$[]", "$[-1]", "$[x]", "$[1", "$.a[1]b"} {
+		_, err := parseArgPath(invalid)
+		assert.ErrorIs(t, err, ErrInvalidPolicy, invalid)
+	}
+}
+
+func TestMatchTool(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		match, tool string
+		want        bool
+	}{
+		{"merge", "merge", true},
+		{"merge", "merge_pr", false},
+		{"get_*|list_*", "list_issues", true},
+		{"get_*|list_*", "create_issue", false},
+		{"*", "anything", true},
+	} {
+		got, err := matchTool(tt.match, tt.tool)
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, got, "%s %s", tt.match, tt.tool)
+	}
+	_, err := matchTool("[", "x")
+	assert.ErrorIs(t, err, ErrInvalidPolicy)
 }

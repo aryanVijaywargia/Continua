@@ -179,15 +179,19 @@ type newCall struct {
 	unsettled bool
 }
 
-func prepareCall(c *Call) (*newCall, error) {
+func prepareCall(ctx context.Context, engine *supervisor.Supervisor, c *Call) (*newCall, error) {
 	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	ignored, err := ignoredArgs(ctx, engine, c)
+	if err != nil {
 		return nil, err
 	}
 	input, err := journal.PreparePayload(c.Args)
 	if err != nil {
 		return nil, err
 	}
-	argsHash, err := hashArgs(input.Value())
+	argsHash, err := hashArgs(input.Value(), ignored)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +239,7 @@ func begin(
 	ctx context.Context, engine *supervisor.Supervisor, c *Call,
 	findRun func(context.Context, *journal.Tx, *newCall) (journal.Run, error),
 ) (Answer, error) {
-	prepared, err := prepareCall(c)
+	prepared, err := prepareCall(ctx, engine, c)
 	if err != nil {
 		return Answer{}, err
 	}
