@@ -1172,11 +1172,13 @@ test('keeps the chosen theme across console reloads', async ({ page }, testInfo)
     contentType: 'image/png',
   });
 
-  await page.getByRole('button', { name: 'Toggle theme', exact: true }).click();
+  await page.getByRole('button', { name: 'Theme: System', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Dark' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Traces', exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.getByRole('button', { name: 'Theme: Dark', exact: true })).toBeVisible();
   await testInfo.attach('graphite-traces', {
     body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
     contentType: 'image/png',
