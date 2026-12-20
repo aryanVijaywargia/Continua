@@ -572,11 +572,26 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Fork a run from a step (not implemented yet)
-         * @description Creates an `armed` replay run with this run as its source. Recorded steps up to
-         *     `through_seq` form the replay set: a matching call gets the recorded (or
-         *     overridden) result and nothing goes upstream. The response has the command
-         *     that starts the agent on the new run.
+         * Fork a run from a step
+         * @description Creates an `armed` replay run with this run as its source, the mode `replay` and the
+         *     source's `policy_version`. Recorded steps up to `through_seq` form the replay set: a
+         *     matching call gets the recorded result, or the override of its step, and nothing goes
+         *     upstream. Each recorded step and each override is used once. Once the set is used up,
+         *     calls run live. An override replaces the result of one source step that has an outcome,
+         *     at or before `through_seq`.
+         *
+         *     The run stays `armed` until a caller binds to it, and is `open` from then on: a shim with
+         *     its id in `CONTINUA_RUN_ID`, a shim under its `process`, the next run of its
+         *     `capture_group`, or a call with its id. While it is armed, a write to an MCP server that
+         *     the replay set calls, from a shim that nothing binds to a run, waits on an `approval` gate
+         *     in its own run whose `origin_run_id` is the fork, and does not go upstream. A fork that
+         *     went live, a fork whose source run was deleted, and a fork whose `process` is gone hold
+         *     nothing. `continua run --fork` sends `process` and ends the run when its command exits,
+         *     which also ends the arm. A fork with the `process` of a `continua run` that has a live
+         *     fork of this run already returns that fork. An armed run cannot be forked: bind it.
+         *
+         *     The response has the command that starts the agent on the new run. `undo_after` is
+         *     not implemented yet and answers `501`.
          *
          */
         post: operations["forkRun"];
@@ -596,8 +611,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Drop the rest of a run's replay set (not implemented yet)
-         * @description "Go live": the run drops its unconsumed replay set, and later calls follow the normal policy.
+         * Drop the rest of a run's replay set
+         * @description "Go live": the replay run drops its unconsumed replay set, and its later calls follow
+         *     the normal policy. Releasing a released run changes nothing. A run that replays no run
+         *     gets `409` with code `run_not_replay`, and one that ended `409` with code `run_ended`.
+         *
          */
         post: operations["releaseRun"];
         delete?: never;
@@ -616,10 +634,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Bind a `continua run` process to an armed run (not implemented yet)
+         * Bind a `continua run` process to an armed run
          * @description For a fork or replay run that is `armed` with no process, such as one armed in
-         *     the console. A shim whose process chain has this process joins the run, and the
-         *     run becomes `open`. The binding ends when `continua run` calls finishRun.
+         *     the console, or with a process that is gone: `continua run --fork` with the id of the
+         *     armed run sends it, unless it has `--through`. A shim whose
+         *     process chain has this process joins the run, and the run becomes `open`. The
+         *     binding ends when `continua run` calls finishRun. Binding the same process again
+         *     changes nothing; a run that is not armed, or that has another process, gets `409` with
+         *     code `run_not_armed`.
          *
          */
         post: operations["bindRun"];
@@ -4057,7 +4079,7 @@ export interface components {
             diverged?: boolean;
             /**
              * Format: int64
-             * @description The step of the source run whose result a `replayed` call served
+             * @description The step of the source run whose result a `replayed` call served, or that a `use_recorded` decision on the call's gate chose
              */
             source_seq?: number;
             gate?: components["schemas"]["RunDigestGate"];
@@ -4116,7 +4138,9 @@ export interface components {
         ForkRunRequest: {
             /**
              * Format: int64
-             * @description The last source step to replay. Absent means the whole run.
+             * @description The last source step to replay, and 0 no step. Absent means the last step that the
+             *     source run has now: a source that still runs does not add to the set.
+             *
              */
             through_seq?: number;
             overrides?: components["schemas"]["ForkOverride"][];
@@ -4125,7 +4149,9 @@ export interface components {
              * @default false
              */
             undo_after: boolean;
-            /** @description Arm the fork for the next run of this capture group */
+            /** @description Arm the fork for the next run of this capture group: the next call of a shim of
+             *     the group that would start a new run joins the fork.
+             *      */
             capture_group?: string;
             launch?: components["schemas"]["RunLaunch"];
             /** @description The `continua run --fork` process that binds the fork */
@@ -4133,7 +4159,11 @@ export interface components {
         };
         ForkRunResponse: {
             run: components["schemas"]["Run"];
-            /** @description The shell command that starts the agent on the fork. Absent when the source run has no recorded launch. */
+            /** @description The shell command that starts the agent on the fork with `continua run --fork`, in
+             *     the recorded working directory when there is one. Absent when the run has no recorded
+             *     launch, and when an argument of the launch was not recorded (`[HIDDEN]`): then run
+             *     `continua run --fork <id> -- <command>` with the command.
+             *      */
             launch_command?: string;
         };
         StepRef: {
@@ -4463,7 +4493,10 @@ export interface components {
             seq: number;
             /**
              * Format: uuid
-             * @description The run that opened the gate. Adoption does not change it.
+             * @description The run that opened the gate. Adoption does not change it. For an `approval` gate
+             *     that an armed fork opened to hold the write of a shim without a run of its own, it is
+             *     the fork: bind, release or cancel it to end the hold.
+             *
              */
             origin_run_id: string;
             server?: string;
@@ -4834,7 +4867,8 @@ export interface components {
          *     attachment, and `executor_attached` that the executor of a withdrawal still holds
          *     one. Code `client_call_id_reused` means that another call has this
          *     `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
-         *     `run_in_other_project` are for resolveCall. Code `invalid_policy` means that the
+         *     `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
+         *     and `run_not_armed` for bindRun. Code `invalid_policy` means that the
          *     stored policy has a rule that the server cannot apply to the call, such as an
          *     `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin.
          *
@@ -6306,7 +6340,9 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
+            413: components["responses"]["PayloadTooLarge"];
             501: components["responses"]["NotImplemented"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     releaseRun: {
@@ -6333,7 +6369,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     bindRun: {
@@ -6365,7 +6402,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
         };
     };
     getRunToolCatalog: {

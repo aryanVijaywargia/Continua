@@ -71,7 +71,7 @@ func (r reader) ReplayCandidates(ctx context.Context, set *ReplaySet, c *PassCal
 // ReplaySetLeft reports whether the set has a step that the replay run did not consume. A
 // write of the source without an outcome stays left: one that runs or is in doubt may have
 // run, and one that waits on a gate or is pending can run once somebody decides. It reads the
-// steps of the source from the first each time (#592 can keep where it got to).
+// steps of the source from the first each time; a cursor could keep where it got to.
 func (r reader) ReplaySetLeft(ctx context.Context, set *ReplaySet) (bool, error) {
 	_, err := r.q.GetReplayStepLeft(ctx, enginesqlite.GetReplayStepLeftParams{
 		SourceRunID: set.SourceRunID, ThroughSeq: set.ThroughSeq, RunID: set.RunID,
@@ -109,4 +109,55 @@ func (s *Store) ReplayToolCatalogs(ctx context.Context, projectID, id uuid.UUID)
 		}
 		return r.ToolCatalogs(ctx, &source)
 	})
+}
+
+// ReplayConsumer returns the seq of the step of the replay run that consumed the recorded
+// step sourceSeq of its source. It returns ErrNotFound while the recorded step is unused.
+func (r reader) ReplayConsumer(ctx context.Context, runID uuid.UUID, sourceSeq int64) (int64, error) {
+	seq, err := r.q.GetReplayConsumer(ctx, enginesqlite.GetReplayConsumerParams{RunID: runID, SourceSeq: &sourceSeq})
+	if err != nil {
+		return 0, rowErr(err, fmt.Sprintf("the step of run %s that replayed step %d", runID, sourceSeq))
+	}
+	return seq, nil
+}
+
+// ArmedReplays returns the armed runs of the project whose replay set has a call of the server,
+// the oldest first.
+func (r reader) ArmedReplays(ctx context.Context, projectID uuid.UUID, server string) ([]Run, error) {
+	rows, err := r.q.ListArmedReplaysOfServer(ctx, enginesqlite.ListArmedReplaysOfServerParams{
+		ProjectID: projectID, Server: &server,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the armed replays of server %q: %w", server, err)
+	}
+	runs := make([]Run, 0, len(rows))
+	for i := range rows {
+		run, err := runFromRow(&rows[i])
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, run)
+	}
+	return runs, nil
+}
+
+// LastSeq returns the seq of the last step of the run, or 0 for a run without a step.
+func (r reader) LastSeq(ctx context.Context, runID uuid.UUID) (int64, error) {
+	next, err := r.q.NextStepSeq(ctx, runID)
+	if err != nil {
+		return 0, fmt.Errorf("read the last step of run %s: %w", runID, err)
+	}
+	return next - 1, nil
+}
+
+// ArmedRunOfGroup returns the oldest armed run of the project that waits for the next run of
+// the capture group. It returns ErrNotFound when there is none.
+func (r reader) ArmedRunOfGroup(ctx context.Context, projectID uuid.UUID, captureGroup string) (Run, error) {
+	row, err := r.q.GetArmedRunOfGroup(ctx, enginesqlite.GetArmedRunOfGroupParams{
+		ProjectID: projectID, CaptureGroup: &captureGroup,
+	})
+	if err != nil {
+		return Run{}, rowErr(err, fmt.Sprintf("armed run of capture group %q", captureGroup))
+	}
+	return runFromRow(&row)
 }

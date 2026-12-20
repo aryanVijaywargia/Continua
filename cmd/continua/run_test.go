@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -497,4 +498,127 @@ func TestTheRunListHasTheRunsOfContinuaRun(t *testing.T) {
 	for i := range metadata {
 		assert.Nil(t, metadata[i].Launch)
 	}
+}
+
+// runAgent runs the toy agent with `continua run` and these flags, on the servers one and two,
+// and returns what it printed.
+func runAgent(t *testing.T, path, environment string, flags ...string) []string {
+	t.Helper()
+	self, err := os.Executable()
+	require.NoError(t, err)
+	args := append(append([]string{"agent"}, flags...), "--", self, environment, "one,two", path)
+	a := startAgent(t, nil, "run", args...)
+	var got []string
+	for line := range a.lines {
+		got = append(got, strings.TrimSpace(line))
+	}
+	require.Zero(t, a.exit(), a.stderr.String())
+	return got
+}
+
+// `continua run --fork R --through 3` replays the first 3 calls of R and runs the rest live:
+// the toy upstream appends only the line of the 4th call (#592). The same holds for a fork that
+// the console armed, which `continua run --fork` binds. The shims find the fork by
+// CONTINUA_RUN_ID, or by their processes when the agent does not pass it on.
+func TestRunAFork(t *testing.T) {
+	for _, tt := range []struct{ name, environment string }{
+		{name: "a fork of the run", environment: "few"},
+		{name: "an armed fork", environment: "all"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setSQLiteServeTestEnv(t)
+			_, server := startServerProcess(t)
+			t.Setenv("CONTINUA_ENDPOINT", server)
+			path := filepath.Join(t.TempDir(), "counter")
+			printed := []string{"appended one", "appended one", "appended two", "appended two"}
+			require.Equal(t, printed, runAgent(t, path, tt.environment, "--name", "toys"))
+			source := onlyRun(t, server)
+
+			flags := []string{"--fork", source.Id.String(), "--through", "3"}
+			var armed api.ForkRunResponse
+			if tt.name == "an armed fork" {
+				require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPost,
+					server+"/v1/runs/"+source.Id.String()+"/fork", `{"through_seq":3}`, &armed))
+				// The launch did not record the temporary path of the counter, which looks like a
+				// secret: a command with [HIDDEN] in it would not run.
+				assert.Nil(t, armed.LaunchCommand)
+				flags = []string{"--fork", armed.Run.Id.String()}
+				// An armed run has its replay set: --through cannot change it, and the command
+				// does not start.
+				self, err := os.Executable()
+				require.NoError(t, err)
+				a := startAgent(t, nil, "run", "agent", flags[0], flags[1], "--through", "2", "--", self, tt.environment, "one,two", path)
+				for line := range a.lines {
+					assert.Fail(t, "the command started", line)
+				}
+				assert.NotZero(t, a.exit())
+				assert.Contains(t, a.stderr.String(), "without --through")
+			}
+			assert.Equal(t, printed, runAgent(t, path, tt.environment, flags...))
+			assert.Equal(t, []string{"one", "one", "two", "two", "two"}, linesOf(path))
+
+			var runs api.RunList
+			require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/runs", "", &runs))
+			require.Len(t, runs.Runs, 2)
+			fork := runDetail(t, server, runs.Runs[0].Id)
+			if tt.name == "an armed fork" {
+				assert.Equal(t, armed.Run.Id, fork.Id)
+			}
+			assert.Equal(t, api.RunStatusCompleted, fork.Status)
+			assert.Equal(t, api.RunModeReplay, fork.Mode)
+			assert.Equal(t, source.Id, *fork.SourceRunId)
+			requireSteps(t, server, fork.Id, "replayed", "replayed", "replayed", "completed")
+		})
+	}
+}
+
+// Without the run to fork, `continua run --fork` does not start the command: it would run live
+// what the fork must replay.
+func TestRunAForkOfNoRun(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	t.Setenv("CONTINUA_ENDPOINT", server)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	a := startAgent(t, nil, "run", "command", "--fork", uuid.NewString(), "--", self)
+	for line := range a.lines {
+		assert.Fail(t, "the command started", line)
+	}
+	assert.NotZero(t, a.exit())
+	assert.Contains(t, a.stderr.String(), "fork run")
+}
+
+// While a fork is armed and no shim is bound to it, a write of a shim that nothing binds to a
+// run waits on a gate, and the toy upstream appends nothing. Cancelling the fork ends the arm
+// (#592).
+func TestAnArmedForkHoldsAnUnboundShim(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
+	run := createRun(t, server)
+	path := filepath.Join(t.TempDir(), "counter")
+	recorder := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	recorder.call(1, "append_line", appendArgs(path, "one"))
+	assert.Equal(t, "appended one", recorder.nextResult(1, false))
+	assert.Zero(t, recorder.exit())
+	var armed api.ForkRunResponse
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPost, server+"/v1/runs/"+run.Id.String()+"/fork", `{}`, &armed))
+
+	unbound := startWrapped(t, server, "", wrapArgs(t)...)
+	unbound.call(1, "append_line", appendArgs(path, "two"))
+	held := unbound.nextResult(1, true)
+	assert.Contains(t, held, "waits for a decision in Continua")
+	assert.Contains(t, held, armed.Run.Id.String(), "the text names the run to release")
+	assert.Equal(t, []string{"one"}, linesOf(path), "the call did not go upstream")
+	var pending api.GateList
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodGet, server+"/v1/gates?status=pending", "", &pending))
+	require.Len(t, pending.Gates, 1)
+	assert.Equal(t, api.GateKindApproval, pending.Gates[0].Kind)
+	assert.Equal(t, armed.Run.Id, pending.Gates[0].OriginRunId, "the gate names the armed run")
+
+	var cancelled api.Run
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPost, server+"/v1/runs/"+armed.Run.Id.String()+"/cancel", "", &cancelled))
+	unbound.call(2, "append_line", appendArgs(path, "three"))
+	assert.Equal(t, "appended three", unbound.nextResult(2, false))
+	assert.Equal(t, []string{"one", "three"}, linesOf(path))
+	assert.Zero(t, unbound.exit())
 }

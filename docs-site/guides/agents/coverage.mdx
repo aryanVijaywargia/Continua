@@ -40,13 +40,20 @@ What a recorded call gives you today:
 - **A restart of Continua during a call** does not lose the call through the shim: the shim
   waits and records the result when Continua is back. Through the front it does: the front
   runs in the Continua server.
-- **A replay never repeats a recorded write without a decision.** A replay run serves the
-  results of the run that it replays to equal calls. A write that the recording does not
-  have waits on a divergence gate, while the recording has calls left; after the last one,
-  the replay runs live. The engine has these rules, but nothing makes a replay run yet: that
-  comes with fork (#592).
-- **Not yet built:** fork, undo, the claim of a decision, and a policy that opens approval
-  gates or trusts read-only tools. Their endpoints answer `501 not_implemented`.
+- **A replay never repeats a recorded write without a decision.** A fork serves the results
+  of the run that it replays to equal calls, through the step that you chose, or a result
+  that you put in place of one (`POST /v1/runs/{id}/fork`). A write that the recording does
+  not have waits on a divergence gate, while the recording has calls left; after the last
+  one, the fork runs live. `POST /v1/runs/{id}/release` makes it go live at once. Start the
+  agent on a fork with `continua run --fork <run> [--through <step>] -- <agent>`. While a
+  fork waits for its agent, a write of an MCP server of the recording, from a shim that no
+  `continua run` and no `CONTINUA_RUN_ID` binds to a run, waits on a gate and does not run:
+  that shim can be the agent's, which lost the fork. The gate names the fork. The wait ends
+  when a shim joins the fork, when you release or cancel it, or when `continua run` exits or
+  is killed. A fork whose recording was deleted holds no write. A fork that you arm in the
+  console and never start holds writes until you release or cancel it.
+- **Not yet built:** undo, the claim of a decision, and a policy that opens approval gates or
+  trusts read-only tools. Their endpoints answer `501 not_implemented`.
 
 ## Test results with a real agent
 

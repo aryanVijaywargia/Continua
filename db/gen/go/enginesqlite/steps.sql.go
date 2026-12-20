@@ -305,6 +305,25 @@ func (q *Queries) GetPassCallWithAnyArgs(ctx context.Context, arg GetPassCallWit
 	return seq, err
 }
 
+const getReplayConsumer = `-- name: GetReplayConsumer :one
+SELECT seq FROM engine_steps
+WHERE run_id = ?1 AND source_seq = ?2
+LIMIT 1
+`
+
+type GetReplayConsumerParams struct {
+	RunID     uuid.UUID
+	SourceSeq *int64
+}
+
+// The step of the replay run that consumed the recorded step source_seq of its source.
+func (q *Queries) GetReplayConsumer(ctx context.Context, arg GetReplayConsumerParams) (int64, error) {
+	row := q.queryRow(ctx, q.getReplayConsumerStmt, getReplayConsumer, arg.RunID, arg.SourceSeq)
+	var seq int64
+	err := row.Scan(&seq)
+	return seq, err
+}
+
 const getReplayHit = `-- name: GetReplayHit :one
 SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
 WHERE engine_steps.run_id = ?1 AND engine_steps.seq <= ?2
