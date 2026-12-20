@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -30,6 +31,47 @@ const shortGrace = time.Millisecond
 // leaveWait is how long a write waits for another live pass that made the same call.
 const leaveWait = 250 * time.Millisecond
 
+// schema is a SQLite file with the platform and the engine schemas, which TestMain makes once.
+// Each fixture starts from a copy: a migration of each new file took most of the time of a small
+// test under -race.
+var schema []byte
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "calls-schema")
+	if err == nil {
+		schema, err = migrated(filepath.Join(dir, "continua.db"))
+	}
+	code := 1
+	if err == nil {
+		code = m.Run()
+	} else {
+		fmt.Fprintln(os.Stderr, "make the schema of the fixtures:", err)
+	}
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// migrated returns the content of a new SQLite file at path with both schemas.
+func migrated(path string) ([]byte, error) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	err = journal.New(db).Migrate(ctx)
+	if err == nil {
+		// The content is in the file, and none is left in the write-ahead log.
+		_, err = db.WriteDB().ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	}
+	if closeErr := db.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+}
+
 // fixture is an engine with one open run.
 type fixture struct {
 	db      *sqlite.Store
@@ -43,6 +85,7 @@ func newFixture(t *testing.T, grace time.Duration) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "continua.db")
+	require.NoError(t, os.WriteFile(path, schema, 0o600))
 	f := &fixture{path: path, db: openStore(t, path)}
 	project, err := f.db.GetOrCreateProjectByName(ctx, "engine")
 	require.NoError(t, err)
