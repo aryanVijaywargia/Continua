@@ -113,6 +113,9 @@ when the model makes the same call again depends on the first call:
 
 - **It still runs.** Continua does not send the second call. The model gets the result of the first
   call in an error, or hears after 5 seconds that the first call has not ended. The write runs once.
+  With `continua mcp wrap --fail-open` this is not sure: a call that ran while Continua was away has
+  no record, so the write runs again when the model repeats it after the first call ended. The error
+  tells the model to ask you before that.
 - **It ended before the model made the call again.** The write runs twice: Hermes dropped the result,
   and MCP does not tell Continua.
 

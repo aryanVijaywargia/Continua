@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -632,6 +633,99 @@ func TestAnEqualCallBeforeTheAnswer(t *testing.T) {
 		assert.Contains(t, s.nextToolError(2), `The answer of the first call: `+doneResult)
 		assert.Empty(t, server.received(methodToolsCall))
 	})
+	// The next equal call cannot get a result that continua does not have (FailOpen), so the text
+	// must not ask the model to make it.
+	t.Run("the first call has no record", func(t *testing.T) {
+		t.Parallel()
+		gone := httptest.NewServer(http.NotFoundHandler())
+		gone.Close()
+		_, server, s, release := start(t, func(cfg *Config) {
+			cfg.FailOpen, cfg.Endpoint, cfg.BeginWait = true, gone.URL, 300*time.Millisecond
+		})
+		s.call(1)
+		running(t, server, 1)
+		s.call(2)
+		text := s.nextToolError(2)
+		assert.Contains(t, text, "The first call has not ended")
+		assert.Contains(t, text, "Continua has no record of the first call, so the same call made again runs again. Do not make it again")
+		assert.Contains(t, text, "ask the user")
+		assert.NotContains(t, text, "you get its result")
+		s.call(3)
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		close(release)
+		assert.Equal(t, doneLine(1), s.next())
+		text = s.nextToolError(3)
+		assert.Contains(t, text, "It went to the MCP server once, and Continua has no record of it.")
+		assert.Contains(t, text, "The answer of the first call: "+doneResult)
+		assert.Len(t, server.received(methodToolsCall), 1)
+	})
+	t.Run("the first call has no answer to its begin", func(t *testing.T) {
+		t.Parallel()
+		for failOpen, want := range map[bool]string{
+			false: "Make the same call again later: after the end of the first call, you get its result.",
+			true:  "Continua may get no record of the first call, and then the same call made again runs again. Do not make it again",
+		} {
+			c := &call{ended: make(chan struct{})}
+			assert.Contains(t, c.denyEqual(failOpen), want)
+			assert.True(t, c.wasRepeated())
+		}
+	})
+	t.Run("the first call does not run", func(t *testing.T) {
+		t.Parallel()
+		down := httptest.NewServer(http.NotFoundHandler())
+		down.Close()
+		for name, tt := range map[string]struct{ server, begin, want string }{
+			"it does not reach the server": {down.URL, `{"run_id":%q,"seq":1,"action":"execute"}`, "it did not reach the MCP server"},
+			"continua denies it":           {newDoneServer(t).URL, `{"run_id":%q,"seq":1,"action":"deny","reason":"Not now."}`, "Not now."},
+			"it waits on a gate":           {newDoneServer(t).URL, `{"run_id":%q,"seq":1,"action":"wait"}`, "It waits for a decision"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				f, held, release := newFakeContinua(t), make(chan struct{}), make(chan struct{})
+				f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+					if op != "begin" {
+						return false
+					}
+					close(held)
+					<-release
+					_, _ = fmt.Fprintf(w, tt.begin, f.run)
+					return true
+				}
+				s := startShim(t, f, tt.server)
+				s.call(1)
+				<-held
+				s.call(2)
+				s.send(ping)
+				assert.Contains(t, s.next(), `"id":9`, "the shim has the call")
+				close(release)
+				assert.Contains(t, s.nextToolError(1), tt.want)
+				text := s.nextToolError(2)
+				assert.Contains(t, text, "The first call has ended and did not run. Do what its answer says: ")
+				assert.Contains(t, text, tt.want)
+				assert.NotContains(t, text, "went to the MCP server")
+				assert.NotContains(t, text, "second time")
+				assert.Len(t, f.sent("begin"), 1)
+			})
+		}
+	})
+	t.Run("the session ends", func(t *testing.T) {
+		t.Parallel()
+		f, server, s, release := start(t)
+		s.call(1)
+		running(t, server, 1)
+		s.call(2)
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		require.NoError(t, s.in.Close())
+		assert.Equal(t, "This call did not run, because the agent ended first.", s.nextToolError(2))
+		close(release)
+		assert.Equal(t, doneLine(1), s.next())
+		<-s.ended
+		assert.True(t, *requireSent[completeRequest](t, f, "complete", 1).Undelivered)
+		assert.Len(t, f.sent("begin"), 1)
+		assert.Len(t, server.received(methodToolsCall), 1)
+	})
 	t.Run("reads at the same time", func(t *testing.T) {
 		t.Parallel()
 		_, server, s, release := start(t)
@@ -663,8 +757,8 @@ func TestAnEqualCallBeforeTheAnswer(t *testing.T) {
 	})
 	t.Run("a long answer is cut off", func(t *testing.T) {
 		t.Parallel()
-		c := &call{answer: []byte(`{"jsonrpc":"2.0","id":1,"result":"` + strings.Repeat("é", maxShownAnswer) + `"}`)}
-		text := c.denyEqual()
+		c := &call{source: fromRecord, answer: []byte(`{"jsonrpc":"2.0","id":1,"result":"` + strings.Repeat("é", maxShownAnswer) + `"}`)}
+		text := c.denyEqual(false)
 		assert.True(t, strings.HasSuffix(text, "é (cut off)"), "%q", text[len(text)-20:])
 		assert.Less(t, len(text), maxShownAnswer+500)
 	})

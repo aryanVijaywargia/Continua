@@ -50,11 +50,24 @@ type call struct {
 	sent, cancelled bool
 	// step is nil for a call that the journal does not have.
 	step *step
-	// answer is the answer that the agent gets, once it is known, and repeated is true when an
-	// equal call was denied before that (awaitEqual).
+	// answer is the answer that the agent gets, once it is known, and source where it is from.
+	// repeated is true when an equal call was denied before the answer (awaitEqual).
 	answer   []byte
+	source   answerSource
 	repeated bool
 }
+
+// answerSource is where the answer to a call is from.
+type answerSource int
+
+const (
+	// fromShim is why the call did not run.
+	fromShim answerSource = iota
+	// fromServer is what the MCP server answered, or that its answer is lost.
+	fromServer
+	// fromRecord is the recorded result of an earlier call.
+	fromRecord
+)
 
 // cancelSent records that the agent cancelled the call, and returns whether it went
 // upstream. One that did not will not go any more.
@@ -156,7 +169,8 @@ func (s *shim) queue(c *call) *call {
 // The call waits for the answer of first up to the begin wait, which is shorter than the
 // timeouts of MCP clients. It waits outside of the queue, so it holds up no other call. After
 // that it is denied too. Then the agent may not have the answer of first, so continua gives it
-// to the next equal call, as for a call that the agent cancelled.
+// to the next equal call, as for a call that the agent cancelled. It cannot when first ran
+// without a record (FailOpen): the denial says so.
 //
 // It is so for each tool: the shim knows none as a read, because an MCP server can say that of
 // any tool, and only the server knows the policy of a user.
@@ -171,7 +185,7 @@ func (s *shim) awaitEqual(c, first *call) {
 		}
 		reason := "This call did not run, because " + errAgentGone.Error() + "."
 		if s.attached.Err() == nil {
-			reason = first.denyEqual()
+			reason = first.denyEqual(s.cfg.FailOpen)
 		}
 		if reason != "" {
 			s.refuse(c, reason)
@@ -189,21 +203,37 @@ func (s *shim) awaitEqual(c, first *call) {
 const maxShownAnswer = 4000
 
 // denyEqual returns why a call does not run that came while the equal call c had no answer, or
-// "" when c ended without one.
-func (c *call) denyEqual() string {
+// "" when c ended without one. With failOpen, a call that is not sent yet can still go upstream
+// without a record.
+func (c *call) denyEqual(failOpen bool) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	const why = "This call did not run: when you made it, an equal call had no answer yet, so it can be a repeat of that call. "
-	if c.answer == nil {
-		select {
-		case <-c.ended:
-			return ""
-		default:
-		}
-		c.repeated = true
-		return why + "The first call has not ended, and can still take effect. Do not make it another way. Make the same " +
-			"call again later: after the end of the first call, you get its result."
+	if c.answer != nil {
+		return why + "The first call has ended" + c.outcome()
 	}
+	select {
+	case <-c.ended:
+		return ""
+	default:
+	}
+	c.repeated = true
+	const running = why + "The first call has not ended, and can still take effect. Do not make it another way. "
+	switch {
+	case c.step != nil || !c.sent && !failOpen:
+		return running + "Make the same call again later: after the end of the first call, you get its result."
+	case c.sent:
+		return running + "Continua has no record of the first call, so the same call made again runs again. " + checkFirst
+	}
+	return running + "Continua may get no record of the first call, and then the same call made again runs again. " + checkFirst
+}
+
+// checkFirst is for a call that can run without a record: nothing keeps an equal one from
+// running too.
+const checkFirst = "Do not make it again before the user has checked whether the first call took effect: ask the user."
+
+// outcome says how the call ended, for the denial of an equal one. The caller holds the lock.
+func (c *call) outcome() string {
 	m := parseMessage(c.answer)
 	answer := m.result
 	if answer == nil {
@@ -216,19 +246,24 @@ func (c *call) denyEqual() string {
 	if len(shown) > maxShownAnswer {
 		shown = strings.ToValidUTF8(shown[:maxShownAnswer], "") + " (cut off)"
 	}
-	where := ""
-	if c.step != nil {
-		where = fmt.Sprintf("It went to the MCP server once, and is step %d of run %s in Continua. ", c.step.seq, c.step.run)
+	where := ". "
+	switch {
+	case c.source == fromShim:
+		return " and did not run. Do what its answer says: " + shown
+	case c.source == fromServer && c.step == nil:
+		where = ". It went to the MCP server once, and Continua has no record of it. "
+	case c.source == fromServer:
+		where = fmt.Sprintf(". It went to the MCP server once, and is step %d of run %s in Continua. ", c.step.seq, c.step.run)
 	}
-	return why + "The first call has ended. " + where + "The same call made again is a new call: make it only when you " +
-		"want it to run a second time. The answer of the first call: " + shown
+	return where + "Continua takes the same call made again as a separate call, which can run a second time: make it only " +
+		"when you want that. The answer of the first call: " + shown
 }
 
 // ends keeps the answer to the call for the equal calls that wait for it.
-func (c *call) ends(answer []byte) {
+func (c *call) ends(answer []byte, source answerSource) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.answer = answer
+	c.answer, c.source = answer, source
 }
 
 // wasRepeated reports whether an equal call was denied before the call had its answer.
@@ -265,8 +300,8 @@ func (s *shim) free(c *call) {
 }
 
 // reply sends the agent the answer to the call.
-func (s *shim) reply(c *call, line []byte) {
-	c.ends(line)
+func (s *shim) reply(c *call, line []byte, source answerSource) {
+	c.ends(line, source)
 	s.free(c)
 	s.agent.write(line)
 }
@@ -488,7 +523,7 @@ func (s *shim) send(c *call, st *step) {
 // call gets no answer.
 func (s *shim) refuse(c *call, reason string) {
 	if _, cancelled := c.state(); !cancelled {
-		s.reply(c, toolErrorLine(c.id, c.meta.ProtocolVersion, reason))
+		s.reply(c, toolErrorLine(c.id, c.meta.ProtocolVersion, reason), fromShim)
 	}
 	s.drop(c)
 }
@@ -521,7 +556,7 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 	// back to continua for that call.
 	release := s.passes.hold(c.key)
 	line := resultLine(c.id, result)
-	c.ends(line)
+	c.ends(line, fromRecord)
 	repeated := c.wasRepeated()
 	s.free(c)
 	s.agent.answer(line, func(lost bool) {
@@ -611,7 +646,7 @@ func (s *shim) answered(c *call, m *message) {
 	// The error of a cancelled call does not say whether the call ran. Its step stays
 	// running, and awaitLate puts it in doubt.
 	if st == nil || cancelled && m.result == nil {
-		s.reply(c, m.line)
+		s.reply(c, m.line, fromServer)
 		s.finish(c)
 		return
 	}
@@ -664,7 +699,7 @@ func (s *shim) failed(m *message, sent bool, cause error) {
 	if !sent {
 		s.abandon(c, st)
 		s.reply(c, toolErrorLine(c.id, c.meta.ProtocolVersion,
-			fmt.Sprintf("This call did not run: it did not reach the MCP server %s (%v).", s.cfg.Server, cause)))
+			fmt.Sprintf("This call did not run: it did not reach the MCP server %s (%v).", s.cfg.Server, cause)), fromShim)
 		s.finish(c)
 		return
 	}
@@ -672,7 +707,7 @@ func (s *shim) failed(m *message, sent bool, cause error) {
 	answer := toolErrorLine(c.id, c.meta.ProtocolVersion,
 		text+" Do not call the tool again. Ask the user to check whether the call took effect.")
 	if st == nil {
-		s.reply(c, answer)
+		s.reply(c, answer, fromServer)
 		s.finish(c)
 		return
 	}
@@ -728,7 +763,7 @@ func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) 
 // until continua has it.
 func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool) error, answer []byte) {
 	release := s.passes.hold(c.key)
-	c.ends(answer)
+	c.ends(answer, fromServer)
 	repeated := c.wasRepeated()
 	s.records.add()
 	go func() {
