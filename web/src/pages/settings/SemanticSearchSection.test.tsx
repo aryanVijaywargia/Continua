@@ -43,6 +43,7 @@ const OFF: SemanticSettings = {
       needs_key: false,
       embedding_model: 'nomic-embed-text',
     },
+    { name: 'custom-openai', base_url: '', needs_key: false, embedding_model: '' },
   ],
   index: {
     stored: false,
@@ -170,6 +171,18 @@ describe('SemanticSearchSection', () => {
     await waitFor(() => expect(section.getByRole('status')).toHaveTextContent('Saved.'));
     expect(sent[1].body).toEqual({ consent_host: 'api.openai.com' });
     expect(section.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+  });
+
+  it('needs a base URL for a custom endpoint, and takes a key', async () => {
+    const user = userEvent.setup();
+    const sent = fakeServer(OFF);
+    const section = await renderSection();
+    await user.selectOptions(section.getByLabelText('Embedding provider'), 'OpenAI-compatible');
+    expect(section.getByLabelText('API key')).toBeInTheDocument();
+    await user.type(section.getByLabelText('Embedding model'), 'bge-m3');
+    await user.click(section.getByRole('button', { name: 'Save' }));
+    expect(section.getByLabelText('Base URL')).toBeInvalid();
+    expect(sent).toHaveLength(0);
   });
 
   it('shows why the index stopped, and deletes it after a confirmation', async () => {

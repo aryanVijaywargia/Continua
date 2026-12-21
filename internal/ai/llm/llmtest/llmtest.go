@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"testing"
 
 	"github.com/continua-ai/continua/internal/ai/llm"
 )
@@ -175,3 +176,15 @@ func (s *stream) Event() llm.Event { return s.cur }
 func (s *stream) Err() error { return s.failed }
 
 func (s *stream) Close() error { return nil }
+
+// ClearKeyEnv empties the environment variables that would win over a stored API key.
+func ClearKeyEnv(t testing.TB) {
+	t.Helper()
+	t.Setenv("CONTINUA_AI_API_KEY", "")
+	specs := llm.Specs()
+	for i := range specs {
+		if specs[i].KeyEnv != "" {
+			t.Setenv(specs[i].KeyEnv, "")
+		}
+	}
+}

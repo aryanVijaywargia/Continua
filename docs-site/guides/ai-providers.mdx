@@ -1,0 +1,78 @@
+---
+title: "Connect a model provider (preview)"
+description: "The model providers that the AI preview can use, their API keys, and custom endpoints."
+hidden: true
+---
+
+<Warning>
+This is an unreleased preview. It can change or go away, and it is off unless you set
+`CONTINUA_AI_PREVIEW=1`.
+</Warning>
+
+The AI preview uses a model that you connect: a hosted provider with your API key, or a model
+server of your own. Continua hosts no model. Choose the provider in **Settings**, or set these
+variables where the server starts. A variable wins over the setting.
+
+| Variable | Value |
+| --- | --- |
+| `CONTINUA_AI_PROVIDER` | A name from the tables below |
+| `CONTINUA_AI_MODEL` | The model, as the provider writes its name |
+| `CONTINUA_AI_FAST_MODEL` | Optional: a smaller model for the quick steps |
+| `CONTINUA_AI_BASE_URL` | The endpoint, when it is not the default one |
+| `CONTINUA_AI_API_KEY` | The key of the chat model, for any provider. It wins over the variable of the provider |
+
+## Hosted providers
+
+| Provider | Name | Default base URL | Key variable | Semantic search |
+| --- | --- | --- | --- | --- |
+| Anthropic | `anthropic` | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | No |
+| OpenAI | `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | Yes |
+| Google Gemini | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` | Yes |
+| Mistral | `mistral` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | Yes |
+| xAI | `xai` | `https://api.grok.com/v1` | `XAI_API_KEY` | No |
+| DeepSeek | `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | No |
+| Groq | `groq` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | No |
+| Together AI | `together` | `https://api.together.ai/v1` | `TOGETHER_API_KEY` | No |
+| Fireworks AI | `fireworks` | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` | Yes |
+| Cerebras | `cerebras` | `https://api.cerebras.ai/v1` | `CEREBRAS_API_KEY` | No |
+| Moonshot (Kimi) | `moonshot` | `https://api.moonshot.ai/v1` | `MOONSHOT_API_KEY` | No |
+| OpenRouter | `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | Yes |
+| Vercel AI Gateway | `vercel` | `https://ai-gateway.vercel.sh/v1` | `AI_GATEWAY_API_KEY` | Yes |
+| Hugging Face | `huggingface` | `https://router.huggingface.co/v1` | `HF_TOKEN` | Yes |
+| Azure OpenAI | `azure` | None | `AZURE_OPENAI_API_KEY` | Yes |
+| Amazon Bedrock | `bedrock` | None | `AWS_BEARER_TOKEN_BEDROCK` | No |
+
+Azure OpenAI and Amazon Bedrock have no default base URL, so set yours:
+
+- Azure OpenAI: `https://<resource>.openai.azure.com/openai/v1`. The model is the name of your
+  deployment.
+- Amazon Bedrock: `https://bedrock-runtime.<region>.amazonaws.com/openai/v1`, with a Bedrock
+  API key.
+
+## Local and custom endpoints
+
+These need no key. Continua gives the model tools only after **Test connection** shows that it
+calls them.
+
+| Endpoint | Name | Default base URL | Semantic search |
+| --- | --- | --- | --- |
+| Ollama | `ollama` | `http://localhost:11434/v1` | Yes |
+| LM Studio | `lmstudio` | `http://localhost:1234/v1` | Yes |
+| llama.cpp server | `llamacpp` | `http://localhost:8080/v1` | Yes |
+| OpenAI-compatible | `custom-openai` | None | Yes |
+| Anthropic-compatible | `custom-anthropic` | None | No |
+
+Use a custom endpoint for any other provider or gateway, such as LiteLLM or vLLM. An
+OpenAI-compatible base URL is the part before `/chat/completions`. An Anthropic-compatible one
+is the part before `/v1/messages`. A custom endpoint can take an API key. Continua counts on a
+context window of at least 32,000 tokens there.
+
+## Keys and consent
+
+- A key that you type in **Settings** goes to the keychain of the OS. Where there is none, it
+  goes to `credentials.json` in `$CONTINUA_HOME`, which only you can read. It never goes to the
+  database.
+- Azure OpenAI, Amazon Bedrock and the custom endpoints have a key for each host. When you
+  change the host, enter its key.
+- Before the first request to a host other than your own machine, Continua asks for your
+  consent to send data to it.

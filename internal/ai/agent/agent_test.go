@@ -1022,9 +1022,10 @@ func TestElisionReplacesSeenResults(t *testing.T) {
 func TestElideDropsEveryReasoningPart(t *testing.T) {
 	t.Parallel()
 	thinking := llm.Reasoning{Data: json.RawMessage(`{"type":"thinking"}`)}
+	signed := llm.ToolCall{ID: "a", Reasoning: llm.Reasoning{Data: json.RawMessage(`{"google":{}}`)}}
 	before := []llm.Message{
 		{Role: llm.RoleUser, Parts: []llm.Part{llm.Text{Text: "Why?"}}},
-		{Role: llm.RoleAssistant, Parts: []llm.Part{thinking, llm.ToolCall{ID: "a"}}},
+		{Role: llm.RoleAssistant, Parts: []llm.Part{thinking, signed}},
 		{Role: llm.RoleUser, Parts: []llm.Part{llm.ToolResult{CallID: "a", Content: strings.Repeat("x", 3000)}}},
 		{Role: llm.RoleAssistant, Parts: []llm.Part{thinking, llm.ToolCall{ID: "b"}}},
 		{Role: llm.RoleUser, Parts: []llm.Part{llm.ToolResult{CallID: "b", Content: strings.Repeat("y", 3000)}}},
@@ -1043,6 +1044,7 @@ func TestElideDropsEveryReasoningPart(t *testing.T) {
 			assert.False(t, reasoning)
 		}
 	}
+	assert.Equal(t, []llm.Part{signed}, r.messages[1].Parts, "Gemini refuses a call without its signature")
 	assert.Contains(t, r.messages[2].Parts[0].(llm.ToolResult).Content, `"elided":true`)
 	assert.Equal(t, before[4], r.messages[4])
 	assert.Len(t, before[1].Parts, 2, "the request that went out keeps its messages")

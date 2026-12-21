@@ -10,7 +10,7 @@ import {
   type AISettings,
   type AISettingsUpdate,
 } from '../../api/client';
-import { AI_SETTINGS_KEY } from '../../components/ai/aiSetup';
+import { AI_SETTINGS_KEY, BASE_URL_EXAMPLES } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { DateTime } from '../../components/ui/DateTime';
 import { useAIEnabled } from '../../hooks/useAIEnabled';
@@ -160,7 +160,11 @@ function AISettingsForm({
   // its own key.
   const savedProvider = provider === settings.provider;
   const keyLocked = savedProvider && locked('api_key');
-  const showKey = providerInfo?.needs_key || (savedProvider && settings.api_key.set);
+  // A provider without a default endpoint needs a base URL, and has a key for each host.
+  const needsBaseURL = providerInfo?.base_url === '';
+  const savedKey = savedProvider && (!needsBaseURL || value('base_url') === settings.base_url);
+  const showKey =
+    providerInfo?.needs_key || needsBaseURL || (savedProvider && settings.api_key.set);
   const canRemoveKey = savedProvider && settings.api_key.set && settings.api_key.source !== 'env';
   // Only OpenAI-compatible and local providers take another endpoint.
   const baseURLFixed = locked('base_url') || provider === 'anthropic';
@@ -338,7 +342,9 @@ function AISettingsForm({
                 {(control) => (
                   <input
                     {...control}
+                    placeholder={BASE_URL_EXAMPLES[provider]}
                     readOnly={baseURLFixed}
+                    required={needsBaseURL}
                     spellCheck={false}
                     value={value('base_url')}
                     onChange={(event) => edit('base_url', event.target.value)}
@@ -375,7 +381,7 @@ function AISettingsForm({
                 <Field
                   label="API key"
                   note={
-                    savedProvider
+                    savedKey
                       ? describeKey(settings.api_key)
                       : 'Save to see whether this provider already has a key.'
                   }
@@ -391,7 +397,7 @@ function AISettingsForm({
                       placeholder={
                         keyLocked
                           ? ''
-                          : savedProvider && settings.api_key.set
+                          : savedKey && settings.api_key.set
                             ? 'Enter a new key to replace it'
                             : 'Paste the API key'
                       }
@@ -451,7 +457,7 @@ function AISettingsForm({
             kind="secondary"
             size="sm"
             type="button"
-            disabled={!provider || !value('model').trim() || busy !== null}
+            disabled={!provider || !value('base_url').trim() || !value('model').trim() || busy !== null}
             onClick={() => void handleTest()}
           >
             {busy === 'test' ? 'Testing…' : 'Test connection'}

@@ -43,6 +43,12 @@ func TestEmbed(t *testing.T) {
 			want:     llm.Embedding{Vectors: [][]float32{{1, 0}, {0, 1}}, Tokens: 9},
 		},
 		{
+			name: "Azure takes the key in a header of its own", provider: "azure", path: "/openai/v1", model: "my-embeddings",
+			answer:   `{"data":[{"index":0,"embedding":[1]},{"index":1,"embedding":[2]}],"usage":{"prompt_tokens":7}}`,
+			wantBody: `POST /openai/v1/embeddings key {"input":["a","bcdefg"],"model":"my-embeddings"}`,
+			want:     llm.Embedding{Vectors: [][]float32{{1}, {2}}, Tokens: 7},
+		},
+		{
 			name: "a vector is missing", provider: "openai", path: "/v1", model: "m",
 			answer: `{"data":[{"index":0,"embedding":[1]}],"usage":{"prompt_tokens":7}}`, wantErr: "empty vector",
 			want: llm.Embedding{Tokens: 7},
@@ -79,7 +85,7 @@ func TestEmbed(t *testing.T) {
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 				sorted, err := json.Marshal(body)
 				assert.NoError(t, err)
-				got = r.Method + " " + r.URL.Path + " " + r.Header.Get("Authorization") + " " + string(sorted)
+				got = r.Method + " " + r.URL.Path + " " + r.Header.Get("Authorization") + r.Header.Get("api-key") + " " + string(sorted)
 				_, _ = w.Write([]byte(tt.answer))
 			}))
 			defer server.Close()

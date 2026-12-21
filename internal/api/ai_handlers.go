@@ -207,7 +207,9 @@ func apiAISettings(settings *ai.Settings) AISettings {
 	}
 	out.Capabilities = apiAICapabilities(settings.Capabilities)
 	out.FastCapabilities = apiAICapabilities(settings.FastCapabilities)
-	for _, spec := range llm.Specs() {
+	specs := llm.Specs()
+	for i := range specs {
+		spec := &specs[i]
 		out.Providers = append(out.Providers, AIProviderInfo{Name: spec.Name, BaseUrl: spec.BaseURL, NeedsKey: spec.KeyEnv != ""})
 	}
 	return out

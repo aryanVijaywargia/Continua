@@ -19,6 +19,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/sqlite"
@@ -29,9 +30,7 @@ import (
 func newService(t *testing.T, env config.AIConfig) (*ai.Service, store.Store) {
 	t.Helper()
 	keyring.MockInit()
-	for _, name := range []string{"CONTINUA_AI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"} {
-		t.Setenv(name, "")
-	}
+	llmtest.ClearKeyEnv(t)
 	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "continua.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
@@ -353,6 +352,58 @@ func TestModelNeedsConsentForARemoteHost(t *testing.T) {
 	require.NoError(t, stream.Err())
 	require.NoError(t, stream.Close())
 	assert.Contains(t, <-requests, `"model":"gpt-5.4-mini"`)
+}
+
+// A provider without a default endpoint is not configured until the user sets a base URL,
+// also with a key, and no request goes out.
+func TestAProviderWithoutADefaultNeedsABaseURL(t *testing.T) {
+	ctx := context.Background()
+	project := uuid.New()
+	for _, provider := range []string{"azure", "bedrock", "custom-openai", "custom-anthropic"} {
+		t.Run(provider, func(t *testing.T) {
+			svc, _ := newService(t, config.AIConfig{})
+			t.Setenv("CONTINUA_AI_API_KEY", "test-key-0123456789")
+			require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: &provider, Model: ptr("m")}))
+			_, err := svc.Model(ctx, project, false)
+			require.ErrorIs(t, err, ai.ErrNotConfigured)
+			require.ErrorContains(t, err, "base URL")
+			_, _, err = svc.Test(ctx)
+			require.ErrorIs(t, err, ai.ErrNotConfigured)
+
+			require.NoError(t, svc.Update(ctx, project, ai.Update{BaseURL: ptr("https://models.example.com/v1")}))
+			_, err = svc.Model(ctx, project, false)
+			var consentErr *ai.ConsentError
+			require.ErrorAs(t, err, &consentErr)
+			assert.Equal(t, "models.example.com", consentErr.Host)
+		})
+	}
+}
+
+// Each base URL of a custom provider is another server, so the key of one never goes to
+// another, not even to one that has the user's consent.
+func TestTheKeyOfACustomServerStaysWithItsHost(t *testing.T) {
+	ctx := context.Background()
+	project := uuid.New()
+	svc, _ := newService(t, config.AIConfig{})
+	require.ErrorIs(t, svc.Update(ctx, project, ai.Update{Provider: ptr("custom-openai"), APIKey: ptr("key-of-one-0123")}), ai.ErrInvalidSetting,
+		"a key needs a base URL")
+	require.NoError(t, svc.Update(ctx, project, ai.Update{
+		Provider: ptr("custom-openai"), BaseURL: ptr("https://one.example.com/v1"), Model: ptr("m"), APIKey: ptr("key-of-one-0123"),
+	}))
+	for _, step := range []struct{ baseURL, last4 string }{
+		{"https://two.example.com/v1", ""},
+		{"https://ONE.example.com/v2", "0123"},
+	} {
+		require.NoError(t, svc.Update(ctx, project, ai.Update{BaseURL: &step.baseURL}))
+		settings, err := svc.Settings(ctx, project)
+		require.NoError(t, err)
+		assert.Equal(t, step.last4, settings.KeyLast4, step.baseURL)
+	}
+
+	require.NoError(t, svc.UpdateEmbedding(ctx, ai.EmbeddingUpdate{Provider: ptr("custom-openai"), BaseURL: ptr("https://two.example.com/v1")}))
+	embedding, err := svc.EmbeddingSettings(ctx, project)
+	require.NoError(t, err)
+	assert.False(t, embedding.KeySet)
 }
 
 // Recheck follows the settings that can stop a run that works already.

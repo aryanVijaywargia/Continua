@@ -9,7 +9,7 @@ import {
   type SemanticSettings,
   type SemanticSettingsUpdate,
 } from '../../api/client';
-import { AI_SETTINGS_KEY } from '../../components/ai/aiSetup';
+import { AI_SETTINGS_KEY, BASE_URL_EXAMPLES } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { useAIEnabled } from '../../hooks/useAIEnabled';
 import { formatTokens } from '../../utils/format';
@@ -95,7 +95,11 @@ function SemanticSearchForm({
 
   const current = { ...settings, ...draft };
   const provider = settings.providers.find((p) => p.name === current.provider);
-  const savedProvider = current.provider === settings.provider;
+  // As in AISettingsForm.
+  const needsBaseURL = provider?.base_url === '';
+  const savedKey =
+    current.provider === settings.provider &&
+    (!needsBaseURL || current.base_url === settings.base_url);
   const dirty =
     apiKey.trim() !== '' ||
     (['enabled', 'provider', 'base_url', 'model'] as const).some((field) => current[field] !== settings[field]);
@@ -195,6 +199,8 @@ function SemanticSearchForm({
                 {(control) => (
                   <input
                     {...control}
+                    placeholder={BASE_URL_EXAMPLES[current.provider]}
+                    required={needsBaseURL}
                     spellCheck={false}
                     value={current.base_url}
                     onChange={(event) => edit({ base_url: event.target.value })}
@@ -214,11 +220,11 @@ function SemanticSearchForm({
                   />
                 )}
               </Field>
-              {provider.needs_key ? (
+              {provider.needs_key || needsBaseURL ? (
                 <Field
                   label="API key"
                   note={
-                    savedProvider && settings.key_set
+                    savedKey && settings.key_set
                       ? 'A key is set.'
                       : 'The AI features share one key for each provider.'
                   }

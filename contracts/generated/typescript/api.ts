@@ -2128,8 +2128,9 @@ export interface components {
         };
         AIProviderInfo: {
             name: string;
-            /** @description The endpoint that the provider uses when none is configured. */
+            /** @description The endpoint that the provider uses when none is configured; empty for a provider that needs one, such as Azure OpenAI or a custom server. */
             base_url: string;
+            /** @description Whether the provider needs an API key. A local or custom server can take one. */
             needs_key: boolean;
             /** @description The embedding model that the semantic search uses when none is configured. */
             embedding_model?: string;

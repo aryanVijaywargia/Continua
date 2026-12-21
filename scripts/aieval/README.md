@@ -27,16 +27,19 @@ CONTINUA_AI_PROVIDER=anthropic CONTINUA_AI_MODEL=<hosted model> make ai-gate
 | Host/Origin | `TestNewRouter_HostOriginGuardsEveryAIRoute` (each AI and MCP route), `TestMCPRequestChecks` (`internal/api`) | CI `test-go` |
 | Web: Vitest and Playwright against the fake provider | `web/src/components/ai`, `web/src/pages` AI tests; `web/e2e-ai/*.spec.ts` (`make test-web-ai`) | CI `test-js`, `test-web-smoke` |
 | Answer quality | `scripts/aieval`: CI runs it with the scripted model (`make ai-eval-smoke`) as a check of the harness | **Owner**: `make ai-gate` |
-| Resources | `scripts/measure` with `MEASURE_AI=1` (`make measure-ai`). The first run, on SQLite on 2026-12-18, is in `scripts/measure/README.md`: every row passes except the idle RSS after the first AI request (55.7 MB with 30,000 spans, 28.2 MB more than before it) | **Owner**: `make ai-gate`; the memory row needs a fix first |
+| Resources | `scripts/measure` with `MEASURE_AI=1` (`make measure-ai`). The runs on SQLite are in `scripts/measure/README.md`: every row passes since #737. The idle memory after the first AI request is 30.2 and 30.6 MB with 30,000 spans | **Owner**: `make ai-gate` |
 
 ## Before you run it
 
 - Close other heavy programs. The resource check measures a quiet machine.
-- A hosted model: set `CONTINUA_AI_PROVIDER` to `anthropic`, `openai` or
-  `openrouter`, and `CONTINUA_AI_MODEL`. Set `CONTINUA_AI_BASE_URL` too for another
-  hosted OpenAI-compatible server. The local providers (`ollama`, `lmstudio`,
-  `llamacpp`) are not a hosted model: the gate skips the hosted step for them. The server under test reads the key as Continua always
-  does: `CONTINUA_AI_API_KEY`, the key of the provider (such as
+- A hosted model: set `CONTINUA_AI_PROVIDER` to a hosted provider, and
+  `CONTINUA_AI_MODEL`. The hosted providers are `anthropic`, `openai`, `gemini`,
+  `mistral`, `xai`, `deepseek`, `groq`, `together`, `fireworks`, `cerebras`,
+  `moonshot`, `openrouter`, `vercel`, `huggingface`, `azure` and `bedrock`. Set
+  `CONTINUA_AI_BASE_URL` too for `azure` and `bedrock`, or to reach another server. The
+  local providers (`ollama`, `lmstudio`, `llamacpp`) and the custom ones
+  (`custom-openai`, `custom-anthropic`) are not a hosted model: the gate skips the hosted
+  step for them. The server under test reads the key as Continua always does: `CONTINUA_AI_API_KEY`, the key of the provider (such as
   `ANTHROPIC_API_KEY`), then the OS keychain. The eval never reads or prints it.
   Its `CONTINUA_HOME` is a new temporary folder, so it does not read or change
   `~/.continua`.
@@ -69,7 +72,7 @@ passed. A step that did not run shows as SKIPPED, and the gate is then not done.
 | Hosted model | `hosted/report.md`, `report.json` | 80 % of the answers correct, and zero unverified citations shown as evidence |
 | Ollama | `ollama/report.md` | Zero unverified citations shown as evidence, and no unfinished run. A run that ends at a limit shows no citation, so it would pass the citation check untested: it counts as not answered, and fails the step. The score is a record, with no mark |
 | Claude Code over MCP | `claude-code/report.md` | Nothing: a record of how a client agent does with the MCP tools |
-| Resources | `resources-sqlite.md`, `resources-postgres.md` | Each row of the "AI release gate" table: idle RSS at most 45 MB, no idle AI SQL, ingest at least 10,000 spans/s, also with semantic search on |
+| Resources | `resources-sqlite.md`, `resources-postgres.md` | Each row of the "AI release gate" table: idle memory at most 45 MB, no idle AI SQL, ingest at least 10,000 spans/s, also with semantic search on |
 
 The pass marks are constants in `score.go` and `scripts/measure/ai.go`. They were
 set before the first run. Do not change them to make a run pass.
@@ -112,8 +115,8 @@ pattern only when you are sure of the answer, add the answer to
 
 What the resource rows mean:
 
-- **Idle RSS**: the memory of an idle server, before and after the first AI
-  request. The "after" window starts 2 min 15 s after the ingest and the first
+- **Idle memory**: the memory of an idle server without the clean pages of files, before
+  and after the first AI request, with the RSS beside it as a record. The "after" window starts 2 min 15 s after the ingest and the first
   catch-up, so that a forced GC gives their memory back first.
 - **Idle CPU after the first AI request**: on SQLite, the cost of the semantic
   sweeper, which runs every 30 s once semantic search is on. A record, with no
