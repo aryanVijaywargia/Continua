@@ -3,12 +3,15 @@ import { Link, type To } from 'react-router-dom';
 import { fetchRuns, releaseRun, type Run } from '../../api/client';
 import { Btn } from '../../components/DebuggerKit';
 import { DateTime } from '../../components/ui/DateTime';
+import { StatusPill } from '../../components/ui/StatusPill';
 import { ENGINE_RUNS_POLL_MS, plural } from '../engineRuns/engineRunsView';
 import { queryErrorMessage } from '../traceDetail/queryError';
-import { forkCommandPrefix } from './journalRunsView';
+import { compareRunsPath, forkCommandPrefix } from './journalRunsView';
 
 /** The most armed runs with the name of a run that the panel reads to find its forks. */
 const ARMED_FORKS_LIMIT = 200;
+/** The most forks with calls of their own that the panel lists, the newest. */
+const STARTED_FORKS_LIMIT = 20;
 
 const linkClass = 'font-mono text-accent hover:underline [overflow-wrap:anywhere]';
 
@@ -59,7 +62,15 @@ export function ForkStartHint({ runId }: { runId: string }) {
 }
 
 /** Where a replay run comes from, how far it replays, and its Release action. */
-export function ForkLineage({ run, runTo }: { run: Run; runTo: (runId: string) => To }) {
+export function ForkLineage({
+  projectId,
+  run,
+  runTo,
+}: {
+  projectId?: string;
+  run: Run;
+  runTo: (runId: string) => To;
+}) {
   if (run.mode !== 'replay') {
     return null;
   }
@@ -84,6 +95,13 @@ export function ForkLineage({ run, runTo }: { run: Run; runTo: (runId: string) =
         <p className="m-0 text-fg-2">
           No agent has joined this fork yet. Start one with <ForkStartHint runId={run.id} />.
         </p>
+      ) : run.source_run_id ? (
+        <Link
+          className="justify-self-start text-accent hover:underline"
+          to={compareRunsPath(run.source_run_id, run.id, projectId)}
+        >
+          Compare with the source run
+        </Link>
       ) : null}
       {run.replay_released ? (
         <p className="m-0 text-fg-2">Released: the rest of the replay set was dropped, and calls run live.</p>
@@ -137,6 +155,63 @@ export function ArmedForks({ run, runTo }: { run: Run; runTo: (runId: string) =>
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+/** The forks of the run that an agent joined, each with a link that compares it with the run. */
+export function StartedForks({
+  projectId,
+  run,
+  runTo,
+}: {
+  projectId?: string;
+  run: Run;
+  runTo: (runId: string) => To;
+}) {
+  const query = useQuery({
+    queryKey: ['journal-forks', run.id],
+    queryFn: () =>
+      fetchRuns({ sourceRunId: run.id, metadataOnly: true, limit: STARTED_FORKS_LIMIT, offset: 0 }),
+    enabled: run.status !== 'armed',
+    refetchInterval: ENGINE_RUNS_POLL_MS,
+  });
+  const listed = query.data?.runs ?? [];
+  const forks = listed.filter((fork) => fork.status !== 'armed');
+  const older = (query.data?.total ?? 0) - listed.length;
+  if (forks.length === 0) {
+    return null;
+  }
+  return (
+    <section aria-label="Started forks" className="grid gap-1.5 text-xs">
+      <h3 className="m-0 text-[11px] uppercase tracking-[0.04em] text-fg-3">
+        Started forks · {forks.length}
+      </h3>
+      <ul className="m-0 grid list-none gap-1.5 p-0">
+        {forks.map((fork) => (
+          <li key={fork.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <Link className={linkClass} to={runTo(fork.id)}>
+              {fork.id}
+            </Link>
+            <StatusPill className="text-xs" status={fork.status} />
+            <span className="text-fg-2">
+              through step {fork.replay_through_seq ?? 'last'} · <DateTime value={fork.created_at} />
+            </span>
+            <Link
+              aria-label={`Compare with fork ${fork.id}`}
+              className="text-accent hover:underline"
+              to={compareRunsPath(run.id, fork.id, projectId)}
+            >
+              Compare
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {older > 0 ? (
+        <p className="m-0 text-fg-2">
+          {plural(older, 'older fork is', 'older forks are')} not in this list.
+        </p>
+      ) : null}
     </section>
   );
 }

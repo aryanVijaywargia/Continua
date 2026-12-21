@@ -12,15 +12,10 @@ import { CloseButton, SelectedRunFrame } from '../engineRuns/SelectedRunFrame';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ForkDialog } from './ForkDialog';
 import { InDoubtNotice } from './InDoubtNotice';
-import {
-  RUN_ORIGIN_LABELS,
-  runStepDurationMs,
-  runStepName,
-  stepHasOutcome,
-} from './journalRunsView';
-import { ArmedForks, ForkLineage } from './RunForks';
+import { RUN_ORIGIN_LABELS, stepHasOutcome } from './journalRunsView';
+import { ArmedForks, ForkLineage, StartedForks } from './RunForks';
 import { RunGates } from './RunGates';
-import { RunStepStatus, RunStepTraits } from './RunStepParts';
+import { RunStepSummary } from './RunStepParts';
 import { useJournalRun } from './useJournalRun';
 
 /**
@@ -158,8 +153,9 @@ function RunDetails({
         >
           Open trace
         </Link>
-        <ForkLineage run={run} runTo={runTo} />
+        <ForkLineage projectId={projectId} run={run} runTo={runTo} />
         <ArmedForks run={run} runTo={runTo} />
+        <StartedForks projectId={projectId} run={run} runTo={runTo} />
         <RunGates run={run} runTo={runTo} />
         <InDoubtNotice className="rounded-[3px] border px-3" steps={run.steps} />
       </section>
@@ -187,7 +183,7 @@ function RunDetails({
                     projectId
                   )}
                 >
-                  <StepRow nowMs={nowMs} step={step} />
+                  <RunStepSummary nowMs={nowMs} step={step} />
                 </Link>
                 {canFork ? (
                   <StepActions
@@ -246,22 +242,5 @@ function StepActions({
         </button>
       ) : null}
     </span>
-  );
-}
-
-function StepRow({ nowMs, step }: { nowMs: number; step: RunStep }) {
-  const durationMs = runStepDurationMs(step, nowMs);
-  return (
-    <>
-      <span className="font-mono text-fg-3">{step.seq}</span>{' '}
-      <span className="flex min-w-0 flex-col gap-px">
-        <span className="font-mono text-fg [overflow-wrap:anywhere]">{runStepName(step)}</span>{' '}
-        <span className="flex flex-wrap gap-x-2 text-fg-2">
-          <RunStepTraits step={step} />{' '}
-          {durationMs !== null ? <span className="font-mono">{formatDuration(durationMs)}</span> : null}
-        </span>
-      </span>{' '}
-      <RunStepStatus step={step} />
-    </>
   );
 }

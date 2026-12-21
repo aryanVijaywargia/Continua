@@ -818,6 +818,24 @@ describe('TraceDetailPage', () => {
     );
   });
 
+  it.each([
+    ['drawer', true],
+    ['sheet', false],
+  ])('gives the focus back to its button when the trace context %s closes', async (_name, wide) => {
+    setMatchMediaMatches(wide);
+    const user = userEvent.setup();
+    fetchMock.mockImplementation(buildFetchHandler());
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+    const opener = await screen.findByRole('button', { name: 'Trace Context' });
+
+    await user.click(opener);
+    expect(screen.getByRole('dialog', { name: 'Trace context' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
   it('shows an unavailable end and duration for a completed trace without an end time', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({

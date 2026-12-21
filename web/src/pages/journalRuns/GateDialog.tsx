@@ -5,13 +5,12 @@ import {
   type Gate,
   type GateDecisionRequest,
   type GateVerdict,
-  type RunStep,
 } from '../../api/client';
 import { Btn } from '../../components/DebuggerKit';
 import { JsonViewer } from '../../components/JsonViewer';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ActionDialog, JsonField } from './ActionDialog';
-import { argumentDiff } from './argumentDiff';
+import { ArgumentDiffTable } from './ArgumentDiffTable';
 import { GATE_CHOICES, GATE_KIND_LABELS, gateToolName } from './gateChoices';
 import { parseJson } from './jsonText';
 import { runStepName } from './journalRunsView';
@@ -21,7 +20,7 @@ import { usePayloadValue } from './usePayloadValue';
 const GATE_DESCRIPTIONS: Record<Gate['kind'], string> = {
   approval: 'The policy asks for your approval before this call goes upstream.',
   divergence:
-    'This replay made a write call that its recording does not have. Nothing went upstream. Pick what the call gets.',
+    'The replay set has no recorded result for this write call. Nothing went upstream. Pick what the call gets.',
   in_doubt:
     'This call may have run, but Continua did not get its result. Look in the system that the tool writes to before you decide.',
 };
@@ -254,62 +253,10 @@ function CandidateDiff({
           Could not load the recording: {queryErrorMessage(source.error)}
         </p>
       ) : picked ? (
-        <ArgumentDiff callArgs={callArgs} step={picked} />
+        <ArgumentDiffTable callArgs={callArgs} step={picked} />
       ) : (
         <p className="m-0 text-xs text-fg-2">Loading the recorded step…</p>
       )}
     </section>
-  );
-}
-
-function ArgumentDiff({ callArgs, step }: { callArgs: unknown; step: RunStep }) {
-  const recorded = usePayloadValue(step.input);
-  if (callArgs === undefined || recorded.loading) {
-    return <p className="m-0 text-xs text-fg-2">Loading the arguments…</p>;
-  }
-  if (recorded.error) {
-    return (
-      <p className="m-0 text-xs text-err">
-        Could not load the arguments of step {step.seq}: {queryErrorMessage(recorded.error)}
-      </p>
-    );
-  }
-  const changes = argumentDiff(callArgs, recorded.value);
-  if (changes.length === 0) {
-    return (
-      <p className="m-0 text-xs text-fg-2">
-        The arguments are the same as those of step {step.seq}.
-      </p>
-    );
-  }
-  // A long value scrolls in its cell.
-  const show = (value: unknown) => (
-    <div className="max-h-24 overflow-y-auto">
-      {value === undefined ? '—' : JSON.stringify(value)}
-    </div>
-  );
-  return (
-    <table aria-label="Argument diff" className="w-full border-collapse font-mono text-xs">
-      <thead>
-        <tr className="text-left text-fg-3">
-          <th className="border-b border-line py-1 pr-2 font-normal">Path</th>
-          <th className="border-b border-line py-1 pr-2 font-normal">This call</th>
-          <th className="border-b border-line py-1 font-normal">Step {step.seq}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {changes.map((change) => (
-          <tr key={change.path} className="align-top">
-            <td className="border-b border-line py-1 pr-2 text-fg-2">{change.path}</td>
-            <td className="border-b border-line py-1 pr-2 text-accent [overflow-wrap:anywhere]">
-              {show(change.call)}
-            </td>
-            <td className="border-b border-line py-1 text-fg-2 [overflow-wrap:anywhere]">
-              {show(change.recorded)}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }

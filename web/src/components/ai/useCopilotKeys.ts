@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { isModalOpen } from '../ui/modal';
 
 /**
  * Cmd+I (Ctrl+I) opens and closes the copilot. When it closes, the focus goes to
@@ -32,7 +33,7 @@ export function useCopilotKeys(
         !event.altKey &&
         event.key.toLowerCase() === 'i';
       // A dialog, such as the command palette, has the keyboard while it is open.
-      if (pressed && !document.querySelector('[aria-modal="true"]')) {
+      if (pressed && !isModalOpen()) {
         event.preventDefault();
         setOpen(!isOpen);
       }

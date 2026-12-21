@@ -2161,9 +2161,9 @@ type Gate struct {
 	Input *PayloadRef `json:"input,omitempty"`
 
 	// Kind `approval`: the policy asks for an approval. `divergence`: a write of a replay that
-	// its recording does not have. `in_doubt`: a write that may have run and has no
-	// result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
-	// the result arrives before a decision.
+	// the replay set has no recorded result for. `in_doubt`: a write that may have run and
+	// has no result; the gate is on that step, which stays `in_doubt`, and is `cancelled`
+	// when the result arrives before a decision.
 	Kind GateKind `json:"kind"`
 
 	// OnTimeout What an expired gate does with its call
@@ -2269,9 +2269,9 @@ type GateDecisionRequest struct {
 }
 
 // GateKind `approval`: the policy asks for an approval. `divergence`: a write of a replay that
-// its recording does not have. `in_doubt`: a write that may have run and has no
-// result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
-// the result arrives before a decision.
+// the replay set has no recorded result for. `in_doubt`: a write that may have run and
+// has no result; the gate is on that step, which stays `in_doubt`, and is `cancelled`
+// when the result arrives before a decision.
 type GateKind string
 
 // GateList defines model for GateList.
@@ -2937,9 +2937,9 @@ type RunDigestGate struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 
 	// Kind `approval`: the policy asks for an approval. `divergence`: a write of a replay that
-	// its recording does not have. `in_doubt`: a write that may have run and has no
-	// result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
-	// the result arrives before a decision.
+	// the replay set has no recorded result for. `in_doubt`: a write that may have run and
+	// has no result; the gate is on that step, which stays `in_doubt`, and is `cancelled`
+	// when the result arrives before a decision.
 	Kind        GateKind  `json:"kind"`
 	PolicyRule  *string   `json:"policy_rule,omitempty"`
 	RequestedAt time.Time `json:"requested_at"`
@@ -4372,6 +4372,9 @@ type ListRunsParams struct {
 
 	// Name Filter by the exact name of the run.
 	Name *string `form:"name,omitempty" json:"name,omitempty"`
+
+	// SourceRunId Keep the forks and replay runs of this run.
+	SourceRunId *openapi_types.UUID `form:"source_run_id,omitempty" json:"source_run_id,omitempty"`
 
 	// CreatedFrom Keep the runs created at or after this time.
 	CreatedFrom *time.Time `form:"created_from,omitempty" json:"created_from,omitempty"`
@@ -8160,6 +8163,14 @@ func (siw *ServerInterfaceWrapper) ListRuns(w http.ResponseWriter, r *http.Reque
 	err = runtime.BindQueryParameter("form", true, false, "name", r.URL.Query(), &params.Name)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "source_run_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "source_run_id", r.URL.Query(), &params.SourceRunId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source_run_id", Err: err})
 		return
 	}
 

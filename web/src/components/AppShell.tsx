@@ -112,7 +112,7 @@ function pageKey(pathname: string): string {
 }
 
 /**
- * The page a project switch opens. A trace, session or chat of the old project does
+ * The page a project switch opens. A trace, session, run or chat of the old project does
  * not exist in the new one, so a detail page gives way to its list (#410). A
  * list keeps its filters but drops what only the old project has.
  */
@@ -120,6 +120,9 @@ function projectSwitchPath(pathname: string, search: string, projectId: string):
   const detail = /^\/(traces|sessions|investigate)\//.exec(pathname);
   if (detail) {
     return buildProjectPath(`/${detail[1]}`, projectId);
+  }
+  if (pathname === '/engine/runs/compare') {
+    return buildProjectPath('/engine/runs', projectId);
   }
   if (!LIST_PAGE_PATTERN.test(pathname)) {
     return buildProjectPath(pathname, projectId);

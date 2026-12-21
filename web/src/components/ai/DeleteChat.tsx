@@ -66,16 +66,12 @@ export function DeleteChat({
         <span>Delete this chat and its answers?</span>
       )}
       <Btn
-        // aria-disabled, not disabled, keeps the focus on the button while it waits.
-        aria-disabled={deletion.isPending}
-        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        busy={deletion.isPending}
         kind="secondary"
         size="sm"
         type="button"
         // The page can show another chat by the time of the answer. Then this does not run.
-        onClick={() => {
-          if (!deletion.isPending) deletion.mutate(undefined, { onSuccess: onDeleted });
-        }}
+        onClick={() => deletion.mutate(undefined, { onSuccess: onDeleted })}
       >
         Delete
       </Btn>

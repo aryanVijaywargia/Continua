@@ -395,7 +395,7 @@ func TestCallsThatAreRefused(t *testing.T) {
 		assert.Equal(t, tt.status, rec.Code, tt.name)
 		assert.Equal(t, tt.code, decodeJSONBody[Error](t, rec).Code, tt.name)
 	}
-	for _, query := range []string{"status=done", "origin=web"} {
+	for _, query := range []string{"status=done", "origin=web", "source_run_id=1"} {
 		assert.Equal(t, http.StatusBadRequest, call(f.router, http.MethodGet, "/v1/runs?"+query, "").Code, query)
 	}
 	assert.Len(t, getOK[RunDetail](t, f, runPath).Steps, 1)
@@ -577,6 +577,16 @@ func TestForkReleaseAndBind(t *testing.T) {
 	assert.Equal(t, CallActionReplay, begun.Action)
 	assert.Equal(t, StepRef{RunId: source.Id, Seq: 1}, *begun.Source)
 	assert.Equal(t, RunStatusOpen, getOK[RunDetail](t, f, forkPath).Status)
+
+	// The compare view reads the forks of the run, and the cost of a replayed step from its span.
+	forks := getOK[RunList](t, f, "/v1/runs?source_run_id="+source.Id.String())
+	require.Equal(t, 1, forks.Total)
+	assert.Equal(t, fork.Id, forks.Runs[0].Id)
+	assert.Zero(t, getOK[RunList](t, f, "/v1/runs?source_run_id="+fork.Id.String()).Total)
+	spans := getOK[SpanList](t, f, "/api/traces/"+fork.TraceId.String()+"/spans").Spans
+	require.Len(t, spans, 1)
+	require.NotNil(t, spans[0].CostUsd)
+	assert.Zero(t, *spans[0].CostUsd)
 
 	released := postOK[Run](t, f, forkPath+"/release", ``)
 	assert.True(t, released.ReplayReleased)

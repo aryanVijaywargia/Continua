@@ -131,11 +131,14 @@ function serve({
   decide = () => jsonResponse(gate({ status: 'approved' })),
   fork = () => jsonResponse({ run: ARMED }),
   runs = [SOURCE],
+  started = [],
 }: {
   armed?: Run[];
   decide?: Handler;
   fork?: Handler;
   runs?: RunDetail[];
+  /** The forks of SOURCE, in any status. */
+  started?: Run[];
 } = {}) {
   const platform = buildFetchHandler();
   fetchMock.mockImplementation(async (input: RequestInput, init?: RequestInit) => {
@@ -143,6 +146,10 @@ function serve({
     const path = url.pathname;
     if (path === '/v1/engine/health') {
       return jsonResponse({ code: 'engine_unavailable', message: 'No engine.' }, 501);
+    }
+    if (url.searchParams.has('source_run_id')) {
+      const forks = url.searchParams.get('source_run_id') === SOURCE_ID ? started : [];
+      return jsonResponse({ runs: forks, total: forks.length });
     }
     if (path === '/v1/runs') {
       const list = url.searchParams.get('status') === 'armed' ? armed : runs;
@@ -285,6 +292,33 @@ describe('fork actions on the steps of a run', () => {
 
     await user.click(forks.getByRole('button', { name: `Release fork ${ARMED_ID}` }));
     await waitFor(() => expect(getRequests(fetchMock, `/v1/runs/${ARMED_ID}/release`)).toHaveLength(1));
+  });
+
+  it('links each fork that an agent joined to the compare view', async () => {
+    const user = userEvent.setup();
+    const { steps, gates, ...fork } = forkRun([]);
+    serve({ runs: [SOURCE, { ...fork, steps, gates }], started: [fork, ARMED] });
+
+    const { router } = renderTraceRoutes([`/engine/runs?project_id=${PROJECT_ID}&run=${SOURCE_ID}`]);
+    const forks = within(await (await findPanel()).findByRole('region', { name: 'Started forks' }));
+    expect(forks.getAllByRole('listitem')).toHaveLength(1);
+    await user.click(forks.getByRole('link', { name: `Compare with fork ${FORK_ID}` }));
+
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(
+      `/engine/runs/compare?source=${SOURCE_ID}&fork=${FORK_ID}&project_id=${PROJECT_ID}`
+    );
+    expect(await screen.findByRole('table', { name: 'Steps of both runs' })).toBeInTheDocument();
+  });
+
+  it('links a fork to the compare view with its source run', async () => {
+    serve({ runs: [SOURCE, forkRun([])] });
+
+    renderTraceRoutes([`/engine/runs?run=${FORK_ID}`]);
+    const fork = within(await (await findPanel()).findByRole('region', { name: 'Fork' }));
+    expect(fork.getByRole('link', { name: 'Compare with the source run' })).toHaveAttribute(
+      'href',
+      `/engine/runs/compare?source=${SOURCE_ID}&fork=${FORK_ID}`
+    );
   });
 
   it('offers no fork of an armed run, and says how to start the agent on it', async () => {

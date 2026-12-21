@@ -94,6 +94,7 @@ function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}
               <Route path="/traces" element={<Page label="Trace list content" />} />
               <Route path="/traces/:id" element={<Page label="Trace detail content" />} />
               <Route path="/engine/runs" element={<Page label="Engine runs content" />} />
+              <Route path="/engine/runs/compare" element={<Page label="Compare runs content" />} />
               <Route path="/sessions" element={<Page label="Session list content" />} />
               <Route path="/sessions/:id" element={<Page label="Session detail content" />} />
               <Route
@@ -261,6 +262,11 @@ describe('AppShell', () => {
       'Session list content',
     ],
     [`/investigate/chat-1?project_id=${PRIMARY_PROJECT_ID}`, '/investigate', 'Investigate content'],
+    [
+      `/engine/runs/compare?project_id=${PRIMARY_PROJECT_ID}&source=a&fork=b`,
+      '/engine/runs',
+      'Engine runs content',
+    ],
   ])('switching project on %s opens %s of the new project (#410)', async (from, to, content) => {
     const user = userEvent.setup();
     renderShell(from);
