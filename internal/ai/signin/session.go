@@ -188,7 +188,7 @@ func (s *Session) Start(ctx context.Context) (*Attempt, error) {
 			return s.hosts.OpenAI + "/api/accounts/authorize?" + query.Encode()
 		},
 		finish: func(ctx context.Context, redirect string, answer url.Values) error {
-			return s.finish(ctx, rec, answer, nonce, url.Values{
+			return s.finish(ctx, &rec, answer, nonce, url.Values{
 				"grant_type": {"authorization_code"}, "code_verifier": {verifier}, "redirect_uri": {redirect}, "resource": {resource},
 			})
 		},
@@ -226,7 +226,7 @@ func (s *Session) prepare(ctx context.Context) (record, error) {
 
 // finish exchanges the code in answer for the tokens and stores them. before is the record
 // that the attempt began with, and exchange the rest of the token request.
-func (s *Session) finish(ctx context.Context, before record, answer url.Values, nonce string, exchange url.Values) error {
+func (s *Session) finish(ctx context.Context, before *record, answer url.Values, nonce string, exchange url.Values) error {
 	code, err := codeOf(answer)
 	if err != nil {
 		return err
@@ -622,7 +622,10 @@ func openWith(key string, rec *record) (tokens, error) {
 	if err != nil {
 		return held, errUnreadable
 	}
-	return held, json.Unmarshal(data, &held)
+	if err := json.Unmarshal(data, &held); err != nil {
+		return held, fmt.Errorf("read the sealed tokens: %w", err)
+	}
+	return held, nil
 }
 
 // newSeal returns the cipher for key, which is the text of 32 random bytes.

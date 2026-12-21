@@ -207,6 +207,37 @@ func planHome() ([]string, error) {
 	return []string{name + "=" + home}, nil
 }
 
+// report is the outcome of one run of the eval.
+type report struct {
+	Label string `json:"label"`
+	Smoke bool   `json:"smoke"`
+	// Require names the marks that the run must pass: all, citations or none.
+	Require string         `json:"require"`
+	Commit  string         `json:"commit"`
+	Started time.Time      `json:"started"`
+	Model   map[string]any `json:"model"`
+
+	Questions       int     `json:"questions"`
+	Correct         int     `json:"correct"`
+	CorrectRate     float64 `json:"correct_rate"`
+	UnverifiedShown int     `json:"unverified_shown"`
+	Demoted         int     `json:"demoted"`
+	Verified        int     `json:"verified_citations"`
+	CitedExpected   int     `json:"cited_expected"`
+	WithEvidence    int     `json:"questions_with_evidence"`
+	ToolCalls       int64   `json:"tool_calls"`
+	ToolErrors      int64   `json:"tool_errors"`
+	InputTokens     int64   `json:"input_tokens"`
+	OutputTokens    int64   `json:"output_tokens"`
+	Unfinished      int     `json:"unfinished"`
+	// Stopped is why the eval did not ask every question. It then has no result.
+	Stopped string `json:"stopped,omitempty"`
+	Pass    bool   `json:"pass"`
+	Verdict string `json:"verdict"`
+
+	Results []result `json:"results"`
+}
+
 // askAll asks the questions and scores the answers. It stops with errPlanLimit at a question
 // that the plan of the user leaves no room for: that is no wrong answer.
 func (r *report) askAll(ctx context.Context, answerer client, questions []question, d *demo, timeout time.Duration) error {
@@ -254,37 +285,6 @@ func commit() string {
 		return "unknown"
 	}
 	return strings.TrimSpace(string(out))
-}
-
-// report is the outcome of one run of the eval.
-type report struct {
-	Label string `json:"label"`
-	Smoke bool   `json:"smoke"`
-	// Require names the marks that the run must pass: all, citations or none.
-	Require string         `json:"require"`
-	Commit  string         `json:"commit"`
-	Started time.Time      `json:"started"`
-	Model   map[string]any `json:"model"`
-
-	Questions       int     `json:"questions"`
-	Correct         int     `json:"correct"`
-	CorrectRate     float64 `json:"correct_rate"`
-	UnverifiedShown int     `json:"unverified_shown"`
-	Demoted         int     `json:"demoted"`
-	Verified        int     `json:"verified_citations"`
-	CitedExpected   int     `json:"cited_expected"`
-	WithEvidence    int     `json:"questions_with_evidence"`
-	ToolCalls       int64   `json:"tool_calls"`
-	ToolErrors      int64   `json:"tool_errors"`
-	InputTokens     int64   `json:"input_tokens"`
-	OutputTokens    int64   `json:"output_tokens"`
-	Unfinished      int     `json:"unfinished"`
-	// Stopped is why the eval did not ask every question. It then has no result.
-	Stopped string `json:"stopped,omitempty"`
-	Pass    bool   `json:"pass"`
-	Verdict string `json:"verdict"`
-
-	Results []result `json:"results"`
 }
 
 // summarize counts the results and applies the pass marks. A smoke run passes when every
