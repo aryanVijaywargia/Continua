@@ -154,7 +154,11 @@ class RunBusyError(ContinuaError):
 
 
 class StepNameError(ContinuaError):
-    """Raised when one pass uses a step name for two different steps. The call did not run."""
+    """Raised when a step name cannot tell steps apart. The call did not run.
+
+    One pass uses the name for two different steps, or the name contains " > ", which marks a
+    tool that another tool calls.
+    """
 
 
 class CallDeniedError(ContinuaError):

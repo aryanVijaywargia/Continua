@@ -4486,6 +4486,12 @@ export interface components {
              *     an agent makes it again, and a later pass makes the two once. In a new run the
              *     pass has no earlier call, so it starts again at 1 there too.
              *
+             *     With a `step_name`, do not count a call that got a step which the pass had before,
+             *     such as the call that gets an undelivered outcome again. A later pass gets that step
+             *     once. After a pass was denied for a name, or did not get an outcome of it, a new
+             *     write of that name runs only when the pass has the outcome of each step of the name,
+             *     and its number follows the numbers of those steps. Until then it is denied.
+             *
              *     A caller that compares arguments in its own way, such as by their text, can
              *     count other numbers than by the `args_hash` of the server. A new pass still gets
              *     each recorded result once.

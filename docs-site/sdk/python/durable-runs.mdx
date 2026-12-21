@@ -49,6 +49,10 @@ server restarts, the pass that worked on the run gets 3 seconds to connect again
 connects later, and another pass took the run over, its next tool call raises `RunBusyError`
 and does not run.
 
+`ENGINE_START_GRACE` of the server sets these 3 seconds. With more than 5 seconds, a program
+that you start again soon after a restart of the server can raise `RunBusyError`, although the
+pass before is dead. Start the program again after that time.
+
 ## Reads and writes
 
 A tool is a write unless you say `effect="read"`. The difference matters when a call broke off,
@@ -63,6 +67,18 @@ for example with a crash or Ctrl+C in the middle:
   `step="refund-{order_id}"`.
 
 In a fork, a call that differs from the recorded run also waits for your decision.
+
+### Calls that you cancel
+
+A call can finish although your code does not get its result, for example when
+`asyncio.wait_for(...)` cancels it, or when the server is away and the call raises
+`ResultNotRecordedError`. The journal keeps that result for your code. The next call with the
+same step name and arguments returns it, and the function does not run again. The call after
+that one is a new step.
+
+Until your code got the result, a write with the same step name and other arguments raises
+`CallDeniedError` and does not run. A write that you cancel while the function runs has no
+result, so the next equal call waits for your decision.
 
 ## Step names
 
@@ -82,6 +98,9 @@ async with continua.run("refund-agent", key="ticket-17"):
 Without the names, the second call raises `StepNameError` and does not run. The same error comes
 when two functions share a name, or when a method runs on two objects: the journal does not
 record `self`.
+
+A step name cannot contain ` > `, because that marks [a tool that another tool
+calls](#tools-that-call-tools). Such a call raises `StepNameError` and does not run.
 
 A step with the same name and number gets its recorded result also when its arguments changed.
 The SDK logs a warning then.
