@@ -1,0 +1,330 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Continua: one line</title>
+<style>body { margin: 0; overflow: hidden } canvas { display: block }</style>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
+<canvas width="1920" height="1080"></canvas>
+<script type="module">
+  // One shot, no cuts. The logo is a set of lines. They open into the tree of an agent run, fall
+  // into its trace, and one failed step opens. The camera then goes back over all runs, finds the
+  // failed ones, puts two runs side by side, and the lines close into one file and the logo.
+  // The time unit is the beat of the soundtrack (music.py): 100 beats a minute, 4 beats a bar.
+  import { C, fonts, lerp, span, inOut, out, clamp } from './kit.js';
+
+  const BEAT = 0.6, BAR4 = 4 * BEAT;
+  const LOOP = 16 * BAR4;
+  window.DURATION = LOOP;
+  await fonts();
+  const g = document.querySelector('canvas').getContext('2d');
+  const N = 360, PI = Math.PI, q = PI / 2;
+  const INK = C.ink, CREAM = '#f0f1ec', HL = '#ffe45c', MUTED = '#7b868f', RULE = '#2b3238';
+  const TINT = { llm: '#4a5cf0', tool: '#7b868f', err: '#e0432e' };
+
+  // ---- Lines -------------------------------------------------------------------------------
+  // A strand is a start, a heading, a length and a curvature, so it bends as a wire bends.
+  function fromPoints(list) {
+    const at = [0];
+    for (let i = 1; i < list.length; i++) at.push(at[i - 1] + Math.hypot(list[i][0] - list[i - 1][0], list[i][1] - list[i - 1][1]));
+    const length = at.at(-1), points = [];
+    for (let i = 0, j = 0; i <= N; i++) {
+      const d = (i / N) * length;
+      while (j < list.length - 2 && at[j + 1] < d) j++;
+      const k = clamp((d - at[j]) / (at[j + 1] - at[j] || 1));
+      points.push([lerp(list[j][0], list[j + 1][0], k), lerp(list[j][1], list[j + 1][1], k)]);
+    }
+    const heads = [];
+    for (let i = 0; i < N; i++) {
+      let h = Math.atan2(points[i + 1][1] - points[i][1], points[i + 1][0] - points[i][0]);
+      if (i) { while (h - heads[i - 1] > PI) h -= 2 * PI; while (h - heads[i - 1] < -PI) h += 2 * PI; }
+      heads.push(h);
+    }
+    return { points, heads, length };
+  }
+  function blend(a, b, k) {
+    if (k <= 0) return a.points;
+    if (k >= 1) return b.points;
+    let x = lerp(a.points[0][0], b.points[0][0], k), y = lerp(a.points[0][1], b.points[0][1], k);
+    const step = lerp(a.length, b.length, k) / N, points = [[x, y]];
+    for (let i = 0; i < N; i++) { const h = lerp(a.heads[i], b.heads[i], k); x += Math.cos(h) * step; y += Math.sin(h) * step; points.push([x, y]); }
+    // The end point is held too, so lines that meet stay together while they bend.
+    const ex = lerp(a.points[N][0], b.points[N][0], k) - x, ey = lerp(a.points[N][1], b.points[N][1], k) - y;
+    return points.map((p, i) => [p[0] + (ex * i) / N, p[1] + (ey * i) / N]);
+  }
+  const arc = (cx, cy, rx, ry, a, b, n = 90) => Array.from({ length: n + 1 }, (_, i) => { const t = lerp(a, b, i / n); return [cx + Math.cos(t) * rx, cy + Math.sin(t) * ry]; });
+  const ease = (x0, y0, x1, y1, n = 60) => Array.from({ length: n + 1 }, (_, i) => { const k = i / n; return [lerp(x0, x1, k), lerp(y0, y1, k * k * (3 - 2 * k))]; });
+  const moved = (list, f) => list.map(([x, y]) => f(x, y));
+
+  // The logo: 32 units wide. Each line starts at the back of a C and ends at its open side.
+  const S = 17, OX = 960 - 14.2 * S, OY = 540 - 16 * S;
+  const logoXY = (x, y) => [OX + x * S, OY + y * S];
+  const outerUp = [...arc(13, 16, 10, 10, PI, 1.5 * PI), [24, 6]], outerDown = [...arc(13, 16, 10, 10, PI, q), [24, 26]];
+  const innerUp = [...arc(13, 16, 4, 4, PI, 1.5 * PI), [24, 12]], innerDown = [...arc(13, 16, 4, 4, PI, q), [24, 20]];
+
+  // ---- The run ------------------------------------------------------------------------------
+  const STEPS = [
+    { name: 'plan', kind: 'llm', start: 0, dur: 0.7, mark: outerUp },
+    { name: 'search_docs', kind: 'tool', start: 0.7, dur: 0.8, mark: outerUp, dot: true },
+    { name: 'search_web', kind: 'err', start: 0.7, dur: 1.3, mark: innerUp },
+    { name: 'retry', kind: 'tool', start: 2.05, dur: 0.6, mark: innerDown, dot: true },
+    { name: 'read_file', kind: 'tool', start: 0.7, dur: 1.05, mark: outerDown },
+    { name: 'write_answer', kind: 'llm', start: 2.7, dur: 1.5, mark: innerUp },
+  ];
+  // When a bead is on each step, in beats after the run starts.
+  const RUNTIME = [[0, 1.5], [1.5, 4.2], [1.5, 3], [4, 5.6], [1.5, 5], [5.7, 7.2]];
+  const TREE = [
+    ease(180, 620, 600, 540),
+    [...ease(600, 540, 830, 270), [1090, 270], ...ease(1190, 270, 1420, 540)],
+    [[600, 540], [900, 540]],
+    [[900, 540], ...arc(1100, 448, 92, 92, q, -1.5 * PI, 160), [1420, 540]],
+    [...ease(600, 540, 830, 810), [1090, 810], ...ease(1190, 810, 1420, 540)],
+    ease(1420, 540, 1760, 460),
+  ];
+  const LABEL = [[330, 535, 'center'], [960, 222, 'center'], [806, 494, 'center'], [1100, 318, 'center'], [960, 866, 'center'], [1650, 566, 'center']];
+
+  const SEC = 1440 / 4.2, X0 = 240, BAR = 64, ROW = (i) => 270 + i * 112;
+  const flat = (s, row) => [[X0 + s.start * SEC + BAR / 2, ROW(row)], [X0 + (s.start + s.dur) * SEC - BAR / 2 - 6, ROW(row)]];
+  const SHAPES = STEPS.map((s, i) => ({ mark: fromPoints(moved(s.mark, logoXY)), tree: fromPoints(TREE[i]), flat: fromPoints(flat(s, i)) }));
+
+  // ---- The other runs -----------------------------------------------------------------------
+  const PX = 1920, PY = 1020;
+  let seed = 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const FAILED = new Set(['-2,-1', '1,-2', '2,1', '-1,2', '3,-1', '-3,1']);
+  const RUNS = [];
+  for (let cy = -4; cy <= 4; cy++) for (let cx = -4; cx <= 4; cx++) {
+    if (!cx && !cy) continue;
+    const bars = [];
+    if (!cx && cy === 1) {
+      bars.push([0, 0.7, 'llm', 'plan'], [0.7, 0.8, 'tool', 'search_docs'], [0.7, 0.6, 'tool', 'search_web'], null, [0.7, 1.05, 'tool', 'read_file'], [1.75, 1.5, 'llm', 'write_answer']);
+    } else {
+      const n = 4 + Math.floor(rnd() * 3), bad = FAILED.has(`${cx},${cy}`) ? 1 + Math.floor(rnd() * (n - 2)) : -1;
+      let at = 0;
+      const total = 2.4 + rnd() * 1.8, weights = Array.from({ length: n }, () => 0.5 + rnd()), sum = weights.reduce((a, b) => a + b);
+      weights.forEach((w, i) => {
+        const dur = (w / sum) * total;
+        bars.push([at, dur, i === bad ? 'err' : i === 0 || i === n - 1 || rnd() < 0.25 ? 'llm' : 'tool']);
+        at += dur * (rnd() < 0.25 && i < n - 1 ? 0.45 : 1);
+      });
+    }
+    const far = Math.hypot(cx, cy * 0.7);
+    RUNS.push({ cx, cy, bars, far, failed: FAILED.has(`${cx},${cy}`), pair: !cx && cy === 1, r: rnd() });
+  }
+
+  // ---- Time ---------------------------------------------------------------------------------
+  const bar = (n, beat = 0) => n * BAR4 + beat * BEAT;
+  const T = {
+    open: bar(0, 1), run: bar(1), fall: bar(3), pick: bar(4), drawer: bar(4, 1), shut: bar(6, 1), away: bar(6, 3),
+    query: bar(8), pair: bar(9, 2), same: bar(10, 2), gather: bar(12), file: bar(12, 1.5), name: bar(13, 0.5), logo: bar(14), url: bar(15),
+  };
+  const ZFAR = 0.15, ZPAIR = 0.58, ZFILE = 0.15;
+  const PAIR_Y = 540 + PY / 2 + 24;
+
+  /** The camera: the world point in the middle of the picture, and the scale. */
+  function camera(t) {
+    const away = inOut(span(t, T.away, T.away + bar(1, 1)));
+    const near = inOut(span(t, T.pair, T.pair + bar(1)));
+    const back = inOut(span(t, T.gather - bar(0, 1), T.gather + bar(0, 3)));
+    const drift = lerp(1.05, 0.96, span(t, T.away + bar(1), T.pair + bar(0, 1)));
+    let z = Math.exp(lerp(0, Math.log(ZFAR * drift), away));
+    let y = lerp(540, 600, away);
+    if (near > 0) { z = Math.exp(lerp(Math.log(ZFAR * drift), Math.log(ZPAIR), near)); y = lerp(600, PAIR_Y, near); }
+    if (back > 0) { z = Math.exp(lerp(Math.log(ZPAIR), Math.log(ZFILE), back)); y = lerp(PAIR_Y, 540, back); }
+    return { x: lerp(960, 775, near - back), y, z };
+  }
+  // The file and the last logo are drawn for the far camera, so that they fill the picture there.
+  const inFile = (x, y) => [960 + (x - 960) / ZFILE, 540 + (y - 540) / ZFILE];
+  const FX = 960, TOP = 345, LOW = 700, RX = 215, RY = 66;
+  const DISC = [
+    [...arc(FX, TOP, RX, RY, PI, 2 * PI)],
+    [...arc(FX, TOP, RX, RY, PI, 0)],
+    [...arc(FX, TOP + 118, RX, RY, PI, 0)],
+    [...arc(FX, TOP + 236, RX, RY, PI, 0)],
+    [[FX - RX, TOP], ...arc(FX, LOW, RX, RY, PI, q)],
+    [[FX + RX, TOP], ...arc(FX, LOW, RX, RY, 0, q)],
+  ];
+  // The order of the last logo: each line of the file goes to the nearest arm.
+  const HOME = [outerUp, outerUp, innerUp, innerDown, outerDown, outerDown];
+  SHAPES.forEach((s, i) => { s.file = fromPoints(moved(DISC[i], inFile)); s.home = fromPoints(moved(HOME[i], (x, y) => inFile(...logoXY(x, y)))); });
+
+  const MARKW = 3.2 * S, RUNW = 26, FILEW = 24, DOT = 2.2 * S;
+
+  // ---- Drawing ------------------------------------------------------------------------------
+  function line(points, from, to, width, color) {
+    if (to - from < 0.002) return;
+    g.strokeStyle = color; g.lineWidth = width; g.lineCap = 'round'; g.lineJoin = 'round';
+    g.beginPath();
+    for (let i = Math.floor(from * N); i <= Math.ceil(to * N); i++) g.lineTo(points[i][0], points[i][1]);
+    g.stroke();
+  }
+  function text(value, x, y, size, color, { align = 'left', weight = 500, alpha = 1, face = 'Mono' } = {}) {
+    if (alpha <= 0.01) return;
+    g.globalAlpha = Math.min(1, alpha); g.fillStyle = color; g.font = `${weight} ${size}px ${face}`; g.textAlign = align; g.textBaseline = 'middle';
+    g.fillText(value, x, y); g.globalAlpha = 1;
+  }
+  const typed = (value, t, start, rate = 34) => value.slice(0, Math.max(0, Math.floor((t - start) * rate)));
+  const mix = (a, b, k) => {
+    if (k <= 0) return a; if (k >= 1) return b;
+    const p = (c, i) => parseInt(c.slice(1 + 2 * i, 3 + 2 * i), 16);
+    return `rgb(${[0, 1, 2].map((i) => Math.round(lerp(p(a, i), p(b, i), k))).join(',')})`;
+  };
+
+  window.frame = (t) => {
+    t = ((t % LOOP) + LOOP) % LOOP;
+    const cam = camera(t);
+    const px = (n) => n / cam.z;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = INK; g.fillRect(0, 0, 1920, 1080);
+    g.setTransform(cam.z, 0, 0, cam.z, 960 - cam.x * cam.z, 540 - cam.y * cam.z);
+
+    const drawer = inOut(span(t, T.drawer, T.drawer + bar(0, 1.6))) - inOut(span(t, T.shut, T.shut + bar(0, 1.4)));
+    const band = out(span(t, T.pick, T.pick + bar(0, 0.9)));
+    const bandOff = inOut(span(t, T.shut + bar(0, 0.9), T.shut + bar(0, 1.9)));
+    const OPEN = 590;
+    const shift = (row) => (row < 2 ? -150 * drawer : row > 2 ? OPEN * drawer : -130 * drawer);
+
+    const found = inOut(span(t, T.query + bar(0, 2), T.query + bar(0, 3))) - inOut(span(t, T.gather - bar(0, 1.5), T.gather));
+    const pair = inOut(span(t, T.pair, T.pair + bar(0, 3)));
+    const unpair = inOut(span(t, T.gather - bar(0, 1.5), T.gather - bar(0, 0.3)));
+    const gather = span(t, T.gather, T.gather + bar(1, 2.5));
+    // The other runs are gone while two are compared.
+    const side0 = inOut(span(t, T.pair + bar(0, 1), T.pair + bar(0, 3))) * (1 - unpair);
+
+    // The time scale of the first trace, and of the pair.
+    const grid = inOut(span(t, T.fall + bar(0, 1.2), T.fall + bar(0, 2.8))) - inOut(span(t, T.away - bar(0, 1), T.away + bar(0, 0.6)));
+    if (grid > 0) {
+      g.fillStyle = RULE;
+      for (let i = 0; i <= 12; i++) { const k = out(clamp(grid * 1.6 - i * 0.05)); g.fillRect(X0 + (i * 1440) / 12, 170, 1.5, 740 * k); }
+      for (let i = 0; i <= 6; i++) text(`${(i * 0.7).toFixed(1)}s`, X0 + (i * 1440) / 6, 140, 20, MUTED, { weight: 400, alpha: grid * (1 - drawer), align: i === 6 ? 'right' : i ? 'center' : 'left' });
+    }
+
+    // The other runs grow when the camera goes back, and at the end they drop into the file.
+    if (t > T.away && t < T.gather + bar(2, 1)) {
+      const mouth = inFile(FX, TOP);
+      for (const run of RUNS) {
+        const grown = out(span(t, T.away + bar(0, 0.6) + run.far * 0.16, T.away + bar(0, 2.2) + run.far * 0.16));
+        if (grown <= 0) continue;
+        const dim = run.failed ? pair * (1 - unpair) : run.pair ? found * (1 - pair) : found;
+        const fly = inOut(clamp((gather - 0.09 * run.far - 0.08 * run.r) / 0.45));
+        if (fly >= 1) continue;
+        const arch = Math.sin(fly * PI) * -1500 * (0.4 + run.r * 0.6);
+        const small = 1 - 0.82 * fly;
+        const cx = lerp(run.cx * PX + 960, mouth[0], fly), cy = lerp(run.cy * PY + 540, mouth[1], fly ** 1.6) + arch;
+        g.globalAlpha = run.pair ? 1 : 1 - side0;
+        run.bars.forEach((b, i) => {
+          if (!b) return;
+          const [start, dur, kind] = b, w = Math.max(6, (dur * SEC - BAR - 6) * grown * small);
+          const x = cx + (X0 + start * SEC + BAR / 2 - 960) * small, y = cy + (ROW(i) - 540) * small;
+          g.strokeStyle = mix(TINT[kind], RULE, dim * 0.92); g.lineWidth = BAR * Math.max(small, 0.42) * Math.min(1, grown * 3); g.lineCap = 'round';
+          g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y); g.stroke();
+        });
+        g.globalAlpha = 1;
+      }
+    }
+
+    // The yellow band opens as a drawer and shows what the failed call sent and got.
+    if (band > 0 && bandOff < 1) {
+      const y0 = ROW(2) + shift(2) - 54 * (1 - bandOff), h = (108 + (OPEN - 18) * drawer) * (1 - bandOff);
+      g.fillStyle = HL; g.fillRect(lerp(1920, 0, band), y0, 1920, h);
+      if (drawer > 0.3) {
+        const see = (n) => Math.min(span(drawer, 0.75, 1), span(t, T.shut + bar(0, 0.4), T.shut)) * (t > T.drawer + bar(0, 1.4 + n) ? 1 : 0);
+        g.save(); g.beginPath(); g.rect(0, y0, 1920, h); g.clip();
+        const rows = [['input', '{ "query": "agent retry policy", "limit": 5 }'], ['error', 'TimeoutError: no answer after 1,300 ms'], ['output', 'null'], ['next', 'retry, 600 ms, ok']];
+        const x = X0 + 0.7 * SEC + 4;
+        rows.forEach(([k, v], i) => {
+          const y = y0 + 188 + i * 104, start = T.drawer + bar(0, 1.4 + i);
+          text(k, X0, y, 30, INK, { weight: 400, alpha: see(i) * 0.62 });
+          text(typed(v, t, start), x, y, 38, i === 1 ? '#b3240f' : INK, { alpha: see(i) });
+          const rule = out(span(t, start, start + 0.7));
+          g.fillStyle = 'rgba(18,22,26,.22)'; g.fillRect(X0, y + 51, 1440 * rule * span(drawer, 0.4, 0.8), 1.5);
+        });
+        g.restore();
+      }
+    }
+
+    // ---- The lines of the main run ----
+    const beat = (t - T.run) / BEAT;
+    const heads = [];
+    const failAt = T.run + RUNTIME[2][1] * BEAT;
+    const shake = t > failAt - 0.05 && t < failAt + 0.4 ? Math.sin((t - failAt) * 85) * 9 * (1 - span(t, failAt - 0.05, failAt + 0.4)) : 0;
+    const names = inOut(span(t, T.fall + bar(0, 1.8), T.fall + bar(0, 2.8))) - inOut(span(t, T.away, T.away + bar(0, 1)));
+
+    const drawn = STEPS.map((s, i) => {
+      const open = inOut(span(t, T.open + i * 0.05, T.run - 0.35 + i * 0.05));
+      const fall = inOut(span(t, T.fall + i * 0.09, T.fall + bar(0, 2) + i * 0.09));
+      const file = inOut(span(t, T.file + i * 0.07, T.file + bar(0, 3) + i * 0.07));
+      const home = inOut(span(t, T.logo + i * 0.04, T.logo + bar(0, 3) + i * 0.04));
+      const shape = SHAPES[i];
+      let points, width;
+      const f = span(beat, ...RUNTIME[i]);
+      if (home > 0) { points = blend(shape.file, shape.home, home); width = px(lerp(FILEW, MARKW, home)); }
+      else if (file > 0) { points = blend(shape.flat, shape.file, file); width = lerp(BAR, px(FILEW), file); }
+      else if (fall > 0) { points = blend(shape.tree, shape.flat, fall); width = lerp(RUNW, BAR, fall); }
+      else { points = blend(shape.mark, shape.tree, open); width = lerp(MARKW, RUNW, open); }
+      if (fall >= 1 && file <= 0 && drawer > 0) points = points.map(([x, y]) => [x, y + shift(i)]);
+      const color = mix(TINT[s.kind], CREAM, inOut(span(file, 0.2, 1)));
+      if (f > 0 && f < 1) heads.push(points[Math.round(f * N)]);
+      return { s, i, points, width, color, f, open, fall, file, home };
+    });
+
+    g.save(); g.translate(shake, 0);
+    for (const l of drawn) if (l.f < 1) line(l.points, 0, 1, l.width, CREAM);
+    for (const l of drawn) if (l.f > 0) line(l.points, 0, l.f, l.width + (l.f < 1 ? 0.8 : 0), l.color);
+    // The two dots of the logo.
+    for (const l of drawn) {
+      const last = l.home > 0, dotted = last ? l.i === 1 || l.i === 3 : l.s.dot;
+      const k = last ? l.home : l.file > 0 || l.fall > 0 ? 0 : 1 - l.open;
+      if (!dotted || k <= 0) continue;
+      const p = l.points[N], r = lerp(l.width / 2, last ? px(DOT) : DOT, k);
+      g.fillStyle = CREAM; g.beginPath(); g.arc(p[0], p[1], r, 0, 2 * PI); g.fill();
+    }
+    // The point where the call failed.
+    const hurt = out(span(t, failAt, failAt + 0.25)) * (1 - span(t, T.fall, T.fall + 0.5));
+    if (hurt > 0) { const p = drawn[2].points[N]; g.fillStyle = TINT.err; g.beginPath(); g.arc(p[0], p[1], 25 * hurt, 0, 2 * PI); g.fill(); }
+    for (const p of heads) { g.fillStyle = HL; g.beginPath(); g.arc(p[0], p[1], 23, 0, 2 * PI); g.fill(); }
+    g.restore();
+
+    // Names: next to each line of the tree when a bead reaches it, then on the bars.
+    STEPS.forEach((s, i) => {
+      const [x, y, align] = LABEL[i], start = T.run + (RUNTIME[i][0] + 0.25) * BEAT;
+      const gone = 1 - span(t, T.fall - 0.1, T.fall + 0.25);
+      text(typed(s.name, t, start, 26), x - (align === 'center' ? (s.name.length * 15.6) / 2 : 0), y, 26, i === 2 && t > failAt ? '#ff7a63' : CREAM, { alpha: gone, weight: 400 });
+      text(s.name, X0 + s.start * SEC + 26, ROW(i) + shift(i) + 2, i === 3 || i === 1 ? 24 : 26, CREAM, { alpha: names });
+    });
+    if (names > 0 && drawer > 0) text('failed', X0 + 2 * SEC + 26, ROW(2) + shift(2) + 2, 30, INK, { alpha: drawer * names });
+
+    // ---- Two runs side by side ----
+    const side = inOut(span(t, T.pair + bar(0, 2.6), T.pair + bar(1))) * (1 - unpair);
+    if (side > 0) {
+      const second = RUNS.find((r) => r.pair);
+      STEPS.forEach((s, i) => text(s.name, X0 + s.start * SEC + 18, ROW(i) + 3, 29, CREAM, { alpha: side }));
+      second.bars.forEach((b, i) => b && text(b[3], X0 + b[0] * SEC + 18, ROW(i) + PY + 3, 29, CREAM, { alpha: side }));
+      text('baseline', X0 - 380, ROW(0) + 2, 40, MUTED, { weight: 400, alpha: side });
+      text('4.20s', X0 - 380, ROW(0) + 62, 52, CREAM, { alpha: side });
+      text('candidate', X0 - 380, ROW(0) + PY + 2, 40, MUTED, { weight: 400, alpha: side });
+      text('3.25s', X0 - 380, ROW(0) + PY + 62, 52, CREAM, { alpha: side });
+      const gap = inOut(span(t, T.same, T.same + bar(0, 1.5))) * (1 - unpair);
+      if (gap > 0) {
+        const a = X0 + 3.25 * SEC, b = X0 + 4.2 * SEC, y = ROW(5) + PY;
+        g.fillStyle = HL; g.fillRect(lerp(b, a, gap), y - 60, (b - a) * gap, 120);
+        text('−950ms', (a + b) / 2, y + 3, 58, INK, { align: 'center', alpha: span(gap, 0.7, 1) });
+        g.fillStyle = HL; for (const x of [a, b]) g.fillRect(x - 2, lerp(y - 60, x === a ? y - 60 : ROW(5) - 32, gap), 4, x === a ? 0 : (y - 60 - ROW(5) + 32) * gap);
+      }
+    }
+
+    // ---- Words on the picture, not in the world ----
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    const asked = t > T.query && t < T.pair + bar(0, 1.4);
+    if (asked) {
+      const word = typed('status:failed', t, T.query + 0.1, 15), gone = 1 - span(t, T.pair + bar(0, 0.6), T.pair + bar(0, 1.3)), come = out(span(t, T.query, T.query + 0.35));
+      const w = 560 * come, h = 104;
+      g.globalAlpha = gone; g.fillStyle = HL; g.fillRect(960 - w / 2, 540 - h / 2 + 330, w, h); g.globalAlpha = 1;
+      text(word, 726, 872, 52, INK, { alpha: gone });
+      if (Math.floor((t - T.query) / 0.3) % 2 === 0 || word.length < 13) { g.globalAlpha = gone * come; g.fillStyle = INK; g.fillRect(730 + word.length * 31.2, 842, 4, 58); g.globalAlpha = 1; }
+    }
+    const filed = span(t, T.name, T.name + 0.2) * (1 - span(t, T.logo - 0.1, T.logo + 0.25));
+    text(typed('~/.continua/continua.db', t, T.name, 24), 960 - (23 * 24) / 2, 872, 40, CREAM, { alpha: filed, weight: 400 });
+    const url = span(t, T.url, T.url + 0.5) * (1 - span(t, LOOP - 0.55, LOOP - 0.1));
+    text('continua.in', 960, 880, 40, CREAM, { align: 'center', alpha: url, weight: 400 });
+  };
+  window.ready = true;
+</script>
