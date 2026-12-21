@@ -3957,6 +3957,188 @@ paths:
         '503':
           $ref: '#/components/responses/AIKeychain'
 
+  /api/ai/providers/{provider}/sign-in:
+    post:
+      operationId: startAISignIn
+      summary: Start to sign in with an account of a provider
+      description: |
+        Returns the page of the provider that a browser on this machine must open. The server
+        then listens on a port of the loopback address, for 10 minutes at most, until the
+        provider sends the browser back there. `GET /api/ai/providers` tells when the sign-in is
+        done. An attempt that still runs ends.
+
+        A sign-in with `chatgpt` stores tokens, and requests then use the plan of the account. A
+        sign-in with `openrouter` stores an API key, as `PUT /api/ai/providers/{provider}/key`
+        does. No answer holds a token.
+      tags: [AI]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          description: The name of the provider, one of the `providers` of the list.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The page to open
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AISignInStart'
+        '400':
+          description: A provider without a sign-in, with code `invalid_setting`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The browser is not on this machine, with code `sign_in_not_local`, or as for each other change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The environment sets the key of this provider, with code `set_by_env`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
+    delete:
+      operationId: cancelAISignIn
+      summary: Cancel a sign-in that waits for the user
+      description: Closes the port that the sign-in listens on. It changes nothing when no sign-in runs.
+      tags: [AI]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          description: The name of the provider, one of the `providers` of the list.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The providers and the state of their sign-ins
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIProviders'
+        '400':
+          description: A provider without a sign-in, with code `invalid_setting`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+
+  /api/ai/providers/{provider}/sign-out:
+    post:
+      operationId: signOutAIProvider
+      summary: Sign out of a provider
+      description: |
+        Deletes the tokens of the provider here, and asks the provider to revoke them. The next
+        sign-in can use another account.
+      tags: [AI]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          description: The name of the provider, one of the `providers` of the list.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The tokens are deleted here
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AISignOut'
+        '400':
+          description: A provider without a sign-in to end, with code `invalid_setting`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
+
+  /api/ai/providers/{provider}/models:
+    post:
+      operationId: listAIPlanModels
+      summary: Ask a provider for the models of the user's plan
+      description: Sends one request to the provider with the token of the sign-in. The server never asks on its own.
+      tags: [AI]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          description: The name of the provider, one of the `providers` of the list.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The models, in the order of the provider
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIPlanModels'
+        '400':
+          description: A provider without a plan, with code `invalid_setting`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '409':
+          description: The user is not signed in, with code `ai_not_configured`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The plan has reached its usage limit, with code `plan_limit`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: The provider failed, with code `provider_error`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
+
   /api/ai/semantic:
     get:
       operationId: getAISemantic
@@ -4658,10 +4840,11 @@ components:
           type: boolean
         source:
           type: string
-          enum: [env, keychain, file]
+          enum: [env, keychain, file, sign_in]
           description: >-
             Where the key comes from: an environment variable, the OS keychain, or
-            `$CONTINUA_HOME/credentials.json`.
+            `$CONTINUA_HOME/credentials.json`. With `sign_in`, the provider takes a sign-in in
+            place of a key.
         last4:
           type: string
           description: >-
@@ -4720,10 +4903,17 @@ components:
         embedding_model:
           type: string
           description: The embedding model that the semantic search uses when none is configured.
+        sign_in:
+          type: string
+          enum: [plan, key]
+          description: >-
+            What a sign-in with an account of the provider gives, if it has one. A `plan` pays
+            for the requests, and the provider then has no API key. A `key` is an API key like
+            one that the user typed.
 
     AIProviders:
       type: object
-      required: [providers, keys, env_chat_key]
+      required: [providers, keys, env_chat_key, sign_ins, sign_in_here]
       properties:
         providers:
           type: array
@@ -4741,6 +4931,80 @@ components:
           description: >-
             Whether `CONTINUA_AI_API_KEY` is set. It is the key of the chat model, whatever its
             provider, and wins over the other keys there.
+        sign_ins:
+          type: array
+          description: The state of each provider with a `sign_in`.
+          items:
+            $ref: '#/components/schemas/AISignIn'
+        sign_in_here:
+          type: boolean
+          description: >-
+            Whether this request comes from the machine of the server. A sign-in needs that,
+            because the provider sends the browser back to the loopback address.
+
+    AISignIn:
+      type: object
+      required: [provider, pending]
+      description: The sign-in with one provider. It holds no token.
+      properties:
+        provider:
+          type: string
+        pending:
+          type: boolean
+          description: Whether a sign-in waits for the user at the provider.
+        error:
+          type: string
+          description: Why the last sign-in failed.
+        state:
+          type: string
+          enum: [signed_out, signed_in, expired, no_plan]
+          description: >-
+            Only for a provider whose sign-in is a `plan`. `no_plan` is an account whose plan
+            the provider does not let Continua use.
+        email:
+          type: string
+          description: The account.
+        message:
+          type: string
+          description: Why the state is `expired` or `no_plan`.
+
+    AISignInStart:
+      type: object
+      required: [authorize_url]
+      properties:
+        authorize_url:
+          type: string
+          description: The page of the provider to open in a browser on this machine.
+
+    AISignOut:
+      type: object
+      required: [revoked]
+      properties:
+        revoked:
+          type: boolean
+          description: >-
+            Whether the provider confirmed that the tokens no longer work. If not, the user can
+            end the access in the settings of the account.
+
+    AIPlanModels:
+      type: object
+      required: [models]
+      properties:
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIPlanModel'
+
+    AIPlanModel:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          description: The name to set as `model`.
+        name:
+          type: string
+          description: The name for people.
 
     AIProviderKey:
       type: object
@@ -5196,7 +5460,7 @@ components:
           $ref: '#/components/schemas/AIRunStatus'
         reason:
           type: string
-          enum: [turns, tool_calls, input_tokens, output_tokens, context_window, time, daily_tokens]
+          enum: [turns, tool_calls, input_tokens, output_tokens, context_window, time, daily_tokens, plan_limit]
 
     AIStepResult:
       type: object

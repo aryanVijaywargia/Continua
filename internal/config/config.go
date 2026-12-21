@@ -83,6 +83,10 @@ type AIConfig struct {
 	// a machine without an OS keychain, and else the names of those in the keychain. It is
 	// set only when Enabled is.
 	CredentialsFile string
+	// ChatGPTHome is the CONTINUA_HOME whose ChatGPT sign-in this server uses, or empty for its
+	// own. It comes from CONTINUA_AI_CHATGPT_HOME. Two servers cannot have a copy each, because
+	// a refresh token works only once.
+	ChatGPTHome string
 }
 
 // MCPServersFile is $CONTINUA_HOME/mcp-servers.json, which has the MCP servers of the HTTP
@@ -277,6 +281,9 @@ func loadAIConfig() (AIConfig, error) {
 		return AIConfig{}, err
 	}
 	cfg.CredentialsFile = filepath.Join(home, "credentials.json")
+	if cfg.ChatGPTHome = os.Getenv("CONTINUA_AI_CHATGPT_HOME"); cfg.ChatGPTHome != "" && !filepath.IsAbs(cfg.ChatGPTHome) {
+		return AIConfig{}, errors.New("CONTINUA_AI_CHATGPT_HOME: want an absolute path")
+	}
 	return cfg, nil
 }
 

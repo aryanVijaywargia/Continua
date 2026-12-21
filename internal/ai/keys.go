@@ -19,6 +19,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/continua-ai/continua/internal/atomicfile"
 	"github.com/continua-ai/continua/internal/filelock"
 )
 
@@ -33,6 +34,8 @@ const (
 	KeyFromEnv      KeySource = "env"
 	KeyFromKeychain KeySource = "keychain"
 	KeyFromFile     KeySource = "file"
+	// KeyFromSignIn is of a provider without API keys: the user is signed in there.
+	KeyFromSignIn KeySource = "sign_in"
 )
 
 // sharedKeyEnv holds the key of the chat model, for any provider.
@@ -368,9 +371,7 @@ func (k *keyStore) readFile() (map[string]string, error) {
 	return keys, nil
 }
 
-// edit applies change to the keys and notes in the file, for a caller that holds the lock. It
-// writes a new file and renames it over the old one, so the file is never half written and is
-// never readable by other users.
+// edit applies change to the keys and notes in the file, for a caller that holds the lock.
 func (k *keyStore) edit(change func(keys map[string]string)) error {
 	keys, err := k.readFile()
 	if err != nil {
@@ -385,20 +386,7 @@ func (k *keyStore) edit(change func(keys map[string]string)) error {
 	if err != nil {
 		return err
 	}
-
-	tmp, err := os.CreateTemp(filepath.Dir(k.file), ".credentials-*.json")
-	if err != nil {
-		return fmt.Errorf("write the credentials file: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write the credentials file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write the credentials file: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), k.file); err != nil {
+	if err := atomicfile.Write(k.file, data); err != nil {
 		return fmt.Errorf("write the credentials file: %w", err)
 	}
 	return nil

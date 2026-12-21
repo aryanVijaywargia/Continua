@@ -24,6 +24,8 @@ type wireTurn struct {
 	text   string
 	calls  []wireCall
 	stop   string
+	// input is the count of input tokens that the server reports, or 0 for none.
+	input int
 }
 
 // wire is a model server that checks each request against the rules of its API. One run at
@@ -228,6 +230,133 @@ func (w *wire) openAI(rw http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(rw, "data: [DONE]\n\n")
 }
 
+// planFields are the fields of a request that a ChatGPT plan refuses
+// (https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+var planFields = []string{
+	"background", "conversation", "max_output_tokens", "max_tool_calls", "metadata", "moderation", "multi_agent", "previous_response_id",
+	"prompt", "prompt_cache_retention", "safety_identifier", "temperature", "top_logprobs", "top_p", "truncation", "user",
+}
+
+func (w *wire) responses(rw http.ResponseWriter, r *http.Request) {
+	var body map[string]json.RawMessage
+	turn := w.next(r, &body)
+	for _, field := range planFields {
+		if body[field] != nil {
+			w.problem("the plan refuses %s", field)
+		}
+	}
+	if string(body["store"]) != "false" || string(body["stream"]) != "true" {
+		w.problem("store is %s and stream is %s", body["store"], body["stream"])
+	}
+	var input []struct {
+		Type, Role, Content, Arguments, Output string
+		CallID                                 string `json:"call_id"`
+		Encrypted                              string `json:"encrypted_content"`
+	}
+	if err := json.Unmarshal(body["input"], &input); err != nil {
+		w.problem("%v", err)
+	}
+	var open []string
+	thinks := false
+	for i := range input {
+		item := &input[i]
+		if thinks && item.Type != "function_call" && item.Role != "assistant" {
+			w.problem("item %d follows reasoning", i)
+		}
+		thinks = item.Type == "reasoning"
+		if item.Type != "function_call_output" && item.Type != "function_call" && len(open) > 0 {
+			w.problem("item %d comes before the results of %v", i, open)
+		}
+		switch {
+		case thinks:
+			if item.Encrypted == "" {
+				w.problem("item %d is reasoning that the server does not store", i)
+			}
+		case item.Type == "function_call":
+			open = append(open, item.CallID)
+			var args map[string]any
+			if err := json.Unmarshal([]byte(item.Arguments), &args); err != nil || args == nil {
+				w.problem("item %d has the arguments %s", i, item.Arguments)
+			}
+		case item.Type == "function_call_output":
+			if len(open) == 0 || open[0] != item.CallID {
+				w.problem("item %d is the result %s for the calls %v", i, item.CallID, open)
+				continue
+			}
+			open = open[1:]
+			w.elided = w.elided || strings.Contains(item.Output, `"elided":true`)
+		case item.Role == "user" || item.Role == "assistant":
+			if strings.TrimSpace(item.Content) == "" {
+				w.problem("item %d is empty", i)
+			}
+			w.full = w.full || item.Content == callsDropped
+		default:
+			w.problem("item %d has the type %q and the role %q", i, item.Type, item.Role)
+		}
+	}
+	if len(open) > 0 || len(input) == 0 || thinks || input[len(input)-1].Role == "assistant" {
+		w.problem("the last item leaves %v open, or is of the assistant", open)
+	}
+
+	rw.Header().Set("Content-Type", "text/event-stream")
+	type object = map[string]any
+	send := func(event object) { fmt.Fprintf(rw, "data: %s\n\n", encode(event)) }
+	done := func(item object) { send(object{"type": "response.output_item.done", "item": item}) }
+	if turn.thinks {
+		done(object{"type": "reasoning", "id": fmt.Sprintf("rs_%d", w.requests), "summary": []any{}, "encrypted_content": "sealed"})
+	}
+	if turn.text != "" {
+		send(object{"type": "response.output_text.delta", "delta": turn.text})
+		done(object{"type": "message", "phase": "commentary", "content": []any{object{"type": "output_text", "text": turn.text}}})
+	}
+	for _, call := range turn.calls {
+		done(object{"type": "function_call", "call_id": call.id, "name": call.name, "arguments": call.args})
+	}
+	usage := object{"input_tokens": turn.input}
+	if turn.stop == "max_tokens" {
+		send(object{"type": "response.incomplete", "response": object{"incomplete_details": object{"reason": "max_output_tokens"}, "usage": usage}})
+		return
+	}
+	send(object{"type": "response.completed", "response": object{"usage": usage}})
+}
+
+// A plan takes no output limit in a request. The limits of the run, the daily cap and the
+// adapter's own count of the output end a run all the same.
+func TestLimitsEndARunOnAPlan(t *testing.T) {
+	calls := []wireCall{{"a", "list_spans", fmt.Sprintf(`{"id":%q}`, traceID)}}
+	for name, tc := range map[string]struct {
+		turns  []wireTurn
+		cap    int64
+		reason string
+	}{
+		"input budget": {[]wireTurn{{calls: calls, input: 45_000}, {text: "So far."}}, 0, reasonInputTokens},
+		"daily cap":    {[]wireTurn{{calls: calls, input: 30_000}}, 20_000, reasonDailyTokens},
+		"output":       {[]wireTurn{{text: strings.Repeat("word ", 40_000)}}, 0, reasonOutputTokens},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := &wire{turns: tc.turns}
+			listener := httptest.NewServer(http.HandlerFunc(server.responses))
+			t.Cleanup(listener.Close)
+			model, err := llm.New(&llm.Config{
+				Provider: "chatgpt", BaseURL: listener.URL, APIKey: "test", Model: "m", Caps: llm.Caps{Tools: true, ContextWindow: 128_000},
+			})
+			require.NoError(t, err)
+			w := newWorld(t)
+			w.models.model = ai.Model{Provider: model, ProviderName: "chatgpt", Name: t.Name(), Redact: true}
+			if tc.cap > 0 {
+				used, err := w.store.AITokensOn(t.Context(), ai.Today())
+				require.NoError(t, err)
+				w.models.model.DailyTokenCap = used + tc.cap
+			}
+			run, steps := w.ask(t, fast("Why?"))
+			assert.Equal(t, statusBudget, run.Status)
+			assert.Equal(t, tc.reason, dataOf(t, &steps[len(steps)-1]).Reason)
+			assert.Positive(t, run.InputTokens)
+			assert.Empty(t, server.problems)
+		})
+	}
+}
+
 // Whatever the model answers, the next request of the run and of a follow-up keeps the
 // rules of the API: blocks with content, results right after their calls, roles that
 // alternate, and thinking only in the conversation that it belongs to.
@@ -273,13 +402,16 @@ func TestRequestsKeepTheRulesOfTheAPI(t *testing.T) {
 			{calls: []wireCall{{"call_0", "list_spans", `{`}}}, {calls: []wireCall{{"call_0", "list_spans", spans}}}, {text: "Answer."},
 		}, false},
 	} {
-		for _, provider := range []string{"anthropic", "openai"} {
+		for _, provider := range []string{"anthropic", "openai", "chatgpt"} {
 			t.Run(name+"/"+provider, func(t *testing.T) {
 				t.Parallel()
 				server := &wire{turns: tc.turns, thoughts: map[string]string{}}
 				handler := server.anthropic
-				if provider == "openai" {
+				switch provider {
+				case "openai":
 					handler = server.openAI
+				case "chatgpt":
+					handler = server.responses
 				}
 				listener := httptest.NewServer(http.HandlerFunc(handler))
 				t.Cleanup(listener.Close)

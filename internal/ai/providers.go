@@ -49,6 +49,9 @@ func (s *Service) ProviderKeys(ctx context.Context) ([]ProviderKey, error) {
 	order := map[string]int{}
 	specs := llm.Specs()
 	for i := range specs {
+		if specs[i].SignIn == llm.SignInPlan {
+			continue // It has no API key: see SignIns.
+		}
 		provider := specs[i].Name
 		order[provider] = i
 		if key, variable := envKey(provider, false); key != "" {
@@ -82,7 +85,7 @@ func (s *Service) ProviderKeys(ctx context.Context) ([]ProviderKey, error) {
 		}
 		return &keys[i]
 	}
-	if chat.provider != "" && chat.baseURL != "" {
+	if chat.provider != "" && chat.baseURL != "" && !usesPlan(chat.provider) {
 		used(chat.provider, chat.baseURL, true).Chat = true
 	}
 	if e := effectiveEmbedding(&chat); e.enabled && e.baseURL != "" {
@@ -126,13 +129,13 @@ func (s *Service) CheckProviderKeys(ctx context.Context) error {
 	var entries []string
 	specs := llm.Specs()
 	for i := range specs {
-		if specs[i].BaseURL != "" {
+		if specs[i].BaseURL != "" && specs[i].SignIn != llm.SignInPlan {
 			entries = append(entries, specs[i].Name)
 		}
 	}
 	embedding := effectiveEmbedding(&chat)
 	for _, server := range [][2]string{{chat.provider, chat.baseURL}, {embedding.provider, embedding.baseURL}} {
-		if server[1] != "" {
+		if server[1] != "" && !usesPlan(server[0]) {
 			entries = append(entries, keyEntry(server[0], server[1]))
 		}
 	}

@@ -165,7 +165,15 @@ const maxErrorBody = 64 << 10
 // send error as a string.
 func apiErrorFrom(resp *http.Response) *APIError {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-	apiErr := &APIError{StatusCode: resp.StatusCode, Message: errorMessage(body), RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+	var coded struct {
+		Error json.RawMessage `json:"error"`
+	}
+	_ = json.Unmarshal(body, &coded)
+	detail := readable[responsesError](coded.Error)
+	apiErr := &APIError{
+		StatusCode: resp.StatusCode, Message: errorMessage(body), RetryAfter: retryAfter(resp.Header.Get("Retry-After")),
+		Code: readable[string](detail.Code), Param: detail.Param, RequestID: resp.Header.Get("X-Request-Id"),
+	}
 	if apiErr.Message == "" {
 		apiErr.Message = http.StatusText(resp.StatusCode)
 	}
@@ -185,11 +193,13 @@ func retryAfter(header string) time.Duration {
 }
 
 // errorMessage returns the message of an error body: {"error": {"message": ...}},
-// {"error": "..."}, {"message": ...}, or else the body's text, cut to 300 bytes.
+// {"error": "..."}, {"message": ...}, {"detail": "..."}, or else the body's text, cut to 300
+// bytes.
 func errorMessage(body []byte) string {
 	var parsed struct {
 		Error   json.RawMessage `json:"error"`
 		Message string          `json:"message"`
+		Detail  json.RawMessage `json:"detail"`
 	}
 	if json.Unmarshal(body, &parsed) == nil {
 		var nested struct {
@@ -203,6 +213,8 @@ func errorMessage(body []byte) string {
 			return text
 		case parsed.Message != "":
 			return parsed.Message
+		case json.Unmarshal(parsed.Detail, &text) == nil && text != "":
+			return text
 		}
 	}
 	text := strings.TrimSpace(string(body))

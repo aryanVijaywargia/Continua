@@ -1,15 +1,16 @@
 // Package llm is how Continua talks to a language model. A Provider streams one model
-// turn: text deltas, tool calls and usage. Two adapters implement it: the Anthropic
-// Messages API (anthropic.go) and the OpenAI Chat Completions API (openai.go), which
-// covers every other provider. How the servers of that API differ is data in their Spec.
+// turn: text deltas, tool calls and usage. Three adapters implement it: the Anthropic
+// Messages API (anthropic.go), the OpenAI Responses API (responses.go), which is the only one
+// that takes a ChatGPT plan, and the OpenAI Chat Completions API (openai.go), which covers
+// every other provider. How the servers of that API differ is data in their Spec.
 //
-// Both adapters are written by hand on net/http. The official SDKs were measured for
+// The adapters are written by hand on net/http. The official SDKs were measured for
 // #620: anthropic-sdk-go v1.84.0 adds 13.4 MB to the continua binary, and every
 // openai-go v3 release since v3.75.0 needs Go 1.26, where this module is on Go 1.25. The
-// two APIs need about 300 lines each, and the plain client also reaches a model server
+// APIs need about 300 lines each, and the plain client also reaches a model server
 // on the LAN over http.
 //
-// No type of either API leaves this package.
+// No type of these APIs leaves this package.
 package llm
 
 import (
@@ -204,6 +205,12 @@ type APIError struct {
 	// StatusCode is the HTTP status, or 0 for an error inside a stream.
 	StatusCode int
 	Message    string
+	// Code and Param are the error's code and the request field that it is about, as OpenAI
+	// sends them. RequestID is OpenAI's name for the request. Each is empty when the server
+	// sent none.
+	Code      string
+	Param     string
+	RequestID string
 	// RetryAfter is how long the server asks to wait, or 0.
 	RetryAfter time.Duration
 }
@@ -218,10 +225,22 @@ func (e *APIError) Error() string {
 // API names the wire protocol of a provider.
 type API string
 
-// The two APIs this package speaks.
+// The APIs this package speaks.
 const (
 	AnthropicMessages API = "anthropic"
 	OpenAIChat        API = "openai"
+	OpenAIResponses   API = "openai-responses"
+)
+
+// SignIn says what a sign-in with an account of the provider gives.
+type SignIn string
+
+const (
+	// SignInPlan gives tokens that end and are renewed, and requests use the plan of the
+	// account. Such a provider has no API key, and only its default endpoint gets the tokens.
+	SignInPlan SignIn = "plan"
+	// SignInKey gives an API key, which is then like one that the user typed.
+	SignInKey SignIn = "key"
 )
 
 // Spec describes a provider that Continua can use.
@@ -235,6 +254,8 @@ type Spec struct {
 	// KeyEnv is the environment variable that holds the provider's API key, or "" for
 	// a local or custom server, which can work without one.
 	KeyEnv string
+	// SignIn is empty for a provider without a sign-in.
+	SignIn SignIn
 	// Embeds reports that the provider serves embedding models.
 	Embeds bool
 	// EmbeddingModel is the provider's usual embedding model, or "" for none.
@@ -275,6 +296,10 @@ var specs = []Spec{
 		Embeds: true, EmbeddingModel: "text-embedding-3-small",
 		Chat: ChatSpec{CompletionTokens: true},
 		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000, Cache: true}},
+	// The plan of a ChatGPT account. It is not a way to authenticate openai, whose API key pays
+	// for another API, so the settings and the token counts always name the one that pays.
+	{Name: "chatgpt", API: OpenAIResponses, BaseURL: "https://api.openai.com/v1", SignIn: SignInPlan,
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000, Cache: true}},
 	{Name: "gemini", API: OpenAIChat, BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", KeyEnv: "GEMINI_API_KEY",
 		Embeds: true, EmbeddingModel: "gemini-embedding-001",
 		Chat: ChatSpec{ReplaysReasoning: true},
@@ -306,7 +331,7 @@ var specs = []Spec{
 		Chat: ChatSpec{CompletionTokens: true, ReplaysReasoning: true, NeedsReasoning: true},
 		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 1_000_000}},
 	{Name: "openrouter", API: OpenAIChat, BaseURL: "https://openrouter.ai/api/v1", KeyEnv: "OPENROUTER_API_KEY",
-		Embeds: true, EmbeddingModel: "openai/text-embedding-3-small",
+		SignIn: SignInKey, Embeds: true, EmbeddingModel: "openai/text-embedding-3-small",
 		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
 	{Name: "vercel", API: OpenAIChat, BaseURL: "https://ai-gateway.vercel.sh/v1", KeyEnv: "AI_GATEWAY_API_KEY",
 		Embeds: true, EmbeddingModel: "openai/text-embedding-3-small",
@@ -397,8 +422,11 @@ func New(cfg *Config) (Provider, error) {
 		return nil, err
 	}
 	c.BaseURL = strings.TrimSuffix(c.BaseURL, "/")
-	if spec.API == AnthropicMessages {
+	switch spec.API {
+	case AnthropicMessages:
 		return &anthropicProvider{cfg: c}, nil
+	case OpenAIResponses:
+		return &responsesProvider{cfg: c}, nil
 	}
 	return &openAIProvider{cfg: c, chat: spec.Chat}, nil
 }

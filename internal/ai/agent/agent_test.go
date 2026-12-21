@@ -519,6 +519,15 @@ func TestProviderErrorsFailTheRun(t *testing.T) {
 		assert.Equal(t, []string{KindUser, KindText, KindUsage, KindError, KindFinish}, kinds(steps))
 		assert.Positive(t, run.InputTokens, "the tokens of a broken turn are estimated")
 	})
+	t.Run("a plan without room", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t, llmtest.Turn{Text: []string{"Partial."}, StreamErr: ai.ErrPlanLimit})
+		run, steps := w.ask(t, fast("Why?"))
+		assert.Equal(t, statusBudget, run.Status)
+		assert.Empty(t, run.Error)
+		assert.Equal(t, reasonPlanLimit, dataOf(t, &steps[len(steps)-1]).Reason)
+		assert.Equal(t, "Partial.", textOf(steps))
+	})
 	t.Run("a refusal", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t, llmtest.Turn{Stop: llm.StopRefusal})
