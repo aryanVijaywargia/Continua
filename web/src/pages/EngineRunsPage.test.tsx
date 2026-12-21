@@ -866,7 +866,9 @@ describe('EngineRunsPage selected run', () => {
 
     await user.click(within(panel).getByRole('button', { name: 'Cancel run' }));
     expect(await screen.findByRole('dialog', { name: 'Cancel run' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Close cancel run dialog' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Cancel run' })).toHaveFocus();
 
     const openTrace = within(panel).getByRole('link', { name: 'Open trace' });
     expect(openTrace).toHaveAttribute(
@@ -1166,6 +1168,20 @@ describe('StartEngineRunDialog', () => {
 });
 
 describe('StartEngineRunDialog definition picker', () => {
+  it('gives the focus back to its button when the start dialog closes', async () => {
+    const user = userEvent.setup();
+    mockEngineRequests();
+    renderEngineRunsPage();
+    await openStartDialog(user);
+
+    expect(screen.getByRole('dialog', { name: 'Start run' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Instance key/)).toHaveFocus();
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start run' })).toHaveFocus();
+  });
+
   it('fetches live definitions when the dialog opens and lists them in the picker', async () => {
     const user = userEvent.setup();
     mockEngineRequests();

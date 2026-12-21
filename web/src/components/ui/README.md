@@ -6,6 +6,7 @@ Building blocks for the debugger redesign. Use these before you add a page-local
 
 - `DateTime` — local date-time ("Today 14:02:11"); the UTC ISO value is the `title` tooltip. `relative` shows "3m ago".
 - `Tabs` / `TabPanel` — accessible tablist (`role="tab"`, `aria-selected`, arrow/Home/End keys); pair them with the same `idPrefix`.
+- `Dialog` — every modal dialog: label, focus on open, Tab and Shift+Tab kept inside, Escape, and focus back to the opener. Mark the control that takes the focus first with `autoFocus`. `isModalOpen` (`modal.ts`) tells a page shortcut to do nothing behind a dialog.
 - `StatusPill` — run and span status (OK, Failed, Running, Waiting, Cancelled, Completed); `boxed` for header use.
 - `TraceName` / `StepName` / `SessionName` (`TraceName.tsx`) — a trace's or a step's name, or a muted "Unnamed trace" / "Unnamed step" when the name is missing, empty, or only white space. `SessionName` shows a session's name, else its external ID, else a muted "Unnamed session". For plain text (tab titles, options, tooltips, `aria-label`), use `traceLabel` / `stepLabel` / `sessionLabel` from `utils/format.ts`. These are display only: links and queries keep the recorded value.
 - `SpanKindTag` — mono span-kind label (AGENT, LLM, TOOL, RETR, EMBED, STATE) in its kind color.

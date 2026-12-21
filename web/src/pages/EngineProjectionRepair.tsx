@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useId, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, X } from 'lucide-react';
 import {
@@ -11,6 +11,7 @@ import {
   type EngineRunStatus,
 } from '../api/client';
 import { Btn } from '../components/DebuggerKit';
+import { Dialog } from '../components/ui/Dialog';
 import { buildProjectPath } from '../utils/projectSearchParams';
 
 /** The section id; `/tools/engine-health#projection-repair` scrolls to it. */
@@ -424,59 +425,52 @@ function RepairConfirmation({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !isApplying) {
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [isApplying, onCancel]);
+  const textId = useId();
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="projection-repair-confirm-title"
-        className="w-full max-w-md rounded-[3px] border border-line-strong bg-panel text-fg shadow-2xl"
-      >
-        <div className="flex items-start gap-3 border-b border-line px-5 py-4">
-          <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-err" />
-          <div className="min-w-0 flex-1">
-            <h2 id="projection-repair-confirm-title" className="m-0 text-[15px] font-semibold">
-              Repair projections
-            </h2>
-            <p className="mt-1.5 text-[13px] text-fg-2">
-              Last dry run found {plural(count, 'eligible run')}. Backend state may have changed
-              since the dry run.
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Close confirmation"
-            disabled={isApplying}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:bg-hover hover:text-fg"
-            onClick={onCancel}
-          >
-            <X aria-hidden="true" className="h-3.5 w-3.5" />
-          </button>
+    <Dialog
+      describedBy={textId}
+      label="Repair projections"
+      overlayClassName="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4"
+      className="w-full max-w-md rounded-[3px] border border-line-strong bg-panel text-fg shadow-2xl"
+      onClose={() => {
+        if (!isApplying) {
+          onCancel();
+        }
+      }}
+    >
+      <div className="flex items-start gap-3 border-b border-line px-5 py-4">
+        <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-err" />
+        <div className="min-w-0 flex-1">
+          <h2 className="m-0 text-[15px] font-semibold">Repair projections</h2>
+          <p id={textId} className="mt-1.5 text-[13px] text-fg-2">
+            Last dry run found {plural(count, 'eligible run')}. Backend state may have changed
+            since the dry run.
+          </p>
         </div>
-        <div className="flex justify-end gap-2 px-5 py-3.5">
-          <Btn autoFocus kind="secondary" type="button" disabled={isApplying} onClick={onCancel}>
-            Cancel
-          </Btn>
-          <button
-            type="button"
-            disabled={isApplying}
-            className="inline-flex h-8 items-center justify-center rounded-md border border-err-line bg-err-bg px-3 text-[13px] font-semibold text-err disabled:cursor-not-allowed disabled:opacity-50"
-            onClick={onConfirm}
-          >
-            {isApplying ? 'Repairing…' : repairLabel(count)}
-          </button>
-        </div>
+        <button
+          type="button"
+          aria-label="Close confirmation"
+          disabled={isApplying}
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:bg-hover hover:text-fg"
+          onClick={onCancel}
+        >
+          <X aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
       </div>
-    </div>
+      <div className="flex justify-end gap-2 px-5 py-3.5">
+        <Btn autoFocus kind="secondary" type="button" disabled={isApplying} onClick={onCancel}>
+          Cancel
+        </Btn>
+        <button
+          type="button"
+          disabled={isApplying}
+          className="inline-flex h-8 items-center justify-center rounded-md border border-err-line bg-err-bg px-3 text-[13px] font-semibold text-err disabled:cursor-not-allowed disabled:opacity-50"
+          onClick={onConfirm}
+        >
+          {isApplying ? 'Repairing…' : repairLabel(count)}
+        </button>
+      </div>
+    </Dialog>
   );
 }

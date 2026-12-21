@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
+import { Dialog } from './ui/Dialog';
 
 function renderCommandPalette(commands: CommandPaletteCommand[]) {
   return render(<CommandPalette commands={commands} />);
@@ -111,6 +112,37 @@ describe('CommandPalette', () => {
     field.remove();
   });
 
+  it('keeps Tab inside, and gives the focus back to its button', async () => {
+    const user = userEvent.setup();
+    renderCommandPalette(commands);
+    await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
+
+    await user.tab({ shift: true });
+    expect(screen.getByRole('option', { name: /Toggle Theme/ })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('combobox', { name: 'Search commands' })).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Search or jump to/i })).toHaveFocus();
+  });
+
+  it('does not open from the shortcut behind another dialog', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <CommandPalette commands={commands} />
+        <Dialog className="" label="Other" overlayClassName="" onClose={() => {}}>
+          <button type="button">Yes</button>
+        </Dialog>
+      </>
+    );
+
+    await user.keyboard('{Control>}k{/Control}');
+
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
   it('closes from the global shortcut while open and dismisses on backdrop click', async () => {
     const user = userEvent.setup();
     renderCommandPalette(commands);
@@ -124,7 +156,7 @@ describe('CommandPalette', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     expect(screen.getByRole('combobox', { name: 'Search commands' })).toBeInTheDocument();
 
-    await user.click(screen.getByTestId('command-palette-backdrop'));
+    await user.click(screen.getByTestId('dialog-backdrop'));
     expect(screen.queryByRole('combobox', { name: 'Search commands' })).not.toBeInTheDocument();
   });
 });

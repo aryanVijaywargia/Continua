@@ -99,13 +99,17 @@ const buttonSizeClasses: Record<ButtonSize, string> = {
 };
 
 export function Btn({
+  busy = false,
   children,
   className = '',
   kind = 'ghost',
   leadingIcon: LeadingIcon,
+  onClick,
   size = 'md',
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
+  /** Takes no clicks for now, but keeps the focus, which a disabled button loses. */
+  busy?: boolean;
   kind?: ButtonKind;
   leadingIcon?: LucideIcon;
   size?: ButtonSize;
@@ -113,7 +117,9 @@ export function Btn({
   return (
     <button
       {...props}
-      className={`inline-flex items-center justify-center rounded-md border font-sans transition hover:border-[var(--c-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 ${buttonKindClasses[kind]} ${buttonSizeClasses[size]} ${className}`}
+      aria-disabled={busy || undefined}
+      onClick={busy ? (event) => event.preventDefault() : onClick}
+      className={`inline-flex items-center justify-center rounded-md border font-sans transition hover:border-[var(--c-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${buttonKindClasses[kind]} ${buttonSizeClasses[size]} ${className}`}
     >
       {LeadingIcon ? <LeadingIcon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} /> : null}
       {children}
