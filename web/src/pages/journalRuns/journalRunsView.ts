@@ -47,7 +47,12 @@ export function runStepName(step: RunStep): string {
   return step.server ? `${step.server}/${step.tool}` : step.tool;
 }
 
-/** How to undo the completed write, or null for a step without a stored undo. */
+const MAX_UNDO_LENGTH = 300;
+
+/**
+ * How to undo the completed write, or null for a step without a stored undo. It names the
+ * tool without its arguments: they can hold secrets, and JSON.parse rounds a large number.
+ */
 export function runStepUndo(step: RunStep): string | null {
   const spec = step.undo_spec;
   if (!spec) {
@@ -57,10 +62,16 @@ export function runStepUndo(step: RunStep): string | null {
     return 'Cannot be undone';
   }
   if (step.undo_state === 'manual') {
-    return `Undo by hand: ${[spec.instruction, spec.reason].filter(Boolean).join(' ')}`;
+    return cutUndo(`Undo by hand: ${[spec.instruction, spec.reason].filter(Boolean).join(' ')}`);
   }
-  const args = spec.args?.sha256 ? '…' : JSON.stringify(spec.args?.value);
-  return `Undo: ${spec.server}/${spec.tool}(${args})`;
+  return cutUndo(`Undo: ${spec.server}/${spec.tool}`);
+}
+
+function cutUndo(text: string): string {
+  const characters = Array.from(text);
+  return characters.length > MAX_UNDO_LENGTH
+    ? `${characters.slice(0, MAX_UNDO_LENGTH).join('')}…`
+    : text;
 }
 
 /**
