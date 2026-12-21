@@ -2542,6 +2542,14 @@ class PutPolicyRequest(BaseModel):
     doc: PolicyDocument
 
 
+class PolicyProblem(BaseModel):
+    place: str = Field(
+        ...,
+        description="The place in the document, such as `servers.github.tools[0].when.op`. Empty for the\ndocument itself.\n",
+    )
+    message: str
+
+
 class PolicyVerdict(Enum):
     allow = "allow"
     deny = "deny"
@@ -3276,6 +3284,14 @@ class Policy(BaseModel):
     )
 
 
+class PolicyErrorDetail(BaseModel):
+    """
+    For code `invalid_policy`
+    """
+
+    problems: list[PolicyProblem]
+
+
 class AISemanticSettings(BaseModel):
     supported: bool = Field(
         ...,
@@ -3412,6 +3428,12 @@ class RunDigestCall(BaseModel):
     compensates_seq: int | None = Field(
         None, description="For an `undo` call, the call that it compensates"
     )
+
+
+class PolicyError(BaseModel):
+    code: str
+    message: str
+    detail: PolicyErrorDetail | None = None
 
 
 class AIThreadDetail(BaseModel):

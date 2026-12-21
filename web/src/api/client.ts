@@ -14,6 +14,7 @@ import {
   type FetchSessionsParams,
 } from '../utils/sessionsSearchParams';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
+import { readRawJson } from '../utils/rawJson';
 
 const ACCESS_TOKEN_STORAGE_KEY = 'continua_access_token';
 
@@ -1164,6 +1165,67 @@ export async function decideGate(gateId: string, request: GateDecisionRequest): 
     `/v1/gates/${encodeURIComponent(gateId)}/decision`,
     withJsonBody(request)
   );
+}
+
+export type PolicyWarning = components['schemas']['PolicyWarning'];
+export type PolicyProblem = components['schemas']['PolicyProblem'];
+export type PolicyVerdict = components['schemas']['PolicyVerdict'];
+export type PolicyTestResponse = components['schemas']['PolicyTestResponse'];
+
+/** The active policy. Its document is a text, because a parsed one loses digits of large numbers. */
+export interface ActivePolicy {
+  /** 0 when no policy is stored. Then the text is the built-in default. */
+  version: number;
+  createdAt?: string;
+  text: string;
+  warnings: PolicyWarning[];
+}
+
+async function readActivePolicy(response: Response): Promise<ActivePolicy> {
+  const body = await response.text();
+  const policy = JSON.parse(body) as components['schemas']['Policy'];
+  const doc = readRawJson(body).places.get('doc');
+  return {
+    version: policy.version,
+    createdAt: policy.created_at,
+    text: doc ? readRawJson(body.slice(doc.valueStart, doc.end)).formatted : '',
+    warnings: policy.warnings ?? [],
+  };
+}
+
+export async function fetchPolicy(): Promise<ActivePolicy> {
+  return readActivePolicy(await requestAPI('/v1/policy'));
+}
+
+/** Stores the text, which must be JSON, as the next version. It goes out as the user wrote it. */
+export async function putPolicy(request: {
+  baseVersion: number;
+  text: string;
+}): Promise<ActivePolicy> {
+  return readActivePolicy(
+    await requestAPI('/v1/policy', {
+      method: 'PUT',
+      body: `{"base_version":${request.baseVersion},"doc":${request.text}}`,
+    })
+  );
+}
+
+/** What the active policy says about a call. argsText must be JSON, and goes out as it is. */
+export async function testPolicy(call: {
+  server: string;
+  tool: string;
+  argsText: string;
+  readOnlyHint: boolean;
+}): Promise<PolicyTestResponse> {
+  const named = JSON.stringify({
+    server: call.server,
+    tool: call.tool,
+    read_only_hint: call.readOnlyHint,
+  });
+  return fetchAPI<PolicyTestResponse>('/v1/policy:test', {
+    method: 'POST',
+    body: `${named.slice(0, -1)},"args":${call.argsText}}`,
+  });
 }
 
 export type AISettings = components['schemas']['AISettings'];

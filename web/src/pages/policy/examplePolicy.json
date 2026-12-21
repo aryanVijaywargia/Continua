@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "servers": {
+    "github": {
+      "tools": [
+        {
+          "match": "get_*|list_*",
+          "effect": "read"
+        },
+        {
+          "match": "merge_pull_request",
+          "when": {
+            "path": "$.base",
+            "op": "==",
+            "value": "main"
+          },
+          "verdict": "require_approval",
+          "gate_timeout": "30m",
+          "undo": "irreversible"
+        },
+        {
+          "match": "delete_*",
+          "verdict": "deny"
+        }
+      ]
+    }
+  }
+}

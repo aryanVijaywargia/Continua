@@ -25,8 +25,20 @@ import (
 // writeJSON encodes v before it writes the status, so a value that cannot be encoded
 // (a time past year 9999) becomes a 500 instead of a success status with no body.
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
+	encodeJSON(w, status, v, true)
+}
+
+// writeVerbatimJSON is writeJSON for an answer with a json.RawMessage that a client shows as
+// text: it does not change <, > and & in it to escapes.
+func writeVerbatimJSON(w http.ResponseWriter, status int, v any) {
+	encodeJSON(w, status, v, false)
+}
+
+func encodeJSON(w http.ResponseWriter, status int, v any, escapeHTML bool) {
 	var body bytes.Buffer
-	if err := json.NewEncoder(&body).Encode(v); err != nil {
+	encoder := json.NewEncoder(&body)
+	encoder.SetEscapeHTML(escapeHTML)
+	if err := encoder.Encode(v); err != nil {
 		slog.Error("encode JSON response", "status", status, "err", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to encode the response")
 		return
