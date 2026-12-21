@@ -1960,6 +1960,14 @@ class StepStatus(Enum):
 
 
 class UndoState(Enum):
+    """
+    `none`: the step has no undo, because it is no completed write or the policy has no
+    `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
+    user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
+    `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
+
+    """
+
     none = "none"
     available = "available"
     manual = "manual"
@@ -1967,6 +1975,46 @@ class UndoState(Enum):
     queued = "queued"
     done = "done"
     failed = "failed"
+
+
+class UndoSpec(BaseModel):
+    """
+    How to undo a completed write, from the `undo` of its policy rule. It is fixed when the
+    step completes: a later policy does not change it. Present for each `undo_state` but
+    `none`.
+
+    """
+
+    server: str | None = Field(
+        None,
+        description="The server of the compensator. `sdk` is for a tool of the program itself.",
+    )
+    tool: str | None = Field(
+        None,
+        description="The tool of the compensator. A `manual` undo has it too when Continua could not fill\nthe arguments: `reason` says why.\n",
+    )
+    args: PayloadRef | None = Field(
+        None, description="The arguments of the compensator, with the `available` state"
+    )
+    idempotent: bool = Field(
+        ...,
+        description="True when the policy says that the compensator is safe to send again",
+    )
+    instruction: str | None = Field(
+        None,
+        description="The text of the policy for the user who undoes the step by hand",
+    )
+    reason: str | None = Field(
+        None,
+        description="Why Continua cannot undo the step itself. It has no value of the arguments or the result.",
+    )
+    policy_version: int = Field(
+        ..., description="The policy version of the run, which the undo comes from"
+    )
+    policy_rule: str | None = Field(
+        None,
+        description="The place of the rule in the policy, such as `servers.github.tools[0]`",
+    )
 
 
 class RunStep(BaseModel):
@@ -2022,6 +2070,7 @@ class RunStep(BaseModel):
         description="The order in which the run's steps completed. Undo runs in reverse of it.",
     )
     undo_state: UndoState
+    undo_spec: UndoSpec | None = None
     policy_version: int | None = None
     policy_rule: str | None = None
     span_id: str = Field(..., description="The external id of the step's span")
@@ -2405,7 +2454,18 @@ class PolicyDocument(BaseModel):
       write.
     - `idempotent`: true for a tool that is safe to send again. See beginCall.
     - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
-    - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+    - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
+      write completes, its `undo` is filled and stored as the `undo_spec` of the step. Nothing
+      runs it yet. `server` is that of the rule by default, and `idempotent` is false.
+
+    A text in the `args` of an `undo` can have templates: `{{args PATH}}` for the arguments
+    that went upstream, and `{{result PATH}}` for the result, without the space. PATH is as in
+    `path` below, without the `$`, or nothing for the whole value: `{{args.repo}}`,
+    `{{result.items[0].id}}`, `{{result}}`. The result of an MCP tool is its
+    `structuredContent`, or else its first text as JSON. A text that is one template and no
+    more becomes the value with its type. In a longer text, the value must be a text, a
+    number, true or false. When a value is missing, null or empty, or the tool reported an
+    error, the step gets the `undo_state` `manual`, with a reason.
 
     The first rule of the server whose `match` names the tool and whose `when` holds wins.
 

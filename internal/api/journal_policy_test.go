@@ -81,6 +81,11 @@ func TestPolicyRequestsThatAreRefused(t *testing.T) {
 			http.StatusBadRequest, "invalid_policy", "servers.s.tools[0].verdct: unknown field",
 		},
 		{
+			"a bad undo template", http.MethodPut, "/v1/policy",
+			`{"base_version": 1, "doc": {"servers": {"s": {"tools": [{"match": "x", "undo": {"tool": "y", "args": {"id": "{{ result.id }}"}}}]}}}}`,
+			http.StatusBadRequest, "invalid_policy", "servers.s.tools[0].undo.args.id: ",
+		},
+		{
 			"a document that is too large", http.MethodPut, "/v1/policy", `{"base_version": 1, "doc": {"servers": {"` + strings.Repeat("s", policy.MaxDocumentBytes) + `": {}}}}`,
 			http.StatusBadRequest, "invalid_policy", "over the limit of 1 MiB",
 		},
@@ -96,6 +101,34 @@ func TestPolicyRequestsThatAreRefused(t *testing.T) {
 		})
 	}
 	assert.Equal(t, int64(1), decodeJSONBody[Policy](t, call(router, http.MethodGet, "/v1/policy", "")).Version, "nothing was stored")
+}
+
+// A completed write shows how to undo it, in the answer of the completion and in the run.
+func TestTheUndoOfAStep(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	require.Equal(t, http.StatusOK, call(f.router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": {"servers": {"github": {"tools": [
+		{"match": "merge", "undo": {"tool": "revert", "args": {"pr": "{{args.pr}}", "sha": "{{result.sha}}"}, "idempotent": true}}]}}}}`).Code)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	runPath := "/v1/runs/" + run.Id.String()
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{"pr":9007199254740993}`))
+	step := postOK[RunStep](t, f, runPath+"/calls/1:complete", `{"client_call_id":"c1","result":{"content":[{"type":"text","text":"{\"sha\":\"abc\"}"}]}}`)
+	assert.Equal(t, UndoStateAvailable, step.UndoState)
+
+	rec := call(f.router, http.MethodGet, runPath, "")
+	assert.Contains(t, rec.Body.String(), `"value":{"pr":9007199254740993,"sha":"abc"}`)
+	assert.Equal(t, step, decodeJSONBody[RunDetail](t, rec).Steps[0])
+	require.NotNil(t, step.UndoSpec)
+	require.NotNil(t, step.UndoSpec.Args)
+	step.UndoSpec.Args = nil
+	server, tool, rule := "github", "revert", "servers.github.tools[0]"
+	assert.Equal(t, UndoSpec{Server: &server, Tool: &tool, Idempotent: true, PolicyVersion: 1, PolicyRule: &rule}, *step.UndoSpec)
+
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{"pr":2}`))
+	step = postOK[RunStep](t, f, runPath+"/calls/2:complete", `{"client_call_id":"c2","result":{"content":[]}}`)
+	assert.Equal(t, UndoStateManual, step.UndoState)
+	assert.Contains(t, *step.UndoSpec.Reason, "{{result.sha}}")
+	assert.Nil(t, step.UndoSpec.Args)
 }
 
 // A stored document that this server cannot read, such as one of a newer continua, is shown
