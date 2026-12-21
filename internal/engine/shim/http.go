@@ -45,6 +45,8 @@ type remote struct {
 	url    string
 	header http.Header
 	http   *http.Client
+	// connections are the connections of http, which only this upstream uses.
+	connections *http.Transport
 	// ctx ends when the shim closes the upstream.
 	ctx  context.Context
 	stop context.CancelFunc
@@ -66,7 +68,10 @@ type remote struct {
 func newRemote(s *shim, address string, header http.Header) *remote {
 	r := &remote{shim: s, url: address, header: header, requests: newTracker(), cancels: map[string]context.CancelFunc{}}
 	r.ctx, r.stop = context.WithCancel(s.ctx)
-	r.http = &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	// Any code of the process can close the idle connections of http.DefaultTransport, and a
+	// response can be lost then.
+	r.connections = http.DefaultTransport.(*http.Transport).Clone()
+	r.http = &http.Client{Transport: r.connections, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		// A redirect that makes the POST a GET loses the message, and another host, or one
 		// without TLS, must not get the headers of this one.
 		first := via[0]
@@ -467,6 +472,7 @@ func headerText(text string) string {
 
 // close waits for the requests in flight and ends the session.
 func (r *remote) close(e *ending) int {
+	defer r.connections.CloseIdleConnections()
 	waiting, cancel := e.within(closeStep, 0)
 	defer cancel()
 	r.requests.wait(waiting.Done())

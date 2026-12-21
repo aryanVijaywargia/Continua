@@ -2516,24 +2516,99 @@ type PayloadRef struct {
 type Policy struct {
 	CreatedAt *time.Time `json:"created_at,omitempty"`
 
-	// Doc The policy document: `version`, `defaults`, and rules per server under
-	// `servers`. The first matching rule of a server wins. Verdicts are `allow`,
-	// `deny` and `require_approval`; the default is `allow`, and a server can set
-	// `default: {verdict: require_approval}`.
+	// Doc The policy document. No field is required but `match`, and an unknown field is an error.
+	//
+	// - `version`: the version of the format, 1.
+	// - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
+	//   `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
+	//   `write`). Without them: `allow`, `24h`, `deny`, `write`.
+	// - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
+	//   A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
+	//   (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
+	//
+	// A rule has:
+	//
+	// - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
+	//   match, with the same case.
+	// - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
+	// - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
+	// - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
+	//   write.
+	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
+	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+	//
+	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
+	//
+	// A comparison is `{path, op, value}`. `path` is `$` with `.key`, `[index]` or `["key"]`
+	// parts. A key with a character that is not `a-z`, `A-Z`, `0-9`, `_` or `-` needs the form
+	// with quotes, such as `$["dry.run"]`. The key there is a JSON string, in which an invisible
+	// character needs its escape. The ops are:
+	//
+	// - `==`, `!=`: `value` is a string, a number or a boolean.
+	// - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
+	// - `in`, `not_in`: `value` is a list of values of one type.
+	// - `matches`: `value` is a pattern as in `match`, for a string argument.
+	// - `exists`: `value` is true (the default) or false. An argument that is null exists.
+	//
+	// A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
+	// have the path (`exists` can), or have a value of another type than `value` there. When a
+	// `when` depends on such a comparison, the call gets the strictest of the results with and
+	// without the rule: `deny` before `require_approval` before `allow`, and `write` before
+	// `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
+	// counts. When all have `on_timeout: allow`, the longest wait counts.
 	Doc PolicyDocument `json:"doc"`
 
 	// Version The stored version. 0 means no policy is stored, and `doc` is the built-in default.
 	Version int64 `json:"version"`
 
-	// Warnings The linter's warnings on the document, such as a write tool with no undo and
-	// no approval, or an irreversible tool that the policy allows
+	// Warnings The linter's warnings on the document, such as a verdict that is not enforced yet,
+	// a write tool with no undo and no approval, or an irreversible tool that the policy
+	// allows
 	Warnings *[]PolicyWarning `json:"warnings,omitempty"`
 }
 
-// PolicyDocument The policy document: `version`, `defaults`, and rules per server under
-// `servers`. The first matching rule of a server wins. Verdicts are `allow`,
-// `deny` and `require_approval`; the default is `allow`, and a server can set
-// `default: {verdict: require_approval}`.
+// PolicyDocument The policy document. No field is required but `match`, and an unknown field is an error.
+//
+//   - `version`: the version of the format, 1.
+//   - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
+//     `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
+//     `write`). Without them: `allow`, `24h`, `deny`, `write`.
+//   - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
+//     A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
+//     (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
+//
+// A rule has:
+//
+//   - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
+//     match, with the same case.
+//   - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
+//   - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
+//   - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
+//     write.
+//   - `idempotent`: true for a tool that is safe to send again. See beginCall.
+//   - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+//   - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+//
+// The first rule of the server whose `match` names the tool and whose `when` holds wins.
+//
+// A comparison is `{path, op, value}`. `path` is `$` with `.key`, `[index]` or `["key"]`
+// parts. A key with a character that is not `a-z`, `A-Z`, `0-9`, `_` or `-` needs the form
+// with quotes, such as `$["dry.run"]`. The key there is a JSON string, in which an invisible
+// character needs its escape. The ops are:
+//
+// - `==`, `!=`: `value` is a string, a number or a boolean.
+// - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
+// - `in`, `not_in`: `value` is a list of values of one type.
+// - `matches`: `value` is a pattern as in `match`, for a string argument.
+// - `exists`: `value` is true (the default) or false. An argument that is null exists.
+//
+// A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
+// have the path (`exists` can), or have a value of another type than `value` there. When a
+// `when` depends on such a comparison, the call gets the strictest of the results with and
+// without the rule: `deny` before `require_approval` before `allow`, and `write` before
+// `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
+// counts. When all have `on_timeout: allow`, the longest wait counts.
 type PolicyDocument = map[string]interface{}
 
 // PolicyTestRequest defines model for PolicyTestRequest.
@@ -2549,10 +2624,18 @@ type PolicyTestRequest struct {
 
 // PolicyTestResponse defines model for PolicyTestResponse.
 type PolicyTestResponse struct {
-	Effect        StepEffect `json:"effect"`
-	PolicyVersion int64      `json:"policy_version"`
+	Effect StepEffect `json:"effect"`
 
-	// Rule Where the matching rule is in the document. Absent when a default decided.
+	// GateTimeout How long the approval of a `require_approval` call waits, such as `30m`. Absent for
+	// another verdict.
+	GateTimeout *string `json:"gate_timeout,omitempty"`
+
+	// OnTimeout What an expired gate does with its call
+	OnTimeout     *GateTimeoutAction `json:"on_timeout,omitempty"`
+	PolicyVersion int64              `json:"policy_version"`
+
+	// Rule Where the matching rule is in the document, such as `servers.github.tools[0]`.
+	// Absent when a default decided.
 	Rule *string `json:"rule,omitempty"`
 
 	// Undo The matching rule's `undo` declaration (any valid JSON)
@@ -2565,11 +2648,12 @@ type PolicyVerdict string
 
 // PolicyWarning defines model for PolicyWarning.
 type PolicyWarning struct {
-	// Code Such as `write_without_undo` or `irreversible_allowed`
+	// Code `verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,
+	// `irreversible_allowed` or `invalid_policy`
 	Code    string `json:"code"`
 	Message string `json:"message"`
 
-	// Rule Where the rule is in the document
+	// Rule The place in the document, such as `servers.github.tools[0].verdict`
 	Rule *string `json:"rule,omitempty"`
 }
 
@@ -2600,10 +2684,50 @@ type ProjectList struct {
 
 // PutPolicyRequest defines model for PutPolicyRequest.
 type PutPolicyRequest struct {
-	// Doc The policy document: `version`, `defaults`, and rules per server under
-	// `servers`. The first matching rule of a server wins. Verdicts are `allow`,
-	// `deny` and `require_approval`; the default is `allow`, and a server can set
-	// `default: {verdict: require_approval}`.
+	// BaseVersion The `version` of the Policy that the document was made from. 0 when none was stored.
+	BaseVersion int64 `json:"base_version"`
+
+	// Doc The policy document. No field is required but `match`, and an unknown field is an error.
+	//
+	// - `version`: the version of the format, 1.
+	// - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
+	//   `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
+	//   `write`). Without them: `allow`, `24h`, `deny`, `write`.
+	// - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
+	//   A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
+	//   (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
+	//
+	// A rule has:
+	//
+	// - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
+	//   match, with the same case.
+	// - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
+	// - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
+	// - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
+	//   write.
+	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
+	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+	//
+	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
+	//
+	// A comparison is `{path, op, value}`. `path` is `$` with `.key`, `[index]` or `["key"]`
+	// parts. A key with a character that is not `a-z`, `A-Z`, `0-9`, `_` or `-` needs the form
+	// with quotes, such as `$["dry.run"]`. The key there is a JSON string, in which an invisible
+	// character needs its escape. The ops are:
+	//
+	// - `==`, `!=`: `value` is a string, a number or a boolean.
+	// - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
+	// - `in`, `not_in`: `value` is a list of values of one type.
+	// - `matches`: `value` is a pattern as in `match`, for a string argument.
+	// - `exists`: `value` is true (the default) or false. An argument that is null exists.
+	//
+	// A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
+	// have the path (`exists` can), or have a value of another type than `value` there. When a
+	// `when` depends on such a comparison, the call gets the strictest of the results with and
+	// without the rule: `deny` before `require_approval` before `allow`, and `write` before
+	// `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
+	// counts. When all have `on_timeout: allow`, the longest wait counts.
 	Doc PolicyDocument `json:"doc"`
 }
 
@@ -4818,13 +4942,13 @@ type ServerInterface interface {
 	// Get a full journal payload by hash
 	// (GET /v1/payloads/{sha256})
 	GetPayload(w http.ResponseWriter, r *http.Request, sha256 string)
-	// Get the active policy (not implemented yet)
+	// Get the active policy
 	// (GET /v1/policy)
 	GetPolicy(w http.ResponseWriter, r *http.Request)
-	// Store a new policy version (not implemented yet)
+	// Store a new policy version
 	// (PUT /v1/policy)
 	PutPolicy(w http.ResponseWriter, r *http.Request)
-	// Evaluate the active policy for one call (not implemented yet)
+	// Evaluate the active policy for one call
 	// (POST /v1/policy:test)
 	TestPolicy(w http.ResponseWriter, r *http.Request)
 	// List runs
@@ -5298,19 +5422,19 @@ func (_ Unimplemented) GetPayload(w http.ResponseWriter, r *http.Request, sha256
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get the active policy (not implemented yet)
+// Get the active policy
 // (GET /v1/policy)
 func (_ Unimplemented) GetPolicy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Store a new policy version (not implemented yet)
+// Store a new policy version
 // (PUT /v1/policy)
 func (_ Unimplemented) PutPolicy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Evaluate the active policy for one call (not implemented yet)
+// Evaluate the active policy for one call
 // (POST /v1/policy:test)
 func (_ Unimplemented) TestPolicy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)

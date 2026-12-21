@@ -51,7 +51,8 @@ them when it sends the record:
 | Any other value | `str(value)` |
 
 A NUL character in a string becomes U+FFFD, because the server rejects a request that has
-a NUL.
+a NUL. A lone surrogate, for example from JSON that was cut inside an emoji, also becomes
+U+FFFD.
 
 ### `set_model(model, provider=None)`
 

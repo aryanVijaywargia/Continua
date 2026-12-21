@@ -107,3 +107,57 @@ def test_trace_end_time_survives_wall_clock_step_back(monkeypatch: pytest.Monkey
     assert start_time == CLOCK_WALL_START
     assert end_time >= start_time
     assert end_time - start_time == timedelta(seconds=0.25)
+
+
+def test_input_set_inside_the_block_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The start record goes out before set_input, so the end record has the input."""
+    recorder = _RecordingClient()
+    monkeypatch.setattr(Continua, "_instance", recorder)
+
+    with TraceContext(name="late_input") as ctx:
+        ctx.set_input({"query": "test"})
+
+    start, end = recorder.traces
+    assert "input" not in start
+    assert end["input"] == {"query": "test"}
+
+
+def test_end_record_has_no_input_when_none_was_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An absent input stays absent, so it cannot replace a stored one."""
+    recorder = _RecordingClient()
+    monkeypatch.setattr(Continua, "_instance", recorder)
+
+    with TraceContext(name="no_input"):
+        pass
+
+    assert all("input" not in record for record in recorder.traces)
+
+
+def test_input_set_before_the_block_is_sent_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The end record does not repeat an input that the start record has."""
+    recorder = _RecordingClient()
+    monkeypatch.setattr(Continua, "_instance", recorder)
+
+    ctx = TraceContext(name="early_input")
+    ctx.set_input({"query": "test"})
+    with ctx:
+        pass
+
+    start, end = recorder.traces
+    assert start["input"] == {"query": "test"}
+    assert "input" not in end
+
+
+def test_input_set_again_inside_the_block_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new input inside the block replaces the one that the start record has."""
+    recorder = _RecordingClient()
+    monkeypatch.setattr(Continua, "_instance", recorder)
+
+    ctx = TraceContext(name="new_input")
+    ctx.set_input({"query": "first"})
+    with ctx:
+        ctx.set_input({"query": "second"})
+
+    start, end = recorder.traces
+    assert start["input"] == {"query": "first"}
+    assert end["input"] == {"query": "second"}

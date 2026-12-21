@@ -52,8 +52,10 @@ What a recorded call gives you today:
   when a shim joins the fork, when you release or cancel it, or when `continua run` exits or
   is killed. A fork whose recording was deleted holds no write. A fork that you arm in the
   console and never start holds writes until you release or cancel it.
-- **Not yet built:** undo, the claim of a decision, and a policy that opens approval gates or
-  trusts read-only tools. Their endpoints answer `501 not_implemented`.
+- **Not yet built:** undo and the claim of a decision: their endpoints answer
+  `501 not_implemented`. You can store a [policy](/guides/agents/policy), but Continua does not
+  enforce its verdicts yet: it opens no approval gate, denies no call and trusts no read-only
+  tool.
 
 ## Test results with a real agent
 

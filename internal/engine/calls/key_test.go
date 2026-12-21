@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/policy"
 )
 
 func TestWriteCanonical(t *testing.T) {
@@ -142,37 +143,13 @@ func TestIgnoredArgs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
 			t.Parallel()
-			p, err := parseArgPath(tt.path)
+			p, err := policy.ParsePath(tt.path)
 			require.NoError(t, err)
-			got, err := hashArgs(json.RawMessage(args), []argPath{p})
+			got, err := hashArgs(json.RawMessage(args), []policy.Path{p})
 			require.NoError(t, err)
 			want, err := hashArgs(json.RawMessage(tt.want), nil)
 			require.NoError(t, err)
 			assert.Equal(t, want, got)
 		})
 	}
-	for _, invalid := range []string{"", "$", "a", "$.", "$..a", "$a", "$[]", "$[-1]", "$[x]", "$[1", "$.a[1]b"} {
-		_, err := parseArgPath(invalid)
-		assert.ErrorIs(t, err, ErrInvalidPolicy, invalid)
-	}
-}
-
-func TestMatchTool(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		match, tool string
-		want        bool
-	}{
-		{"merge", "merge", true},
-		{"merge", "merge_pr", false},
-		{"get_*|list_*", "list_issues", true},
-		{"get_*|list_*", "create_issue", false},
-		{"*", "anything", true},
-	} {
-		got, err := matchTool(tt.match, tt.tool)
-		require.NoError(t, err)
-		assert.Equal(t, tt.want, got, "%s %s", tt.match, tt.tool)
-	}
-	_, err := matchTool("[", "x")
-	assert.ErrorIs(t, err, ErrInvalidPolicy)
 }

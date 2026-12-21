@@ -101,12 +101,14 @@ class TraceContext:
         self.end_time: datetime | None = None
         self.status = "running"
         self._input: Any | None = None
+        self._input_sent = False
         self._output: Any | None = None
         self._token: Any = None
 
     def set_input(self, value: Any) -> None:
         """Set the trace input."""
         self._input = value
+        self._input_sent = False
 
     def set_output(self, value: Any) -> None:
         """Set the trace output."""
@@ -158,6 +160,7 @@ class TraceContext:
             trace_data["metadata"] = self.metadata
         if self._input is not None:
             trace_data["input"] = self._input
+            self._input_sent = True
         client.add_trace(trace_data)
 
     def _send_trace_end(self) -> None:
@@ -174,6 +177,8 @@ class TraceContext:
         }
         if self.end_time:
             trace_data["end_time"] = self.end_time.isoformat()
+        if self._input is not None and not self._input_sent:
+            trace_data["input"] = self._input
         if self._output is not None:
             trace_data["output"] = self._output
         if self.metadata:
