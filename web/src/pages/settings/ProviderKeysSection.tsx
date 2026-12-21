@@ -5,6 +5,7 @@ import { checkAIProviders, type AIProviderKey } from '../../api/client';
 import { AI_PROVIDERS_KEY, describeKey, PROVIDER_LABELS } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { queryErrorMessage } from '../traceDetail/queryError';
+import { PlanSignIn } from './PlanSignIn';
 import { ProviderKeyDialog, RemoveKeyDialog } from './ProviderKeyDialog';
 import { SettingsSection } from './SettingsSection';
 import { useProviderKeys } from './useProviderKeys';
@@ -44,7 +45,7 @@ export function ProviderKeysSection({ projectId }: { projectId?: string }) {
   return (
     <SettingsSection
       title="Model providers"
-      description="The API keys that the AI model and semantic search use. A key goes to its provider only when one of them uses it."
+      description="The API keys and the sign-in that the AI model and semantic search use. A key goes to its provider only when one of them uses it."
     >
       {data ? (
         <div ref={listRef} tabIndex={-1} className="flex flex-col gap-3 outline-none">
@@ -101,6 +102,13 @@ export function ProviderKeysSection({ projectId }: { projectId?: string }) {
             Check the keychain if a key is missing here, or if you changed one there yourself. The
             system can ask you for access.
           </p>
+          <PlanSignIn
+            data={data}
+            onNotice={(next) => {
+              setNotice(next);
+              listRef.current?.focus();
+            }}
+          />
         </div>
       ) : (
         <p role="alert" className="m-0 text-xs text-err">

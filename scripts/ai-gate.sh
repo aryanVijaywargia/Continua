@@ -16,7 +16,8 @@
 #
 # Each step writes its report under bin/ai-gate/<time>/, and summary.md lists the
 # verdicts, and each step that did not run. The exit status is 0 only when every step that is
-# not optional ran, and every step that ran passed. Ctrl-C stops the whole gate. scripts/aieval/README.md says what each result means.
+# not optional ran, and every step that ran passed. Ctrl-C stops the whole gate.
+# scripts/aieval/README.md says what each result means.
 set -u
 trap 'exit 130' INT TERM
 

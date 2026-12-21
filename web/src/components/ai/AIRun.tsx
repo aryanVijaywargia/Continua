@@ -6,6 +6,7 @@ import { Btn } from '../DebuggerKit';
 import { AIAnswer } from './AIAnswer';
 import { describeRun, type AIToolCall } from './aiRunView';
 import { splitScope } from './aiScope';
+import { ManageUsageLink } from './PlanUsage';
 import type { OpenRecord } from './EvidenceChip';
 
 /**
@@ -58,6 +59,9 @@ export const AIRun = memo(function AIRun({
           }`}
         >
           <span className="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">{view.end.text}</span>
+          {view.end.planLimit ? (
+            <ManageUsageLink className="h-7 rounded-md bg-fg px-2.5 text-ground hover:opacity-90" />
+          ) : null}
           {onAskAgain ? (
             <Btn kind="secondary" size="sm" type="button" onClick={onAskAgain}>
               Ask again

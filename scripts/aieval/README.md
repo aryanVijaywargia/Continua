@@ -6,8 +6,11 @@ request. Three rows need a real model or a quiet machine, and the owner runs the
 with one command:
 
 ```sh
-CONTINUA_AI_PROVIDER=anthropic CONTINUA_AI_MODEL=<hosted model> make ai-gate
+CONTINUA_AI_PROVIDER=chatgpt CONTINUA_AI_MODEL=<model of your plan> make ai-gate
 ```
+
+This uses the ChatGPT plan of the owner, with no API key. To use a provider with a key, name it,
+such as `CONTINUA_AI_PROVIDER=anthropic`.
 
 ## The rows
 
@@ -42,8 +45,19 @@ CONTINUA_AI_PROVIDER=anthropic CONTINUA_AI_MODEL=<hosted model> make ai-gate
   step for them. The server under test reads the key as Continua always does:
   `CONTINUA_AI_API_KEY`, the key of the provider (such as `ANTHROPIC_API_KEY`), then the
   OS keychain. The eval never reads or prints it. Its `CONTINUA_HOME` is a new temporary
-  folder, so it does not read or change `~/.continua`.
-- Ollama: `ollama serve` and `ollama pull qwen3:8b`, or set `AI_GATE_OLLAMA_MODEL`.
+  folder, so it does not read or change `~/.continua`, except for the sign-in below.
+- A ChatGPT plan: `CONTINUA_AI_PROVIDER=chatgpt`. First sign in once in your own Continua, on
+  this machine: start it with `CONTINUA_AI_PREVIEW=1`, and select **Settings** > **Model
+  providers** > **Continue with ChatGPT**. The model field of the form shows the models of the
+  plan. The eval's server uses that sign-in in place: `CONTINUA_AI_CHATGPT_HOME` names your
+  `$CONTINUA_HOME`, or `~/.continua`. It makes no copy, because the refresh token changes at each
+  refresh and a copy would end your sign-in. A lock file lets both servers run at the same time.
+  A plan has usage limits. When the plan reaches one, the eval stops, and the report says
+  `NOT DONE`: the question that met the limit and the later ones do not count as wrong answers.
+  Run the gate again after the limit resets.
+- Ollama (optional): `ollama serve`, `ollama pull <model>`, and `AI_GATE_OLLAMA_MODEL=<model>`,
+  such as `qwen3:8b`. Without the variable the gate does not run this step and can still pass.
+  **The quality of the answers of local models is then not tested.** No other test covers it.
 - Claude Code: the `claude` command, signed in. Set `AI_EVAL_CLAUDE_MODEL` to pick
   its model. The eval starts it in an empty temporary folder with
   `--setting-sources ""`, `--strict-mcp-config` and `--tools ""`: it loads no
@@ -55,7 +69,7 @@ CONTINUA_AI_PROVIDER=anthropic CONTINUA_AI_MODEL=<hosted model> make ai-gate
 - Postgres (optional): the resource check counts the idle SQL statements only on
   Postgres. It uses `MEASURE_POSTGRES_URL`, or the local server of `make dev`.
 
-A gate costs 31 questions on each of the 3 clients. On the in-app agent each question
+A gate costs 31 questions on the hosted model, on Claude Code, and on Ollama when you ask for it. On the in-app agent each question
 is a fast-mode run, with the limits of the product: at most 4 turns, 6 tool calls,
 60,000 input tokens and 60 s. The eval's server has a daily cap of 5,000,000 tokens
 (`-daily-token-cap`). Ctrl-C stops the whole gate: each step stops its server and
@@ -64,13 +78,21 @@ exits with status 130, and the script then exits.
 ## The results
 
 `make ai-gate` writes everything under `bin/ai-gate/<time>/`. `summary.md` has one
-line for each step, with PASS, FAIL or SKIPPED. The command ends with status 0 only when every step ran and
-passed. A step that did not run shows as SKIPPED, and the gate is then not done.
+line for each step:
+
+- PASS or FAIL.
+- NOT DONE: the usage limit of the ChatGPT plan stopped the eval.
+- SKIPPED: a step that the gate needs did not run.
+- NOT RUN: you did not ask for the optional Ollama step.
+
+The command ends with status 0 only when each step that is not optional ran, and each step that
+ran passed. The one exception is the resource check on Postgres, which shows as SKIPPED without
+a server and does not change the status.
 
 | Step | Report | Must pass |
 |---|---|---|
 | Hosted model | `hosted/report.md`, `report.json` | 80 % of the answers correct, and zero unverified citations shown as evidence |
-| Ollama | `ollama/report.md` | Zero unverified citations shown as evidence, and no unfinished run. A run that ends at a limit shows no citation, so it would pass the citation check untested: it counts as not answered, and fails the step. The score is a record, with no mark |
+| Ollama, only with `AI_GATE_OLLAMA_MODEL` | `ollama/report.md` | Zero unverified citations shown as evidence, and no unfinished run. A run that ends at a limit shows no citation, so it would pass the citation check untested: it counts as not answered, and fails the step. The score is a record, with no mark |
 | Claude Code over MCP | `claude-code/report.md` | Nothing: a record of how a client agent does with the MCP tools |
 | Resources | `resources-sqlite.md`, `resources-postgres.md` | Each row of the "AI release gate" table: idle memory at most 45 MB, no idle AI SQL, ingest at least 10,000 spans/s, also with semantic search on |
 

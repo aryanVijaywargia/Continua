@@ -35,6 +35,16 @@ export function AISetupCard({
     );
   }
   if (missing === 'key') {
+    if (settings.providers.find(({ name }) => name === settings.provider)?.sign_in === 'plan') {
+      return (
+        <Card title="You are not signed in">
+          <p className="m-0">The provider is your ChatGPT plan, which needs a sign-in.</p>
+          <Link className={SETTINGS_LINK_CLASS} to={settingsPath}>
+            Sign in with ChatGPT in Settings
+          </Link>
+        </Card>
+      );
+    }
     const provider = PROVIDER_LABELS[settings.provider] ?? settings.provider;
     return (
       <Card title="The API key is missing">
@@ -69,7 +79,9 @@ export function AISetupCard({
     <Card title="Connect a model to ask questions">
       <section className="flex flex-col gap-1">
         <h3 className="m-0 text-xs font-semibold text-fg">Use a model here</h3>
-        <p className="m-0">A hosted model with your API key, or a local one such as Ollama.</p>
+        <p className="m-0">
+          A hosted model with your API key or your ChatGPT plan, or a local one such as Ollama.
+        </p>
         <Link className={SETTINGS_LINK_CLASS} to={settingsPath}>
           Connect a model in Settings
         </Link>

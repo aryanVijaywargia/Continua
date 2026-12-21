@@ -1,6 +1,6 @@
 ---
 title: "Connect a model provider (preview)"
-description: "The model providers that the AI preview can use, their API keys, and custom endpoints."
+description: "The model providers that the AI preview can use, their API keys, the sign-in with a ChatGPT plan, and custom endpoints."
 hidden: true
 ---
 
@@ -9,8 +9,8 @@ This is an unreleased preview. It can change or go away, and it is off unless yo
 `CONTINUA_AI_PREVIEW=1`.
 </Warning>
 
-The AI preview uses a model that you connect: a hosted provider with your API key, or a model
-server of your own. Continua hosts no model. Choose the provider in **Settings**, or set these
+The AI preview uses a model that you connect: a hosted provider with your API key or your ChatGPT
+plan, or a model server of your own. Continua hosts no model. Choose the provider in **Settings**, or set these
 variables where the server starts. A variable wins over the setting. A base URL in **Settings**
 counts only for the provider that it was saved for.
 
@@ -49,6 +49,48 @@ Azure OpenAI and Amazon Bedrock have no default base URL, so set yours:
   deployment.
 - Amazon Bedrock: `https://bedrock-runtime.<region>.amazonaws.com/openai/v1`, with a Bedrock
   API key.
+
+## Sign in with a ChatGPT plan
+
+You can use the AI preview with a ChatGPT plan and no API key. The provider is **ChatGPT plan**
+(`chatgpt`). It is separate from OpenAI (`openai`), which uses an API key. You can have both: the
+provider that you select is the one that pays. Eligible requests use your ChatGPT plan or your
+credits balance.
+
+1. Open Continua in a browser on the machine where the server runs.
+2. Go to **Settings** > **Model providers**, and select **Continue with ChatGPT**.
+3. Sign in on the page of OpenAI, and allow Continua to use your plan.
+4. Under **AI**, select the provider **ChatGPT plan** and one of the models of your plan. Continua
+   asks OpenAI for this list when you select the model field.
+5. Select **Test connection**.
+
+- The sign-in ends at an address on `127.0.0.1`. It cannot work when Continua runs on another
+  machine or in a container. Use an API key there.
+- Continua sends the requests only to `https://api.openai.com/v1`. This provider ignores
+  `CONTINUA_AI_BASE_URL`.
+- A plan has usage limits. When you reach one, the answer stops and says so. Continua does not
+  switch to an API key. **Manage usage** opens the usage page of ChatGPT.
+- A plan has no embeddings, so semantic search needs another provider.
+- **Sign out** deletes the tokens and asks OpenAI to end the sign-in. If OpenAI does not confirm
+  this, remove Continua in the settings of ChatGPT too.
+- A sign-in that you do not use for 30 days expires. Sign in again.
+
+Continua keeps the tokens in `chatgpt.json` in `$CONTINUA_HOME`. Only you can read this file, and
+it is encrypted with a key that is in the keychain of the OS. The tokens are too large for some
+keychains. Where there is no keychain, the encryption key is in `credentials.json` beside it, so
+only the permissions of the two files protect the tokens. The tokens never go to the
+database, to a log or to the browser. Do not copy the file to another computer: OpenAI gives a new
+token at each refresh, so a copy ends the sign-in. Servers that share one `$CONTINUA_HOME` share
+the sign-in.
+
+A server with another `$CONTINUA_HOME` can use the same sign-in in place. Set
+`CONTINUA_AI_CHATGPT_HOME` to the absolute path of the folder that has `chatgpt.json`.
+
+### OpenRouter
+
+In **Add a provider**, OpenRouter has **Sign in with OpenRouter**. OpenRouter then makes an API key
+for Continua, which Continua stores as if you typed it. If you refuse on the page of OpenRouter, it
+does not tell Continua: select **Cancel** in the dialog.
 
 ## Local and custom endpoints
 

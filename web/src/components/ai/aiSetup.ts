@@ -10,6 +10,7 @@ export const AI_PROVIDERS_KEY = ['ai-providers'];
 export const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
+  chatgpt: 'ChatGPT plan',
   gemini: 'Google Gemini',
   mistral: 'Mistral',
   xai: 'xAI',
@@ -73,6 +74,7 @@ export function describeKey({ api_key: key, env_var: envVar }: AIProviderKey): s
     env: `Set by ${envVar}`,
     keychain: 'Saved in the OS keychain',
     file: 'Saved in credentials.json',
+    sign_in: 'Signed in',
   }[key.source ?? 'env'];
   return key.last4 ? `${place}, ends in ••••${key.last4}` : place;
 }
@@ -96,7 +98,7 @@ export function missingSetup(settings: AISettings): 'model' | 'key' | 'consent' 
     return 'model';
   }
   const provider = settings.providers.find(({ name }) => name === settings.provider);
-  if (provider?.needs_key && !settings.api_key.set) {
+  if ((provider?.needs_key || provider?.sign_in === 'plan') && !settings.api_key.set) {
     return 'key';
   }
   return settings.consent_required ? 'consent' : null;

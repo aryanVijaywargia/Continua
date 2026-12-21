@@ -49,7 +49,7 @@ export interface AIRunView {
   /** Input and output tokens so far. */
   tokens: number;
   /** How the run ended, when it is not a complete answer. */
-  end: { tone: 'err' | 'warn'; text: string } | null;
+  end: { tone: 'err' | 'warn'; text: string; planLimit?: boolean } | null;
 }
 
 /** The text of a citation without its brackets: span:<trace id>/<span_id>, trace:<id>. */
@@ -159,7 +159,11 @@ function describeEnd(
     case 'interrupted':
       return { tone: 'warn', text: 'The Continua server stopped before this answer was complete.' };
     case 'budget':
-      return { tone: 'warn', text: describeLimit(finish.reason, limits) };
+      return {
+        tone: 'warn',
+        text: describeLimit(finish.reason, limits),
+        planLimit: finish.reason === 'plan_limit',
+      };
     default:
       return null;
   }
@@ -182,6 +186,8 @@ function describeLimit(reason: AIRunEvent['reason'], limits: AIRunEvent['limits'
       return 'The answer is longer than the model can write in one turn, so its end is missing.';
     case 'context_window':
       return 'This chat is too large for the context window of the model, so the answer can be incomplete. Start a new chat to make room.';
+    case 'plan_limit':
+      return 'Usage limit reached. Your ChatGPT plan has no room for more requests now, so this answer stopped.';
     case 'daily_tokens':
       return 'The daily token cap is used up, so this answer stopped. You can ask again after 00:00 UTC.';
     default:

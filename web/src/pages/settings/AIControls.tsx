@@ -25,13 +25,15 @@ export function ProviderOptions({
   providers: AISettings['providers'];
 }) {
   const ready = new Set(keys.filter((key) => key.api_key.set && key.env_var !== CHAT_KEY_ENV).map((key) => key.provider));
-  const options = (kind: 'ready' | 'hosted' | 'local' | 'custom') =>
+  const kindOf = (p: AISettings['providers'][number]) => {
+    if (p.sign_in === 'plan') {
+      return 'plan';
+    }
+    return ready.has(p.name) ? 'ready' : p.needs_key ? 'hosted' : p.base_url ? 'local' : 'custom';
+  };
+  const options = (kind: ReturnType<typeof kindOf>) =>
     providers
-      .filter(
-        (p) =>
-          kind ===
-          (ready.has(p.name) ? 'ready' : p.needs_key ? 'hosted' : p.base_url ? 'local' : 'custom')
-      )
+      .filter((p) => kind === kindOf(p))
       .map((p) => (
         <option key={p.name} value={p.name}>
           {PROVIDER_LABELS[p.name] ?? p.name}
@@ -44,6 +46,9 @@ export function ProviderOptions({
         <optgroup label="Ready, with a key">{options('ready')}</optgroup>
       ) : null}
       <optgroup label="Hosted, with your API key">{options('hosted')}</optgroup>
+      {providers.some((p) => kindOf(p) === 'plan') ? (
+        <optgroup label="Hosted, with a sign-in">{options('plan')}</optgroup>
+      ) : null}
       <optgroup label="Local endpoint">{options('local')}</optgroup>
       <optgroup label="Custom endpoint">{options('custom')}</optgroup>
     </>
