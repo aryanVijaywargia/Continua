@@ -197,6 +197,9 @@ func TestListRunsFiltersAndPages(t *testing.T) {
 	open := f.createRun(t, nil)
 	failed := f.createRun(t, func(r *journal.Run) { r.Status = journal.RunStatusFailed })
 	sdk := f.createRun(t, func(r *journal.Run) { r.Origin, r.Name = journal.RunOriginSDK, "refund" })
+	fork := f.createRun(t, func(r *journal.Run) {
+		r.Name, r.Status, r.Mode, r.SourceRunID = "fork", journal.RunStatusCompleted, journal.RunModeReplay, &open.ID
+	})
 
 	tests := []struct {
 		name   string
@@ -204,11 +207,13 @@ func TestListRunsFiltersAndPages(t *testing.T) {
 		want   []uuid.UUID
 		total  int
 	}{
-		{name: "newest first", filter: journal.RunFilter{Limit: 10}, want: []uuid.UUID{sdk.ID, failed.ID, open.ID}, total: 3},
+		{name: "newest first", filter: journal.RunFilter{Limit: 10}, want: []uuid.UUID{fork.ID, sdk.ID, failed.ID, open.ID}, total: 4},
 		{name: "status", filter: journal.RunFilter{Status: ptr(journal.RunStatusOpen), Limit: 10}, want: []uuid.UUID{sdk.ID, open.ID}, total: 2},
 		{name: "origin", filter: journal.RunFilter{Origin: ptr(journal.RunOriginSDK), Limit: 10}, want: []uuid.UUID{sdk.ID}, total: 1},
 		{name: "name", filter: journal.RunFilter{Name: ptr("agent"), Limit: 10}, want: []uuid.UUID{failed.ID, open.ID}, total: 2},
-		{name: "page", filter: journal.RunFilter{Limit: 1, Offset: 1}, want: []uuid.UUID{failed.ID}, total: 3},
+		{name: "forks of a run", filter: journal.RunFilter{SourceRunID: &open.ID, Limit: 10}, want: []uuid.UUID{fork.ID}, total: 1},
+		{name: "no fork", filter: journal.RunFilter{SourceRunID: &failed.ID, Limit: 10}, want: []uuid.UUID{}, total: 0},
+		{name: "page", filter: journal.RunFilter{Limit: 1, Offset: 2}, want: []uuid.UUID{failed.ID}, total: 4},
 		{name: "other project", filter: journal.RunFilter{ProjectID: other.ID, Limit: 10}, want: []uuid.UUID{}, total: 0},
 	}
 	for _, tt := range tests {

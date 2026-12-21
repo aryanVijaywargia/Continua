@@ -67,9 +67,47 @@ secret), start the agent yourself with `continua run --fork <id> -- <command>`, 
 `CONTINUA_RUN_ID=<id>` in its environment. For a gateway run, give the agent the same task:
 Continua cannot send its prompt again.
 
-A fork shows its source run and how far it replays. A run shows its armed forks. **Release**
+A fork shows its source run and how far it replays. A run shows its armed forks, and the
+forks that an agent joined, each with a **Compare** link. **Release**
 (`POST /v1/runs/{id}/release`) drops the rest of a fork's replay set: its later calls run live
 under the normal policy.
+
+### Compare a run and its fork
+
+**Compare with the source run** on a fork, and **Compare** in the list of forks of a run, open
+`/engine/runs/compare?source=<run>&fork=<run>`. The page shows the steps of both runs side by
+side, in the order of the fork:
+
+- A replayed step is beside the recorded step that it served. The other steps are aligned by
+  step key: the tool and its arguments, or the step name, and the number of the repeat.
+- A step that only one run has is beside **Not in this run**. While that run is open, it is
+  **Not called so far**, because the call can still come.
+- **Order changed** marks a call that the two runs made in another order. **Fork point** marks
+  the last step that the fork replays, and **Edited output** a step that served your output.
+
+The page marks the **first divergence**: the first row where the agent of the fork did
+something else than the source run:
+
+- A write that a divergence gate held, because the replay set has no recorded result for it.
+  The source run can have the same write: in doubt, or after the fork point.
+- A read or a model call that the replay set has no recorded result for. It ran live.
+- A call with other arguments.
+- A call that only the fork made, also while the source run is open.
+- A call that only the source run made, when the fork ended.
+
+The fork point, an edited output and a changed order are not divergences.
+
+Only `continua run` finishes its run when the agent exits. Any other run stays open, also when
+its agent is gone, until a client calls `POST /v1/runs/{id}/finish`. While a fork is open and
+has not made every call of its source run, the page says so and shows the time of its last call.
+
+A replayed step shows its **new cost**, which is the cost that its span recorded: $0, because
+nothing went upstream. When the span does not load, the cost is "not known". For a call that
+ran live, the page shows a cost only when its span has one.
+
+**Arguments and results** on a row shows both sides, and where the arguments differ. A value
+that retention removed from the journal says so. When the source run was deleted, or the two
+runs are not a run and its fork, the page says so and compares nothing.
 
 ### Decide a gate
 
@@ -78,7 +116,7 @@ the choices that the gate takes (`POST /v1/gates/{id}/decision`):
 
 | Gate | Choices |
 | --- | --- |
-| Divergence: a write of a replay that its recording does not have | Use the recorded result, Run live, Supply a result, Reject, Go live from here |
+| Divergence: a write of a replay that has no recorded result in the replay set | Use the recorded result, Run live, Supply a result, Reject, Go live from here |
 | In doubt: a write that may have run | It ran: supply its result; It did not run: run it live; Reject |
 | Approval | Approve, Reject |
 

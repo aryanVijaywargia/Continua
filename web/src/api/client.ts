@@ -1110,6 +1110,8 @@ export async function fetchRuns(params: {
   status?: RunStatus;
   /** The exact name of the runs. */
   name?: string;
+  /** Keeps the forks and replay runs of this run. */
+  sourceRunId?: string;
   /** Leaves out the output, launch, overrides and tool catalog of each run. */
   metadataOnly?: boolean;
   limit: number;
@@ -1120,6 +1122,7 @@ export async function fetchRuns(params: {
     offset: String(params.offset),
     ...(params.status ? { status: params.status } : {}),
     ...(params.name !== undefined ? { name: params.name } : {}),
+    ...(params.sourceRunId ? { source_run_id: params.sourceRunId } : {}),
     ...(params.metadataOnly ? { metadata_only: 'true' } : {}),
   });
   return fetchAPI<RunList>(`/v1/runs?${query}`);

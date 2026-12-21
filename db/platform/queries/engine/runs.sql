@@ -58,6 +58,7 @@ WHERE project_id = sqlc.arg(project_id)
   AND (status = sqlc.narg(status) OR sqlc.narg(status) IS NULL)
   AND (origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
   AND (name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
+  AND (source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
   AND (created_at >= sqlc.narg(created_from) OR sqlc.narg(created_from) IS NULL)
   AND ((ended_at IS NOT NULL) = CAST(sqlc.narg(ended) AS INTEGER) OR sqlc.narg(ended) IS NULL)
 ORDER BY created_at DESC, id DESC
@@ -69,6 +70,7 @@ WHERE project_id = sqlc.arg(project_id)
   AND (status = sqlc.narg(status) OR sqlc.narg(status) IS NULL)
   AND (origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
   AND (name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
+  AND (source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
   AND (created_at >= sqlc.narg(created_from) OR sqlc.narg(created_from) IS NULL)
   AND ((ended_at IS NOT NULL) = CAST(sqlc.narg(ended) AS INTEGER) OR sqlc.narg(ended) IS NULL);
 

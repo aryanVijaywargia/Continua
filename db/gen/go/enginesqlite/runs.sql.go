@@ -17,8 +17,9 @@ WHERE project_id = ?1
   AND (status = ?2 OR ?2 IS NULL)
   AND (origin = ?3 OR ?3 IS NULL)
   AND (name = ?4 OR ?4 IS NULL)
-  AND (created_at >= ?5 OR ?5 IS NULL)
-  AND ((ended_at IS NOT NULL) = CAST(?6 AS INTEGER) OR ?6 IS NULL)
+  AND (source_run_id = ?5 OR ?5 IS NULL)
+  AND (created_at >= ?6 OR ?6 IS NULL)
+  AND ((ended_at IS NOT NULL) = CAST(?7 AS INTEGER) OR ?7 IS NULL)
 `
 
 type CountRunsParams struct {
@@ -26,6 +27,7 @@ type CountRunsParams struct {
 	Status      *string
 	Origin      *string
 	Name        *string
+	SourceRunID *uuid.UUID
 	CreatedFrom *int64
 	Ended       *int64
 }
@@ -36,6 +38,7 @@ func (q *Queries) CountRuns(ctx context.Context, arg CountRunsParams) (int64, er
 		arg.Status,
 		arg.Origin,
 		arg.Name,
+		arg.SourceRunID,
 		arg.CreatedFrom,
 		arg.Ended,
 	)
@@ -552,10 +555,11 @@ WHERE project_id = ?1
   AND (status = ?2 OR ?2 IS NULL)
   AND (origin = ?3 OR ?3 IS NULL)
   AND (name = ?4 OR ?4 IS NULL)
-  AND (created_at >= ?5 OR ?5 IS NULL)
-  AND ((ended_at IS NOT NULL) = CAST(?6 AS INTEGER) OR ?6 IS NULL)
+  AND (source_run_id = ?5 OR ?5 IS NULL)
+  AND (created_at >= ?6 OR ?6 IS NULL)
+  AND ((ended_at IS NOT NULL) = CAST(?7 AS INTEGER) OR ?7 IS NULL)
 ORDER BY created_at DESC, id DESC
-LIMIT ?8 OFFSET ?7
+LIMIT ?9 OFFSET ?8
 `
 
 type ListRunsParams struct {
@@ -563,6 +567,7 @@ type ListRunsParams struct {
 	Status      *string
 	Origin      *string
 	Name        *string
+	SourceRunID *uuid.UUID
 	CreatedFrom *int64
 	Ended       *int64
 	PageOffset  int64
@@ -576,6 +581,7 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]EngineRun
 		arg.Status,
 		arg.Origin,
 		arg.Name,
+		arg.SourceRunID,
 		arg.CreatedFrom,
 		arg.Ended,
 		arg.PageOffset,

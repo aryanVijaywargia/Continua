@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { TracesPage } from './pages/TracesPage';
 import { TraceDetailPage } from './pages/TraceDetailPage';
 import { EngineRunsPage } from './pages/EngineRunsPage';
+import { CompareRunsPage } from './pages/journalRuns/CompareRunsPage';
 import { SessionsPage } from './pages/SessionsPage';
 import { SessionDetailPage } from './pages/SessionDetailPage';
 import { SessionComparePage } from './pages/SessionComparePage';
@@ -37,6 +38,7 @@ export function App() {
                 <Route path="/dashboard" element={<OverviewPage />} />
                 <Route path="/traces" element={<TracesPage />} />
                 <Route path="/engine/runs" element={<EngineRunsPage />} />
+                <Route path="/engine/runs/compare" element={<CompareRunsPage />} />
                 <Route path="/traces/:id" element={<TraceDetailPage />} />
                 <Route path="/sessions" element={<SessionsPage />} />
                 <Route path="/sessions/:id" element={<SessionDetailPage />} />
