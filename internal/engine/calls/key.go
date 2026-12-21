@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/continua-ai/continua/internal/engine/policy"
 )
 
 // Key returns the call key of c. A caller counts the occurrences of its calls by it. It hashes
@@ -42,7 +44,7 @@ func (c *Call) callKey(argsHash string) string {
 
 // hashArgs returns the SHA-256, in lowercase hex, of the canonical JSON of args without the
 // ignored paths (ignoredArgs). A call with the arguments null hashes as one with none, {}.
-func hashArgs(args json.RawMessage, ignored []argPath) (string, error) {
+func hashArgs(args json.RawMessage, ignored []policy.Path) (string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.UseNumber()
 	var v any
@@ -53,7 +55,7 @@ func hashArgs(args json.RawMessage, ignored []argPath) (string, error) {
 		v = map[string]any{}
 	}
 	for _, path := range ignored {
-		v = path.remove(v)
+		v = path.Remove(v)
 	}
 	var canonical bytes.Buffer
 	writeCanonical(&canonical, v)
