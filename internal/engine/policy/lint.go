@@ -112,8 +112,9 @@ func (s *server) lintFirstRuleFields(r *Rule, shadowed bool) []Warning {
 
 // lintUndo returns the warnings about a write that runs without an approval.
 func (s *server) lintUndo(r *Rule, defaults settings) []Warning {
-	// In a trusted server, the hint of each tool says whether it is a write.
-	isWrite := r.effect == journal.StepEffectWrite || r.effect == "" && !s.trusted
+	// In a trusted server, the hint of each tool says whether it is a write. A tool that is
+	// irreversible is one.
+	isWrite := r.effect == journal.StepEffectWrite || r.effect == "" && (!s.trusted || string(r.Undo) == undoIrreversible)
 	if !isWrite || r.over(s.defaults.over(defaults)).verdict != VerdictAllow {
 		return nil
 	}

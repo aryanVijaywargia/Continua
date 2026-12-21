@@ -563,6 +563,7 @@ func TestWarnings(t *testing.T) {
 		{rule(`"effect": "read", "idempotent": true, ` + when), []string{noEffect + " servers.s.tools[0].idempotent"}},
 		{`{"servers": {"sdk": {"tools": [{"match": "x", "effect": "read", "ignore_args": ["$.a"], "idempotent": true}]}}}`, nil},
 		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "x"}, {"match": "y", "effect": "write"}]}}}`, []string{noUndo + " servers.s.tools[1]"}},
+		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "x", "verdict": "allow", "undo": "irreversible"}]}}}`, []string{irreversible + " servers.s.tools[0]"}},
 		// idempotent works at once.
 		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "get|a*", "idempotent": true}]}}}`, []string{pattern + " servers.s.tools[0].idempotent"}},
 		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "get|set", "idempotent": true}]}}}`, nil},
