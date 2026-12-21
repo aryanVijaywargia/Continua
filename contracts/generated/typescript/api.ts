@@ -4429,9 +4429,9 @@ export interface components {
         };
         /**
          * @description `approval`: the policy asks for an approval. `divergence`: a write of a replay that
-         *     its recording does not have. `in_doubt`: a write that may have run and has no
-         *     result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
-         *     the result arrives before a decision.
+         *     the replay set has no recorded result for. `in_doubt`: a write that may have run and
+         *     has no result; the gate is on that step, which stays `in_doubt`, and is `cancelled`
+         *     when the result arrives before a decision.
          *
          * @enum {string}
          */

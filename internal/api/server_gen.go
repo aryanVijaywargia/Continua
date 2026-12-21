@@ -2161,9 +2161,9 @@ type Gate struct {
 	Input *PayloadRef `json:"input,omitempty"`
 
 	// Kind `approval`: the policy asks for an approval. `divergence`: a write of a replay that
-	// its recording does not have. `in_doubt`: a write that may have run and has no
-	// result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
-	// the result arrives before a decision.
+	// the replay set has no recorded result for. `in_doubt`: a write that may have run and
+	// has no result; the gate is on that step, which stays `in_doubt`, and is `cancelled`
+	// when the result arrives before a decision.
 	Kind GateKind `json:"kind"`
 
 	// OnTimeout What an expired gate does with its call
@@ -2269,9 +2269,9 @@ type GateDecisionRequest struct {
 }
 
 // GateKind `approval`: the policy asks for an approval. `divergence`: a write of a replay that
-// its recording does not have. `in_doubt`: a write that may have run and has no
-// result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
-// the result arrives before a decision.
+// the replay set has no recorded result for. `in_doubt`: a write that may have run and
+// has no result; the gate is on that step, which stays `in_doubt`, and is `cancelled`
+// when the result arrives before a decision.
 type GateKind string
 
 // GateList defines model for GateList.
@@ -2816,9 +2816,9 @@ type RunDigestGate struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 
 	// Kind `approval`: the policy asks for an approval. `divergence`: a write of a replay that
-	// its recording does not have. `in_doubt`: a write that may have run and has no
-	// result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
-	// the result arrives before a decision.
+	// the replay set has no recorded result for. `in_doubt`: a write that may have run and
+	// has no result; the gate is on that step, which stays `in_doubt`, and is `cancelled`
+	// when the result arrives before a decision.
 	Kind        GateKind  `json:"kind"`
 	PolicyRule  *string   `json:"policy_rule,omitempty"`
 	RequestedAt time.Time `json:"requested_at"`

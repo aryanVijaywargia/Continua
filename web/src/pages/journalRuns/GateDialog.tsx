@@ -20,7 +20,7 @@ import { usePayloadValue } from './usePayloadValue';
 const GATE_DESCRIPTIONS: Record<Gate['kind'], string> = {
   approval: 'The policy asks for your approval before this call goes upstream.',
   divergence:
-    'This replay made a write call that its recording does not have. Nothing went upstream. Pick what the call gets.',
+    'The replay set has no recorded result for this write call. Nothing went upstream. Pick what the call gets.',
   in_doubt:
     'This call may have run, but Continua did not get its result. Look in the system that the tool writes to before you decide.',
 };
