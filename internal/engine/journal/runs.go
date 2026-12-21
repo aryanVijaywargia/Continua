@@ -119,6 +119,8 @@ type RunFilter struct {
 	Status    *RunStatus
 	Origin    *RunOrigin
 	Name      *string
+	// SourceRunID keeps the forks and replay runs of this run.
+	SourceRunID *uuid.UUID
 	// CreatedFrom keeps the runs created at or after it.
 	CreatedFrom *time.Time
 	// Ended keeps the runs that ended, or with false the ones that did not.
@@ -393,6 +395,8 @@ func (s *Store) ToolCatalogs(ctx context.Context, projectID, id uuid.UUID) (map[
 }
 
 // ListRuns returns the page of runs that f selects, and their number.
+//
+//nolint:gocritic // hugeParam: by value, as store.Store takes its filters.
 func (s *Store) ListRuns(ctx context.Context, f RunFilter) (RunList, error) {
 	return read(ctx, s, nil, func(r reader) (RunList, error) {
 		status, origin, createdFrom := optionalText(f.Status), optionalText(f.Origin), microsPtr(f.CreatedFrom)
@@ -402,14 +406,16 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) (RunList, error) {
 			ended = &value
 		}
 		rows, err := r.q.ListRuns(ctx, enginesqlite.ListRunsParams{
-			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name, CreatedFrom: createdFrom, Ended: ended,
+			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name, SourceRunID: f.SourceRunID,
+			CreatedFrom: createdFrom, Ended: ended,
 			PageLimit: int64(f.Limit), PageOffset: int64(f.Offset),
 		})
 		if err != nil {
 			return RunList{}, fmt.Errorf("list runs: %w", err)
 		}
 		total, err := r.q.CountRuns(ctx, enginesqlite.CountRunsParams{
-			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name, CreatedFrom: createdFrom, Ended: ended,
+			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name, SourceRunID: f.SourceRunID,
+			CreatedFrom: createdFrom, Ended: ended,
 		})
 		if err != nil {
 			return RunList{}, fmt.Errorf("count runs: %w", err)

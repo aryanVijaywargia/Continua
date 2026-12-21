@@ -529,6 +529,7 @@ describe('AISettingsSection', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(section.getByRole('button', { name: 'Test connection' })).toHaveFocus();
     expect(sent('PUT', '/api/ai/settings')).toHaveLength(0);
     expect(sent('POST', '/api/ai/settings/test')).toHaveLength(0);
 
@@ -544,6 +545,7 @@ describe('AISettingsSection', () => {
     ]);
     expect(sent('POST', '/api/ai/settings/test')).toHaveLength(1);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(section.getByRole('button', { name: 'Test connection' })).toHaveFocus();
   });
 
   it('does not mention an API key in the consent for a host without one', async () => {

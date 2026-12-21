@@ -166,6 +166,11 @@ describe('SemanticSearchSection', () => {
     expect(sent).toHaveLength(1);
 
     await user.click(section.getByRole('button', { name: 'Review' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(section.getByRole('button', { name: 'Review' })).toHaveFocus();
+
+    await user.click(section.getByRole('button', { name: 'Review' }));
     await user.click(screen.getByRole('button', { name: 'Agree' }));
     await waitFor(() => expect(section.getByRole('status')).toHaveTextContent('Saved.'));
     expect(sent[1].body).toEqual({ consent_host: 'api.openai.com' });

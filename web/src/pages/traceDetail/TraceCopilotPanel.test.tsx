@@ -356,6 +356,16 @@ describe('the copilot of a trace', () => {
     expect(await screen.findByRole('textbox', { name: 'Question' })).toHaveValue('Half a quest');
   });
 
+  it('does not open from the shortcut behind a dialog', async () => {
+    serve();
+    renderTraceRoutes([`/traces/${TRACE_ONE.id}`]);
+    await screen.findByRole('button', { name: 'Copilot' });
+    await userEvent.click(screen.getByRole('button', { name: 'Trace Context' }));
+    await userEvent.keyboard('{Control>}i{/Control}');
+    expect(screen.getByRole('dialog', { name: 'Trace context' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copilot' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('leaves Ctrl+Alt+I to other programs', async () => {
     serve();
     const { panel } = await openPanel();
