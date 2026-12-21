@@ -187,7 +187,7 @@ function describeLimit(reason: AIRunEvent['reason'], limits: AIRunEvent['limits'
     case 'context_window':
       return 'This chat is too large for the context window of the model, so the answer can be incomplete. Start a new chat to make room.';
     case 'plan_limit':
-      return 'Usage limit reached. Your ChatGPT plan has no room for more requests now, so this answer stopped.';
+      return "Usage limit reached, so this answer stopped. Review your plan or this app's limit in ChatGPT settings.";
     case 'daily_tokens':
       return 'The daily token cap is used up, so this answer stopped. You can ask again after 00:00 UTC.';
     default:

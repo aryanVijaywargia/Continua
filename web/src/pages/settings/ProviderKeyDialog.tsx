@@ -215,6 +215,7 @@ export function ProviderKeyDialog({
         {provider?.sign_in === 'key' && data.sign_in_here && !signIn.pending ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-2">
             <Btn
+              id={signIn.startId}
               busy={signIn.starting || busy}
               kind="secondary"
               size="sm"

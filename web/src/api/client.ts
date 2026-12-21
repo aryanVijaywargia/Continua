@@ -1281,9 +1281,14 @@ export async function setAIProviderKey(
  * fetchAIProviders tells when the sign-in is done.
  */
 export async function startAISignIn(
-  provider: string
+  provider: string,
+  newAccount: boolean
 ): Promise<components['schemas']['AISignInStart']> {
-  return fetchAPI(`/api/ai/providers/${encodeURIComponent(provider)}/sign-in`, withJsonBody());
+  const query = newAccount ? '?new_account=true' : '';
+  return fetchAPI(
+    `/api/ai/providers/${encodeURIComponent(provider)}/sign-in${query}`,
+    withJsonBody()
+  );
 }
 
 export async function cancelAISignIn(provider: string): Promise<AIProviders> {

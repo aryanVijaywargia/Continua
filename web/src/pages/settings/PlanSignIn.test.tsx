@@ -30,6 +30,7 @@ function fakeServer({
   provider = '',
 }: { signIn?: SignIn; here?: boolean; revoked?: boolean; provider?: string } = {}) {
   let plan = signIn;
+  const models = { ids: ['plan-large'], fail: false };
   let openRouter: SignIn = { provider: 'openrouter', pending: false };
   const sent: string[] = [];
   const change = (name: string, next: Partial<SignIn>) => {
@@ -57,10 +58,10 @@ function fakeServer({
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInput, init?: RequestInit) => {
-      const path = new URL(readRequestUrl(input), 'http://localhost').pathname;
+      const { pathname: path, search } = new URL(readRequestUrl(input), 'http://localhost');
       const method = init?.method ?? 'GET';
       if (method !== 'GET') {
-        sent.push(`${method} ${path}`);
+        sent.push(`${method} ${path}${search}`);
       }
       const name = path.split('/')[4];
       if (path.endsWith('/sign-in') && method === 'POST') {
@@ -75,7 +76,9 @@ function fakeServer({
         return jsonResponse({ revoked });
       }
       if (path.endsWith('/models')) {
-        return jsonResponse({ models: [{ id: 'plan-large', name: 'Plan Large' }] });
+        return models.fail
+          ? jsonResponse({ code: 'provider_error', message: 'try later' }, 502)
+          : jsonResponse({ models: models.ids.map((id) => ({ id, name: id })) });
       }
       if (path === '/api/health') {
         return jsonResponse({ status: 'ok', version: 'test', ai: true });
@@ -95,7 +98,7 @@ function fakeServer({
       return jsonResponse({ code: 'internal_error', message: 'Not part of these tests' }, 500);
     })
   );
-  return { finish: change, sent };
+  return { finish: change, models, sent };
 }
 
 /** The tab that the page opens for the provider. */
@@ -155,7 +158,7 @@ describe('PlanSignIn', () => {
     await user.click(card.getByRole('button', continueButton));
     await user.click(await card.findByRole('button', { name: 'Cancel' }));
 
-    expect(await card.findByRole('button', continueButton)).toBeInTheDocument();
+    await waitFor(() => expect(card.getByRole('button', continueButton)).toHaveFocus());
     expect(sent).toContain('DELETE /api/ai/providers/chatgpt/sign-in');
     expect(screen.queryByText(/You are signed in/)).not.toBeInTheDocument();
   });
@@ -171,6 +174,7 @@ describe('PlanSignIn', () => {
     expect(await card.findByRole('alert', {}, { timeout: 3000 })).toHaveTextContent(
       'The sign-in failed: you did not allow the sign-in'
     );
+    expect(card.getByRole('button', continueButton)).toHaveFocus();
     expect(screen.queryByText(/You are signed in/)).not.toBeInTheDocument();
   });
 
@@ -205,6 +209,19 @@ describe('PlanSignIn', () => {
     expect(screen.getByText(/OpenAI did not confirm it/)).toBeInTheDocument();
   });
 
+  it('offers another account when none is signed in', async () => {
+    const user = userEvent.setup();
+    const { sent } = fakeServer({ signIn: { ...SIGNED_IN, registered: true } });
+    stubTab();
+    const card = await renderCard();
+    const another = { name: 'Use another account' };
+    expect(card.queryByRole('button', another)).not.toBeInTheDocument();
+    await user.click(card.getByRole('button', { name: 'Sign out' }));
+    await user.click(await card.findByRole('button', another));
+    await card.findByRole('status');
+    expect(sent).toContain('POST /api/ai/providers/chatgpt/sign-in?new_account=true');
+  });
+
   it('offers no sign-in to a browser on another machine', async () => {
     fakeServer({ here: false });
     const card = await renderCard();
@@ -226,11 +243,18 @@ describe('PlanSignIn', () => {
     await dialog.findByRole('status');
     expect(tab.location.href).toBe(AUTHORIZE_URL);
 
+    finish('openrouter', { pending: false, error: 'you did not allow the sign-in' });
+    await waitFor(
+      () => expect(dialog.getByRole('button', { name: 'Sign in with OpenRouter' })).toHaveFocus(),
+      { timeout: 3000 }
+    );
+    await user.keyboard('{Enter}');
+    await dialog.findByRole('status');
     finish('openrouter', { pending: false });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(), {
       timeout: 3000,
     });
-    expect(sent).toEqual(['POST /api/ai/providers/openrouter/sign-in']);
+    expect(sent).toEqual(Array(2).fill('POST /api/ai/providers/openrouter/sign-in'));
   });
 
   it('shows who pays in the form, and asks for the models only when the user wants one', async () => {
@@ -245,5 +269,32 @@ describe('PlanSignIn', () => {
     await user.click(model);
     expect(await screen.findAllByText('Models of your plan: plan-large')).not.toHaveLength(0);
     expect(sent).toEqual(['POST /api/ai/providers/chatgpt/models']);
+  });
+
+  it('asks for the models again after an error, and after a change of account', async () => {
+    const user = userEvent.setup();
+    const { finish, models, sent } = fakeServer({ signIn: SIGNED_IN, provider: 'chatgpt' });
+    stubTab();
+    const card = await renderCard();
+    models.fail = true;
+    await user.click(await screen.findByRole('combobox', { name: 'Model' }));
+    expect(await screen.findAllByText(/did not load/)).not.toHaveLength(0);
+    models.fail = false;
+    await user.tab();
+    await user.click(screen.getByRole('combobox', { name: 'Model' }));
+    expect(await screen.findAllByText('Models of your plan: plan-large')).not.toHaveLength(0);
+
+    await user.click(card.getByRole('button', { name: 'Sign out' }));
+    await user.click(await card.findByRole('button', continueButton));
+    await card.findByRole('status');
+    models.ids = ['plan-of-another-account'];
+    finish('chatgpt', { ...SIGNED_IN });
+    expect(await card.findByText(/ada@example\.com/, {}, { timeout: 3000 })).toBeInTheDocument();
+    const calls = sent.length;
+    await user.click(await screen.findByRole('combobox', { name: 'Model' }));
+    expect(
+      await screen.findAllByText('Models of your plan: plan-of-another-account')
+    ).not.toHaveLength(0);
+    expect(sent).toHaveLength(calls + 1);
   });
 });

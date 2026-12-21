@@ -6,13 +6,14 @@ import { ManageUsageLink } from '../../components/ai/PlanUsage';
 import { Btn } from '../../components/DebuggerKit';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { SignInWaiting } from './SignInWaiting';
+import { PLAN_MODELS_KEY } from './usePlanModels';
 import { useSignIn } from './useSignIn';
 
 const PROVIDER = 'chatgpt';
 
 /**
  * The sign-in with a ChatGPT plan. Its words and its button follow
- * https://developers.openai.com/siwc/token-sharing-open-source/ui-guidelines.
+ * https://developers.openai.com/siwc/ui-ux-guidelines.
  */
 export function PlanSignIn({
   data,
@@ -24,6 +25,7 @@ export function PlanSignIn({
 }) {
   const queryClient = useQueryClient();
   const signIn = useSignIn(PROVIDER, data, () => {
+    void queryClient.resetQueries({ queryKey: PLAN_MODELS_KEY });
     if (signIn.state?.state === 'signed_in') {
       onNotice(
         'You are signed in. To use your plan, choose ChatGPT plan as the provider of the AI model.'
@@ -47,6 +49,7 @@ export function PlanSignIn({
           ? 'You are signed out.'
           : 'You are signed out here, but OpenAI did not confirm it. Remove Continua in the settings of ChatGPT too.'
       );
+      void queryClient.resetQueries({ queryKey: PLAN_MODELS_KEY });
       void queryClient.invalidateQueries({ queryKey: AI_PROVIDERS_KEY });
       void queryClient.invalidateQueries({ queryKey: AI_SETTINGS_KEY });
     } catch (err) {
@@ -60,6 +63,7 @@ export function PlanSignIn({
   const button = data.sign_in_here ? (
     // OpenAI allows this button in black or in white only, so it is no Btn.
     <button
+      id={signIn.startId}
       type="button"
       aria-disabled={signIn.starting || undefined}
       className="inline-flex h-7 items-center rounded-md bg-black px-2.5 text-xs font-medium text-white hover:opacity-90 aria-disabled:opacity-50 dark:bg-white dark:text-black"
@@ -100,6 +104,17 @@ export function PlanSignIn({
         {signIn.pending ? null : (
           <div className="flex flex-wrap items-center gap-1.5">
             {state.state === 'signed_in' ? null : button}
+            {data.sign_in_here && state.registered && (signedOut || state.state === 'expired') ? (
+              <Btn
+                busy={signIn.starting}
+                kind="ghost"
+                size="sm"
+                type="button"
+                onClick={() => void signIn.start(true)}
+              >
+                Use another account
+              </Btn>
+            ) : null}
             {signedOut ? null : (
               <Btn busy={signingOut} kind="ghost" size="sm" type="button" onClick={() => void signOut()}>
                 {signingOut ? 'Signing out…' : 'Sign out'}

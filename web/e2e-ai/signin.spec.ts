@@ -19,6 +19,7 @@ test('signs in with a ChatGPT plan, uses it up, and signs out', async ({ page, r
   const denied = await openSignIn(page, 'Continue with ChatGPT');
   await denied.getByRole('link', { name: 'deny', exact: true }).click();
   await expect(plan.getByRole('alert')).toContainText('The sign-in failed');
+  await expect(plan.getByRole('button', { name: 'Continue with ChatGPT' })).toBeFocused();
 
   const allowed = await openSignIn(page, 'Continue with ChatGPT');
   await allowed.getByRole('link', { name: 'allow', exact: true }).click();
@@ -49,6 +50,7 @@ test('signs in with a ChatGPT plan, uses it up, and signs out', async ({ page, r
   await page.goto(`/settings?project_id=${projectId}`);
   await plan.getByRole('button', { name: 'Sign out' }).click();
   await expect(plan.getByRole('button', { name: 'Continue with ChatGPT' })).toBeVisible();
+  await expect(plan.getByRole('button', { name: 'Use another account' })).toBeVisible();
   await saveSettings(request, projectId, MODEL);
 });
 
