@@ -47,7 +47,7 @@ func (s *Server) GetPolicy(w http.ResponseWriter, r *http.Request) {
 		writeEngineV2Error(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, policyToAPI(&active))
+	writeVerbatimJSON(w, http.StatusOK, policyToAPI(&active))
 }
 
 // PutPolicy implements ServerInterface.
@@ -78,7 +78,7 @@ func (s *Server) PutPolicy(w http.ResponseWriter, r *http.Request) {
 		writeEngineV2Error(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, policyToAPI(&stored))
+	writeVerbatimJSON(w, http.StatusOK, policyToAPI(&stored))
 }
 
 // writeInvalidPolicy answers with each problem that Parse found, so that a client can show it at
@@ -143,7 +143,7 @@ func (s *Server) TestPolicy(w http.ResponseWriter, r *http.Request) {
 			out.Undo = decision.Rule.Undo
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeVerbatimJSON(w, http.StatusOK, out)
 }
 
 // shortDuration writes a duration as people write it in a policy: 24h, not 24h0m0s.
