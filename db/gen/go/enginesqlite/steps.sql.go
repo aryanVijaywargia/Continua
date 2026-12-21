@@ -107,6 +107,46 @@ func (q *Queries) CountStepsInKeyRange(ctx context.Context, arg CountStepsInKeyR
 	return count, err
 }
 
+const countStepsOfName = `-- name: CountStepsOfName :one
+SELECT count(*) AS steps,
+    count(DISTINCT CASE WHEN pass_id = ?1 AND occurrence < ?2 THEN occurrence END) AS numbers
+FROM engine_steps
+WHERE run_id = ?3 AND kind = ?4 AND step_name = ?5
+  AND step_key >= ?6 AND step_key < ?7 AND status <> 'abandoned'
+`
+
+type CountStepsOfNameParams struct {
+	PassID     *string
+	Occurrence *int64
+	RunID      uuid.UUID
+	Kind       string
+	StepName   *string
+	FromKey    string
+	ToKey      string
+}
+
+type CountStepsOfNameRow struct {
+	Steps   int64
+	Numbers int64
+}
+
+// The steps with a name that ran or can run, and the numbers below that of the call that the
+// pass has of them. A step whose outcome the pass got is a step of the pass.
+func (q *Queries) CountStepsOfName(ctx context.Context, arg CountStepsOfNameParams) (CountStepsOfNameRow, error) {
+	row := q.queryRow(ctx, q.countStepsOfNameStmt, countStepsOfName,
+		arg.PassID,
+		arg.Occurrence,
+		arg.RunID,
+		arg.Kind,
+		arg.StepName,
+		arg.FromKey,
+		arg.ToKey,
+	)
+	var i CountStepsOfNameRow
+	err := row.Scan(&i.Steps, &i.Numbers)
+	return i, err
+}
+
 const deleteDeniedCall = `-- name: DeleteDeniedCall :exec
 DELETE FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?
 `

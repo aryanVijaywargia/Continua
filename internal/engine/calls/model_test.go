@@ -42,6 +42,9 @@ type modelMode struct {
 	// abandon lets a pass give calls up that it was told to execute, and unknown lets it lose
 	// the answer of the upstream while it lives. Its agent then makes the call again.
 	abandon, unknown bool
+	// once lets a pass count each SDK step once, as the Python SDK does: a call that gets a
+	// step which the pass had before does not count.
+	once bool
 }
 
 // modelItem is one call of the program. id names its effect on the upstream.
@@ -97,6 +100,8 @@ type modelPass struct {
 	// denied are the steps that denied it or whose answer it lost, and got those whose
 	// outcome it got.
 	denied, got map[int64]bool
+	// had are the steps that a call of it had.
+	had map[int64]bool
 	// unsure is true after it lost an answer.
 	unsure bool
 	// told counts the calls whose caller knows that they did not run: they were denied, or
@@ -109,7 +114,7 @@ type modelPass struct {
 
 func (m *model) attach(id string, life int) *modelPass {
 	return &modelPass{
-		agent: m.f.attach(m.t, id), life: life, denied: map[int64]bool{}, got: map[int64]bool{},
+		agent: m.f.attach(m.t, id), life: life, denied: map[int64]bool{}, got: map[int64]bool{}, had: map[int64]bool{},
 		told: map[string]int{}, wanted: map[string]int{}, done: map[string]int{},
 	}
 }
@@ -162,6 +167,8 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 		{name: "calls that do not go upstream", retries: 1, late: true, resend: true, restart: true, abandon: true},
 		{name: "answers that the upstream loses", retries: 2, late: true, resend: true, restart: true, unknown: true},
 		{name: "everything", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true},
+		{name: "everything, and each step counts once", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true, once: true},
+		{name: "lost answers, and each step counts once", retries: 3, late: true, restart: true, unknown: true, once: true},
 		{name: "the server sees deaths late", retries: 2, late: true, slow: true, abandon: true, unknown: true},
 		{name: "steps in another order", retries: 1, late: true, restart: true, shuffle: true},
 		{name: "two agents", retries: 1, late: true, restart: true, beside: true},
@@ -303,6 +310,10 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 	}
 	answer := m.f.begin(m.t, c.Call)
 	c.seq, c.action = answer.Step.Seq, answer.Action
+	if m.mode.once && item.step != "" && m.pass.had[c.seq] {
+		m.pass.occurrence[item.step]--
+	}
+	m.pass.had[c.seq] = true
 	m.made = append(m.made, c)
 	m.logf("%s %s, occurrence %d: %s step %d %s", c.ClientCallID, item.id, c.Occurrence, c.action, c.seq, answer.Reason)
 	if m.chance(3) {

@@ -196,6 +196,15 @@ WHERE run_id = sqlc.arg(run_id) AND pass_id > sqlc.arg(after_pass_id)
 ORDER BY pass_id
 LIMIT 1;
 
+-- name: CountStepsOfName :one
+-- The steps with a name that ran or can run, and the numbers below that of the call that the
+-- pass has of them. A step whose outcome the pass got is a step of the pass.
+SELECT count(*) AS steps,
+    count(DISTINCT CASE WHEN pass_id = sqlc.arg(pass_id) AND occurrence < sqlc.arg(occurrence) THEN occurrence END) AS numbers
+FROM engine_steps
+WHERE run_id = sqlc.arg(run_id) AND kind = sqlc.arg(kind) AND step_name = sqlc.arg(step_name)
+  AND step_key >= sqlc.arg(from_key) AND step_key < sqlc.arg(to_key) AND status <> 'abandoned';
+
 -- name: GetOldestOutcome :one
 -- The oldest step with an outcome for a call that the pass from_pass_id left, and that the
 -- pass never had. The index has the steps of a call in seq order, so the search ends at the

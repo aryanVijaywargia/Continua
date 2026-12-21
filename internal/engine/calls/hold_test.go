@@ -221,3 +221,52 @@ func TestAReplayOfToolsInAReadThatRanAgain(t *testing.T) {
 	assert.Equal(t, calls.ActionReplay, f.begin(t, look(agent)).Action)
 	assert.Equal(t, calls.ActionExecute, f.begin(t, merge(agent)).Action, "no nested step is left")
 }
+
+// A pass that did not get an answer makes new calls of that name after it got each outcome of the
+// name. The call that got the outcome again does not count. A pass that counts it gives its next
+// call another number than a later pass, so that call does not run.
+func TestANamedWriteAfterThePassGotEachOutcome(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	call := func(a *agent, args string, occurrence int64) (*calls.Call, calls.Answer) {
+		t.Helper()
+		c := a.stepCall("charge", args)
+		c.Occurrence = occurrence
+		return c, f.begin(t, c)
+	}
+	notReceived := func(c *calls.Call, answer *calls.Answer) {
+		t.Helper()
+		undelivered := true
+		_, err := calls.Complete(t.Context(), f.engine, f.project, f.run.ID, answer.Step.Seq,
+			&calls.Completion{ClientCallID: c.ClientCallID, Result: json.RawMessage(`"charged"`), Undelivered: &undelivered})
+		require.NoError(t, err)
+	}
+	const user1, user2 = `{"user":1}`, `{"user":2}`
+
+	first := f.attach(t, "sdk-1")
+	c, answer := call(first, user1, 1)
+	notReceived(c, &answer)
+	_, answer = call(first, user2, 2)
+	assert.Equal(t, calls.ActionDeny, answer.Action, "the outcome is owed")
+	_, answer = call(first, user1, 2)
+	assert.Equal(t, `"charged"`, string(answer.Value))
+	_, answer = call(first, user1, 3)
+	assert.Equal(t, calls.ActionDeny, answer.Action, "the pass counted a call without a step")
+	c, answer = call(first, user1, 2)
+	require.Equal(t, calls.ActionExecute, answer.Action)
+	f.complete(t, &answer, c.ClientCallID, `"charged again"`)
+	first.die()
+
+	second := f.attach(t, "sdk-2")
+	c, answer = call(second, user1, 1)
+	require.Equal(t, calls.ActionReplay, answer.Action)
+	notReceived(c, &answer)
+	_, answer = call(second, user1, 2)
+	assert.Equal(t, `"charged"`, string(answer.Value))
+	_, answer = call(second, user2, 2)
+	assert.Equal(t, calls.ActionDeny, answer.Action, "the first pass left a step")
+	_, answer = call(second, user1, 2)
+	assert.Equal(t, `"charged again"`, string(answer.Value))
+	_, answer = call(second, user2, 3)
+	assert.Equal(t, calls.ActionExecute, answer.Action)
+}

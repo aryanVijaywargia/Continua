@@ -504,6 +504,19 @@ func (r reader) StepsOwed(ctx context.Context, c *PassCall) ([]Step, error) {
 	return stepsWithCallKey(rows, c.Key)
 }
 
+// HasEachStep reports whether the pass has each step with the name of the call that ran or can
+// run, with the numbers from 1 to the one before occurrence.
+func (r reader) HasEachStep(ctx context.Context, c *PassCall, occurrence int64) (bool, error) {
+	from, to := stepKeys(c.Key)
+	row, err := r.q.CountStepsOfName(ctx, enginesqlite.CountStepsOfNameParams{
+		RunID: c.RunID, PassID: &c.PassID, Occurrence: &occurrence, Kind: string(c.Kind), StepName: c.StepName, FromKey: from, ToKey: to,
+	})
+	if err != nil {
+		return false, fmt.Errorf("count the steps %q of run %s: %w", c.Key, c.RunID, err)
+	}
+	return row.Steps == occurrence-1 && row.Numbers == occurrence-1, nil
+}
+
 // UnsettledRuns returns the runs, newest first, that have an equal call of the pass whose
 // outcome it does not know: a write that is in doubt, or a step that StepsOwed returns and that
 // ran or may have run. It does not use the RunID of the call.

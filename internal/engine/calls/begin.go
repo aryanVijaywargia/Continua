@@ -454,8 +454,8 @@ func (b *beginning) take(ctx context.Context, st *journal.Step) (Answer, error) 
 // run is in doubt (inDoubt), also when the executor of that one is live again: its result is
 // still not known. It fails while nobody knows whether an equal write that runs is in
 // doubt. A step with a name is equal with any arguments. It is denied too when another call
-// of the pass got its outcome, and when the pass was denied for its name: then nothing
-// tells whether a call that found no outcome with its arguments ran before.
+// of the pass got its outcome, and when the pass was denied for its name (deniedForName): then
+// nothing tells whether a call that found no outcome with its arguments ran before.
 func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error) {
 	if b.call.effect() != journal.StepEffectWrite {
 		return Answer{}, false, nil
@@ -486,17 +486,42 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 	} else if !errors.Is(err, journal.ErrNotFound) {
 		return Answer{}, false, err
 	}
-	denied, err := b.tx.StepsDenied(ctx, b.lookup)
-	if err != nil {
+	if st, err := b.deniedForName(ctx); err != nil {
 		return Answer{}, false, err
-	}
-	for i := range denied {
-		if b.sameCall(&denied[i]) {
-			a, err := b.deny(ctx, &denied[i], notToldApart)
-			return a, true, err
-		}
+	} else if st != nil {
+		a, err := b.deny(ctx, st, notToldApart)
+		return a, true, err
 	}
 	return Answer{}, false, b.leaving()
+}
+
+// deniedForName returns a step with the name of the call for which the pass was denied, while
+// the call can be one that ran before, or while a later pass could take the call for another
+// one. The call is new after the pass got the outcome of each step with the name, and when the
+// pass does not count a call that got the step of an earlier call. Then the next pass counts
+// the same, and finds the step also with other arguments.
+func (b *beginning) deniedForName(ctx context.Context) (*journal.Step, error) {
+	denied, err := b.tx.StepsDenied(ctx, b.lookup)
+	if err != nil {
+		return nil, err
+	}
+	first := slices.IndexFunc(denied, func(st journal.Step) bool { return b.sameCall(&st) })
+	if first < 0 {
+		return nil, nil
+	}
+	if each, err := b.tx.HasEachStep(ctx, b.lookup, b.call.Occurrence); !each || err != nil {
+		return &denied[first], err
+	}
+	owed, err := b.tx.StepsOwed(ctx, b.lookup)
+	if err != nil {
+		return nil, err
+	}
+	for i := range owed {
+		if st := &owed[i]; b.sameCall(st) && st.Status != journal.StepStatusAbandoned {
+			return st, nil
+		}
+	}
+	return nil, nil
 }
 
 // deny denies the call because of the step, for good: a begin that the caller sends again
