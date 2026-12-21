@@ -193,7 +193,8 @@ func (f *Front) reap() {
 	}
 }
 
-// end ends a session in the background. The caller removed it from the maps.
+// end ends a session in the background. The caller removed it from the maps, and holds the
+// lock or is counted in ending, so that Close waits for the end.
 func (f *Front) end(s *frontSession) {
 	f.ending.Go(func() {
 		s.shim.detach()
@@ -446,10 +447,10 @@ func (f *Front) restart(agent *sharedKey) {
 			ended = append(ended, s)
 		}
 	}
-	f.mu.Unlock()
 	for _, s := range ended {
 		f.end(s)
 	}
+	f.mu.Unlock()
 }
 
 // start opens a session. add puts it in a map, or returns the session to use in its place.
@@ -457,6 +458,15 @@ func (f *Front) restart(agent *sharedKey) {
 func (f *Front) start(
 	w http.ResponseWriter, r *http.Request, route Route, m *message, add func(*frontSession) *frontSession,
 ) (s *frontSession, ok bool) {
+	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		refuseClosed(w, m)
+		return nil, false
+	}
+	f.ending.Add(1) // Close waits for this start
+	f.mu.Unlock()
+	defer f.ending.Done()
 	started, err := f.open(r.Context(), route)
 	if err != nil {
 		status, text := http.StatusServiceUnavailable, "Continua cannot open the MCP session: "+err.Error()
@@ -474,14 +484,19 @@ func (f *Front) start(
 		s = add(started)
 	}
 	if s != started {
-		f.end(started) // before the unlock, so that Close waits for it
+		f.end(started)
 	}
 	f.mu.Unlock()
 	if closed {
-		writeRPCError(w, http.StatusServiceUnavailable, m.id, codeInternalError, "Continua is stopping.")
+		refuseClosed(w, m)
 		return nil, false
 	}
 	return s, true
+}
+
+// refuseClosed answers a request that came while the front closes.
+func refuseClosed(w http.ResponseWriter, m *message) {
+	writeRPCError(w, http.StatusServiceUnavailable, m.id, codeInternalError, "Continua is stopping.")
 }
 
 // headerMismatch checks the headers that 2026-07-28 repeats from the body of a request. The
@@ -586,10 +601,10 @@ func (f *Front) drop(s *frontSession) {
 	f.mu.Lock()
 	removed := f.sessions[s.id] == s
 	delete(f.sessions, s.id)
-	f.mu.Unlock()
 	if removed {
 		f.end(s)
 	}
+	f.mu.Unlock()
 }
 
 // cancelLine cancels the request with the id in the shim.
