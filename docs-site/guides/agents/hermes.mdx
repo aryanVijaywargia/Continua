@@ -79,9 +79,11 @@ Hermes sends a `ping` every 3 minutes (`keepalive_interval`), so the front does 
 session of a quiet Hermes. After a restart of Continua, Hermes opens a new session by itself, and
 the next call works.
 
-When Continua stops **during** a call through the front, Hermes does not see it: it waits for its
-whole `timeout`, and then the model gets `MCP call timed out`. The step is `in_doubt`. Use the shim
-for writes that must live through a restart of Continua.
+When Continua stops **during** a call through the front, Hermes opens a new session, but the call
+that was running still waits for its whole `timeout`, and then the model gets `MCP call timed out`.
+The step is `in_doubt`. Without a run key the new session is a new run, so the same write runs
+again when the model repeats it. For writes, use a URL with a run key, or the shim, which lives
+through a restart of Continua.
 
 ## Which run a call goes to
 
@@ -95,7 +97,9 @@ Hermes can run as a long-lived gateway. Continua finds the run of each call by
 - `continua run -- hermes` makes one run of one Hermes process. Hermes does not pass
   `CONTINUA_RUN_ID` to the server, so `continua mcp wrap` finds the run by its processes, on
   macOS and Linux.
-- **Through the front without a run key**, each MCP session is a pass and a run of its own.
+- **Through the front without a run key**, each MCP session is a pass of its own and starts
+  its own run. After 10 minutes without a call, the next call starts a new run, also in the same
+  session.
 - **Through the front with a run key** in the URL, for example
   `http://127.0.0.1:8080/mcp/r/ticket-7/docs`, all sessions on this URL are one run. After a
   restart of Hermes, a call that already ran gets its recorded result and does not run again.
@@ -106,8 +110,8 @@ Hermes can run as a long-lived gateway. Continua finds the run of each call by
 Hermes waits 300 seconds for a tool call by default (`timeout` of the server). Then the model gets
 an error, but Hermes does not tell the MCP server that it gave up, so the call goes on. If the model
 makes the same call again, a write can run twice
-([#780](https://github.com/aryanVijaywargia/Continua/issues/780)). Set a `timeout` that is longer
-than your slowest tool:
+([#780](https://github.com/aryanVijaywargia/Continua/issues/780)). Set a `timeout` that is at
+least 10 seconds longer than your slowest tool:
 
 ```yaml
 mcp_servers:
@@ -115,5 +119,7 @@ mcp_servers:
     timeout: 1800
 ```
 
-A call that may have run, but whose result is lost, does not run again in its run: the model gets a
-message that tells it to check and to ask you.
+Continua sets no time limit on a call. Our longest test call took 240 seconds.
+
+A call that may have run, but whose result is lost, does not run again in its run: the model gets
+a message that tells it to check and to ask you.
