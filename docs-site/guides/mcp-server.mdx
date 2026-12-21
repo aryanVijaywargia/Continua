@@ -227,7 +227,11 @@ one such as Ollama's `nomic-embed-text`.
   after you agree to it. With **Redact secrets and PII** on, it is redacted first. When you
   turn that on, Continua deletes the index of the project.
 - A search waits up to 2 seconds for new spans. `index_coverage` in the answer tells how much
-  of the project the index has read. Under 1, matches can be missing.
+  of the project the index has read. Under 1, matches can be missing. The index reads the
+  newest spans first, so in a first search the older ones are missing.
+- A span that still runs waits until it has an end time or a final status, and `index_coverage` is under 1 until then. A
+  span that got no write for 10 minutes goes into the index as it is, because its program can
+  have crashed.
 - The tokens count in the daily token cap. The index stops at the cap and goes on the next
   day while the server runs. The settings show an estimate of the tokens that are left.
 - A text that the model refuses, for example because it is too long for it, gets no vector.
