@@ -291,8 +291,9 @@ func (p *parser) rule(place string, raw json.RawMessage) *Rule {
 		}
 	}
 	known["undo"] = func(place string, raw json.RawMessage) {
-		p.undo(place, raw)
-		r.Undo = raw
+		part := p.part()
+		r.Undo, r.undo = raw, part.undo(place, raw)
+		r.undoErr = part.err()
 	}
 	if present := p.object(place, raw, known); present != nil && !present["match"] {
 		p.fail(place, "needs match, the names of its tools")
@@ -432,28 +433,41 @@ func parseOperand(raw json.RawMessage) (any, error) {
 	return nil, errors.New("must be a string, a number, true or false")
 }
 
-// undo checks the shape of an undo declaration (design 5.1). Nothing runs it yet (#341).
-func (p *parser) undo(place string, raw json.RawMessage) {
-	const shape = `must be "irreversible", {manual: TEXT} or {tool, server, args}`
+// undo reads an undo declaration (design 5.1).
+func (p *parser) undo(place string, raw json.RawMessage) *undoDeclaration {
+	const shape = `must be "irreversible", {manual: TEXT} or {tool, server, args, idempotent}`
 	if raw[0] != '{' {
 		if string(raw) != undoIrreversible {
 			p.fail(place, shape)
 		}
-		return
+		return &undoDeclaration{}
 	}
-	name := func(place string, raw json.RawMessage) {
-		if text, ok := value[string](p, place, raw, "a text"); ok && strings.TrimSpace(text) == "" {
-			p.fail(place, "must not be empty")
+	u := &undoDeclaration{}
+	text := func(into *string) func(string, json.RawMessage) {
+		return func(place string, raw json.RawMessage) {
+			var ok bool
+			*into, ok = value[string](p, place, raw, "a text")
+			switch {
+			case ok && strings.TrimSpace(*into) == "":
+				p.fail(place, "must not be empty")
+			case strings.Contains(*into, templateStart):
+				p.fail(place, "must not have {{: only the values in args can have templates")
+			}
 		}
 	}
 	present := p.object(place, raw, fields{
-		"manual": name, "tool": name, "server": name,
+		"manual": text(&u.manual), "tool": text(&u.tool), "server": text(&u.server),
+		"idempotent": func(place string, raw json.RawMessage) {
+			u.idempotent, _ = value[bool](p, place, raw, "true or false")
+		},
 		"args": func(place string, raw json.RawMessage) {
 			if raw[0] != '{' {
 				p.fail(place, "must be an object")
 				return
 			}
-			p.uniqueKeys(place, json.NewDecoder(bytes.NewReader(raw)))
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.UseNumber()
+			u.args = p.undoArgs(place, decoder)
 		},
 	})
 	switch {
@@ -462,36 +476,53 @@ func (p *parser) undo(place string, raw json.RawMessage) {
 	case present["tool"] && !present["args"]:
 		p.fail(place, "needs args, the arguments of the tool; {} is none")
 	}
+	return u
 }
 
-// uniqueKeys reports each key that is twice in one object, at any depth of the next value of the
-// decoder.
-func (p *parser) uniqueKeys(place string, decoder *json.Decoder) {
-	start, err := decoder.Token()
+// undoArgs reads the next value of the decoder, in the arguments of an undo: a template in place
+// of each text that has one. It reports each key that is twice in one object.
+func (p *parser) undoArgs(place string, decoder *json.Decoder) any {
+	token, err := decoder.Token()
 	if err != nil {
 		p.fail(place, "cannot be read: %v", err)
-		return
+		return nil
 	}
-	switch start {
+	var read any
+	switch token {
 	case json.Delim('['):
+		list := []any{}
 		for i := 0; decoder.More(); i++ {
-			p.uniqueKeys(element(place, i), decoder)
+			list = append(list, p.undoArgs(element(place, i), decoder))
 		}
+		read = list
 	case json.Delim('{'):
-		seen := map[json.Token]bool{}
+		object := map[string]any{}
 		for decoder.More() {
-			key, _ := decoder.Token() // parse checked that the document is JSON
-			keyPlace := inside(place, fmt.Sprint(key))
-			if seen[key] {
+			token, _ := decoder.Token() // parse checked that the document is JSON
+			key := fmt.Sprint(token)
+			keyPlace := inside(place, key)
+			if _, twice := object[key]; twice {
 				p.fail(keyPlace, "is there twice")
 			}
-			seen[key] = true
-			p.uniqueKeys(keyPlace, decoder)
+			if strings.Contains(key, templateStart) {
+				p.fail(keyPlace, "must not have {{: a key cannot have a template")
+			}
+			object[key] = p.undoArgs(keyPlace, decoder)
 		}
+		read = object
 	default:
-		return
+		text, ok := token.(string)
+		if !ok || !strings.Contains(text, templateStart) {
+			return token
+		}
+		t, err := parseTemplate(text)
+		if err != nil {
+			p.fail(place, "%v", err)
+		}
+		return t
 	}
 	_, _ = decoder.Token() // the end of the object or the list
+	return read
 }
 
 // undoIrreversible is the undo of a tool that nothing can undo.

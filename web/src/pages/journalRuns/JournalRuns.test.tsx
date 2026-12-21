@@ -274,6 +274,43 @@ describe('journal runs on the runs page', () => {
     );
   });
 
+  it('shows how to undo each write', async () => {
+    const write = (seq: number, overrides: Partial<RunStep>) =>
+      step(seq, { tool: 'merge', effect: 'write', ...overrides });
+    const spec = { idempotent: false, policy_version: 1 };
+    const call = { ...spec, server: 'github', tool: 'revert' };
+    serve({
+      steps: [
+        write(1, {
+          undo_state: 'available',
+          undo_spec: { ...call, args: { value: { token: 'secret-7' }, size_bytes: 20 } },
+        }),
+        write(2, {
+          undo_state: 'manual',
+          undo_spec: { ...spec, instruction: '🎉'.repeat(1000) },
+        }),
+        write(3, {
+          undo_state: 'manual',
+          undo_spec: { ...spec, instruction: 'Ask Ann.', reason: 'The tool reported an error.' },
+        }),
+        write(4, { undo_state: 'irreversible', undo_spec: spec }),
+        write(5, {}),
+      ],
+    });
+
+    renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+
+    const steps = within(await screen.findByRole('list', { name: 'Run steps' }));
+    const rows = steps.getAllByRole('link');
+    expect(rows[0]).toHaveTextContent('Undo: github/revert');
+    expect(rows[0].outerHTML).not.toContain('secret-7');
+    const cut = `Undo by hand: ${'🎉'.repeat(286)}…`;
+    expect(within(rows[1]).getByText(cut)).toHaveAttribute('title', cut);
+    expect(rows[2]).toHaveTextContent('Undo by hand: Ask Ann. The tool reported an error.');
+    expect(rows[3]).toHaveTextContent('Cannot be undone');
+    expect(rows[4]).not.toHaveTextContent(/undo/i);
+  });
+
   it.each([true, false])('opens the span of a step from its row (wide screen: %s)', async (wide) => {
     setMatchMediaMatches(wide);
     HTMLElement.prototype.scrollIntoView = vi.fn(); // jsdom has none

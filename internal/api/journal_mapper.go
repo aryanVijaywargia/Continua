@@ -103,6 +103,7 @@ func stepToAPI(st *journal.Step) RunStep {
 		CompensatesSeq:  st.CompensatesSeq,
 		CompletionOrder: st.CompletionOrder,
 		UndoState:       UndoState(st.UndoState),
+		UndoSpec:        undoSpecToAPI(st.UndoSpec),
 		PolicyVersion:   st.PolicyVersion,
 		PolicyRule:      st.PolicyRule,
 		SpanId:          st.SpanID,
@@ -121,6 +122,22 @@ func stepToAPI(st *journal.Step) RunStep {
 		out.GateId = &id
 	}
 	return out
+}
+
+func undoSpecToAPI(spec *journal.UndoSpec) *UndoSpec {
+	if spec == nil {
+		return nil
+	}
+	return &UndoSpec{
+		Server:        stringPtr(spec.Server),
+		Tool:          stringPtr(spec.Tool),
+		Args:          payloadRefToAPI(spec.Args),
+		Idempotent:    spec.Idempotent,
+		Instruction:   stringPtr(spec.Instruction),
+		Reason:        stringPtr(spec.Reason),
+		PolicyVersion: spec.PolicyVersion,
+		PolicyRule:    stringPtr(spec.PolicyRule),
+	}
 }
 
 func gateToAPI(g *journal.Gate) Gate {

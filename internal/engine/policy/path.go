@@ -9,7 +9,7 @@ import (
 	"unicode"
 )
 
-// Path is a path in the arguments of a call: object keys (string) and array indexes (int).
+// Path is a path in the arguments or the result of a call: object keys (string) and array indexes (int).
 type Path []any
 
 // A key without quotes has ASCII letters, digits, _ and -. With another character, a path would
@@ -24,26 +24,37 @@ var (
 // is a JSON string, for a key with a dot, a space or another character. A character that nobody
 // can see is refused there too: it needs its JSON escape.
 func ParsePath(text string) (Path, error) {
-	rest, ok := strings.CutPrefix(text, "$")
-	ok = ok && !strings.ContainsFunc(text, invisible)
-	var p Path
-	for ok && rest != "" {
-		if key := pathKey.FindStringSubmatch(rest); key != nil {
-			p, rest = append(p, key[1]), rest[len(key[0]):]
-		} else if index := pathIndex.FindStringSubmatch(rest); index != nil {
-			n, err := strconv.Atoi(index[1])
-			p, rest, ok = append(p, n), rest[len(index[0]):], err == nil
-		} else {
-			var key string
-			key, rest, ok = cutQuotedKey(rest)
-			p = append(p, key)
-		}
-	}
-	if !ok || len(p) == 0 {
+	steps, ok := strings.CutPrefix(text, "$")
+	p, rest := cutPath(steps)
+	if !ok || len(p) == 0 || rest != "" || strings.ContainsFunc(text, invisible) {
 		return nil, fmt.Errorf(`%q is not an argument path such as $.key, $.list[0] or $["a key"]. `+
 			"A key with a character that is not a-z, A-Z, 0-9, _ or - needs the last form, and an invisible character its escape there", text)
 	}
 	return p, nil
+}
+
+// cutPath cuts the steps of a path, .key, [n] or ["key"], from the start of text, until
+// something else follows.
+func cutPath(text string) (p Path, rest string) {
+	for {
+		if key := pathKey.FindStringSubmatch(text); key != nil {
+			p, text = append(p, key[1]), text[len(key[0]):]
+			continue
+		}
+		if index := pathIndex.FindStringSubmatch(text); index != nil {
+			n, err := strconv.Atoi(index[1])
+			if err != nil {
+				return p, text
+			}
+			p, text = append(p, n), text[len(index[0]):]
+			continue
+		}
+		key, after, ok := cutQuotedKey(text)
+		if !ok {
+			return p, text
+		}
+		p, text = append(p, key), after
+	}
 }
 
 // invisible reports whether a reader of the document cannot see the character, or can take it

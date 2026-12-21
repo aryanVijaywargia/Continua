@@ -1,7 +1,7 @@
 import type { RunStep } from '../../api/client';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { formatDuration } from '../../utils/format';
-import { runStepDurationMs, runStepName } from './journalRunsView';
+import { runStepDurationMs, runStepName, runStepUndo } from './journalRunsView';
 
 /** A step's status. A call that returned an error result counts as failed, as in its span. */
 export function RunStepStatus({ step }: { step: RunStep }) {
@@ -32,6 +32,7 @@ export function RunStepTraits({ step }: { step: RunStep }) {
 /** The seq, name, traits, duration and status of a step: three cells of the caller's grid. */
 export function RunStepSummary({ nowMs, step }: { nowMs: number; step: RunStep }) {
   const durationMs = runStepDurationMs(step, nowMs);
+  const undo = runStepUndo(step);
   return (
     <>
       <span className="font-mono text-fg-3">{step.seq}</span>{' '}
@@ -41,6 +42,11 @@ export function RunStepSummary({ nowMs, step }: { nowMs: number; step: RunStep }
           <RunStepTraits step={step} />{' '}
           {durationMs !== null ? <span className="font-mono">{formatDuration(durationMs)}</span> : null}
         </span>
+        {undo ? (
+          <span className="line-clamp-3 text-fg-2 [overflow-wrap:anywhere]" title={undo}>
+            {undo}
+          </span>
+        ) : null}
       </span>{' '}
       <RunStepStatus step={step} />
     </>

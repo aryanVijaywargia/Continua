@@ -47,6 +47,33 @@ export function runStepName(step: RunStep): string {
   return step.server ? `${step.server}/${step.tool}` : step.tool;
 }
 
+const MAX_UNDO_LENGTH = 300;
+
+/**
+ * How to undo the completed write, or null for a step without a stored undo. It names the
+ * tool without its arguments: they can hold secrets, and JSON.parse rounds a large number.
+ */
+export function runStepUndo(step: RunStep): string | null {
+  const spec = step.undo_spec;
+  if (!spec) {
+    return null;
+  }
+  if (step.undo_state === 'irreversible') {
+    return 'Cannot be undone';
+  }
+  if (step.undo_state === 'manual') {
+    return cutUndo(`Undo by hand: ${[spec.instruction, spec.reason].filter(Boolean).join(' ')}`);
+  }
+  return cutUndo(`Undo: ${spec.server}/${spec.tool}`);
+}
+
+function cutUndo(text: string): string {
+  const characters = Array.from(text);
+  return characters.length > MAX_UNDO_LENGTH
+    ? `${characters.slice(0, MAX_UNDO_LENGTH).join('')}…`
+    : text;
+}
+
 /**
  * How long the step ran: up to `nowMs` while it runs. A step in doubt has no duration,
  * because nobody knows when, or if, its call ended.
