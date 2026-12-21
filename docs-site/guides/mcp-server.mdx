@@ -158,7 +158,7 @@ Know these limits:
   call stays `running` and its time grows. It becomes `in_doubt` only when the Continua server
   starts again.
 - **Some states have no rows yet.** Continua does not write approvals and other gates,
-  replays, undo, or the run statuses `armed` and `waiting_gate` yet. The digest shows them
+  replays, undo calls, or the run statuses `armed` and `waiting_gate` yet. The digest shows them
   when a later version writes them.
 
 These tools only read the journal. They do not start the engine or create its tables. A

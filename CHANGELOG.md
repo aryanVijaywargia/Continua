@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A completed write of an engine v2 run stores how to undo it, as `undo_spec`, from the `undo` of its policy rule. `{{args.x}}` and `{{result.x}}` in the arguments of the undo are filled when the step completes, and a later policy does not change them. A value that is missing gives a `manual` undo with a reason, and never fails the call. The `undo` rule takes `idempotent`, which is false by default. Nothing runs an undo yet (#601)
 - `continua engine policy apply|show|test`, `GET|PUT /v1/policy` and `POST /v1/policy:test` store and evaluate a versioned policy for tool calls: rules for each server and tool, with conditions on the arguments. The verdicts `deny` and `require_approval` are stored and are **not enforced yet**, and each one gives a warning. `idempotent` and, for SDK tools, `ignore_args` work (#594)
 - AI preview: more model providers with an API key: Google Gemini, Mistral, xAI, DeepSeek, Groq, Together AI, Fireworks AI, Cerebras, Moonshot, Vercel AI Gateway, Hugging Face, Azure OpenAI and Amazon Bedrock, and custom OpenAI-compatible and Anthropic-compatible endpoints. The reasoning of a model goes back to that model in a tool loop when its API asks for it, and never to another one (#760)
 - `continua mcp wrap` records the tool calls of an agent to a stdio or Streamable HTTP MCP server, sends no call twice after a crash, and leaves no MCP server behind when a signal ends it (#150)
