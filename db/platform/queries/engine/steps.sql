@@ -199,10 +199,11 @@ LIMIT 1;
 -- name: GetOldestOutcome :one
 -- The oldest step with an outcome for a call that the pass from_pass_id left, and that the
 -- pass never had. The index has the steps of a call in seq order, so the search ends at the
--- first one.
+-- first one. A read that failed has no outcome: it runs again.
 SELECT * FROM engine_steps
 WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(from_pass_id)
   AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND NOT (engine_steps.effect = 'read' AND (engine_steps.is_error = 1 OR engine_steps.status = 'failed'))
   AND engine_steps.args_hash = sqlc.arg(args_hash) AND engine_steps.tool IS sqlc.narg(tool)
   AND engine_steps.step_name IS sqlc.narg(step_name) AND engine_steps.server IS sqlc.narg(server)
   AND engine_steps.kind = sqlc.arg(kind)
@@ -258,7 +259,9 @@ DELETE FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?;
 -- name: GetReplayHit :one
 -- The oldest step of the replay set with an outcome for the call, which no step of the replay
 -- run consumed: none has it as its source_seq. (A count, because sqlc does not see the
--- parameters in a NOT EXISTS.)
+-- parameters in a NOT EXISTS, and the slice last, because sqlc
+-- numbers the parameters.) A read that failed has no outcome and runs again, unless the fork
+-- put an output in its place.
 SELECT * FROM engine_steps
 WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc.arg(through_seq)
   AND engine_steps.status IN ('completed', 'replayed', 'failed')
@@ -267,6 +270,8 @@ WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc
   AND engine_steps.kind = sqlc.arg(kind)
   AND (SELECT count(*) FROM engine_steps AS consumer
        WHERE consumer.run_id = sqlc.arg(run_id) AND consumer.source_seq = engine_steps.seq) = 0
+  AND (NOT (engine_steps.effect = 'read' AND (engine_steps.is_error = 1 OR engine_steps.status = 'failed'))
+    OR engine_steps.seq IN (sqlc.slice(overridden)))
 ORDER BY engine_steps.seq
 LIMIT 1;
 
@@ -289,13 +294,23 @@ LIMIT sqlc.arg(max_candidates);
 -- have run, and one that waits on a gate or is pending can run once somebody decides. None of
 -- them has an outcome to consume. A step that did not run and will not (abandoned, superseded)
 -- and a read without an outcome are not left. A compensation is not a call of the agent.
+--
+-- An SDK tool that another tool calls has the step name "<step key of the outer call> > <name>".
+-- It is not left when the outer call was served: then the outer tool does not run, and nothing
+-- makes the inner call.
 SELECT engine_steps.seq FROM engine_steps
 WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc.arg(through_seq)
   AND engine_steps.kind <> 'undo'
+  AND (SELECT count(*) FROM engine_steps AS outer_step
+       JOIN engine_steps AS served ON served.run_id = sqlc.arg(run_id) AND served.source_seq = outer_step.seq
+       WHERE engine_steps.kind = 'tool' AND outer_step.run_id = engine_steps.run_id
+         AND outer_step.step_key = substr(engine_steps.step_name, 1, instr(engine_steps.step_name, ' > ') - 1)) = 0
   AND (engine_steps.status IN ('completed', 'replayed', 'failed')
     OR engine_steps.effect = 'write' AND engine_steps.status IN ('running', 'in_doubt', 'awaiting_gate', 'pending'))
   AND (SELECT count(*) FROM engine_steps AS consumer
        WHERE consumer.run_id = sqlc.arg(run_id) AND consumer.source_seq = engine_steps.seq) = 0
+  AND (NOT (engine_steps.effect = 'read' AND (engine_steps.is_error = 1 OR engine_steps.status = 'failed'))
+    OR engine_steps.seq IN (sqlc.slice(overridden)))
 ORDER BY engine_steps.seq
 LIMIT 1;
 

@@ -8,7 +8,7 @@ INSERT INTO engine_executors (
     sqlc.arg(executor_id), sqlc.arg(kind), sqlc.narg(server), sqlc.narg(upstream_argv),
     sqlc.narg(upstream_url), sqlc.narg(upstream_sha256), sqlc.arg(cwd), sqlc.arg(pid_chain),
     sqlc.narg(client_info), sqlc.narg(capture_group), sqlc.narg(run_id), sqlc.narg(run_binding),
-    sqlc.narg(pass_id), sqlc.arg(now), sqlc.arg(now)
+    sqlc.narg(pass_id), sqlc.arg(registered_at), sqlc.arg(now)
 )
 ON CONFLICT (executor_id) DO UPDATE
 SET kind = excluded.kind,
@@ -28,6 +28,13 @@ RETURNING *;
 
 -- name: GetExecutor :one
 SELECT * FROM engine_executors WHERE executor_id = ?;
+
+-- name: GetRunHolder :one
+-- The SDK executor of the run that registered last. No two have the same registered_at.
+SELECT * FROM engine_executors
+WHERE run_id = ? AND kind = 'sdk'
+ORDER BY registered_at DESC
+LIMIT 1;
 
 -- name: GetPassExecutor :one
 -- The newest executor of the pass with the run of a trace context or of a connection in the

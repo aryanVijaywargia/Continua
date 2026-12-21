@@ -123,6 +123,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getRunByTraceIDStmt, err = db.PrepareContext(ctx, getRunByTraceID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetRunByTraceID: %w", err)
 	}
+	if q.getRunHolderStmt, err = db.PrepareContext(ctx, getRunHolder); err != nil {
+		return nil, fmt.Errorf("error preparing query GetRunHolder: %w", err)
+	}
 	if q.getStepStmt, err = db.PrepareContext(ctx, getStep); err != nil {
 		return nil, fmt.Errorf("error preparing query GetStep: %w", err)
 	}
@@ -407,6 +410,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getRunByTraceIDStmt: %w", cerr)
 		}
 	}
+	if q.getRunHolderStmt != nil {
+		if cerr := q.getRunHolderStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getRunHolderStmt: %w", cerr)
+		}
+	}
 	if q.getStepStmt != nil {
 		if cerr := q.getStepStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getStepStmt: %w", cerr)
@@ -669,6 +677,7 @@ type Queries struct {
 	getRunByProcessStmt            *sql.Stmt
 	getRunByTakenTraceStmt         *sql.Stmt
 	getRunByTraceIDStmt            *sql.Stmt
+	getRunHolderStmt               *sql.Stmt
 	getStepStmt                    *sql.Stmt
 	getStepByClientCallIDStmt      *sql.Stmt
 	getStepByKeyStmt               *sql.Stmt
@@ -746,6 +755,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getRunByProcessStmt:            q.getRunByProcessStmt,
 		getRunByTakenTraceStmt:         q.getRunByTakenTraceStmt,
 		getRunByTraceIDStmt:            q.getRunByTraceIDStmt,
+		getRunHolderStmt:               q.getRunHolderStmt,
 		getStepStmt:                    q.getStepStmt,
 		getStepByClientCallIDStmt:      q.getStepByClientCallIDStmt,
 		getStepByKeyStmt:               q.getStepByKeyStmt,

@@ -60,10 +60,13 @@ func Claim(
 		err := engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 			// In the transaction, as in begin: the claim can make a step run.
 			if engine.Liveness(c.ExecutorID) != supervisor.LivenessLive {
-				return fmt.Errorf("executor %q: %w", c.ExecutorID, ErrNotAttached)
+				return notAttached(ctx, tx, c.ExecutorID)
 			}
 			run, err := projectRun(ctx, tx, projectID, runID)
 			if err != nil {
+				return err
+			}
+			if err := holdsRun(ctx, tx, run.ID, c.ExecutorID); err != nil {
 				return err
 			}
 			if ended(&run) {
@@ -175,7 +178,7 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool) (
 		return deny(st, inDoubtReason), nil
 	case journal.GateStatusExpired:
 		if gate.OnTimeout == journal.GateTimeoutDeny {
-			return deny(st, expiredReasons[gate.Kind]), nil
+			return deny(st, expired(st, &gate)), nil
 		}
 	case journal.GateStatusApproved:
 		verdict = gate.Decision.Verdict
@@ -214,8 +217,8 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool) (
 	now := b.tx.Now()
 	st.Status, st.Error, st.StartedAt = journal.StepStatusRunning, nil, &now
 	st.Attempt++
-	if gate.Decision != nil {
-		st.EffectiveInput = gate.Decision.EditedInput
+	if gate.Decision != nil && gate.Decision.EditedInput != nil {
+		st.EffectiveInput = gate.Decision.EditedInput // an in_doubt gate takes no edits: the step keeps its own
 	}
 	updated, err := b.tx.UpdateStep(ctx, st)
 	if err != nil {
@@ -258,7 +261,10 @@ func (b *beginning) answered(ctx context.Context, st *journal.Step, gate *journa
 func (b *beginning) rejected(ctx context.Context, st *journal.Step, gate *journal.Gate) (Answer, error) {
 	reason := rejectedReason
 	if gate.Kind == journal.GateKindInDoubt {
-		reason = mayHaveRun + "It does not run again: that was rejected in Continua."
+		reason = heldBy(st) + "It does not run again: that was rejected in Continua."
+		if st.StepName != nil {
+			reason += " No call with this step name runs in the run any more."
+		}
 	}
 	if comment := gate.Decision.Comment; comment != nil && *comment != "" {
 		reason += " The comment: " + *comment

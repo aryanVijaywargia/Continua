@@ -725,7 +725,8 @@ export interface paths {
          *        another pass for it any more. Rule 6 is next.
          *     3. A gone agent left a step with the same arguments and `occurrence`. A recorded
          *        result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
-         *        read that has neither runs again. A write that is `in_doubt` is held as in
+         *        read that has neither runs again. A read that failed, or whose result has
+         *        `is_error`, has no outcome for any rule: the call runs as a new step. A write that is `in_doubt` is held as in
          *        rule 6.
          *     4. A gone agent left an outcome for the same arguments at another `occurrence`. The
          *        call gets the oldest one.
@@ -1250,6 +1251,15 @@ export interface paths {
          *     CLI undo run, or an SDK process. Registering the same `executor_id` again
          *     updates the record, for example with `client_info` after the agent's
          *     `initialize`. A `run_id` that names no run gets `404`.
+         *
+         *     One executor of kind `sdk` holds a run at a time, because two passes of one program
+         *     would both run its writes. It takes the run when it registers with the `run_id`. That
+         *     gets `409` with code `run_busy` while the executor that holds the run is attached, and
+         *     during the start grace, when that one can still attach again: try again. Once a later
+         *     executor took the run, each begin, claim and registration of the earlier one gets
+         *     `409` with code `run_taken`. All executors of kind `sdk` of a run have the same
+         *     `client_info.name` and `client_info.key`: another one gets `409` with code
+         *     `run_has_other_key`.
          *
          *     An `executor_id` belongs to one process for its whole life. A new process must
          *     not reuse the id of an earlier one: the server would take the calls of the
@@ -4593,10 +4603,14 @@ export interface components {
         };
         /** @enum {string} */
         ExecutorKind: "shim" | "cli" | "sdk";
-        /** @description The MCP `clientInfo` that the agent sent in `initialize` */
+        /** @description The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+         *     SDK run
+         *      */
         ClientInfo: {
             name: string;
             version?: string;
+            /** @description The key of an SDK run. An SDK sends it. */
+            key?: string;
         };
         ExecutorRegisterRequest: {
             /** @description An id that the process makes for itself, such as a UUID. No other process uses it */
@@ -4965,7 +4979,8 @@ export interface components {
          *     run (code `run_ended`), or a claim or abandon by a caller that does not hold the
          *     step. Code `executor_not_attached` means that the executor of a call holds no
          *     attachment, and `executor_attached` that the executor of a withdrawal still holds
-         *     one. Code `client_call_id_reused` means that another call has this
+         *     one. Codes `run_busy`, `run_taken` and `run_has_other_key` are for the executors of kind
+         *     `sdk`: see registerExecutor. Code `client_call_id_reused` means that another call has this
          *     `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
          *     `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
          *     and `run_not_armed` for bindRun. Code `invalid_policy` means that the

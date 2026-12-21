@@ -2288,11 +2288,14 @@ class ExecutorKind(Enum):
 
 class ClientInfo(BaseModel):
     """
-    The MCP `clientInfo` that the agent sent in `initialize`
+    The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+    SDK run
+
     """
 
     name: str
     version: str | None = None
+    key: str | None = Field(None, description="The key of an SDK run. An SDK sends it.")
 
 
 class ExecutorRegisterRequest(BaseModel):

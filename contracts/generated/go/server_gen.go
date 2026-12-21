@@ -1409,8 +1409,11 @@ type CallWithdrawRequest struct {
 	ExecutorId   string `json:"executor_id"`
 }
 
-// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
+// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+// SDK run
 type ClientInfo struct {
+	// Key The key of an SDK run. An SDK sends it.
+	Key     *string `json:"key,omitempty"`
 	Name    string  `json:"name"`
 	Version *string `json:"version,omitempty"`
 }
@@ -1995,7 +1998,8 @@ type Executor struct {
 	Attached     bool    `json:"attached"`
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
-	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
+	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+	// SDK run
 	ClientInfo   *ClientInfo       `json:"client_info,omitempty"`
 	Cwd          string            `json:"cwd"`
 	ExecutorId   string            `json:"executor_id"`
@@ -2042,7 +2046,8 @@ type ExecutorRegisterRequest struct {
 	// Without a `capture_group`, the `pass_id` tells the agents apart for sure.
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
-	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
+	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+	// SDK run
 	ClientInfo *ClientInfo `json:"client_info,omitempty"`
 	Cwd        string      `json:"cwd"`
 

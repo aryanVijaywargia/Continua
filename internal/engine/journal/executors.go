@@ -33,10 +33,12 @@ const (
 	RunBindingConnection RunBinding = "connection"
 )
 
-// ClientInfo is the MCP clientInfo that the agent sent in initialize.
+// ClientInfo is the MCP clientInfo that the agent sent in initialize, or the name and key of an
+// SDK run.
 type ClientInfo struct {
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"`
+	Key     string `json:"key,omitempty"`
 }
 
 // Executor is a process that runs calls with the user's environment. An undo with no
@@ -71,7 +73,8 @@ type Executor struct {
 }
 
 // RegisterExecutor stores e, or updates the executor with the same id. RegisteredAt
-// keeps the time of the first registration, and UpdatedAt is the transaction's time. A nil
+// keeps the time of the first registration, which is the transaction's time when it is zero, and
+// UpdatedAt is the transaction's time. A nil
 // RunID keeps the run that the executor is bound to, and its binding, and a nil PassID its
 // pass.
 func (t *Tx) RegisterExecutor(ctx context.Context, e *Executor) (Executor, error) {
@@ -94,7 +97,11 @@ func (t *Tx) RegisterExecutor(ctx context.Context, e *Executor) (Executor, error
 		CaptureGroup:   e.CaptureGroup,
 		RunID:          e.RunID,
 		PassID:         e.PassID,
+		RegisteredAt:   t.now.UnixMicro(),
 		Now:            t.now.UnixMicro(),
+	}
+	if !e.RegisteredAt.IsZero() {
+		params.RegisteredAt = e.RegisteredAt.UnixMicro()
 	}
 	if c.err != nil {
 		return Executor{}, fmt.Errorf("encode executor %q: %w", e.ID, c.err)
@@ -114,6 +121,15 @@ func (r reader) Executor(ctx context.Context, id string) (Executor, error) {
 	row, err := r.q.GetExecutor(ctx, id)
 	if err != nil {
 		return Executor{}, rowErr(err, fmt.Sprintf("executor %q", id))
+	}
+	return executorFromRow(&row)
+}
+
+// RunHolder returns the SDK executor of the run that registered last.
+func (r reader) RunHolder(ctx context.Context, runID uuid.UUID) (Executor, error) {
+	row, err := r.q.GetRunHolder(ctx, &runID)
+	if err != nil {
+		return Executor{}, rowErr(err, fmt.Sprintf("SDK executor of run %s", runID))
 	}
 	return executorFromRow(&row)
 }

@@ -187,6 +187,7 @@ const getOldestOutcome = `-- name: GetOldestOutcome :one
 SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
 WHERE engine_steps.run_id = ?1 AND engine_steps.pass_id = ?2
   AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND NOT (engine_steps.effect = 'read' AND (engine_steps.is_error = 1 OR engine_steps.status = 'failed'))
   AND engine_steps.args_hash = ?3 AND engine_steps.tool IS ?4
   AND engine_steps.step_name IS ?5 AND engine_steps.server IS ?6
   AND engine_steps.kind = ?7
@@ -210,7 +211,7 @@ type GetOldestOutcomeParams struct {
 
 // The oldest step with an outcome for a call that the pass from_pass_id left, and that the
 // pass never had. The index has the steps of a call in seq order, so the search ends at the
-// first one.
+// first one. A read that failed has no outcome: it runs again.
 func (q *Queries) GetOldestOutcome(ctx context.Context, arg GetOldestOutcomeParams) (EngineStep, error) {
 	row := q.queryRow(ctx, q.getOldestOutcomeStmt, getOldestOutcome,
 		arg.RunID,
@@ -347,6 +348,8 @@ WHERE engine_steps.run_id = ?1 AND engine_steps.seq <= ?2
   AND engine_steps.kind = ?7
   AND (SELECT count(*) FROM engine_steps AS consumer
        WHERE consumer.run_id = ?8 AND consumer.source_seq = engine_steps.seq) = 0
+  AND (NOT (engine_steps.effect = 'read' AND (engine_steps.is_error = 1 OR engine_steps.status = 'failed'))
+    OR engine_steps.seq IN (/*SLICE:overridden*/?))
 ORDER BY engine_steps.seq
 LIMIT 1
 `
@@ -360,22 +363,34 @@ type GetReplayHitParams struct {
 	StepName    *string
 	Kind        string
 	RunID       uuid.UUID
+	Overridden  []int64
 }
 
 // The oldest step of the replay set with an outcome for the call, which no step of the replay
 // run consumed: none has it as its source_seq. (A count, because sqlc does not see the
-// parameters in a NOT EXISTS.)
+// parameters in a NOT EXISTS, and the slice last, because sqlc
+// numbers the parameters.) A read that failed has no outcome and runs again, unless the fork
+// put an output in its place.
 func (q *Queries) GetReplayHit(ctx context.Context, arg GetReplayHitParams) (EngineStep, error) {
-	row := q.queryRow(ctx, q.getReplayHitStmt, getReplayHit,
-		arg.SourceRunID,
-		arg.ThroughSeq,
-		arg.Server,
-		arg.Tool,
-		arg.ArgsHash,
-		arg.StepName,
-		arg.Kind,
-		arg.RunID,
-	)
+	query := getReplayHit
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.SourceRunID)
+	queryParams = append(queryParams, arg.ThroughSeq)
+	queryParams = append(queryParams, arg.Server)
+	queryParams = append(queryParams, arg.Tool)
+	queryParams = append(queryParams, arg.ArgsHash)
+	queryParams = append(queryParams, arg.StepName)
+	queryParams = append(queryParams, arg.Kind)
+	queryParams = append(queryParams, arg.RunID)
+	if len(arg.Overridden) > 0 {
+		for _, v := range arg.Overridden {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:overridden*/?", strings.Repeat(",?", len(arg.Overridden))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:overridden*/?", "NULL", 1)
+	}
+	row := q.queryRow(ctx, nil, query, queryParams...)
 	var i EngineStep
 	err := row.Scan(
 		&i.RunID,
@@ -421,10 +436,16 @@ const getReplayStepLeft = `-- name: GetReplayStepLeft :one
 SELECT engine_steps.seq FROM engine_steps
 WHERE engine_steps.run_id = ?1 AND engine_steps.seq <= ?2
   AND engine_steps.kind <> 'undo'
+  AND (SELECT count(*) FROM engine_steps AS outer_step
+       JOIN engine_steps AS served ON served.run_id = ?3 AND served.source_seq = outer_step.seq
+       WHERE engine_steps.kind = 'tool' AND outer_step.run_id = engine_steps.run_id
+         AND outer_step.step_key = substr(engine_steps.step_name, 1, instr(engine_steps.step_name, ' > ') - 1)) = 0
   AND (engine_steps.status IN ('completed', 'replayed', 'failed')
     OR engine_steps.effect = 'write' AND engine_steps.status IN ('running', 'in_doubt', 'awaiting_gate', 'pending'))
   AND (SELECT count(*) FROM engine_steps AS consumer
        WHERE consumer.run_id = ?3 AND consumer.source_seq = engine_steps.seq) = 0
+  AND (NOT (engine_steps.effect = 'read' AND (engine_steps.is_error = 1 OR engine_steps.status = 'failed'))
+    OR engine_steps.seq IN (/*SLICE:overridden*/?))
 ORDER BY engine_steps.seq
 LIMIT 1
 `
@@ -433,6 +454,7 @@ type GetReplayStepLeftParams struct {
 	SourceRunID uuid.UUID
 	ThroughSeq  int64
 	RunID       uuid.UUID
+	Overridden  []int64
 }
 
 // The first step of the replay set that no step of the replay run consumed (design 3.2). A
@@ -440,8 +462,25 @@ type GetReplayStepLeftParams struct {
 // have run, and one that waits on a gate or is pending can run once somebody decides. None of
 // them has an outcome to consume. A step that did not run and will not (abandoned, superseded)
 // and a read without an outcome are not left. A compensation is not a call of the agent.
+//
+// An SDK tool that another tool calls has the step name "<step key of the outer call> > <name>".
+// It is not left when the outer call was served: then the outer tool does not run, and nothing
+// makes the inner call.
 func (q *Queries) GetReplayStepLeft(ctx context.Context, arg GetReplayStepLeftParams) (int64, error) {
-	row := q.queryRow(ctx, q.getReplayStepLeftStmt, getReplayStepLeft, arg.SourceRunID, arg.ThroughSeq, arg.RunID)
+	query := getReplayStepLeft
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.SourceRunID)
+	queryParams = append(queryParams, arg.ThroughSeq)
+	queryParams = append(queryParams, arg.RunID)
+	if len(arg.Overridden) > 0 {
+		for _, v := range arg.Overridden {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:overridden*/?", strings.Repeat(",?", len(arg.Overridden))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:overridden*/?", "NULL", 1)
+	}
+	row := q.queryRow(ctx, nil, query, queryParams...)
 	var seq int64
 	err := row.Scan(&seq)
 	return seq, err

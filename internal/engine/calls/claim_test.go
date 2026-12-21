@@ -229,6 +229,37 @@ func TestAnApprovalIsUsedOnce(t *testing.T) {
 	assert.Equal(t, calls.ActionWait, f.claim(t, &again, next).Action)
 }
 
+// The call in doubt ran with the arguments that a user gave it at its first gate. A plain
+// approval runs that call again, and not the one that the user changed.
+func TestAnApprovalInDoubtKeepsTheEditedArguments(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	recorder := f.attach(t, "recorder")
+	f.record(t, recorder.mergeCall(`{"pr": 1}`), `{"merged": 1}`)
+	f.replay(t, 0)
+
+	first := f.attach(t, "first")
+	call := first.mergeCall(`{"pr": 9}`)
+	diverged := f.begin(t, call)
+	f.decide(t, &diverged, gates.Decision{Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`{"pr": 8}`)})
+	require.JSONEq(t, `{"pr": 8}`, string(f.claim(t, &diverged, call).Value))
+	first.die()
+
+	for _, id := range []string{"second", "third"} {
+		next := f.attach(t, id)
+		call := next.mergeCall(`{"pr": 9}`)
+		waiting := f.begin(t, call)
+		gate := f.gateOf(t, &waiting)
+		require.Equal(t, journal.GateKindInDoubt, gate.Kind)
+		assert.JSONEq(t, `{"pr": 8}`, string(gate.Input.Value), "the user sees what runs")
+		f.decide(t, &waiting, gates.Decision{Verdict: journal.GateVerdictApprove})
+		answer := f.claim(t, &waiting, call)
+		require.Equal(t, calls.ActionExecute, answer.Action)
+		assert.JSONEq(t, `{"pr": 8}`, string(answer.Value), id)
+		next.die()
+	}
+}
+
 // Of two passes that wait for one decision, the first claim runs the call. The other pass gets
 // the outcome once it is there.
 func TestTwoClaimsOfOneDecision(t *testing.T) {

@@ -230,7 +230,7 @@ func (b *beginning) atOccurrence(ctx context.Context, sameArgs bool) (a Answer, 
 		// A step that did not go upstream leaves nothing. A call that takes its gate over
 		// is #588.
 		open := st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt
-		if st.ExecutorID == nil || !b.sameCall(st) || b.sameArgs(st) != sameArgs || !open && !hasOutcome(st) {
+		if st.ExecutorID == nil || !b.sameCall(st) || b.sameArgs(st) != sameArgs || !open && !leavesOutcome(st) {
 			continue
 		}
 		if left, err := b.left(ctx, st); err != nil {
@@ -333,7 +333,7 @@ func (b *beginning) owed(ctx context.Context) (a Answer, found bool, err error) 
 		return Answer{}, false, err
 	}
 	for i := range steps {
-		if st := &steps[i]; b.sameCall(st) && b.sameArgs(st) && hasOutcome(st) {
+		if st := &steps[i]; b.sameCall(st) && b.sameArgs(st) && leavesOutcome(st) {
 			a, err := b.resume(ctx, st)
 			if a.Action == ActionReplay {
 				a.Reason = recorded
@@ -516,6 +516,14 @@ func (b *beginning) sameCall(st *journal.Step) bool {
 
 func (b *beginning) sameArgs(st *journal.Step) bool { return equal(st.ArgsHash, &b.call.argsHash) }
 
+// leavesOutcome reports whether another call can get the outcome of the step. A read that failed
+// leaves none: it runs again. The queries GetOldestOutcome, GetReplayHit and GetReplayStepLeft say
+// the same.
+func leavesOutcome(st *journal.Step) bool {
+	failedRead := st.Effect == journal.StepEffectRead && (st.IsError || st.Status == journal.StepStatusFailed)
+	return hasOutcome(st) && !failedRead
+}
+
 // hasOutcome reports whether the call of the step ended, with a result or an error.
 func hasOutcome(st *journal.Step) bool {
 	switch st.Status {
@@ -657,12 +665,26 @@ const (
 	WaitsInDoubt = mayHaveRun + "This call did not run: it waits for a decision in Continua. " + checkIt
 )
 
-// expiredReasons deny a call whose gate expired without a decision, and denies the call on
-// timeout, by the kind of the gate.
-var expiredReasons = map[journal.GateKind]string{
-	journal.GateKindApproval:   "This call did not run: nobody approved it in time.",
-	journal.GateKindDivergence: "This call did not run: it differs from the recorded run, and nobody decided in time.",
-	journal.GateKindInDoubt:    mayHaveRun + "Nobody decided in time, so this call does not run. " + checkIt,
+// expired is the reason to deny a call whose gate expired without a decision, and denies the call
+// on timeout.
+func expired(st *journal.Step, gate *journal.Gate) string {
+	switch gate.Kind {
+	case journal.GateKindApproval:
+		return "This call did not run: nobody approved it in time."
+	case journal.GateKindDivergence:
+		return "This call did not run: it differs from the recorded run, and nobody decided in time."
+	case journal.GateKindInDoubt:
+	}
+	return heldBy(st) + "Nobody decided in time, so this call does not run. " + checkIt
+}
+
+// heldBy is mayHaveRun for the write in doubt st. A step with a name also holds the calls of its
+// name that have other arguments.
+func heldBy(st *journal.Step) string {
+	if st.StepName == nil {
+		return mayHaveRun
+	}
+	return "The call " + st.StepKey + " may have run before, and its result was lost. "
 }
 
 // inDoubt answers a call that meets an equal write in doubt: it may have run, and its result
@@ -719,10 +741,14 @@ func (b *beginning) asks(ctx context.Context, st *journal.Step) (bool, error) {
 func (b *beginning) openGate(
 	ctx context.Context, st *journal.Step, kind journal.GateKind, candidates []int64, origin uuid.UUID,
 ) (journal.Gate, error) {
+	input := st.Input
+	if st.EffectiveInput != nil {
+		input = st.EffectiveInput // a write in doubt ran with edits, and an approval sends them again
+	}
 	return b.tx.InsertGate(ctx, &journal.Gate{
 		ProjectID: b.run.ProjectID, Kind: kind, Status: journal.GateStatusPending,
 		RunID: st.RunID, Seq: st.Seq, OriginRunID: origin, Server: st.Server,
-		Tool: st.Tool, ArgsHash: st.ArgsHash, Input: st.Input, Candidates: candidates,
+		Tool: st.Tool, ArgsHash: st.ArgsHash, Input: input, Candidates: candidates,
 		OnTimeout: journal.GateTimeoutDeny, ExpiresAt: b.tx.Now().Add(gateTimeout),
 	})
 }
@@ -767,7 +793,7 @@ func (b *beginning) wait(ctx context.Context, st *journal.Step) (Answer, error) 
 	}
 	gate.ExpireOnRead(b.tx.Now())
 	if gate.Status == journal.GateStatusExpired && gate.OnTimeout == journal.GateTimeoutDeny {
-		return deny(st, expiredReasons[gate.Kind]), nil
+		return deny(st, expired(st, &gate)), nil
 	}
 	return Answer{Step: *st, Action: ActionWait, Gate: &gate}, nil
 }
