@@ -1,0 +1,189 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Direction 2: the recorder</title>
+<style>body { margin: 0; overflow: hidden } canvas { display: block }</style>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
+<script type="module">
+  // The tape of the landing page as a real machine. Pens draw each step while the paper moves.
+  // The paper then folds into one tray, which is the file.
+  import { THREE, C, DARK, stage, box, edges, sheet, decal, shadowPlane, fonts, lerp, span, inOut, clamp, spring } from './kit.js';
+
+  const LOOP = 12;
+  window.DURATION = LOOP;
+  await fonts();
+  const GROUND = '#ffec80';
+  const { scene, sun, look, draw } = stage(GROUND);
+  sun.position.set(-12, 26, 9);
+
+  // One run is as long as one loop of paper, so the clip repeats without a seam.
+  const PERIOD = 15, V = PERIOD / LOOP, D = 6.2;
+  const SEC = 11.6 / 4.2, S0 = 0.9;
+  const STEPS = [
+    { name: 'plan', lane: 0, start: 0, dur: 0.9, color: C.llm },
+    { name: 'search_sources', lane: 1, start: 0.9, dur: 1.3, color: C.err },
+    { name: 'retry', lane: 1, start: 2.25, dur: 0.63, color: C.tool },
+    { name: 'write_answer', lane: 2, start: 2.88, dur: 1.32, color: C.llm },
+  ];
+  const LANE = (i) => 1.75 + i * 1.45;
+  const PEN_X = -1.6;
+
+  // The path of the paper: out of the machine, flat over the bed, down over the front roller.
+  // The front roller makes four full turns in one loop.
+  const R = PERIOD / (8 * Math.PI), BED = 2.6, XA = -5.4, XB = 7.4, LOW = -1.9;
+  const flat = XB - XA, bend = (R * Math.PI) / 2, fall = BED - R - LOW;
+  const LEN = flat + bend + fall;
+  const at = (s) => {
+    if (s <= flat) return [XA + s, BED];
+    if (s <= flat + bend) { const a = (s - flat) / R; return [XB + Math.sin(a) * R, BED - R + Math.cos(a) * R]; }
+    return [XB + R, BED - R - (s - flat - bend)];
+  };
+  const SEG = 220;
+  const ribbon = new THREE.PlaneGeometry(1, 1, SEG, 1);
+  const pos = ribbon.attributes.position, uv = ribbon.attributes.uv;
+  for (let j = 0; j < 2; j++) for (let i = 0; i <= SEG; i++) {
+    const s = (i / SEG) * LEN, [x, y] = at(s), k = j * (SEG + 1) + i;
+    pos.setXYZ(k, x, y, j ? D / 2 : -D / 2); uv.setXY(k, i / SEG, 1 - j);
+  }
+
+  // s on the paper: 0 at the machine. The ink that is under the pen now was not there before.
+  const PX = 110;
+  const paper = sheet(LEN, D, PX, (g, t = 0) => {
+    g.fillStyle = C.paper; g.fillRect(0, 0, LEN, D);
+    const moved = V * t;
+    const pen = PEN_X - XA;
+    g.lineWidth = 0.014; g.strokeStyle = 'rgba(18,22,26,.10)';
+    for (let x = (moved % 0.5) - 0.5; x < LEN; x += 0.5) { g.beginPath(); g.moveTo(x, 0.42); g.lineTo(x, D - 0.42); g.stroke(); }
+    for (let y = 0.42; y <= D - 0.4; y += 0.447) { g.beginPath(); g.moveTo(0, y); g.lineTo(LEN, y); g.stroke(); }
+    g.fillStyle = '#cfd3ca';
+    for (let x = (moved % 0.5) - 0.5; x < LEN; x += 0.5) for (const y of [0.21, D - 0.21]) { g.beginPath(); g.arc(x + 0.25, y, 0.075, 0, 7); g.fill(); }
+    g.save(); g.beginPath(); g.rect(pen, 0, LEN, D); g.clip();
+    // Later paper is nearer to the machine, so time runs from right to left: each run is
+    // drawn mirrored in time and its text still reads from left to right.
+    for (let n = -2; n < 3; n++) {
+      const zero = pen + moved - n * PERIOD - S0;
+      if (zero < -PERIOD || zero - 4.2 * SEC > LEN) continue;
+      for (const s of STEPS) {
+        const x1 = zero - s.start * SEC, x0 = Math.max(pen, x1 - s.dur * SEC);
+        if (x1 <= pen) continue;
+        const y = LANE(s.lane) - 0.4;
+        g.fillStyle = s.color; g.fillRect(x0, y, x1 - x0, 0.8);
+        const whole = x1 - s.dur * SEC;
+        g.save(); g.beginPath(); g.rect(x0, y, x1 - x0, 0.8); g.clip();
+        g.fillStyle = C.ground; g.font = '500 0.32px Mono'; g.textBaseline = 'middle'; g.fillText(s.name, whole + 0.2, y + 0.42);
+        g.restore();
+      }
+      g.fillStyle = C.ink; g.fillRect(zero, 0.5, 0.035, D - 1);
+      g.fillStyle = C.muted; g.font = '400 0.27px Mono'; g.fillText('new run', zero + 0.14, 0.76);
+    }
+    g.restore();
+  });
+  paper.texture.generateMipmaps = true;
+  const strip = new THREE.Mesh(ribbon, new THREE.MeshBasicMaterial({ map: paper.texture, side: THREE.DoubleSide }));
+  strip.castShadow = true; strip.renderOrder = 1; scene.add(strip);
+  const rim = [];
+  for (const z of [-D / 2, D / 2]) for (let i = 0; i < SEG; i++) rim.push(...at((i / SEG) * LEN), z, ...at(((i + 1) / SEG) * LEN), z);
+  {
+    const { LineSegments2 } = await import('three/addons/lines/LineSegments2.js');
+    const { LineSegmentsGeometry } = await import('three/addons/lines/LineSegmentsGeometry.js');
+    const { edgeMaterial } = await import('./kit.js');
+    const g = new LineSegmentsGeometry(); g.setPositions(rim); scene.add(new LineSegments2(g, edgeMaterial(C.ink, 2.6)));
+  }
+  const inkShadow = shadowPlane(flat, D, 0.2); inkShadow.position.set((XA + XB) / 2, BED + 0.012, 0); inkShadow.renderOrder = 2; scene.add(inkShadow);
+
+  // The machine: a body with a sloped hood, and a bed under the paper.
+  const put = (b, x, y, z) => { b.position.set(x, y, z); scene.add(b); return b; };
+  const BW = 4.2, BD = D + 1.3;
+  put(box(BW, 4.9, BD, C.ink, DARK), XA - BW / 2 + 0.5, 0.15, 0);
+  put(box(XB - XA + 0.1, 0.3, BD, C.ground, { front: 0.9, side: 0.78 }), (XA + XB) / 2, BED - 0.2, 0);
+  put(box(XB - XA - 1.6, 1.0, BD - 0.5, C.ink, DARK), (XA + XB) / 2 - 0.8, BED - 0.85, 0);
+  for (const z of [-BD / 2 + 0.6, BD / 2 - 0.6]) put(box(0.42, 3.3, 0.42, C.ink, DARK), XB - 2.6, -0.45, z);
+  const cyl = (r, len, color, x, y, z, axis = 'z') => {
+    const geo = new THREE.CylinderGeometry(r, r, len, 48);
+    if (axis === 'z') geo.rotateX(Math.PI / 2);
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })), edges(geo, C.ink, 2.4, 40));
+    g.position.set(x, y, z); scene.add(g); return g;
+  };
+  const roller = cyl(R - 0.03, BD, '#d9ddd3', XB, BED - R, 0);
+  const spoke = box(0.12, R * 1.5, 0.04, C.ink, { edge: false }); spoke.position.z = BD / 2 + 0.03; roller.add(spoke);
+
+  const mark = sheet(3.2, 3.2, 200, (g) => {
+    g.scale(0.1, 0.1); g.strokeStyle = C.ground; g.lineWidth = 3.2; g.lineCap = 'round';
+    g.stroke(new Path2D('M24 6H13a10 10 0 0 0 0 20h11M24 12H13a4 4 0 0 0 0 8h11'));
+    g.fillStyle = C.ground; for (const y of [6, 20]) { g.beginPath(); g.arc(24, y, 2.2, 0, 7); g.fill(); }
+  });
+  const badge = decal(1.9, 1.9, mark.texture, { upright: true }); badge.position.set(XA - BW / 2 + 0.35, 0.6, BD / 2 + 0.02); badge.renderOrder = 4; scene.add(badge);
+
+  // Pens: one for each lane, on a rail across the paper.
+  put(box(0.34, 0.34, BD, C.ink, DARK), PEN_X - 0.9, BED + 1.25, 0);
+  for (const z of [-BD / 2 + 0.2, BD / 2 - 0.2]) put(box(0.34, 1.3, 0.34, C.ink, DARK), PEN_X - 0.9, BED + 0.6, z);
+  const pens = [0, 1, 2].map((lane) => {
+    const arm = new THREE.Group();
+    arm.position.set(PEN_X - 0.9, BED + 1.25, LANE(lane) - D / 2);
+    const bar = box(1.15, 0.16, 0.3, C.ground, { front: 0.86, side: 0.72, edgeWidth: 2.2 }); bar.position.x = 0.5;
+    const nib = (color) => { const g = new THREE.CylinderGeometry(0.17, 0.05, 0.95, 24); const n = new THREE.Group(); n.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })), edges(g, C.ink, 2.2, 40)); n.position.set(0.98, -0.42, 0); return n; };
+    const nibs = Object.fromEntries([C.llm, C.err, C.tool].map((c) => [c, nib(c)]));
+    arm.add(bar, ...Object.values(nibs)); scene.add(arm);
+    return { arm, nibs, lane };
+  });
+
+  // The tray at the front: the folded paper is the file.
+  const TX = XB + R, TRAY = 4.6;
+  const wall = (w, h, d, x, y, z) => put(box(w, h, d, C.ink, DARK), x, y, z);
+  const TY = -3.3;
+  wall(TRAY, 0.24, BD, TX, TY, 0); wall(TRAY, 1.5, 0.24, TX, TY + 0.6, BD / 2 - 0.12); wall(TRAY, 1.5, 0.24, TX, TY + 0.6, -BD / 2 + 0.12); wall(0.24, 1.5, BD, TX - TRAY / 2 + 0.12, TY + 0.6, 0); wall(0.24, 1.5, BD, TX + TRAY / 2 - 0.12, TY + 0.6, 0);
+  const name = decal(4.2, 1, sheet(4.2, 1, 170, (g) => { g.fillStyle = C.ground; g.font = '500 0.55px Mono'; g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillText('continua.db', 2.1, 0.52); }).texture, { upright: true });
+  name.position.set(TX, TY + 0.6, BD / 2 + 0.02); name.renderOrder = 4; scene.add(name);
+  // The last fold swings left and right while the paper comes down on it.
+  const FOLD = 3.4;
+  const pile = []; for (let i = 0; i < 7; i++) pile.push(put(box(FOLD, 0.13, D, C.paper, { front: 0.9, side: 0.8, edgeWidth: 1.8 }), TX, TY + 0.2 + i * 0.13, 0));
+  const top = TY + 0.2 + 7 * 0.13;
+  const swingGeo = new THREE.PlaneGeometry(1, 1, 24, 1);
+  const swing = new THREE.Mesh(swingGeo, new THREE.MeshBasicMaterial({ color: C.paper, side: THREE.DoubleSide })); scene.add(swing);
+  const floor = shadowPlane(120, 120, 0.13); floor.position.y = TY - 0.13; scene.add(floor);
+
+  // The cable that brings the calls of the agent.
+  const cable = new THREE.CatmullRomCurve3([[-9.0, -1.2, 1.2], [-10.6, -1.3, 1.6], [-11.8, -3.1, 2.6], [-13.8, -3.25, 1.4], [-17.5, -3.25, 3.4], [-24, -3.25, 2.2]].map((p) => new THREE.Vector3(...p)));
+  scene.add(new THREE.Mesh(new THREE.TubeGeometry(cable, 200, 0.13, 16), new THREE.MeshBasicMaterial({ color: C.ink })));
+  const beads = STEPS.map((s) => { const b = new THREE.Mesh(new THREE.SphereGeometry(0.3, 32, 24), new THREE.MeshBasicMaterial({ color: s.color })); scene.add(b); return b; });
+
+  window.frame = (t) => {
+    t = ((t % LOOP) + LOOP) % LOOP;
+    paper.paint(t + LOOP * 2);
+    roller.rotation.z = (-V * t) / R;
+    // The run seconds at which the pen is now: the pen reaches the run start S0 after the loop starts.
+    const sec = ((V * t - S0) / SEC);
+    pens.forEach(({ arm, nibs, lane }) => {
+      const mine = STEPS.filter((s) => s.lane === lane);
+      const now = mine.find((s) => sec > s.start - 0.12 && sec < s.start + s.dur);
+      const next = now ?? mine.find((s) => sec < s.start) ?? mine[0];
+      for (const [c, n] of Object.entries(nibs)) n.visible = c === next.color;
+      let lift = 1;
+      for (const s of mine) lift = Math.min(lift, 1 - inOut(span(sec, s.start - 0.12, s.start)) + inOut(span(sec, s.start + s.dur, s.start + s.dur + 0.14)));
+      const shake = next.color === C.err && now ? Math.sin(t * 74) * 0.02 * span(sec, 1.75, 2.2) : 0;
+      arm.rotation.z = clamp(lift) * 0.42 + shake;
+      arm.position.z = LANE(lane) - D / 2 + shake * 2;
+    });
+    STEPS.forEach((s, i) => {
+      const arrive = (S0 + s.start * SEC) / V - 0.18;
+      const k = span(t, arrive - 1.5, arrive);
+      const wrapped = arrive - 1.5 < 0 && t > LOOP + arrive - 1.5 ? span(t, LOOP + arrive - 1.5, LOOP + arrive) : k;
+      beads[i].visible = wrapped > 0 && wrapped < 1;
+      if (beads[i].visible) beads[i].position.copy(cable.getPointAt(1 - lerp(0.12, 1, wrapped)));
+    });
+    const sway = Math.sin((t / LOOP) * Math.PI * 2 * 3);
+    const bottom = at(LEN);
+    const sp = swingGeo.attributes.position;
+    for (let j = 0; j < 2; j++) for (let i = 0; i <= 24; i++) {
+      const k = i / 24, e = k * k * (3 - 2 * k);
+      sp.setXYZ(j * 25 + i, lerp(bottom[0], TX + sway * FOLD * 0.48, e), lerp(bottom[1], top + 0.02, 1 - (1 - k) ** 2), j ? D / 2 : -D / 2);
+    }
+    sp.needsUpdate = true;
+    // One slow camera move: near the pens, then back to the whole machine.
+    const near = 0.5 + 0.5 * Math.cos(((t - 4.4) / LOOP) * Math.PI * 2);
+    const k = inOut(near);
+    look(lerp(26, 38, k), lerp(30, 46, k), lerp(16.6, 8.4, k), lerp(-0.6, 0.9, k), lerp(-0.2, BED, k), lerp(0, 0.2, k));
+    draw();
+  };
+  window.ready = true;
+</script>
