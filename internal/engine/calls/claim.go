@@ -56,8 +56,12 @@ func Claim(
 		if _, err := engine.AwaitLiveness(ctx, c.ExecutorID); err != nil {
 			return Answer{}, err
 		}
+		supplied, err := prepareSupplied(ctx, engine, projectID, runID, seq)
+		if err != nil {
+			return Answer{}, err
+		}
 		var answer Answer
-		err := engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+		err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 			// In the transaction, as in begin: the claim can make a step run.
 			if engine.Liveness(c.ExecutorID) != supervisor.LivenessLive {
 				return notAttached(ctx, tx, c.ExecutorID)
@@ -72,9 +76,12 @@ func Claim(
 			if ended(&run) {
 				return runEnded(&run)
 			}
-			answer, err = claim(ctx, tx, engine, &run, seq, c)
+			answer, err = claim(ctx, tx, engine, &run, seq, c, supplied)
 			return err
 		})
+		if errors.Is(err, errSuppliedNow) {
+			continue
+		}
 		if err != nil {
 			return Answer{}, err
 		}
@@ -90,7 +97,7 @@ func Claim(
 }
 
 func claim(
-	ctx context.Context, tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Run, seq int64, c Claimant,
+	ctx context.Context, tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Run, seq int64, c Claimant, supplied *undo,
 ) (a Answer, err error) {
 	st, err := tx.Step(ctx, run.ID, seq)
 	if err != nil {
@@ -122,7 +129,7 @@ func claim(
 	}, true)
 	switch {
 	case st.Status == journal.StepStatusAwaitingGate, st.Status == journal.StepStatusInDoubt && st.GateID != nil:
-		a, err = b.decided(ctx, &st, holds)
+		a, err = b.decided(ctx, &st, holds, supplied)
 	case holds:
 		a, err = b.answerFor(ctx, &st)
 	default:
@@ -158,8 +165,8 @@ func (b *beginning) settled(ctx context.Context, st *journal.Step) (Answer, erro
 }
 
 // decided claims the decision on the gate of the step, or answers that there is none yet.
-// holds is true when the step is of the call.
-func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool) (Answer, error) {
+// holds is true when the step is of the call. supplied is the undo of prepareSupplied.
+func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool, supplied *undo) (Answer, error) {
 	gate, err := b.tx.Gate(ctx, *st.GateID)
 	if err != nil {
 		return Answer{}, err
@@ -183,6 +190,9 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool) (
 	case journal.GateStatusApproved:
 		verdict = gate.Decision.Verdict
 	}
+	if completesInDoubt(st, &gate) && supplied == nil {
+		return Answer{}, errSuppliedNow
+	}
 	if _, err := b.tx.UpdateGate(ctx, gate.ID, stored, func(g *journal.Gate) {
 		g.Status, g.ConsumedRunID, g.ConsumedSeq = journal.GateStatusConsumed, &st.RunID, &st.Seq
 	}); err != nil {
@@ -200,7 +210,7 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool) (
 	}
 	st.ExecutorID = &b.call.ExecutorID
 	if verdict == journal.GateVerdictUseRecorded || verdict == journal.GateVerdictSupplyResult {
-		return b.answered(ctx, st, &gate, holds)
+		return b.answered(ctx, st, &gate, holds, supplied)
 	}
 	if verdict == journal.GateVerdictGoLive {
 		b.run.ReplayReleased = true
@@ -229,8 +239,11 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool) (
 
 // answered gives the step the result that a user chose on its gate: the recorded one that the
 // step consumes since the decision (use_recorded), or one that the user supplied. A write in
-// doubt with a supplied result ran, so it is completed. The step of another gate did not.
-func (b *beginning) answered(ctx context.Context, st *journal.Step, gate *journal.Gate, holds bool) (Answer, error) {
+// doubt with a supplied result ran, so it is completed, with its undo. The step of another gate
+// did not run.
+func (b *beginning) answered(
+	ctx context.Context, st *journal.Step, gate *journal.Gate, holds bool, supplied *undo,
+) (Answer, error) {
 	now := b.tx.Now()
 	if gate.Decision.Verdict == journal.GateVerdictUseRecorded {
 		recorded, err := b.tx.Step(ctx, *st.SourceRunID, *st.SourceSeq)
@@ -240,8 +253,11 @@ func (b *beginning) answered(ctx context.Context, st *journal.Step, gate *journa
 		b.serves(st, &recorded)
 	} else {
 		status := journal.StepStatusReplayed
-		if st.Status == journal.StepStatusInDoubt {
+		if completesInDoubt(st, gate) {
 			status = journal.StepStatusCompleted
+			if err := supplied.record(ctx, b.tx, b.run, st); err != nil {
+				return Answer{}, err
+			}
 		}
 		st.Status, st.Output, st.Error, st.IsError = status, gate.Decision.SuppliedOutput, nil, false
 	}

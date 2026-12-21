@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
+	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
 )
 
@@ -208,28 +210,99 @@ func TestTheUndoOfAStepThatRanAgainWithOtherArguments(t *testing.T) {
 	assert.Equal(t, `{"id":7,"of":2}`, string(st.UndoSpec.Args.Value))
 }
 
+// doubtPolicy has the undo of undoPolicy for a tool that is not idempotent, so a write in doubt
+// waits for a decision.
+const doubtPolicy = `{"servers": {"github": {"tools": [
+	{"match": "merge", "undo": {"tool": "revert", "args": {"pr": "{{args.pr}}", "sha": "{{result.sha}}"}}}
+]}}}`
+
 // The undo of a call that a user approved with edits is for the edited arguments: those went
-// upstream. The claim of such an approval is #589, so the test writes its step.
+// upstream. They stay the arguments of the call when it was lost, and a user approves it again.
 func TestTheUndoUsesTheEditedArguments(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, shortGrace)
-	f.usePolicy(t, undoPolicy)
-	c := f.attach(t, "shim").mergeCall(`{"pr":1}`)
-	answer := f.begin(t, c)
-	edited, err := journal.PreparePayload(json.RawMessage(`{"pr":5}`))
-	require.NoError(t, err)
-	require.NoError(t, f.engine.WithTx(context.Background(), func(ctx context.Context, tx *journal.Tx) error {
-		ref, err := tx.PutPayload(ctx, edited)
-		if err != nil {
-			return err
+	for _, lost := range []bool{false, true} {
+		f := newFixture(t, shortGrace)
+		f.usePolicy(t, doubtPolicy)
+		f.record(t, f.attach(t, "recorder").mergeCall(`{"pr":1}`), merged)
+		f.replay(t, 0)
+		agent := f.attach(t, "agent")
+		c := agent.mergeCall(`{"pr":9}`)
+		answer := f.begin(t, c)
+		f.decide(t, &answer, gates.Decision{Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`{"pr":5}`)})
+		answer = f.claim(t, &answer, c)
+		if lost {
+			agent.die()
+			c = f.attach(t, "next").mergeCall(`{"pr":9}`)
+			answer = f.begin(t, c)
+			f.decide(t, &answer, gates.Decision{Verdict: journal.GateVerdictApprove})
+			answer = f.claim(t, &answer, c)
 		}
-		answer.Step.EffectiveInput = &ref
-		_, err = tx.UpdateStep(ctx, &answer.Step)
-		return err
-	}))
-	st := f.complete(t, &answer, c.ClientCallID, merged)
-	require.NotNil(t, st.UndoSpec)
-	assert.Equal(t, `{"pr":5,"sha":"abc"}`, string(st.UndoSpec.Args.Value))
+		assert.JSONEq(t, `{"pr":5}`, string(answer.Value))
+		st := f.complete(t, &answer, c.ClientCallID, merged)
+		require.NotNil(t, st.UndoSpec)
+		assert.Equal(t, `{"pr":5,"sha":"abc"}`, string(st.UndoSpec.Args.Value))
+	}
+}
+
+// A result that a user supplies for a write in doubt says that the write ran, so its undo is
+// stored. The decision can come before the claim, or while the claim waits.
+func TestASuppliedResultOfAWriteInDoubtStoresTheUndo(t *testing.T) {
+	t.Parallel()
+	supply := gates.Decision{Verdict: journal.GateVerdictSupplyResult, Result: json.RawMessage(merged)}
+	for _, waits := range []bool{false, true} {
+		for _, policy := range []bool{true, false} {
+			f := newFixture(t, shortGrace)
+			if policy {
+				f.usePolicy(t, doubtPolicy)
+			}
+			_, c, waiting := f.inDoubt(t, merge)
+			var answer calls.Answer
+			if waits {
+				claimed := make(chan error, 1)
+				go func() {
+					var err error
+					answer, err = calls.Claim(context.Background(), f.engine, f.project, f.run.ID, waiting.Step.Seq,
+						calls.Claimant{ClientCallID: c.ClientCallID, ExecutorID: c.ExecutorID}, 10*time.Second)
+					claimed <- err
+				}()
+				f.decide(t, &waiting, supply)
+				require.NoError(t, <-claimed)
+			} else {
+				f.decide(t, &waiting, supply)
+				answer = f.claim(t, &waiting, c)
+			}
+			assert.Equal(t, calls.ActionReplay, answer.Action)
+			assert.Equal(t, journal.StepStatusCompleted, answer.Step.Status)
+			if !policy {
+				requireNoUndo(t, &answer.Step)
+				continue
+			}
+			assert.Equal(t, journal.UndoStateAvailable, answer.Step.UndoState)
+			require.NotNil(t, answer.Step.UndoSpec)
+			assert.Equal(t, `{"pr":1,"sha":"abc"}`, string(answer.Step.UndoSpec.Args.Value))
+		}
+	}
+}
+
+// The step of a divergence gate did not run, so its supplied or recorded result has no undo.
+func TestADecidedResultOfACallThatDidNotRunHasNoUndo(t *testing.T) {
+	t.Parallel()
+	first := int64(1)
+	for _, decision := range []gates.Decision{
+		{Verdict: journal.GateVerdictSupplyResult, Result: json.RawMessage(merged)},
+		{Verdict: journal.GateVerdictUseRecorded, CandidateSeq: &first},
+	} {
+		f := newFixture(t, shortGrace)
+		f.usePolicy(t, doubtPolicy)
+		f.record(t, f.attach(t, "recorder").mergeCall(`{"pr":1}`), merged)
+		f.replay(t, 0)
+		c := f.attach(t, "agent").mergeCall(`{"pr":9}`)
+		waiting := f.begin(t, c)
+		f.decide(t, &waiting, decision)
+		answer := f.claim(t, &waiting, c)
+		assert.Equal(t, calls.ActionReplay, answer.Action)
+		requireNoUndo(t, &answer.Step)
+	}
 }
 
 // Large arguments of an undo are stored by hash, and retention keeps them while their step is
