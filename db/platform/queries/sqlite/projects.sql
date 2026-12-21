@@ -36,7 +36,69 @@ SET name = sqlc.arg(name), updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id)
 RETURNING *;
 
+-- name: DeleteOldSpans :execrows
+-- Deletes at most limit_count spans that the project's oldest limit_count traces had
+-- before the time. CROSS JOIN makes SQLite read those traces first: no index of spans has
+-- the project. The totals of a trace that keeps some of its spans do not change.
+DELETE FROM spans WHERE rowid IN (
+    SELECT s.rowid
+    FROM (
+        SELECT t.id FROM traces t
+        WHERE t.project_id = sqlc.arg(project_id) AND t.created_at < sqlc.arg(before)
+        ORDER BY COALESCE(t.start_time, t.server_received_at), t.id
+        LIMIT sqlc.arg(limit_count)
+    ) AS old
+    CROSS JOIN spans s ON s.trace_id = old.id
+    WHERE s.created_at < sqlc.arg(before)
+    LIMIT sqlc.arg(limit_count)
+);
+
+-- name: DeleteOldSpanEvents :execrows
+-- As DeleteOldSpans, for the events.
+DELETE FROM span_events WHERE rowid IN (
+    SELECT e.rowid
+    FROM (
+        SELECT t.id FROM traces t
+        WHERE t.project_id = sqlc.arg(project_id) AND t.created_at < sqlc.arg(before)
+        ORDER BY COALESCE(t.start_time, t.server_received_at), t.id
+        LIMIT sqlc.arg(limit_count)
+    ) AS old
+    CROSS JOIN span_events e ON e.trace_id = old.id
+    WHERE e.created_at < sqlc.arg(before)
+    LIMIT sqlc.arg(limit_count)
+);
+
+-- name: DeleteOldEmptyTraces :execrows
+-- Deletes those of the project's oldest limit_count traces that have no span and no event
+-- from before the time. What a trace got since goes with it. sqlc does not bind an argument
+-- inside EXISTS.
+DELETE FROM traces WHERE rowid IN (
+    SELECT old.rowid
+    FROM (
+        SELECT t.rowid, t.id FROM traces t
+        WHERE t.project_id = sqlc.arg(project_id) AND t.created_at < sqlc.arg(before)
+        ORDER BY COALESCE(t.start_time, t.server_received_at), t.id
+        LIMIT sqlc.arg(limit_count)
+    ) AS old
+    WHERE old.id NOT IN (SELECT s.trace_id FROM spans s WHERE s.trace_id = old.id AND s.created_at < sqlc.arg(before))
+      AND old.id NOT IN (SELECT e.trace_id FROM span_events e WHERE e.trace_id = old.id AND e.created_at < sqlc.arg(before))
+);
+
+-- name: DeleteOldSessions :execrows
+DELETE FROM sessions WHERE rowid IN (
+    SELECT s.rowid FROM sessions s
+    WHERE s.project_id = sqlc.arg(project_id) AND s.created_at < sqlc.arg(before)
+    LIMIT sqlc.arg(limit_count)
+);
+
+-- name: DeleteOldBatches :execrows
+DELETE FROM ingest_batches WHERE rowid IN (
+    SELECT b.rowid FROM ingest_batches b
+    WHERE b.project_id = sqlc.arg(project_id) AND b.created_at < sqlc.arg(before)
+    LIMIT sqlc.arg(limit_count)
+);
+
 -- name: DeleteProject :execrows
 -- The project's batches, sessions, traces, spans and events go with it, on a connection
--- with foreign_keys=ON.
+-- with foreign_keys=ON. SQLite reads every span and event of the file to find them.
 DELETE FROM projects WHERE id = ?;

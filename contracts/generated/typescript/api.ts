@@ -1419,9 +1419,14 @@ export interface paths {
         post?: never;
         /**
          * Delete a project and all its data
-         * @description Permanently deletes the project row. Associated traces, sessions, spans, and
-         *     payloads cascade via foreign keys. Deleting the project `default` removes its data;
+         * @description Permanently deletes the project and its traces, sessions, spans, events, and
+         *     payloads. Deleting the project `default` removes its data;
          *     the next request that names no project creates it again.
+         *
+         *     The SQLite store deletes the data in batches, so that ingest continues. Until the
+         *     answer, the project exists with less and less data, and what it gets in that time
+         *     is deleted too. If the request ends early, the project stays with the rest of its
+         *     data: send the request again to delete it.
          *
          */
         delete: operations["deleteProject"];

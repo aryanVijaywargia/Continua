@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
@@ -73,8 +74,13 @@ func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, id openap
 	writeJSON(w, http.StatusOK, projectToAPI(&project))
 }
 
-// DeleteProject removes a project and cascades its data via FK.
+// DeleteProject removes a project and its data.
 func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	// The delete of a large project can take longer than the server's WriteTimeout.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeProjectMutationError(w, err, "Failed to delete project")
+		return
+	}
 	if err := s.store.DeleteProject(r.Context(), id); err != nil {
 		writeProjectMutationError(w, err, "Failed to delete project")
 		return
