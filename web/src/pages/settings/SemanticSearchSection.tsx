@@ -9,7 +9,7 @@ import {
   type SemanticSettings,
   type SemanticSettingsUpdate,
 } from '../../api/client';
-import { AI_SETTINGS_KEY } from '../../components/ai/aiSetup';
+import { AI_SETTINGS_KEY, BASE_URL_EXAMPLES, useTypedKey } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { useAIEnabled } from '../../hooks/useAIEnabled';
 import { formatTokens } from '../../utils/format';
@@ -85,8 +85,6 @@ function SemanticSearchForm({
   onRefresh: () => void;
 }) {
   const [draft, setDraft] = useState<Draft>({});
-  // As in AISettingsForm, the new key lives only here until Save sends it.
-  const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
@@ -96,7 +94,12 @@ function SemanticSearchForm({
 
   const current = { ...settings, ...draft };
   const provider = settings.providers.find((p) => p.name === current.provider);
-  const savedProvider = current.provider === settings.provider;
+  // As in AISettingsForm.
+  const needsBaseURL = provider?.base_url === '';
+  const [apiKey, setApiKey] = useTypedKey(current.base_url, needsBaseURL);
+  const savedKey =
+    current.provider === settings.provider &&
+    (!needsBaseURL || current.base_url === settings.base_url);
   const dirty =
     apiKey.trim() !== '' ||
     (['enabled', 'provider', 'base_url', 'model'] as const).some((field) => current[field] !== settings[field]);
@@ -114,6 +117,7 @@ function SemanticSearchForm({
       base_url: saved ? settings.base_url : (defaults?.base_url ?? ''),
       model: saved ? settings.model : (defaults?.embedding_model ?? ''),
     });
+    setApiKey('');
   };
 
   const run = async (action: string, work: () => Promise<void>) => {
@@ -191,11 +195,12 @@ function SemanticSearchForm({
             <>
               <Field
                 label="Base URL"
-                note="A new URL keeps the index. Delete the index if the new server has other vectors for the same model name."
+                note={`${needsBaseURL ? `Example: ${BASE_URL_EXAMPLES[current.provider]}. ` : ''}A new URL keeps the index. Delete the index if the new server has other vectors for the same model name.`}
               >
                 {(control) => (
                   <input
                     {...control}
+                    required={needsBaseURL}
                     spellCheck={false}
                     value={current.base_url}
                     onChange={(event) => edit({ base_url: event.target.value })}
@@ -215,13 +220,15 @@ function SemanticSearchForm({
                   />
                 )}
               </Field>
-              {provider.needs_key ? (
+              {provider.needs_key || needsBaseURL ? (
                 <Field
                   label="API key"
                   note={
-                    savedProvider && settings.key_set
+                    savedKey && settings.key_set
                       ? 'A key is set.'
-                      : 'The AI features share one key for each provider.'
+                      : needsBaseURL
+                        ? 'The AI features share one key for each server of this provider.'
+                        : 'The AI features share one key for each provider.'
                   }
                 >
                   {(control) => (

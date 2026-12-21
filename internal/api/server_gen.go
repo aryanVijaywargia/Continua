@@ -789,13 +789,15 @@ type AIKeySource string
 
 // AIProviderInfo defines model for AIProviderInfo.
 type AIProviderInfo struct {
-	// BaseUrl The endpoint that the provider uses when none is configured.
+	// BaseUrl The endpoint that the provider uses when none is configured; empty for a provider that needs one, such as Azure OpenAI or a custom server.
 	BaseUrl string `json:"base_url"`
 
 	// EmbeddingModel The embedding model that the semantic search uses when none is configured.
 	EmbeddingModel *string `json:"embedding_model,omitempty"`
 	Name           string  `json:"name"`
-	NeedsKey       bool    `json:"needs_key"`
+
+	// NeedsKey Whether the provider needs an API key. A local or custom server can take one.
+	NeedsKey bool `json:"needs_key"`
 }
 
 // AIRun defines model for AIRun.

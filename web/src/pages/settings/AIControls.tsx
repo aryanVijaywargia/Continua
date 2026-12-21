@@ -14,9 +14,9 @@ function fieldClass(readOnly: boolean): string {
 
 /** The options of a provider select. */
 export function ProviderOptions({ providers }: { providers: AISettings['providers'] }) {
-  const options = (needsKey: boolean) =>
+  const options = (kind: 'hosted' | 'local' | 'custom') =>
     providers
-      .filter((p) => p.needs_key === needsKey)
+      .filter((p) => kind === (p.needs_key ? 'hosted' : p.base_url ? 'local' : 'custom'))
       .map((p) => (
         <option key={p.name} value={p.name}>
           {PROVIDER_LABELS[p.name] ?? p.name}
@@ -25,8 +25,9 @@ export function ProviderOptions({ providers }: { providers: AISettings['provider
   return (
     <>
       <option value="">None</option>
-      <optgroup label="Hosted, with your API key">{options(true)}</optgroup>
-      <optgroup label="Local endpoint">{options(false)}</optgroup>
+      <optgroup label="Hosted, with your API key">{options('hosted')}</optgroup>
+      <optgroup label="Local endpoint">{options('local')}</optgroup>
+      <optgroup label="Custom endpoint">{options('custom')}</optgroup>
     </>
   );
 }
@@ -53,7 +54,7 @@ export function Field({
       </label>
       {children({ id, className: fieldClass(readOnly), 'aria-describedby': note ? noteId : undefined })}
       {note ? (
-        <p id={noteId} className="m-0 text-[11px] text-fg-3">
+        <p id={noteId} className="m-0 break-words text-[11px] text-fg-3">
           {note}
         </p>
       ) : null}

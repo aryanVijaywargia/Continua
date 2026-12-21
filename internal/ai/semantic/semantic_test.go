@@ -41,9 +41,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	keyring.MockInit()
-	for _, name := range []string{"CONTINUA_AI_API_KEY", "OPENAI_API_KEY"} {
-		t.Setenv(name, "")
-	}
+	llmtest.ClearKeyEnv(t)
 	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "continua.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })

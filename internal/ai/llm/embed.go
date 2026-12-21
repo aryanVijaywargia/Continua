@@ -53,7 +53,7 @@ func NewEmbedder(cfg *Config) (Embedder, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !spec.Embeds() {
+	if !spec.Embeds {
 		return nil, fmt.Errorf("%s has no embedding models", spec.Name)
 	}
 	if cfg.Model == "" {
@@ -67,12 +67,15 @@ func NewEmbedder(cfg *Config) (Embedder, error) {
 	if spec.Name == "ollama" {
 		return &ollamaEmbedder{cfg: c}, nil
 	}
-	return &openAIEmbedder{cfg: c}, nil
+	return &openAIEmbedder{cfg: c, keyHeader: spec.Chat.KeyHeader}, nil
 }
 
-// openAIEmbedder calls POST /embeddings of the OpenAI API, which OpenRouter, LM Studio and
-// llama.cpp server have too.
-type openAIEmbedder struct{ cfg Config }
+// openAIEmbedder calls POST /embeddings of the OpenAI API, which every provider but Ollama
+// serves.
+type openAIEmbedder struct {
+	cfg       Config
+	keyHeader string // as in ChatSpec
+}
 
 func (e *openAIEmbedder) Embed(ctx context.Context, texts []string, query bool) (Embedding, error) {
 	body := map[string]any{"model": e.cfg.Model, "input": withTaskPrefix(e.cfg.Model, texts, query)}
@@ -88,7 +91,7 @@ func (e *openAIEmbedder) Embed(ctx context.Context, texts []string, query bool) 
 			PromptTokens int `json:"prompt_tokens"`
 		} `json:"usage"`
 	}
-	answered, err := postEmbed(ctx, e.cfg.BaseURL+"/embeddings", e.cfg.APIKey, body, &answer)
+	answered, err := postEmbed(ctx, e.cfg.BaseURL+"/embeddings", keyHeader(e.keyHeader, e.cfg.APIKey), body, &answer)
 	if err != nil {
 		return refusedEmbedding(answered, texts, answer.Usage.PromptTokens), err
 	}
@@ -112,7 +115,7 @@ func (e *ollamaEmbedder) Embed(ctx context.Context, texts []string, query bool) 
 	}
 	url := strings.TrimSuffix(e.cfg.BaseURL, "/v1") + "/api/embed"
 	body := map[string]any{"model": e.cfg.Model, "input": withTaskPrefix(e.cfg.Model, texts, query), "truncate": true}
-	answered, err := postEmbed(ctx, url, e.cfg.APIKey, body, &answer)
+	answered, err := postEmbed(ctx, url, keyHeader("", e.cfg.APIKey), body, &answer)
 	if err != nil {
 		return refusedEmbedding(answered, texts, answer.PromptEvalCount), err
 	}
@@ -190,7 +193,7 @@ func embedTokens(texts []string, tokens int) int {
 
 // postEmbed sends body as JSON and decodes the JSON answer. answered reports an answer
 // with a 2xx status, also when postEmbed cannot read it.
-func postEmbed(ctx context.Context, url, apiKey string, body, answer any) (answered bool, err error) {
+func postEmbed(ctx context.Context, url string, header http.Header, body, answer any) (answered bool, err error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return false, fmt.Errorf("encode the request: %w", err)
@@ -199,10 +202,8 @@ func postEmbed(ctx context.Context, url, apiKey string, body, answer any) (answe
 	if err != nil {
 		return false, fmt.Errorf("build the request: %w", err)
 	}
+	req.Header = header
 	req.Header.Set("Content-Type", "application/json")
-	if apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-	}
 	resp, err := httpClient().Do(req)
 	if err != nil {
 		return false, err

@@ -304,7 +304,9 @@ func TestSemanticSettings(t *testing.T) {
 	for i, provider := range settings.Providers {
 		providers[i] = provider.Name
 	}
-	assert.Equal(t, []string{"openai", "openrouter", "ollama", "lmstudio", "llamacpp"}, providers)
+	assert.Equal(t, []string{
+		"openai", "gemini", "mistral", "fireworks", "openrouter", "vercel", "huggingface", "azure", "ollama", "lmstudio", "llamacpp", "custom-openai",
+	}, providers)
 
 	status, answer := w.call(t, http.MethodPut, "/api/ai/semantic", `{"enabled":true}`, withHeaders{"X-Forwarded-For": "203.0.113.5"})
 	assert.Equal(t, http.StatusForbidden, status, answer)

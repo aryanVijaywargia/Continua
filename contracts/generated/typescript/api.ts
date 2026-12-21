@@ -1854,9 +1854,9 @@ export interface paths {
          *     semantic search.
          *
          *     `api_key` and `consent_host` are as in `PUT /api/ai/settings`, and both settings
-         *     share them: a provider has one key, and a host one consent. The variable
-         *     `CONTINUA_AI_API_KEY` counts here only when the chat model has the same provider and
-         *     endpoint.
+         *     share them: a provider has one key, or one for each server when it has no default
+         *     `base_url`, and a host has one consent. The variable `CONTINUA_AI_API_KEY` counts here
+         *     only when the chat model has the same provider and endpoint.
          *
          */
         put: operations["updateAISemantic"];
@@ -2133,8 +2133,9 @@ export interface components {
         };
         AIProviderInfo: {
             name: string;
-            /** @description The endpoint that the provider uses when none is configured. */
+            /** @description The endpoint that the provider uses when none is configured; empty for a provider that needs one, such as Azure OpenAI or a custom server. */
             base_url: string;
+            /** @description Whether the provider needs an API key. A local or custom server can take one. */
             needs_key: boolean;
             /** @description The embedding model that the semantic search uses when none is configured. */
             embedding_model?: string;

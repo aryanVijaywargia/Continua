@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
+
+	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
 )
 
 // TestMain swaps the OS keychain for go-keyring's in-memory mock: no test reads or
@@ -18,19 +20,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// clearKeyEnv unsets the variables that would win over a stored key.
-func clearKeyEnv(t *testing.T) {
-	t.Helper()
-	for _, name := range []string{"CONTINUA_AI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"} {
-		t.Setenv(name, "")
-	}
-}
-
 // The file comes before the keychain: it holds a key only when the keychain refused
 // the last set, so an older key may still sit in the keychain.
 func TestKeysLookInTheEnvironmentThenTheFileThenTheKeychain(t *testing.T) {
 	keyring.MockInit()
-	clearKeyEnv(t)
+	llmtest.ClearKeyEnv(t)
 	file := filepath.Join(t.TempDir(), "credentials.json")
 	require.NoError(t, os.WriteFile(file, []byte(`{"anthropic":"sk-ant-file"}`), 0o600))
 	require.NoError(t, keyring.Set("continua", "anthropic", "sk-ant-keychain-old"))
@@ -39,7 +33,7 @@ func TestKeysLookInTheEnvironmentThenTheFileThenTheKeychain(t *testing.T) {
 
 	get := func(provider string) (string, KeySource) {
 		t.Helper()
-		key, source, err := keys.get(provider, true)
+		key, source, err := keys.get(provider, "", true)
 		require.NoError(t, err)
 		return key, source
 	}
@@ -69,7 +63,7 @@ func TestKeysLookInTheEnvironmentThenTheFileThenTheKeychain(t *testing.T) {
 
 func TestKeysStoreInTheKeychain(t *testing.T) {
 	keyring.MockInit()
-	clearKeyEnv(t)
+	llmtest.ClearKeyEnv(t)
 	file := filepath.Join(t.TempDir(), "credentials.json")
 	require.NoError(t, os.WriteFile(file, []byte(`{"anthropic":"sk-ant-old"}`), 0o600))
 	keys := &keyStore{file: file}
@@ -87,7 +81,7 @@ func TestKeysStoreInTheKeychain(t *testing.T) {
 	require.NoError(t, keys.delete("anthropic"))
 	_, err = keyring.Get("continua", "anthropic")
 	require.ErrorIs(t, err, keyring.ErrNotFound)
-	key, source, err := keys.get("anthropic", true)
+	key, source, err := keys.get("anthropic", "", true)
 	require.NoError(t, err)
 	assert.Empty(t, key)
 	assert.Empty(t, source)
@@ -98,7 +92,7 @@ func TestKeysStoreInTheKeychain(t *testing.T) {
 func TestKeysFallBackToTheFileWithoutAKeychain(t *testing.T) {
 	keyring.MockInitWithError(errors.New("no secret service"))
 	t.Cleanup(keyring.MockInit)
-	clearKeyEnv(t)
+	llmtest.ClearKeyEnv(t)
 	file := filepath.Join(t.TempDir(), "home", ".continua", "credentials.json")
 	keys := &keyStore{file: file}
 
@@ -116,7 +110,7 @@ func TestKeysFallBackToTheFileWithoutAKeychain(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o700), dirInfo.Mode().Perm())
 
-	key, source, err := keys.get("openrouter", true)
+	key, source, err := keys.get("openrouter", "", true)
 	require.NoError(t, err)
 	assert.Equal(t, "sk-or-v1-abc", key)
 	assert.Equal(t, KeyFromFile, source)
@@ -133,7 +127,7 @@ func TestKeysSetChangesNothingWhenTheFileStays(t *testing.T) {
 	for name, old := range map[string]string{"no key in the keychain": "", "a key in the keychain": "sk-ant-keychain"} {
 		t.Run(name, func(t *testing.T) {
 			keyring.MockInit()
-			clearKeyEnv(t)
+			llmtest.ClearKeyEnv(t)
 			if old != "" {
 				require.NoError(t, keyring.Set("continua", "anthropic", old))
 			}
@@ -155,6 +149,6 @@ func TestKeysSetChangesNothingWhenTheFileStays(t *testing.T) {
 func TestKeysDeleteNothingWithoutAKeychain(t *testing.T) {
 	keyring.MockInitWithError(errors.New("no secret service"))
 	t.Cleanup(keyring.MockInit)
-	clearKeyEnv(t)
+	llmtest.ClearKeyEnv(t)
 	require.NoError(t, (&keyStore{file: filepath.Join(t.TempDir(), "credentials.json")}).delete("anthropic"))
 }
