@@ -118,9 +118,12 @@ func (s *Service) EmbeddingSettings(ctx context.Context, projectID uuid.UUID) (E
 	if settings.DailyTokenCap, err = dailyTokenCap(cfg.stored); err != nil || cfg.provider == "" {
 		return settings, err
 	}
-	key, _, err := s.keys.get(cfg.provider, cfg.baseURL, cfg.sharedKey)
-	settings.KeySet = key != ""
-	return settings, err
+	_, source, err := s.keys.get(cfg.provider, cfg.baseURL, cfg.sharedKey)
+	if err != nil && !errors.Is(err, ErrKeychain) {
+		return EmbeddingSettings{}, err
+	}
+	settings.KeySet = source != ""
+	return settings, nil
 }
 
 // UpdateEmbedding applies u. Like Update, it checks every field before it changes any.
@@ -180,7 +183,7 @@ func (s *Service) UpdateEmbedding(ctx context.Context, u EmbeddingUpdate) error 
 		}
 	}
 	if u.APIKey != nil {
-		if err := s.putKey(cfg.provider, cfg.baseURL, strings.TrimSpace(*u.APIKey), cfg.sharedKey); err != nil {
+		if err := s.putKey(ctx, cfg.provider, cfg.baseURL, strings.TrimSpace(*u.APIKey), cfg.sharedKey); err != nil {
 			return err
 		}
 	}

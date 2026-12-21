@@ -80,7 +80,8 @@ type AIConfig struct {
 	Model     string
 	FastModel string
 	// CredentialsFile is $CONTINUA_HOME/credentials.json, which holds the API keys on
-	// a machine without an OS keychain. It is set only when Enabled is.
+	// a machine without an OS keychain, and else the names of those in the keychain. It is
+	// set only when Enabled is.
 	CredentialsFile string
 }
 

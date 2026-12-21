@@ -1875,6 +1875,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the model providers and their API keys
+         * @description Returns the providers that the server supports, each key that the environment has or
+         *     that is stored, and a row without a key for a provider that is in use and has none. No
+         *     answer holds a key.
+         *
+         *     This does not read the OS keychain. The server notes in
+         *     `$CONTINUA_HOME/credentials.json` for which providers the keychain holds a key, without
+         *     the key. The note corrects itself each time that the server reads the key, and
+         *     `POST /api/ai/providers/check` corrects all of them.
+         *
+         */
+        get: operations["getAIProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/providers/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare the list of keys with the OS keychain
+         * @description Reads the OS keychain once for each provider, and for each server in the list, and
+         *     corrects the list. It finds a key that the list does not have, and drops one that is no
+         *     longer in the keychain. It does not find the key of a server of Azure OpenAI, Amazon
+         *     Bedrock or a custom endpoint that neither the list nor the settings name.
+         *
+         */
+        post: operations["checkAIProviders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/providers/{provider}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or delete the API key of one provider
+         * @description Stores the key as `PUT /api/ai/settings` does: in the OS keychain, or in
+         *     `$CONTINUA_HOME/credentials.json` (mode 0600) where no keychain exists. An empty
+         *     `api_key` deletes the stored key. The provider does not have to be the selected one,
+         *     and the request sends nothing to it.
+         *
+         */
+        put: operations["setAIProviderKey"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/semantic": {
         parameters: {
             query?: never;
@@ -2153,7 +2229,7 @@ export interface components {
              * @enum {string}
              */
             source?: "env" | "keychain" | "file";
-            /** @description The last 4 characters of the key. A key of 8 characters or fewer shows none. */
+            /** @description The last 4 characters of the key. A key of 8 characters or fewer shows none. In the list of the providers, a key in the OS keychain shows none until the server has read it once since its start. */
             last4?: string;
         };
         AICapabilities: {
@@ -2183,6 +2259,31 @@ export interface components {
             needs_key: boolean;
             /** @description The embedding model that the semantic search uses when none is configured. */
             embedding_model?: string;
+        };
+        AIProviders: {
+            providers: components["schemas"]["AIProviderInfo"][];
+            /** @description The keys, in the order of the `providers`. A provider without a default `base_url` has one for each server. */
+            keys: components["schemas"]["AIProviderKey"][];
+            /** @description Whether `CONTINUA_AI_API_KEY` is set. It is the key of the chat model, whatever its provider, and wins over the other keys there. */
+            env_chat_key: boolean;
+        };
+        AIProviderKey: {
+            provider: string;
+            /** @description The scheme, host and port that the key is for, when the provider has a key for each server; else empty. */
+            server: string;
+            api_key: components["schemas"]["AIKey"];
+            /** @description The variable that holds the key, when it comes from the environment. */
+            env_var?: string;
+            /** @description Whether the chat model uses this key, or needs one here. */
+            chat: boolean;
+            /** @description Whether the semantic search is on and uses this key, or needs one here. */
+            semantic: boolean;
+        };
+        AIProviderKeyUpdate: {
+            /** @description The new key; empty deletes the stored one. */
+            api_key: string;
+            /** @description The endpoint that the key is for. Only a provider without a default `base_url` takes it, and needs it. */
+            base_url?: string;
         };
         AISemanticSettings: {
             /** @description Whether the store has a semantic index. The Postgres store has none. */
@@ -4907,6 +5008,15 @@ export interface components {
         };
         /** @description The project has no such thread or run */
         AINotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The API key is in an OS keychain that is locked or refuses access, with code `keychain_failed`. The key stays there and in the list of the providers */
+        AIKeychain: {
             headers: {
                 [name: string]: unknown;
             };
@@ -7647,6 +7757,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["AIKeychain"];
         };
     };
     searchSpans: {
@@ -7746,6 +7857,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["AIKeychain"];
         };
     };
     queryAnalytics: {
@@ -8414,6 +8526,124 @@ export interface operations {
                 };
             };
             413: components["responses"]["AIBodyTooLarge"];
+            503: components["responses"]["AIKeychain"];
+        };
+    };
+    getAIProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The providers and the state of their keys */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIProviders"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    checkAIProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The providers and the state of their keys */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIProviders"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            403: components["responses"]["AIRemoteChange"];
+            503: components["responses"]["AIKeychain"];
+        };
+    };
+    setAIProviderKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the provider, one of the `providers` of the list. */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIProviderKeyUpdate"];
+            };
+        };
+        responses: {
+            /** @description The providers and the state of their keys */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIProviders"];
+                };
+            };
+            /** @description An unknown provider, or a base URL that is missing or cannot be used, with code `invalid_setting` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            403: components["responses"]["AIRemoteChange"];
+            /** @description The environment sets the key of this provider, with code `set_by_env` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["AIBodyTooLarge"];
+            503: components["responses"]["AIKeychain"];
         };
     };
     getAISemantic: {
@@ -8518,6 +8748,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["AIKeychain"];
         };
     };
     deleteAISemanticIndex: {
@@ -8627,6 +8858,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["AIKeychain"];
         };
     };
     listAIThreads: {
@@ -8797,7 +9029,9 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The server is stopping, with code `server_stopping` */
+            /** @description The server is stopping, with code `server_stopping`, or the API key is in an OS
+             *     keychain that is locked or refuses access (`keychain_failed`)
+             *      */
             503: {
                 headers: {
                     [name: string]: unknown;

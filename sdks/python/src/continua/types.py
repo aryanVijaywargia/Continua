@@ -30,7 +30,7 @@ class AIKey(BaseModel):
     )
     last4: str | None = Field(
         None,
-        description="The last 4 characters of the key. A key of 8 characters or fewer shows none.",
+        description="The last 4 characters of the key. A key of 8 characters or fewer shows none. In the list of the providers, a key in the OS keychain shows none until the server has read it once since its start.",
     )
 
 
@@ -73,6 +73,34 @@ class AIProviderInfo(BaseModel):
     embedding_model: str | None = Field(
         None,
         description="The embedding model that the semantic search uses when none is configured.",
+    )
+
+
+class AIProviderKey(BaseModel):
+    provider: str
+    server: str = Field(
+        ...,
+        description="The scheme, host and port that the key is for, when the provider has a key for each server; else empty.",
+    )
+    api_key: AIKey
+    env_var: str | None = Field(
+        None,
+        description="The variable that holds the key, when it comes from the environment.",
+    )
+    chat: bool = Field(
+        ..., description="Whether the chat model uses this key, or needs one here."
+    )
+    semantic: bool = Field(
+        ...,
+        description="Whether the semantic search is on and uses this key, or needs one here.",
+    )
+
+
+class AIProviderKeyUpdate(BaseModel):
+    api_key: str = Field(..., description="The new key; empty deletes the stored one.")
+    base_url: str | None = Field(
+        None,
+        description="The endpoint that the key is for. Only a provider without a default `base_url` takes it, and needs it.",
     )
 
 
@@ -2622,6 +2650,18 @@ class AISettings(BaseModel):
     )
     providers: list[AIProviderInfo] = Field(
         ..., description="The providers that the server supports."
+    )
+
+
+class AIProviders(BaseModel):
+    providers: list[AIProviderInfo]
+    keys: list[AIProviderKey] = Field(
+        ...,
+        description="The keys, in the order of the `providers`. A provider without a default `base_url` has one for each server.",
+    )
+    env_chat_key: bool = Field(
+        ...,
+        description="Whether `CONTINUA_AI_API_KEY` is set. It is the key of the chat model, whatever its provider, and wins over the other keys there.",
     )
 
 

@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AISettings, SemanticSettings, SemanticSettingsUpdate } from '../../api/client';
+import type { AIProviders, AISettings, SemanticSettings, SemanticSettingsUpdate } from '../../api/client';
 import { jsonResponse, readRequestUrl, renderTraceRoutes, type RequestInput } from '../testUtils';
 
 const PROJECT_ID = '123e4567-e89b-12d3-a456-426614174000';
@@ -74,7 +74,7 @@ const ON: SemanticSettings = {
 };
 
 /** A server whose PUT merges the body, and asks for consent for OpenAI until the body has it. */
-function fakeServer(settings: SemanticSettings | null) {
+function fakeServer(settings: SemanticSettings | null, aiSettings = AI_SETTINGS, keys: Partial<AIProviders> = {}) {
   let current = settings;
   const sent: { method: string; body?: SemanticSettingsUpdate }[] = [];
   vi.stubGlobal(
@@ -93,7 +93,10 @@ function fakeServer(settings: SemanticSettings | null) {
         return jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
       }
       if (url.pathname === '/api/ai/settings') {
-        return jsonResponse(AI_SETTINGS);
+        return jsonResponse(aiSettings);
+      }
+      if (url.pathname === '/api/ai/providers') {
+        return jsonResponse({ providers: OFF.providers, keys: [], env_chat_key: false, ...keys });
       }
       const method = init?.method ?? 'GET';
       if (method === 'PUT') {
@@ -146,7 +149,6 @@ describe('SemanticSearchSection', () => {
     await user.click(section.getByLabelText('Turn on semantic search for all projects'));
     await user.selectOptions(section.getByLabelText('Embedding provider'), 'OpenAI');
     expect(section.getByLabelText('Embedding model')).toHaveValue('text-embedding-3-small');
-    await user.type(section.getByLabelText('API key'), 'sk-test-continua-5678');
     await user.click(section.getByRole('button', { name: 'Save' }));
 
     const dialog = within(await screen.findByRole('dialog', { name: 'Send data to api.openai.com?' }));
@@ -158,11 +160,9 @@ describe('SemanticSearchSection', () => {
           provider: 'openai',
           base_url: 'https://api.openai.com/v1',
           model: 'text-embedding-3-small',
-          api_key: 'sk-test-continua-5678',
         },
       },
     ]);
-    expect(section.getByLabelText('API key')).toHaveValue('');
     await user.click(dialog.getByRole('button', { name: 'Cancel' }));
     expect(sent).toHaveLength(1);
 
@@ -178,12 +178,11 @@ describe('SemanticSearchSection', () => {
     expect(section.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
   });
 
-  it('needs a base URL for a custom endpoint, and takes a key', async () => {
+  it('needs a base URL for a custom endpoint', async () => {
     const user = userEvent.setup();
     const sent = fakeServer(OFF);
     const section = await renderSection();
     await user.selectOptions(section.getByLabelText('Embedding provider'), 'OpenAI-compatible');
-    expect(section.getByLabelText('API key')).toBeInTheDocument();
     await user.type(section.getByLabelText('Embedding model'), 'bge-m3');
     await user.click(section.getByRole('button', { name: 'Save' }));
     expect(section.getByLabelText('Base URL')).toBeInvalid();
@@ -191,23 +190,20 @@ describe('SemanticSearchSection', () => {
     expect(section.getByLabelText('Base URL')).toHaveAccessibleDescription(
       /^Example: https:\/\/models\.example\.com\/v1\. A new URL/
     );
-    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(/each server/);
+    expect(section.getByRole('group', { name: 'API key' })).toHaveTextContent(/each server/);
   });
 
-  it('drops a typed key for another provider or another server', async () => {
+  it('uses CONTINUA_AI_API_KEY only for the server of the chat model', async () => {
     const user = userEvent.setup();
-    fakeServer(OFF);
+    const chat = { ...AI_SETTINGS, provider: 'openai', base_url: 'https://api.openai.com/v1' };
+    fakeServer(OFF, chat, { env_chat_key: true });
     const section = await renderSection();
-    const provider = section.getByLabelText('Embedding provider');
-    await user.selectOptions(provider, 'OpenAI');
-    await user.type(section.getByLabelText('API key'), 'openai-key');
-    await user.selectOptions(provider, 'OpenAI-compatible');
-    expect(section.getByLabelText('API key')).toHaveValue('');
-
-    await user.type(section.getByLabelText('Base URL'), 'https://one.example.com');
-    await user.type(section.getByLabelText('API key'), 'key-of-one');
-    await user.type(section.getByLabelText('Base URL'), ':8443');
-    expect(section.getByLabelText('API key')).toHaveValue('');
+    await user.selectOptions(section.getByLabelText('Embedding provider'), 'OpenAI');
+    const state = section.getByRole('group', { name: 'API key' });
+    await waitFor(() => expect(state).toHaveTextContent('Set by CONTINUA_AI_API_KEY'));
+    await user.type(section.getByLabelText('Base URL'), '/other');
+    expect(state).toHaveTextContent('No key yet.');
+    expect(section.getByRole('button', { name: 'Add key' })).toBeInTheDocument();
   });
 
   it('shows why the index stopped, and deletes it after a confirmation', async () => {
