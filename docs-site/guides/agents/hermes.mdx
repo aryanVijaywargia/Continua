@@ -8,9 +8,8 @@ before it goes to the server. Continua does not record the built-in tools and th
 of Hermes: see [What Continua records](/guides/agents/coverage).
 
 <Warning>
-  Not yet verified end to end. Hermes is not installed on the machine of our tests, so this
-  guide follows the MCP documentation of Hermes, and the probes of the
-  [coverage page](/guides/agents/coverage#test-results-with-a-real-agent) did not run on it.
+  Verified end to end with Hermes 0.20.1 on Linux on 2026-12-22, with a scripted model: see the
+  [test results](/guides/agents/coverage#test-results-with-hermes).
   `continua mcp wrap`, `continua run` and the HTTP front at `/mcp/` are on `main` and are not
   in release 0.2.0: until the next release, build `continua` from source, as
   [Installation](/guides/installation#built-binary) shows.
@@ -48,7 +47,8 @@ of Hermes: see [What Continua records](/guides/agents/coverage).
   <Step title="Load the server">
     Run `/reload mcp` in Hermes, or restart it. `hermes mcp list` lists the servers, and
     `hermes mcp test files` checks the connection. The tools of the server have names such as
-    `mcp_files_write_file`.
+    `mcp__files__write_file`. Hermes can hide them from the model behind its tools `tool_search`
+    and `tool_call`; Continua records the real tool, not `tool_call`.
   </Step>
   <Step title="See the run">
     Ask Hermes to use a tool of `files`. On the **Runs** page, the run has a step for each MCP
@@ -75,9 +75,13 @@ server reads `DOCS_TOKEN` from its own environment. When the `continua` server r
 needs `Authorization: Bearer <token>`. Continua does not send this header to the MCP server. Add it to the server:
 `headers: { Authorization: "Bearer ${CONTINUA_AUTH_TOKEN}" }`.
 
-The front ends a session after 10 minutes without a request. The Hermes documentation says
-that a write tool whose session expired gets the outcome `outcome_uncertain`, so the first
-write after a quiet time can fail. Make the call again.
+Hermes sends a `ping` every 3 minutes (`keepalive_interval`), so the front does not end the
+session of a quiet Hermes. After a restart of Continua, Hermes opens a new session by itself, and
+the next call works.
+
+When Continua stops **during** a call through the front, Hermes does not see it: it waits for its
+whole `timeout`, and then the model gets `MCP call timed out`. The step is `in_doubt`. Use the shim
+for writes that must live through a restart of Continua.
 
 ## Which run a call goes to
 
@@ -95,10 +99,21 @@ Hermes can run as a long-lived gateway. Continua finds the run of each call by
 - **Through the front with a run key** in the URL, for example
   `http://127.0.0.1:8080/mcp/r/ticket-7/docs`, all sessions on this URL are one run. After a
   restart of Hermes, a call that already ran gets its recorded result and does not run again.
-  This holds for MCP 2025-11-25 and earlier. With MCP 2026-07-28 a client has no session, so
-  Hermes started again within 10 minutes is the same agent process to Continua, and an equal
-  call runs again. We do not know which MCP version Hermes uses.
+  Hermes 0.20.1 uses MCP 2025-11-25, for which this holds.
 
-Hermes waits 300 seconds for a tool call by default (`timeout` of the server). A call that may
-have run, but whose result is lost, is denied in its run, with a message that tells the model
-to check and to ask you.
+## Slow tools
+
+Hermes waits 300 seconds for a tool call by default (`timeout` of the server). Then the model gets
+an error, but Hermes does not tell the MCP server that it gave up, so the call goes on. If the model
+makes the same call again, a write can run twice
+([#780](https://github.com/aryanVijaywargia/Continua/issues/780)). Set a `timeout` that is longer
+than your slowest tool:
+
+```yaml
+mcp_servers:
+  files:
+    timeout: 1800
+```
+
+A call that may have run, but whose result is lost, does not run again in its run: the model gets a
+message that tells it to check and to ask you.

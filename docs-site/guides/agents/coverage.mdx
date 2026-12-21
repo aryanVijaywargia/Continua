@@ -57,7 +57,7 @@ What a recorded call gives you today:
   enforce its verdicts yet: it opens no approval gate, denies no call and trusts no read-only
   tool.
 
-## Test results with a real agent
+## Test results with Claude Code
 
 We ran the prototype probes of the engine design (P1 to P5 and P7) on Claude Code 2.1.350,
 headless (`claude -p --model haiku`), on macOS, on 2026-12-19. The MCP server was a toy
@@ -94,9 +94,38 @@ P7, the client facts of Claude Code 2.1.350:
 | A server restart during an HTTP call | the model sees "MCP server "NAME" connection closed before the tool call was answered. The tool may have run: check whether it did before running it again." |
 | A shim killed with `kill -9` | the model sees `Connection closed`, but only when the MCP server ends too: on macOS the server stays alive, and Claude Code waited 3 minutes for it in our test ([#750](https://github.com/aryanVijaywargia/Continua/issues/750)) |
 
+## Test results with Hermes
+
+We ran the same probes on Hermes 0.20.1 (MCP Python SDK 1.28.1), in its Docker image on Linux, on
+2026-12-22. A scripted model made the tool calls, so the results show what Hermes and Continua do,
+and not what a real model decides after an error.
+
+| Probe | Shim (stdio) | Front (HTTP) |
+| --- | --- | --- |
+| P1 capture | pass: 3 calls, 3 steps, 1 write | pass: 2 calls, 2 steps, 2 writes |
+| P2 Continua killed during a call | pass: the call returned its result, no error; 1 write | fail by design: the model saw `MCP call timed out` after 300 s; step `in_doubt`; 1 write |
+| P2 Continua restarted between two calls | not run | pass: Hermes opened a new session, and the call ran once |
+| P3 agent killed, then started again in the same `continua run` | pass: the first write got its recorded result; the call that was cut off is `in_doubt`, and did not run again | not run |
+| P4 the same task again | pass in a fork: 3 of 3 steps replayed, 0 new writes; a changed write opened a gate and did not run | pass with a run key: 2 recorded results, 1 new write for the new line |
+| P5 shim killed after the upstream call | pass: step `in_doubt`; Hermes did not repeat the call by itself; 1 write | not applicable |
+| The same task twice in one Hermes gateway | the writes ran again, in the same run | not run |
+| The same task in one Hermes gateway after 10 quiet minutes | a new run | not run |
+
+P7, the client facts of Hermes 0.20.1:
+
+| Fact | Value |
+| --- | --- |
+| MCP version that it asks for | `2025-11-25`, over stdio and over HTTP |
+| `_meta` on `tools/call` | none: no progress token, no `traceparent` |
+| Environment of a stdio server | only the `env` of the server and a few safe variables: `CONTINUA_RUN_ID` does not reach the server, and `continua run` finds the run by its processes |
+| Hold of a call | no cut in 240 s, the length of our test, also across a restart of Continua (stdio). Hermes ends a call after its `timeout`, 300 s by default |
+| Progress messages | they cannot make the wait longer, because Hermes sends no token for them |
+| After its timeout | the model sees `MCP call timed out after 300.0s`. Hermes sends no `notifications/cancelled`, so an equal call at once can run a write twice ([#780](https://github.com/aryanVijaywargia/Continua/issues/780)) |
+| Quiet sessions | a `ping` every 180 s |
+| Calls to one server | one at a time |
+| A shim killed with `kill -9` | the model sees `Connection closed` in about 1 second |
+
 ## Agents we did not test
 
-Hermes and OpenClaw are not installed on the machine of these tests, so the probes did not
-run on them. The exit rule of the design needs P1 to P5 on Hermes or OpenClaw too, so that
-part is open. We did not run Cursor end to end either. Their guides follow the official
-documentation of each agent, and say so.
+OpenClaw and Cursor are not installed on the machines of these tests. Their guides follow the
+official documentation of each agent, and say so.
