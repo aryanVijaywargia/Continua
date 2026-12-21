@@ -27,6 +27,7 @@ import {
   resetTestEntityCounter,
 } from '../test/traceFixtures';
 import { EngineRunsPage } from './EngineRunsPage';
+import { CompareRunsPage } from './journalRuns/CompareRunsPage';
 import { TraceDetailPage } from './TraceDetailPage';
 import { SessionComparePage } from './SessionComparePage';
 import { SessionDetailPage } from './SessionDetailPage';
@@ -384,6 +385,7 @@ export function renderTraceRoutes(
       { path: '/sessions/:id', element: <SessionDetailPage /> },
       { path: '/sessions/:id/compare', element: <SessionComparePage /> },
       { path: '/engine/runs', element: <EngineRunsPage /> },
+      { path: '/engine/runs/compare', element: <CompareRunsPage /> },
       { path: '/settings', element: <SettingsPage /> },
       { path: '/investigate/:threadId?', element: <InvestigateRoute /> },
     ],

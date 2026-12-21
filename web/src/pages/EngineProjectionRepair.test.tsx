@@ -249,6 +249,7 @@ describe('EngineProjectionRepair', () => {
       );
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Repair 2 projections' })).toHaveFocus();
     expect(backfillCalls().filter((call) => requestBody(call).dry_run === false)).toHaveLength(1);
     expect(
       screen.getByText('The repair completed. It requested repair for 2 runs.')
@@ -340,6 +341,7 @@ describe('EngineProjectionRepair', () => {
     await user.keyboard('{Escape}');
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Repair 2 projections' })).toHaveFocus();
     expect(backfillCalls()).toHaveLength(1);
   });
 

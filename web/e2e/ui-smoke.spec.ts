@@ -1148,6 +1148,50 @@ test('starts an engine run from the live definition picker', async ({ page }, te
   );
 });
 
+test('keeps the focus in a dialog, also while its buttons are disabled', async ({ page }) => {
+  await bootstrapConsole(page);
+  await mockApiRoutes(page);
+  await mockEngineRoutes(page);
+  let answerCancel = () => {};
+  await page.route(`**/v1/engine/runs/${QUARANTINED_ENGINE_RUN_ID}/cancel?*`, async (route) => {
+    await new Promise<void>((resolve) => (answerCancel = resolve));
+    await fulfillJson(route, { code: 'conflict', message: 'The run has ended.' }, 409);
+  });
+  await page.goto(`/traces/${QUARANTINED_ENGINE_TRACE_ID}?project_id=${PRIMARY_PROJECT_ID}`);
+  await page.getByRole('tab', { name: 'Engine', exact: true }).click();
+  const opener = page.getByRole('button', { name: 'Cancel', exact: true });
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: 'Cancel run' });
+  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  const confirm = dialog.getByRole('button', { name: 'Confirm cancel' });
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+
+  await confirm.click();
+  await expect(close).toBeDisabled();
+  await page.keyboard.press('Tab');
+  await expect(dialog).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog).toBeFocused();
+
+  answerCancel();
+  await expect(close).toBeEnabled();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  await opener.click();
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
+
 test('keeps the chosen theme across console reloads', async ({ page }, testInfo) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await mockApiRoutes(page);

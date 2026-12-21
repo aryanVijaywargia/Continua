@@ -1054,7 +1054,7 @@ paths:
         name: list_runs
         readOnly: true
         maxResultBytes: 24000
-        description: 'List the engine runs of the project, newest first. An engine run is the journal of the calls that one agent or program made through Continua, and it has one trace. Filters: status, ended, created_from, origin and exact name. Returns the metadata of each run: id, trace_id, session_id, name, status, origin, mode, times, error, url and step_counts (the number of its calls, of the failed ones and of the ones in doubt), and no output, launch or tool catalog. Page with limit and offset; a page cut to fit has next_offset. Then read one run with get_run_digest.'
+        description: 'List the engine runs of the project, newest first. An engine run is the journal of the calls that one agent or program made through Continua, and it has one trace. Filters: status, ended, created_from, origin, exact name and source_run_id (the forks of a run). Returns the metadata of each run: id, trace_id, session_id, name, status, origin, mode, times, error, url and step_counts (the number of its calls, of the failed ones and of the ones in doubt), and no output, launch or tool catalog. Page with limit and offset; a page cut to fit has next_offset. Then read one run with get_run_digest.'
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
         - name: status
@@ -1072,6 +1072,12 @@ paths:
           description: Filter by the exact name of the run.
           schema:
             type: string
+        - name: source_run_id
+          in: query
+          description: Keep the forks and replay runs of this run.
+          schema:
+            type: string
+            format: uuid
         - name: created_from
           in: query
           description: Keep the runs created at or after this time.
@@ -8965,9 +8971,9 @@ components:
         - GateKindInDoubt
       description: |
         `approval`: the policy asks for an approval. `divergence`: a write of a replay that
-        its recording does not have. `in_doubt`: a write that may have run and has no
-        result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
-        the result arrives before a decision.
+        the replay set has no recorded result for. `in_doubt`: a write that may have run and
+        has no result; the gate is on that step, which stays `in_doubt`, and is `cancelled`
+        when the result arrives before a decision.
     GateStatus:
       type: string
       enum:

@@ -95,6 +95,10 @@ func TestAReplayServesTheRecordedResults(t *testing.T) {
 		assert.Equal(t, "completed", span.Status)
 		assert.NotNil(t, span.EndTime)
 		assert.True(t, span.HasOutput)
+		// A replayed step adds nothing to the cost of the fork (the compare view shows it).
+		require.NotNil(t, span.TotalCost)
+		assert.Zero(t, *span.TotalCost)
+		assert.Nil(t, span.PromptTokens)
 	}
 }
 

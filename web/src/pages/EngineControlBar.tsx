@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
@@ -15,6 +15,7 @@ import {
   type EngineRunSummary,
   type JsonValue,
 } from '../api/client';
+import { Dialog } from '../components/ui/Dialog';
 
 type EngineAction =
   | 'signal'
@@ -145,6 +146,7 @@ export function EngineRunControls({
   traceId: string;
 }) {
   const queryClient = useQueryClient();
+  const actionsRef = useRef<HTMLDivElement>(null);
   const [pendingAction, setPendingAction] = useState<EngineAction | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [isSignalModalOpen, setIsSignalModalOpen] = useState(false);
@@ -365,16 +367,24 @@ export function EngineRunControls({
 
   return (
     <>
-      {children({
-        busy: isBusy,
-        pendingAction,
-        enabled,
-        openSignal: () => setIsSignalModalOpen(true),
-        confirm: setConfirmAction,
-        suspend: () => void handleSuspend(),
-        resume: () => void handleResume(),
-        repair: () => void handleRepair(),
-      })}
+      <div
+        ref={actionsRef}
+        role="group"
+        aria-label="Engine run actions"
+        tabIndex={-1}
+        className="outline-none"
+      >
+        {children({
+          busy: isBusy,
+          pendingAction,
+          enabled,
+          openSignal: () => setIsSignalModalOpen(true),
+          confirm: setConfirmAction,
+          suspend: () => void handleSuspend(),
+          resume: () => void handleResume(),
+          repair: () => void handleRepair(),
+        })}
+      </div>
 
       {isBusy ? (
         <div className="mt-3 rounded-[3px] border border-line bg-code px-3 py-2 text-xs text-fg-2">
@@ -389,6 +399,7 @@ export function EngineRunControls({
       {isSignalModalOpen ? (
         <ModalShell
           title="Send signal"
+          returnFocusRef={actionsRef}
           description="Signal names are required. Payload is optional JSON."
           onClose={() => {
             if (!isBusy) {
@@ -406,6 +417,7 @@ export function EngineRunControls({
               </label>
               <input
                 id="engine-signal-name"
+                autoFocus
                 type="text"
                 value={signalName}
                 onChange={(event) => setSignalName(event.target.value)}
@@ -471,6 +483,7 @@ export function EngineRunControls({
         <ModalShell
           title={confirmDialogTitle(confirmAction)}
           description={confirmDialogDescription(confirmAction)}
+          returnFocusRef={actionsRef}
           onClose={() => {
             if (!isBusy) {
               setConfirmAction(null);
@@ -529,6 +542,7 @@ export function EngineRunControls({
 
             <div className="flex flex-wrap justify-end gap-2">
               <button
+                autoFocus
                 type="button"
                 onClick={() => {
                   setConfirmAction(null);
@@ -605,42 +619,40 @@ function ModalShell({
   title,
   description,
   onClose,
+  returnFocusRef,
   children,
 }: {
   title: string;
   description: string;
   onClose: () => void;
+  returnFocusRef: RefObject<HTMLElement>;
   children: ReactNode;
 }) {
+  const descriptionId = useId();
   return (
-    <div className="app-overlay-enter fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4">
-      <button
-        type="button"
-        aria-label={`Close ${title.toLowerCase()} dialog`}
-        className="absolute inset-0"
-        onClick={onClose}
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="relative z-10 w-full max-w-xl rounded-[3px] border border-line-strong bg-panel p-5 shadow-xl"
-      >
-        <div className="mb-4">
-          <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-3">
-            Engine action
-          </div>
-          <h3 className="mt-1.5 font-condensed text-lg font-semibold text-fg">
-            {title}
-          </h3>
-          <p className="mt-1.5 text-sm leading-6 text-fg-2">
-            {description}
-          </p>
+    <Dialog
+      closeOnBackdrop
+      describedBy={descriptionId}
+      label={title}
+      overlayClassName="app-overlay-enter fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4"
+      className="w-full max-w-xl rounded-[3px] border border-line-strong bg-panel p-5 shadow-xl"
+      returnFocusRef={returnFocusRef}
+      onClose={onClose}
+    >
+      <div className="mb-4">
+        <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-3">
+          Engine action
         </div>
-
-        {children}
+        <h3 className="mt-1.5 font-condensed text-lg font-semibold text-fg">
+          {title}
+        </h3>
+        <p id={descriptionId} className="mt-1.5 text-sm leading-6 text-fg-2">
+          {description}
+        </p>
       </div>
-    </div>
+
+      {children}
+    </Dialog>
   );
 }
 

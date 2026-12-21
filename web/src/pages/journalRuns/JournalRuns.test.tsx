@@ -151,6 +151,9 @@ function serve(
     if (url.pathname === '/v1/engine/health') {
       return jsonResponse({ code: 'engine_unavailable', message: 'No engine.' }, 501);
     }
+    if (url.searchParams.has('source_run_id')) {
+      return jsonResponse({ runs: [], total: 0 });
+    }
     if (url.pathname === '/v1/runs') {
       return overrides.runs?.(url) ?? jsonResponse({ runs: LISTED_RUNS, total: 2 });
     }

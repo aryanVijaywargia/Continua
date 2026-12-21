@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useId, type ReactNode } from 'react';
+import { useId, type ReactNode, type RefObject } from 'react';
 import { Lock, ShieldAlert, X } from 'lucide-react';
 import { fetchProjects, type AISettings } from '../../api/client';
 import { PROVIDER_LABELS } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
+import { Dialog } from '../../components/ui/Dialog';
 
 function fieldClass(readOnly: boolean): string {
   return `h-8 w-full min-w-0 rounded-[3px] border border-line-strong px-2 font-mono text-[13px] outline-none focus-visible:border-accent ${
@@ -76,6 +77,7 @@ export function ConsentDialog({
   keySender,
   projectId,
   redact,
+  returnFocusRef,
   onAccept,
   onCancel,
 }: {
@@ -85,10 +87,11 @@ export function ConsentDialog({
   keySender?: string;
   projectId?: string;
   redact: boolean;
+  returnFocusRef?: RefObject<HTMLElement>;
   onAccept: () => void;
   onCancel: () => void;
 }) {
-  const titleId = useId();
+  const textId = useId();
   const projectsQuery = useQuery({ queryKey: ['projects'], queryFn: fetchProjects });
   const projectName =
     projectsQuery.data?.projects.find((project) => project.id === projectId)?.name ??
@@ -96,30 +99,20 @@ export function ConsentDialog({
   const hostName = <span className="font-mono text-fg">{host}</span>;
   const project = <span className="font-semibold text-fg">{projectName}</span>;
 
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [onCancel]);
-
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="w-full max-w-md rounded-[3px] border border-line-strong bg-panel text-fg shadow-2xl"
-      >
-        <div className="flex items-start gap-3 border-b border-line px-5 py-4">
-          <ShieldAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
-          <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="m-0 text-[15px] font-semibold">
-              Send data to {host}?
-            </h2>
+    <Dialog
+      describedBy={textId}
+      label={`Send data to ${host}?`}
+      overlayClassName="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4"
+      className="w-full max-w-md rounded-[3px] border border-line-strong bg-panel text-fg shadow-2xl"
+      returnFocusRef={returnFocusRef}
+      onClose={onCancel}
+    >
+      <div className="flex items-start gap-3 border-b border-line px-5 py-4">
+        <ShieldAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
+        <div className="min-w-0 flex-1">
+          <h2 className="m-0 text-[15px] font-semibold">Send data to {host}?</h2>
+          <div id={textId}>
             {keySender ? (
               <p className="m-0 mt-1.5 text-[13px] text-fg-2">
                 {keySender} sends your API key to {hostName}.
@@ -135,24 +128,24 @@ export function ConsentDialog({
                 : `Redaction is off for ${projectName}.`}
             </p>
           </div>
-          <button
-            type="button"
-            aria-label="Close"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:bg-hover hover:text-fg"
-            onClick={onCancel}
-          >
-            <X aria-hidden="true" className="h-3.5 w-3.5" />
-          </button>
         </div>
-        <div className="flex justify-end gap-2 px-5 py-3.5">
-          <Btn autoFocus kind="secondary" type="button" onClick={onCancel}>
-            Cancel
-          </Btn>
-          <Btn kind="primary" type="button" onClick={onAccept}>
-            {acceptLabel}
-          </Btn>
-        </div>
+        <button
+          type="button"
+          aria-label="Close"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:bg-hover hover:text-fg"
+          onClick={onCancel}
+        >
+          <X aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
       </div>
-    </div>
+      <div className="flex justify-end gap-2 px-5 py-3.5">
+        <Btn autoFocus kind="secondary" type="button" onClick={onCancel}>
+          Cancel
+        </Btn>
+        <Btn kind="primary" type="button" onClick={onAccept}>
+          {acceptLabel}
+        </Btn>
+      </div>
+    </Dialog>
   );
 }

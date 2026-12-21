@@ -106,6 +106,8 @@ func (s *Server) CreateRun(w http.ResponseWriter, r *http.Request) {
 }
 
 // ListRuns implements ServerInterface.
+//
+//nolint:gocritic // Signature is generated from the OpenAPI contract.
 func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRunsParams) {
 	reads, projectID, ok := s.journalReads(w, r)
 	if !ok {
@@ -124,7 +126,8 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 	limit, offset := normalizePagination(params.Limit, params.Offset)
 	list, err := reads.ListRuns(r.Context(), journal.RunFilter{
 		ProjectID: projectID, Status: (*journal.RunStatus)(params.Status), Origin: (*journal.RunOrigin)(params.Origin),
-		Name: params.Name, CreatedFrom: params.CreatedFrom, Ended: params.Ended, Limit: int(limit), Offset: int(offset),
+		Name: params.Name, SourceRunID: params.SourceRunId, CreatedFrom: params.CreatedFrom, Ended: params.Ended,
+		Limit: int(limit), Offset: int(offset),
 	})
 	if err != nil {
 		writeEngineV2Error(w, r, err)

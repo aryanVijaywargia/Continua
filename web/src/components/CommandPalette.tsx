@@ -3,11 +3,12 @@ import {
   useEffect,
   useId,
   useMemo,
-  useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { shortcutLabel } from '../utils/platform';
+import { Dialog } from './ui/Dialog';
+import { isModalOpen } from './ui/modal';
 
 export interface CommandPaletteCommand {
   id: string;
@@ -26,8 +27,6 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
   const listboxId = useId();
   const shortcutHint = shortcutLabel('K');
   const filteredCommands = useMemo(() => {
@@ -49,30 +48,15 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
     return textCommand ? [...matches, textCommand(query.trim())] : matches;
   }, [commands, query, textCommand]);
 
-  /** Closes without a command, so the user goes on where the palette opened. */
-  const dismiss = () => {
-    setIsOpen(false);
-    openerRef.current?.focus();
-  };
-
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        if (!isOpen && shouldSuppressShortcut(document.activeElement)) {
+        if (!isOpen && (isModalOpen() || shouldSuppressShortcut(document.activeElement))) {
           return;
         }
 
         event.preventDefault();
-        if (isOpen) {
-          dismiss();
-        } else {
-          setIsOpen(true);
-        }
-        return;
-      }
-
-      if (isOpen && event.key === 'Escape') {
-        dismiss();
+        setIsOpen(!isOpen);
       }
     };
 
@@ -89,15 +73,6 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
 
     setQuery('');
     setActiveIndex(0);
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    openerRef.current = document.activeElement as HTMLElement | null;
-    searchInputRef.current?.focus();
   }, [isOpen]);
 
   useEffect(() => {
@@ -161,76 +136,70 @@ export function CommandPalette({ commands, textCommand }: CommandPaletteProps) {
       </button>
 
       {isOpen ? (
-        <div
-          data-testid="command-palette-backdrop"
-          className="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 px-4 py-20"
-          onClick={dismiss}
+        <Dialog
+          closeOnBackdrop
+          label="Command palette"
+          overlayClassName="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 px-4 py-20"
+          className="w-full max-w-2xl overflow-hidden rounded-[4px] border border-line-strong bg-panel shadow-2xl"
+          onClose={() => setIsOpen(false)}
         >
-          <div
-            role="dialog"
-            aria-label="Command palette"
-            aria-modal="true"
-            className="w-full max-w-2xl overflow-hidden rounded-[4px] border border-line-strong bg-panel shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="border-b border-line px-4 py-4">
-              <label className="sr-only" htmlFor="command-palette-search">
-                Search commands
-              </label>
-              <input
-                id="command-palette-search"
-                ref={searchInputRef}
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={handleSearchKeyDown}
-                placeholder="Search commands"
-                role="combobox"
-                aria-expanded="true"
-                aria-controls={listboxId}
-                aria-activedescendant={
-                  filteredCommands[activeIndex]
-                    ? `command-option-${filteredCommands[activeIndex].id}`
-                    : undefined
-                }
-                className="app-input"
-              />
-            </div>
-
-            <div className="max-h-[24rem] overflow-y-auto p-2">
-              {filteredCommands.length === 0 ? (
-                <div className="px-4 py-12 text-center text-sm text-fg-3">
-                  No commands match your search.
-                </div>
-              ) : (
-                <ul id={listboxId} role="listbox" className="space-y-1">
-                  {filteredCommands.map((command, index) => {
-                    const isActive = index === activeIndex;
-
-                    return (
-                      <li key={command.id}>
-                        <button
-                          id={`command-option-${command.id}`}
-                          type="button"
-                          role="option"
-                          aria-selected={isActive}
-                          className={`flex w-full items-center justify-between gap-3 rounded-[3px] px-4 py-2.5 text-left text-sm ${
-                            isActive ? 'bg-sel text-fg' : 'text-fg-2 hover:bg-hover'
-                          }`}
-                          onMouseEnter={() => setActiveIndex(index)}
-                          onClick={() => executeCommand(command)}
-                        >
-                          <span className="min-w-0 truncate font-medium">{command.title}</span>
-                          <span className="font-mono text-[11px] text-fg-3">Enter</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
+          <div className="border-b border-line px-4 py-4">
+            <label className="sr-only" htmlFor="command-palette-search">
+              Search commands
+            </label>
+            <input
+              id="command-palette-search"
+              autoFocus
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={handleSearchKeyDown}
+              placeholder="Search commands"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls={listboxId}
+              aria-activedescendant={
+                filteredCommands[activeIndex]
+                  ? `command-option-${filteredCommands[activeIndex].id}`
+                  : undefined
+              }
+              className="app-input"
+            />
           </div>
-        </div>
+
+          <div className="max-h-[24rem] overflow-y-auto p-2">
+            {filteredCommands.length === 0 ? (
+              <div className="px-4 py-12 text-center text-sm text-fg-3">
+                No commands match your search.
+              </div>
+            ) : (
+              <ul id={listboxId} role="listbox" className="space-y-1">
+                {filteredCommands.map((command, index) => {
+                  const isActive = index === activeIndex;
+
+                  return (
+                    <li key={command.id}>
+                      <button
+                        id={`command-option-${command.id}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isActive}
+                        className={`flex w-full items-center justify-between gap-3 rounded-[3px] px-4 py-2.5 text-left text-sm ${
+                          isActive ? 'bg-sel text-fg' : 'text-fg-2 hover:bg-hover'
+                        }`}
+                        onMouseEnter={() => setActiveIndex(index)}
+                        onClick={() => executeCommand(command)}
+                      >
+                        <span className="min-w-0 truncate font-medium">{command.title}</span>
+                        <span className="font-mono text-[11px] text-fg-3">Enter</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </Dialog>
       ) : null}
     </>
   );

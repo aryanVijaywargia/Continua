@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Trace } from '../../api/client';
 import { CopyButton } from '../../components/CopyButton';
+import { Dialog } from '../../components/ui/Dialog';
 import { SessionName } from '../../components/ui/TraceName';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { CompactPayloadInspector } from './CompactPayloadInspector';
@@ -25,29 +26,22 @@ export function TraceContextDrawer({
   onClose,
 }: TraceContextOverlayProps) {
   return (
-    <div className="app-overlay-enter fixed inset-0 z-50 hidden bg-[#111318]/40 backdrop-blur-sm md:block">
-      <button
-        type="button"
-        aria-label="Close trace context drawer"
-        className="absolute inset-0"
-        onClick={onClose}
+    <Dialog
+      closeOnBackdrop
+      label="Trace context"
+      overlayClassName="app-overlay-enter fixed inset-0 z-50 hidden bg-[#111318]/40 backdrop-blur-sm md:block"
+      className="app-drawer-enter absolute inset-y-4 right-4 w-[36rem] max-w-[calc(100vw-2rem)] overflow-y-auto"
+      onClose={onClose}
+    >
+      <TraceContextSection
+        childTraces={childTraces}
+        childTracesLoading={childTracesLoading}
+        hasLineageError={hasLineageError}
+        onToggle={onClose}
+        open
+        showLineage
       />
-      <aside
-        className="app-drawer-enter absolute inset-y-4 right-4 w-[36rem] max-w-[calc(100vw-2rem)] overflow-y-auto"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Trace context"
-      >
-        <TraceContextSection
-          childTraces={childTraces}
-          childTracesLoading={childTracesLoading}
-          hasLineageError={hasLineageError}
-          onToggle={onClose}
-          open
-          showLineage
-        />
-      </aside>
-    </div>
+    </Dialog>
   );
 }
 
@@ -59,29 +53,22 @@ export function TraceContextSheet({
   onClose,
 }: TraceContextOverlayProps) {
   return (
-    <div className="app-overlay-enter fixed inset-0 z-50 flex items-end bg-[#111318]/50 backdrop-blur-sm md:hidden">
-      <button
-        type="button"
-        aria-label="Close trace context sheet"
-        className="absolute inset-0"
-        onClick={onClose}
+    <Dialog
+      closeOnBackdrop
+      label="Trace context"
+      overlayClassName="app-overlay-enter fixed inset-0 z-50 flex items-end bg-[#111318]/50 backdrop-blur-sm md:hidden"
+      className="app-sheet-enter relative z-10 max-h-[82vh] w-full overflow-y-auto px-3 pb-3"
+      onClose={onClose}
+    >
+      <TraceContextSection
+        childTraces={childTraces}
+        childTracesLoading={childTracesLoading}
+        hasLineageError={hasLineageError}
+        onToggle={onClose}
+        open
+        showLineage={false}
       />
-      <aside
-        className="app-sheet-enter relative z-10 max-h-[82vh] w-full overflow-y-auto px-3 pb-3"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Trace context"
-      >
-        <TraceContextSection
-          childTraces={childTraces}
-          childTracesLoading={childTracesLoading}
-          hasLineageError={hasLineageError}
-          onToggle={onClose}
-          open
-          showLineage={false}
-        />
-      </aside>
-    </div>
+    </Dialog>
   );
 }
 

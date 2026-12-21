@@ -59,6 +59,9 @@ describe('getReturnToDestination', () => {
     expect(getReturnToDestination({ returnTo: '/engine/runs?page=2' })).toBe(
       '/engine/runs?page=2'
     );
+    expect(getReturnToDestination({ returnTo: '/engine/runs/compare?fork=f' })).toBe(
+      '/engine/runs/compare?fork=f'
+    );
     expect(getReturnToDestination({ returnTo: '/sessions/abc' })).toBe('/sessions/abc');
     expect(getReturnToDestination({ returnTo: '/traces/abc?project_id=p&copilot=1' })).toBe(
       '/traces/abc?project_id=p&copilot=1'
