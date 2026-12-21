@@ -14,7 +14,23 @@ whole Continua home, and each change makes a new version.
   but does not run.
 </Warning>
 
-## Store a policy
+## Edit the policy in the console
+
+Open **Policy** in the console (`/engine/policy`). Without a policy, **Insert the example** gives
+you a first document to change. The editor takes JSON. **Save** stores the text as the next version,
+which applies to new runs.
+
+- A problem stops the save. The page goes to the line of the first one.
+- A warning does not stop it. The page shows each warning of the active version with its rule and
+  line, for example for a tool that is `irreversible` and allowed.
+- When another version was stored in between, your text stays in the editor. You can compare the two,
+  keep your text, or load the new version.
+- **Test a call** shows the verdict, the effect and the rule that the active version gives a call, and
+  how long an approval waits. It does not run the call, and it does not use your unsaved text.
+
+The page needs a server that stores its data in SQLite.
+
+## Store a policy with the command line
 
 ```yaml continua.policy.yaml
 version: 1

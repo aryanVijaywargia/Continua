@@ -134,8 +134,9 @@ func (s *server) lintUndo(r *Rule, defaults settings) []Warning {
 	if r.effect == journal.StepEffectRead && r.Undo != nil {
 		return []Warning{{WarningNoEffect, "undo does nothing here: the rule says that the tool is a read.", inside(r.Place, "undo")}}
 	}
-	// In a trusted server, the hint of each tool says whether it is a write.
-	isWrite := r.effect == journal.StepEffectWrite || r.effect == "" && !s.trusted
+	// In a trusted server, the hint of each tool says whether it is a write. A tool that is
+	// irreversible is one.
+	isWrite := r.effect == journal.StepEffectWrite || r.effect == "" && (!s.trusted || string(r.Undo) == undoIrreversible)
 	if !isWrite || r.over(s.defaults.over(defaults)).verdict != VerdictAllow {
 		return nil
 	}
