@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,14 +54,43 @@ func TestYAMLToJSON(t *testing.T) {
 
 func TestJSONToYAMLIsTheSameDocument(t *testing.T) {
 	t.Parallel()
-	const doc = `{"version":1,"servers":{"s":{"tools":[{"match":"*","on":"yes","n":9007199254740993,"f":1.10,"t":"010","b":true,"z":null,"e":[],"o":{},"true":1,"a: b":2,"":3,` +
+	const doc = `{"version":1,"servers":{"s":{"\u003c\u003c":{"a":1},"x":"😀 / \u2028\u0000","tools":[{"match":"*","on":"yes","n":9007199254740993,"f":1.10,"t":"010","b":true,"z":null,"e":[],"o":{},"true":1,"a: b":2,"":3,` +
 		`"text":"a: b\n# c \u003c\u0026 \"é\" \\"}]},"010":{}}}`
-	text, err := jsonToYAML([]byte(doc))
+	// The same document with escapes that YAML does not have.
+	text, err := jsonToYAML([]byte(strings.NewReplacer("😀", `\ud83d\ude00`, "/", `\/`).Replace(doc)))
 	require.NoError(t, err)
 	got, err := yamlToJSON(text)
 	require.NoError(t, err, string(text))
 	assert.Equal(t, doc, string(got), string(text))
 	assert.Contains(t, string(text), "\n  s:\n", "block style")
+}
+
+// What YAML cannot carry is printed as JSON, which apply sends as it is.
+func TestThePolicyThatShowPrintsCanBeApplied(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		doc    string
+		isJSON bool
+	}{
+		{`{"version": 1}`, false},
+		{`{"` + strings.Repeat("k", 1100) + `": 1, "a": "\u0085\u007f"}`, false},
+		{`{"a": 1, "a": 2}`, true}, // from another continua: Parse refuses it
+	} {
+		text := policyText([]byte(tt.doc))
+		assert.Equal(t, tt.isJSON, json.Valid(text), string(text))
+		read, err := readPolicyFile(bytes.NewReader(text), "-")
+		require.NoError(t, err)
+		if tt.isJSON {
+			assert.Equal(t, string(text), string(read))
+		} else {
+			assert.JSONEq(t, tt.doc, string(read))
+		}
+	}
+	// JSON with tabs and escapes is no YAML.
+	const file = "{\n\t\"a\": \"\\ud83d\\ude00 \\/\"\n}\n"
+	read, err := readPolicyFile(strings.NewReader(file), "-")
+	require.NoError(t, err)
+	assert.Equal(t, file, string(read))
 }
 
 // The commands work over HTTP on a running server, and say that the verdicts are not enforced.
@@ -88,7 +119,7 @@ servers:
 
 	out, err = runCommand(t, nil, "engine", "policy", "test", "payments", "refund", `{"id": 9007199254740993}`)
 	require.NoError(t, err)
-	assert.Contains(t, out, "verdict: require_approval\neffect: write\nrule: servers.payments.tools[0]\npolicy version: 1\n")
+	assert.Contains(t, out, "verdict: require_approval\neffect: write\nrule: servers.payments.tools[0]\npolicy version: 1\ngate timeout: 24h, then deny\n")
 	assert.Contains(t, out, "does not enforce the verdicts yet")
 	out, err = runCommand(t, nil, "engine", "policy", "test", "payments", "refund", `{"id": 9007199254740992}`)
 	require.NoError(t, err)

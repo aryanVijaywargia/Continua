@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -117,6 +118,9 @@ func readPolicyFile(stdin io.Reader, path string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the policy: %w", err)
 	}
+	if json.Valid(text) {
+		return text, nil
+	}
 	doc, err := yamlToJSON(text)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -140,9 +144,10 @@ func printPolicyWarnings(out io.Writer, p *activePolicy) {
 func policyShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show",
-		Short: "Print the active policy as YAML, which apply takes",
-		Long: `Print the active policy as YAML, which "continua engine policy apply" takes. The version and
-the warnings go to the standard error.
+		Short: "Print the active policy in the format that apply takes",
+		Long: `Print the active policy as YAML, which "continua engine policy apply" takes. A policy that YAML
+cannot carry is printed as JSON, which apply takes too. The version and the warnings go to the
+standard error.
 
 ` + notEnforcedHelp + `
 
@@ -157,10 +162,7 @@ the warnings go to the standard error.
 			if err := server.Do(cmd.Context(), http.MethodGet, "/v1/policy", nil, &active); err != nil {
 				return err
 			}
-			text, err := jsonToYAML(active.Doc)
-			if err != nil {
-				return err
-			}
+			text := policyText(active.Doc)
 			if active.Version == 0 {
 				fmt.Fprintln(cmd.ErrOrStderr(), "No policy is stored. This is the built-in one.")
 			} else {
@@ -171,6 +173,20 @@ the warnings go to the standard error.
 			return err
 		},
 	}
+}
+
+// policyText returns the document as YAML, or as JSON when the YAML would not be the same
+// document or cannot be written.
+func policyText(doc json.RawMessage) []byte {
+	if text, err := jsonToYAML(doc); err == nil {
+		return text
+	}
+	var text bytes.Buffer
+	if json.Indent(&text, doc, "", "  ") != nil {
+		return doc
+	}
+	text.WriteByte('\n')
+	return text.Bytes()
 }
 
 func policyTestCmd() *cobra.Command {
@@ -209,6 +225,9 @@ func policyTestCmd() *cobra.Command {
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "verdict: %s\neffect: %s\nrule: %s\npolicy version: %d\n",
 				result.Verdict, result.Effect, rule, result.PolicyVersion)
+			if result.GateTimeout != nil && result.OnTimeout != nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "gate timeout: %s, then %s\n", *result.GateTimeout, *result.OnTimeout)
+			}
 			if result.Verdict != contract.PolicyVerdictAllow {
 				fmt.Fprintln(cmd.OutOrStdout(), strings.ReplaceAll(notEnforcedHelp, "\n", " "))
 			}
