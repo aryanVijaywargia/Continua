@@ -17,6 +17,10 @@ const (
 	// InlineLimit is the size, in bytes, up to which a payload reference holds its value
 	// inline. A larger value is stored once, by its hash, in engine_payloads.
 	InlineLimit = 16 << 10
+	// maxInlineDepth is how deep the lists and objects of an inline value can nest. SQLite's
+	// JSON functions, which the CHECKs and the indexes of the *_ref columns and of undo_spec
+	// use, refuse JSON of more than 1000 levels. The rest is for the JSON around the value.
+	maxInlineDepth = 500
 	// MaxPayloadBytes is the largest value that the journal stores (design 6.1).
 	MaxPayloadBytes = 8 << 20
 	// previewBytes is how much of a larger value PrepareTruncated keeps.
@@ -30,8 +34,8 @@ const (
 var ErrPayloadTooLarge = errors.New("journal: payload too large")
 
 // PayloadRef is a full, untruncated JSON value of the journal: an argument, a result or
-// a run output. It holds a value of up to InlineLimit bytes in Value; a larger one is
-// stored by SHA256. Its JSON is the contract's PayloadRef, and a *_ref column holds it.
+// a run output. It holds a value of up to InlineLimit bytes in Value; a larger one, or one
+// that nests deeper than maxInlineDepth, is stored by SHA256. Its JSON is the contract's PayloadRef, and a *_ref column holds it.
 // A span keeps only a truncated copy of the value (pkg/truncation).
 type PayloadRef struct {
 	// Value is the value when it is inline.
@@ -118,7 +122,7 @@ func compactJSON(value json.RawMessage) (json.RawMessage, error) {
 func prepared(body json.RawMessage) *PreparedPayload {
 	size := int64(len(body))
 	p := &PreparedPayload{ref: PayloadRef{Size: size}, body: body, original: size}
-	if size <= InlineLimit {
+	if size <= InlineLimit && !nestsDeeper(body, maxInlineDepth) {
 		p.ref.Value = body
 		return p
 	}
@@ -127,8 +131,29 @@ func prepared(body json.RawMessage) *PreparedPayload {
 	return p
 }
 
-// PutPayload stores p and returns its reference: inline up to InlineLimit bytes, else by
-// SHA-256 in engine_payloads. A value that is stored already is not stored again, so a
+// nestsDeeper reports whether the lists and objects of the JSON nest deeper than limit.
+func nestsDeeper(body json.RawMessage, limit int) bool {
+	depth, inString := 0, false
+	for i := 0; i < len(body); i++ {
+		switch c := body[i]; {
+		case inString && c == '\\':
+			i++ // the escaped character can be a quote
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '[' || c == '{':
+			depth++
+			if depth > limit {
+				return true
+			}
+		case c == ']' || c == '}':
+			depth--
+		}
+	}
+	return false
+}
+
+// PutPayload stores p and returns its reference: inline, or by SHA-256 in engine_payloads. A value that is stored already is not stored again, so a
 // fork or a replay that serves a recorded value costs nothing.
 func (t *Tx) PutPayload(ctx context.Context, p *PreparedPayload) (PayloadRef, error) {
 	if p.ref.SHA256 == "" {

@@ -3,6 +3,7 @@ package calls_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -262,6 +263,46 @@ func TestTheUndoOfLargeValues(t *testing.T) {
 	assert.Equal(t, journal.StepStatusCompleted, st.Status)
 	assert.Equal(t, journal.UndoStateManual, st.UndoState)
 	assert.Contains(t, st.UndoSpec.Reason, "over 8 MiB")
+}
+
+// SQLite's JSON functions refuse JSON that nests deeper than 1000 levels, and Go reads 10000. Such
+// a value is stored by hash, so it fails neither the begin nor the completion.
+func TestDeepValues(t *testing.T) {
+	t.Parallel()
+	for _, depth := range []int{400, 996, 1000, 1200, 9000} {
+		tree := `{"tree":` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `}`
+		text, err := json.Marshal(tree)
+		require.NoError(t, err)
+		for name, result := range map[string]string{
+			"structured": `{"structuredContent":` + tree + `}`,
+			"text":       `{"content":[{"type":"text","text":` + string(text) + `}]}`,
+		} {
+			for _, undo := range []string{``, `, "undo": {"tool": "put", "args": {"tree": "{{result.tree}}"}}`} {
+				t.Run(fmt.Sprintf("%d levels, %s, undo %t", depth, name, undo != ""), func(t *testing.T) {
+					t.Parallel()
+					f := newFixture(t, shortGrace)
+					f.usePolicy(t, `{"servers": {"github": {"tools": [{"match": "merge"`+undo+`}]}}}`)
+					c := f.attach(t, "shim").mergeCall(tree)
+					st := f.record(t, c, result)
+					assert.Equal(t, journal.StepStatusCompleted, st.Status)
+					assert.Equal(t, st, f.detail(t).Steps[0])
+					assert.Equal(t, result, string(f.begin(t, c).Value))
+					if undo == "" {
+						requireNoUndo(t, &st)
+						return
+					}
+					require.Equal(t, journal.UndoStateAvailable, st.UndoState)
+					reads, err := f.engine.Journal(context.Background())
+					require.NoError(t, err)
+					_, err = reads.DeleteUnreferencedPayloads(context.Background())
+					require.NoError(t, err)
+					args, err := reads.Value(context.Background(), *st.UndoSpec.Args)
+					require.NoError(t, err)
+					assert.Equal(t, tree, string(args))
+				})
+			}
+		}
+	}
 }
 
 // A completion stores its result also when the undo cannot be read, and a user then undoes the
