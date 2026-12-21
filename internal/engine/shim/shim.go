@@ -50,6 +50,10 @@
 // Runs. Continua finds the run of each call (calls.Resolve): the trace context of the call
 // comes first, then the run of `continua run`, then the connection.
 //
+// Equal calls at the same time. A client can stop to wait for a call and not say so, and its
+// model makes the call again. So a call that comes before an equal one of the session has its
+// answer does not go upstream (awaitEqual).
+//
 // Fail closed. Without continua, a tools/call gets an error that says what to do. With
 // FailOpen it goes upstream, and the journal does not have it, but only when no connection to
 // continua was made. Each answer, and each begin that continua can have, fails closed: the
@@ -203,6 +207,9 @@ type shim struct {
 	mu sync.Mutex
 	// inFlight has the calls that the agent made, by idKey, until they have an answer.
 	inFlight map[string]*call
+	// unanswered has the first of the equal calls without an answer, by the run that its baggage
+	// names and its call key.
+	unanswered map[callInRun]*call
 	// turn is closed when the last call that the agent made has gone upstream, or has not.
 	turn chan struct{}
 	// lateAt is when a call last failed without an answer to its begin. Only the call whose
@@ -299,7 +306,7 @@ func newShim(cfg *Config, log *logger, executor *contract.ExecutorRegisterReques
 		cfg: cfg, log: log, client: c, link: newLink(c, log, cfg.FailOpen, beginWait, executor),
 		attached: attached, detach: detach, stop: stop, beginWait: beginWait,
 		catalog: newCatalog(), executorID: executor.ExecutorId, passID: passID, ctx: ctx, answers: newTracker(), records: newTracker(), uploads: newTracker(),
-		inFlight: map[string]*call{}, turn: first, passes: newPasses(),
+		inFlight: map[string]*call{}, unanswered: map[callInRun]*call{}, turn: first, passes: newPasses(),
 	}
 }
 
@@ -405,8 +412,8 @@ func (s *shim) fromAgent(line []byte) {
 			}
 			// It stays in flight, because a result can still come. Nobody waits for it, but the
 			// next equal call does.
-			s.finish(c)
 			s.awaitLate(c)
+			s.finish(c)
 		}
 	case methodInitialize:
 		s.link.identify(m.initializedBy())

@@ -21,7 +21,7 @@ Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents
 
 | What the agent does | Recorded | Notes |
 | --- | --- | --- |
-| A `tools/call` to an MCP server behind the shim or the front | Yes | One step and one span: server, tool, arguments, result, status, times. When a later agent process in the same run makes an equal call, it gets the recorded result, and the call is not sent again. Inside one agent process, an equal write runs again |
+| A `tools/call` to an MCP server behind the shim or the front | Yes | One step and one span: server, tool, arguments, result, status, times. When a later agent process in the same run makes an equal call, it gets the recorded result, and the call is not sent again. Inside one agent process, an equal call runs again, but only after the first one has its answer (see below) |
 | `initialize`, `tools/list`, `ping`, resources, prompts, notifications | No step | They pass through unchanged and make no step. The last full `tools/list` result of a server is kept as the tool catalog of the run (`GET /v1/runs/{id}/tool-catalogs/{server}`). In a replay run, the shim answers `tools/list` with the catalog of the recorded run |
 | A `tools/call` to an MCP server that the agent reaches directly | No | Continua does not see it |
 | Built-in tools of the agent: file read and edit, shell, web fetch, search, subagents | No | For example the Bash, Edit, Write, Read and WebFetch tools of Claude Code, and the edits and terminal commands of Cursor. They do not use MCP |
@@ -34,9 +34,20 @@ What a recorded call gives you today:
 
 - **No second write after a restart in the same run.** When a later agent process makes an
   equal call, a call that finished gets its recorded result. Inside one agent process, an
-  equal write runs again. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
+  equal write runs again after the first one has its answer. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
   waits on a gate of kind `in_doubt`. The model gets an error that says that the call may have
   run, not to make it another way, and to ask the user.
+- **No second write when the agent stops waiting.** Some MCP clients stop waiting for a slow call
+  and do not say so, and the model makes the same call again. While an equal call of the MCP
+  session has no answer, Continua does not send the second one. It waits up to 5 seconds for the
+  first one and then denies the second one. The error has the result of the first call, or says
+  that it has not ended yet. In that case the next equal call gets the recorded result. This is so
+  for each tool, also for a read and for a tool that the policy marks `idempotent`, and also when
+  the agent makes two equal calls at the same time on purpose: to run the second one, make it
+  again. Two things are not covered. When the first call ends **after** the agent stopped waiting
+  and **before** the model repeats it, the second call runs again: MCP does not say that nobody
+  read the answer. And two MCP sessions that one agent has open at the same time both run their
+  calls.
 - **A restart of Continua during a call** does not lose the call through the shim: the shim
   waits and records the result when Continua is back. Through the front it does: the front
   runs in the Continua server.

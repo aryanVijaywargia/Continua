@@ -287,6 +287,69 @@ func TestMCPFrontClientLeavesMidCall(t *testing.T) {
 	assert.EqualValues(t, 1, f.writes.Load(), "the write runs once")
 }
 
+// A client gives a write up and does not say so: it keeps the stream open, and sends no
+// notifications/cancelled. It makes the write again while the first one runs. The write runs once,
+// and the second call hears what happened to it (#780). A call after the answer runs again.
+func TestMCPFrontSilentTimeout(t *testing.T) {
+	f := newFrontFixture(t)
+	c := &rawClient{t: t, url: f.url + "/mcp/toy"}
+	c.initialize()
+	dropped, err := c.post(t.Context(), holdCall(2))
+	require.NoError(t, err)
+	defer func() { _ = dropped.Body.Close() }()
+	waitFor(t, f.holding)
+	// The front starts the stream of a call when its session has the call.
+	again, err := c.post(t.Context(), holdCall(3))
+	require.NoError(t, err)
+	f.releaseHold()
+	answer := c.answer(again)
+	assert.Contains(t, answer, "This call did not run")
+	assert.Contains(t, answer, "It went to the MCP server once")
+	assert.Contains(t, answer, "held x")
+	assert.Contains(t, answer, `"isError":true`)
+	assert.EqualValues(t, 1, f.writes.Load(), "the write runs once")
+
+	wanted, err := c.post(t.Context(), holdCall(4))
+	require.NoError(t, err)
+	answer = c.answer(wanted)
+	assert.Contains(t, answer, "held x")
+	assert.NotContains(t, answer, "did not run")
+	assert.EqualValues(t, 2, f.writes.Load(), "the client asked for a second write")
+}
+
+// Equal calls of one client at the same time: each call that says that it ran did, and each
+// other one says that it did not (#780).
+func TestMCPFrontEqualCallsAtOnce(t *testing.T) {
+	f := newFrontFixture(t)
+	for _, version := range []string{sessionVersion, sessionlessVersion} {
+		session := f.connect(t, "/mcp/toy", version)
+		var ran, denied atomic.Int32
+		before := f.writes.Load()
+		var callers sync.WaitGroup
+		for range 8 {
+			callers.Go(func() {
+				for range 5 {
+					result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "append", Arguments: appendArgs{Line: "x"}})
+					if !assert.NoError(t, err) {
+						return
+					}
+					if !result.IsError {
+						ran.Add(1)
+						continue
+					}
+					denied.Add(1)
+					text, _ := json.Marshal(result.Content)
+					assert.Contains(t, string(text), "This call did not run")
+				}
+			})
+		}
+		callers.Wait()
+		assert.EqualValues(t, 40, ran.Load()+denied.Load())
+		assert.Positive(t, ran.Load())
+		assert.Equal(t, ran.Load(), f.writes.Load()-before, version)
+	}
+}
+
 // The answer of a write reaches the front, and the stream of its client is dead: the client
 // left, and the front did not see it before. The answer is lost, and the next equal call of
 // the session gets the recorded result. The write does not run again.

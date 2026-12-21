@@ -924,6 +924,89 @@ func TestWrapConcurrentAndCancelledCalls(t *testing.T) {
 	assert.Zero(t, a.exit())
 }
 
+// A client gives a write up without a notifications/cancelled, as Hermes does after its timeout,
+// and the model makes the call again while the first one runs. The write runs once, and the agent
+// gets its result (#780).
+func TestWrapASilentTimeout(t *testing.T) {
+	t.Parallel()
+	const ping = `{"jsonrpc":"2.0","id":9,"method":"ping"}`
+	written := func(t *testing.T, path string, n int) {
+		t.Helper()
+		require.Eventually(t, func() bool { return len(linesOf(path)) == n }, 30*time.Second, time.Millisecond)
+	}
+
+	t.Run("the write ends while the next call waits", func(t *testing.T) {
+		t.Parallel()
+		_, server := startServerProcess(t, serverEnv(t)...)
+		path := filepath.Join(t.TempDir(), "counter")
+		a := startWrapped(t, server, "", wrapArgs(t)...)
+		slow, release := heldArgs(t, path)
+		a.call(1, "append_line", slow)
+		written(t, path, 1)
+		a.call(2, "append_line", slow)
+		a.send(ping)
+		assert.Contains(t, a.next(), `"id":9`, "the shim has the call")
+		release()
+		assert.Equal(t, "appended one", a.nextResult(1, false))
+		text := a.nextResult(2, true)
+		assert.Contains(t, text, "This call did not run")
+		assert.Contains(t, text, "appended one")
+		assert.Len(t, linesOf(path), 1, "the write runs once")
+		requireSteps(t, server, onlyRun(t, server).Id, "completed")
+
+		a.call(3, "append_line", slow)
+		assert.Equal(t, "appended one", a.nextResult(3, false))
+		assert.Len(t, linesOf(path), 2, "a call after the answer runs")
+		assert.Zero(t, a.exit())
+	})
+	t.Run("the write ends after the next call", func(t *testing.T) {
+		t.Parallel()
+		_, server := startServerProcess(t, serverEnv(t)...)
+		path := filepath.Join(t.TempDir(), "counter")
+		a := startWrapped(t, server, "", append([]string{"--begin-wait", "3s"}, wrapArgs(t)...)...)
+		slow, release := heldArgs(t, path)
+		a.call(1, "append_line", slow)
+		written(t, path, 1)
+		a.call(2, "append_line", slow)
+		assert.Contains(t, a.nextResult(2, true), "The first call has not ended")
+		release()
+		assert.Equal(t, "appended one", a.nextResult(1, false))
+		// No equal call heard of this result, so the next one gets it.
+		a.call(3, "append_line", slow)
+		assert.Equal(t, "appended one", a.nextRecorded(3))
+		assert.Len(t, linesOf(path), 1)
+		a.call(4, "append_line", slow)
+		assert.Equal(t, "appended one", a.nextResult(4, false))
+		assert.Len(t, linesOf(path), 2)
+		assert.Zero(t, a.exit())
+	})
+	t.Run("continua restarts while the next call waits", func(t *testing.T) {
+		t.Parallel()
+		env := serverEnv(t, noStartGrace)
+		process, server := startServerProcess(t, env...)
+		run := createRun(t, server).Id
+		proxy := newContinuaProxy(t, server)
+		path := filepath.Join(t.TempDir(), "counter")
+		a := startWrapped(t, proxy.URL, run.String(), wrapArgs(t)...)
+		slow, release := heldArgs(t, path)
+		a.call(1, "append_line", slow)
+		written(t, path, 1)
+		a.call(2, "append_line", slow)
+		a.send(ping)
+		assert.Contains(t, a.next(), `"id":9`, "the shim has the call")
+		process.kill()
+		proxy.setTarget(t, "")
+		_, server = startServerProcess(t, env...)
+		proxy.setTarget(t, server)
+		release()
+		assert.Equal(t, "appended one", a.nextResult(1, false))
+		assert.Contains(t, a.nextResult(2, true), "appended one")
+		assert.Len(t, linesOf(path), 1, "the write runs once")
+		requireSteps(t, server, run, "completed")
+		assert.Zero(t, a.exit())
+	})
+}
+
 // An agent can open an MCP session for each call, and more than one at a time. What one of
 // its sessions got is used up for all of them, and what none of them got is not (#584).
 func TestWrapTheSessionsOfAnAgent(t *testing.T) {

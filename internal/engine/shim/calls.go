@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,8 +26,10 @@ type call struct {
 	// request is the begin of the call. A begin that is sent again has the same
 	// client_call_id, so continua makes one step for it.
 	request contract.CallBeginRequest
-	// key is the call key of the server, which counts the occurrences.
-	key string
+	// key is the call key of the server, which counts the occurrences, and named the run that
+	// the baggage of the call names, or zero.
+	key   string
+	named uuid.UUID
 	// arrived is when the agent made the call.
 	arrived time.Time
 	// begun is the begin of the call: its own, or the one of an earlier identical call that
@@ -37,8 +40,9 @@ type call struct {
 	stop    context.CancelFunc
 	// unread has the answer to a begin that was on its way when the agent cancelled the call.
 	unread <-chan sentBegin
-	// finished ends the wait of the shim for an answer, once.
+	// finished ends the wait of the shim for an answer, once, and ended is closed then.
 	finished sync.Once
+	ended    chan struct{}
 	// settled is closed when continua has the end of the call that came from the upstream.
 	settled chan struct{}
 
@@ -46,6 +50,10 @@ type call struct {
 	sent, cancelled bool
 	// step is nil for a call that the journal does not have.
 	step *step
+	// answer is the answer that the agent gets, once it is known, and repeated is true when an
+	// equal call was denied before that (awaitEqual).
+	answer   []byte
+	repeated bool
 }
 
 // cancelSent records that the agent cancelled the call, and returns whether it went
@@ -91,11 +99,14 @@ func (s *shim) callTool(m *message) {
 	}
 	id, meta := string(m.id), m.meta()
 	c := &call{
-		message: *m, meta: meta, key: key, arrived: time.Now(), settled: make(chan struct{}),
+		message: *m, meta: meta, key: key, arrived: time.Now(), settled: make(chan struct{}), ended: make(chan struct{}),
 		request: contract.CallBeginRequest{
 			ExecutorId: s.executorID, PassId: s.passID, JsonrpcId: &id,
 			Kind: contract.CallKindMcp, Server: &s.cfg.Server, Tool: &tool, Args: args, TraceContext: meta.traceContext(),
 		},
+	}
+	if tc := c.request.TraceContext; tc != nil && tc.Baggage != nil {
+		c.named, _ = (&calls.TraceContext{Baggage: *tc.Baggage}).RunID()
 	}
 	c.waiting, c.stop = context.WithCancel(s.ctx)
 
@@ -107,16 +118,124 @@ func (s *shim) callTool(m *message) {
 		return
 	}
 	s.inFlight[idKey(m.id)] = c
+	s.answers.add()
+	first := s.queue(c)
+	s.mu.Unlock()
+	if first != nil {
+		go s.awaitEqual(c, first)
+	}
+}
+
+// queue gives the call its turn to go to continua, after the calls before it. When an equal
+// call has no answer yet, it returns that one, and the call gets no turn. The caller holds the
+// lock.
+func (s *shim) queue(c *call) *call {
+	equal := callInRun{c.named, c.key}
+	if first := s.unanswered[equal]; first != nil {
+		return first
+	}
+	s.unanswered[equal] = c
 	turn, next := s.turn, make(chan struct{})
 	s.turn = next
-	s.mu.Unlock()
-	s.answers.add()
 	go func() {
 		defer close(next)
 		<-turn
 		s.decide(c)
 		c.stop()
 	}()
+	return nil
+}
+
+// awaitEqual handles a call that the agent made while an equal one, first, had no answer yet
+// (#780). An MCP client can stop to wait for a call without a notifications/cancelled, and its
+// model then makes the call again while the first one runs: the write would run twice. Or the
+// agent wants two equal calls at the same time. The shim cannot tell, so it sends no such call
+// upstream, and does not give the answer of first as the one of this call: it denies the call
+// with a text that says what happened. A call that the agent makes after the answer runs.
+//
+// The call waits for the answer of first up to the begin wait, which is shorter than the
+// timeouts of MCP clients. It waits outside of the queue, so it holds up no other call. After
+// that it is denied too. Then the agent may not have the answer of first, so continua gives it
+// to the next equal call, as for a call that the agent cancelled.
+//
+// It is so for each tool: the shim knows none as a read, because an MCP server can say that of
+// any tool, and only the server knows the policy of a user.
+func (s *shim) awaitEqual(c, first *call) {
+	ctx, cancel := context.WithTimeout(c.waiting, s.beginWait)
+	defer cancel()
+	for first != nil {
+		select {
+		case <-first.ended:
+		case <-ctx.Done():
+		case <-s.attached.Done():
+		}
+		reason := "This call did not run, because " + errAgentGone.Error() + "."
+		if s.attached.Err() == nil {
+			reason = first.denyEqual()
+		}
+		if reason != "" {
+			s.refuse(c, reason)
+			c.stop()
+			return
+		}
+		// The agent cancelled first and gets no answer to it, so continua decides about c.
+		s.mu.Lock()
+		first = s.queue(c)
+		s.mu.Unlock()
+	}
+}
+
+// maxShownAnswer is how many bytes of the answer of a call the denial of an equal one shows.
+const maxShownAnswer = 4000
+
+// denyEqual returns why a call does not run that came while the equal call c had no answer, or
+// "" when c ended without one.
+func (c *call) denyEqual() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	const why = "This call did not run: when you made it, an equal call had no answer yet, so it can be a repeat of that call. "
+	if c.answer == nil {
+		select {
+		case <-c.ended:
+			return ""
+		default:
+		}
+		c.repeated = true
+		return why + "The first call has not ended, and can still take effect. Do not make it another way. Make the same " +
+			"call again later: after the end of the first call, you get its result."
+	}
+	m := parseMessage(c.answer)
+	answer := m.result
+	if answer == nil {
+		answer = m.rpcError
+	}
+	if answer == nil {
+		answer = bytes.TrimSpace(c.answer) // it is not valid JSON
+	}
+	shown := string(answer)
+	if len(shown) > maxShownAnswer {
+		shown = strings.ToValidUTF8(shown[:maxShownAnswer], "") + " (cut off)"
+	}
+	where := ""
+	if c.step != nil {
+		where = fmt.Sprintf("It went to the MCP server once, and is step %d of run %s in Continua. ", c.step.seq, c.step.run)
+	}
+	return why + "The first call has ended. " + where + "The same call made again is a new call: make it only when you " +
+		"want it to run a second time. The answer of the first call: " + shown
+}
+
+// ends keeps the answer to the call for the equal calls that wait for it.
+func (c *call) ends(answer []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.answer = answer
+}
+
+// wasRepeated reports whether an equal call was denied before the call had its answer.
+func (c *call) wasRepeated() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.repeated
 }
 
 // inFlightCall returns the call with this id, or nil.
@@ -135,22 +254,39 @@ func (s *shim) take(id string) *call {
 	return c
 }
 
+// free lets the next equal call go to continua. It comes before the answer goes to the agent,
+// which can make that call as soon as it has the answer.
+func (s *shim) free(c *call) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if equal := (callInRun{c.named, c.key}); s.unanswered[equal] == c {
+		delete(s.unanswered, equal)
+	}
+}
+
+// reply sends the agent the answer to the call.
+func (s *shim) reply(c *call, line []byte) {
+	c.ends(line)
+	s.free(c)
+	s.agent.write(line)
+}
+
 // finish ends the wait for the answer of the call.
 func (s *shim) finish(c *call) {
-	c.finished.Do(s.answers.done)
+	c.finished.Do(func() {
+		s.free(c)
+		close(c.ended)
+		s.answers.done()
+	})
 }
 
 // decide asks continua what to do with the call, and does it.
 func (s *shim) decide(c *call) {
 	s.link.identify(c.meta.ClientInfo)
-	var named uuid.UUID
-	if tc := c.request.TraceContext; tc != nil && tc.Baggage != nil {
-		named, _ = (&calls.TraceContext{Baggage: *tc.Baggage}).RunID()
-	}
 	if !s.awaitRecords(c) {
 		return
 	}
-	c.begun = s.passes.begin(named, c.key)
+	c.begun = s.passes.begin(c.named, c.key)
 	if c.begun.back != nil && !s.awaitGiveBack(c) {
 		return
 	}
@@ -352,7 +488,7 @@ func (s *shim) send(c *call, st *step) {
 // call gets no answer.
 func (s *shim) refuse(c *call, reason string) {
 	if _, cancelled := c.state(); !cancelled {
-		s.agent.write(toolErrorLine(c.id, c.meta.ProtocolVersion, reason))
+		s.reply(c, toolErrorLine(c.id, c.meta.ProtocolVersion, reason))
 	}
 	s.drop(c)
 }
@@ -384,8 +520,12 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 	// The next equal call waits until the agent got the result or lost it: a lost one goes
 	// back to continua for that call.
 	release := s.passes.hold(c.key)
-	s.agent.answer(resultLine(c.id, result), func(lost bool) {
-		if lost {
+	line := resultLine(c.id, result)
+	c.ends(line)
+	repeated := c.wasRepeated()
+	s.free(c)
+	s.agent.answer(line, func(lost bool) {
+		if lost || repeated {
 			recorded := &step{run: answer.RunId, seq: answer.Seq}
 			s.passes.keep(c.begun, recorded)
 			s.giveBack(c.begun, recorded)
@@ -471,7 +611,7 @@ func (s *shim) answered(c *call, m *message) {
 	// The error of a cancelled call does not say whether the call ran. Its step stays
 	// running, and awaitLate puts it in doubt.
 	if st == nil || cancelled && m.result == nil {
-		s.agent.write(m.line)
+		s.reply(c, m.line)
 		s.finish(c)
 		return
 	}
@@ -523,7 +663,7 @@ func (s *shim) failed(m *message, sent bool, cause error) {
 	}
 	if !sent {
 		s.abandon(c, st)
-		s.agent.write(toolErrorLine(c.id, c.meta.ProtocolVersion,
+		s.reply(c, toolErrorLine(c.id, c.meta.ProtocolVersion,
 			fmt.Sprintf("This call did not run: it did not reach the MCP server %s (%v).", s.cfg.Server, cause)))
 		s.finish(c)
 		return
@@ -532,7 +672,7 @@ func (s *shim) failed(m *message, sent bool, cause error) {
 	answer := toolErrorLine(c.id, c.meta.ProtocolVersion,
 		text+" Do not call the tool again. Ask the user to check whether the call took effect.")
 	if st == nil {
-		s.agent.write(answer)
+		s.reply(c, answer)
 		s.finish(c)
 		return
 	}
@@ -583,18 +723,26 @@ func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) 
 // settle records the end of a call and then gives the agent its answer. When continua is
 // away the agent does not wait for it: settle goes on until continua has the record. It
 // does not wait for the agent. The next equal call of the pass waits until the agent got the
-// answer or lost it, since a lost answer is recorded again.
+// answer or lost it, since a lost answer is recorded again. After the denial of an equal call
+// that came before this end (awaitEqual), the next one gets this end from continua: it waits
+// until continua has it.
 func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool) error, answer []byte) {
 	release := s.passes.hold(c.key)
+	c.ends(answer)
+	repeated := c.wasRepeated()
 	s.records.add()
 	go func() {
 		defer s.records.done()
+		if repeated {
+			defer s.passes.hold(c.key)()
+		}
 		ctx, cancel := context.WithTimeout(s.ctx, answerWait)
-		undelivered := s.undelivered(c)
+		undelivered := repeated || s.undelivered(c)
 		err := record(ctx, undelivered)
 		cancel()
 		changed := !undelivered && s.undelivered(c)
 		undelivered = undelivered || changed
+		s.free(c)
 		s.agent.answer(answer, func(lost bool) {
 			if lost && !undelivered {
 				s.lost(c, record)

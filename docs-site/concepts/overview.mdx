@@ -168,6 +168,11 @@ Know these limits:
   before the agent got the result, the next equal call of any session gets this result with a
   note that the call did not run, also while the first session stays open. When `continua mcp wrap` itself is killed between the record of a result
   and the answer, the next equal call runs again.
+- **Equal calls of one MCP session do not run at the same time.** A client can stop waiting for a
+  call without a word to the MCP server, and make the call again. So a call that comes before an
+  equal one of its session has its answer does not go to the MCP server. It is denied, with the
+  result of the first call, or after 5 seconds without one. This is a rule of `continua mcp wrap`
+  and of the `/mcp/` front: `calls:begin` does not have it.
 - **A new pass gets recorded results only until it runs the call itself.** When you start an
   agent again in a run, each call first gets the result that an earlier agent left for it, but
   only when that agent is gone. After the agent ran a call itself, each further equal call
