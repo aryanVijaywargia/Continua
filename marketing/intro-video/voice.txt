@@ -1,0 +1,13 @@
+01|Your support agent says it refunded the customer.
+02|It did. Twice.
+03|Continua shows you what your agent actually did.
+04|Install it with pip, and start it. It runs on your machine, and keeps every trace in one local file.
+05|Add a few lines to your Python agent. Or send OpenTelemetry.
+06|Every run lands here. This one says OK, but one step failed.
+07|Open it, and you see the whole run. The first refund timed out, so the agent called it again.
+08|But the first one had already gone through. Two refunds. Ninety-eight dollars.
+09|So, add an idempotency key, and run it again.
+10|Now compare the two runs, step by step. Same timeout.
+11|The retry carries the key.
+12|This time, one refund.
+13|Continua. Open source, and local. Know what your agent actually did.

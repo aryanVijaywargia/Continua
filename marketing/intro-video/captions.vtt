@@ -1,0 +1,40 @@
+WEBVTT
+
+00:00:00.900 --> 00:00:03.695
+Your support agent says it refunded the customer.
+
+00:00:04.300 --> 00:00:05.537
+It did. Twice.
+
+00:00:06.800 --> 00:00:09.701
+Continua shows you what your agent actually did.
+
+00:00:10.700 --> 00:00:16.737
+Install it with pip, and start it. It runs on your machine, and keeps every trace in one local file.
+
+00:00:17.300 --> 00:00:21.289
+Add a few lines to your Python agent. Or send OpenTelemetry.
+
+00:00:22.500 --> 00:00:26.255
+Every run lands here. This one says OK, but one step failed.
+
+00:00:27.200 --> 00:00:32.832
+Open it, and you see the whole run. The first refund timed out, so the agent called it again.
+
+00:00:33.300 --> 00:00:37.652
+But the first one had already gone through. Two refunds. Ninety-eight dollars.
+
+00:00:39.100 --> 00:00:41.895
+So, add an idempotency key, and run it again.
+
+00:00:43.400 --> 00:00:46.728
+Now compare the two runs, step by step. Same timeout.
+
+00:00:48.300 --> 00:00:49.793
+The retry carries the key.
+
+00:00:50.900 --> 00:00:52.479
+This time, one refund.
+
+00:00:54.600 --> 00:00:58.931
+Continua. Open source, and local. Know what your agent actually did.

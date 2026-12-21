@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Continua: intro video</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <script src="assets/app/rects.js"></script>
+    <style>
+      @font-face { font-family: 'Plex Sans'; font-weight: 400; src: url('assets/fonts/ibm-plex-sans-latin-400-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Plex Sans'; font-weight: 500; src: url('assets/fonts/ibm-plex-sans-latin-500-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Plex Condensed'; font-weight: 600; src: url('assets/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Plex Mono'; font-weight: 400; src: url('assets/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Plex Mono'; font-weight: 500; src: url('assets/fonts/ibm-plex-mono-latin-500-normal.woff2') format('woff2'); }
+
+      /* The colors of the landing page and the console, light theme. */
+      :root {
+        --ground: #f4f5f0;
+        --panel: #fbfcf9;
+        --line: #d9ddd5;
+        --line-strong: #bcc3ba;
+        --ink: #12161a;
+        --ink-2: #454d54;
+        --ink-3: #626a73;
+        --hl: #ffec80;
+        --err: #cc2e1c;
+        --ok: #086b61;
+        --code-bg: #0b0e10;
+        --code-ink: #f0f1ec;
+        --code-2: #aab1b3;
+        --code-blue: #93a3ff;
+        --code-green: #4fd1c0;
+        --code-gold: #f0b45a;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--ground); }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--ground); color: var(--ink); font-family: 'Plex Sans', sans-serif; }
+      .clip { position: absolute; inset: 0; }
+      .abs { position: absolute; }
+      .big { font-family: 'Plex Condensed', sans-serif; font-weight: 600; letter-spacing: -0.015em; line-height: 1.02; }
+      .mono { font-family: 'Plex Mono', monospace; }
+      .w { display: inline-block; white-space: pre; }
+      .mark { position: relative; display: inline-block; }
+      .mark > i { position: absolute; inset: 0.02em -0.08em -0.02em; background: var(--hl); transform-origin: 0 50%; }
+      .mark > b { position: relative; font-weight: inherit; }
+
+      /* 1. The claim */
+      .side { left: 96px; top: 300px; width: 730px; font-size: 104px; }
+      #chat { left: 980px; top: 176px; width: 844px; }
+      .bubble { border: 1.5px solid var(--line-strong); background: var(--panel); border-radius: 10px; padding: 28px 34px; font-size: 36px; line-height: 1.35; }
+      .who { font-family: 'Plex Mono', monospace; font-size: 28px; color: var(--ink-3); margin-bottom: 12px; }
+      #ask { width: 660px; }
+      #reply { width: 660px; margin: 32px 0 0 184px; background: var(--ink); border-color: var(--ink); color: var(--ground); }
+      #reply .who { color: #aab1b3; }
+      .bank { display: flex; align-items: center; margin-top: 24px; padding: 24px 34px; border: 1.5px solid var(--line-strong); border-left: 10px solid var(--ok); background: var(--panel); border-radius: 6px; font-size: 32px; }
+      .bank .mono { margin-left: auto; font-weight: 500; font-size: 36px; color: var(--ok); }
+      #banks { margin-top: 28px; }
+
+      /* 2. The promise */
+      #flood { background: var(--hl); }
+      #promise { left: 96px; top: 226px; width: 1728px; font-size: 215px; line-height: 1.17; }
+      #promise .ink { background: var(--ink); color: var(--hl); line-height: 0.92; padding: 0 0.08em 0.13em; margin-left: -0.02em; }
+      .lockup { display: flex; align-items: center; gap: 20px; font-family: 'Plex Condensed', sans-serif; font-weight: 600; }
+
+      /* 3, 4 and 6. A headline and a code window */
+      #split { background: var(--ground); }
+      #win { left: 860px; top: 180px; width: 964px; height: 720px; background: var(--code-bg); border-radius: 10px; color: var(--code-ink); overflow: hidden; }
+      #win .bar { height: 62px; border-bottom: 1.5px solid #2a3138; padding: 0 30px; display: flex; align-items: center; font-family: 'Plex Mono', monospace; font-size: 28px; color: var(--code-2); }
+      .pane { position: absolute; left: 34px; top: 92px; right: 20px; font-family: 'Plex Mono', monospace; font-size: 28px; line-height: 1.62; white-space: pre; }
+      .pane div { min-height: 1.62em; }
+      #p3, #p6 { font-size: 34px; }
+      .c { color: var(--code-2); } .k { color: var(--code-blue); } .s { color: var(--code-green); } .f { color: var(--code-gold); }
+      .add { position: relative; }
+      .add > i { position: absolute; left: -34px; right: -20px; top: 0; bottom: 0; background: rgba(255, 228, 92, 0.17); border-left: 6px solid #ffe45c; transform-origin: 0 50%; }
+      .add > span { position: relative; }
+      .note { left: 96px; width: 700px; font-size: 38px; line-height: 1.4; color: var(--ink-2); }
+
+      /* 5 and 7. The console, which is the real app */
+      #console { background: var(--ground); }
+      #view { position: absolute; left: 0; top: 0; width: 1920px; height: 960px; overflow: hidden; }
+      #cam { position: absolute; left: 0; top: 0; width: 1440px; height: 720px; transform-origin: 0 0; }
+      #cam img { position: absolute; left: 0; top: 0; width: 1440px; opacity: 0; }
+      .pen { position: absolute; background: var(--hl); mix-blend-mode: multiply; transform-origin: 0 50%; transform: scaleX(0); }
+      #cursor { position: absolute; left: 0; top: 0; width: 30px; height: 30px; z-index: 5; }
+      #band { position: absolute; left: 0; top: 960px; width: 1920px; height: 120px; background: var(--ink); }
+      .cap { position: absolute; left: 60px; top: 960px; height: 120px; display: flex; align-items: center; color: var(--ground); font-size: 60px; white-space: pre; }
+      .cap .mark > i { background: #ffe45c; } .cap .mark > b { color: var(--ink); }
+      #tag { position: absolute; right: 60px; top: 960px; height: 120px; display: flex; align-items: center; color: #aab1b3; font-family: 'Plex Mono', monospace; font-size: 28px; }
+
+      /* 8. The end card */
+      #end { background: var(--ink); color: var(--ground); }
+      #end .lockup { left: 0; right: 0; top: 268px; justify-content: center; font-size: 190px; gap: 44px; }
+      #tagline { left: 0; right: 0; top: 540px; text-align: center; font-size: 76px; }
+      #install { left: 50%; top: 706px; width: 800px; margin-left: -400px; height: 104px; border-radius: 8px; background: #ffe45c; color: var(--ink); display: flex; align-items: center; justify-content: center; font-family: 'Plex Mono', monospace; font-weight: 500; font-size: 40px; }
+      #foot { left: 0; right: 0; top: 858px; text-align: center; font-family: 'Plex Mono', monospace; font-size: 30px; color: #aab1b3; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="intro" data-start="0" data-duration="61" data-width="1920" data-height="1080" data-fps="30">
+      <!-- 1. The claim -->
+      <section id="claim" class="clip" data-start="0" data-duration="6.8" data-track-index="0">
+        <h1 id="h1a" class="abs big side" style="width: 820px; font-size: 118px">Your agent says it refunded the customer.</h1>
+        <h1 id="h1b" class="abs big side" style="font-size: 230px">It did.<br /><span class="mark"><i id="twice"></i><b>Twice.</b></span></h1>
+        <div id="chat" class="abs">
+          <div id="ask" class="bubble"><p class="who">maya</p>Order 1042 arrived broken. I want a refund.</div>
+          <div id="reply" class="bubble"><p class="who">support_agent</p>Done! I refunded your $49.00.</div>
+          <div id="banks">
+            <div id="bank1" class="bank">Refund received<span class="mono">+$49.00</span></div>
+            <div id="bank2" class="bank">Refund received<span class="mono">+$49.00</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. The promise -->
+      <section id="flood-clip" class="clip" data-start="6" data-duration="5" data-track-index="1" style="z-index: 2">
+        <div id="flood" class="abs" style="inset: 0">
+          <div id="brand" class="abs lockup" style="left: 96px; top: 96px; font-size: 64px">
+            <svg width="72" height="72" viewBox="0 0 32 32" fill="none"><path d="M24 6H13a10 10 0 0 0 0 20h11M24 12H13a4 4 0 0 0 0 8h11" stroke="#12161a" stroke-width="3.2" stroke-linecap="round" /><circle cx="24" cy="6" r="2.2" fill="#12161a" /><circle cx="24" cy="20" r="2.2" fill="#12161a" /></svg>
+            <span>Continua</span>
+          </div>
+          <h1 id="promise" class="abs big"><span class="w">Know </span><span class="w">what</span><br /><span class="w">your </span><span class="w">agent</span><br /><span class="w ink">actually</span><span class="w"> did.</span></h1>
+        </div>
+      </section>
+
+      <!-- 3, 4 and 6. Start it, trace it, fix it -->
+      <section id="split-clip" class="clip" data-start="10" data-duration="33.5" data-track-index="0" style="z-index: 3">
+        <div id="split" class="abs" style="inset: 0">
+          <h1 id="h3" class="abs big side" data-words>It runs on your machine.</h1>
+          <p id="n3" class="abs note" style="top: 560px">No API key, no database server.<br />One local file holds every trace.</p>
+          <h1 id="h4" class="abs big side" data-words>Trace your agent with a few lines.</h1>
+          <p id="n4" class="abs note" style="top: 560px">Or send OpenTelemetry.</p>
+          <h1 id="h6" class="abs big side"><span class="w">Fix it.</span><br /><span class="w">Run it </span><span class="w">again.</span></h1>
+
+          <div id="win" class="abs">
+            <div class="bar"><span id="b3" class="abs">terminal</span><span id="b4" class="abs">agent.py</span><span id="b6" class="abs">support_agent.py</span></div>
+            <div id="p3" class="pane"><div class="ln"><span class="c">$ </span>pip install continua-sdk</div><div class="ln c">Successfully installed continua-sdk-0.2.0</div><div class="ln"> </div><div class="ln"><span class="c">$ </span>continua</div><div class="ln">Continua is running at</div><div class="ln s">http://127.0.0.1:8080</div><div class="ln c">Data: /Users/maya/.continua/continua.db</div></div>
+            <div id="p4" class="pane"><div class="add"><i></i><span><span class="k">from</span> continua <span class="k">import</span> Continua, span, trace</span></div><div> </div><div class="add"><i></i><span>Continua.<span class="f">init</span>()</span></div><div> </div><div class="add"><i></i><span><span class="f">@trace</span>(name=<span class="s">"support_agent"</span>)</span></div><div><span class="k">def</span> <span class="f">handle</span>(ticket):</div><div class="add"><i></i><span>    <span class="k">with</span> <span class="f">span</span>(<span class="s">"issue_refund"</span>, kind=<span class="s">"tool"</span>) <span class="k">as</span> s:</span></div><div>        result = refund(ticket.order)</div><div class="add"><i></i><span>        s.<span class="f">set_output</span>(result)</span></div></div>
+            <div id="otel" class="pane" style="top: 578px"><div class="c"># or, in an app that uses OpenTelemetry</div><div>OTEL_EXPORTER_OTLP_ENDPOINT=<span class="s">http://localhost:8080</span></div></div>
+            <div id="p6" class="pane"><div>args = {</div><div>    <span class="s">"order_id"</span>: <span class="s">"1042"</span>,</div><div>    <span class="s">"amount"</span>: <span class="s">"49.00"</span>,</div><div class="add" id="keyline"><i></i><span>    <span class="s">"idempotency_key"</span>: <span class="s">"refund-1042"</span>,</span></div><div>}</div><div> </div><div class="run"><span class="c">$ </span>python support_agent.py</div><div class="run s">Done! I refunded your $49.00.</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5 and 7. The real console -->
+      <section id="console-clip" class="clip" data-start="21.5" data-duration="33" data-track-index="1" style="z-index: 4">
+        <div id="console" class="abs" style="inset: 0">
+          <div id="view" data-layout-allow-overflow>
+            <div id="cam" data-layout-allow-overflow>
+              <img id="i-list" src="assets/app/list.png" alt="" />
+              <img id="i-trace" src="assets/app/trace.png" alt="" />
+              <img id="i-effect" src="assets/app/effect.png" alt="" />
+              <img id="i-error" src="assets/app/error.png" alt="" />
+              <img id="i-second" src="assets/app/second.png" alt="" />
+              <img id="i-compare" src="assets/app/compare.png" alt="" />
+              <img id="i-diff" src="assets/app/diff.png" alt="" />
+              <img id="i-fixed" src="assets/app/fixed.png" alt="" />
+              <div id="pens"></div>
+              <svg id="cursor" viewBox="0 0 30 30"><path d="M5 2.5 L5 23 L10.2 18.2 L13.6 26 L17.4 24.3 L14 16.7 L21 16.2 Z" fill="#12161a" stroke="#fff" stroke-width="1.8" stroke-linejoin="round" /></svg>
+            </div>
+          </div>
+          <div id="band"></div>
+          <div id="tag">Continua 0.2.0, sample agent</div>
+          <div id="c1" class="cap big" data-words>Every run lands here.</div>
+          <div id="c2" class="cap big"><span class="w">This one says OK. </span><span class="w mark"><i></i><b>One step failed.</b></span></div>
+          <div id="c3" class="cap big" data-words>Open it. See the whole run.</div>
+          <div id="c4" class="cap big" data-words>The first refund timed out.</div>
+          <div id="c5" class="cap big" data-words>So the agent called it again.</div>
+          <div id="c6" class="cap big" data-words>But the first one had gone through.</div>
+          <div id="c7" class="cap big"><span class="w">Two refunds. </span><span class="w mark"><i></i><b>$98.00.</b></span></div>
+          <div id="c8" class="cap big" data-words>Compare the two runs, step by step.</div>
+          <div id="c9" class="cap big" data-words>Same timeout.</div>
+          <div id="c10" class="cap big" data-words>The retry carries the key.</div>
+          <div id="c11" class="cap big"><span class="w">This time, </span><span class="w mark"><i></i><b>one refund.</b></span></div>
+        </div>
+      </section>
+
+      <!-- 8. The end card -->
+      <section id="end-clip" class="clip" data-start="53.5" data-duration="7.5" data-track-index="0" style="z-index: 5">
+        <div id="end" class="abs" style="inset: 0">
+          <div class="abs lockup">
+            <svg width="210" height="210" viewBox="0 0 32 32" fill="none"><path id="mark-path" d="M24 6H13a10 10 0 0 0 0 20h11M24 12H13a4 4 0 0 0 0 8h11" pathLength="100" stroke="#f4f5f0" stroke-width="3.2" stroke-linecap="round" /><circle class="dot" cx="24" cy="6" r="2.2" fill="#f4f5f0" /><circle class="dot" cx="24" cy="20" r="2.2" fill="#f4f5f0" /></svg>
+            <span id="wordmark">Continua</span>
+          </div>
+          <p id="tagline" class="abs big">Know what your agent <span class="mark"><i style="background: #ffe45c"></i><b id="actually">actually</b></span> did.</p>
+          <div id="install" class="abs">pip install continua-sdk</div>
+          <p id="foot" class="abs">Open source. Local. continua.in</p>
+        </div>
+      </section>
+
+      <!-- The narration, one file for each line of voice.txt -->
+      <audio id="v01" data-start="0.9" data-duration="2.79" data-track-index="5" src="assets/voice/01.wav"></audio>
+      <audio id="v02" data-start="4.3" data-duration="1.23" data-track-index="5" src="assets/voice/02.wav"></audio>
+      <audio id="v03" data-start="6.8" data-duration="2.9" data-track-index="5" src="assets/voice/03.wav"></audio>
+      <audio id="v04" data-start="10.7" data-duration="6.03" data-track-index="5" src="assets/voice/04.wav"></audio>
+      <audio id="v05" data-start="17.3" data-duration="3.98" data-track-index="5" src="assets/voice/05.wav"></audio>
+      <audio id="v06" data-start="22.5" data-duration="3.75" data-track-index="5" src="assets/voice/06.wav"></audio>
+      <audio id="v07" data-start="27.2" data-duration="5.63" data-track-index="5" src="assets/voice/07.wav"></audio>
+      <audio id="v08" data-start="33.3" data-duration="4.35" data-track-index="5" src="assets/voice/08.wav"></audio>
+      <audio id="v09" data-start="39.1" data-duration="2.79" data-track-index="5" src="assets/voice/09.wav"></audio>
+      <audio id="v10" data-start="43.4" data-duration="3.32" data-track-index="5" src="assets/voice/10.wav"></audio>
+      <audio id="v11" data-start="48.3" data-duration="1.49" data-track-index="5" src="assets/voice/11.wav"></audio>
+      <audio id="v12" data-start="50.9" data-duration="1.57" data-track-index="5" src="assets/voice/12.wav"></audio>
+      <audio id="v13" data-start="54.6" data-duration="4.33" data-track-index="5" src="assets/voice/13.wav"></audio>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const R = window.RECTS;
+      const $$ = (s) => [...document.querySelectorAll(s)];
+
+      $$('[data-words]').forEach((el) => {
+        const text = el.textContent;
+        el.textContent = '';
+        text.split(' ').forEach((word, i, words) => {
+          const w = document.createElement('span');
+          w.className = 'w';
+          w.textContent = i < words.length - 1 ? `${word} ` : word;
+          el.append(w);
+        });
+      });
+
+      // Text arrives word by word out of a blur, then stands still.
+      const say = (id, at, out) => {
+        const words = $$(`${id} .w`);
+        tl.fromTo(words, { opacity: 0, filter: 'blur(8px)' }, { opacity: 1, filter: 'blur(0px)', duration: 0.2, stagger: 0.07, ease: 'power2.out' }, at);
+        const mark = $$(id + ' .mark > i')[0];
+        if (mark) tl.fromTo(mark, { scaleX: 0 }, { scaleX: 1, duration: 0.35, ease: 'power3.out' }, at + 0.35);
+        if (out) tl.to(id, { opacity: 0, filter: 'blur(8px)', duration: 0.16 }, out);
+      };
+      const show = (id, at, out, y = 40) => {
+        tl.fromTo(id, { opacity: 0, y }, { opacity: 1, y: 0, duration: 0.5, ease: 'expo.out' }, at);
+        if (out) tl.to(id, { opacity: 0, duration: 0.16 }, out);
+      };
+
+      /* 1. The claim: 0 to 6.6 */
+      tl.to('#h1a', { opacity: 0, filter: 'blur(8px)', duration: 0.16 }, 4.05);
+      show('#reply', 1.9);
+      tl.fromTo('#h1b', { opacity: 0 }, { opacity: 1, duration: 0.12 }, 4.3);
+      tl.fromTo('#h1b .mark', { opacity: 0 }, { opacity: 1, duration: 0.08 }, 4.92);
+      tl.fromTo('#twice', { scaleX: 0 }, { scaleX: 1, duration: 0.35, ease: 'power3.out' }, 4.95);
+      show('#bank1', 4.3, 0, -30);
+      show('#bank2', 4.95, 0, -30);
+
+      /* 2. The highlight of "Twice." becomes the next scene: 6.1 to 10.2 */
+      tl.fromTo('#flood', { clipPath: 'inset(540px 1204px 306px 78px)' }, { clipPath: 'inset(0px 0px 0px 0px)', duration: 0.6, ease: 'power3.inOut' }, 6.05);
+      tl.fromTo('#brand', { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.5, ease: 'expo.out' }, 6.7);
+      tl.fromTo('#promise .w', { opacity: 0, filter: 'blur(10px)' }, { opacity: 1, filter: 'blur(0px)', duration: 0.22, stagger: 0.13, ease: 'power2.out' }, 7.75);
+
+      /* 3. Start it: 10.2 to 17.1 */
+      tl.fromTo('#split', { yPercent: 100 }, { yPercent: 0, duration: 0.6, ease: 'power3.inOut' }, 10.05);
+      const line = (sel, at) => tl.fromTo(sel, { opacity: 0 }, { opacity: 1, duration: 0.06 }, at);
+      const ln = $$('#p3 .ln');
+      [10.85, 11.7, 11.7, 12.05, 12.7, 12.7, 14.5].forEach((at, i) => line(ln[i], at));
+      tl.set('#b3', { opacity: 1 }, 0).set(['#b4', '#b6', '#p4', '#otel', '#p6'], { opacity: 0 }, 0);
+      say('#h3', 12.6, 16.95);
+      show('#n3', 13.4, 16.95, 24);
+
+      /* 4. Trace it: 17.1 to 21.6 */
+      const swap = (from, to, at) => {
+        tl.to(from, { opacity: 0, filter: 'blur(8px)', duration: 0.16 }, at);
+        tl.fromTo(to, { opacity: 0, filter: 'blur(8px)' }, { opacity: 1, filter: 'blur(0px)', duration: 0.2 }, at + 0.16);
+      };
+      swap(['#p3', '#b3'], ['#p4', '#b4'], 16.95);
+      tl.fromTo('#p4 .add > i', { scaleX: 0 }, { scaleX: 1, duration: 0.4, stagger: 0.16, ease: 'power3.out' }, 17.75);
+      say('#h4', 17.3, 21.75);
+      show('#n4', 19.65, 21.75, 24);
+      tl.fromTo('#otel', { opacity: 0 }, { opacity: 1, duration: 0.2 }, 19.65);
+      tl.set(['#p4', '#b4', '#otel'], { opacity: 0 }, 23).set(['#p6', '#b6'], { opacity: 1 }, 23);
+
+      /* The camera, the cursor and the marker work in console pixels (1440 wide). */
+      const camera = (cx, cy, s, h = 720) => {
+        const x = Math.min(0, Math.max(1920 - 1440 * s, 960 - cx * s));
+        const y = Math.min(0, Math.max(960 - h * s, 480 - cy * s));
+        return { x, y, scale: s };
+      };
+      const FULL = 1920 / 1440;
+      const move = (at, dur, ...c) => tl.to('#cam', { ...camera(...c), duration: dur, ease: 'power2.inOut' }, at);
+      const cut = (at, ...c) => tl.set('#cam', camera(...c), at);
+      const screens = $$('#cam img');
+      const screen = (name, at) => {
+        tl.set(screens.filter((i) => i.id !== `i-${name}`), { opacity: 0 }, at);
+        tl.set(`#i-${name}`, { opacity: 1 }, at);
+      };
+      const point = (at, dur, x, y) => tl.to('#cursor', { x: x - 5, y: y - 3, duration: dur, ease: 'power2.inOut' }, at);
+      const click = (at) => tl.to('#cursor', { scale: 0.8, duration: 0.08, transformOrigin: '5px 3px' }, at - 0.08).to('#cursor', { scale: 1, duration: 0.14 }, at);
+      const pen = (at, out, x, y, w, h) => {
+        const p = document.createElement('div');
+        p.className = 'pen';
+        Object.assign(p.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+        document.getElementById('pens').append(p);
+        tl.to(p, { scaleX: 1, duration: 0.35, ease: 'power3.out' }, at).set(p, { opacity: 0 }, out);
+      };
+
+      /* 5. The run that says OK: 21.6 to 38.3 */
+      const WINDOW = 'inset(180px 96px 180px 860px round 10px)';
+      const OPEN = 'inset(0px 0px 0px 0px round 0px)';
+      tl.set('#console', { opacity: 0 }, 0).set('#console', { opacity: 1 }, 21.7);
+      cut(0, 720, 360, FULL);
+      screen('list', 0);
+      tl.set('#cursor', { x: 1180, y: 640 }, 0);
+      tl.fromTo('#console', { clipPath: WINDOW }, { clipPath: OPEN, duration: 0.7, ease: 'power3.inOut' }, 21.7);
+      say('#c1', 22.5, 23.85);
+      move(23.5, 0.8, 713, 330, 1.9);
+      say('#c2', 24.05, 27.05);
+      pen(24.1, 26.9, 222, 290, 50, 28);
+      pen(25.2, 26.9, R.list.failed[0] - 6, 290, R.list.failed[2] + 12, 28);
+      point(25.4, 1.2, 392, 301);
+      click(26.9);
+
+      screen('trace', 26.9);
+      cut(26.9, 720, 360, FULL);
+      say('#c3', 27.25, 29.35);
+      move(27.9, 0.8, 773, 330, 1.7);
+      point(28.2, 1.1, 712, R.trace.first[1] + 15);
+      click(29.5);
+      screen('effect', 29.5);
+      say('#c4', 29.5, 31.15);
+      move(29.6, 0.7, 1003, 405, 2.2);
+      point(29.8, 0.8, R.effect.tab[0] + 22, R.effect.tab[1] + 18);
+      click(30.75);
+      screen('error', 30.75);
+      pen(30.95, 33.1, 1066, 354, 330, 44);
+      say('#c5', 31.3, 33.1);
+      point(31.7, 1.2, 742, R.trace.second[1] + 16);
+      click(33.1);
+      screen('second', 33.1);
+      say('#c6', 33.3, 35.2);
+      pen(35.4, 38.98, 1058, R.second.count[1] - 8, 365, 32);
+      pen(36.45, 38.98, 1058, R.second.total[1] - 8, 365, 32);
+      say('#c7', 35.35, 38.3);
+      point(33.6, 1, 960, 590);
+
+      /* 6. The fix: 38.3 to 42.6 */
+      tl.to('#console', { clipPath: WINDOW, duration: 0.65, ease: 'power3.inOut' }, 38.3);
+      tl.to('#console', { opacity: 0, duration: 0.12 }, 38.95);
+      say('#h6', 39.0, 43.3);
+      tl.fromTo('#keyline', { opacity: 0 }, { opacity: 1, duration: 0.1 }, 39.75);
+      tl.fromTo('#keyline > i', { scaleX: 0 }, { scaleX: 1, duration: 0.4, ease: 'power3.out' }, 39.75);
+      const run = $$('#p6 .run');
+      line(run[0], 41);
+      line(run[1], 41.75);
+
+      /* 7. The comparison: 42.6 to 53.6 */
+      screen('compare', 42.4);
+      cut(42.4, 720, 360, FULL, 1320);
+      tl.set('#cursor', { x: 1180, y: 640 }, 42.4);
+      tl.set('#console', { opacity: 1 }, 42.6);
+      tl.to('#console', { clipPath: OPEN, duration: 0.7, ease: 'power3.inOut' }, 42.6);
+      say('#c8', 43.4, 45.6);
+      move(44.0, 1.0, 824, 440, 1.558, 1320);
+      pen(45.8, 47.3, 234, 494, 1180, 34);
+      say('#c9', 45.8, 47.7);
+      point(45.9, 1.2, 259, 550);
+      click(47.3);
+      screen('diff', 47.3);
+      move(47.4, 0.9, 960, 941, 1.9, 1320);
+      point(47.8, 1.6, 900, R.diff.open[1] + 10);
+      say('#c10', 48.0, 50.6);
+      pen(48.8, 50.6, 856, 1144, 220, 17);
+      click(50.6);
+      screen('fixed', 50.6);
+      cut(50.6, 1003, 405, 2.2);
+      point(50.75, 0.8, 960, 555);
+      say('#c11', 50.9, 0);
+      pen(51.3, 54.4, 1058, R.fixed.count[1] - 8, 365, 32);
+      pen(51.9, 54.4, 1058, R.fixed.total[1] - 8, 365, 32);
+
+      /* 8. The black band rises and becomes the end card: 53.6 to 61 */
+      tl.fromTo('#end', { clipPath: 'inset(960px 0px 0px 0px)' }, { clipPath: 'inset(0px 0px 0px 0px)', duration: 0.6, ease: 'power3.inOut' }, 53.6);
+      tl.fromTo('#mark-path', { strokeDasharray: '100 100', strokeDashoffset: 100 }, { strokeDashoffset: 0, duration: 0.7, ease: 'power2.inOut' }, 54.1);
+      tl.fromTo('#end .dot', { opacity: 0 }, { opacity: 1, duration: 0.1, stagger: 0.1 }, 54.6);
+      tl.fromTo('#wordmark', { clipPath: 'inset(-20% 100% -20% 0%)' }, { clipPath: 'inset(-20% 0% -20% 0%)', duration: 0.5, ease: 'power3.out' }, 54.55);
+      tl.fromTo('#install', { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.5, ease: 'expo.out' }, 55.6);
+      tl.fromTo('#foot', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 55.9);
+      tl.fromTo('#tagline', { opacity: 0, filter: 'blur(8px)' }, { opacity: 1, filter: 'blur(0px)', duration: 0.25 }, 57.2);
+      tl.fromTo('#tagline .mark > i', { scaleX: 0 }, { scaleX: 1, duration: 0.35, ease: 'power3.out' }, 58.1);
+      tl.to('#actually', { color: '#12161a', duration: 0.2 }, 58.15);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines['intro'] = tl;
+    </script>
+  </body>
+</html>
