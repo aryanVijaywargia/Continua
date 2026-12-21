@@ -451,7 +451,8 @@ function AISettingsForm({
             kind="secondary"
             size="sm"
             type="button"
-            disabled={!provider || !value('model').trim() || busy !== null}
+            busy={busy !== null}
+            disabled={!provider || !value('model').trim()}
             onClick={() => void handleTest()}
           >
             {busy === 'test' ? 'Testing…' : 'Test connection'}

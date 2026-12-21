@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  cancelEngineRun,
   signalEngineRun,
   type EngineRunStatus,
   type EngineRunSummary,
@@ -14,6 +15,7 @@ vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client');
   return {
     ...actual,
+    cancelEngineRun: vi.fn(),
     signalEngineRun: vi.fn(),
   };
 });
@@ -91,5 +93,47 @@ describe('EngineControlBar', () => {
     await waitFor(() => expect(screen.getByText('Signal accepted')).toBeInTheDocument());
     expect(queryClient.getQueryState(['engineRunHistory', RUN_ID, null])?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(['engineRunHistory', RUN_ID, 50])?.isInvalidated).toBe(true);
+  });
+
+  it('gives the focus back to the button of a dialog that closes on Escape', async () => {
+    const user = userEvent.setup();
+    renderEngineControlBar('WAITING');
+
+    await user.click(screen.getByRole('button', { name: 'Signal' }));
+    expect(screen.getByRole('dialog', { name: 'Send signal' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Signal name')).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Signal' })).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: 'Terminate' }));
+    expect(screen.getByRole('dialog', { name: 'Terminate run' })).toHaveAccessibleDescription(
+      'Confirm before forcefully terminating this engine run.'
+    );
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminate' })).toHaveFocus();
+  });
+
+  it('keeps the dialog open while the request runs, then gives the focus to the actions', async () => {
+    const user = userEvent.setup();
+    let answer!: (response: Awaited<ReturnType<typeof cancelEngineRun>>) => void;
+    vi.mocked(cancelEngineRun).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    renderEngineControlBar('WAITING');
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm cancel' }));
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'Cancel run' })).toBeInTheDocument();
+
+    answer({
+      run_id: RUN_ID,
+      instance_key: 'instance-quarantined',
+      accepted: true,
+      wake_applied: true,
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('group', { name: 'Engine run actions' })).toHaveFocus();
   });
 });

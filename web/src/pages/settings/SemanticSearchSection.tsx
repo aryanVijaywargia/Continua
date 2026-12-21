@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { RefreshCw } from 'lucide-react';
 import {
   deleteSemanticIndex,
@@ -92,6 +92,7 @@ function SemanticSearchForm({
   const [notice, setNotice] = useState('');
   const [consentOpen, setConsentOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const sectionRef = useRef<HTMLDivElement>(null);
 
   const current = { ...settings, ...draft };
   const provider = settings.providers.find((p) => p.name === current.provider);
@@ -162,7 +163,7 @@ function SemanticSearchForm({
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={sectionRef} tabIndex={-1} className="flex flex-col gap-4 outline-none">
       <form className="flex flex-col gap-3" onSubmit={save}>
         <label className="flex w-fit cursor-pointer items-center gap-2 text-[13px] font-medium text-fg">
           <input
@@ -308,6 +309,7 @@ function SemanticSearchForm({
           keySender={settings.key_set ? 'Semantic search' : undefined}
           projectId={projectId}
           redact={redact}
+          returnFocusRef={sectionRef}
           onAccept={acceptConsent}
           onCancel={() => setConsentOpen(false)}
         />

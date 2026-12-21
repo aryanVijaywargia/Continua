@@ -12,6 +12,7 @@ import {
 } from '../../api/client';
 import { Btn } from '../../components/DebuggerKit';
 import { DateTime } from '../../components/ui/DateTime';
+import { Dialog } from '../../components/ui/Dialog';
 import { queryErrorMessage } from '../traceDetail/queryError';
 
 function generateRequestKey(): string {
@@ -186,11 +187,13 @@ export function StartEngineRunDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/45 p-4">
-      <form
-        className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-[3px] border border-line-strong bg-panel shadow-xl"
-        onSubmit={(event) => void handleSubmit(event)}
-      >
+    <Dialog
+      label="Start run"
+      overlayClassName="fixed inset-0 z-[90] flex items-center justify-center bg-black/45 p-4"
+      className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-[3px] border border-line-strong bg-panel shadow-xl"
+      onClose={onClose}
+    >
+      <form onSubmit={(event) => void handleSubmit(event)}>
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <div>
             <h2 className="font-condensed text-lg font-semibold text-fg">Start run</h2>
@@ -212,6 +215,7 @@ export function StartEngineRunDialog({
           <FormField label="Instance key" helper="The durable workflow identity, not a run id.">
             <div className="flex gap-2">
               <input
+                autoFocus
                 className="app-input h-9 flex-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-3 text-sm"
                 value={instanceKey}
                 onBlur={() => void runPreflight()}
@@ -367,7 +371,7 @@ export function StartEngineRunDialog({
           </Btn>
         </div>
       </form>
-    </div>
+    </Dialog>
   );
 }
 
