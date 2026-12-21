@@ -1,7 +1,12 @@
 import { expect, type APIRequestContext } from '@playwright/test';
 
 /** The settings of the scripted model (internal/ai/fake_model.go). */
-export const MODEL = { provider: 'openai', base_url: 'http://127.0.0.1:9/v1', model: 'scripted' };
+export const MODEL = {
+  provider: 'openai',
+  base_url: 'http://127.0.0.1:9/v1',
+  model: 'scripted',
+  api_key: 'not-a-real-key',
+};
 
 export async function projectIdOf(request: APIRequestContext, name: string): Promise<string> {
   const { projects } = await (await request.get('/api/projects')).json();

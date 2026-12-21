@@ -10,7 +10,6 @@ import (
 
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/agent"
-	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
 )
@@ -152,6 +151,8 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_setting", err.Error())
 	case errors.Is(err, ai.ErrSetByEnv):
 		writeError(w, http.StatusConflict, "set_by_env", err.Error())
+	case errors.Is(err, ai.ErrKeychain):
+		writeError(w, http.StatusServiceUnavailable, "keychain_failed", err.Error())
 	case errors.Is(err, ai.ErrNotConfigured):
 		writeError(w, http.StatusConflict, "ai_not_configured", err.Error())
 	case errors.As(err, new(*ai.ConsentError)):
@@ -191,27 +192,16 @@ func apiAISettings(settings *ai.Settings) AISettings {
 		Model:           settings.Model,
 		FastModel:       settings.FastModel,
 		FromEnv:         append([]string{}, settings.FromEnv...),
-		ApiKey:          AIKey{Set: settings.KeySource != ""},
+		ApiKey:          apiAIKey(settings.KeySource, settings.KeyLast4),
 		Redact:          settings.Redact,
 		RemoteHost:      settings.RemoteHost,
 		ConsentRequired: settings.ConsentRequired,
 		DailyTokenCap:   settings.DailyTokenCap,
 		TraceRuns:       settings.TraceRuns,
-	}
-	if out.ApiKey.Set {
-		source := AIKeySource(settings.KeySource)
-		out.ApiKey.Source = &source
-	}
-	if settings.KeyLast4 != "" {
-		out.ApiKey.Last4 = &settings.KeyLast4
+		Providers:       apiAIProviders(),
 	}
 	out.Capabilities = apiAICapabilities(settings.Capabilities)
 	out.FastCapabilities = apiAICapabilities(settings.FastCapabilities)
-	specs := llm.Specs()
-	for i := range specs {
-		spec := &specs[i]
-		out.Providers = append(out.Providers, AIProviderInfo{Name: spec.Name, BaseUrl: spec.BaseURL, NeedsKey: spec.KeyEnv != ""})
-	}
 	return out
 }
 

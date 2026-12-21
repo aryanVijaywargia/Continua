@@ -1251,6 +1251,31 @@ export async function testAISettings(): Promise<AISettingsTest> {
   return fetchAPI<AISettingsTest>('/api/ai/settings/test', withJsonBody());
 }
 
+export type AIProviders = components['schemas']['AIProviders'];
+export type AIProviderKey = components['schemas']['AIProviderKey'];
+export type AIProviderKeyUpdate = components['schemas']['AIProviderKeyUpdate'];
+
+/** The model providers and the state of their API keys, without a read of the OS keychain. */
+export async function fetchAIProviders(): Promise<AIProviders> {
+  return fetchAPI<AIProviders>('/api/ai/providers');
+}
+
+/** Compares the list of keys with the OS keychain, which can ask the user for access. */
+export async function checkAIProviders(): Promise<AIProviders> {
+  return fetchAPI<AIProviders>('/api/ai/providers/check', withJsonBody());
+}
+
+/** Stores the API key of one provider; an empty one deletes it. The key goes in the body only. */
+export async function setAIProviderKey(
+  provider: string,
+  update: AIProviderKeyUpdate
+): Promise<AIProviders> {
+  return fetchAPI<AIProviders>(`/api/ai/providers/${encodeURIComponent(provider)}/key`, {
+    method: 'PUT',
+    body: JSON.stringify(update),
+  });
+}
+
 export type SemanticSettings = components['schemas']['AISemanticSettings'];
 export type SemanticSettingsUpdate = components['schemas']['AISemanticSettingsUpdate'];
 

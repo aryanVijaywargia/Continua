@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/continua-ai/continua/internal/filelock"
 )
 
 // ErrInUse reports that a connection, in this process or another, has the SQLite file
@@ -91,8 +93,8 @@ func InUse(ctx context.Context, path string) (inUse bool, err error) {
 // open; were a new file to take its place, that process and a later one would each hold
 // a gate.
 func Delete(ctx context.Context, path string) error {
-	gate, err := tryLockPath(gatePath(path))
-	if errors.Is(err, errLocked) {
+	unlock, err := filelock.TryLock(gatePath(path))
+	if errors.Is(err, filelock.ErrLocked) {
 		return ErrInUse
 	}
 	if err != nil {
@@ -100,7 +102,7 @@ func Delete(ctx context.Context, path string) error {
 	}
 	// A store creates the file and opens its first connection while it holds the gate,
 	// so none connects between the check and the deletes.
-	defer releaseLock(gate)
+	defer unlock()
 	inUse, err := InUse(ctx, path)
 	if err != nil {
 		return err

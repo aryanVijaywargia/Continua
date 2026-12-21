@@ -776,7 +776,7 @@ type AIEntityKind string
 
 // AIKey defines model for AIKey.
 type AIKey struct {
-	// Last4 The last 4 characters of the key. A key of 8 characters or fewer shows none.
+	// Last4 The last 4 characters of the key. A key of 8 characters or fewer shows none. In the list of the providers, a key in the OS keychain shows none until the server has read it once since its start.
 	Last4 *string `json:"last4,omitempty"`
 	Set   bool    `json:"set"`
 
@@ -798,6 +798,43 @@ type AIProviderInfo struct {
 
 	// NeedsKey Whether the provider needs an API key. A local or custom server can take one.
 	NeedsKey bool `json:"needs_key"`
+}
+
+// AIProviderKey defines model for AIProviderKey.
+type AIProviderKey struct {
+	ApiKey AIKey `json:"api_key"`
+
+	// Chat Whether the chat model uses this key, or needs one here.
+	Chat bool `json:"chat"`
+
+	// EnvVar The variable that holds the key, when it comes from the environment.
+	EnvVar   *string `json:"env_var,omitempty"`
+	Provider string  `json:"provider"`
+
+	// Semantic Whether the semantic search is on and uses this key, or needs one here.
+	Semantic bool `json:"semantic"`
+
+	// Server The scheme, host and port that the key is for, when the provider has a key for each server; else empty.
+	Server string `json:"server"`
+}
+
+// AIProviderKeyUpdate defines model for AIProviderKeyUpdate.
+type AIProviderKeyUpdate struct {
+	// ApiKey The new key; empty deletes the stored one.
+	ApiKey *string `json:"api_key,omitempty"`
+
+	// BaseUrl The endpoint that the key is for. Only a provider without a default `base_url` takes it, and needs it.
+	BaseUrl *string `json:"base_url,omitempty"`
+}
+
+// AIProviders defines model for AIProviders.
+type AIProviders struct {
+	// EnvChatKey Whether `CONTINUA_AI_API_KEY` is set. It is the key of the chat model, whatever its provider, and wins over the other keys there.
+	EnvChatKey bool `json:"env_chat_key"`
+
+	// Keys The keys, in the order of the `providers`. A provider without a default `base_url` has one for each server.
+	Keys      []AIProviderKey  `json:"keys"`
+	Providers []AIProviderInfo `json:"providers"`
 }
 
 // AIRun defines model for AIRun.
@@ -2153,8 +2190,9 @@ type Gate struct {
 	Id         string        `json:"id"`
 
 	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2214,8 +2252,9 @@ type GateDecision struct {
 	DecisionId string `json:"decision_id"`
 
 	// EditedArgs A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2224,8 +2263,9 @@ type GateDecision struct {
 	EditedArgs *PayloadRef `json:"edited_args,omitempty"`
 
 	// Result A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2454,8 +2494,9 @@ type IngestTraceInput struct {
 type IngestTraceInputStatus string
 
 // PayloadRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-// getPayload returns it. A span keeps only a truncated copy.
+// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+// truncated copy.
 //
 // The journal stores at most 8 MiB of one value. A result or a run output over it
 // has `truncated`, and its value is an object in place of the original:
@@ -2499,7 +2540,20 @@ type Policy struct {
 	//   write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
 	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
-	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
+	//   write completes, its `undo` is filled and stored as the `undo_spec` of the step. Nothing
+	//   runs it yet. `server` is that of the rule by default, and `idempotent` is false.
+	//
+	// A text in the `args` of an `undo` can have templates: `{{args PATH}}` for the arguments
+	// that went upstream, and `{{result PATH}}` for the result, without the space. PATH is as in
+	// `path` below, without the `$`, or nothing for the whole value: `{{args.repo}}`,
+	// `{{result.items[0].id}}`, `{{result}}`. The result of an MCP tool is its
+	// `structuredContent`, or else its first text as JSON. A text that is one template and no
+	// more becomes the value with its type. In a longer text, the value must be a text, a
+	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
+	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
+	// the arguments or the result that a template reads have a key twice in one object, or when
+	// the tool reported an error.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
 	//
@@ -2551,7 +2605,20 @@ type Policy struct {
 //     write.
 //   - `idempotent`: true for a tool that is safe to send again. See beginCall.
 //   - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
-//   - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+//   - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
+//     write completes, its `undo` is filled and stored as the `undo_spec` of the step. Nothing
+//     runs it yet. `server` is that of the rule by default, and `idempotent` is false.
+//
+// A text in the `args` of an `undo` can have templates: `{{args PATH}}` for the arguments
+// that went upstream, and `{{result PATH}}` for the result, without the space. PATH is as in
+// `path` below, without the `$`, or nothing for the whole value: `{{args.repo}}`,
+// `{{result.items[0].id}}`, `{{result}}`. The result of an MCP tool is its
+// `structuredContent`, or else its first text as JSON. A text that is one template and no
+// more becomes the value with its type. In a longer text, the value must be a text, a
+// number, true or false, and it goes in without escaping. The step gets the `undo_state`
+// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
+// the arguments or the result that a template reads have a key twice in one object, or when
+// the tool reported an error.
 //
 // The first rule of the server whose `match` names the tool and whose `when` holds wins.
 //
@@ -2693,7 +2760,20 @@ type PutPolicyRequest struct {
 	//   write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
 	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
-	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
+	//   write completes, its `undo` is filled and stored as the `undo_spec` of the step. Nothing
+	//   runs it yet. `server` is that of the rule by default, and `idempotent` is false.
+	//
+	// A text in the `args` of an `undo` can have templates: `{{args PATH}}` for the arguments
+	// that went upstream, and `{{result PATH}}` for the result, without the space. PATH is as in
+	// `path` below, without the `$`, or nothing for the whole value: `{{args.repo}}`,
+	// `{{result.items[0].id}}`, `{{result}}`. The result of an MCP tool is its
+	// `structuredContent`, or else its first text as JSON. A text that is one template and no
+	// more becomes the value with its type. In a longer text, the value must be a text, a
+	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
+	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
+	// the arguments or the result that a template reads have a key twice in one object, or when
+	// the tool reported an error.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
 	//
@@ -2741,8 +2821,9 @@ type Run struct {
 	Origin RunOrigin `json:"origin"`
 
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2773,8 +2854,9 @@ type Run struct {
 	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2809,8 +2891,9 @@ type RunDetail struct {
 	Origin RunOrigin `json:"origin"`
 
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2842,8 +2925,9 @@ type RunDetail struct {
 	Steps      []RunStep      `json:"steps"`
 
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2933,9 +3017,14 @@ type RunDigestCall struct {
 	// served a recorded result. `pending`: a compensation waits for an executor.
 	// `abandoned`: the caller gave the call up before it went upstream. `superseded`:
 	// a retried call took over the step's gate.
-	Status    StepStatus         `json:"status"`
-	TraceId   openapi_types.UUID `json:"trace_id"`
-	UndoState *UndoState         `json:"undo_state,omitempty"`
+	Status  StepStatus         `json:"status"`
+	TraceId openapi_types.UUID `json:"trace_id"`
+
+	// UndoState `none`: the step has no undo, because it is no completed write or the policy has no
+	// `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
+	// user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
+	// `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
+	UndoState *UndoState `json:"undo_state,omitempty"`
 }
 
 // RunDigestFailure How the run failed. Present when the run failed.
@@ -3087,8 +3176,9 @@ type RunOrigin string
 // RunOverride A result that a fork serves in place of the recorded one
 type RunOverride struct {
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3125,8 +3215,9 @@ type RunStep struct {
 	Effect   StepEffect `json:"effect"`
 
 	// EffectiveInput A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3139,8 +3230,9 @@ type RunStep struct {
 	GateId         *string     `json:"gate_id,omitempty"`
 
 	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3154,8 +3246,9 @@ type RunStep struct {
 	Occurrence *int32   `json:"occurrence,omitempty"`
 
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3190,9 +3283,19 @@ type RunStep struct {
 	// `occurrence`, which the caller counts in its pass, when two passes of the run
 	// make the same call at the same time. A caller takes the key from the server's
 	// answers and does not compute it.
-	StepKey   string    `json:"step_key"`
-	StepName  *string   `json:"step_name,omitempty"`
-	Tool      *string   `json:"tool,omitempty"`
+	StepKey  string  `json:"step_key"`
+	StepName *string `json:"step_name,omitempty"`
+	Tool     *string `json:"tool,omitempty"`
+
+	// UndoSpec How to undo a completed write, from the `undo` of its policy rule. It is fixed when the
+	// step completes: a later policy does not change it. Present for each `undo_state` but
+	// `none`.
+	UndoSpec *UndoSpec `json:"undo_spec,omitempty"`
+
+	// UndoState `none`: the step has no undo, because it is no completed write or the policy has no
+	// `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
+	// user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
+	// `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
 	UndoState UndoState `json:"undo_state"`
 }
 
@@ -3984,7 +4087,48 @@ type UndoRequest struct {
 	Seqs *[]int64 `json:"seqs,omitempty"`
 }
 
-// UndoState defines model for UndoState.
+// UndoSpec How to undo a completed write, from the `undo` of its policy rule. It is fixed when the
+// step completes: a later policy does not change it. Present for each `undo_state` but
+// `none`.
+type UndoSpec struct {
+	// Args A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
+	Args *PayloadRef `json:"args,omitempty"`
+
+	// Idempotent True when the policy says that the compensator is safe to send again
+	Idempotent bool `json:"idempotent"`
+
+	// Instruction The text of the policy for the user who undoes the step by hand
+	Instruction *string `json:"instruction,omitempty"`
+
+	// PolicyRule The place of the rule in the policy, such as `servers.github.tools[0]`
+	PolicyRule *string `json:"policy_rule,omitempty"`
+
+	// PolicyVersion The policy version of the run, which the undo comes from
+	PolicyVersion int64 `json:"policy_version"`
+
+	// Reason Why Continua cannot undo the step itself. It has no value of the arguments or the result.
+	Reason *string `json:"reason,omitempty"`
+
+	// Server The server of the compensator. `sdk` is for a tool of the program itself.
+	Server *string `json:"server,omitempty"`
+
+	// Tool The tool of the compensator. A `manual` undo has it too when Continua could not fill
+	// the arguments: `reason` says why.
+	Tool *string `json:"tool,omitempty"`
+}
+
+// UndoState `none`: the step has no undo, because it is no completed write or the policy has no
+// `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
+// user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
+// `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
 type UndoState string
 
 // UpdateProjectRequest defines model for UpdateProjectRequest.
@@ -4018,6 +4162,9 @@ type StepSeq = int64
 
 // AIBodyTooLarge defines model for AIBodyTooLarge.
 type AIBodyTooLarge = Error
+
+// AIKeychain defines model for AIKeychain.
+type AIKeychain = Error
 
 // AINotFound defines model for AINotFound.
 type AINotFound = Error
@@ -4450,6 +4597,9 @@ type GetUndoPlanParams struct {
 // OTLPTracesJSONBody defines parameters for OTLPTraces.
 type OTLPTracesJSONBody = openapi_types.File
 
+// SetAIProviderKeyJSONRequestBody defines body for SetAIProviderKey for application/json ContentType.
+type SetAIProviderKeyJSONRequestBody = AIProviderKeyUpdate
+
 // UpdateAISemanticJSONRequestBody defines body for UpdateAISemantic for application/json ContentType.
 type UpdateAISemanticJSONRequestBody = AISemanticSettingsUpdate
 
@@ -4721,6 +4871,15 @@ func (a EngineWaitState) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// List the model providers and their API keys
+	// (GET /api/ai/providers)
+	GetAIProviders(w http.ResponseWriter, r *http.Request)
+	// Compare the list of keys with the OS keychain
+	// (POST /api/ai/providers/check)
+	CheckAIProviders(w http.ResponseWriter, r *http.Request)
+	// Set or delete the API key of one provider
+	// (PUT /api/ai/providers/{provider}/key)
+	SetAIProviderKey(w http.ResponseWriter, r *http.Request, provider string)
 	// Cancel an AI run
 	// (POST /api/ai/runs/{id}/cancel)
 	CancelAIRun(w http.ResponseWriter, r *http.Request, id AIRunId, params CancelAIRunParams)
@@ -4987,6 +5146,24 @@ type ServerInterface interface {
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
 
 type Unimplemented struct{}
+
+// List the model providers and their API keys
+// (GET /api/ai/providers)
+func (_ Unimplemented) GetAIProviders(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Compare the list of keys with the OS keychain
+// (POST /api/ai/providers/check)
+func (_ Unimplemented) CheckAIProviders(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Set or delete the API key of one provider
+// (PUT /api/ai/providers/{provider}/key)
+func (_ Unimplemented) SetAIProviderKey(w http.ResponseWriter, r *http.Request, provider string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
 
 // Cancel an AI run
 // (POST /api/ai/runs/{id}/cancel)
@@ -5518,6 +5695,77 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetAIProviders operation middleware
+func (siw *ServerInterfaceWrapper) GetAIProviders(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAIProviders(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckAIProviders operation middleware
+func (siw *ServerInterfaceWrapper) CheckAIProviders(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckAIProviders(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetAIProviderKey operation middleware
+func (siw *ServerInterfaceWrapper) SetAIProviderKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetAIProviderKey(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // CancelAIRun operation middleware
 func (siw *ServerInterfaceWrapper) CancelAIRun(w http.ResponseWriter, r *http.Request) {
@@ -9000,6 +9248,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/providers", wrapper.GetAIProviders)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/providers/check", wrapper.CheckAIProviders)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/ai/providers/{provider}/key", wrapper.SetAIProviderKey)
+	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/ai/runs/{id}/cancel", wrapper.CancelAIRun)
 	})

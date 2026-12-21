@@ -146,5 +146,6 @@ func TestNewRouter_HostOriginGuardsEveryAIRoute(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Contains(t, checked, http.MethodPost+" /api/ai/threads/{id}/runs")
+	assert.Contains(t, checked, http.MethodPut+" /api/ai/providers/{provider}/key")
 	assert.Contains(t, checked, http.MethodPost+" "+mcpPath)
 }

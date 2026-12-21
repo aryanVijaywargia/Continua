@@ -303,6 +303,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.putVecDocStmt, err = db.PrepareContext(ctx, putVecDoc); err != nil {
 		return nil, fmt.Errorf("error preparing query PutVecDoc: %w", err)
 	}
+	if q.putWaitingVecDocStmt, err = db.PrepareContext(ctx, putWaitingVecDoc); err != nil {
+		return nil, fmt.Errorf("error preparing query PutWaitingVecDoc: %w", err)
+	}
 	if q.recomputeTraceSpanTotalsStmt, err = db.PrepareContext(ctx, recomputeTraceSpanTotals); err != nil {
 		return nil, fmt.Errorf("error preparing query RecomputeTraceSpanTotals: %w", err)
 	}
@@ -809,6 +812,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing putVecDocStmt: %w", cerr)
 		}
 	}
+	if q.putWaitingVecDocStmt != nil {
+		if cerr := q.putWaitingVecDocStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing putWaitingVecDocStmt: %w", cerr)
+		}
+	}
 	if q.recomputeTraceSpanTotalsStmt != nil {
 		if cerr := q.recomputeTraceSpanTotalsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing recomputeTraceSpanTotalsStmt: %w", cerr)
@@ -1001,6 +1009,7 @@ type Queries struct {
 	putPayloadDocStmt                      *sql.Stmt
 	putVecStmt                             *sql.Stmt
 	putVecDocStmt                          *sql.Stmt
+	putWaitingVecDocStmt                   *sql.Stmt
 	recomputeTraceSpanTotalsStmt           *sql.Stmt
 	rollupTraceStmt                        *sql.Stmt
 	sampleVecDocsStmt                      *sql.Stmt
@@ -1112,6 +1121,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		putPayloadDocStmt:                      q.putPayloadDocStmt,
 		putVecStmt:                             q.putVecStmt,
 		putVecDocStmt:                          q.putVecDocStmt,
+		putWaitingVecDocStmt:                   q.putWaitingVecDocStmt,
 		recomputeTraceSpanTotalsStmt:           q.recomputeTraceSpanTotalsStmt,
 		rollupTraceStmt:                        q.rollupTraceStmt,
 		sampleVecDocsStmt:                      q.sampleVecDocsStmt,

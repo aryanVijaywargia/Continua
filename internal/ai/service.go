@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 
@@ -147,7 +148,7 @@ type Service struct {
 
 // NewService returns the service over the settings in s and the environment's env.
 func NewService(s store.Store, env *config.AIConfig) *Service {
-	return &Service{store: s, env: *env, keys: &keyStore{file: env.CredentialsFile}}
+	return &Service{store: s, env: *env, keys: newKeyStore(env.CredentialsFile)}
 }
 
 // modelConfig is the effective model setup.
@@ -249,13 +250,11 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 	}
 
 	key, source, err := s.keys.get(cfg.provider, cfg.baseURL, true)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrKeychain) {
 		return Settings{}, err
 	}
 	settings.KeySource = source
-	if len(key) > 8 {
-		settings.KeyLast4 = key[len(key)-4:]
-	}
+	settings.KeyLast4 = last4(key)
 	if source == KeyFromEnv {
 		settings.FromEnv = append(settings.FromEnv, settingAPIKey)
 	}
@@ -347,7 +346,7 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 		}
 	}
 	if u.APIKey != nil {
-		if err := s.putKey(cfg.provider, cfg.baseURL, strings.TrimSpace(*u.APIKey), true); err != nil {
+		if err := s.putKey(ctx, cfg.provider, cfg.baseURL, strings.TrimSpace(*u.APIKey), true); err != nil {
 			return err
 		}
 	}
@@ -369,22 +368,21 @@ func consentTo(host, baseURL string, values map[string]string) error {
 }
 
 // putKey stores key as the key of provider at baseURL, or deletes the stored key when key
-// is "". shared is as in keyStore.get.
-func (s *Service) putKey(provider, baseURL, key string, shared bool) error {
+// is "". shared is as in envKey.
+func (s *Service) putKey(ctx context.Context, provider, baseURL, key string, shared bool) error {
 	if provider == "" || baseURL == "" {
 		return fmt.Errorf("%w: api_key needs a provider and a base URL", ErrInvalidSetting)
 	}
-	_, source, err := s.keys.get(provider, baseURL, shared)
-	if err != nil {
-		return err
+	if inEnv, variable := envKey(provider, shared); inEnv != "" {
+		return fmt.Errorf("%w: %s, with %s", ErrSetByEnv, settingAPIKey, variable)
 	}
-	if source == KeyFromEnv {
-		return fmt.Errorf("%w: %s", ErrSetByEnv, settingAPIKey)
+	if strings.ContainsFunc(key, unicode.IsControl) {
+		return fmt.Errorf("%w: api_key has a line break or another control character", ErrInvalidSetting)
 	}
 	if key == "" {
-		return s.keys.delete(keyEntry(provider, baseURL))
+		return s.keys.delete(ctx, keyEntry(provider, baseURL))
 	}
-	_, err = s.keys.set(keyEntry(provider, baseURL), key)
+	_, err := s.keys.set(ctx, keyEntry(provider, baseURL), key)
 	return err
 }
 

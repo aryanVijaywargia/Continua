@@ -2,6 +2,7 @@ package policy
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -38,8 +39,12 @@ func Warnings(raw json.RawMessage) []Warning {
 	d, p := parse(raw, true)
 	var list []Warning
 	for _, problem := range *p.all {
+		effect := "the calls that need it fail"
+		if d.inUndo(problem) {
+			effect = "the calls that need it have to be undone by hand"
+		}
 		list = append(list, Warning{
-			WarningInvalid, "This part cannot be read, and the calls that need it fail: " + problem.Message + ".", problem.Place,
+			WarningInvalid, "This part cannot be read, and " + effect + ": " + problem.Message + ".", problem.Place,
 		})
 	}
 	list = append(list, notEnforced("defaults", d.defaults.verdict)...)
@@ -58,6 +63,19 @@ func Warnings(raw json.RawMessage) []Warning {
 		}
 	}
 	return list
+}
+
+// inUndo reports whether the problem is one of the undo of a rule.
+func (d *Document) inUndo(problem Problem) bool {
+	for _, s := range d.servers {
+		for _, rule := range s.rules {
+			var invalid *InvalidError
+			if errors.As(rule.undoErr, &invalid) && slices.Contains(invalid.Problems, problem) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // maxShadowComparisons bounds the search for rules that never apply in one document. After it,
@@ -110,8 +128,12 @@ func (s *server) lintFirstRuleFields(r *Rule, shadowed bool) []Warning {
 	return list
 }
 
-// lintUndo returns the warnings about a write that runs without an approval.
+// lintUndo returns the warnings about an undo of a read, and about a write that runs without an
+// approval.
 func (s *server) lintUndo(r *Rule, defaults settings) []Warning {
+	if r.effect == journal.StepEffectRead && r.Undo != nil {
+		return []Warning{{WarningNoEffect, "undo does nothing here: the rule says that the tool is a read.", inside(r.Place, "undo")}}
+	}
 	// In a trusted server, the hint of each tool says whether it is a write. A tool that is
 	// irreversible is one.
 	isWrite := r.effect == journal.StepEffectWrite || r.effect == "" && (!s.trusted || string(r.Undo) == undoIrreversible)

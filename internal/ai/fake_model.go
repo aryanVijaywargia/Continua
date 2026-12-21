@@ -10,14 +10,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zalando/go-keyring"
+
 	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
 )
 
 // The browser tests of the AI features (web/e2e-ai) run a server with the aifake tag. Its
-// every provider is this scripted model, which calls no one. A release build has no such
-// tag, so it contains neither this file nor llmtest.
+// every provider is this scripted model, which calls no one, and its keychain is in memory. A
+// release build has no such tag, so it contains neither this file nor llmtest.
 func init() {
+	keyring.MockInit()
 	newProvider = func(cfg *llm.Config) (llm.Provider, error) {
 		return fakeModel{caps: cfg.Caps}, nil
 	}

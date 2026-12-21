@@ -6,16 +6,21 @@ import {
   fetchAISettings,
   fetchSemanticSettings,
   updateSemanticSettings,
+  type AIProviders,
+  type AISettings,
   type SemanticSettings,
   type SemanticSettingsUpdate,
 } from '../../api/client';
-import { AI_SETTINGS_KEY, BASE_URL_EXAMPLES, useTypedKey } from '../../components/ai/aiSetup';
+import { AI_PROVIDERS_KEY, AI_SETTINGS_KEY, BASE_URL_EXAMPLES } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { useAIEnabled } from '../../hooks/useAIEnabled';
 import { formatTokens } from '../../utils/format';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ConsentDialog, Fact, Field, ProviderOptions } from './AIControls';
+import { ProviderKeyDialog } from './ProviderKeyDialog';
+import { ProviderKeyField } from './ProviderKeyField';
 import { SettingsSection } from './SettingsSection';
+import { useProviderKeys } from './useProviderKeys';
 
 type Draft = Pick<SemanticSettingsUpdate, 'enabled' | 'provider' | 'base_url' | 'model'>;
 
@@ -37,6 +42,7 @@ export function SemanticSearchSection({ projectId }: { projectId?: string }) {
     queryFn: fetchSemanticSettings,
     enabled: aiSettings !== undefined,
   });
+  const keysQuery = useProviderKeys(projectId);
 
   if (!aiSettings || (!data && !error)) {
     return null;
@@ -54,10 +60,15 @@ export function SemanticSearchSection({ projectId }: { projectId?: string }) {
       ) : data.supported ? (
         <SemanticSearchForm
           projectId={projectId}
-          redact={aiSettings.redact}
+          aiSettings={aiSettings}
+          keysFailed={keysQuery.isError}
+          providerKeys={keysQuery.data}
           refreshing={isFetching}
           settings={data}
-          onChange={(next) => queryClient.setQueryData(queryKey, next)}
+          onChange={(next) => {
+            queryClient.setQueryData(queryKey, next);
+            void queryClient.invalidateQueries({ queryKey: AI_PROVIDERS_KEY });
+          }}
           onRefresh={() => void refetch()}
         />
       ) : (
@@ -70,15 +81,19 @@ export function SemanticSearchSection({ projectId }: { projectId?: string }) {
 }
 
 function SemanticSearchForm({
+  aiSettings,
+  keysFailed,
   projectId,
-  redact,
+  providerKeys,
   refreshing,
   settings,
   onChange,
   onRefresh,
 }: {
+  aiSettings: AISettings;
+  keysFailed: boolean;
   projectId?: string;
-  redact: boolean;
+  providerKeys?: AIProviders;
   refreshing: boolean;
   settings: SemanticSettings;
   onChange: (next: SemanticSettings) => void;
@@ -90,19 +105,15 @@ function SemanticSearchForm({
   const [notice, setNotice] = useState('');
   const [consentOpen, setConsentOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [keyOpen, setKeyOpen] = useState(false);
   const sectionRef = useRef<HTMLDivElement>(null);
 
   const current = { ...settings, ...draft };
   const provider = settings.providers.find((p) => p.name === current.provider);
-  // As in AISettingsForm.
   const needsBaseURL = provider?.base_url === '';
-  const [apiKey, setApiKey] = useTypedKey(current.base_url, needsBaseURL);
-  const savedKey =
-    current.provider === settings.provider &&
-    (!needsBaseURL || current.base_url === settings.base_url);
-  const dirty =
-    apiKey.trim() !== '' ||
-    (['enabled', 'provider', 'base_url', 'model'] as const).some((field) => current[field] !== settings[field]);
+  const dirty = (['enabled', 'provider', 'base_url', 'model'] as const).some(
+    (field) => current[field] !== settings[field]
+  );
 
   const edit = (change: Draft) => {
     setDraft((previous) => ({ ...previous, ...change }));
@@ -117,7 +128,6 @@ function SemanticSearchForm({
       base_url: saved ? settings.base_url : (defaults?.base_url ?? ''),
       model: saved ? settings.model : (defaults?.embedding_model ?? ''),
     });
-    setApiKey('');
   };
 
   const run = async (action: string, work: () => Promise<void>) => {
@@ -135,13 +145,9 @@ function SemanticSearchForm({
   const save = (event: FormEvent) => {
     event.preventDefault();
     void run('Save', async () => {
-      const next = await updateSemanticSettings({
-        ...draft,
-        ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
-      });
+      const next = await updateSemanticSettings(draft);
       onChange(next);
       setDraft({});
-      setApiKey('');
       if (next.enabled && next.consent_required) {
         setConsentOpen(true);
       } else {
@@ -187,7 +193,7 @@ function SemanticSearchForm({
                 value={current.provider}
                 onChange={(event) => changeProvider(event.target.value)}
               >
-                <ProviderOptions providers={settings.providers} />
+                <ProviderOptions keys={providerKeys?.keys} providers={settings.providers} />
               </select>
             )}
           </Field>
@@ -220,34 +226,19 @@ function SemanticSearchForm({
                   />
                 )}
               </Field>
-              {provider.needs_key || needsBaseURL ? (
-                <Field
-                  label="API key"
-                  note={
-                    savedKey && settings.key_set
-                      ? 'A key is set.'
-                      : needsBaseURL
-                        ? 'The AI features share one key for each server of this provider.'
-                        : 'The AI features share one key for each provider.'
-                  }
-                >
-                  {(control) => (
-                    <input
-                      {...control}
-                      autoComplete="new-password"
-                      data-1p-ignore="true"
-                      data-lpignore="true"
-                      spellCheck={false}
-                      type="password"
-                      value={apiKey}
-                      onChange={(event) => {
-                        setApiKey(event.target.value);
-                        setNotice('');
-                      }}
-                    />
-                  )}
-                </Field>
-              ) : null}
+              <ProviderKeyField
+                baseURL={current.base_url}
+                data={providerKeys}
+                failed={keysFailed}
+                provider={provider}
+                // CONTINUA_AI_API_KEY is only for the server of the chat model.
+                shared={
+                  providerKeys?.env_chat_key &&
+                  current.provider === aiSettings.provider &&
+                  current.base_url === aiSettings.base_url
+                }
+                onEdit={() => setKeyOpen(true)}
+              />
             </>
           ) : null}
         </fieldset>
@@ -309,13 +300,21 @@ function SemanticSearchForm({
         </div>
       </div>
 
+      {keyOpen && providerKeys ? (
+        <ProviderKeyDialog
+          data={providerKeys}
+          target={{ provider: current.provider, baseURL: current.base_url }}
+          onClose={() => setKeyOpen(false)}
+          onSaved={() => setNotice('The key is saved.')}
+        />
+      ) : null}
       {consentOpen ? (
         <ConsentDialog
           acceptLabel="Agree"
           host={settings.remote_host}
           keySender={settings.key_set ? 'Semantic search' : undefined}
           projectId={projectId}
-          redact={redact}
+          redact={aiSettings.redact}
           returnFocusRef={sectionRef}
           onAccept={acceptConsent}
           onCancel={() => setConsentOpen(false)}

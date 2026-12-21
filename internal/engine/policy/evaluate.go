@@ -1,7 +1,6 @@
 package policy
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -36,10 +35,8 @@ type Decision struct {
 // the first one that applies wins. When a when cannot be evaluated, the call gets the strictest
 // of the decisions of such rules and the one that it gets without them.
 func (d *Document) Evaluate(c *Call) (Decision, error) {
-	decoder := json.NewDecoder(bytes.NewReader(c.Args))
-	decoder.UseNumber()
-	var args any
-	if err := decoder.Decode(&args); err != nil {
+	args, err := decode(c.Args)
+	if err != nil {
 		return Decision{}, fmt.Errorf("decode the arguments: %w", err)
 	}
 	defaults := d.defaults.over(builtIn)

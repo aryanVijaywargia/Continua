@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AICapabilities, AISettings, AISettingsUpdate } from '../../api/client';
+import type { AICapabilities, AIProviders, AISettings, AISettingsUpdate } from '../../api/client';
 import {
   jsonResponse,
   readRequestUrl,
@@ -55,7 +55,7 @@ const MEASURED: AICapabilities = {
 interface SeenRequest {
   method: string;
   url: URL;
-  body?: AISettingsUpdate;
+  body?: Omit<AISettingsUpdate, 'api_key'>;
 }
 
 /**
@@ -66,7 +66,8 @@ interface SeenRequest {
  */
 function fakeServer(
   settings: AISettings | null,
-  test: () => Response = () => jsonResponse(MEASURED)
+  test: () => Response = () => jsonResponse(MEASURED),
+  keys: Partial<AIProviders> = {}
 ) {
   let current = settings;
   const requests: SeenRequest[] = [];
@@ -74,7 +75,7 @@ function fakeServer(
     const url = new URL(readRequestUrl(input), 'http://localhost');
     const method = init?.method ?? 'GET';
     const body =
-      typeof init?.body === 'string' ? (JSON.parse(init.body) as AISettingsUpdate) : undefined;
+      typeof init?.body === 'string' ? (JSON.parse(init.body) as Omit<AISettingsUpdate, 'api_key'>) : undefined;
     requests.push({ method, url, body });
 
     if (url.pathname === '/api/projects') {
@@ -89,15 +90,12 @@ function fakeServer(
       return jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
     }
     if (url.pathname === '/api/ai/settings' && method === 'PUT' && body) {
-      const { api_key: key, consent_host: consentHost, ...fields } = body;
+      const { consent_host: consentHost, ...fields } = body;
       const next: AISettings = { ...current, ...fields };
       if (fields.provider !== undefined && fields.provider !== current.provider) {
         next.api_key = { set: false };
         next.base_url =
           fields.base_url ?? PROVIDERS.find((p) => p.name === fields.provider)?.base_url ?? '';
-      }
-      if (key !== undefined) {
-        next.api_key = key ? { set: true, source: 'keychain', last4: key.slice(-4) } : { set: false };
       }
       if (consentHost) {
         next.consent_required = false;
@@ -110,6 +108,9 @@ function fakeServer(
     }
     if (url.pathname === '/api/ai/settings/test' && method === 'POST') {
       return test();
+    }
+    if (url.pathname === '/api/ai/providers') {
+      return jsonResponse({ providers: PROVIDERS, keys: [], env_chat_key: false, ...keys });
     }
     if (url.pathname === '/api/ai/semantic') {
       return jsonResponse({ code: 'internal_error', message: 'Not part of these tests' }, 500);
@@ -192,7 +193,7 @@ describe('AISettingsSection', () => {
     await user.selectOptions(section.getByLabelText('Provider'), 'openai');
     expect(section.getByLabelText('Base URL')).toHaveValue('https://api.openai.com/v1');
     expect(section.getByLabelText('Base URL')).not.toHaveAttribute('readonly');
-    expect(section.getByLabelText('API key')).toHaveAttribute('type', 'password');
+    expect(await section.findByRole('button', { name: 'Add key' })).toBeInTheDocument();
 
     await user.selectOptions(section.getByLabelText('Provider'), 'anthropic');
     expect(section.getByLabelText('Base URL')).toHaveValue('https://api.anthropic.com');
@@ -200,7 +201,7 @@ describe('AISettingsSection', () => {
 
     await user.selectOptions(section.getByLabelText('Provider'), 'ollama');
     expect(section.getByLabelText('Base URL')).toHaveValue('http://localhost:11434/v1');
-    expect(section.queryByLabelText('API key')).not.toBeInTheDocument();
+    expect(section.queryByRole('group', { name: 'API key' })).not.toBeInTheDocument();
     await user.type(section.getByLabelText('Model'), 'llama3.2');
     await user.click(section.getByRole('button', { name: 'Save' }));
 
@@ -233,7 +234,9 @@ describe('AISettingsSection', () => {
     expect(sent('PUT', '/api/ai/settings')).toHaveLength(0);
 
     await user.type(section.getByLabelText('Base URL'), 'https://one.example.com/v1');
-    await user.type(section.getByLabelText('API key'), 'sk-test-continua-5678');
+    expect(section.getByRole('group', { name: 'API key' })).toHaveTextContent(
+      'No key. This endpoint can work without one.'
+    );
     await user.click(section.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(section.getByRole('status')).toHaveTextContent('Saved.'));
     expect(sent('PUT', '/api/ai/settings').map((request) => request.body)).toEqual([
@@ -241,38 +244,8 @@ describe('AISettingsSection', () => {
         provider: 'custom-openai',
         base_url: 'https://one.example.com/v1',
         model: 'glm-5',
-        api_key: 'sk-test-continua-5678',
       },
     ]);
-    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(/ends in ••••5678/);
-
-    await user.type(section.getByLabelText('Base URL'), '/other');
-    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(/Save to see/);
-  });
-
-  it('drops a typed key for another provider or another server', async () => {
-    const user = userEvent.setup();
-    fakeServer(UNCONFIGURED);
-    const { section } = await renderAISection();
-    const type = async (label: string, text: string) => {
-      await user.clear(section.getByLabelText(label));
-      await user.type(section.getByLabelText(label), text);
-    };
-
-    await user.selectOptions(section.getByLabelText('Provider'), 'Azure OpenAI');
-    await type('API key', 'azure-key');
-    await type('Base URL', 'https://one.example.com/v1');
-    expect(section.getByLabelText('API key')).toHaveValue('azure-key');
-
-    await type('API key', 'key-of-one');
-    await user.type(section.getByLabelText('Base URL'), '/more');
-    expect(section.getByLabelText('API key')).toHaveValue('key-of-one');
-    await type('Base URL', 'http://one.example.com/v1');
-    expect(section.getByLabelText('API key')).toHaveValue('');
-
-    await type('API key', 'key-over-http');
-    await user.selectOptions(section.getByLabelText('Provider'), 'OpenAI');
-    expect(section.getByLabelText('API key')).toHaveValue('');
   });
 
   it('starts a new provider with no model, and a switch back restores the saved values', async () => {
@@ -322,51 +295,54 @@ describe('AISettingsSection', () => {
     expect(sent('PUT', '/api/ai/settings')[0].body).toEqual({ provider: 'ollama' });
   });
 
-  it('shows the key state of the saved provider only', async () => {
+  it('shows the key of the chosen provider, and offers the providers with a key first', async () => {
     const user = userEvent.setup();
-    fakeServer({
-      ...OPENAI,
-      from_env: ['api_key'],
-      api_key: { set: true, source: 'env', last4: '9xyz' },
+    const key = (provider: string, server = '') => ({
+      provider,
+      server,
+      api_key: { set: true, source: 'keychain' as const, last4: 'a1b2' },
+      chat: false,
+      semantic: false,
+    });
+    fakeServer(OPENAI, undefined, {
+      keys: [
+        { ...key('anthropic'), api_key: { set: true, source: 'env' }, env_var: 'CONTINUA_AI_API_KEY' },
+        key('openai'),
+        key('azure', 'https://one.example.com'),
+      ],
     });
     const { section } = await renderAISection();
-    expect(section.getByLabelText('API key')).toHaveAttribute('readonly');
+
+    const ready = within(await section.findByRole('group', { name: 'Ready, with a key' }));
+    expect(ready.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'OpenAI',
+      'Azure OpenAI',
+    ]);
+    const state = () => section.getByRole('group', { name: 'API key' });
+    expect(state()).toHaveTextContent('Saved in the OS keychain, ends in ••••a1b2');
+    expect(section.getByRole('button', { name: 'Replace key' })).toBeInTheDocument();
 
     await user.selectOptions(section.getByLabelText('Provider'), 'anthropic');
-    expect(section.getByLabelText('API key')).not.toHaveAttribute('readonly');
-    expect(section.getByLabelText('API key')).toHaveAttribute('placeholder', 'Paste the API key');
-    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(
-      'Save to see whether this provider already has a key.'
-    );
+    expect(state()).toHaveTextContent('No key yet.');
 
-    await user.selectOptions(section.getByLabelText('Provider'), 'openai');
-    expect(section.getByLabelText('API key')).toHaveAttribute('readonly');
-    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(
-      'Set from the environment, ends in ••••9xyz.'
-    );
+    await user.selectOptions(section.getByLabelText('Provider'), 'azure');
+    expect(state()).toHaveTextContent('Enter the base URL first');
+    await user.type(section.getByLabelText('Base URL'), 'https://ONE.example.com/openai/v1');
+    expect(state()).toHaveTextContent('Saved in the OS keychain');
+    await user.clear(section.getByLabelText('Base URL'));
+    await user.type(section.getByLabelText('Base URL'), 'http://one.example.com/openai/v1');
+    expect(state()).toHaveTextContent('No key yet.');
   });
 
-  it('explains a key that the environment sets for the new provider', async () => {
+  it('shows that CONTINUA_AI_API_KEY is the key of each provider here', async () => {
     const user = userEvent.setup();
-    fakeServer(OPENAI);
+    fakeServer(UNCONFIGURED, undefined, { env_chat_key: true });
     const { section } = await renderAISection();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        jsonResponse(
-          { code: 'set_by_env', message: 'the environment sets this AI setting: api_key' },
-          409
-        )
-      )
-    );
-
     await user.selectOptions(section.getByLabelText('Provider'), 'anthropic');
-    await user.type(section.getByLabelText('API key'), 'sk-ant-test-0000');
-    await user.click(section.getByRole('button', { name: 'Save' }));
-
-    expect(await section.findByRole('alert')).toHaveTextContent(
-      'Save failed: an environment variable on the server sets the API key of this provider. Clear the API key field and save again.'
+    await waitFor(() =>
+      expect(section.getByRole('group', { name: 'API key' })).toHaveTextContent('Set by CONTINUA_AI_API_KEY')
     );
+    expect(section.queryByRole('button', { name: /key/ })).not.toBeInTheDocument();
   });
 
   it('shows the fields that the environment sets as read-only, with a note', async () => {
@@ -384,81 +360,17 @@ describe('AISettingsSection', () => {
     );
     expect(section.getByLabelText('Model')).toHaveAttribute('readonly');
     expect(section.getByLabelText('Model')).toHaveAccessibleDescription('Set by CONTINUA_AI_MODEL');
-    expect(section.getByLabelText('API key')).toHaveAttribute('readonly');
-    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(
-      'Set from the environment, ends in ••••9xyz.'
-    );
     expect(
       section.getByText(
         'Environment variables set the read-only fields. Change them where the server starts.'
       )
     ).toBeInTheDocument();
-    expect(section.queryByRole('button', { name: 'Remove stored key' })).not.toBeInTheDocument();
-
     expect(section.getByLabelText('Base URL')).not.toHaveAttribute('readonly');
     await user.type(section.getByLabelText('Fast model'), 'gpt-5-mini');
     await user.click(section.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(sent('PUT', '/api/ai/settings')).toHaveLength(1));
     expect(sent('PUT', '/api/ai/settings')[0].body).toEqual({ fast_model: 'gpt-5-mini' });
-  });
-
-  it('shows only the end of a stored key and never shows a new key back', async () => {
-    const user = userEvent.setup();
-    const newKey = 'sk-test-continua-new-key-5678';
-    const { requests, sent } = fakeServer(OPENAI);
-    const { queryClient, section } = await renderAISection();
-
-    const keyInput = section.getByLabelText('API key');
-    expect(keyInput).toHaveAttribute('type', 'password');
-    expect(keyInput).toHaveAttribute('autocomplete', 'new-password');
-    expect(keyInput).toHaveAttribute('data-1p-ignore');
-    expect(keyInput).toHaveAttribute('data-lpignore');
-    expect(keyInput).toHaveValue('');
-    expect(keyInput).toHaveAccessibleDescription('Set from the OS keychain, ends in ••••a1b2.');
-
-    await user.type(keyInput, newKey);
-    await user.click(section.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() =>
-      expect(section.getByLabelText('API key')).toHaveAccessibleDescription(
-        'Set from the OS keychain, ends in ••••5678.'
-      )
-    );
-    expect(sent('PUT', '/api/ai/settings').map((request) => request.body)).toEqual([
-      { api_key: newKey },
-    ]);
-    expect(section.getByLabelText('API key')).toHaveValue('');
-    expect(document.body.textContent).not.toContain(newKey);
-    expect(requests.every((request) => !request.url.href.includes(newKey))).toBe(true);
-    expect(JSON.stringify({ ...window.localStorage })).not.toContain(newKey);
-    expect(JSON.stringify({ ...window.sessionStorage })).not.toContain(newKey);
-    expect(
-      JSON.stringify(queryClient.getQueryCache().getAll().map((query) => query.state))
-    ).not.toContain(newKey);
-  });
-
-  it('removes a stored key after a confirmation', async () => {
-    const user = userEvent.setup();
-    const { sent } = fakeServer(OPENAI);
-    const { section } = await renderAISection();
-
-    await user.click(section.getByRole('button', { name: 'Remove stored key' }));
-    expect(section.getByText('Remove the key from the OS keychain?')).toBeInTheDocument();
-    await user.click(section.getByRole('button', { name: 'Cancel' }));
-    expect(sent('PUT', '/api/ai/settings')).toHaveLength(0);
-
-    await user.click(section.getByRole('button', { name: 'Remove stored key' }));
-    await user.click(section.getByRole('button', { name: 'Remove' }));
-
-    await waitFor(() =>
-      expect(section.getByRole('status')).toHaveTextContent('The key is removed.')
-    );
-    expect(sent('PUT', '/api/ai/settings').map((request) => request.body)).toEqual([
-      { api_key: '' },
-    ]);
-    expect(section.getByLabelText('API key')).toHaveAccessibleDescription('No key saved.');
-    expect(section.queryByRole('button', { name: 'Remove stored key' })).not.toBeInTheDocument();
   });
 
   it('saves the changes, tests the connection and shows what the model can do', async () => {
