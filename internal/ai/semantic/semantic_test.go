@@ -119,6 +119,7 @@ func TestAStoppedCatchUpGoesOnWithoutGapsOrDuplicates(t *testing.T) {
 		w.span(t, name, "x")
 		want = append(want, name+"\n\"x\"")
 	}
+	slices.Reverse(want[1:]) // The newest span comes first.
 	// The query and the first batch pass. The second batch blocks until the server stops.
 	blocked := make(chan struct{})
 	release := make(chan struct{})
@@ -231,6 +232,58 @@ func TestTheIndexStopsAtTheDailyCap(t *testing.T) {
 	require.NoError(t, w.service.Update(ctx, w.project, ai.Update{DailyTokenCap: testutil.Ptr(int64(1000))}))
 	assert.InDelta(t, 1, w.query(t, "q"), 0)
 	assert.NoError(t, w.index.LastError(w.project))
+}
+
+// Clients that send the same new query at the same time share one request, and one that goes
+// away does not end it. Another project and another setting get their own request.
+func TestClientsShareTheRequestOfAQuery(t *testing.T) {
+	w := newWorld(t)
+	asked, release := make(chan struct{}, 10), make(chan struct{})
+	w.server.Answer(func(*llmtest.EmbedRequest) int {
+		asked <- struct{}{}
+		<-release
+		return http.StatusOK
+	})
+	errs := make(chan error, 11)
+	query := func(ctx context.Context, project uuid.UUID, clients int) {
+		embedder, err := w.service.Embedder(ctx, project)
+		require.NoError(t, err)
+		for range clients {
+			go func() {
+				_, err := w.index.queryVector(ctx, project, &embedder, "q")
+				errs <- err
+			}()
+		}
+	}
+	ctx := context.Background()
+	first, leave := context.WithCancel(ctx)
+	query(first, w.project, 1)
+	<-asked
+	query(ctx, w.project, 8)
+	leave()
+	require.ErrorIs(t, <-errs, context.Canceled)
+
+	query(ctx, testutil.CreateProject(t, w.store).ID, 1)
+	<-asked
+	require.NoError(t, w.service.Update(ctx, w.project, ai.Update{Redact: testutil.Ptr(false)}))
+	query(ctx, w.project, 1)
+	<-asked
+	close(release)
+	for range 10 {
+		require.NoError(t, <-errs)
+	}
+	assert.Equal(t, []string{"q", "q", "q"}, w.server.Texts())
+	assert.Equal(t, int64(3), w.tokens(t), "each request counts once")
+}
+
+// Clients that share a request share its error, and the next query asks again.
+func TestAFailedQueryIsNotKept(t *testing.T) {
+	w := newWorld(t)
+	w.server.Answer(func(*llmtest.EmbedRequest) int { return http.StatusServiceUnavailable })
+	_, _, err := w.index.Query(context.Background(), w.project, "q")
+	require.ErrorIs(t, err, ai.ErrProvider)
+	w.server.Answer(nil)
+	assert.InDelta(t, 1, w.query(t, "q"), 0)
 }
 
 // Queries that run at the same time do not go over the daily cap together.

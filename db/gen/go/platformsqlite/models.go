@@ -126,6 +126,10 @@ type SpanVecState struct {
 	TracesThrough int64
 	RowsRead      int64
 	Generation    int64
+	SpansGapFrom  int64
+	SpansGapTo    int64
+	TracesGapFrom int64
+	TracesGapTo   int64
 }
 
 type Trace struct {

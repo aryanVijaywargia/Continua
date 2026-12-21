@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -20,8 +21,9 @@ type VecStore interface {
 	// VecIndex returns the state of the project's index of spec. Without one, it is the
 	// state of an index that has read nothing.
 	VecIndex(ctx context.Context, projectID uuid.UUID, spec VecSpec) (VecIndex, error)
-	// NextVecBatch reads the next documents that the index has to embed: at most limit. It
-	// fails with ErrNotFound when the project has no index of spec.
+	// NextVecBatch reads the next documents that the index has to embed: at most limit, and
+	// the newest first. A span that runs waits until it ends, or until nothing wrote to it for
+	// VecQuietTime. It fails with ErrNotFound when the project has no index of spec.
 	NextVecBatch(ctx context.Context, projectID uuid.UUID, spec VecSpec, limit int) (VecBatch, error)
 	// SaveVecBatch stores the documents of batch and moves the index past them, in one write
 	// transaction. It stores nothing, and returns false, when the index changed after
@@ -40,6 +42,10 @@ var ErrNoVecStore = errors.New("semantic search is not supported on this store: 
 // MaxVecText is the most bytes of each part of a document: the name, the message, the input
 // and the output.
 const MaxVecText = 2048
+
+// VecQuietTime is how long a running span gets no write before the index embeds it as it
+// is: its producer can have crashed, and then the span never ends.
+const VecQuietTime = 10 * time.Minute
 
 // VecSpec is what makes the vectors of an index comparable.
 type VecSpec struct {
@@ -73,9 +79,13 @@ type VecBatch struct {
 	Docs []VecDoc
 	// Removed are the ids of the documents whose span or trace no longer gets one.
 	Removed []int64
-	// Next is the state of the index after the batch, and Generation the one that the batch
-	// read.
-	Next       VecCursor
+	// Waiting are the rowids of new spans that still run. The index comes back to them.
+	Waiting []int64
+	// Spans and Traces are where the index is after the batch, and RowsRead is how many
+	// spans and traces of the project the batch read.
+	Spans, Traces VecCursor
+	RowsRead      int64
+	// Generation is the state of the index that the batch read.
 	Generation int64
 	// Done reports that nothing is left after the batch.
 	Done bool
@@ -83,11 +93,10 @@ type VecBatch struct {
 	LastSpan int64
 }
 
-// VecCursor counts what an index has read: every span and trace up to a rowid.
+// VecCursor is what an index has read of a table: every rowid up to Through, except those of
+// its gap, which are above GapFrom and up to GapTo.
 type VecCursor struct {
-	SpansThrough, TracesThrough int64
-	// RowsRead is how many spans and traces of the project the batch read.
-	RowsRead int64
+	Through, GapFrom, GapTo int64
 }
 
 // VecDoc is the text of a span or a trace, as it is stored, and its vector.

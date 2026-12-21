@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,7 +74,8 @@ type Index struct {
 	// projects holds each project that had a semantic query, until its settings change.
 	projects map[uuid.UUID]*project
 	passes   map[passKey]*pass
-	queries  []queryVector
+	// queries holds the last query vectors, and the requests for them that run.
+	queries  []*queryVector
 	sweeping bool
 	// reserved is the estimate of the tokens of the requests that run.
 	reserved int64
@@ -102,10 +104,22 @@ type pass struct {
 	done    chan struct{}
 }
 
+// queryKey is what a query vector is of. It is never of another project or another setup of
+// the model.
+type queryKey struct {
+	project uuid.UUID
+	spec    store.VecSpec
+	baseURL string
+	text    string
+}
+
+// queryVector is the vector of a query, or the request for it until done closes, which sets
+// vector or err.
 type queryVector struct {
-	spec   store.VecSpec
-	text   string
+	key    queryKey
+	done   chan struct{}
 	vector []float32
+	err    error
 }
 
 // New returns an index over s that does nothing until the first Query.
@@ -167,30 +181,56 @@ func (x *Index) Query(ctx context.Context, projectID uuid.UUID, text string) (ve
 	return vector, index.Coverage, err
 }
 
+// queryVector returns the vector of a query. Callers that need the same one at the same time
+// share one request, which goes on when a caller goes away.
 func (x *Index) queryVector(ctx context.Context, projectID uuid.UUID, e *ai.Embedder, text string) ([]float32, error) {
-	x.mu.Lock()
-	for i := range x.queries {
-		if q := &x.queries[i]; q.spec == e.Spec && q.text == text {
-			x.mu.Unlock()
-			return q.vector, nil
-		}
+	q := x.startQuery(queryKey{project: projectID, spec: e.Spec, baseURL: e.BaseURL, text: text}, e)
+	select {
+	case <-q.done:
+		return q.vector, q.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	x.mu.Unlock()
+}
 
-	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+// startQuery returns the stored vector or the running request of key, or starts a request.
+func (x *Index) startQuery(key queryKey, e *ai.Embedder) *queryVector {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if i := slices.IndexFunc(x.queries, func(q *queryVector) bool { return q.key == key }); i >= 0 {
+		return x.queries[i]
+	}
+	q := &queryVector{key: key, done: make(chan struct{})}
+	if q.err = x.ctx.Err(); q.err != nil {
+		close(q.done)
+		return q
+	}
+	x.queries = append(x.queries, q)
+	if len(x.queries) > maxCachedQueries {
+		x.queries = x.queries[1:]
+	}
+	x.wg.Go(func() {
+		vector, err := x.embedQuery(key, e)
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		q.vector, q.err = vector, err
+		if err != nil {
+			x.queries = slices.DeleteFunc(x.queries, func(other *queryVector) bool { return other == q })
+		}
+		close(q.done)
+	})
+	return q
+}
+
+func (x *Index) embedQuery(key queryKey, e *ai.Embedder) ([]float32, error) {
+	ctx, cancel := context.WithTimeout(x.ctx, queryTimeout)
 	defer cancel()
-	vectors, err := x.embed(ctx, projectID, e, []string{text}, true)
+	vectors, err := x.embed(ctx, key.project, e, []string{key.text}, true)
 	if err != nil {
 		return nil, err
 	}
 	if vectors[0] == nil {
 		return nil, fmt.Errorf("%w: the model has no vector for the query", ai.ErrProvider)
-	}
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	x.queries = append(x.queries, queryVector{spec: e.Spec, text: text, vector: vectors[0]})
-	if len(x.queries) > maxCachedQueries {
-		x.queries = x.queries[1:]
 	}
 	return vectors[0], nil
 }

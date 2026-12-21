@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	// Installs sqlite-vec, whose vec_distance_cosine the semantic search uses, on each
@@ -40,6 +41,14 @@ func vecState(ctx context.Context, q *platformsqlite.Queries, projectID uuid.UUI
 		return platformsqlite.SpanVecState{}, fmt.Errorf("read the state of the vector index: %w", err)
 	}
 	return state, nil
+}
+
+func spansCursor(s *platformsqlite.SpanVecState) store.VecCursor {
+	return store.VecCursor{Through: s.SpansThrough, GapFrom: s.SpansGapFrom, GapTo: s.SpansGapTo}
+}
+
+func tracesCursor(s *platformsqlite.SpanVecState) store.VecCursor {
+	return store.VecCursor{Through: s.TracesThrough, GapFrom: s.TracesGapFrom, GapTo: s.TracesGapTo}
 }
 
 // PrepareVecIndex implements store.VecStore.
@@ -115,7 +124,7 @@ func (s *Store) VecIndex(ctx context.Context, projectID uuid.UUID, spec store.Ve
 			return store.VecIndex{}, fmt.Errorf("count the documents of the vector index: %w", err)
 		}
 		index.Docs, index.Skipped, stale = docs.Docs, docs.Skipped, docs.Stale
-		if stale == 0 && state.SpansThrough >= last.Spans && state.TracesThrough >= last.Traces {
+		if stale == 0 && readAll(spansCursor(&state), last.Spans) && readAll(tracesCursor(&state), last.Traces) {
 			index.Coverage = 1
 			return index, nil
 		}
@@ -140,8 +149,73 @@ func (s *Store) VecIndex(ctx context.Context, projectID uuid.UUID, spec store.Ve
 	return index, nil
 }
 
-// NextVecBatch implements store.VecStore. The stale documents come first, then new traces,
-// then new spans.
+// vecRow is a span or a trace that the index has not read. cursor is where the index is after
+// it.
+type vecRow struct {
+	id            int64
+	hasDoc, waits bool
+	cursor        store.VecCursor
+}
+
+// vecRows are the next rows of a table for the index, in its order. cursor is where the index
+// is after those that a batch took, and end after all of them.
+type vecRows struct {
+	rows        []vecRow
+	cursor, end store.VecCursor
+}
+
+// nextVecRows reads the rows that came after the gap, oldest first, and those of the gap,
+// newest first. Without a gap, every new row is in it. last is the last rowid of the table,
+// and list returns the project's rows with a rowid in (after, through], in ascending order.
+func nextVecRows(cursor store.VecCursor, last int64, list func(after, through int64) ([]vecRow, error)) (vecRows, error) {
+	if cursor.GapFrom >= cursor.GapTo {
+		cursor = store.VecCursor{Through: last, GapFrom: cursor.Through, GapTo: last}
+	}
+	end := cursor
+	end.Through = min(cursor.Through+vecWindow, last)
+	end.GapTo = max(cursor.GapTo-vecWindow, cursor.GapFrom)
+	rows, err := list(cursor.Through, end.Through)
+	if err != nil {
+		return vecRows{}, err
+	}
+	for i := range rows {
+		rows[i].cursor = store.VecCursor{Through: rows[i].id, GapFrom: cursor.GapFrom, GapTo: cursor.GapTo}
+	}
+	gap, err := list(end.GapTo, cursor.GapTo)
+	if err != nil {
+		return vecRows{}, err
+	}
+	slices.Reverse(gap)
+	for i := range gap {
+		gap[i].cursor = store.VecCursor{Through: end.Through, GapFrom: cursor.GapFrom, GapTo: gap[i].id - 1}
+	}
+	return vecRows{rows: append(rows, gap...), cursor: cursor, end: end}, nil
+}
+
+// take moves rows to batch until it has limit documents. sign is -1 for traces, whose
+// document has the negated rowid. ids are the documents of batch.
+func (r *vecRows) take(batch *store.VecBatch, ids []int64, sign int64, limit int) []int64 {
+	for ; len(r.rows) > 0 && len(ids)+len(batch.Waiting) < limit; r.rows = r.rows[1:] {
+		row := &r.rows[0]
+		switch id := sign * row.id; {
+		case !row.hasDoc:
+		case row.waits:
+			batch.Waiting = append(batch.Waiting, id)
+		// A row that changed before the index read it is in the list of the changed ones too.
+		case !slices.Contains(ids, id):
+			ids = append(ids, id)
+		}
+		batch.RowsRead++
+		r.cursor = row.cursor
+	}
+	if len(r.rows) == 0 {
+		r.cursor = r.end
+	}
+	return ids
+}
+
+// NextVecBatch implements store.VecStore. The stale documents come first. Then the traces get
+// half of the batch and the spans the rest, so neither waits for all of the other.
 func (s *Store) NextVecBatch(ctx context.Context, projectID uuid.UUID, spec store.VecSpec, limit int) (store.VecBatch, error) {
 	// One transaction reads one state of the file.
 	tx, err := s.read.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -158,49 +232,44 @@ func (s *Store) NextVecBatch(ctx context.Context, projectID uuid.UUID, spec stor
 	if err != nil {
 		return store.VecBatch{}, fmt.Errorf("read the last rowids: %w", err)
 	}
-	ids, err := q.ListStaleVecDocs(ctx, platformsqlite.ListStaleVecDocsParams{ProjectID: projectID, Limit: int64(limit)})
+	quietSince := time.Now().Add(-store.VecQuietTime).UnixMicro()
+	ids, err := q.ListStaleVecDocs(ctx, platformsqlite.ListStaleVecDocsParams{
+		ProjectID: projectID, QuietSince: quietSince, LimitCount: int64(limit),
+	})
 	if err != nil {
 		return store.VecBatch{}, fmt.Errorf("list the changed documents: %w", err)
 	}
-
-	batch := store.VecBatch{ProjectID: projectID, Dim: int(state.Dim), Generation: state.Generation, LastSpan: last.Spans}
-	next := &batch.Next
-	next.TracesThrough = min(state.TracesThrough+vecWindow, last.Traces)
-	traces, err := q.ListNewVecTraces(ctx, platformsqlite.ListNewVecTracesParams{
-		After: state.TracesThrough, Through: next.TracesThrough, ProjectID: projectID,
+	traces, err := nextVecRows(tracesCursor(&state), last.Traces, func(after, through int64) ([]vecRow, error) {
+		list, err := q.ListNewVecTraces(ctx, platformsqlite.ListNewVecTracesParams{After: after, Through: through, ProjectID: projectID})
+		rows := make([]vecRow, len(list))
+		for i, id := range list {
+			rows[i] = vecRow{id: id, hasDoc: true}
+		}
+		return rows, err
 	})
 	if err != nil {
 		return store.VecBatch{}, fmt.Errorf("list the new traces: %w", err)
 	}
-	for _, rowid := range traces {
-		if len(ids) == limit {
-			next.TracesThrough = rowid - 1
-			break
+	spans, err := nextVecRows(spansCursor(&state), last.Spans, func(after, through int64) ([]vecRow, error) {
+		list, err := q.ListNewVecSpans(ctx, platformsqlite.ListNewVecSpansParams{
+			After: after, Through: through, ProjectID: projectID, QuietSince: quietSince,
+		})
+		rows := make([]vecRow, len(list))
+		for i, span := range list {
+			rows[i] = vecRow{id: span.RowID, hasDoc: span.HasDoc == 1, waits: span.Waits == 1}
 		}
-		// A row that changed before the index read it is in the list of the changed ones too.
-		if !slices.Contains(ids, -rowid) {
-			ids = append(ids, -rowid)
-		}
-		next.RowsRead++
-	}
-	next.SpansThrough = min(state.SpansThrough+vecWindow, last.Spans)
-	spans, err := q.ListNewVecSpans(ctx, platformsqlite.ListNewVecSpansParams{
-		After: state.SpansThrough, Through: next.SpansThrough, ProjectID: projectID,
+		return rows, err
 	})
 	if err != nil {
 		return store.VecBatch{}, fmt.Errorf("list the new spans: %w", err)
 	}
-	for _, span := range spans {
-		if len(ids) == limit {
-			next.SpansThrough = span.RowID - 1
-			break
-		}
-		if span.HasDoc == 1 && !slices.Contains(ids, span.RowID) {
-			ids = append(ids, span.RowID)
-		}
-		next.RowsRead++
-	}
-	batch.Done = len(ids) < limit && next.TracesThrough == last.Traces && next.SpansThrough == last.Spans
+
+	batch := store.VecBatch{ProjectID: projectID, Dim: int(state.Dim), Generation: state.Generation, LastSpan: last.Spans}
+	ids = traces.take(&batch, ids, -1, (len(ids)+limit)/2)
+	ids = spans.take(&batch, ids, 1, limit)
+	ids = traces.take(&batch, ids, -1, limit)
+	batch.Traces, batch.Spans = traces.cursor, spans.cursor
+	batch.Done = len(ids)+len(batch.Waiting) < limit && readAll(batch.Traces, last.Traces) && readAll(batch.Spans, last.Spans)
 
 	for _, id := range ids {
 		doc, err := vecDoc(ctx, q, projectID, id)
@@ -214,6 +283,11 @@ func (s *Store) NextVecBatch(ctx context.Context, projectID uuid.UUID, spec stor
 		}
 	}
 	return batch, nil
+}
+
+// readAll reports that an index at cursor has read every row up to last.
+func readAll(cursor store.VecCursor, last int64) bool {
+	return cursor.Through >= last && cursor.GapFrom >= cursor.GapTo
 }
 
 // vecDoc reads the text of a document. It fails with sql.ErrNoRows when the span or the
@@ -254,8 +328,9 @@ func (s *Store) SaveVecBatch(ctx context.Context, batch *store.VecBatch) (saved 
 	err = s.writeTx(ctx, func(tx *Tx) error {
 		// A rowid that the batch read still names the same row while the generation holds.
 		advanced, err := tx.q.AdvanceVecState(ctx, platformsqlite.AdvanceVecStateParams{
-			SpansThrough: batch.Next.SpansThrough, TracesThrough: batch.Next.TracesThrough, RowsRead: batch.Next.RowsRead,
-			ProjectID: batch.ProjectID, Generation: batch.Generation,
+			SpansThrough: batch.Spans.Through, SpansGapFrom: batch.Spans.GapFrom, SpansGapTo: batch.Spans.GapTo,
+			TracesThrough: batch.Traces.Through, TracesGapFrom: batch.Traces.GapFrom, TracesGapTo: batch.Traces.GapTo,
+			RowsRead: batch.RowsRead, ProjectID: batch.ProjectID, Generation: batch.Generation,
 		})
 		if err != nil || advanced == 0 {
 			return err
@@ -263,6 +338,11 @@ func (s *Store) SaveVecBatch(ctx context.Context, batch *store.VecBatch) (saved 
 		saved = true
 		for _, id := range batch.Removed {
 			if err := tx.removeVecDoc(ctx, batch.ProjectID, id); err != nil {
+				return err
+			}
+		}
+		for _, id := range batch.Waiting {
+			if err := tx.q.PutWaitingVecDoc(ctx, id); err != nil {
 				return err
 			}
 		}

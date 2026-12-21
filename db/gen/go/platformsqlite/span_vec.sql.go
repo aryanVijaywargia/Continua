@@ -13,14 +13,19 @@ import (
 
 const advanceVecState = `-- name: AdvanceVecState :execrows
 UPDATE span_vec_state
-SET spans_through = ?1, traces_through = ?2,
-    rows_read = rows_read + ?3, generation = generation + 1
-WHERE project_id = ?4 AND generation = ?5
+SET spans_through = ?1, spans_gap_from = ?2, spans_gap_to = ?3,
+    traces_through = ?4, traces_gap_from = ?5, traces_gap_to = ?6,
+    rows_read = rows_read + ?7, generation = generation + 1
+WHERE project_id = ?8 AND generation = ?9
 `
 
 type AdvanceVecStateParams struct {
 	SpansThrough  int64
+	SpansGapFrom  int64
+	SpansGapTo    int64
 	TracesThrough int64
+	TracesGapFrom int64
+	TracesGapTo   int64
 	RowsRead      int64
 	ProjectID     uuid.UUID
 	Generation    int64
@@ -29,7 +34,11 @@ type AdvanceVecStateParams struct {
 func (q *Queries) AdvanceVecState(ctx context.Context, arg AdvanceVecStateParams) (int64, error) {
 	result, err := q.exec(ctx, q.advanceVecStateStmt, advanceVecState,
 		arg.SpansThrough,
+		arg.SpansGapFrom,
+		arg.SpansGapTo,
 		arg.TracesThrough,
+		arg.TracesGapFrom,
+		arg.TracesGapTo,
 		arg.RowsRead,
 		arg.ProjectID,
 		arg.Generation,
@@ -185,7 +194,7 @@ func (q *Queries) GetVecSpan(ctx context.Context, arg GetVecSpanParams) (GetVecS
 
 const getVecState = `-- name: GetVecState :one
 
-SELECT project_id, model, dim, redacted, spans_through, traces_through, rows_read, generation FROM span_vec_state WHERE project_id = ?
+SELECT project_id, model, dim, redacted, spans_through, traces_through, rows_read, generation, spans_gap_from, spans_gap_to, traces_gap_from, traces_gap_to FROM span_vec_state WHERE project_id = ?
 `
 
 // The vector index of the semantic search (0010_span_vec.sql). The search itself is in
@@ -202,6 +211,10 @@ func (q *Queries) GetVecState(ctx context.Context, projectID uuid.UUID) (SpanVec
 		&i.TracesThrough,
 		&i.RowsRead,
 		&i.Generation,
+		&i.SpansGapFrom,
+		&i.SpansGapTo,
+		&i.TracesGapFrom,
+		&i.TracesGapTo,
 	)
 	return i, err
 }
@@ -273,27 +286,37 @@ func (q *Queries) LastRowids(ctx context.Context) (LastRowidsRow, error) {
 }
 
 const listNewVecSpans = `-- name: ListNewVecSpans :many
-SELECT CAST(s.rowid AS INTEGER) AS row_id, CAST(s.type IN ('llm', 'generation', 'tool', 'agent') OR s.status IN ('failed', 'error') AS INTEGER) AS has_doc
+SELECT CAST(s.rowid AS INTEGER) AS row_id, CAST(s.type IN ('llm', 'generation', 'tool', 'agent') OR s.status IN ('failed', 'error') AS INTEGER) AS has_doc,
+       CAST(CASE WHEN s.status = 'running' THEN s.updated_at > CAST(?1 AS INTEGER) ELSE 0 END AS INTEGER) AS waits
 FROM spans s
-WHERE s.rowid > CAST(?1 AS INTEGER) AND s.rowid <= CAST(?2 AS INTEGER) AND s.project_id = ?3
+WHERE s.rowid > CAST(?2 AS INTEGER) AND s.rowid <= CAST(?3 AS INTEGER) AND s.project_id = ?4
 ORDER BY s.rowid
 `
 
 type ListNewVecSpansParams struct {
-	After     int64
-	Through   int64
-	ProjectID uuid.UUID
+	QuietSince int64
+	After      int64
+	Through    int64
+	ProjectID  uuid.UUID
 }
 
 type ListNewVecSpansRow struct {
 	RowID  int64
 	HasDoc int64
+	Waits  int64
 }
 
 // The project's spans with a rowid in (after, through]. has_doc tells whether the span gets
-// a document.
+// a document, and waits whether it runs and was written after quiet_since. updated_at comes
+// after the payloads in a row, so the CASE reads it, and with it the payloads, only for a
+// running span.
 func (q *Queries) ListNewVecSpans(ctx context.Context, arg ListNewVecSpansParams) ([]ListNewVecSpansRow, error) {
-	rows, err := q.query(ctx, q.listNewVecSpansStmt, listNewVecSpans, arg.After, arg.Through, arg.ProjectID)
+	rows, err := q.query(ctx, q.listNewVecSpansStmt, listNewVecSpans,
+		arg.QuietSince,
+		arg.After,
+		arg.Through,
+		arg.ProjectID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +324,7 @@ func (q *Queries) ListNewVecSpans(ctx context.Context, arg ListNewVecSpansParams
 	items := []ListNewVecSpansRow{}
 	for rows.Next() {
 		var i ListNewVecSpansRow
-		if err := rows.Scan(&i.RowID, &i.HasDoc); err != nil {
+		if err := rows.Scan(&i.RowID, &i.HasDoc, &i.Waits); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -351,16 +374,24 @@ func (q *Queries) ListNewVecTraces(ctx context.Context, arg ListNewVecTracesPara
 }
 
 const listStaleVecDocs = `-- name: ListStaleVecDocs :many
-SELECT doc_id FROM span_vec_docs WHERE project_id = ? AND stale = 1 ORDER BY doc_id LIMIT ?
+SELECT d.doc_id FROM span_vec_docs d
+LEFT JOIN spans s ON s.rowid = d.doc_id
+WHERE d.project_id = ?1 AND d.stale = 1
+  AND (COALESCE(s.status, '') <> 'running' OR s.type NOT IN ('llm', 'generation', 'tool', 'agent')
+       OR s.updated_at <= CAST(?2 AS INTEGER))
+ORDER BY d.doc_id DESC LIMIT ?3
 `
 
 type ListStaleVecDocsParams struct {
-	ProjectID uuid.UUID
-	Limit     int64
+	ProjectID  uuid.UUID
+	QuietSince int64
+	LimitCount int64
 }
 
+// Newest spans first, then traces. A span that runs and was written after quiet_since waits.
+// One that gets no document does not wait: the index deletes what the trigger made.
 func (q *Queries) ListStaleVecDocs(ctx context.Context, arg ListStaleVecDocsParams) ([]int64, error) {
-	rows, err := q.query(ctx, q.listStaleVecDocsStmt, listStaleVecDocs, arg.ProjectID, arg.Limit)
+	rows, err := q.query(ctx, q.listStaleVecDocsStmt, listStaleVecDocs, arg.ProjectID, arg.QuietSince, arg.LimitCount)
 	if err != nil {
 		return nil, err
 	}
@@ -420,6 +451,19 @@ func (q *Queries) PutVecDoc(ctx context.Context, arg PutVecDocParams) error {
 		arg.Stale,
 		arg.Skipped,
 	)
+	return err
+}
+
+const putWaitingVecDoc = `-- name: PutWaitingVecDoc :exec
+INSERT INTO span_vec_docs (doc_id, project_id, trace_rowid, stale)
+SELECT s.rowid, s.project_id, t.rowid, 1 FROM spans s JOIN traces t ON t.id = s.trace_id
+WHERE s.rowid = CAST(?1 AS INTEGER)
+ON CONFLICT (doc_id) DO UPDATE SET stale = 1
+`
+
+// Marks the document of a span that waits as stale, so that the index comes back to it.
+func (q *Queries) PutWaitingVecDoc(ctx context.Context, spanRowid int64) error {
+	_, err := q.exec(ctx, q.putWaitingVecDocStmt, putWaitingVecDoc, spanRowid)
 	return err
 }
 

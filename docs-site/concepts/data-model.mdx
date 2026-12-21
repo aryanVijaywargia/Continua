@@ -209,7 +209,8 @@ Only the SQLite store has these tables, and they stay empty until the first sema
 of a project. They hold vectors and ids, not text.
 
 - `span_vec_state`: one row for each project with an index: the embedding model, the
-  dimension, and how far the index has read
+  dimension, and what the index has read: every row up to a rowid, except those of one gap,
+  which it reads from the newest row down
 - `span_vec_docs`: one row for each LLM, tool, agent or failed span and for each trace, with
   a hash of the text that its vector is of. `skipped` marks a text that the model refused,
   which has no vector. Deleting the span or the trace deletes the row
