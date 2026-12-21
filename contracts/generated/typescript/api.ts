@@ -6125,6 +6125,8 @@ export interface operations {
                 origin?: components["schemas"]["RunOrigin"];
                 /** @description Filter by the exact name of the run. */
                 name?: string;
+                /** @description Keep the forks and replay runs of this run. */
+                source_run_id?: string;
                 /** @description Keep the runs created at or after this time. */
                 created_from?: string;
                 /** @description True keeps the runs that ended, false the runs that run or wait. */

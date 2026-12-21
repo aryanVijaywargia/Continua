@@ -4252,6 +4252,9 @@ type ListRunsParams struct {
 	// Name Filter by the exact name of the run.
 	Name *string `form:"name,omitempty" json:"name,omitempty"`
 
+	// SourceRunId Keep the forks and replay runs of this run.
+	SourceRunId *openapi_types.UUID `form:"source_run_id,omitempty" json:"source_run_id,omitempty"`
+
 	// CreatedFrom Keep the runs created at or after this time.
 	CreatedFrom *time.Time `form:"created_from,omitempty" json:"created_from,omitempty"`
 
@@ -8039,6 +8042,14 @@ func (siw *ServerInterfaceWrapper) ListRuns(w http.ResponseWriter, r *http.Reque
 	err = runtime.BindQueryParameter("form", true, false, "name", r.URL.Query(), &params.Name)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "source_run_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "source_run_id", r.URL.Query(), &params.SourceRunId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source_run_id", Err: err})
 		return
 	}
 
