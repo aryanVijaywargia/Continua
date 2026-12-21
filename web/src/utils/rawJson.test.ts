@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JsonSyntaxError, lineAt, rangeOfPlace, readRawJson } from './rawJson';
+import { JsonSyntaxError, lineCounter, rangeOfPlace, readRawJson } from './rawJson';
 
 function syntaxError(text: string): string {
   try {
@@ -42,6 +42,23 @@ describe('readRawJson', () => {
     expect(text.slice(match.valueStart, match.end)).toBe('"y"');
   });
 
+  it.each([
+    // The places are the output of strconv.Quote. See TestThePlacesOfNames in internal/api.
+    ['a\\"b', 'a\\"b'],
+    ['a\\\\b', 'a\\\\b'],
+    ['a\\u0007\\u000b\\n\\u0001', 'a\\a\\v\\n\\x01'],
+    ['a\x7f\x80b', 'a\\x7f\\u0080b'],
+    ['my\u00a0server', 'my\\u00a0server'],
+    ['a\u200bb', 'a\\u200bb'],
+    ['é 😀 <&>', 'é 😀 <&>'],
+    ['\u{e0001}', '\\U000e0001'],
+    ['\\ud800', '\ufffd'],
+    ['q.tools[0]', 'q.tools[0]'],
+  ])('names the key %j as Go does', (key, quoted) => {
+    const { places } = readRawJson(`{"servers": {"${key}": 1}}`);
+    expect([...places.keys()]).toContain(`servers["${quoted}"]`);
+  });
+
   it('finds the nearest part for a place that the text does not have', () => {
     const { places } = readRawJson('{"a": {"b": 1}, "ab": 2}');
     expect(rangeOfPlace(places, 'a.c')).toBe(places.get('a'));
@@ -68,9 +85,8 @@ describe('readRawJson', () => {
   });
 });
 
-describe('lineAt', () => {
+describe('lineCounter', () => {
   it('counts from 1', () => {
-    expect([0, 1, 2, 3].map((offset) => lineAt('a\nb\n', offset))).toEqual([1, 1, 2, 2]);
-    expect(lineAt('a\nb\n', 4)).toBe(3);
+    expect([0, 1, 2, 3, 4].map(lineCounter('a\nb\n'))).toEqual([1, 1, 2, 2, 3]);
   });
 });

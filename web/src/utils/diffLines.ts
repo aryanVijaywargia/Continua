@@ -63,21 +63,3 @@ function diffMiddle(a: string[], b: string[]): DiffLine[] {
   }
   return out;
 }
-
-/**
- * For each line of before, by its number from 1, its number in after. A line that after
- * changed or removed has none.
- */
-export function followLines(before: string, after: string): Map<number, number> {
-  const numbers = new Map<number, number>();
-  let from = 0;
-  let to = 0;
-  for (const { kind } of diffLines(before, after)) {
-    from += kind === 'added' ? 0 : 1;
-    to += kind === 'removed' ? 0 : 1;
-    if (kind === 'same') {
-      numbers.set(from, to);
-    }
-  }
-  return numbers;
-}

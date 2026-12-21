@@ -1,5 +1,5 @@
 import { AlertTriangle, OctagonX } from 'lucide-react';
-import type { Finding } from './findings';
+import type { ShownFinding } from './findings';
 
 const MAX_SHOWN = 50;
 
@@ -8,14 +8,13 @@ const TONES = {
   warning: { icon: AlertTriangle, label: 'Warning', text: 'text-warn' },
 } as const;
 
-/** Findings with the rule and the line of each. A line that the user changed has no button. */
+/** Findings with the rule and the line of each. After a change of its rule, a finding has no line. */
 export function FindingList({
   findings,
   firstMessageId,
   onShowLine,
 }: {
-  /** line is the one in the editor now, or undefined after a change of it. */
-  findings: Array<Omit<Finding, 'line'> & { line: number | undefined }>;
+  findings: ShownFinding[];
   firstMessageId?: string;
   onShowLine: (line: number) => void;
 }) {

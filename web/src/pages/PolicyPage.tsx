@@ -7,12 +7,18 @@ import { DateTime } from '../components/ui/DateTime';
 import { PageHeader } from '../components/ui/PageHeader';
 import { LoadErrorState } from '../components/ui/PageState';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { followLines } from '../utils/diffLines';
-import { readRawJson } from '../utils/rawJson';
+import { followText } from '../utils/followText';
+import { JsonSyntaxError, lineCounter, readRawJson } from '../utils/rawJson';
 import { plural } from './engineRuns/engineRunsView';
 import examplePolicy from './policy/examplePolicy.json?raw';
 import { FindingList } from './policy/FindingList';
-import { lineOfPlace, problemFindings, warningFindings, type Finding } from './policy/findings';
+import {
+  problemFindings,
+  targetOfRule,
+  warningFindings,
+  type Finding,
+  type Target,
+} from './policy/findings';
 import { CompareDialog, DiscardDialog } from './policy/PolicyDialogs';
 import { PolicyEditor } from './policy/PolicyEditor';
 import { showLine } from './policy/showLine';
@@ -76,11 +82,17 @@ function formatted(text: string): string {
   }
 }
 
+/** Whether the server refused the request. After another error, it can have done it. */
+function isRefusal(error: unknown): boolean {
+  return error instanceof JsonSyntaxError || (error instanceof ApiError && error.status < 500);
+}
+
 function PolicyWorkspace({ active }: { active: ActivePolicy }) {
   const queryClient = useQueryClient();
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const id = useId();
-  const [draft, setDraft] = usePolicyDraft();
+  const { draft, dropDraft, isKept, setDraft } = usePolicyDraft();
+  const isSending = useRef(false);
   const [dialog, setDialog] = useState<'compare' | 'discard' | null>(null);
 
   const text = draft?.text ?? active.text;
@@ -96,31 +108,50 @@ function PolicyWorkspace({ active }: { active: ActivePolicy }) {
       readRawJson(sent.text);
       return putPolicy(sent);
     },
-    onSuccess: async (stored) => {
+    onSuccess: async (stored, sent) => {
       await queryClient.cancelQueries({ queryKey: POLICY_QUERY_KEY });
       queryClient.setQueryData(POLICY_QUERY_KEY, stored);
-      setDraft(null);
+      dropDraft(sent.text);
     },
     onError: (error, sent) => {
       const [first] = problemFindings(sent.text, error);
       if (first && editorRef.current) {
-        showLine(editorRef.current, first.line);
+        showLine(editorRef.current, lineCounter(sent.text)(first.target.offset));
       }
-      if (error instanceof ApiError && error.code === 'policy_changed') {
+      if (!isRefusal(error) || (error instanceof ApiError && error.code === 'policy_changed')) {
         void queryClient.invalidateQueries({ queryKey: POLICY_QUERY_KEY });
       }
     },
+    onSettled: () => {
+      isSending.current = false;
+    },
   });
+  const sendText = () => {
+    // Before the next render, a second click finds the button as it was.
+    if (!isSending.current) {
+      isSending.current = true;
+      save.mutate({ baseVersion, text });
+    }
+  };
 
   const checkedText = save.variables?.text ?? '';
-  const problems = useMemo(() => problemFindings(checkedText, save.error), [checkedText, save.error]);
+  const saveError = unsaved ? save.error : null;
+  const problems = useMemo(() => problemFindings(checkedText, saveError), [checkedText, saveError]);
   const warnings = useMemo(() => warningFindings(active.text, active.warnings), [active]);
-  const shownProblems = useFindingsInEditor(problems, checkedText, text);
-  const shownWarnings = useFindingsInEditor(warnings, active.text, text);
-  const marks = useMemo(
-    () => [...shownProblems, ...shownWarnings].filter((finding): finding is Finding => finding.line !== undefined),
-    [shownProblems, shownWarnings]
-  );
+  const lineOfProblem = useLineInEditor(problems.length > 0 ? checkedText : text, text);
+  const lineInEditor = useLineInEditor(active.text, text);
+  const shownProblems = useMemo(() => withLines(problems, lineOfProblem), [problems, lineOfProblem]);
+  const shownWarnings = useMemo(() => withLines(warnings, lineInEditor), [warnings, lineInEditor]);
+  const marks = useMemo(() => [...shownProblems, ...shownWarnings], [shownProblems, shownWarnings]);
+
+  // The active version caught up with the draft: the answer of its save was lost, or another
+  // tab stored the same.
+  const isStale = draft !== null && !unsaved && draft.baseVersion !== active.version;
+  useEffect(() => {
+    if (isStale) {
+      dropDraft(text);
+    }
+  }, [dropDraft, isStale, text]);
 
   useEffect(() => {
     if (!unsaved) {
@@ -135,26 +166,34 @@ function PolicyWorkspace({ active }: { active: ActivePolicy }) {
   const edit = (next: string) => {
     setDraft({ baseVersion, text: next });
     // The problems stay while the user corrects them.
-    if (save.isSuccess) {
+    if (save.isSuccess || !unsaved) {
       save.reset();
     }
   };
   const discard = () => {
-    setDraft(null);
+    dropDraft(text);
     save.reset();
     setDialog(null);
   };
 
-  const saveError = problems.length === 0 && !conflict ? save.error : null;
+  // The text whose answer was lost is the active version after all.
+  const wasStored = useMemo(
+    () => !unsaved && save.error !== null && formatted(checkedText) === active.text,
+    [active.text, checkedText, save.error, unsaved]
+  );
   const status = save.isPending
     ? 'Saving…'
     : unsaved
-      ? 'Unsaved text. This browser tab keeps it until you save or discard it.'
+      ? isKept
+        ? 'Unsaved text. This browser tab keeps it until you save or discard it.'
+        : 'Unsaved text. This browser tab has no room for a copy of it: save it before you leave the page.'
       : save.data?.version === active.version
         ? save.data.version === save.variables?.baseVersion
           ? `Version ${save.data.version} has this text already. Nothing new was stored.`
           : `Saved as version ${save.data.version}. It applies to new runs.`
-        : '';
+        : wasStored
+          ? `Your text is stored: it is version ${active.version}. It applies to new runs.`
+          : '';
 
   return (
     <div className="flex flex-col gap-4 px-5 pb-10 pt-4">
@@ -250,7 +289,7 @@ function PolicyWorkspace({ active }: { active: ActivePolicy }) {
               busy={!unsaved || conflict || save.isPending}
               kind="primary"
               type="button"
-              onClick={() => save.mutate({ baseVersion, text })}
+              onClick={sendText}
             >
               Save
             </Btn>
@@ -268,9 +307,12 @@ function PolicyWorkspace({ active }: { active: ActivePolicy }) {
               {status}
             </p>
           </div>
-          {saveError ? (
+          {saveError && problems.length === 0 && !conflict ? (
             <p role="alert" className="app-alert-error m-0">
-              Your text is not saved, and it is still in the editor: {queryErrorMessage(saveError)}
+              {isRefusal(saveError)
+                ? 'Your text is not saved, and it is still in the editor: '
+                : 'No good answer came, so this page does not know if your text was stored. It is still in the editor, and you can save it again: '}
+              {queryErrorMessage(saveError)}
             </p>
           ) : null}
           <p id={`${id}-help`} className="m-0 text-xs leading-5 text-fg-2">
@@ -326,8 +368,8 @@ function PolicyWorkspace({ active }: { active: ActivePolicy }) {
           <TestCallPanel
             hasUnsavedText={unsaved}
             lineOfRule={(place) => {
-              const line = lineOfPlace(active.text, place);
-              return line && followLines(active.text, text).get(line);
+              const target = targetOfRule(active.text, place);
+              return target && lineInEditor(target);
             }}
             version={active.version}
             onShowLine={showEditorLine}
@@ -356,13 +398,20 @@ function PolicyWorkspace({ active }: { active: ActivePolicy }) {
   );
 }
 
-/** The findings about the checked text with their lines in the editor, which the user can change. */
-function useFindingsInEditor(findings: Finding[], checkedText: string, text: string) {
+type LineInEditor = (target: Target) => number | undefined;
+
+/** Finds the line in the editor of something in the checked text, which the user can change. */
+function useLineInEditor(checkedText: string, text: string): LineInEditor {
   return useMemo(() => {
-    if (findings.length === 0 || checkedText === text) {
-      return findings;
-    }
-    const lines = followLines(checkedText, text);
-    return findings.map((finding) => ({ ...finding, line: lines.get(finding.line) }));
-  }, [findings, checkedText, text]);
+    const follow = followText(checkedText, text);
+    const lineOf = lineCounter(text);
+    return ({ isRule, offset, part }) => {
+      const found = follow(offset, part, isRule);
+      return found === undefined ? undefined : lineOf(found);
+    };
+  }, [checkedText, text]);
+}
+
+function withLines(findings: Finding[], lineInEditor: LineInEditor) {
+  return findings.map((finding) => ({ ...finding, line: lineInEditor(finding.target) }));
 }

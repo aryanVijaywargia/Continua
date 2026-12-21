@@ -2,7 +2,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { testPolicy, type PolicyTestResponse, type PolicyVerdict } from '../../api/client';
 import { Btn } from '../../components/DebuggerKit';
-import { JsonSyntaxError, lineAt, readRawJson } from '../../utils/rawJson';
+import { JsonSyntaxError, lineCounter, readRawJson } from '../../utils/rawJson';
 import { queryErrorMessage } from '../traceDetail/queryError';
 
 const VERDICTS: Record<PolicyVerdict, { className: string; label: string }> = {
@@ -39,7 +39,7 @@ export function TestCallPanel({
   });
   const argsError =
     test.error instanceof JsonSyntaxError
-      ? `Line ${lineAt(argsText, test.error.offset)}: ${test.error.message}`
+      ? `Line ${lineCounter(argsText)(test.error.offset)}: ${test.error.message}`
       : null;
   // A new version can say something else about the call.
   const result = test.data && test.data.policy_version >= version ? test.data : null;

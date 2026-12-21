@@ -71,6 +71,33 @@ async function openPolicyPage() {
   return { ...view, editor, save, type, user };
 }
 
+const RULE_A = '{"match":"delete_a","verdict":"deny"}';
+const RULE_B = '{"match":"merge_b","verdict":"deny"}';
+
+function policyOf(...rules: string[]): string {
+  return readRawJson(`{"servers":{"s":{"tools":[${rules.join(',')}]}}}`).formatted;
+}
+
+function notEnforced(index: number): PolicyWarning {
+  return {
+    code: 'verdict_not_enforced',
+    message: `not enforced ${index}`,
+    rule: `servers.s.tools[${index}].verdict`,
+  };
+}
+
+/** For each finding of a region: the match of the rule on its line, or null without a line. */
+function rulesOfFindings(editor: HTMLTextAreaElement, region: string): Array<string | null> {
+  const lines = editor.value.split('\n');
+  return within(screen.getByRole('region', { name: region }))
+    .getAllByRole('listitem')
+    .map((item) => {
+      const line = /Line (\d+)/.exec(item.textContent!)?.[1];
+      const before = lines.slice(0, Number(line)).reverse();
+      return line ? (/"match": "(.*)"/.exec(before.find((text) => text.includes('match'))!)?.[1] ?? '') : null;
+    });
+}
+
 function selectedText(editor: HTMLTextAreaElement): string {
   return editor.value.slice(editor.selectionStart, editor.selectionEnd);
 }
@@ -186,6 +213,131 @@ describe('PolicyPage', () => {
     expect(within(second).getByRole('button', { name: `Line ${line}` })).toBeInTheDocument();
   });
 
+  it('moves a mark only with its whole rule', async () => {
+    fakeServer({
+      get: () => policyResponse(3, policyOf(RULE_A, RULE_B), [notEnforced(0), notEnforced(1)]),
+    });
+    const { editor, type } = await openPolicyPage();
+    const marked = () => rulesOfFindings(editor, 'Warnings');
+    expect(marked()).toEqual(['delete_a', 'merge_b']);
+
+    type(policyOf('{"match":"get_*","verdict":"allow"}', RULE_A, RULE_B));
+    expect(marked()).toEqual(['delete_a', 'merge_b']);
+    type(policyOf(RULE_B, RULE_A));
+    expect(marked()).toEqual(['delete_a', 'merge_b']);
+    // Only the format differs.
+    type(JSON.stringify(JSON.parse(policyOf(RULE_A, RULE_B))).replace(/,"verdict/g, ',\n"verdict'));
+    expect(screen.queryByText('line changed')).not.toBeInTheDocument();
+    // The verdict did not change, but it belongs to another rule now.
+    type(policyOf(RULE_A.replace('delete_a', 'other'), RULE_B));
+    expect(marked()).toEqual([null, 'merge_b']);
+    type(policyOf(RULE_B));
+    expect(marked()).toEqual([null, 'merge_b']);
+  });
+
+  it('gives no line to one of two equal rules when it is not certain which it is', async () => {
+    fakeServer({
+      get: () => policyResponse(3, policyOf(RULE_A, RULE_A), [notEnforced(0), notEnforced(1)]),
+    });
+    const { editor, type } = await openPolicyPage();
+    type(policyOf('{"match":"get_*"}', RULE_A, RULE_A));
+    const buttons = within(screen.getByRole('region', { name: 'Warnings' })).getAllByRole('button');
+    const verdictLines = editor.value
+      .split('\n')
+      .flatMap((text, index) => (text.includes('"verdict"') ? [`Line ${index + 1}`] : []));
+    expect(buttons.map((button) => button.textContent)).toEqual(verdictLines);
+
+    type(policyOf(RULE_A));
+    expect(rulesOfFindings(editor, 'Warnings')).toEqual([null, null]);
+  });
+
+  it('moves a problem with its rule and drops it when the text is the stored one', async () => {
+    fakeServer({
+      get: () => policyResponse(3, policyOf(RULE_B)),
+      put: () => invalidPolicy([{ place: 'servers.s.tools[0].verdct', message: 'unknown field' }]),
+    });
+    const { editor, save, type } = await openPolicyPage();
+    const wrong = RULE_A.replace('verdict', 'verdct');
+    type(policyOf(wrong, RULE_B));
+    await save();
+    await screen.findByRole('region', { name: 'Problems' });
+    type(policyOf('{"match":"get_*"}', wrong, RULE_B));
+    expect(rulesOfFindings(editor, 'Problems')).toEqual(['delete_a']);
+
+    type(policyOf(RULE_B));
+    expect(screen.queryByRole('region', { name: 'Problems' })).not.toBeInTheDocument();
+    expect(editor).toHaveAttribute('aria-invalid', 'false');
+  });
+
+  it('finds out that a save was stored although its answer was lost', async () => {
+    const server = fakeServer({ get: () => policyResponse(3, '{"version":1}') });
+    server.put = () => {
+      server.get = () => policyResponse(4, '{"servers":{}}');
+      return Promise.reject(new TypeError('Failed to fetch'));
+    };
+    const { save, type } = await openPolicyPage();
+    type('{"servers": {}}');
+    await save();
+
+    expect(await screen.findByText(/^Your text is stored: it is version 4\./)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(window.sessionStorage).toHaveLength(0);
+    type('{"servers": {"s": {}}}');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText(/^Unsaved text/)).toBeInTheDocument();
+  });
+
+  it('keeps a newer text when the answer of an older save comes late', async () => {
+    let answer!: (response: Response) => void;
+    fakeServer({
+      get: () => policyResponse(3, '{"version":1}'),
+      put: () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    const { router, save, type, editor } = await openPolicyPage();
+    type('{"servers": {}}');
+    await save();
+    await act(() => router.navigate('/traces'));
+    await waitFor(() => expect(editor).not.toBeInTheDocument());
+    await act(() => router.navigate('/engine/policy'));
+    const name = 'Policy document (JSON)';
+    const newer = '{"servers": {"newer": {}}}';
+    fireEvent.change(await screen.findByRole('textbox', { name }), { target: { value: newer } });
+
+    answer(policyResponse(4, '{"servers":{}}'));
+    expect(await screen.findByRole('heading', { name: 'Version 4 is active now' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name })).toHaveValue(newer);
+    expect(window.sessionStorage.getItem('continua_policy_draft')).toContain('newer');
+  });
+
+  it('sends one request for two clicks in a row', async () => {
+    const server = fakeServer({
+      get: () => policyResponse(3, '{"version":1}'),
+      put: () => policyResponse(4, '{"servers":{}}'),
+    });
+    const { type } = await openPolicyPage();
+    type('{"servers": {}}');
+    const button = screen.getByRole('button', { name: 'Save' });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    await screen.findByText(/Saved as version 4/);
+    expect(server.puts).toHaveLength(1);
+  });
+
+  it('does not promise a copy of the text when the browser tab has no room for it', async () => {
+    fakeServer({ get: () => policyResponse(3, '{"version":1}') });
+    const { type } = await openPolicyPage();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    type('{"servers": {}}');
+    setItem.mockRestore();
+    expect(screen.getByText(/no room for a copy of it: save it before/)).toBeInTheDocument();
+    type('{"servers": {"s": {}}}');
+    expect(screen.getByText(/This browser tab keeps it/)).toBeInTheDocument();
+  });
+
   it('shows where a text stops to be JSON and sends nothing', async () => {
     const server = fakeServer({ get: () => policyResponse(3, REFUND) });
     const { editor, save, type } = await openPolicyPage();
@@ -256,7 +408,7 @@ describe('PolicyPage', () => {
     type('{"servers": {}}');
     await save();
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Your text is not saved, and it is still in the editor: Failed to fetch'
+      'this page does not know if your text was stored. It is still in the editor, and you can save it again: Failed to fetch'
     );
     expect(editor).toHaveValue('{"servers": {}}');
     const unload = new Event('beforeunload', { cancelable: true });
@@ -312,7 +464,13 @@ describe('PolicyPage', () => {
     await user.click(panel.getByRole('button', { name: /^Line/ }));
     expect(editor).toHaveFocus();
 
-    type(`${editor.value.replace('refund', 'pay')}`);
+    // The line stays with the rule: below a new rule, and gone when the rule changes.
+    const stored = editor.value;
+    type(stored.replace('"tools": [', '"tools": [\n{"match": "new"},'));
+    await user.click(panel.getByRole('button', { name: /^Line/ }));
+    expect(editor.value.slice(editor.selectionStart)).toMatch(/^{\s+"match": "refund"/);
+    type(stored.replace('refund', 'pay'));
+    expect(panel.queryByRole('button', { name: /^Line/ })).not.toBeInTheDocument();
     expect(panel.getByText(/Your unsaved text is not part of the test/)).toBeInTheDocument();
     await user.type(panel.getByLabelText('Tool'), 's');
     expect(panel.queryByText('Require approval')).not.toBeInTheDocument();

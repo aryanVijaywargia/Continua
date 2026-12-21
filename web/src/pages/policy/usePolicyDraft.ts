@@ -13,24 +13,38 @@ function readDraft(): PolicyDraft | null {
   return stored ? (JSON.parse(stored) as PolicyDraft) : null;
 }
 
+/** Stores the draft, and returns false when the browser tab has no room for it. */
+function storeDraft(draft: PolicyDraft): boolean {
+  try {
+    window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    return true;
+  } catch {
+    // An older draft must not come back in place of this one.
+    window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+    return false;
+  }
+}
+
 /**
  * The draft of the policy. The browser tab keeps it, so it is there again after the user opens
- * another page, reloads, or enters a new access token.
+ * another page, reloads, or enters a new access token. isKept is false when the tab could not.
  */
-export function usePolicyDraft(): [PolicyDraft | null, (draft: PolicyDraft | null) => void] {
-  const [draft, setDraft] = useState(readDraft);
-  const storeDraft = useCallback((next: PolicyDraft | null) => {
-    setDraft(next);
-    if (!next) {
-      window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
-      return;
-    }
-    try {
-      window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // The text is over the quota of the tab. An older draft must not come back for it.
-      window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
-    }
+export function usePolicyDraft() {
+  const [{ draft, isKept }, setState] = useState(() => ({ draft: readDraft(), isKept: true }));
+
+  const setDraft = useCallback((next: PolicyDraft) => {
+    setState({ draft: next, isKept: storeDraft(next) });
   }, []);
-  return [draft, storeDraft];
+  /**
+   * Drops the draft with this text. A newer one stays: the answer of a save can come after the
+   * user left the page, came back and changed the text.
+   */
+  const dropDraft = useCallback((text: string) => {
+    if (readDraft()?.text === text) {
+      window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+    }
+    setState((state) => (state.draft?.text === text ? { draft: null, isKept: true } : state));
+  }, []);
+
+  return { draft, dropDraft, isKept, setDraft };
 }

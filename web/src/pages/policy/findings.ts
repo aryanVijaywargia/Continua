@@ -1,7 +1,8 @@
 import { ApiError, type PolicyProblem, type PolicyWarning } from '../../api/client';
-import { JsonSyntaxError, lineAt, rangeOfPlace, readRawJson, type RawJson } from '../../utils/rawJson';
+import type { TextPart } from '../../utils/followText';
+import { JsonSyntaxError, rangeOfPlace, readRawJson, type RawJson } from '../../utils/rawJson';
 
-/** A problem or a warning, and the line of the checked text that it is about. */
+/** A problem or a warning, and the part of the checked text that it is about. */
 export interface Finding {
   tone: 'error' | 'warning';
   message: string;
@@ -9,8 +10,18 @@ export interface Finding {
   place: string;
   /** The names in the match of the rule that has the place. */
   tools?: string;
-  line: number;
+  target: Target;
 }
+
+/** Where something is in a text, and the rule that has it, or the part itself outside of a rule. */
+export interface Target {
+  offset: number;
+  part: TextPart;
+  isRule: boolean;
+}
+
+/** A finding with its line in the editor, or none when the user changed its rule. */
+export type ShownFinding = Finding & { line: number | undefined };
 
 /** The places of the text. A text that is not JSON has none. */
 function readPlaces(text: string): RawJson['places'] {
@@ -21,10 +32,26 @@ function readPlaces(text: string): RawJson['places'] {
   }
 }
 
+/** The place of the rule that has the place. The name of a server can contain ".tools[0]" too. */
+function placeOfRule(places: RawJson['places'], place: string): string | undefined {
+  return Array.from(place.matchAll(/\.tools\[\d+\]/g), (match) =>
+    place.slice(0, match.index + match[0].length)
+  ).find((candidate) => places.has(candidate));
+}
+
+function targetOf(places: RawJson['places'], place: string): Target {
+  const range = rangeOfPlace(places, place) ?? { start: 0, end: 0 };
+  const rule = placeOfRule(places, place);
+  return {
+    offset: range.start,
+    part: rule === undefined ? range : places.get(rule)!,
+    isRule: rule !== undefined,
+  };
+}
+
 /** The match of the rule that has the place, such as "merge_pull_request". */
 function toolsOfRule(text: string, places: RawJson['places'], place: string): string | undefined {
-  const rule = /^.*?\.tools\[\d+\]/.exec(place)?.[0];
-  const match = rule === undefined ? undefined : places.get(`${rule}.match`);
+  const match = places.get(`${placeOfRule(places, place)}.match`);
   if (!match) {
     return undefined;
   }
@@ -41,9 +68,9 @@ function toFindings(
     .map((finding) => ({
       ...finding,
       tools: toolsOfRule(text, places, finding.place),
-      line: lineAt(text, rangeOfPlace(places, finding.place)?.start ?? 0),
+      target: targetOf(places, finding.place),
     }))
-    .sort((a, b) => a.line - b.line);
+    .sort((a, b) => a.target.offset - b.target.offset);
 }
 
 /** The warnings of the linter about a stored text. */
@@ -63,7 +90,8 @@ export function warningFindings(text: string, warnings: PolicyWarning[]): Findin
 export function problemFindings(text: string, error: unknown): Finding[] {
   if (error instanceof JsonSyntaxError) {
     const { message, offset } = error;
-    return [{ tone: 'error', message, place: '', line: lineAt(text, offset) }];
+    const target = { offset, part: { start: offset, end: offset }, isRule: false };
+    return [{ tone: 'error', message, place: '', target }];
   }
   if (error instanceof ApiError && error.code === 'invalid_policy') {
     const detail = error.detail as { problems: PolicyProblem[] } | undefined;
@@ -75,8 +103,8 @@ export function problemFindings(text: string, error: unknown): Finding[] {
   return [];
 }
 
-/** The line of the text that has the place. */
-export function lineOfPlace(text: string, place: string): number | undefined {
-  const range = readPlaces(text).get(place);
-  return range && lineAt(text, range.start);
+/** The rule of the text that has the place. */
+export function targetOfRule(text: string, place: string): Target | undefined {
+  const places = readPlaces(text);
+  return places.has(place) ? targetOf(places, place) : undefined;
 }

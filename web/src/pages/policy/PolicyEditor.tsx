@@ -1,6 +1,6 @@
 import { forwardRef, useMemo } from 'react';
 import { plural } from '../engineRuns/engineRunsView';
-import type { Finding } from './findings';
+import type { ShownFinding } from './findings';
 import { LINE_HEIGHT } from './showLine';
 
 const PADDING = 8;
@@ -11,7 +11,7 @@ export const PolicyEditor = forwardRef<
   HTMLTextAreaElement,
   {
     describedBy: string;
-    findings: Finding[];
+    findings: ShownFinding[];
     id: string;
     invalid: boolean;
     onChange: (text: string) => void;
@@ -25,9 +25,11 @@ export const PolicyEditor = forwardRef<
     [lineCount]
   );
   const marks = useMemo(() => {
-    const byLine = new Map<number, Finding[]>();
+    const byLine = new Map<number, ShownFinding[]>();
     for (const finding of findings) {
-      byLine.set(finding.line, [...(byLine.get(finding.line) ?? []), finding]);
+      if (finding.line !== undefined) {
+        byLine.set(finding.line, [...(byLine.get(finding.line) ?? []), finding]);
+      }
     }
     return [...byLine];
   }, [findings]);

@@ -36,9 +36,40 @@ const NUMBER_OR_WORD = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|n
 const PLAIN_KEY = /^[A-Za-z0-9_-]+$/;
 const MAX_DEPTH = 500;
 
+// What strconv.Quote of Go writes for a character that it does not show.
+const SHOWN = /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]$/u;
+const SHORT_ESCAPES: Record<string, string> = {
+  '"': '\\"',
+  '\\': '\\\\',
+  '\x07': '\\a',
+  '\b': '\\b',
+  '\f': '\\f',
+  '\n': '\\n',
+  '\r': '\\r',
+  '\t': '\\t',
+  '\v': '\\v',
+};
+
+/** The key as strconv.Quote of Go writes it, because the server names the places with that. */
+function quoteAsGo(key: string): string {
+  const quoted = Array.from(key, (character) => {
+    const code = character.codePointAt(0)!;
+    if (code >= 0xd800 && code <= 0xdfff) {
+      return '\ufffd'; // Go reads half of a surrogate pair as this character.
+    }
+    if (SHORT_ESCAPES[character] !== undefined || SHOWN.test(character)) {
+      return SHORT_ESCAPES[character] ?? character;
+    }
+    const [prefix, digits] =
+      code < 0x20 || code === 0x7f ? ['\\x', 2] : code < 0x10000 ? ['\\u', 4] : ['\\U', 8];
+    return prefix + code.toString(16).padStart(digits, '0');
+  });
+  return `"${quoted.join('')}"`;
+}
+
 function placeOfKey(parent: string, key: string): string {
   if (!PLAIN_KEY.test(key)) {
-    return `${parent}[${JSON.stringify(key)}]`;
+    return `${parent}[${quoteAsGo(key)}]`;
   }
   return parent ? `${parent}.${key}` : key;
 }
@@ -134,7 +165,20 @@ export function rangeOfPlace(places: RawJson['places'], place: string): JsonRang
   return places.get(nearest);
 }
 
-/** The number of the line, from 1, that has the offset. */
-export function lineAt(text: string, offset: number): number {
-  return text.slice(0, offset).split('\n').length;
+/** Returns the number of the line, from 1, that has an offset of the text. */
+export function lineCounter(text: string): (offset: number) => number {
+  const ends = Array.from(text.matchAll(/\n/g), ({ index }) => index);
+  return (offset) => {
+    let low = 0;
+    let high = ends.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (ends[middle] < offset) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low + 1;
+  };
 }
