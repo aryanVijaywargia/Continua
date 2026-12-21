@@ -8,9 +8,12 @@ import asyncio
 import contextvars
 import json
 import logging
+import multiprocessing
 import os
 import re
+import socket
 import threading
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -18,7 +21,7 @@ import httpx
 import pytest
 
 import continua
-from continua import _run
+from continua import _journal, _run
 
 RUN_ID = "0193f6c2-7d1e-7c4a-9f0e-3b5d1a2c4e6f"
 
@@ -58,9 +61,7 @@ class FakeJournal:
             self.status = body["status"]
             return run
         if path.startswith("/v1/executors/"):
-            executor_id = path.rsplit("/", 1)[1]
-            kind = "shim" if executor_id == "shim" else "sdk"
-            return {"attached": executor_id in self.attached, "kind": kind}
+            return {"attached": path.rsplit("/", 1)[1] in self.attached}
         if path.endswith("calls:begin"):
             return self.begin(body)
         ended = re.fullmatch(rf"/v1/runs/{RUN_ID}/calls/(\d+):(complete|abandon)", path)
@@ -85,7 +86,8 @@ class FakeJournal:
             if step["client_call_id"] == call["client_call_id"]:
                 break
             if step["step_key"] == key and step["pass_id"] != call["pass_id"]:
-                if step["status"] == "completed":
+                failed_read = step["effect_hint"] == "read" and step.get("is_error")
+                if step["status"] == "completed" and not failed_read:
                     return {
                         "action": "replay",
                         "seq": step["seq"],
@@ -109,7 +111,10 @@ def journal(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeJournal]:
     fake = FakeJournal()
 
     class Attachment:
+        taken = False
+
         def __init__(self, _: object, executor: dict[str, Any]) -> None:
+            self.executor = executor
             self.executor_id = executor["executor_id"]
             self.attached = threading.Event()
 
@@ -379,9 +384,10 @@ def test_a_forked_process_does_not_use_the_run(
     act = continua.tool(name="act")(lambda: None)
     with continua.run("agent", key="k"):
         pid = os.getpid()
-        monkeypatch.setattr(os, "getpid", lambda: pid + 1)
-        with pytest.raises(continua.ContinuaError, match="forked"):
-            act()
+        with monkeypatch.context() as child:
+            child.setattr(os, "getpid", lambda: pid + 1)
+            with pytest.raises(continua.ContinuaError, match="forked"):
+                act()
 
 
 def test_a_second_block_of_a_run_that_is_active(journal: FakeJournal) -> None:
@@ -390,28 +396,205 @@ def test_a_second_block_of_a_run_that_is_active(journal: FakeJournal) -> None:
             pytest.fail("the block must not run")
 
 
-@pytest.mark.parametrize(("other", "ran"), [("another-pass", []), ("shim", [1])])
-def test_another_pass_that_starts_at_the_same_time(
-    journal: FakeJournal, other: str, ran: list[int]
-) -> None:
-    done = []
+def refuse(code: str, *paths: str) -> Callable[[str], httpx.Response | None]:
+    """Refuse the requests to the paths as the server does."""
 
+    def before(path: str) -> httpx.Response | None:
+        body = {"code": code, "message": "the server says why"}
+        return httpx.Response(409, json=body) if path.endswith(paths) else None
+
+    return before
+
+
+def test_a_run_that_another_process_holds(
+    journal: FakeJournal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_run, "_DETACH_WAIT", 0.1)
+    journal.before = refuse("run_busy", "/executors")
+    with pytest.raises(continua.RunBusyError, match="Another process"):
+        with continua.run("agent", key="k"):
+            pytest.fail("the block must not run")
+
+    asked = []
+
+    def busy_twice(path: str) -> httpx.Response | None:
+        asked.append(path)
+        return refuse("run_busy", "/executors")(path) if asked.count("/v1/executors") < 3 else None
+
+    journal.before = busy_twice
+    with continua.run("agent", key="k"):
+        pass
+    executor = journal.paths("/executors")[0]
+    assert executor["client_info"] == {"name": "agent", "key": "k"}
+
+
+def test_a_pass_that_lost_its_run(journal: FakeJournal) -> None:
     @continua.tool
     def act() -> None:
-        done.append(1)
+        pytest.fail("the tool must not run")
 
-    def other_begins(path: str) -> None:
-        if path.endswith("calls:begin"):
-            journal.steps.append({"executor_id": other, "status": "running"})
+    with pytest.raises(continua.RunBusyError), continua.run("agent", key="k"):
+        journal.before = refuse("run_taken", "/executors", "calls:begin")
+        with pytest.raises(continua.RunBusyError):
+            act()
+    assert journal.status == "open", "the later pass ends the run"
 
-    journal.attached.add(other)
-    journal.after = other_begins
+
+def test_nested_calls_count_for_their_outer_call(journal: FakeJournal) -> None:
+    ran: list[str] = []
+
+    @continua.tool
+    def notify(text: str) -> str:
+        ran.append(text)
+        return text
+
+    @continua.tool
+    def refund(order: str) -> str:
+        notify(f"start {order}")
+        return notify(f"refund {order}")
+
+    @continua.tool(effect="read")
+    def look() -> str:
+        notify("look")
+        if attempt == 0:
+            raise LookupError("not there yet")
+        return "seen"
+
+    for attempt in range(2):
+        with pytest.raises(ConnectionError), continua.run("agent", key="k"):
+            assert refund("a") == "refund a"
+            assert notify("after a") == "after a"
+            assert refund("b") == "refund b"
+            if attempt == 0:
+                with pytest.raises(continua.ToolError):
+                    look()
+            else:
+                assert look() == "seen"
+                assert notify("new") == "new"
+            raise ConnectionError
+    assert ran == ["start a", "refund a", "after a", "start b", "refund b", "look", "new"]
+    assert [step["step_key"] for step in journal.steps] == [
+        *("refund#1", "refund#1 > notify#1", "refund#1 > notify#2", "notify#1"),
+        *("refund#2", "refund#2 > notify#1", "refund#2 > notify#2"),
+        *("look#1", "look#1 > notify#1", "look#1", "notify#2"),
+    ]
+
+
+async def test_nested_calls_of_tools_that_run_at_the_same_time(journal: FakeJournal) -> None:
+    @continua.tool
+    async def log(text: str) -> str:
+        await asyncio.sleep(0.01)
+        return text
+
+    @continua.tool(step="refund-{order}")
+    async def refund(order: str) -> str:
+        return await log(order)
+
+    async with continua.run("agent", key="k"):
+        assert await asyncio.gather(refund("a"), refund("b")) == ["a", "b"]
+        assert await log("top") == "top"
+    assert {step["step_key"] for step in journal.steps} >= {
+        *("refund-a#1 > log#1", "refund-b#1 > log#1", "log#1"),
+    }
+
+
+def test_a_recorded_error_of_a_write_says_how_to_go_on(journal: FakeJournal) -> None:
+    @continua.tool
+    def pay() -> None:
+        raise ValueError("no money")
+
+    for _ in range(2):
+        with pytest.raises(continua.ToolError) as raised, continua.run("agent", key="k"):
+            pay()
+    assert raised.value.message == "no money"
+    assert f"continua run --fork {RUN_ID} --through 0 -- COMMAND" in str(raised.value)
+
+
+def test_a_process_that_a_block_started(
+    journal: FakeJournal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    act = continua.tool(name="act")(lambda: "ran")
+    with continua.run("agent", key="k"):
+        inherited = os.environ["CONTINUA_ACTIVE_RUN"]
+    assert "CONTINUA_ACTIVE_RUN" not in os.environ
+    assert act() == "ran"
+
+    monkeypatch.setenv("CONTINUA_ACTIVE_RUN", inherited)
+    with pytest.raises(continua.ContinuaError, match=f"the block of the run {RUN_ID}"):
+        act()
+    journal.status = "open"
+    with continua.run("child", key="its own"):
+        assert act() == "ran"
+    assert os.environ["CONTINUA_ACTIVE_RUN"] == inherited
+
+
+def test_a_worker_that_is_older_than_the_block_warns(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(_run, "_warned", False)
+    monkeypatch.setattr(multiprocessing, "parent_process", object)
+    act = continua.tool(name="act")(lambda: "ran")
+    assert (act(), act()) == ("ran", "ran")
+    assert caplog.text.count("without a journal in a worker process") == 1
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+@pytest.mark.filterwarnings("ignore:.*fork:DeprecationWarning")
+def test_a_forked_process_that_leaves_the_block(journal: FakeJournal) -> None:
+    """A real fork: the child goes through the end of the tool and of the block."""
+    read, write = os.pipe()
+    child = -1
+
+    @continua.tool
+    def split() -> None:
+        nonlocal child
+        child = os.fork()
+
+    outcome = "ended"
     try:
         with continua.run("agent", key="k"):
-            act()
-    except continua.RunBusyError:
-        assert journal.steps[0]["status"] == "abandoned"
-    assert done == ran
+            split()
+    except BaseException as error:
+        outcome = str(error)
+    finally:
+        if child == 0:  # it must not go on with the tests
+            last = journal.requests[-1][0].rsplit("/", 1)[1]
+            os.write(write, json.dumps([outcome, last, journal.status]).encode())
+            os._exit(0)
+    os.waitpid(child, 0)
+    outcome_there, last_there, status_there = json.loads(os.read(read, 4096))
+    os.close(read)
+    os.close(write)
+    assert "is a fork of" in outcome_there
+    assert (last_there, status_there) == ("calls:begin", "open")
+    assert (outcome, journal.status) == ("ended", "completed")
+
+
+async def test_a_forked_process_that_leaves_an_async_block(
+    journal: FakeJournal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid = os.getpid()
+    async with continua.run("agent", key="k") as run:
+        with monkeypatch.context() as child:
+            child.setattr(os, "getpid", lambda: pid + 1)
+            await run.__aexit__(None, None, None)
+        assert (journal.status, _run._active) == ("open", {RUN_ID: ("agent", "k")})
+    assert journal.status == "completed"
+
+
+def test_a_gate_wait_on_a_silent_server_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host takes connections and never answers, as one that drops packets."""
+    monkeypatch.setattr(_journal, "REQUEST_TIMEOUT", 0.5)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        endpoint = f"http://127.0.0.1:{silent.getsockname()[1]}"
+        journal = _journal.Journal(endpoint, httpx.Headers(), 0.5)
+        monkeypatch.undo()  # the real transport
+        monkeypatch.setattr(_journal, "REQUEST_TIMEOUT", 0.5)
+        started = time.monotonic()
+        with pytest.raises(continua.NetworkError, match="does not answer"):
+            journal.drive(journal.request("POST", "/v1/claim", {}, hold=1.0))
+        assert time.monotonic() - started < 10
+        journal.close()
 
 
 async def test_a_task_that_outlives_the_block(journal: FakeJournal) -> None:
@@ -434,15 +617,20 @@ async def test_a_task_that_outlives_the_block(journal: FakeJournal) -> None:
 
 def test_the_run_of_the_environment(journal: FakeJournal, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CONTINUA_RUN_ID", RUN_ID)
-    monkeypatch.setattr(_run, "_bound", {})
     for _ in range(2):
         with continua.run("agent", key="k") as run:
             assert run.run_id == RUN_ID
     assert not [path for path, _ in journal.requests if path == "/v1/runs"], "no second run"
     assert journal.status == "open", "`continua run` ends it"
-    with pytest.raises(continua.RunBusyError, match="One run has one key"):
+    journal.before = refuse("run_has_other_key", "/executors")
+    with pytest.raises(continua.RunBusyError, match="says why. One run has one name and one key"):
         with continua.run("agent", key="other"):
             pytest.fail("the block must not run")
+    journal.before = lambda path: None
+    with continua.run("agent", key="k"):
+        with pytest.raises(continua.RunBusyError, match="once for each key"):
+            with continua.run("agent", key="inner"):
+                pytest.fail("the block must not run")
 
 
 def test_a_recorded_result_with_other_arguments_warns(

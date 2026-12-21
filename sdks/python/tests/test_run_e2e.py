@@ -7,7 +7,10 @@ They are skipped when CONTINUA_BIN is not set. To run them: make e2e-sqlite
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import multiprocessing
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -443,12 +446,273 @@ def test_processes_that_start_together_run_a_write_once(tmp_path: Path, key: str
         assert process.stdin is not None
         process.stdin.write("go\n")
         process.stdin.flush()
-    time.sleep(3)  # the tool of the one that goes on runs until its input ends
+    # The tool of the one that goes on runs until its input ends. The others end before.
+    deadline = time.monotonic() + 30
+    while sum(process.poll() is None for process in processes) > 1:
+        assert time.monotonic() < deadline, "two processes work on the run"
+        time.sleep(0.02)
     outputs = [process.communicate(timeout=60) for process in processes]
-    assert sum(out.count("ran") for out, _ in outputs) <= 1, outputs
+    assert sum(out.count("ran") for out, _ in outputs) == 1, outputs
     for process, (out, error) in zip(processes, outputs, strict=True):
         assert (process.returncode == 0) == ("ran" in out), error
         assert out or "RunBusyError" in error, error
+
+
+# Six writes, each one long enough for a restart of the server in it.
+SLOW_AGENT = """
+import sys, time
+import continua
+
+effects, key, who = sys.argv[1:]
+
+@continua.tool
+def act(number):
+    with open(effects, "a") as file:
+        file.write(f"{who} {number}\\n")
+    time.sleep(0.6)
+
+with continua.run("slow", key=key):
+    for number in range(6):
+        act(number)
+"""
+
+
+@pytest.mark.parametrize("second_starts", ["while the server is down", "after the restart"])
+def test_a_restart_does_not_let_two_processes_work_on_a_run(
+    tmp_path: Path, key: str, monkeypatch: pytest.MonkeyPatch, second_starts: str
+) -> None:
+    """The first process loses its attachment, and the server does not know whether it lives."""
+    home, port = tmp_path / "home", free_port()
+    monkeypatch.setenv("CONTINUA_ENDPOINT", f"http://127.0.0.1:{port}")
+    script, effects = tmp_path / "slow.py", tmp_path / "effects.txt"
+    script.write_text(SLOW_AGENT)
+
+    def start(who: str) -> subprocess.Popen[str]:
+        command = [sys.executable, str(script), str(effects), key, who]
+        return subprocess.Popen(command, stderr=subprocess.PIPE, text=True)
+
+    server = start_server(home, port)
+    try:
+        first = start("first")
+        while not effects.exists():
+            assert first.poll() is None
+            time.sleep(0.01)
+        server.kill()
+        server.wait()
+        time.sleep(1.5)  # the first process waits longer before each attempt to attach again
+        if second_starts == "while the server is down":
+            second = start("second")
+            time.sleep(0.5)
+            server = start_server(home, port)
+        else:
+            server = start_server(home, port)
+            second = start("second")
+        errors = [process.communicate(timeout=60)[1] for process in (first, second)]
+    finally:
+        server.kill()
+        server.wait()
+    numbers = [line.split()[1] for line in effects.read_text().splitlines()]
+    assert len(numbers) == len(set(numbers)), (numbers, errors)
+    ended = [process.returncode == 0 for process in (first, second)]
+    assert ended.count(True) == 1, errors
+    # The later one waits for some seconds, and the other can finish the run in them.
+    assert re.search("RunBusyError|ended as completed", errors[ended.index(False)]), errors
+    assert numbers == [str(number) for number in range(6)]
+
+
+def test_a_run_after_a_crash_does_not_wait(server: str, agent: Agent) -> None:
+    waits = []
+    for die_after in range(1, 5):
+        assert agent.run(die_after=die_after).returncode == -signal.SIGKILL
+        started = time.monotonic()
+        with contextlib.suppress(ConnectionError), continua.run("agent", key=agent.key):
+            waits.append(time.monotonic() - started)
+            raise ConnectionError
+    assert max(waits) < 1.0, waits
+    assert agent.done() == [1, 2, 3, 4]
+
+
+def test_two_keys_under_one_continua_run(server: str, tmp_path: Path, key: str) -> None:
+    script = tmp_path / "ticket.py"
+    script.write_text(
+        "import sys, continua\n"
+        "@continua.tool\n"
+        "def refund(order):\n"
+        "    return f'refunded {order}'\n"
+        "with continua.run('refund-agent', key=sys.argv[1]):\n"
+        "    print(refund(sys.argv[2]))\n"
+    )
+
+    def launch(*tickets: tuple[str, str]) -> subprocess.CompletedProcess[str]:
+        lines = [f"{sys.executable} {script} {ticket} {order}" for ticket, order in tickets]
+        return subprocess.run(
+            [CONTINUA_BIN, "run", "--", "sh", "-c", "; ".join(lines)],
+            env=os.environ | {"PORT": server.rsplit(":", 1)[1]},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    two = launch((f"{key}-1", "order-1"), (f"{key}-2", "order-2"))
+    assert two.stdout.splitlines() == ["refunded order-1"], "no result of another ticket"
+    assert "RunBusyError" in two.stderr
+    assert "Start `continua run` once for each key" in two.stderr
+    again = launch((f"{key}-1", "order-1"), (f"{key}-1", "order-1"))
+    assert again.stdout.splitlines() == ["refunded order-1"] * 2
+
+
+@pytest.mark.parametrize("method", multiprocessing.get_all_start_methods())
+def test_a_tool_in_a_worker_process_does_not_run(tmp_path: Path, key: str, method: str) -> None:
+    script, effects = tmp_path / "spawn.py", tmp_path / "effects.txt"
+    script.write_text(
+        "import multiprocessing, sys\n"
+        "from concurrent.futures import ProcessPoolExecutor\n"
+        "import continua\n"
+        "@continua.tool\n"
+        "def act():\n"
+        f"    open({str(effects)!r}, 'a').write('ran')\n"
+        "def own_run():\n"
+        f"    with continua.run('child', key={key!r}):\n"
+        "        act()\n"
+        "if __name__ == '__main__':\n"
+        f"    context = multiprocessing.get_context({method!r})\n"
+        f"    with continua.run('parent', key={key!r}):\n"
+        "        with ProcessPoolExecutor(1, mp_context=context) as pool:\n"
+        "            print(pool.submit(act).exception())\n"
+        "            pool.submit(own_run).result()\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-W", "ignore", str(script)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "did not run" in done.stdout
+    assert effects.read_text() == "ran", "only in the run of the worker"
+
+
+def test_a_resume_does_not_mix_nested_and_other_calls(server: str, key: str) -> None:
+    ran: list[str] = []
+
+    @continua.tool
+    def charge(amount: int) -> int:
+        ran.append(f"charge {amount}")
+        return amount
+
+    @continua.tool
+    def bundle() -> int:
+        ran.append("bundle")
+        charge(5)
+        if ran.count("bundle") == 1 and breaks:
+            raise KeyboardInterrupt
+        return 1
+
+    def body() -> None:
+        with continua.run("nested", key=key) as run:
+            run_ids.append(run.run_id)
+            bundle()
+            if len(run_ids) == 2:
+                raise ConnectionError
+            charge(5)
+
+    run_ids: list[str] = []
+    breaks = True
+    with pytest.raises(KeyboardInterrupt):
+        body()
+    decider = Decider(server, run_ids[0], verdict="approve")
+    with pytest.raises(ConnectionError):
+        body()
+    assert decider.gate["kind"] == "in_doubt"
+    body()
+    assert ran == ["bundle", "charge 5", "bundle", "charge 5"]
+
+    # A fork serves the outer call, and nothing makes the nested one: a new write still runs.
+    fork = post(server, f"/v1/runs/{run_ids[0]}/fork", {})["run"]
+    with pytest.MonkeyPatch.context() as launched:
+        launched.setenv("CONTINUA_RUN_ID", fork["id"])
+        with continua.run("nested", key=key):
+            bundle()
+            charge(5)
+            assert len(ran) == 4
+            charge(6)
+    assert ran[4:] == ["charge 6"]
+
+
+def test_a_read_that_raised_runs_again(server: str, key: str) -> None:
+    found: list[str] = []
+
+    @continua.tool(effect="read")
+    def look() -> str:
+        found.append("look")
+        if found.count("look") < 4:
+            raise LookupError("not there yet")
+        return "there"
+
+    @continua.tool
+    def act(number: int) -> int:
+        found.append(f"act {number}")
+        return number
+
+    for _ in range(2):
+        with (
+            pytest.raises(continua.ToolError, match="not there yet"),
+            continua.run("read", key=key),
+        ):
+            act(1)
+            look()
+    assert found == ["act 1", "look", "look"]
+    for _ in range(2):
+        with pytest.raises(ConnectionError), continua.run("read", key=key) as run:
+            act(1)
+            while True:  # also in one pass
+                try:
+                    assert look() == "there"
+                    break
+                except continua.ToolError:
+                    pass
+            raise ConnectionError
+    assert found == ["act 1", "look", "look", "look", "look"]
+    steps = get(server, f"/v1/runs/{run.run_id}")["steps"]
+    assert [step["is_error"] for step in steps] == [False, True, True, True, False]
+
+
+def test_a_write_that_raised_runs_again_in_a_fork(server: str, tmp_path: Path, key: str) -> None:
+    script, effects = tmp_path / "pay.py", tmp_path / "effects.txt"
+    script.write_text(
+        "import os, sys, continua\n"
+        "def left(text):\n"
+        f"    open({str(effects)!r}, 'a').write(text + ' ')\n"
+        "@continua.tool\n"
+        "def reserve():\n"
+        "    left('reserve')\n"
+        "@continua.tool\n"
+        "def pay():\n"
+        "    left('pay')\n"
+        "    if 'CARD' not in os.environ:\n"
+        "        raise ValueError('no card')\n"
+        f"with continua.run('pay', key={key!r}):\n"
+        "    reserve()\n"
+        "    pay()\n"
+    )
+    program = [sys.executable, str(script)]
+
+    def go(command: list[str], **more: str) -> subprocess.CompletedProcess[str]:
+        env = os.environ | {"PORT": server.rsplit(":", 1)[1]} | more
+        return subprocess.run(
+            command, env=env, capture_output=True, text=True, timeout=60, check=False
+        )
+
+    assert "no card" in go(program).stderr
+    failed = go(program, CARD="yes")
+    assert effects.read_text() == "reserve pay ", "the error of a write is its outcome"
+    advice = re.search(r"continua (run --fork \S+ --through 1) -- COMMAND", failed.stderr)
+    assert advice, failed.stderr
+    fork = go([CONTINUA_BIN, *advice[1].split(), "--", *program], CARD="yes")
+    assert fork.returncode == 0, fork.stderr
+    assert effects.read_text() == "reserve pay pay "
 
 
 def test_the_server_restarts_while_a_tool_runs(

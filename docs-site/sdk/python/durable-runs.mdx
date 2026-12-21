@@ -38,11 +38,16 @@ that changes from pass to pass, such as the time or an answer of a model, in a t
 | What happened | What the same key does |
 | --- | --- |
 | The block ended | The run is completed. The key raises `RunEndedError`: use a new key for new work. |
-| The block raised, or the process died | The run stays open, and the key goes on with it. |
+| The process died | The run stays open, and the key goes on with it. |
+| The block raised | The run stays open, and the key goes on with it. When the cause was a write that raised, the key gets the same error again: see [Errors](#errors). |
 | The run ended as failed or cancelled | The key raises `RunEndedError`. To go on, fork the run: `continua run --fork RUN_ID -- python agent.py`. |
 | Retention deleted the run | The key starts a new run, and all steps run again. |
 
-One pass at a time works on a run. A second one raises `RunBusyError`.
+One pass at a time works on a run. The server refuses a second one: it waits for up to 5
+seconds, because the pass before can just have died, and then raises `RunBusyError`. When the
+server restarts, the pass that worked on the run gets 3 seconds to connect again. If it
+connects later, and another pass took the run over, its next tool call raises `RunBusyError`
+and does not run.
 
 ## Reads and writes
 
@@ -53,6 +58,9 @@ for example with a crash or Ctrl+C in the middle:
 - A write may have taken effect, so it never runs again by itself. The next pass stops at the
   call, and prints a warning with the link to the console. Check what happened. Then supply the
   result, approve the call to run it again, or reject it, which raises `GateRejectedError`.
+  A reject is for the step name: each later call with that name in the run gets it too, also
+  with other arguments. So give the calls of a loop names of their own, such as
+  `step="refund-{order_id}"`.
 
 In a fork, a call that differs from the recorded run also waits for your decision.
 
@@ -78,21 +86,49 @@ record `self`.
 A step with the same name and number gets its recorded result also when its arguments changed.
 The SDK logs a warning then.
 
-A new thread does not get the run by itself. Use `asyncio.to_thread(...)` or
-`contextvars.copy_context().run(...)`. Else the call raises an error and does not run.
+### Tools that call tools
 
-## Arguments, results and errors
+A tool can call another tool. The step name of the inner call starts with the key of the outer
+one, such as `process#1 > notify`, so the two levels have numbers of their own. When the outer
+call has a recorded result, a later pass runs neither of them. When the outer call runs again,
+the inner calls that finished return their recorded results.
+
+### Threads and processes
+
+A run stays in the thread or task of its block. A tool call in another place raises an error and
+does not run, so that no write happens without the journal:
+
+- A new thread does not get the run by itself. Use `asyncio.to_thread(...)` or
+  `contextvars.copy_context().run(...)`.
+- A process that the block starts, for example with `multiprocessing` or
+  `ProcessPoolExecutor`, does not get the run. Call the tool in the process of the block, and
+  let the tool start the worker. The process can also open a `continua.run` of its own, with
+  another key.
+- A worker process that is older than the block cannot know of the run. There a tool is the
+  plain function, and the SDK logs one warning. Start the pool in the block.
+
+## Arguments and results
 
 - Arguments and results are JSON values: strings, finite numbers, booleans, `None`, lists and
   dicts with string keys. Any other argument raises `TypeError`, and the tool does not run.
 - Your code gets the result as JSON returns it, also in the first pass. A tuple becomes a list.
-- When a tool raises, your code gets `ToolError` with the type and the text of the exception.
-  A later pass gets the same error, and the tool does not run again. A call that your code
-  repeats is a new step, so a retry loop works.
 - When a write returns a value that is not JSON, the call raises `ResultNotRecordedError`, and
   the next pass asks you for the result.
 - The journal keeps results up to 8 MiB. A later pass raises `ResultNotRecordedError` for a
   larger one.
+
+## Errors
+
+When a tool raises, your code gets `ToolError` with the type and the text of the exception. A
+call that your code repeats is a new step, so a retry loop works. In a later pass:
+
+- A read that raised runs again.
+- A write that raised can have changed something, so it does not run again, and the same error
+  comes back. To run it again, fork the run through the last step before it:
+  `continua run --fork RUN_ID --through N -- python agent.py`. The text of the error has the
+  complete command. Each step after `N` runs again, also one that finished.
+
+The journal stores the type and the text of the exception, so they must not contain a secret.
 
 ## Without a server
 
@@ -104,8 +140,9 @@ function. In a run, `refund.__wrapped__(...)` calls the function without the jou
 
 `continua run -- python agent.py` starts a run and gives its id to the program in
 `CONTINUA_RUN_ID`. `continua.run` then joins this run: its `name` and `key` do not choose one,
-and `continua run` ends it. A second block with another key in the same process raises
-`RunBusyError`.
+and `continua run` ends it. One run has one name and one key. A second block with another key
+raises `RunBusyError`, also in another program that the same `continua run` started. Start
+`continua run` once for each key, or start the programs without it.
 
 `undo=` and `approval=` raise `NotImplementedError`. They come with
 [#609](https://github.com/aryanVijaywargia/Continua/issues/609).

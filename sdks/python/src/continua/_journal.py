@@ -160,8 +160,10 @@ class Journal:
                     error, retry = self._refused(response)
             else:
                 error, retry = NetworkError(self._unreachable(response), retries, response), True
-            if hold and time.monotonic() - sent > 1.0:
-                # The server held the request, so it was there until now.
+            silent = isinstance(response, httpx.TimeoutException)
+            if hold and not silent and time.monotonic() - sent > 1.0:
+                # The server held the request and then broke it off, so it was there until now.
+                # One that says nothing until the time is over can be gone for long.
                 give_up, delay = time.monotonic() + timeout, _FIRST_RETRY_DELAY
             if not retry or time.monotonic() + delay > give_up:
                 raise error
@@ -212,8 +214,10 @@ class Attachment(threading.Thread):
     def __init__(self, journal: Journal, executor: dict[str, Any]) -> None:
         super().__init__(name="continua-attachment", daemon=True)
         self.attached = threading.Event()
+        self.executor = executor
+        # True when a later pass has the run. This one does not get it back.
+        self.taken = False
         self._journal = journal
-        self._executor = executor
         self._ended = threading.Event()
         self._lock = threading.Lock()
         self._socket: socket.socket | None = None
@@ -249,8 +253,12 @@ class Attachment(threading.Thread):
 
     def _hold(self, client: httpx.Client) -> None:
         # Again before each attachment: the server can have lost the last registration.
-        client.post("/v1/executors", json=self._executor).raise_for_status()
-        path = f"/v1/executors/{self._executor['executor_id']}/attach"
+        registered = client.post("/v1/executors", json=self.executor)
+        if registered.status_code == 409 and registered.json().get("code") == "run_taken":
+            self.taken = True
+            self._ended.set()
+        registered.raise_for_status()
+        path = f"/v1/executors/{self.executor['executor_id']}/attach"
         with client.stream("GET", path) as response:
             response.raise_for_status()
             stream = response.extensions["network_stream"]

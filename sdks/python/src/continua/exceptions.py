@@ -142,7 +142,7 @@ class RunEndedError(ContinuaError):
 
 
 class RunBusyError(ContinuaError):
-    """Raised when another pass works on the run: in this process, or in another one.
+    """Raised when another pass works on the run, or when the run has another name or key.
 
     Attributes:
         run_id: The run
@@ -188,8 +188,9 @@ class GateRejectedError(CallDeniedError):
 class ToolError(ContinuaError):
     """Raised when a ``@continua.tool`` raised an exception under ``continua.run``.
 
-    The first pass and each later pass get this same class, so your code takes the same way
-    in both. In the first pass ``__cause__`` is the original exception.
+    For a write, the first pass and each later pass get this same class, so your code takes the
+    same way in both. A read runs again in a later pass. When the tool ran now, ``__cause__`` is
+    the original exception.
 
     Attributes:
         step: The key of the step, such as "refund#1"
@@ -198,8 +199,11 @@ class ToolError(ContinuaError):
         replayed: True when the exception is the recorded one, and the tool did not run now
     """
 
-    def __init__(self, step: str, type: str, message: str, replayed: bool = False) -> None:
-        super().__init__(f"{step}: {type}: {message}" + (" (recorded)" if replayed else ""))
+    def __init__(
+        self, step: str, type: str, message: str, replayed: bool = False, hint: str = ""
+    ) -> None:
+        recorded = " (recorded)" if replayed else ""
+        super().__init__(f"{step}: {type}: {message}{recorded}" + (f". {hint}" if hint else ""))
         self.step = step
         self.type = type
         self.message = message

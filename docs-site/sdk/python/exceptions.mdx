@@ -100,11 +100,11 @@ except NetworkError as exc:
 | --- | --- | --- |
 | `JournalError` | The server refuses a request. The call did not run. | `code`, `status_code` |
 | `RunEndedError` | The run with this name and key ended. It does not open again. | `run_id`, `status` |
-| `RunBusyError` | Another pass works on the run. | `run_id` |
+| `RunBusyError` | Another pass works on the run, or the run has another name or key. | `run_id` |
 | `StepNameError` | One pass uses a step name for two different steps. The call did not run. | |
 | `CallDeniedError` | The journal does not let the call run. | `step`, `reason` |
 | `GateRejectedError` | A user rejected the call at its gate. | also `gate_id`, `comment` |
-| `ToolError` | The tool raised, now or in an earlier pass. | `step`, `type`, `message`, `replayed` |
+| `ToolError` | The tool raised now, or a write raised in an earlier pass. | `step`, `type`, `message`, `replayed` |
 | `ResultNotRecordedError` | The call ran, and the journal does not have its result. | `step` |
 
 A call also raises `NetworkError` when the server does not answer. The tool did not run then.
