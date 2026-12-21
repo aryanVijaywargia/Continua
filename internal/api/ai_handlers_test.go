@@ -405,12 +405,21 @@ func TestAIProviderKeys(t *testing.T) {
 	assert.Equal(t, want, keysOf(serveAI(t, router, http.MethodGet, "/api/ai/providers", "")), "the list reads no keychain")
 	want[0].Provider = "deepseek"
 	assert.Equal(t, want, keysOf(serveAI(t, router, http.MethodPost, "/api/ai/providers/check", "")))
-	assert.Empty(t, keysOf(serveAI(t, router, http.MethodPut, "/api/ai/providers/deepseek/key", `{"api_key":""}`)))
 
 	keyring.MockInitWithError(errors.New("locked"))
 	t.Cleanup(keyring.MockInit)
-	rec = serveAI(t, router, http.MethodPost, "/api/ai/providers/check", "")
-	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
-	assert.Contains(t, rec.Body.String(), "keychain_failed")
+	for _, request := range [][3]string{
+		{http.MethodPost, "/api/ai/providers/check", ""},
+		{http.MethodPut, "/api/ai/providers/deepseek/key", `{"api_key":""}`},
+		{http.MethodPut, "/api/ai/providers/deepseek/key", `{"api_key":""}`},
+	} {
+		rec = serveAI(t, router, request[0], request[1], request[2])
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Contains(t, rec.Body.String(), "keychain_failed")
+	}
+	assert.Equal(t, want, keysOf(serveAI(t, router, http.MethodGet, "/api/ai/providers", "")), "the keychain still has the key")
+
+	keyring.MockInit()
+	assert.Empty(t, keysOf(serveAI(t, router, http.MethodPut, "/api/ai/providers/deepseek/key", `{"api_key":""}`)))
 	assert.NotContains(t, logs.String(), key)
 }

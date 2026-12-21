@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,10 +14,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zalando/go-keyring"
 
 	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/continua-ai/continua/internal/filelock"
 )
 
 // keyringService is the OS keychain service that holds the API keys: one entry for
@@ -35,8 +38,13 @@ const (
 // sharedKeyEnv holds the key of the chat model, for any provider.
 const sharedKeyEnv = "CONTINUA_AI_API_KEY"
 
-// ErrKeychain is the error of a call that needs an OS keychain that cannot be read.
-var ErrKeychain = errors.New("the OS keychain cannot be read")
+// ErrKeychain is the error of a call that needs a key in an OS keychain that is locked or
+// refuses access.
+var ErrKeychain = errors.New("the OS keychain refused access")
+
+// lockTimeout bounds the wait for another process that changes the keys. That process can
+// itself wait for the user to unlock the keychain.
+const lockTimeout = 10 * time.Second
 
 // keyStore finds and stores the API key of each provider: in the environment, in the OS
 // keychain, or in a credentials file with mode 0600 where the keychain fails. A key
@@ -101,6 +109,9 @@ func ChatKeyInEnv() bool {
 // file, then the keychain. The file comes first because it holds a key only when the
 // keychain refused the last set, so a key there is newer than one in the keychain. With no
 // key, the source is empty. shared is as in envKey.
+//
+// A keychain that cannot be read counts as one without a key, unless the file has a note of a
+// key there: get then fails with ErrKeychain, and the source is KeyFromKeychain.
 func (k *keyStore) get(provider, baseURL string, shared bool) (string, KeySource, error) {
 	if key, _ := envKey(provider, shared); key != "" {
 		return key, KeyFromEnv, nil
@@ -116,13 +127,16 @@ func (k *keyStore) get(provider, baseURL string, shared bool) (string, KeySource
 	if key := keys[entry]; key != "" {
 		return key, KeyFromFile, nil
 	}
+	_, noted := keys[entry]
 	key, err := k.readKeychain(entry)
 	if err != nil {
-		// The machine has no keychain to read, or a locked one: there is no key to use.
+		if noted {
+			return "", KeyFromKeychain, fmt.Errorf("%w to the %s key: %w", ErrKeychain, entry, err)
+		}
 		return "", "", nil
 	}
-	if _, noted := keys[entry]; noted != (key != "") {
-		if err := k.note(map[string]bool{entry: key != ""}); err != nil {
+	if noted != (key != "") {
+		if err := k.tryNote(entry, key != ""); err != nil {
 			slog.Warn("note which keys the OS keychain holds", "err", err)
 		}
 	}
@@ -142,8 +156,56 @@ func (k *keyStore) readKeychain(entry string) (string, error) {
 	return key, nil
 }
 
+// lock keeps the other calls and the other processes on this file from changing a key until
+// unlock. A caller that reads a key, changes it and stores it holds the lock for all three.
+func (k *keyStore) lock(ctx context.Context) (unlock func(), err error) {
+	path, err := k.lockPath()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, lockTimeout)
+	defer cancel()
+	k.mu.Lock()
+	unlockFile, err := filelock.Lock(ctx, path)
+	if err != nil {
+		k.mu.Unlock()
+		return nil, fmt.Errorf("lock the credentials file: %w", err)
+	}
+	return func() {
+		unlockFile()
+		k.mu.Unlock()
+	}, nil
+}
+
+// lockPath returns the path of the lock file, whose directory it creates. It is not the
+// credentials file, which edit replaces.
+func (k *keyStore) lockPath() (string, error) {
+	if err := os.MkdirAll(filepath.Dir(k.file), 0o700); err != nil {
+		return "", fmt.Errorf("create the credentials directory: %w", err)
+	}
+	return k.file + ".lock", nil
+}
+
+// tryNote is note for one entry and a caller that holds only k.mu. It leaves the note as it is
+// while another process changes the keys, because the next read of the key corrects it.
+func (k *keyStore) tryNote(entry string, inKeychain bool) error {
+	path, err := k.lockPath()
+	if err != nil {
+		return err
+	}
+	unlock, err := filelock.TryLock(path)
+	if errors.Is(err, filelock.ErrLocked) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return k.note(map[string]bool{entry: inKeychain})
+}
+
 // note corrects the notes in the file: inKeychain tells for each entry whether the keychain
-// holds its key.
+// holds its key. The caller holds the lock.
 func (k *keyStore) note(inKeychain map[string]bool) error {
 	return k.edit(func(keys map[string]string) {
 		for entry, found := range inKeychain {
@@ -188,9 +250,12 @@ func (k *keyStore) list() ([]savedKey, error) {
 // check reads the keychain for each of entries and for each one in the file, and corrects
 // the notes. It stops with ErrKeychain at the first entry that the keychain refuses, so that
 // a user who refuses a prompt gets no other.
-func (k *keyStore) check(entries []string) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+func (k *keyStore) check(ctx context.Context, entries []string) error {
+	unlock, err := k.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	keys, err := k.readFile()
 	if err != nil {
 		return err
@@ -215,9 +280,12 @@ func (k *keyStore) check(entries []string) error {
 // set stores the key of entry in the keychain or, where the keychain fails, in the
 // file, and returns where it went. When it fails, both are as before: get would take an old
 // key that stays in the file over the new one in the keychain.
-func (k *keyStore) set(entry, key string) (KeySource, error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+func (k *keyStore) set(ctx context.Context, entry, key string) (KeySource, error) {
+	unlock, err := k.lock(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	old, oldErr := keyring.Get(keyringService, entry)
 	if err := keyring.Set(keyringService, entry, key); err != nil {
 		return KeyFromFile, k.edit(func(keys map[string]string) { keys[entry] = key })
@@ -244,32 +312,33 @@ func (k *keyStore) set(entry, key string) (KeySource, error) {
 	return "", fileErr
 }
 
-// delete removes the stored key of entry from the keychain and the file. A key in
-// the environment stays. delete fails when the keychain holds a key that it cannot delete.
+// delete removes the stored key of entry from the keychain and the file. A key in the
+// environment stays. delete changes nothing and fails with ErrKeychain when the file has a note
+// of a key in a keychain that cannot be read, or when the keychain does not delete its key.
 //
-// A keychain that cannot be read at all, as on a server without one, or a locked one, keeps
-// what it holds, and get does not read it either. When the file has a note of a key there,
-// delete then drops the note, which can come from another machine, and fails with
-// ErrKeychain, because the key can still be there.
-func (k *keyStore) delete(entry string) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+// Without a note, delete ignores a keychain that cannot be read, as on a server without one.
+func (k *keyStore) delete(ctx context.Context, entry string) error {
+	unlock, err := k.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	keys, err := k.readFile()
 	if err != nil {
 		return err
 	}
-	_, getErr := keyring.Get(keyringService, entry)
-	if err := keyring.Delete(keyringService, entry); err != nil && getErr == nil {
-		return fmt.Errorf("delete the %s key from the OS keychain: %w", entry, err)
-	}
-	if err := k.edit(func(keys map[string]string) { delete(keys, entry) }); err != nil {
-		return err
-	}
 	key, inFile := keys[entry]
-	if inFile && key == "" && getErr != nil && !errors.Is(getErr, keyring.ErrNotFound) {
-		return fmt.Errorf("%w, so it can still hold the %s key: %w", ErrKeychain, entry, getErr)
+	_, err = keyring.Get(keyringService, entry)
+	switch {
+	case err == nil:
+		err = keyring.Delete(keyringService, entry)
+	case errors.Is(err, keyring.ErrNotFound) || !inFile || key != "":
+		err = nil
 	}
-	return nil
+	if err != nil {
+		return fmt.Errorf("%w, so the %s key stays there: %w", ErrKeychain, entry, err)
+	}
+	return k.edit(func(keys map[string]string) { delete(keys, entry) })
 }
 
 // last4 returns the end of key, for the user to recognize it, or "" for a key too short to
@@ -293,12 +362,15 @@ func (k *keyStore) readFile() (map[string]string, error) {
 	if err := json.Unmarshal(data, &keys); err != nil {
 		return nil, fmt.Errorf("read the credentials file %s: %w", k.file, err)
 	}
+	if keys == nil { // The file holds null.
+		keys = map[string]string{}
+	}
 	return keys, nil
 }
 
-// edit applies change to the keys and notes in the file. It reads them again, because another
-// process can have written the file. It writes a new file and renames it over the old one, so
-// the file is never half written and is never readable by other users.
+// edit applies change to the keys and notes in the file, for a caller that holds the lock. It
+// writes a new file and renames it over the old one, so the file is never half written and is
+// never readable by other users.
 func (k *keyStore) edit(change func(keys map[string]string)) error {
 	keys, err := k.readFile()
 	if err != nil {
@@ -314,11 +386,7 @@ func (k *keyStore) edit(change func(keys map[string]string)) error {
 		return err
 	}
 
-	dir := filepath.Dir(k.file)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create the credentials directory: %w", err)
-	}
-	tmp, err := os.CreateTemp(dir, ".credentials-*.json")
+	tmp, err := os.CreateTemp(filepath.Dir(k.file), ".credentials-*.json")
 	if err != nil {
 		return fmt.Errorf("write the credentials file: %w", err)
 	}

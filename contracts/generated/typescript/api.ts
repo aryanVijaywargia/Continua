@@ -4981,6 +4981,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description The API key is in an OS keychain that is locked or refuses access, with code `keychain_failed`. The key stays there and in the list of the providers */
+        AIKeychain: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The request body has more than 256 KB, with code `body_too_large` */
         AIBodyTooLarge: {
             headers: {
@@ -7713,6 +7722,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["AIKeychain"];
         };
     };
     searchSpans: {
@@ -7812,6 +7822,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["AIKeychain"];
         };
     };
     queryAnalytics: {
@@ -8480,6 +8491,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["AIBodyTooLarge"];
+            503: components["responses"]["AIKeychain"];
         };
     };
     getAIProviders: {
@@ -8539,15 +8551,7 @@ export interface operations {
                 };
             };
             403: components["responses"]["AIRemoteChange"];
-            /** @description The OS keychain cannot be read, with code `keychain_failed` */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
+            503: components["responses"]["AIKeychain"];
         };
     };
     setAIProviderKey: {
@@ -8604,15 +8608,7 @@ export interface operations {
                 };
             };
             413: components["responses"]["AIBodyTooLarge"];
-            /** @description The OS keychain could not be read to delete the key, with code `keychain_failed`. The key leaves the list, but the keychain can still hold it */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
+            503: components["responses"]["AIKeychain"];
         };
     };
     getAISemantic: {
@@ -8717,6 +8713,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["AIKeychain"];
         };
     };
     deleteAISemanticIndex: {
@@ -8826,6 +8823,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["AIKeychain"];
         };
     };
     listAIThreads: {
@@ -8996,7 +8994,9 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The server is stopping, with code `server_stopping` */
+            /** @description The server is stopping, with code `server_stopping`, or the API key is in an OS
+             *     keychain that is locked or refuses access (`keychain_failed`)
+             *      */
             503: {
                 headers: {
                     [name: string]: unknown;

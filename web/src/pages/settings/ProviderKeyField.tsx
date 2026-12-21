@@ -1,9 +1,8 @@
 import { useId } from 'react';
 import { Lock } from 'lucide-react';
-import type { AISettings } from '../../api/client';
+import type { AIProviders, AISettings } from '../../api/client';
 import { CHAT_KEY_ENV, describeKey, findKey, serverOf } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
-import { useProviderKeys } from './useProviderKeys';
 
 /**
  * The state of the key that a form's provider uses at baseURL, and the button that opens
@@ -11,20 +10,22 @@ import { useProviderKeys } from './useProviderKeys';
  */
 export function ProviderKeyField({
   baseURL,
-  projectId,
+  data,
+  failed,
   provider,
   shared = false,
   onEdit,
 }: {
   baseURL: string;
-  projectId?: string;
+  /** The keys of all providers, or undefined while they load or after that failed. */
+  data?: AIProviders;
+  failed: boolean;
   provider: AISettings['providers'][number];
   /** The model uses CONTINUA_AI_API_KEY, which wins over the key of the provider. */
   shared?: boolean;
   onEdit: () => void;
 }) {
   const labelId = useId();
-  const { data, error } = useProviderKeys(projectId);
   const key = data && findKey(data.keys, provider, baseURL);
   const perServer = provider.base_url === '';
   if (!shared && !key && !provider.needs_key && !perServer) {
@@ -41,7 +42,7 @@ export function ProviderKeyField({
   } else if (needsServer) {
     state = 'Enter the base URL first: each server has a key of its own.';
   } else if (!data) {
-    state = error ? 'The state of the key failed to load.' : 'Loading…';
+    state = failed ? 'The state of the key failed to load.' : 'Loading…';
   }
 
   return (

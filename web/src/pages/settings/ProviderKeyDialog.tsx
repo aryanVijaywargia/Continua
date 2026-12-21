@@ -13,13 +13,16 @@ import { queryErrorMessage } from '../traceDetail/queryError';
 import { Field } from './AIControls';
 import { useSetProviderKey } from './useProviderKeys';
 
+/** While busy, it stays open: a request that the server already has would go on without it. */
 function KeyDialog({
+  busy,
   children,
   describedBy,
   returnFocusRef,
   title,
   onClose,
 }: {
+  busy: boolean;
   children: ReactNode;
   describedBy: string;
   returnFocusRef?: RefObject<HTMLElement>;
@@ -33,7 +36,11 @@ function KeyDialog({
       overlayClassName="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4"
       className="max-h-full w-full max-w-md overflow-y-auto rounded-[3px] border border-line-strong bg-panel text-fg shadow-2xl"
       returnFocusRef={returnFocusRef}
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) {
+          onClose();
+        }
+      }}
     >
       <h2 className="m-0 border-b border-line px-5 py-4 text-[15px] font-semibold">{title}</h2>
       {children}
@@ -113,6 +120,7 @@ export function ProviderKeyDialog({
 
   return (
     <KeyDialog
+      busy={busy}
       describedBy={textId}
       returnFocusRef={returnFocusRef}
       title={target ? `${replaces ? 'Replace' : 'Add'} the ${label} key` : 'Add a provider'}
@@ -129,6 +137,7 @@ export function ProviderKeyDialog({
               <select
                 {...control}
                 autoFocus
+                disabled={busy}
                 required
                 value={name}
                 onChange={(event) => {
@@ -157,6 +166,7 @@ export function ProviderKeyDialog({
               {(control) => (
                 <input
                   {...control}
+                  readOnly={busy}
                   required
                   spellCheck={false}
                   value={baseURL}
@@ -179,6 +189,7 @@ export function ProviderKeyDialog({
                 autoComplete="new-password"
                 data-1p-ignore="true"
                 data-lpignore="true"
+                readOnly={busy}
                 required
                 spellCheck={false}
                 type="password"
@@ -190,7 +201,7 @@ export function ProviderKeyDialog({
         ) : null}
         <KeyError>{error}</KeyError>
         <div className="flex justify-end gap-2 pt-1">
-          <Btn kind="secondary" type="button" onClick={onClose}>
+          <Btn disabled={busy} kind="secondary" type="button" onClick={onClose}>
             Cancel
           </Btn>
           <Btn busy={busy} disabled={!apiKey.trim()} kind="primary" type="submit">
@@ -242,6 +253,7 @@ export function RemoveKeyDialog({
 
   return (
     <KeyDialog
+      busy={busy}
       describedBy={textId}
       returnFocusRef={returnFocusRef}
       title={`Remove the ${label} key?`}
@@ -268,7 +280,7 @@ export function RemoveKeyDialog({
         </div>
         <KeyError>{error}</KeyError>
         <div className="flex justify-end gap-2 pt-1">
-          <Btn autoFocus kind="secondary" type="button" onClick={onClose}>
+          <Btn autoFocus disabled={busy} kind="secondary" type="button" onClick={onClose}>
             Cancel
           </Btn>
           <Btn busy={busy} kind="primary" type="button" onClick={() => void remove()}>

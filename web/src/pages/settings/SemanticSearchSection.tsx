@@ -6,6 +6,7 @@ import {
   fetchAISettings,
   fetchSemanticSettings,
   updateSemanticSettings,
+  type AIProviders,
   type AISettings,
   type SemanticSettings,
   type SemanticSettingsUpdate,
@@ -41,6 +42,7 @@ export function SemanticSearchSection({ projectId }: { projectId?: string }) {
     queryFn: fetchSemanticSettings,
     enabled: aiSettings !== undefined,
   });
+  const keysQuery = useProviderKeys(projectId);
 
   if (!aiSettings || (!data && !error)) {
     return null;
@@ -59,6 +61,8 @@ export function SemanticSearchSection({ projectId }: { projectId?: string }) {
         <SemanticSearchForm
           projectId={projectId}
           aiSettings={aiSettings}
+          keysFailed={keysQuery.isError}
+          providerKeys={keysQuery.data}
           refreshing={isFetching}
           settings={data}
           onChange={(next) => {
@@ -78,14 +82,18 @@ export function SemanticSearchSection({ projectId }: { projectId?: string }) {
 
 function SemanticSearchForm({
   aiSettings,
+  keysFailed,
   projectId,
+  providerKeys,
   refreshing,
   settings,
   onChange,
   onRefresh,
 }: {
   aiSettings: AISettings;
+  keysFailed: boolean;
   projectId?: string;
+  providerKeys?: AIProviders;
   refreshing: boolean;
   settings: SemanticSettings;
   onChange: (next: SemanticSettings) => void;
@@ -98,7 +106,6 @@ function SemanticSearchForm({
   const [consentOpen, setConsentOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
-  const { data: providerKeys } = useProviderKeys(projectId);
   const sectionRef = useRef<HTMLDivElement>(null);
 
   const current = { ...settings, ...draft };
@@ -221,7 +228,8 @@ function SemanticSearchForm({
               </Field>
               <ProviderKeyField
                 baseURL={current.base_url}
-                projectId={projectId}
+                data={providerKeys}
+                failed={keysFailed}
                 provider={provider}
                 // CONTINUA_AI_API_KEY is only for the server of the chat model.
                 shared={

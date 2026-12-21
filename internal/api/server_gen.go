@@ -4033,6 +4033,9 @@ type StepSeq = int64
 // AIBodyTooLarge defines model for AIBodyTooLarge.
 type AIBodyTooLarge = Error
 
+// AIKeychain defines model for AIKeychain.
+type AIKeychain = Error
+
 // AINotFound defines model for AINotFound.
 type AINotFound = Error
 

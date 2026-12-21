@@ -97,7 +97,7 @@ func (s *Service) ProviderKeys(ctx context.Context) ([]ProviderKey, error) {
 // SetProviderKey stores key as the key of provider, or deletes the stored one when key is "".
 // The provider does not have to be the selected one. baseURL names the server of the key; only
 // a provider without a default endpoint takes it.
-func (s *Service) SetProviderKey(provider, baseURL, key string) error {
+func (s *Service) SetProviderKey(ctx context.Context, provider, baseURL, key string) error {
 	spec, err := llm.LookupSpec(provider)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidSetting, err)
@@ -112,7 +112,7 @@ func (s *Service) SetProviderKey(provider, baseURL, key string) error {
 	if _, err := llm.ParseBaseURL(baseURL); err != nil {
 		return fmt.Errorf("%w: base_url: %w", ErrInvalidSetting, err)
 	}
-	return s.putKey(provider, baseURL, strings.TrimSpace(key), false)
+	return s.putKey(ctx, provider, baseURL, strings.TrimSpace(key), false)
 }
 
 // CheckProviderKeys corrects the list of ProviderKeys: it reads the keychain once for each
@@ -136,5 +136,5 @@ func (s *Service) CheckProviderKeys(ctx context.Context) error {
 			entries = append(entries, keyEntry(server[0], server[1]))
 		}
 	}
-	return s.keys.check(entries)
+	return s.keys.check(ctx, entries)
 }

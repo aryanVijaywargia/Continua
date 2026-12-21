@@ -79,6 +79,7 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
 	"github.com/continua-ai/continua/db/schema"
+	"github.com/continua-ai/continua/internal/filelock"
 	"github.com/continua-ai/continua/internal/store"
 )
 
@@ -100,9 +101,6 @@ const (
 	// optimizeInterval is how often the store refreshes the planner's statistics.
 	optimizeInterval = time.Hour
 )
-
-// errLocked reports that another open file holds a lock that a caller did not wait for.
-var errLocked = errors.New("sqlite: the lock is held by another open file")
 
 // ErrReadOnly reports a write to a store that OpenReadOnly opened.
 var ErrReadOnly = errors.New("sqlite: the store is open read-only")
@@ -206,11 +204,11 @@ func checkSchemaVersion(ctx context.Context, path string) error {
 // would. A reset that deletes the file holds the gate too, so the file that the store
 // opens is the one that it created with mode 0600, or one that was there before.
 func (s *Store) open(ctx context.Context) error {
-	gate, err := s.lockGate(ctx)
+	unlock, err := s.lockGate(ctx)
 	if err != nil {
 		return err
 	}
-	defer releaseLock(gate)
+	defer unlock()
 	if err := createOwnerOnly(s.path); err != nil {
 		return err
 	}
@@ -401,21 +399,21 @@ func (s *Store) withWriteConn(ctx context.Context, fn func(*sql.Conn) error) err
 		return fmt.Errorf("take the write connection: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
-	gate, err := s.lockGate(ctx)
+	unlock, err := s.lockGate(ctx)
 	if err != nil {
 		return err
 	}
-	defer releaseLock(gate)
+	defer unlock()
 	return fn(conn)
 }
 
 // lockGate takes the write gate.
-func (s *Store) lockGate(ctx context.Context) (*os.File, error) {
-	gate, err := lockPath(ctx, gatePath(s.path))
+func (s *Store) lockGate(ctx context.Context) (unlock func(), err error) {
+	unlock, err = filelock.Lock(ctx, gatePath(s.path))
 	if err != nil {
 		return nil, fmt.Errorf("take the write gate: %w", err)
 	}
-	return gate, nil
+	return unlock, nil
 }
 
 // TryLock implements store.Store with an OS file lock on <file>.lock-<key>: one holder
@@ -427,14 +425,14 @@ func (s *Store) TryLock(_ context.Context, key int64) (unlock func(), ok bool, e
 	if err != nil {
 		return nil, false, err
 	}
-	f, err := tryLockPath(path)
-	if errors.Is(err, errLocked) {
+	unlock, err = filelock.TryLock(path)
+	if errors.Is(err, filelock.ErrLocked) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("take lock %d: %w", key, err)
 	}
-	return sync.OnceFunc(func() { releaseLock(f) }), true, nil
+	return unlock, true, nil
 }
 
 // Lock takes the lock that TryLock takes, and waits for its holder until ctx ends.
@@ -443,11 +441,11 @@ func (s *Store) Lock(ctx context.Context, key int64) (unlock func(), err error) 
 	if err != nil {
 		return nil, err
 	}
-	f, err := lockPath(ctx, path)
+	unlock, err = filelock.Lock(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("take lock %d: %w", key, err)
 	}
-	return sync.OnceFunc(func() { releaseLock(f) }), nil
+	return unlock, nil
 }
 
 // keyPath returns the path of the lock file of key. It fails when it cannot resolve the
@@ -458,65 +456,6 @@ func (s *Store) keyPath(key int64) (string, error) {
 		return "", fmt.Errorf("resolve the path of lock %d: %w", key, err)
 	}
 	return path + ".lock-" + strconv.FormatInt(key, 10), nil
-}
-
-// lockPath opens path, and creates it, and takes its lock. It returns at once when no
-// other open file holds the lock; otherwise it waits until the kernel hands the lock
-// over, or until ctx ends. Each call opens the file anew, so a wait that ctx abandoned
-// holds its own open file and releases only its own lock.
-func lockPath(ctx context.Context, path string) (*os.File, error) {
-	f, err := tryLockPath(path)
-	if !errors.Is(err, errLocked) {
-		return f, err
-	}
-
-	f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open lock file: %w", err)
-	}
-	locked := make(chan error, 1)
-	// Ends when the lock is free; nothing else touches f until it has.
-	go func() { locked <- lockFile(f, true) }()
-	select {
-	case err := <-locked:
-		if err != nil {
-			_ = f.Close()
-			return nil, err
-		}
-		return f, nil
-	case <-ctx.Done():
-		// Releases the lock if the abandoned wait takes it.
-		go func() {
-			if <-locked == nil {
-				releaseLock(f)
-				return
-			}
-			_ = f.Close()
-		}()
-		return nil, fmt.Errorf("wait for the lock: %w", ctx.Err())
-	}
-}
-
-// tryLockPath opens path, and creates it, and takes its lock without waiting. It fails
-// with errLocked when another open file holds the lock.
-func tryLockPath(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open lock file: %w", err)
-	}
-	if err := lockFile(f, false); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return f, nil
-}
-
-// releaseLock releases the lock on f and closes it. Closing alone releases a flock;
-// the explicit unlock also releases a Windows lock at once.
-func releaseLock(f *os.File) {
-	if err := errors.Join(unlockFile(f), f.Close()); err != nil {
-		slog.Warn("sqlite_unlock_failed", "path", f.Name(), "err", err)
-	}
 }
 
 // conflictOrErr returns err as a *store.ConflictError when SQLite gave up waiting for

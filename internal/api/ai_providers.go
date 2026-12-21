@@ -32,7 +32,7 @@ func (s *Server) SetAIProviderKey(w http.ResponseWriter, r *http.Request, provid
 		writeAIError(w, r, fmt.Errorf("%w: api_key is missing", ai.ErrInvalidSetting))
 		return
 	}
-	if err := s.aiService().SetProviderKey(provider, deref(body.BaseUrl), *body.ApiKey); err != nil {
+	if err := s.aiService().SetProviderKey(r.Context(), provider, deref(body.BaseUrl), *body.ApiKey); err != nil {
 		writeAIError(w, r, err)
 		return
 	}

@@ -7,6 +7,7 @@ import {
   testAISettings,
   updateAISettings,
   type AICapabilities,
+  type AIProviders,
   type AISettings,
   type AISettingsUpdate,
 } from '../../api/client';
@@ -49,6 +50,7 @@ export function AISettingsSection({ projectId }: { projectId?: string }) {
   const enabled = useAIEnabled();
   const settingsQuery = useQuery({ queryKey, queryFn: fetchAISettings, enabled });
   const { data, error } = settingsQuery;
+  const keysQuery = useProviderKeys(projectId);
 
   if (!data && !error) {
     return null;
@@ -68,7 +70,13 @@ export function AISettingsSection({ projectId }: { projectId?: string }) {
       description="The model that the AI features use: a hosted provider with your API key, or a local endpoint. Continua hosts no model."
     >
       {data ? (
-        <AISettingsForm projectId={projectId} settings={data} setSettings={setSettings} />
+        <AISettingsForm
+          keysFailed={keysQuery.isError}
+          projectId={projectId}
+          providerKeys={keysQuery.data}
+          settings={data}
+          setSettings={setSettings}
+        />
       ) : (
         <div
           role="alert"
@@ -119,11 +127,15 @@ function buildUpdate(settings: AISettings, draft: Draft): AISettingsUpdate {
 }
 
 function AISettingsForm({
+  keysFailed,
   projectId,
+  providerKeys,
   settings,
   setSettings,
 }: {
+  keysFailed: boolean;
   projectId?: string;
+  providerKeys?: AIProviders;
   settings: AISettings;
   setSettings: SetSettings;
 }) {
@@ -134,7 +146,6 @@ function AISettingsForm({
   const [notice, setNotice] = useState('');
   const [consentOpen, setConsentOpen] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
-  const { data: providerKeys } = useProviderKeys(projectId);
 
   const locked = (field: ModelField) => settings.from_env.includes(field);
   const value = (field: ModelField) => draft[field] ?? settings[field];
@@ -345,7 +356,8 @@ function AISettingsForm({
               </Field>
               <ProviderKeyField
                 baseURL={value('base_url')}
-                projectId={projectId}
+                data={providerKeys}
+                failed={keysFailed}
                 provider={providerInfo}
                 shared={providerKeys?.env_chat_key}
                 onEdit={() => setKeyOpen(true)}

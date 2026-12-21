@@ -1,7 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AIProviderKey, AIProviderKeyUpdate, AIProviders, AISettings } from '../../api/client';
+import type { AIProviderKey, AIProviderKeyUpdate, AIProviders, AISettings, SemanticSettings } from '../../api/client';
 import { jsonResponse, readRequestUrl, renderTraceRoutes, type RequestInput } from '../testUtils';
 
 const PROVIDERS: AIProviders['providers'] = [
@@ -39,6 +39,28 @@ function row(provider: string, change: Partial<AIProviderKey> = {}): AIProviderK
   };
 }
 
+const SEMANTIC: SemanticSettings = {
+  supported: true,
+  enabled: false,
+  provider: 'openai',
+  base_url: 'https://api.openai.com/v1',
+  model: 'm',
+  key_set: true,
+  remote_host: 'api.openai.com',
+  consent_required: false,
+  daily_token_cap: 2000000,
+  tokens_today: 0,
+  index: {
+    stored: false,
+    documents: 0,
+    skipped_documents: 0,
+    coverage: 0,
+    remaining_documents: 0,
+    remaining_tokens: 0,
+  },
+  providers: [],
+};
+
 interface Sent {
   method: string;
   path: string;
@@ -74,6 +96,9 @@ function fakeServer(keys: AIProviderKey[], check: () => AIProviderKey[] = () => 
       }
       if (path === '/api/ai/settings') {
         return jsonResponse(SETTINGS);
+      }
+      if (path === '/api/ai/semantic') {
+        return jsonResponse({ ...SEMANTIC, providers: PROVIDERS });
       }
       if (path.startsWith('/api/ai/providers')) {
         return jsonResponse({ providers: PROVIDERS, keys: current, env_chat_key: false });
@@ -225,6 +250,90 @@ describe('ProviderKeysSection', () => {
     await user.type(dialog.getByLabelText('API key'), 'new-key{Enter}');
     expect(await dialog.findByRole('alert')).toHaveTextContent('Saving the key failed: only from this machine');
     expect(dialog.getByLabelText('API key')).toHaveValue('new-key');
+  });
+
+  // For each of the first two requests, the server reads a key in the keychain.
+  it('asks once for each part when the page opens, and for the list last', async () => {
+    const user = userEvent.setup();
+    fakeServer([row('openai', { semantic: true })]);
+    const { queryClient, section } = await renderSection();
+    const semantic = within(
+      (await screen.findByRole('heading', { name: 'Semantic search' })).closest('section')!
+    );
+    await semantic.findByText(/Saved in the OS keychain/);
+    const ai = screen.getByRole('heading', { name: 'AI' }).closest('section')!;
+    await user.selectOptions(within(ai).getByLabelText('Provider'), 'mistral');
+    await user.click(section.getByRole('button', { name: 'Add a provider' }));
+    await act(async () => {});
+
+    expect(queryClient.isFetching()).toBe(0);
+    const paths = vi
+      .mocked(fetch)
+      .mock.calls.map(([input]) => new URL(readRequestUrl(input as RequestInput), 'http://localhost').pathname);
+    expect(paths.filter((path) => path.startsWith('/api/ai/'))).toEqual([
+      '/api/ai/settings',
+      '/api/ai/semantic',
+      '/api/ai/providers',
+    ]);
+  });
+
+  it('stays open and takes no change while the server works', async () => {
+    const user = userEvent.setup();
+    fakeServer([row('azure', { server: 'https://one.example.com' })]);
+    const { rows, section } = await renderSection();
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let finish = () => {};
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === 'PUT') {
+        await new Promise<void>((resolve) => (finish = resolve));
+      }
+      return answer(input, init);
+    });
+
+    await user.click(section.getByRole('button', { name: 'Add a provider' }));
+    let dialog = within(screen.getByRole('dialog'));
+    await user.selectOptions(dialog.getByLabelText('Provider'), 'Azure OpenAI');
+    await user.type(dialog.getByLabelText('Base URL'), 'https://two.example.com');
+    await user.type(dialog.getByLabelText('API key'), 'key-of-two{Enter}');
+    expect(dialog.getByLabelText('Provider')).toBeDisabled();
+    await user.type(dialog.getByLabelText('Base URL'), '/more');
+    await user.type(dialog.getByLabelText('API key'), 'more{Escape}');
+    expect(dialog.getByLabelText('Base URL')).toHaveValue('https://two.example.com');
+    expect(dialog.getByLabelText('API key')).toHaveValue('key-of-two');
+    finish();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await user.click(section.getByRole('button', { name: 'Remove Azure OpenAI key for https://two.example.com' }));
+    dialog = within(screen.getByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Remove key' }));
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    finish();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(rows()).toHaveLength(1);
+    expect(document.body).not.toHaveFocus();
+  });
+
+  it('keeps the key in the list while the keychain refuses to delete it', async () => {
+    const user = userEvent.setup();
+    fakeServer([row('mistral')]);
+    const { rows, section } = await renderSection();
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      init?.method === 'PUT'
+        ? jsonResponse({ code: 'keychain_failed', message: 'the OS keychain refused access' }, 503)
+        : answer(input, init)
+    );
+    await user.click(section.getByRole('button', { name: 'Remove Mistral key' }));
+    const dialog = within(screen.getByRole('dialog'));
+    for (let click = 0; click < 2; click++) {
+      await user.click(dialog.getByRole('button', { name: 'Remove key' }));
+      expect(await dialog.findByRole('alert')).toHaveTextContent(
+        'Removing the key failed: the OS keychain refused access'
+      );
+    }
+    expect(rows()).toHaveLength(1);
+    expect(section.getByRole('status')).toBeEmptyDOMElement();
   });
 
   it('checks the keychain only when the user asks', async () => {

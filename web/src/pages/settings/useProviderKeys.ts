@@ -12,8 +12,11 @@ import { useAIEnabled } from '../../hooks/useAIEnabled';
 const SEMANTIC_KEY = 'ai-semantic';
 
 /**
- * The model providers and the state of their keys. It follows the queries of the two forms: the
+ * The model providers and the state of their keys. It waits for the queries of the two forms: the
  * server reads the keys in use for them, and the list is correct for these keys after that.
+ *
+ * Call it, as those queries, only in the sections of the page, which mount together: a component
+ * that mounts later would make the server read the keys again.
  */
 export function useProviderKeys(projectId?: string) {
   const enabled = useAIEnabled();
@@ -30,7 +33,7 @@ export function useProviderKeys(projectId?: string) {
   return useQuery({
     queryKey: AI_PROVIDERS_KEY,
     queryFn: fetchAIProviders,
-    enabled: semantic.isFetched,
+    enabled: settings.isFetchedAfterMount && semantic.isFetchedAfterMount,
   });
 }
 
@@ -42,13 +45,7 @@ export function useSetProviderKey() {
   const queryClient = useQueryClient();
   const refresh = (queryKey: string[]) => void queryClient.invalidateQueries({ queryKey });
   return async (provider: string, update: AIProviderKeyUpdate) => {
-    try {
-      queryClient.setQueryData(AI_PROVIDERS_KEY, await setAIProviderKey(provider, update));
-    } catch (error) {
-      // A key that a locked keychain keeps leaves the list.
-      refresh(AI_PROVIDERS_KEY);
-      throw error;
-    }
+    queryClient.setQueryData(AI_PROVIDERS_KEY, await setAIProviderKey(provider, update));
     refresh(AI_SETTINGS_KEY);
     refresh([SEMANTIC_KEY]);
   };

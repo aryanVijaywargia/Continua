@@ -304,7 +304,13 @@ describe('AISettingsSection', () => {
       chat: false,
       semantic: false,
     });
-    fakeServer(OPENAI, undefined, { keys: [key('openai'), key('azure', 'https://one.example.com')] });
+    fakeServer(OPENAI, undefined, {
+      keys: [
+        { ...key('anthropic'), api_key: { set: true, source: 'env' }, env_var: 'CONTINUA_AI_API_KEY' },
+        key('openai'),
+        key('azure', 'https://one.example.com'),
+      ],
+    });
     const { section } = await renderAISection();
 
     const ready = within(await section.findByRole('group', { name: 'Ready, with a key' }));

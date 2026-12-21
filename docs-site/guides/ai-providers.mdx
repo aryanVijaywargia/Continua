@@ -97,5 +97,10 @@ key, which it does for the providers in use when **Settings** opens. For the oth
 **Check the keychain**. This does not find the key of an Azure OpenAI, Amazon Bedrock or custom
 server that is not in the list or in the settings: add that key again.
 
+While the keychain is locked or refuses access, the keys there stay in the list. A call that
+needs one, and **Remove**, fail and tell you so. Unlock the keychain, and try again. A computer
+without a keychain gives the same error for a key that a copied list names: replace that key,
+which then goes to `credentials.json`, or remove it after you replace it.
+
 The last 4 characters of a key in the keychain are not stored. The list shows them after
 Continua has read the key once since the server started.

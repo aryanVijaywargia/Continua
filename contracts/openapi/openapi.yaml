@@ -2963,6 +2963,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
 
   /api/spans/search:
     post:
@@ -3072,6 +3074,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
 
   /api/analytics/query:
     post:
@@ -3839,6 +3843,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/AIBodyTooLarge'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
 
   /api/ai/providers:
     get:
@@ -3894,11 +3900,7 @@ paths:
         '403':
           $ref: '#/components/responses/AIRemoteChange'
         '503':
-          description: The OS keychain cannot be read, with code `keychain_failed`
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/AIKeychain'
 
   /api/ai/providers/{provider}/key:
     put:
@@ -3953,11 +3955,7 @@ paths:
         '413':
           $ref: '#/components/responses/AIBodyTooLarge'
         '503':
-          description: The OS keychain could not be read to delete the key, with code `keychain_failed`. The key leaves the list, but the keychain can still hold it
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/AIKeychain'
 
   /api/ai/semantic:
     get:
@@ -4042,6 +4040,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
 
   /api/ai/semantic/index:
     delete:
@@ -4129,6 +4129,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
 
   /api/ai/threads:
     get:
@@ -4298,7 +4300,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: The server is stopping, with code `server_stopping`
+          description: |
+            The server is stopping, with code `server_stopping`, or the API key is in an OS
+            keychain that is locked or refuses access (`keychain_failed`)
           content:
             application/json:
               schema:
@@ -4400,6 +4404,14 @@ components:
             type: string
     AINotFound:
       description: The project has no such thread or run
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AIKeychain:
+      description: >-
+        The API key is in an OS keychain that is locked or refuses access, with code
+        `keychain_failed`. The key stays there and in the list of the providers
       content:
         application/json:
           schema:
