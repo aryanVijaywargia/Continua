@@ -203,3 +203,11 @@ func (s *Store) Payload(ctx context.Context, hash string) (json.RawMessage, erro
 		return r.Payload(ctx, hash)
 	})
 }
+
+// Value returns the value that ref names, from the reference or from engine_payloads.
+func (s *Store) Value(ctx context.Context, ref PayloadRef) (json.RawMessage, error) {
+	if ref.SHA256 == "" {
+		return ref.Value, nil
+	}
+	return s.Payload(ctx, ref.SHA256)
+}

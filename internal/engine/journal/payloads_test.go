@@ -138,6 +138,7 @@ func TestDeleteUnreferencedPayloads(t *testing.T) {
 		require.NoError(t, err)
 		s := newStep(run.ID, "a")
 		s.Status, s.Input, s.EffectiveInput, s.Output = journal.StepStatusInDoubt, put("input"), put("edited"), put("output")
+		s.UndoState, s.UndoSpec = journal.UndoStateAvailable, &journal.UndoSpec{Tool: "revert", Args: put("undo args")}
 		step, err := tx.InsertStep(ctx, s)
 		require.NoError(t, err)
 		_, err = tx.InsertStep(ctx, newStep(run.ID, "b"))
@@ -265,6 +266,7 @@ func TestRetentionQueriesSearchTheIndexes(t *testing.T) {
 			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_input"),
 			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_effective_input"),
 			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_output"),
+			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_undo_args"),
 			"SEARCH engine_gates" + fmt.Sprintf(lookup, "gates_input"),
 			"SEARCH engine_gates" + fmt.Sprintf(lookup, "gates_edited_input"),
 			"SEARCH engine_gates" + fmt.Sprintf(lookup, "gates_supplied_output"),

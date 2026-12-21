@@ -51,6 +51,13 @@ func (s *Store) ActivePolicy(ctx context.Context) (Policy, error) {
 	})
 }
 
+// Policy returns one version of the policy, or ErrNotFound.
+func (s *Store) Policy(ctx context.Context, version int64) (Policy, error) {
+	return read(ctx, s, fmt.Errorf("policy version %d: %w", version, ErrNotFound), func(r reader) (Policy, error) {
+		return r.Policy(ctx, version)
+	})
+}
+
 func policyFromRow(row enginesqlite.EnginePolicy) Policy {
 	return Policy{Version: row.Version, Doc: json.RawMessage(row.Doc), CreatedAt: fromMicros(row.CreatedAt)}
 }

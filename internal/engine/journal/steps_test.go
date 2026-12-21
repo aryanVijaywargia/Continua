@@ -2,7 +2,6 @@ package journal_test
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -191,7 +190,10 @@ func TestStepRoundTrip(t *testing.T) {
 		want.Status, want.Output, want.IsError = journal.StepStatusCompleted, &output, true
 		want.PassID, want.Occurrence, want.Resumed = ptr("pass-2"), ptr(int64(2)), true
 		want.GateID, want.Error = &gateID, ptr("slow")
-		want.UndoState, want.UndoSpec = journal.UndoStateAvailable, json.RawMessage(`{"tool":"revert","args":{"note":"<a> & <b>"}}`)
+		want.UndoState, want.UndoSpec = journal.UndoStateAvailable, &journal.UndoSpec{
+			Server: "github", Tool: "revert", Args: ptr(putPayload(ctx, t, tx, `{"note":"<a> & <b>"}`)), Idempotent: true,
+			Instruction: "<c> & <d>", Reason: "<e>", PolicyVersion: 2, PolicyRule: "servers.github.tools[0]",
+		}
 		want.EndedAt = ptr(tx.Now().Add(time.Second))
 		got, err = tx.UpdateStep(ctx, want)
 		require.NoError(t, err)

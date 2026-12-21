@@ -18,8 +18,8 @@ LIMIT sqlc.arg(batch);
 -- name: DeleteUnreferencedPayloads :execrows
 -- Deletes the payloads with a hash after after and up to through that no run, step or
 -- gate references. A *_ref column holds a PayloadRef, and a fork's overrides hold one in
--- each output; undo_spec holds a whole call, not a reference. A column that comes to hold
--- a reference must be added here and indexed (db/schema/engine/0005). Each lookup uses
+-- each output; undo_spec holds the one of the arguments of the undo. A column that comes to
+-- hold a reference must be added here and indexed (db/schema/engine/0005). Each lookup uses
 -- the index of its column: the unary + drops the TEXT affinity of the payload's hash, which
 -- would keep SQLite from using an index on an expression.
 DELETE FROM engine_payloads
@@ -30,6 +30,8 @@ WHERE sha256 > sqlc.arg(after) AND sha256 <= sqlc.arg(through)
         WHERE json_extract(effective_input_ref, '$.sha256') = +engine_payloads.sha256)
     AND NOT EXISTS (SELECT 1 FROM engine_steps
         WHERE json_extract(output_ref, '$.sha256') = +engine_payloads.sha256)
+    AND NOT EXISTS (SELECT 1 FROM engine_steps
+        WHERE json_extract(undo_spec, '$.args.sha256') = +engine_payloads.sha256)
     AND NOT EXISTS (SELECT 1 FROM engine_gates
         WHERE json_extract(input_ref, '$.sha256') = +engine_payloads.sha256)
     AND NOT EXISTS (SELECT 1 FROM engine_gates

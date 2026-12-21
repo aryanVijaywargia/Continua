@@ -72,6 +72,26 @@ const (
 	UndoStateFailed       UndoState = "failed"
 )
 
+// UndoSpec is how to undo a completed write, with all that its undo needs without the policy.
+type UndoSpec struct {
+	// Server and Tool name the compensator call. They are also there when its arguments could
+	// not be filled. Without them, Instruction, Reason or UndoStateIrreversible says it all.
+	Server string `json:"server,omitempty"`
+	Tool   string `json:"tool,omitempty"`
+	// Args are the arguments of the compensator, for UndoStateAvailable.
+	Args *PayloadRef `json:"args,omitempty"`
+	// Idempotent is true when the policy says that the compensator is safe to send again.
+	Idempotent bool `json:"idempotent"`
+	// Instruction is the text of the policy for the user who undoes the call by hand.
+	Instruction string `json:"instruction,omitempty"`
+	// Reason is why Continua cannot undo the call itself, although the policy can say how.
+	Reason string `json:"reason,omitempty"`
+	// PolicyVersion and PolicyRule say where the undo comes from. PolicyRule is "" when no
+	// single rule could be found.
+	PolicyVersion int64  `json:"policy_version"`
+	PolicyRule    string `json:"policy_rule,omitempty"`
+}
+
 // Step is one journaled call of a run.
 type Step struct {
 	RunID uuid.UUID
@@ -118,8 +138,9 @@ type Step struct {
 	// in reverse of it.
 	CompletionOrder *int64
 	UndoState       UndoState
-	// UndoSpec is the compensator call, resolved when the step completes.
-	UndoSpec      json.RawMessage
+	// UndoSpec is how to undo the step, or nil for UndoStateNone. It is fixed when the step
+	// completes: a later policy does not change it.
+	UndoSpec      *UndoSpec
 	PolicyVersion *int64
 	PolicyRule    *string
 	// SpanID is the external id of the step's span.
@@ -259,6 +280,13 @@ func (r reader) Step(ctx context.Context, runID uuid.UUID, seq int64) (Step, err
 		return Step{}, rowErr(err, stepName(runID, seq))
 	}
 	return stepFromRow(&row)
+}
+
+// Step returns the run's step with this seq.
+func (s *Store) Step(ctx context.Context, runID uuid.UUID, seq int64) (Step, error) {
+	return read(ctx, s, fmt.Errorf("%s: %w", stepName(runID, seq), ErrNotFound), func(r reader) (Step, error) {
+		return r.Step(ctx, runID, seq)
+	})
 }
 
 // StepByClientCallID returns the run's step that the caller's call with this id began
