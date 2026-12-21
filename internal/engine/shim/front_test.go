@@ -34,7 +34,7 @@ func (a *attachedAPI) requireNoneAttached(t *testing.T) {
 }
 
 // ping sends a request of a client of 2026-07-28 to the front.
-func ping(front *Front) *httptest.ResponseRecorder {
+func ping(front *Front, route Route) *httptest.ResponseRecorder {
 	const line = `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{` +
 		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},` +
 		`"io.modelcontextprotocol/clientInfo":{"name":"agent","version":"1"}}}}`
@@ -42,7 +42,7 @@ func ping(front *Front) *httptest.ResponseRecorder {
 	r.Header.Set("MCP-Protocol-Version", "2026-07-28")
 	r.Header.Set("Mcp-Method", "ping")
 	w := httptest.NewRecorder()
-	front.Serve(w, r, Route{Server: "toy"})
+	front.Serve(w, r, route)
 	return w
 }
 
@@ -63,7 +63,7 @@ func TestFrontRequestsThatStartOneSession(t *testing.T) {
 
 	var requests sync.WaitGroup
 	for range 2 {
-		requests.Go(func() { assert.Contains(t, ping(front).Body.String(), `"result":{}`) })
+		requests.Go(func() { assert.Contains(t, ping(front, Route{Server: "toy"}).Body.String(), `"result":{}`) })
 	}
 	requests.Wait()
 	assert.Len(t, front.shared, 1)
@@ -83,7 +83,7 @@ func TestFrontClosesWhileASessionStarts(t *testing.T) {
 		return &Upstream{URL: server.URL}, true, nil
 	}})
 	answer, closed := make(chan *httptest.ResponseRecorder, 1), make(chan struct{})
-	go func() { answer <- ping(front) }()
+	go func() { answer <- ping(front, Route{Server: "toy"}) }()
 	<-opening
 	go func() { defer close(closed); front.Close() }()
 	<-front.ctx.Done()
@@ -95,6 +95,26 @@ func TestFrontClosesWhileASessionStarts(t *testing.T) {
 	close(open)
 	<-closed
 	assert.Equal(t, http.StatusServiceUnavailable, (<-answer).Code)
-	assert.Equal(t, http.StatusServiceUnavailable, ping(front).Code)
+	assert.Equal(t, http.StatusServiceUnavailable, ping(front, Route{Server: "toy"}).Code)
 	api.requireNoneAttached(t)
+}
+
+// Close does not wait for an engine that does not answer: the open of a run key ends with it.
+func TestFrontClosesWhileARunOpens(t *testing.T) {
+	opening, release := make(chan struct{}), make(chan struct{})
+	front := NewFront(FrontOptions{
+		API: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			close(opening)
+			<-release
+		}),
+		Upstream: func(string) (*Upstream, bool, error) { return &Upstream{URL: "http://localhost"}, true, nil },
+	})
+	defer close(release)
+	answer := make(chan *httptest.ResponseRecorder, 1)
+	go func() { answer <- ping(front, Route{Server: "toy", RunKey: "nightly"}) }()
+	<-opening
+	start := time.Now()
+	front.Close()
+	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Equal(t, http.StatusServiceUnavailable, (<-answer).Code)
 }

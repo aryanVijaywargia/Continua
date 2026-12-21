@@ -467,7 +467,11 @@ func (f *Front) start(
 	f.ending.Add(1) // Close waits for this start
 	f.mu.Unlock()
 	defer f.ending.Done()
-	started, err := f.open(r.Context(), route)
+	// The open can wait for the engine, which stops only after the front.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(f.ctx, cancel)()
+	started, err := f.open(ctx, route)
 	if err != nil {
 		status, text := http.StatusServiceUnavailable, "Continua cannot open the MCP session: "+err.Error()
 		if errors.Is(err, errNoUpstream) {
