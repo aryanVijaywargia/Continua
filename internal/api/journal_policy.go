@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/policy"
@@ -116,6 +118,10 @@ func (s *Server) TestPolicy(w http.ResponseWriter, r *http.Request) {
 	out := PolicyTestResponse{
 		Verdict: PolicyVerdict(decision.Verdict), Effect: StepEffect(decision.Effect), PolicyVersion: active.Version,
 	}
+	if decision.Verdict == policy.VerdictRequireApproval {
+		onTimeout := GateTimeoutAction(decision.OnTimeout)
+		out.GateTimeout, out.OnTimeout = stringPtr(shortDuration(decision.GateTimeout)), &onTimeout
+	}
 	if decision.Rule != nil {
 		out.Rule = &decision.Rule.Place
 		if decision.Rule.Undo != nil {
@@ -123,4 +129,16 @@ func (s *Server) TestPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// shortDuration writes a duration as people write it in a policy: 24h, not 24h0m0s.
+func shortDuration(d time.Duration) string {
+	text := d.String()
+	if strings.HasSuffix(text, "m0s") {
+		text = strings.TrimSuffix(text, "0s")
+	}
+	if strings.HasSuffix(text, "h0m") {
+		text = strings.TrimSuffix(text, "0m")
+	}
+	return text
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/policy"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
@@ -55,6 +57,7 @@ func TestPolicyEndpoints(t *testing.T) {
 	rec = call(router, http.MethodPost, "/v1/policy:test", refund)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{"verdict": "require_approval", "effect": "read", "policy_version": 1, "rule": "servers.payments.tools[0]",
+		"gate_timeout": "24h", "on_timeout": "deny",
 		"undo": {"manual": "Ask 9007199254740993"}}`, rec.Body.String())
 	rec = call(router, http.MethodPost, "/v1/policy:test", `{"server": "payments", "tool": "refund", "args": {"id": 9007199254740992}}`)
 	assert.JSONEq(t, `{"verdict": "allow", "effect": "write", "policy_version": 1}`, rec.Body.String())
@@ -76,6 +79,10 @@ func TestPolicyRequestsThatAreRefused(t *testing.T) {
 		{
 			"a typo", http.MethodPut, "/v1/policy", `{"base_version": 1, "doc": {"servers": {"s": {"tools": [{"match": "x", "verdct": "deny"}]}}}}`,
 			http.StatusBadRequest, "invalid_policy", "servers.s.tools[0].verdct: unknown field",
+		},
+		{
+			"a document that is too large", http.MethodPut, "/v1/policy", `{"base_version": 1, "doc": {"servers": {"` + strings.Repeat("s", policy.MaxDocumentBytes) + `": {}}}}`,
+			http.StatusBadRequest, "invalid_policy", "over the limit of 1 MiB",
 		},
 		{"no arguments", http.MethodPost, "/v1/policy:test", `{"server": "s", "tool": "x"}`, http.StatusBadRequest, "invalid_request", "args"},
 		{"no server", http.MethodPost, "/v1/policy:test", `{"tool": "x", "args": {}}`, http.StatusBadRequest, "invalid_request", "server"},
@@ -113,4 +120,14 @@ func TestAStoredPolicyThatCannotBeRead(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, "invalid_policy", decodeJSONBody[Error](t, rec).Code)
 	assert.Equal(t, http.StatusOK, call(router, http.MethodPut, "/v1/policy", `{"base_version": 1, "doc": {}}`).Code)
+}
+
+func TestShortDuration(t *testing.T) {
+	t.Parallel()
+	for duration, want := range map[time.Duration]string{
+		24 * time.Hour: "24h", 90 * time.Minute: "1h30m", 30 * time.Minute: "30m", 10 * time.Second: "10s", time.Hour + 10*time.Second: "1h0m10s",
+		20*time.Minute + 1500*time.Millisecond: "20m1.5s",
+	} {
+		assert.Equal(t, want, shortDuration(duration))
+	}
 }

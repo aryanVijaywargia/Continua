@@ -1363,7 +1363,8 @@ export interface paths {
          *     is the active version.
          *
          *     A document with an unknown field, operator or value, or with a pattern, a path or a
-         *     duration that is not valid, gets `400 invalid_policy`. The message names each place.
+         *     duration that is not valid, gets `400 invalid_policy`. The message names each place. A
+         *     document over 1 MiB gets `400 invalid_policy` too.
          *
          *     **Continua does not enforce verdicts yet.** It stores `deny` and `require_approval`,
          *     and these calls still run, without an approval. Each such verdict has a
@@ -4697,8 +4698,9 @@ export interface components {
          *
          *     The first rule of the server whose `match` names the tool and whose `when` holds wins.
          *
-         *     A comparison is `{path, op, value}`. `path` is `$` with `.key` or `[index]` parts. The
-         *     ops are:
+         *     A comparison is `{path, op, value}`. `path` is `$` with `.key`, `[index]` or `["key"]`
+         *     parts. A key with a character that is no letter, digit, `_` or `-` needs the form with
+         *     quotes, such as `$["dry.run"]`. The ops are:
          *
          *     - `==`, `!=`: `value` is a string, a number or a boolean.
          *     - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
@@ -4708,9 +4710,10 @@ export interface components {
          *
          *     A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
          *     have the path (`exists` can), or have a value of another type than `value` there. When a
-         *     `when` depends on such a comparison, the call gets the stricter of the results with and
+         *     `when` depends on such a comparison, the call gets the strictest of the results with and
          *     without the rule: `deny` before `require_approval` before `allow`, and `write` before
-         *     `read`.
+         *     `read`. Of the approvals, `on_timeout: deny` with the shortest wait is the strictest, and
+         *     when all have `on_timeout: allow`, the longest wait.
          *      */
         PolicyDocument: Record<string, never>;
         Policy: {
@@ -4729,8 +4732,8 @@ export interface components {
             warnings?: components["schemas"]["PolicyWarning"][];
         };
         PolicyWarning: {
-            /** @description `verdict_not_enforced`, `no_effect`, `write_without_undo`, `irreversible_allowed` or
-             *     `invalid_policy`
+            /** @description `verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,
+             *     `irreversible_allowed` or `invalid_policy`
              *      */
             code: string;
             message: string;
@@ -4764,6 +4767,11 @@ export interface components {
              *     Absent when a default decided.
              *      */
             rule?: string;
+            /** @description How long the approval of a `require_approval` call waits, such as `30m`. Absent for
+             *     another verdict.
+             *      */
+            gate_timeout?: string;
+            on_timeout?: components["schemas"]["GateTimeoutAction"];
             /** @description The matching rule's `undo` declaration (any valid JSON) */
             undo?: unknown;
         };

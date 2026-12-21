@@ -2405,8 +2405,9 @@ class PolicyDocument(BaseModel):
 
     The first rule of the server whose `match` names the tool and whose `when` holds wins.
 
-    A comparison is `{path, op, value}`. `path` is `$` with `.key` or `[index]` parts. The
-    ops are:
+    A comparison is `{path, op, value}`. `path` is `$` with `.key`, `[index]` or `["key"]`
+    parts. A key with a character that is no letter, digit, `_` or `-` needs the form with
+    quotes, such as `$["dry.run"]`. The ops are:
 
     - `==`, `!=`: `value` is a string, a number or a boolean.
     - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
@@ -2416,9 +2417,10 @@ class PolicyDocument(BaseModel):
 
     A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
     have the path (`exists` can), or have a value of another type than `value` there. When a
-    `when` depends on such a comparison, the call gets the stricter of the results with and
+    `when` depends on such a comparison, the call gets the strictest of the results with and
     without the rule: `deny` before `require_approval` before `allow`, and `write` before
-    `read`.
+    `read`. Of the approvals, `on_timeout: deny` with the shortest wait is the strictest, and
+    when all have `on_timeout: allow`, the longest wait.
 
     """
 
@@ -2426,7 +2428,7 @@ class PolicyDocument(BaseModel):
 class PolicyWarning(BaseModel):
     code: str = Field(
         ...,
-        description="`verdict_not_enforced`, `no_effect`, `write_without_undo`, `irreversible_allowed` or\n`invalid_policy`\n",
+        description="`verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,\n`irreversible_allowed` or `invalid_policy`\n",
     )
     message: str
     rule: str | None = Field(
@@ -2468,6 +2470,11 @@ class PolicyTestResponse(BaseModel):
         None,
         description="Where the matching rule is in the document, such as `servers.github.tools[0]`.\nAbsent when a default decided.\n",
     )
+    gate_timeout: str | None = Field(
+        None,
+        description="How long the approval of a `require_approval` call waits, such as `30m`. Absent for\nanother verdict.\n",
+    )
+    on_timeout: GateTimeoutAction | None = None
     undo: Any | None = Field(
         None, description="The matching rule's `undo` declaration (any valid JSON)"
     )

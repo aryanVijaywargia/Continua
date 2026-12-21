@@ -2501,8 +2501,9 @@ type Policy struct {
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
 	//
-	// A comparison is `{path, op, value}`. `path` is `$` with `.key` or `[index]` parts. The
-	// ops are:
+	// A comparison is `{path, op, value}`. `path` is `$` with `.key`, `[index]` or `["key"]`
+	// parts. A key with a character that is no letter, digit, `_` or `-` needs the form with
+	// quotes, such as `$["dry.run"]`. The ops are:
 	//
 	// - `==`, `!=`: `value` is a string, a number or a boolean.
 	// - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
@@ -2512,9 +2513,10 @@ type Policy struct {
 	//
 	// A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
 	// have the path (`exists` can), or have a value of another type than `value` there. When a
-	// `when` depends on such a comparison, the call gets the stricter of the results with and
+	// `when` depends on such a comparison, the call gets the strictest of the results with and
 	// without the rule: `deny` before `require_approval` before `allow`, and `write` before
-	// `read`.
+	// `read`. Of the approvals, `on_timeout: deny` with the shortest wait is the strictest, and
+	// when all have `on_timeout: allow`, the longest wait.
 	Doc PolicyDocument `json:"doc"`
 
 	// Version The stored version. 0 means no policy is stored, and `doc` is the built-in default.
@@ -2550,8 +2552,9 @@ type Policy struct {
 //
 // The first rule of the server whose `match` names the tool and whose `when` holds wins.
 //
-// A comparison is `{path, op, value}`. `path` is `$` with `.key` or `[index]` parts. The
-// ops are:
+// A comparison is `{path, op, value}`. `path` is `$` with `.key`, `[index]` or `["key"]`
+// parts. A key with a character that is no letter, digit, `_` or `-` needs the form with
+// quotes, such as `$["dry.run"]`. The ops are:
 //
 // - `==`, `!=`: `value` is a string, a number or a boolean.
 // - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
@@ -2561,9 +2564,10 @@ type Policy struct {
 //
 // A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
 // have the path (`exists` can), or have a value of another type than `value` there. When a
-// `when` depends on such a comparison, the call gets the stricter of the results with and
+// `when` depends on such a comparison, the call gets the strictest of the results with and
 // without the rule: `deny` before `require_approval` before `allow`, and `write` before
-// `read`.
+// `read`. Of the approvals, `on_timeout: deny` with the shortest wait is the strictest, and
+// when all have `on_timeout: allow`, the longest wait.
 type PolicyDocument = map[string]interface{}
 
 // PolicyTestRequest defines model for PolicyTestRequest.
@@ -2579,8 +2583,15 @@ type PolicyTestRequest struct {
 
 // PolicyTestResponse defines model for PolicyTestResponse.
 type PolicyTestResponse struct {
-	Effect        StepEffect `json:"effect"`
-	PolicyVersion int64      `json:"policy_version"`
+	Effect StepEffect `json:"effect"`
+
+	// GateTimeout How long the approval of a `require_approval` call waits, such as `30m`. Absent for
+	// another verdict.
+	GateTimeout *string `json:"gate_timeout,omitempty"`
+
+	// OnTimeout What an expired gate does with its call
+	OnTimeout     *GateTimeoutAction `json:"on_timeout,omitempty"`
+	PolicyVersion int64              `json:"policy_version"`
 
 	// Rule Where the matching rule is in the document, such as `servers.github.tools[0]`.
 	// Absent when a default decided.
@@ -2596,8 +2607,8 @@ type PolicyVerdict string
 
 // PolicyWarning defines model for PolicyWarning.
 type PolicyWarning struct {
-	// Code `verdict_not_enforced`, `no_effect`, `write_without_undo`, `irreversible_allowed` or
-	// `invalid_policy`
+	// Code `verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,
+	// `irreversible_allowed` or `invalid_policy`
 	Code    string `json:"code"`
 	Message string `json:"message"`
 
@@ -2659,8 +2670,9 @@ type PutPolicyRequest struct {
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
 	//
-	// A comparison is `{path, op, value}`. `path` is `$` with `.key` or `[index]` parts. The
-	// ops are:
+	// A comparison is `{path, op, value}`. `path` is `$` with `.key`, `[index]` or `["key"]`
+	// parts. A key with a character that is no letter, digit, `_` or `-` needs the form with
+	// quotes, such as `$["dry.run"]`. The ops are:
 	//
 	// - `==`, `!=`: `value` is a string, a number or a boolean.
 	// - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
@@ -2670,9 +2682,10 @@ type PutPolicyRequest struct {
 	//
 	// A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
 	// have the path (`exists` can), or have a value of another type than `value` there. When a
-	// `when` depends on such a comparison, the call gets the stricter of the results with and
+	// `when` depends on such a comparison, the call gets the strictest of the results with and
 	// without the rule: `deny` before `require_approval` before `allow`, and `write` before
-	// `read`.
+	// `read`. Of the approvals, `on_timeout: deny` with the shortest wait is the strictest, and
+	// when all have `on_timeout: allow`, the longest wait.
 	Doc PolicyDocument `json:"doc"`
 }
 
