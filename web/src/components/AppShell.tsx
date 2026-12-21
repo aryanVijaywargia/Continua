@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ChevronDown, Menu, Moon, Sun, X } from 'lucide-react';
+import { ChevronDown, Menu, X } from 'lucide-react';
 import {
   Link,
   NavLink,
@@ -25,6 +25,7 @@ import { useTheme } from '../hooks/useTheme';
 import type { InvestigateState } from '../pages/InvestigatePage';
 import { BrandMark } from './BrandMark';
 import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
+import { ThemeMenu } from './ThemeMenu';
 import {
   describeEngineStatus,
   engineHealthQueryOptions,
@@ -139,7 +140,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
   const shownPathname = useRef(location.pathname);
-  const { resolvedTheme, setMode, toggleTheme } = useTheme();
+  const { setMode } = useTheme();
   const isWide = useMediaQuery(WIDE_MEDIA_QUERY);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [lastProjectId, setLastProjectId] = useState<string | undefined>();
@@ -339,17 +340,6 @@ export function AppShell() {
         onProjectChange={handleProjectChange}
       />
     ) : null;
-  const themeToggle = (
-    <button
-      type="button"
-      title="Toggle theme"
-      aria-label="Toggle theme"
-      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] text-fg-3 hover:bg-hover hover:text-fg"
-      onClick={toggleTheme}
-    >
-      {resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-    </button>
-  );
   const railNav = (label: string) => (
     <RailNav
       aiEnabled={aiEnabled}
@@ -366,7 +356,7 @@ export function AppShell() {
           <div className="flex items-center gap-2">
             <BrandLink projectId={selectedProjectId} />
             <span className="flex-1" />
-            {themeToggle}
+            <ThemeMenu />
           </div>
           {projectSwitcher('Active project')}
           <CommandPalette commands={commands} textCommand={aiEnabled ? askCommand : undefined} />
@@ -387,7 +377,7 @@ export function AppShell() {
             <div className="w-36 min-w-0">
               <CommandPalette commands={commands} textCommand={aiEnabled ? askCommand : undefined} />
             </div>
-            {themeToggle}
+            <ThemeMenu />
           </div>
         </header>
       )}

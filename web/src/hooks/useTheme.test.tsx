@@ -22,7 +22,7 @@ describe('useTheme', () => {
     delete document.documentElement.dataset.theme;
   });
 
-  it('starts in system mode, follows the OS preference, persists explicit mode changes, and toggles the resolved theme', () => {
+  it('starts in system mode, follows the OS preference, and persists explicit mode changes', () => {
     setMatchMediaMatches(true);
 
     const { result } = renderHook(() => useTheme(), { wrapper });
@@ -42,7 +42,7 @@ describe('useTheme', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false);
 
     act(() => {
-      result.current.toggleTheme();
+      result.current.setMode('dark');
     });
 
     expect(result.current.mode).toBe('dark');

@@ -71,19 +71,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     };
   }, [resolvedTheme]);
 
-  const value = useMemo(
-    () => ({
-      mode,
-      resolvedTheme,
-      setMode,
-      toggleTheme: () => {
-        setMode((currentMode) =>
-          resolveTheme(currentMode, prefersDark) === 'dark' ? 'light' : 'dark'
-        );
-      },
-    }),
-    [mode, prefersDark, resolvedTheme]
-  );
+  const value = useMemo(() => ({ mode, resolvedTheme, setMode }), [mode, resolvedTheme]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
