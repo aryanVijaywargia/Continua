@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
+	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/testutil"
@@ -37,9 +39,7 @@ func TestMain(m *testing.M) {
 func newAIRouter(t *testing.T, s store.Store, env config.AIConfig, token string) http.Handler {
 	t.Helper()
 	keyring.MockInit()
-	for _, name := range []string{"CONTINUA_AI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"} {
-		t.Setenv(name, "")
-	}
+	llmtest.ClearKeyEnv(t)
 	reset := func() {
 		require.NoError(t, s.PutAISettings(context.Background(), map[string]string{
 			"provider": "", "base_url": "", "model": "", "fast_model": "", "capabilities": "", "fast_capabilities": "", "consent/api.openai.com": "",
@@ -140,7 +140,7 @@ func TestAISettingsEndpoints(t *testing.T) {
 	settings := decodeJSONBody[AISettings](t, rec)
 	assert.Empty(t, settings.Provider)
 	assert.True(t, settings.Redact)
-	assert.Len(t, settings.Providers, 6)
+	assert.Len(t, settings.Providers, len(llm.Specs()))
 	assert.Equal(t, AIProviderInfo{Name: "anthropic", BaseUrl: "https://api.anthropic.com", NeedsKey: true}, settings.Providers[0])
 
 	rec = serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "")

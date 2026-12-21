@@ -29,7 +29,7 @@ var ErrSemanticOff = errors.New("semantic search is off: turn it on in the AI se
 type EmbeddingSettings struct {
 	Enabled  bool
 	Provider string
-	// BaseURL and Model are the stored ones, or the provider's defaults.
+	// BaseURL and Model are the stored ones, or the provider's defaults, if it has them.
 	BaseURL string
 	Model   string
 	// KeySet reports that the provider has an API key.
@@ -118,7 +118,7 @@ func (s *Service) EmbeddingSettings(ctx context.Context, projectID uuid.UUID) (E
 	if settings.DailyTokenCap, err = dailyTokenCap(cfg.stored); err != nil || cfg.provider == "" {
 		return settings, err
 	}
-	key, _, err := s.keys.get(cfg.provider, cfg.sharedKey)
+	key, _, err := s.keys.get(cfg.provider, cfg.baseURL, cfg.sharedKey)
 	settings.KeySet = key != ""
 	return settings, err
 }
@@ -141,7 +141,7 @@ func (s *Service) UpdateEmbedding(ctx context.Context, u EmbeddingUpdate) error 
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrInvalidSetting, err)
 			}
-			if !spec.Embeds() {
+			if !spec.Embeds {
 				return fmt.Errorf("%w: %s has no embedding models", ErrInvalidSetting, provider)
 			}
 		}
@@ -171,8 +171,8 @@ func (s *Service) UpdateEmbedding(ctx context.Context, u EmbeddingUpdate) error 
 		}
 	}
 	cfg := effectiveEmbedding(&chat)
-	if cfg.enabled && (cfg.provider == "" || cfg.model == "") {
-		return fmt.Errorf("%w: semantic search needs a provider and a model", ErrInvalidSetting)
+	if cfg.enabled && (cfg.provider == "" || cfg.baseURL == "" || cfg.model == "") {
+		return fmt.Errorf("%w: semantic search needs a provider, a base URL and a model", ErrInvalidSetting)
 	}
 	if u.ConsentHost != nil {
 		if err := consentTo(*u.ConsentHost, cfg.baseURL, values); err != nil {
@@ -180,7 +180,7 @@ func (s *Service) UpdateEmbedding(ctx context.Context, u EmbeddingUpdate) error 
 		}
 	}
 	if u.APIKey != nil {
-		if err := s.putKey(cfg.provider, strings.TrimSpace(*u.APIKey), cfg.sharedKey); err != nil {
+		if err := s.putKey(cfg.provider, cfg.baseURL, strings.TrimSpace(*u.APIKey), cfg.sharedKey); err != nil {
 			return err
 		}
 	}
@@ -221,7 +221,10 @@ func (s *Service) Embedder(ctx context.Context, projectID uuid.UUID) (Embedder, 
 	if err != nil {
 		return Embedder{}, err
 	}
-	key, _, err := s.keys.get(cfg.provider, cfg.sharedKey)
+	if cfg.baseURL == "" {
+		return Embedder{}, fmt.Errorf("%w: %s needs a base URL", ErrNotConfigured, cfg.provider)
+	}
+	key, _, err := s.keys.get(cfg.provider, cfg.baseURL, cfg.sharedKey)
 	if err != nil {
 		return Embedder{}, err
 	}
