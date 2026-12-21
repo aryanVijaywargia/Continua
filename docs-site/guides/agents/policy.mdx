@@ -91,8 +91,8 @@ servers:
 ```
 
 When a write completes, Continua fills its `undo` and stores it with the step as `undo_spec`. A
-later policy does not change it. You see it in the steps of the run and in `GET /v1/runs/{id}`.
-Nothing runs it yet.
+later policy does not change it. The steps of the run show its tool or its text, and
+`GET /v1/runs/{id}` also has the arguments. Nothing runs it yet.
 
 - **`tool`** and **`args`** are the call that undoes the write. `server` is needed only for a tool
   of another server. `idempotent: true` says that this call is safe to send again. The default is
@@ -108,12 +108,15 @@ without the `$` and without spaces: `{{result.items[0].id}}`, `{{args["dry.run"]
 - A text that is one template and no more becomes the value with its type: the number `7`, not
   `"7"`. In a longer text such as `"#{{result.number}}"`, the value must be a text, a number, true or
   false.
+- A value goes into a longer text as it is, without escaping. The result can come from somebody
+  else, so do not build SQL, a shell command or a URL with a template. Use a tool that takes each
+  value as its own argument.
 - The result of an MCP tool is its `structuredContent`. Without that, it is the first text of the
   result, which must be JSON. The result of an SDK tool or step is the value that it returned.
 
-Continua never guesses a value. When a value is missing, null or empty, when the tool reported an
-error, or when Continua cannot tell which rule is for the call, the undo of the step is `manual`,
-with the reason. The call itself does not fail. A read, a call that failed or was not sent, and a
+Continua never guesses a value. The undo of the step is `manual`, with the reason, when a value is
+missing, null, empty or not valid Unicode, when the arguments or the result have a key twice in one
+object, when the tool reported an error, or when Continua cannot tell which rule is for the call. The call itself does not fail. A read, a call that failed or was not sent, and a
 result that came from a recording have no undo. A call in doubt gets its undo when its result arrives.
 
 The filled arguments are stored like the arguments and the result of the step: in full, on your

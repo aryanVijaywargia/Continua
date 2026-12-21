@@ -2153,8 +2153,9 @@ type Gate struct {
 	Id         string        `json:"id"`
 
 	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2214,8 +2215,9 @@ type GateDecision struct {
 	DecisionId string `json:"decision_id"`
 
 	// EditedArgs A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2224,8 +2226,9 @@ type GateDecision struct {
 	EditedArgs *PayloadRef `json:"edited_args,omitempty"`
 
 	// Result A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2454,8 +2457,9 @@ type IngestTraceInput struct {
 type IngestTraceInputStatus string
 
 // PayloadRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-// getPayload returns it. A span keeps only a truncated copy.
+// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+// truncated copy.
 //
 // The journal stores at most 8 MiB of one value. A result or a run output over it
 // has `truncated`, and its value is an object in place of the original:
@@ -2509,8 +2513,10 @@ type Policy struct {
 	// `{{result.items[0].id}}`, `{{result}}`. The result of an MCP tool is its
 	// `structuredContent`, or else its first text as JSON. A text that is one template and no
 	// more becomes the value with its type. In a longer text, the value must be a text, a
-	// number, true or false. When a value is missing, null or empty, or the tool reported an
-	// error, the step gets the `undo_state` `manual`, with a reason.
+	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
+	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
+	// the arguments or the result that a template reads have a key twice in one object, or when
+	// the tool reported an error.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
 	//
@@ -2572,8 +2578,10 @@ type Policy struct {
 // `{{result.items[0].id}}`, `{{result}}`. The result of an MCP tool is its
 // `structuredContent`, or else its first text as JSON. A text that is one template and no
 // more becomes the value with its type. In a longer text, the value must be a text, a
-// number, true or false. When a value is missing, null or empty, or the tool reported an
-// error, the step gets the `undo_state` `manual`, with a reason.
+// number, true or false, and it goes in without escaping. The step gets the `undo_state`
+// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
+// the arguments or the result that a template reads have a key twice in one object, or when
+// the tool reported an error.
 //
 // The first rule of the server whose `match` names the tool and whose `when` holds wins.
 //
@@ -2702,8 +2710,10 @@ type PutPolicyRequest struct {
 	// `{{result.items[0].id}}`, `{{result}}`. The result of an MCP tool is its
 	// `structuredContent`, or else its first text as JSON. A text that is one template and no
 	// more becomes the value with its type. In a longer text, the value must be a text, a
-	// number, true or false. When a value is missing, null or empty, or the tool reported an
-	// error, the step gets the `undo_state` `manual`, with a reason.
+	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
+	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
+	// the arguments or the result that a template reads have a key twice in one object, or when
+	// the tool reported an error.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
 	//
@@ -2751,8 +2761,9 @@ type Run struct {
 	Origin RunOrigin `json:"origin"`
 
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2783,8 +2794,9 @@ type Run struct {
 	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2819,8 +2831,9 @@ type RunDetail struct {
 	Origin RunOrigin `json:"origin"`
 
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2852,8 +2865,9 @@ type RunDetail struct {
 	Steps      []RunStep      `json:"steps"`
 
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3102,8 +3116,9 @@ type RunOrigin string
 // RunOverride A result that a fork serves in place of the recorded one
 type RunOverride struct {
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3140,8 +3155,9 @@ type RunStep struct {
 	Effect   StepEffect `json:"effect"`
 
 	// EffectiveInput A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3154,8 +3170,9 @@ type RunStep struct {
 	GateId         *string     `json:"gate_id,omitempty"`
 
 	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3169,8 +3186,9 @@ type RunStep struct {
 	Occurrence *int32   `json:"occurrence,omitempty"`
 
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -4014,8 +4032,9 @@ type UndoRequest struct {
 // `none`.
 type UndoSpec struct {
 	// Args A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
