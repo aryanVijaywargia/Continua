@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -630,6 +631,24 @@ func TestAnEqualCallBeforeTheAnswer(t *testing.T) {
 		assert.Equal(t, doneLine(1), s.next())
 		assert.Contains(t, s.nextToolError(2), `The answer of the first call: `+doneResult)
 		assert.Empty(t, server.received(methodToolsCall))
+	})
+	t.Run("reads at the same time", func(t *testing.T) {
+		t.Parallel()
+		_, server, s, release := start(t)
+		for id, path := range []string{"a", "b", "a"} {
+			s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"read_file","arguments":{"path":%q}}}`, id, path))
+		}
+		running(t, server, 2) // a and b
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		close(release)
+		answers := []string{s.next(), s.next(), s.next()}
+		assert.Contains(t, answers, doneLine(0))
+		assert.Contains(t, answers, doneLine(1))
+		denied := slices.IndexFunc(answers, func(line string) bool { return strings.Contains(line, before) })
+		require.GreaterOrEqual(t, denied, 0, "the shim does not know a read, so the equal one does not run")
+		assert.Contains(t, answers[denied], "done", "it has the answer of the first one")
+		assert.Len(t, server.received(methodToolsCall), 2)
 	})
 	t.Run("the calls name two runs", func(t *testing.T) {
 		t.Parallel()
