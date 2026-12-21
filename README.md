@@ -95,7 +95,7 @@ answer("How do I reset my password?")
 
 Run it while Continua is running, and `support-agent` shows up in the `default` project. If you don't see it, pick `default` in the project menu at the top left.
 
-To compare two runs later, give them the same session:
+To compare two runs later, give them the same session. Replace the last line of the script with this, and run it twice:
 
 ```python
 from continua import session
@@ -140,7 +140,7 @@ To open an exported trace, your teammate needs only `continua` and the file. [Sh
 
 **Who can read it?** By default Continua listens only on your own machine, so other computers can't reach it. If you set `HOST` to open it to your network, you must also set `CONTINUA_AUTH_TOKEN`. Continua doesn't start without it, and then every request for data needs that token.
 
-**Are prompts and outputs hidden?** No. Continua stores what your agent sends as plain text and removes nothing, so read a trace before you share it.
+**Are prompts and outputs hidden?** No. Continua stores what your agent sends as plain text and doesn't mask secrets or personal data, so read a trace before you share it.
 
 **Is there a size limit?** Continua cuts any single input or output at 64 KB, and the app tells you when it did.
 
