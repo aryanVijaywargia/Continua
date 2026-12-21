@@ -132,7 +132,7 @@ P7, the client facts of Hermes 0.20.1:
 | Environment of a stdio server | only the `env` of the server and a few safe variables: `CONTINUA_RUN_ID` does not reach the server, and `continua run` finds the run by its processes |
 | Hold of a call | no cut in 240 s, the length of our test, also across a restart of Continua (stdio). Hermes ends a call after its `timeout`, 300 s by default |
 | Progress messages | they cannot make the wait longer, because Hermes sends no token for them |
-| After its timeout | the model sees `MCP call timed out after 300.0s`. Hermes sends no `notifications/cancelled`, so an equal call can run a write twice. Seen through the shim ([#780](https://github.com/aryanVijaywargia/Continua/issues/780)) |
+| After its timeout | the model sees `MCP call timed out after 300.0s`. Hermes sends no `notifications/cancelled`, so in this test an equal call ran a write twice, through the shim. Since then Continua does not send an equal call while the first one runs, as described above; a write whose first call ended before the model repeats it still runs again. We tested this with a toy client, and not again with Hermes ([#780](https://github.com/aryanVijaywargia/Continua/issues/780)) |
 | Quiet sessions | a `ping` every 180 s |
 | Calls to one server | one at a time |
 | A shim killed with `kill -9` | the model sees `Connection closed` in about 1 second, on Linux, where the MCP server ends with the shim |
