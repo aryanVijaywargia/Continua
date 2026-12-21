@@ -76,6 +76,11 @@ const ENGINE_RUNS_NAV: NavItem = {
   label: 'Runs',
   icon: <path d="M4.5 3v10l8-5z" />,
 };
+const ENGINE_POLICY_NAV: NavItem = {
+  path: '/engine/policy',
+  label: 'Policy',
+  icon: <path d="M8 2l5 2v3.8c0 3-2 5-5 6.2-3-1.2-5-3.2-5-6.2V4zM6 8l1.5 1.5L10.2 6.6" />,
+};
 const SETTINGS_NAV: NavItem = {
   path: '/settings',
   label: 'Settings',
@@ -254,6 +259,13 @@ export function AppShell() {
           ]
         : []),
       go('go-engine-runs', 'Go to Engine runs', '/engine/runs', ['navigate', 'engine', 'runs']),
+      go('go-engine-policy', 'Go to Policy', ENGINE_POLICY_NAV.path, [
+        'navigate',
+        'engine',
+        'rules',
+        'approval',
+        'verdict',
+      ]),
       go('go-engine-health', 'Go to Engine health', '/tools/engine-health', [
         'navigate',
         'engine',
@@ -517,6 +529,7 @@ function RailNav({
           </span>
         </div>
         <RailLink item={ENGINE_RUNS_NAV} projectId={projectId} />
+        <RailLink item={ENGINE_POLICY_NAV} projectId={projectId} />
       </div>
       <div className="mt-auto flex flex-col gap-px">
         {engineStatus ? (

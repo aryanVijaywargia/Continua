@@ -1363,8 +1363,8 @@ export interface paths {
          *     is the active version.
          *
          *     A document with an unknown field, operator or value, or with a pattern, a path or a
-         *     duration that is not valid, gets `400 invalid_policy`. The message names each place. A
-         *     document over 1 MiB gets `400 invalid_policy` too.
+         *     duration that is not valid, gets `400 invalid_policy`. The message names each place, and
+         *     `detail.problems` has them as a list. A document over 1 MiB gets `400 invalid_policy` too.
          *
          *     **Continua does not enforce verdicts yet.** It stores `deny` and `require_approval`,
          *     and these calls still run, without an approval. Each such verdict has a
@@ -4905,6 +4905,22 @@ export interface components {
             base_version: number;
             doc: components["schemas"]["PolicyDocument"];
         };
+        PolicyError: {
+            code: string;
+            message: string;
+            detail?: components["schemas"]["PolicyErrorDetail"];
+        };
+        /** @description For code `invalid_policy` */
+        PolicyErrorDetail: {
+            problems: components["schemas"]["PolicyProblem"][];
+        };
+        PolicyProblem: {
+            /** @description The place in the document, such as `servers.github.tools[0].when.op`. Empty for the
+             *     document itself.
+             *      */
+            place: string;
+            message: string;
+        };
         /** @enum {string} */
         PolicyVerdict: "allow" | "deny" | "require_approval";
         PolicyTestRequest: {
@@ -7390,7 +7406,15 @@ export interface operations {
                     "application/json": components["schemas"]["Policy"];
                 };
             };
-            400: components["responses"]["InvalidRequest"];
+            /** @description The request or the document is not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyError"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["EngineConflict"];
             413: components["responses"]["PayloadTooLarge"];

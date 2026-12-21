@@ -94,6 +94,7 @@ function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}
               <Route path="/traces" element={<Page label="Trace list content" />} />
               <Route path="/traces/:id" element={<Page label="Trace detail content" />} />
               <Route path="/engine/runs" element={<Page label="Engine runs content" />} />
+              <Route path="/engine/policy" element={<Page label="Policy content" />} />
               <Route path="/engine/runs/compare" element={<Page label="Compare runs content" />} />
               <Route path="/sessions" element={<Page label="Session list content" />} />
               <Route path="/sessions/:id" element={<Page label="Session detail content" />} />
@@ -215,6 +216,21 @@ describe('AppShell', () => {
     await user.click(screen.getByRole('button', { name: 'Browser back' }));
     expect(screen.getByText('Engine runs content')).toBeInTheDocument();
     expect(scrollToMock).toHaveBeenCalledOnce();
+  });
+
+  it('opens the policy page from the navigation and from the command palette', async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(await screen.findByRole('link', { name: 'Policy' }));
+    expect(currentLocation()).toBe(`/engine/policy?project_id=${PRIMARY_PROJECT_ID}`);
+
+    await user.selectOptions(screen.getByLabelText('Active project'), SECONDARY_PROJECT_ID);
+    expect(currentLocation()).toBe(`/engine/policy?project_id=${SECONDARY_PROJECT_ID}`);
+
+    await user.click(screen.getByRole('link', { name: 'Traces' }));
+    await user.click(screen.getByRole('button', { name: /Search or jump to/i }));
+    await user.type(screen.getByRole('combobox', { name: 'Search commands' }), 'policy{Enter}');
+    expect(currentLocation()).toBe(`/engine/policy?project_id=${SECONDARY_PROJECT_ID}`);
   });
 
   it('links the console brand to the traces list of the project', async () => {
