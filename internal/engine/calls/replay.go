@@ -80,14 +80,8 @@ func (b *beginning) serve(ctx context.Context, recorded *journal.Step) (Answer, 
 	if err != nil {
 		return Answer{}, err
 	}
-	st.Status, st.Output, st.IsError, st.EndedAt = journal.StepStatusReplayed, recorded.Output, recorded.IsError, st.StartedAt
-	switch output := override(b.run, recorded); {
-	case output != nil:
-		// A fork's override replaces the outcome, an error too.
-		st.Output, st.IsError = output, false
-	case recorded.Status == journal.StepStatusFailed:
-		st.Status, st.Error = journal.StepStatusFailed, recorded.Error
-	}
+	b.serves(st, recorded)
+	st.EndedAt = st.StartedAt
 	st.SourceRunID, st.SourceSeq = &recorded.RunID, &recorded.Seq
 	inserted, err := b.tx.InsertStep(ctx, st)
 	if err != nil {
@@ -96,27 +90,44 @@ func (b *beginning) serve(ctx context.Context, recorded *journal.Step) (Answer, 
 	if err := b.openSpan(ctx, &inserted, *inserted.StartedAt); err != nil {
 		return Answer{}, err
 	}
-	span := journal.SpanState{
-		Status: spanCompleted, StatusMessage: inserted.Error, StartTime: *inserted.StartedAt, EndTime: inserted.EndedAt,
-	}
-	if inserted.IsError || inserted.Status == journal.StepStatusFailed {
-		span.Status = spanFailed
-	}
-	if inserted.Output != nil {
-		value, err := b.tx.Value(ctx, *inserted.Output)
-		if err != nil {
-			return Answer{}, err
-		}
-		output, err := journal.PreparePayload(value)
-		if err != nil {
-			return Answer{}, err
-		}
-		span.Output = output.SpanPayload()
-	}
-	if err := b.tx.UpdateStepSpan(ctx, b.run.TraceID, inserted.SpanID, &span); err != nil {
+	if err := b.closeSpan(ctx, &inserted); err != nil {
 		return Answer{}, err
 	}
 	return b.answerFor(ctx, &inserted)
+}
+
+// serves gives st the outcome of the recorded step, or the output that a fork put in its place.
+func (b *beginning) serves(st, recorded *journal.Step) {
+	st.Status, st.Output, st.IsError, st.Error = journal.StepStatusReplayed, recorded.Output, recorded.IsError, nil
+	switch output := override(b.run, recorded); {
+	case output != nil:
+		// A fork's override replaces the outcome, an error too.
+		st.Output, st.IsError = output, false
+	case recorded.Status == journal.StepStatusFailed:
+		st.Status, st.Error = journal.StepStatusFailed, recorded.Error
+	}
+}
+
+// closeSpan shows the outcome of a step that the call did not run in the step's span.
+func (b *beginning) closeSpan(ctx context.Context, st *journal.Step) error {
+	span := journal.SpanState{
+		Status: spanCompleted, StatusMessage: st.Error, StartTime: *st.StartedAt, EndTime: st.EndedAt,
+	}
+	if st.IsError || st.Status == journal.StepStatusFailed {
+		span.Status = spanFailed
+	}
+	if st.Output != nil {
+		value, err := b.tx.Value(ctx, *st.Output)
+		if err != nil {
+			return err
+		}
+		output, err := journal.PreparePayload(value)
+		if err != nil {
+			return err
+		}
+		span.Output = output.SpanPayload()
+	}
+	return b.tx.UpdateStepSpan(ctx, b.run.TraceID, st.SpanID, &span)
 }
 
 // gated makes a step for the call that waits on a new gate of this kind, which the run origin

@@ -672,7 +672,8 @@ var expiredReasons = map[journal.GateKind]string{
 //     as a read does (runAgain). It keeps its idempotency key.
 //   - Any other call waits on the in_doubt gate of the step. The first call that meets the step
 //     opens the gate, and each later one waits on the same gate. A user checks the target
-//     system and decides; the claim of the decision is #589.
+//     system and decides, and the first of the calls that claims the decision takes the step
+//     (Claim). A step that ran after an approval and is in doubt again gets a new gate.
 //
 // The step stays with its call, whose late result can still settle it: that cancels the gate
 // (settleGate). The pass of a call that waits counts as denied for the step, as after a
@@ -685,7 +686,9 @@ func (b *beginning) inDoubt(ctx context.Context, st *journal.Step) (Answer, erro
 			return b.runAgain(ctx, st)
 		}
 	}
-	if st.GateID == nil {
+	if asks, err := b.asks(ctx, st); err != nil {
+		return Answer{}, err
+	} else if !asks {
 		gate, err := b.openGate(ctx, st, journal.GateKindInDoubt, nil, st.RunID)
 		if err != nil {
 			return Answer{}, err
@@ -699,6 +702,16 @@ func (b *beginning) inDoubt(ctx context.Context, st *journal.Step) (Answer, erro
 		return Answer{}, err
 	}
 	return b.answerFor(ctx, st)
+}
+
+// asks reports whether the step in doubt has a gate for that. A gate that a claim consumed is
+// about the call before it ran.
+func (b *beginning) asks(ctx context.Context, st *journal.Step) (bool, error) {
+	if st.GateID == nil {
+		return false, nil
+	}
+	gate, err := b.tx.Gate(ctx, *st.GateID)
+	return err == nil && gate.Status != journal.GateStatusConsumed, err
 }
 
 // openGate opens a pending gate of this kind for the step, which holds it. origin is the run
@@ -730,7 +743,9 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 		}
 		return deny(st, reason), nil
 	case journal.StepStatusInDoubt:
-		if st.GateID != nil {
+		if asks, err := b.asks(ctx, st); err != nil {
+			return Answer{}, err
+		} else if asks {
 			return b.wait(ctx, st)
 		}
 		return deny(st, inDoubtReason), nil

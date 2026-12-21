@@ -107,6 +107,20 @@ func (q *Queries) CountStepsInKeyRange(ctx context.Context, arg CountStepsInKeyR
 	return count, err
 }
 
+const deleteDeniedCall = `-- name: DeleteDeniedCall :exec
+DELETE FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?
+`
+
+type DeleteDeniedCallParams struct {
+	RunID        uuid.UUID
+	ClientCallID string
+}
+
+func (q *Queries) DeleteDeniedCall(ctx context.Context, arg DeleteDeniedCallParams) error {
+	_, err := q.exec(ctx, q.deleteDeniedCallStmt, deleteDeniedCall, arg.RunID, arg.ClientCallID)
+	return err
+}
+
 const deletePassCall = `-- name: DeletePassCall :exec
 DELETE FROM engine_pass_calls
 WHERE run_id = ?1 AND pass_id = ?2 AND called = ?3

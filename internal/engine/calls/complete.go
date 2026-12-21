@@ -198,7 +198,7 @@ func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.
 
 // settleGate cancels the in_doubt gate of a step that is no longer in doubt: its outcome
 // arrived, or it did not go upstream. Nobody has to check the target system any more. Only a
-// pending gate is cancelled: a decided or expired one stays as it is, for its claim (#589).
+// pending gate is cancelled: a decided or expired one stays as it is, for its claim (Claim).
 func settleGate(ctx context.Context, tx *journal.Tx, st *journal.Step) error {
 	if st.GateID == nil {
 		return nil

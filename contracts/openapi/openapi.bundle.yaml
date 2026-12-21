@@ -1615,21 +1615,33 @@ paths:
   /v1/runs/{id}/calls/{seq}:claim:
     post:
       operationId: claimCall
-      summary: Wait for the decision on a call's gate and claim it (not implemented yet)
+      summary: Wait for the decision on a call's gate and claim it
       description: |
-        Long poll for the caller that holds the step's gate, named by `client_call_id`.
-        While the gate is `pending`, it answers `204` when `wait_ms` passes. Once the
-        gate is decided, it claims the decision in one transaction and answers as
-        beginCall does:
+        Long poll for a caller whose begin was answered with `wait`, named by its
+        `client_call_id`. While the gate is `pending`, it answers `204` when `wait_ms`
+        passes. Once the gate is decided, it claims the decision in one transaction and
+        answers as beginCall does:
 
         - `execute` for `approve` and `go_live`, and for an expired gate with
           `on_timeout: allow`. The gate becomes `consumed`, the step `running`, and the
-          caller its claimant. `effective_args` has any edits from the decision.
-        - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream.
+          caller its claimant. `effective_args` has any edits from the decision. `go_live`
+          also drops the rest of the replay set, as releaseRun does.
+        - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream, and the
+          gate becomes `consumed`.
         - `deny` for `reject`, for an expired gate with `on_timeout: deny`, for a
-          cancelled gate, and for a step whose gate a retried call adopted.
+          cancelled gate, and for a step whose gate a retried call adopted. `gate` has the
+          decision.
 
-        A repeated claim by the same caller gets the same answer.
+        The step of an `in_doubt` gate belongs to the earlier call that may have run. Every
+        call that got `wait` for it can claim the decision; the first one takes the step,
+        and runs it with the arguments that may have run. A later one gets the outcome, or
+        `deny` while there is none. When the claimant dies while the call runs, the write is
+        `in_doubt` again, and the next equal call opens a new gate: one approval runs one
+        call. After `reject` the step stays `in_doubt`, and each equal call of the run is
+        denied.
+
+        A repeated claim by the same caller gets the same answer. The executor needs its
+        attachment, as for beginCall.
       tags:
         - Calls
       parameters:
@@ -8869,6 +8881,11 @@ components:
         resumed:
           type: boolean
           description: For `replay`. True when the result comes from an earlier pass of this run, not from a source run.
+        diverged:
+          type: boolean
+          description: |
+            For `replay`. True when the step has a `step_name` and ran with other arguments than
+            this call has. A caller that sees it warns: the name can stand for two steps.
         truncated:
           type: boolean
           description: |
@@ -8879,7 +8896,9 @@ components:
           description: For `replay`. The recorded step.
         gate:
           $ref: '#/components/schemas/Gate'
-          description: For `wait`. The gate the call waits on. The caller polls claimCall for the decision.
+          description: |
+            For `wait`: the gate the call waits on. The caller polls claimCall for the decision.
+            For a `deny` of claimCall: the gate with the decision.
         hold_for_ms:
           type: integer
           format: int64
@@ -8897,11 +8916,16 @@ components:
       type: object
       required:
         - client_call_id
+        - executor_id
       properties:
         client_call_id:
           type: string
           minLength: 1
-          description: The caller that began the step, or that adopted its gate
+          description: The call that got `wait` for the step
+        executor_id:
+          type: string
+          minLength: 1
+          description: The attached executor of the caller, which runs the call after an approval
         wait_ms:
           type: integer
           minimum: 0

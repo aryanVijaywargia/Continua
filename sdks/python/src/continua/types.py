@@ -2085,8 +2085,11 @@ class CallAction(Enum):
 
 class CallClaimRequest(BaseModel):
     client_call_id: str = Field(
+        ..., description="The call that got `wait` for the step", min_length=1
+    )
+    executor_id: str = Field(
         ...,
-        description="The caller that began the step, or that adopted its gate",
+        description="The attached executor of the caller, which runs the call after an approval",
         min_length=1,
     )
     wait_ms: int | None = Field(
@@ -3090,6 +3093,10 @@ class CallBeginResponse(BaseModel):
         None,
         description="For `replay`. True when the result comes from an earlier pass of this run, not from a source run.",
     )
+    diverged: bool | None = Field(
+        None,
+        description="For `replay`. True when the step has a `step_name` and ran with other arguments than\nthis call has. A caller that sees it warns: the name can stand for two steps.\n",
+    )
     truncated: bool | None = Field(
         None,
         description="For `replay`. True when the original result was over 8 MiB. `result` is then the\nobject that PayloadRef describes, with the start of the original.\n",
@@ -3097,7 +3104,7 @@ class CallBeginResponse(BaseModel):
     source: StepRef | None = Field(None, description="For `replay`. The recorded step.")
     gate: Gate | None = Field(
         None,
-        description="For `wait`. The gate the call waits on. The caller polls claimCall for the decision.",
+        description="For `wait`: the gate the call waits on. The caller polls claimCall for the decision.\nFor a `deny` of claimCall: the gate with the decision.\n",
     )
     hold_for_ms: int | None = Field(
         None,

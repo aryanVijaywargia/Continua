@@ -828,20 +828,32 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Wait for the decision on a call's gate and claim it (not implemented yet)
-         * @description Long poll for the caller that holds the step's gate, named by `client_call_id`.
-         *     While the gate is `pending`, it answers `204` when `wait_ms` passes. Once the
-         *     gate is decided, it claims the decision in one transaction and answers as
-         *     beginCall does:
+         * Wait for the decision on a call's gate and claim it
+         * @description Long poll for a caller whose begin was answered with `wait`, named by its
+         *     `client_call_id`. While the gate is `pending`, it answers `204` when `wait_ms`
+         *     passes. Once the gate is decided, it claims the decision in one transaction and
+         *     answers as beginCall does:
          *
          *     - `execute` for `approve` and `go_live`, and for an expired gate with
          *       `on_timeout: allow`. The gate becomes `consumed`, the step `running`, and the
-         *       caller its claimant. `effective_args` has any edits from the decision.
-         *     - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream.
+         *       caller its claimant. `effective_args` has any edits from the decision. `go_live`
+         *       also drops the rest of the replay set, as releaseRun does.
+         *     - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream, and the
+         *       gate becomes `consumed`.
          *     - `deny` for `reject`, for an expired gate with `on_timeout: deny`, for a
-         *       cancelled gate, and for a step whose gate a retried call adopted.
+         *       cancelled gate, and for a step whose gate a retried call adopted. `gate` has the
+         *       decision.
          *
-         *     A repeated claim by the same caller gets the same answer.
+         *     The step of an `in_doubt` gate belongs to the earlier call that may have run. Every
+         *     call that got `wait` for it can claim the decision; the first one takes the step,
+         *     and runs it with the arguments that may have run. A later one gets the outcome, or
+         *     `deny` while there is none. When the claimant dies while the call runs, the write is
+         *     `in_doubt` again, and the next equal call opens a new gate: one approval runs one
+         *     call. After `reject` the step stays `in_doubt`, and each equal call of the run is
+         *     denied.
+         *
+         *     A repeated claim by the same caller gets the same answer. The executor needs its
+         *     attachment, as for beginCall.
          *
          */
         post: operations["claimCall"];
@@ -4364,13 +4376,19 @@ export interface components {
             is_error?: boolean;
             /** @description For `replay`. True when the result comes from an earlier pass of this run, not from a source run. */
             resumed?: boolean;
+            /** @description For `replay`. True when the step has a `step_name` and ran with other arguments than
+             *     this call has. A caller that sees it warns: the name can stand for two steps.
+             *      */
+            diverged?: boolean;
             /** @description For `replay`. True when the original result was over 8 MiB. `result` is then the
              *     object that PayloadRef describes, with the start of the original.
              *      */
             truncated?: boolean;
             /** @description For `replay`. The recorded step. */
             source?: components["schemas"]["StepRef"];
-            /** @description For `wait`. The gate the call waits on. The caller polls claimCall for the decision. */
+            /** @description For `wait`: the gate the call waits on. The caller polls claimCall for the decision.
+             *     For a `deny` of claimCall: the gate with the decision.
+             *      */
             gate?: components["schemas"]["Gate"];
             /**
              * Format: int64
@@ -4387,8 +4405,10 @@ export interface components {
             reason?: string;
         };
         CallClaimRequest: {
-            /** @description The caller that began the step, or that adopted its gate */
+            /** @description The call that got `wait` for the step */
             client_call_id: string;
+            /** @description The attached executor of the caller, which runs the call after an approval */
+            executor_id: string;
             /**
              * @description How long to wait for a decision, in milliseconds
              * @default 25000

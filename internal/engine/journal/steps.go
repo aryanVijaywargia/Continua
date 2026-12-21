@@ -579,6 +579,26 @@ func (r reader) DeniedStep(ctx context.Context, runID uuid.UUID, clientCallID st
 	return r.Step(ctx, runID, call.Seq)
 }
 
+// DeniedCall returns the pass of the call with this id, and the seq of the run's step for which
+// it was denied.
+func (r reader) DeniedCall(ctx context.Context, runID uuid.UUID, clientCallID string) (passID string, seq int64, err error) {
+	call, err := r.q.GetDeniedCall(ctx, enginesqlite.GetDeniedCallParams{RunID: runID, ClientCallID: clientCallID})
+	if err != nil {
+		return "", 0, rowErr(err, fmt.Sprintf("denied call %q of run %s", clientCallID, runID))
+	}
+	return call.PassID, call.Seq, nil
+}
+
+// DropDeniedCall takes back DenyCall for a call that got the outcome of the step after all, or
+// the step itself. It changes nothing for a call that was not denied.
+func (t *Tx) DropDeniedCall(ctx context.Context, runID uuid.UUID, clientCallID string) error {
+	err := t.q.DeleteDeniedCall(ctx, enginesqlite.DeleteDeniedCallParams{RunID: runID, ClientCallID: clientCallID})
+	if err != nil {
+		return fmt.Errorf("drop the denial of call %q of run %s: %w", clientCallID, runID, err)
+	}
+	return nil
+}
+
 // RunningExecutors returns the executors that have a running write step.
 func (t *Tx) RunningExecutors(ctx context.Context) ([]string, error) {
 	ids, err := t.q.ListRunningExecutors(ctx)

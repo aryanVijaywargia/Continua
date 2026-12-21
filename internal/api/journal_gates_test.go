@@ -187,3 +187,31 @@ func TestWaitGate(t *testing.T) {
 	f.server.engine.Stop()
 	assert.Equal(t, http.StatusNoContent, call(f.router, http.MethodGet, "/v1/gates/"+pending.Id+"/wait", "").Code)
 }
+
+// A caller holds its call with claimCall: 204 while the gate is pending, and then the answer of
+// the decision.
+func TestClaimCall(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	calls := "/v1/runs/" + run.Id.String() + "/calls"
+	postOK[CallBeginResponse](t, f, calls+":begin", beginBody("c1", `{"pr":1}`))
+	postOK[RunStep](t, f, calls+"/1:complete", `{"client_call_id":"c1","error":"connection reset","outcome_unknown":true}`)
+	waiting := postOK[CallBeginResponse](t, f, calls+":begin", beginBody("c2", `{"pr":1}`))
+	require.Equal(t, CallActionWait, waiting.Action)
+
+	claim := calls + "/1:claim"
+	body := `{"client_call_id":"c2","executor_id":"shim-1","wait_ms":0}`
+	assert.Equal(t, http.StatusNoContent, call(f.router, http.MethodPost, claim, body).Code)
+	refused := call(f.router, http.MethodPost, claim, `{"client_call_id":"c2","executor_id":"shim-1","wait_ms":55001}`)
+	assert.Equal(t, http.StatusBadRequest, refused.Code)
+	refused = call(f.router, http.MethodPost, claim, `{"client_call_id":"c9","executor_id":"shim-1","wait_ms":0}`)
+	assert.Equal(t, http.StatusConflict, refused.Code)
+	assert.Equal(t, "call_not_held", decodeJSONBody[Error](t, refused).Code)
+
+	postOK[Gate](t, f, "/v1/gates/"+waiting.Gate.Id+"/decision", `{"decision_id":"d1","verdict":"reject","comment":"no"}`)
+	denied := postOK[CallBeginResponse](t, f, claim, body)
+	assert.Equal(t, CallActionDeny, denied.Action)
+	assert.Contains(t, *denied.Reason, "no")
+	assert.Equal(t, GateVerdictReject, denied.Gate.Decision.Verdict)
+}

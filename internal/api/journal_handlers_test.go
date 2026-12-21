@@ -36,7 +36,6 @@ func TestEngineV2RoutesAnswerNotImplemented(t *testing.T) {
 	run := "/v1/runs/" + uuid.NewString()
 
 	routes := []struct{ method, path, operation string }{
-		{http.MethodPost, run + "/calls/7:claim", "claimCall"},
 		{http.MethodGet, run + "/undo", "getUndoPlan"},
 		{http.MethodPost, run + "/undo", "undoRun"},
 		{http.MethodPost, run + "/undo/7:done", "markUndoDone"},

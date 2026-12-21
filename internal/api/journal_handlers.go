@@ -40,10 +40,6 @@ func writeNotImplemented(w http.ResponseWriter, operationID string) {
 		"Engine v2 does not implement "+operationID+" yet.")
 }
 
-func (*Server) ClaimCall(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
-	writeNotImplemented(w, "claimCall")
-}
-
 func (*Server) GetUndoPlan(w http.ResponseWriter, _ *http.Request, _ RunId, _ GetUndoPlanParams) {
 	writeNotImplemented(w, "getUndoPlan")
 }

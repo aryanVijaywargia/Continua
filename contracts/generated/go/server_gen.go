@@ -1317,6 +1317,10 @@ type CallBeginRequest struct {
 type CallBeginResponse struct {
 	Action CallAction `json:"action"`
 
+	// Diverged For `replay`. True when the step has a `step_name` and ran with other arguments than
+	// this call has. A caller that sees it warns: the name can stand for two steps.
+	Diverged *bool `json:"diverged,omitempty"`
+
 	// EffectiveArgs For `execute`. The arguments to send upstream; a human may have edited them at a gate.
 	EffectiveArgs interface{} `json:"effective_args,omitempty"`
 	Gate          *Gate       `json:"gate,omitempty"`
@@ -1357,8 +1361,11 @@ type CallBeginResponse struct {
 
 // CallClaimRequest defines model for CallClaimRequest.
 type CallClaimRequest struct {
-	// ClientCallId The caller that began the step, or that adopted its gate
+	// ClientCallId The call that got `wait` for the step
 	ClientCallId string `json:"client_call_id"`
+
+	// ExecutorId The attached executor of the caller, which runs the call after an approval
+	ExecutorId string `json:"executor_id"`
 
 	// WaitMs How long to wait for a decision, in milliseconds
 	WaitMs *int `json:"wait_ms,omitempty"`
@@ -4793,7 +4800,7 @@ type ServerInterface interface {
 	// Abandon a call before it goes upstream
 	// (POST /v1/runs/{id}/calls/{seq}:abandon)
 	AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
-	// Wait for the decision on a call's gate and claim it (not implemented yet)
+	// Wait for the decision on a call's gate and claim it
 	// (POST /v1/runs/{id}/calls/{seq}:claim)
 	ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
 	// Record the result of a call
@@ -5279,7 +5286,7 @@ func (_ Unimplemented) AbandonCall(w http.ResponseWriter, r *http.Request, id Ru
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Wait for the decision on a call's gate and claim it (not implemented yet)
+// Wait for the decision on a call's gate and claim it
 // (POST /v1/runs/{id}/calls/{seq}:claim)
 func (_ Unimplemented) ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
 	w.WriteHeader(http.StatusNotImplemented)

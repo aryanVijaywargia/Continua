@@ -252,6 +252,9 @@ ON CONFLICT (run_id, client_call_id) DO NOTHING;
 -- name: GetDeniedCall :one
 SELECT * FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?;
 
+-- name: DeleteDeniedCall :exec
+DELETE FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?;
+
 -- name: GetReplayHit :one
 -- The oldest step of the replay set with an outcome for the call, which no step of the replay
 -- run consumed: none has it as its source_seq. (A count, because sqlc does not see the

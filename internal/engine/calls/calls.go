@@ -328,7 +328,8 @@ func begin(
 }
 
 // value returns the value that the caller needs: the arguments to send, or the recorded
-// result. It reads a large one after the transaction.
+// result. It reads a large one after the transaction. input is the arguments of the call when
+// the caller sent them, else nil.
 func value(
 	ctx context.Context, engine *supervisor.Supervisor, a *Answer, input *journal.PreparedPayload,
 ) (json.RawMessage, error) {
@@ -344,10 +345,10 @@ func value(
 	case ActionWait, ActionDeny:
 		return nil, nil
 	}
-	switch ref.SHA256 {
-	case "":
+	switch {
+	case ref.SHA256 == "":
 		return ref.Value, nil
-	case input.SHA256():
+	case input != nil && ref.SHA256 == input.SHA256():
 		return input.Value(), nil
 	}
 	reads, err := engine.Journal(ctx)
