@@ -776,7 +776,7 @@ type AIEntityKind string
 
 // AIKey defines model for AIKey.
 type AIKey struct {
-	// Last4 The last 4 characters of the key. A key of 8 characters or fewer shows none.
+	// Last4 The last 4 characters of the key. A key of 8 characters or fewer shows none. In the list of the providers, a key in the OS keychain shows none until the server has read it once since its start.
 	Last4 *string `json:"last4,omitempty"`
 	Set   bool    `json:"set"`
 
@@ -798,6 +798,43 @@ type AIProviderInfo struct {
 
 	// NeedsKey Whether the provider needs an API key. A local or custom server can take one.
 	NeedsKey bool `json:"needs_key"`
+}
+
+// AIProviderKey defines model for AIProviderKey.
+type AIProviderKey struct {
+	ApiKey AIKey `json:"api_key"`
+
+	// Chat Whether the chat model uses this key, or needs one here.
+	Chat bool `json:"chat"`
+
+	// EnvVar The variable that holds the key, when it comes from the environment.
+	EnvVar   *string `json:"env_var,omitempty"`
+	Provider string  `json:"provider"`
+
+	// Semantic Whether the semantic search is on and uses this key, or needs one here.
+	Semantic bool `json:"semantic"`
+
+	// Server The scheme, host and port that the key is for, when the provider has a key for each server; else empty.
+	Server string `json:"server"`
+}
+
+// AIProviderKeyUpdate defines model for AIProviderKeyUpdate.
+type AIProviderKeyUpdate struct {
+	// ApiKey The new key; empty deletes the stored one.
+	ApiKey *string `json:"api_key,omitempty"`
+
+	// BaseUrl The endpoint that the key is for. Only a provider without a default `base_url` takes it, and needs it.
+	BaseUrl *string `json:"base_url,omitempty"`
+}
+
+// AIProviders defines model for AIProviders.
+type AIProviders struct {
+	// EnvChatKey Whether `CONTINUA_AI_API_KEY` is set. It is the key of the chat model, whatever its provider, and wins over the other keys there.
+	EnvChatKey bool `json:"env_chat_key"`
+
+	// Keys The keys, in the order of the `providers`. A provider without a default `base_url` has one for each server.
+	Keys      []AIProviderKey  `json:"keys"`
+	Providers []AIProviderInfo `json:"providers"`
 }
 
 // AIRun defines model for AIRun.
@@ -3996,6 +4033,9 @@ type StepSeq = int64
 // AIBodyTooLarge defines model for AIBodyTooLarge.
 type AIBodyTooLarge = Error
 
+// AIKeychain defines model for AIKeychain.
+type AIKeychain = Error
+
 // AINotFound defines model for AINotFound.
 type AINotFound = Error
 
@@ -4427,6 +4467,9 @@ type GetUndoPlanParams struct {
 // OTLPTracesJSONBody defines parameters for OTLPTraces.
 type OTLPTracesJSONBody = openapi_types.File
 
+// SetAIProviderKeyJSONRequestBody defines body for SetAIProviderKey for application/json ContentType.
+type SetAIProviderKeyJSONRequestBody = AIProviderKeyUpdate
+
 // UpdateAISemanticJSONRequestBody defines body for UpdateAISemantic for application/json ContentType.
 type UpdateAISemanticJSONRequestBody = AISemanticSettingsUpdate
 
@@ -4698,6 +4741,15 @@ func (a EngineWaitState) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// List the model providers and their API keys
+	// (GET /api/ai/providers)
+	GetAIProviders(w http.ResponseWriter, r *http.Request)
+	// Compare the list of keys with the OS keychain
+	// (POST /api/ai/providers/check)
+	CheckAIProviders(w http.ResponseWriter, r *http.Request)
+	// Set or delete the API key of one provider
+	// (PUT /api/ai/providers/{provider}/key)
+	SetAIProviderKey(w http.ResponseWriter, r *http.Request, provider string)
 	// Cancel an AI run
 	// (POST /api/ai/runs/{id}/cancel)
 	CancelAIRun(w http.ResponseWriter, r *http.Request, id AIRunId, params CancelAIRunParams)
@@ -4964,6 +5016,24 @@ type ServerInterface interface {
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
 
 type Unimplemented struct{}
+
+// List the model providers and their API keys
+// (GET /api/ai/providers)
+func (_ Unimplemented) GetAIProviders(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Compare the list of keys with the OS keychain
+// (POST /api/ai/providers/check)
+func (_ Unimplemented) CheckAIProviders(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Set or delete the API key of one provider
+// (PUT /api/ai/providers/{provider}/key)
+func (_ Unimplemented) SetAIProviderKey(w http.ResponseWriter, r *http.Request, provider string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
 
 // Cancel an AI run
 // (POST /api/ai/runs/{id}/cancel)
@@ -5495,6 +5565,77 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetAIProviders operation middleware
+func (siw *ServerInterfaceWrapper) GetAIProviders(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAIProviders(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckAIProviders operation middleware
+func (siw *ServerInterfaceWrapper) CheckAIProviders(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckAIProviders(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetAIProviderKey operation middleware
+func (siw *ServerInterfaceWrapper) SetAIProviderKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetAIProviderKey(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // CancelAIRun operation middleware
 func (siw *ServerInterfaceWrapper) CancelAIRun(w http.ResponseWriter, r *http.Request) {
@@ -8977,6 +9118,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/ai/providers", wrapper.GetAIProviders)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/providers/check", wrapper.CheckAIProviders)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/ai/providers/{provider}/key", wrapper.SetAIProviderKey)
+	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/ai/runs/{id}/cancel", wrapper.CancelAIRun)
 	})

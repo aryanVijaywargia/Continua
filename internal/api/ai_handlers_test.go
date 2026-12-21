@@ -1,10 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,6 +102,7 @@ func TestAIRoutesFollowTheTwoFlags(t *testing.T) {
 			router := newAIRouter(t, s, cfg.AI, "")
 
 			assert.Equal(t, tt.want, serveAI(t, router, http.MethodGet, "/api/ai/settings", "").Code)
+			assert.Equal(t, tt.want, serveAI(t, router, http.MethodGet, "/api/ai/providers", "").Code)
 			assert.Equal(t, tt.want == http.StatusOK, serveAI(t, router, http.MethodPost, "/api/ai/settings/test", "").Code != http.StatusNotFound)
 			var health HealthResponse
 			require.NoError(t, json.Unmarshal(serveAI(t, router, http.MethodGet, "/api/health", "").Body.Bytes(), &health))
@@ -343,4 +347,79 @@ func TestAIStartsOnTheFirstAIRequest(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, serveAI(t, router, http.MethodGet, "/api/ai/settings", "").Code)
 	assert.Positive(t, counter.calls.Load())
+}
+
+// A provider that is not the selected one can get a key, and no answer or log line holds it.
+func TestAIProviderKeys(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	router := newAIRouter(t, testutil.NewStore(t), config.AIConfig{Enabled: true}, "")
+	const key = "sk-mistral-0123456789"
+	keysOf := func(rec *httptest.ResponseRecorder) []AIProviderKey {
+		t.Helper()
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.NotContains(t, rec.Body.String(), key)
+		return decodeJSONBody[AIProviders](t, rec).Keys
+	}
+
+	rec := serveAI(t, router, http.MethodGet, "/api/ai/providers", "")
+	assert.Contains(t, rec.Body.String(), `"keys":[]`)
+	assert.Len(t, decodeJSONBody[AIProviders](t, rec).Providers, len(llm.Specs()))
+
+	keychain, last4 := AIKeySource("keychain"), "6789"
+	want := []AIProviderKey{{Provider: "mistral", ApiKey: AIKey{Set: true, Source: &keychain, Last4: &last4}}}
+	assert.Equal(t, want, keysOf(serveAI(t, router, http.MethodPut, "/api/ai/providers/mistral/key", `{"api_key":"`+key+`"}`)))
+	settings := decodeJSONBody[AISettings](t, serveAI(t, router, http.MethodGet, "/api/ai/settings", ""))
+	assert.Empty(t, settings.Provider, "the key selects no provider")
+
+	for _, tt := range []struct {
+		name, provider, body string
+		edit                 func(*http.Request)
+		status               int
+		code                 string
+	}{
+		{name: "unknown provider", provider: "acme", body: `{"api_key":"` + key + `"}`, status: http.StatusBadRequest, code: "invalid_setting"},
+		{name: "no base URL", provider: "azure", body: `{"api_key":"` + key + `"}`, status: http.StatusBadRequest, code: "invalid_setting"},
+		{name: "no key", provider: "mistral", body: `{}`, status: http.StatusBadRequest, code: "invalid_setting"},
+		{name: "a key of the environment", provider: "openai", body: `{"api_key":""}`, status: http.StatusConflict, code: "set_by_env"},
+		{name: "another machine", provider: "mistral", body: `{"api_key":""}`,
+			edit: func(r *http.Request) { r.RemoteAddr = "192.0.2.10:40000" }, status: http.StatusForbidden, code: "remote_change"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("OPENAI_API_KEY", "sk-of-the-environment")
+			edit := []func(*http.Request){}
+			if tt.edit != nil {
+				edit = append(edit, tt.edit)
+			}
+			rec := serveAI(t, router, http.MethodPut, "/api/ai/providers/"+tt.provider+"/key", tt.body, edit...)
+			assert.Equal(t, tt.status, rec.Code)
+			assert.Contains(t, rec.Body.String(), tt.code)
+			assert.NotContains(t, rec.Body.String(), key)
+		})
+	}
+
+	require.NoError(t, keyring.Delete("continua", "mistral"))
+	require.NoError(t, keyring.Set("continua", "deepseek", "sk-deepseek-456789"))
+	assert.Equal(t, want, keysOf(serveAI(t, router, http.MethodGet, "/api/ai/providers", "")), "the list reads no keychain")
+	want[0].Provider = "deepseek"
+	assert.Equal(t, want, keysOf(serveAI(t, router, http.MethodPost, "/api/ai/providers/check", "")))
+
+	keyring.MockInitWithError(errors.New("locked"))
+	t.Cleanup(keyring.MockInit)
+	for _, request := range [][3]string{
+		{http.MethodPost, "/api/ai/providers/check", ""},
+		{http.MethodPut, "/api/ai/providers/deepseek/key", `{"api_key":""}`},
+		{http.MethodPut, "/api/ai/providers/deepseek/key", `{"api_key":""}`},
+	} {
+		rec = serveAI(t, router, request[0], request[1], request[2])
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Contains(t, rec.Body.String(), "keychain_failed")
+	}
+	assert.Equal(t, want, keysOf(serveAI(t, router, http.MethodGet, "/api/ai/providers", "")), "the keychain still has the key")
+
+	keyring.MockInit()
+	assert.Empty(t, keysOf(serveAI(t, router, http.MethodPut, "/api/ai/providers/deepseek/key", `{"api_key":""}`)))
+	assert.NotContains(t, logs.String(), key)
 }

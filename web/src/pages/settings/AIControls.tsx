@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId, type ReactNode, type RefObject } from 'react';
 import { Lock, ShieldAlert, X } from 'lucide-react';
-import { fetchProjects, type AISettings } from '../../api/client';
-import { PROVIDER_LABELS } from '../../components/ai/aiSetup';
+import { fetchProjects, type AIProviderKey, type AISettings } from '../../api/client';
+import { CHAT_KEY_ENV, PROVIDER_LABELS } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { Dialog } from '../../components/ui/Dialog';
 
@@ -12,11 +12,26 @@ function fieldClass(readOnly: boolean): string {
   }`;
 }
 
-/** The options of a provider select. */
-export function ProviderOptions({ providers }: { providers: AISettings['providers'] }) {
-  const options = (kind: 'hosted' | 'local' | 'custom') =>
+/**
+ * The options of a provider select: first the providers that have one of the keys. The key of
+ * CHAT_KEY_ENV does not count, because the chat model takes it for any provider and the semantic
+ * search only for one server.
+ */
+export function ProviderOptions({
+  keys = [],
+  providers,
+}: {
+  keys?: AIProviderKey[];
+  providers: AISettings['providers'];
+}) {
+  const ready = new Set(keys.filter((key) => key.api_key.set && key.env_var !== CHAT_KEY_ENV).map((key) => key.provider));
+  const options = (kind: 'ready' | 'hosted' | 'local' | 'custom') =>
     providers
-      .filter((p) => kind === (p.needs_key ? 'hosted' : p.base_url ? 'local' : 'custom'))
+      .filter(
+        (p) =>
+          kind ===
+          (ready.has(p.name) ? 'ready' : p.needs_key ? 'hosted' : p.base_url ? 'local' : 'custom')
+      )
       .map((p) => (
         <option key={p.name} value={p.name}>
           {PROVIDER_LABELS[p.name] ?? p.name}
@@ -25,6 +40,9 @@ export function ProviderOptions({ providers }: { providers: AISettings['provider
   return (
     <>
       <option value="">None</option>
+      {providers.some((p) => ready.has(p.name)) ? (
+        <optgroup label="Ready, with a key">{options('ready')}</optgroup>
+      ) : null}
       <optgroup label="Hosted, with your API key">{options('hosted')}</optgroup>
       <optgroup label="Local endpoint">{options('local')}</optgroup>
       <optgroup label="Custom endpoint">{options('custom')}</optgroup>

@@ -1,4 +1,4 @@
-package sqlite
+package filelock
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 )
 
 // lockFile takes an exclusive lock on the first byte of f, as the unix flock does on
-// the whole file: with wait false it fails with errLocked at once when another handle
+// the whole file: with wait false it fails with ErrLocked at once when another handle
 // holds the lock.
 func lockFile(f *os.File, wait bool) error {
 	flags := uint32(windows.LOCKFILE_EXCLUSIVE_LOCK)
@@ -17,7 +17,7 @@ func lockFile(f *os.File, wait bool) error {
 	}
 	err := windows.LockFileEx(windows.Handle(f.Fd()), flags, 0, 1, 0, new(windows.Overlapped))
 	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
-		return errLocked
+		return ErrLocked
 	}
 	return err
 }

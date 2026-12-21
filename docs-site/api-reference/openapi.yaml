@@ -2897,6 +2897,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
   /api/spans/search:
     post:
       operationId: searchSpans
@@ -2993,6 +2995,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
   /api/analytics/query:
     post:
       operationId: queryAnalytics
@@ -3716,6 +3720,119 @@ paths:
                 $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/AIBodyTooLarge'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
+  /api/ai/providers:
+    get:
+      operationId: getAIProviders
+      summary: List the model providers and their API keys
+      description: |
+        Returns the providers that the server supports, each key that the environment has or
+        that is stored, and a row without a key for a provider that is in use and has none. No
+        answer holds a key.
+
+        This does not read the OS keychain. The server notes in
+        `$CONTINUA_HOME/credentials.json` for which providers the keychain holds a key, without
+        the key. The note corrects itself each time that the server reads the key, and
+        `POST /api/ai/providers/check` corrects all of them.
+      tags:
+        - AI
+      responses:
+        '200':
+          description: The providers and the state of their keys
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIProviders'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/ai/providers/check:
+    post:
+      operationId: checkAIProviders
+      summary: Compare the list of keys with the OS keychain
+      description: |
+        Reads the OS keychain once for each provider, and for each server in the list, and
+        corrects the list. It finds a key that the list does not have, and drops one that is no
+        longer in the keychain. It does not find the key of a server of Azure OpenAI, Amazon
+        Bedrock or a custom endpoint that neither the list nor the settings name.
+      tags:
+        - AI
+      responses:
+        '200':
+          description: The providers and the state of their keys
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIProviders'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
+  /api/ai/providers/{provider}/key:
+    put:
+      operationId: setAIProviderKey
+      summary: Set or delete the API key of one provider
+      description: |
+        Stores the key as `PUT /api/ai/settings` does: in the OS keychain, or in
+        `$CONTINUA_HOME/credentials.json` (mode 0600) where no keychain exists. An empty
+        `api_key` deletes the stored key. The provider does not have to be the selected one,
+        and the request sends nothing to it.
+      tags:
+        - AI
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          description: The name of the provider, one of the `providers` of the list.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIProviderKeyUpdate'
+      responses:
+        '200':
+          description: The providers and the state of their keys
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIProviders'
+        '400':
+          description: An unknown provider, or a base URL that is missing or cannot be used, with code `invalid_setting`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - missing or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/AIRemoteChange'
+        '409':
+          description: The environment sets the key of this provider, with code `set_by_env`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/AIBodyTooLarge'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
   /api/ai/semantic:
     get:
       operationId: getAISemantic
@@ -3801,6 +3918,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
   /api/ai/semantic/index:
     delete:
       operationId: deleteAISemanticIndex
@@ -3888,6 +4007,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/AIKeychain'
   /api/ai/threads:
     get:
       operationId: listAIThreads
@@ -4059,7 +4180,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: The server is stopping, with code `server_stopping`
+          description: |
+            The server is stopping, with code `server_stopping`, or the API key is in an OS
+            keychain that is locked or refuses access (`keychain_failed`)
           content:
             application/json:
               schema:
@@ -4160,6 +4283,12 @@ components:
             type: string
     AINotFound:
       description: The project has no such thread or run
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AIKeychain:
+      description: The API key is in an OS keychain that is locked or refuses access, with code `keychain_failed`. The key stays there and in the list of the providers
       content:
         application/json:
           schema:
@@ -4409,7 +4538,7 @@ components:
           description: 'Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.'
         last4:
           type: string
-          description: The last 4 characters of the key. A key of 8 characters or fewer shows none.
+          description: The last 4 characters of the key. A key of 8 characters or fewer shows none. In the list of the providers, a key in the OS keychain shows none until the server has read it once since its start.
     AICapabilities:
       type: object
       required:
@@ -4460,6 +4589,62 @@ components:
         embedding_model:
           type: string
           description: The embedding model that the semantic search uses when none is configured.
+    AIProviders:
+      type: object
+      required:
+        - providers
+        - keys
+        - env_chat_key
+      properties:
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIProviderInfo'
+        keys:
+          type: array
+          description: The keys, in the order of the `providers`. A provider without a default `base_url` has one for each server.
+          items:
+            $ref: '#/components/schemas/AIProviderKey'
+        env_chat_key:
+          type: boolean
+          description: Whether `CONTINUA_AI_API_KEY` is set. It is the key of the chat model, whatever its provider, and wins over the other keys there.
+    AIProviderKey:
+      type: object
+      required:
+        - provider
+        - server
+        - api_key
+        - chat
+        - semantic
+      properties:
+        provider:
+          type: string
+        server:
+          type: string
+          description: The scheme, host and port that the key is for, when the provider has a key for each server; else empty.
+        api_key:
+          $ref: '#/components/schemas/AIKey'
+        env_var:
+          type: string
+          description: The variable that holds the key, when it comes from the environment.
+        chat:
+          type: boolean
+          description: Whether the chat model uses this key, or needs one here.
+        semantic:
+          type: boolean
+          description: Whether the semantic search is on and uses this key, or needs one here.
+    AIProviderKeyUpdate:
+      type: object
+      required:
+        - api_key
+      properties:
+        api_key:
+          type: string
+          writeOnly: true
+          description: The new key; empty deletes the stored one.
+        base_url:
+          type: string
+          description: The endpoint that the key is for. Only a provider without a default `base_url` takes it, and needs it.
     AISemanticSettings:
       type: object
       required:

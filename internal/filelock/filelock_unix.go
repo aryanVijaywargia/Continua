@@ -1,6 +1,6 @@
 //go:build !windows
 
-package sqlite
+package filelock
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-// lockFile takes an exclusive flock on f. With wait false it fails with errLocked at
+// lockFile takes an exclusive flock on f. With wait false it fails with ErrLocked at
 // once when another open file holds the lock; with wait true it blocks until the lock
 // is free. A flock belongs to the open file, so two opens of one path conflict in one
 // process as well as across processes, and the OS drops the lock when the process
@@ -24,7 +24,7 @@ func lockFile(f *os.File, wait bool) error {
 		case errors.Is(err, syscall.EINTR):
 			continue
 		case errors.Is(err, syscall.EWOULDBLOCK):
-			return errLocked
+			return ErrLocked
 		}
 		return err
 	}
