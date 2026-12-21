@@ -2,6 +2,8 @@ package policy
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 )
@@ -20,6 +22,8 @@ const (
 	WarningVerdictNotEnforced = "verdict_not_enforced"
 	// WarningNoEffect is for a field that does nothing where it is.
 	WarningNoEffect = "no_effect"
+	// WarningIdempotentPattern is for idempotent on a pattern with a *.
+	WarningIdempotentPattern = "idempotent_pattern"
 	// WarningWriteWithoutUndo is for a write that runs with no approval and has no undo.
 	WarningWriteWithoutUndo = "write_without_undo"
 	// WarningIrreversibleAllowed is for a tool that runs with no approval and cannot be undone.
@@ -39,48 +43,87 @@ func Warnings(raw json.RawMessage) []Warning {
 		})
 	}
 	list = append(list, notEnforced("defaults", d.defaults.verdict)...)
+	comparisons := maxShadowComparisons
 	for _, s := range d.servers {
 		list = append(list, notEnforced(inside(s.place, "default"), s.defaults.verdict)...)
-		for _, rule := range s.rules {
-			if rule.err == nil {
-				list = append(list, s.lint(rule, d.defaults.over(builtIn))...)
+		for i, rule := range s.rules {
+			if rule.err != nil {
+				continue
 			}
+			list = append(list, notEnforced(rule.Place, rule.verdict)...)
+			if rule.Idempotent || len(rule.IgnoreArgs) > 0 {
+				list = append(list, s.lintFirstRuleFields(rule, shadowed(rule, s.rules[:i], &comparisons))...)
+			}
+			list = append(list, s.lintUndo(rule, d.defaults.over(builtIn))...)
 		}
 	}
 	return list
 }
 
-// lint returns the warnings about a rule of the server.
-func (s *server) lint(r *Rule, defaults settings) []Warning {
-	list := notEnforced(r.Place, r.verdict)
-	if len(r.IgnoreArgs) > 0 && s.name != SDKServer {
-		list = append(list, Warning{
-			WarningNoEffect, "Only the rules of the server sdk use ignore_args. A call of an MCP tool is matched by all its arguments.",
-			inside(r.Place, "ignore_args"),
-		})
+// maxShadowComparisons bounds the search for rules that never apply in one document. After it,
+// such a rule has no warning.
+const maxShadowComparisons = 1_000_000
+
+// shadowed reports whether earlier rules name all the tools of the rule: for each of its
+// patterns, one earlier pattern matches all that it matches. That is so when the earlier one
+// matches the text of the pattern, because only a * matches a *.
+func shadowed(r *Rule, earlier []*Rule, comparisons *int) bool {
+	return !slices.ContainsFunc(r.match, func(pattern string) bool {
+		for _, e := range earlier {
+			if *comparisons -= len(e.match); *comparisons < 0 {
+				return true
+			}
+			if e.match.matches(pattern) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// lintFirstRuleFields returns the warnings about idempotent and ignore_args, which come from the
+// first rule that names a tool, with any when.
+func (s *server) lintFirstRuleFields(r *Rule, shadowed bool) []Warning {
+	const never = " does nothing here: it comes only from the first rule that names a tool, and earlier rules name all the tools of this one."
+	var list []Warning
+	warn := func(code, field, message string) {
+		list = append(list, Warning{code, message, inside(r.Place, field)})
 	}
-	if r.Idempotent && r.when != nil {
-		list = append(list, Warning{
-			WarningNoEffect, "idempotent does nothing in a rule with a when. A call that may have run still waits on a gate.",
-			inside(r.Place, "idempotent"),
-		})
+	if len(r.IgnoreArgs) > 0 {
+		if s.name != SDKServer {
+			warn(WarningNoEffect, "ignore_args", "Only the rules of the server sdk use ignore_args. A call of an MCP tool is matched by all its arguments.")
+		} else if shadowed {
+			warn(WarningNoEffect, "ignore_args", "ignore_args"+never)
+		}
 	}
+	hasStar := slices.ContainsFunc(r.match, func(pattern string) bool { return strings.Contains(pattern, "*") })
+	switch {
+	case !r.Idempotent:
+	case shadowed:
+		warn(WarningNoEffect, "idempotent", "idempotent"+never)
+	case r.when != nil:
+		warn(WarningNoEffect, "idempotent", "idempotent does nothing in a rule with a when. A call that may have run still waits on a gate.")
+	case hasStar && r.effect != journal.StepEffectRead:
+		warn(WarningIdempotentPattern, "idempotent", "This works now, for each tool that the pattern names: a call that may have run is sent again "+
+			"without a gate, so a write can happen twice. Name only tools that are safe to send again.")
+	}
+	return list
+}
+
+// lintUndo returns the warnings about a write that runs without an approval.
+func (s *server) lintUndo(r *Rule, defaults settings) []Warning {
 	// In a trusted server, the hint of each tool says whether it is a write.
 	isWrite := r.effect == journal.StepEffectWrite || r.effect == "" && !s.trusted
 	if !isWrite || r.over(s.defaults.over(defaults)).verdict != VerdictAllow {
-		return list
+		return nil
 	}
 	switch string(r.Undo) {
 	case "":
-		list = append(list, Warning{
-			WarningWriteWithoutUndo, "The rule allows this write without an approval, and it has no undo.", r.Place,
-		})
+		return []Warning{{WarningWriteWithoutUndo, "The rule allows this write without an approval, and it has no undo.", r.Place}}
 	case undoIrreversible:
-		list = append(list, Warning{
-			WarningIrreversibleAllowed, "Nothing can undo this write, and the rule allows it without an approval.", r.Place,
-		})
+		return []Warning{{WarningIrreversibleAllowed, "Nothing can undo this write, and the rule allows it without an approval.", r.Place}}
 	}
-	return list
+	return nil
 }
 
 func notEnforced(place string, verdict Verdict) []Warning {

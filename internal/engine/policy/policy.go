@@ -15,7 +15,7 @@
 //
 // A comparison with a value that the arguments do not have, or that has another type than the
 // value of the rule, is neither true nor false. Then it is not known whether the rule applies,
-// and the call gets the stricter of the results with and without it (Decision.stricter). So a
+// and the call gets the strictest of the results with and without it (strictest). So a
 // call never escapes a rule that asks for an approval, and never gets a rule that allows more,
 // because an argument is missing or has another type. In all, a false comparison decides, and
 // in any, a true one: a missing value beside it changes nothing.

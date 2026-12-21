@@ -1,7 +1,9 @@
 package policy
 
 import (
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -9,35 +11,50 @@ import (
 // Path is a path in the arguments of a call: object keys (string) and array indexes (int).
 type Path []any
 
-// ParsePath parses the small JSONPath subset of the policy: "$" and then ".key" or "[n]", at
-// least once, such as "$.meta.request_id" or "$.items[0].nonce".
+// A key without quotes has letters, digits, _ and -. With another character, a path would look
+// as if it worked, and name a key that no call has.
+var (
+	pathKey   = regexp.MustCompile(`^\.([\pL\pM\pN_-]+)`)
+	pathIndex = regexp.MustCompile(`^\[(0|[1-9]\d*)\]`)
+)
+
+// ParsePath parses the small JSONPath subset of the policy: "$" and then ".key", "[n]" or
+// ["key"], at least once, such as "$.meta.request_id" or "$.items[0].nonce". The key in quotes
+// is a JSON string, for a key with a dot, a space or another character.
 func ParsePath(text string) (Path, error) {
 	rest, ok := strings.CutPrefix(text, "$")
 	var p Path
 	for ok && rest != "" {
-		switch rest[0] {
-		case '.':
-			end := strings.IndexAny(rest[1:], ".[") + 1
-			if end == 0 {
-				end = len(rest)
-			}
-			key := rest[1:end]
-			// A * is no key here: JSONPath has it for each key.
-			p, ok = append(p, key), key != "" && key != "*"
-			rest = rest[end:]
-		case '[':
-			end := strings.IndexByte(rest, ']')
-			index, err := strconv.Atoi(rest[1:max(end, 1)])
-			p, ok = append(p, index), end > 1 && err == nil && index >= 0
-			rest = rest[end+1:]
-		default:
-			ok = false
+		if key := pathKey.FindStringSubmatch(rest); key != nil {
+			p, rest = append(p, key[1]), rest[len(key[0]):]
+		} else if index := pathIndex.FindStringSubmatch(rest); index != nil {
+			n, err := strconv.Atoi(index[1])
+			p, rest, ok = append(p, n), rest[len(index[0]):], err == nil
+		} else {
+			var key string
+			key, rest, ok = cutQuotedKey(rest)
+			p = append(p, key)
 		}
 	}
 	if !ok || len(p) == 0 {
-		return nil, fmt.Errorf("%q is not an argument path such as $.key or $.list[0]", text)
+		return nil, fmt.Errorf(`%q is not an argument path such as $.key, $.list[0] or $["a key"]. `+
+			"A key with a character that is no letter, digit, _ or - needs the last form", text)
 	}
 	return p, nil
+}
+
+// cutQuotedKey cuts ["key"] from the start of text.
+func cutQuotedKey(text string) (key, rest string, ok bool) {
+	quoted, ok := strings.CutPrefix(text, "[")
+	if !ok || !strings.HasPrefix(quoted, `"`) {
+		return "", "", false
+	}
+	decoder := json.NewDecoder(strings.NewReader(quoted))
+	if decoder.Decode(&key) != nil {
+		return "", "", false
+	}
+	rest, ok = strings.CutPrefix(quoted[decoder.InputOffset():], "]")
+	return key, rest, ok
 }
 
 // lookup returns the value at the path in v, a value that a json.Decoder decoded.

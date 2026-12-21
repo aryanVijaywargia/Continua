@@ -150,6 +150,12 @@ func TestPathsAndArguments(t *testing.T) {
 		{"$.a[2]", `{"a": [1]}`, unknown},
 		{"$.a.b", `{"a": 1}`, unknown},
 		{"$.a", `{"A": 1}`, unknown},
+		{"$.dry-run_2.é", `{"dry-run_2": {"é": 1}}`, holds},
+		{`$["dry.run"]`, `{"dry.run": 1}`, holds},
+		{`$["dry.run"]`, `{"dry": {"run": 1}}`, unknown},
+		{`$.a["b [c]\"\u00e9"][0].d`, `{"a": {"b [c]\"é": [{"d": 1}]}}`, holds},
+		{`$["force "]`, `{"force": 1}`, unknown},
+		{`$[""]`, `{"": 1}`, holds},
 		// Arguments that are no object have no key.
 		{"$.a", `null`, unknown},
 		{"$.a", `[1]`, unknown},
@@ -164,7 +170,9 @@ func TestPathsAndArguments(t *testing.T) {
 
 func TestParsePathRefuses(t *testing.T) {
 	t.Parallel()
-	for _, invalid := range []string{"", "$", "a", "$.", "$..a", "$a", "$[]", "$[-1]", "$[x]", "$[1", "$.a[1]b", "$.*", "$.a[*]", "$['a']"} {
+	for _, invalid := range []string{"", "$", "a", "$.", "$..a", "$a", "$[]", "$[-1]", "$[x]", "$[1", "$.a[1]b", "$.*", "$.a[*]", "$['a']",
+		"$.force ", " $.force", `$."dry.run"`, "$.'force'", "$.opts*", "$.a]", "$.a b", "$.a\u200b", "$.a$b", "$.a|b", "$[01]", "$[+1]", "$[-0]", "$[ 1]", "$[1 ]",
+		"$[99999999999999999999]", `$["a"`, `$["a]`, `$["a"b]`, `$["a" ]`, `$[ "a"]`, `$["a\q"]`, `$["a","b"]`, `$.["a"]`, `$["a"]b`} {
 		_, err := policy.ParsePath(invalid)
 		assert.Error(t, err, invalid)
 	}
@@ -230,11 +238,11 @@ func TestFirstMatchAndDefaults(t *testing.T) {
 	}{
 		{
 			"a rule without a verdict has the default of its server", "github", "get_issue", `{}`,
-			policy.Decision{Verdict: policy.VerdictAllow, Effect: read, GateTimeout: time.Hour, OnTimeout: deny}, "servers.github.tools[0]",
+			policy.Decision{Verdict: policy.VerdictAllow, Effect: read}, "servers.github.tools[0]",
 		},
 		{
 			"the first rule wins", "github", "merge", `{"base": "main", "force": 1}`,
-			policy.Decision{Verdict: policy.VerdictDeny, Effect: write, GateTimeout: time.Hour, OnTimeout: deny}, "servers.github.tools[1]",
+			policy.Decision{Verdict: policy.VerdictDeny, Effect: write}, "servers.github.tools[1]",
 		},
 		{
 			"a rule with a when that does not hold does not match", "github", "merge", `{"base": "dev", "force": 1}`,
@@ -243,11 +251,11 @@ func TestFirstMatchAndDefaults(t *testing.T) {
 		},
 		{
 			"a later rule", "github", "close", `{}`,
-			policy.Decision{Verdict: policy.VerdictAllow, Effect: write, GateTimeout: time.Hour, OnTimeout: deny}, "servers.github.tools[4]",
+			policy.Decision{Verdict: policy.VerdictAllow, Effect: write}, "servers.github.tools[4]",
 		},
 		{
 			"no rule: the default of the server over defaults", "github", "create", `{}`,
-			policy.Decision{Verdict: policy.VerdictAllow, Effect: write, GateTimeout: time.Hour, OnTimeout: deny}, "",
+			policy.Decision{Verdict: policy.VerdictAllow, Effect: write}, "",
 		},
 		{
 			"a server that says nothing", "payments", "refund", `{}`,
@@ -263,7 +271,7 @@ func TestFirstMatchAndDefaults(t *testing.T) {
 		},
 		{
 			"the place of a server with a dot", "my.server", "x", `{}`,
-			policy.Decision{Verdict: policy.VerdictDeny, Effect: write, GateTimeout: 2 * time.Hour, OnTimeout: deny}, `servers["my.server"].tools[0]`,
+			policy.Decision{Verdict: policy.VerdictDeny, Effect: write}, `servers["my.server"].tools[0]`,
 		},
 	}
 	d := parse(t, ladder)
@@ -277,7 +285,7 @@ func TestFirstMatchAndDefaults(t *testing.T) {
 		})
 	}
 	got := evaluate(t, parse(t, `{}`), &policy.Call{Server: "s", Tool: "x"})
-	assert.Equal(t, policy.Decision{Verdict: policy.VerdictAllow, Effect: write, GateTimeout: 24 * time.Hour, OnTimeout: deny}, got,
+	assert.Equal(t, policy.Decision{Verdict: policy.VerdictAllow, Effect: write}, got,
 		"the built-in default")
 }
 
@@ -292,20 +300,20 @@ func TestARuleThatMayApplyNeverWeakensTheDecision(t *testing.T) {
 	}{
 		{
 			"an approval in place of the deny of the server", `{"default": {"verdict": "deny"}, "tools": [{"match": "x", "verdict": "require_approval", ` + when + `}]}`,
-			policy.Decision{Verdict: policy.VerdictDeny, Effect: journal.StepEffectWrite, GateTimeout: 24 * time.Hour, OnTimeout: journal.GateTimeoutDeny}, "",
+			policy.Decision{Verdict: policy.VerdictDeny, Effect: journal.StepEffectWrite}, "",
 		},
 		{
 			"an approval in place of an allow", `{"tools": [{"match": "x", "verdict": "require_approval", "gate_timeout": "1h", "on_timeout": "allow", ` + when + `}]}`,
-			policy.Decision{Verdict: policy.VerdictRequireApproval, Effect: journal.StepEffectWrite, GateTimeout: time.Hour, OnTimeout: journal.GateTimeoutDeny},
+			policy.Decision{Verdict: policy.VerdictRequireApproval, Effect: journal.StepEffectWrite, GateTimeout: time.Hour, OnTimeout: journal.GateTimeoutAllow},
 			"servers.s.tools[0]",
 		},
 		{
 			"a read", `{"tools": [{"match": "x", "effect": "read", ` + when + `}]}`,
-			policy.Decision{Verdict: policy.VerdictAllow, Effect: journal.StepEffectWrite, GateTimeout: 24 * time.Hour, OnTimeout: journal.GateTimeoutDeny}, "",
+			policy.Decision{Verdict: policy.VerdictAllow, Effect: journal.StepEffectWrite}, "",
 		},
 		{
 			"two such rules", `{"tools": [{"match": "x", "verdict": "require_approval", ` + when + `}, {"match": "x", "verdict": "deny", ` + when + `}, {"match": "x"}]}`,
-			policy.Decision{Verdict: policy.VerdictDeny, Effect: journal.StepEffectWrite, GateTimeout: 24 * time.Hour, OnTimeout: journal.GateTimeoutDeny},
+			policy.Decision{Verdict: policy.VerdictDeny, Effect: journal.StepEffectWrite},
 			"servers.s.tools[1]",
 		},
 	}
@@ -396,6 +404,7 @@ func TestParseNamesThePlaceOfEachProblem(t *testing.T) {
 		{rule(`"when": {"all": [{"path": "$.a", "op": "exists"}], "any": [{"path": "$.a", "op": "exists"}]}`), at + "when", "use one of them"},
 		{rule(`"when": {"all": [{"path": "$.a", "op": "exists"}], "op": "exists"}`), at + "when.op", "unknown field"},
 		{rule(`"when": {"all": [{"any": []}]}`), at + "when.all[0].any", "unknown field"},
+		{rule(`"when": {"path": "$.force ", "op": "exists"}`), at + "when.path", `$["a key"]`},
 		{rule(`"when": {"path": "$.a", "op": "=", "value": 1}`), at + "when.op", "must be one of ==, !=, >"},
 		{rule(`"when": {"path": "a", "op": "==", "value": 1}`), at + "when.path", "is not an argument path"},
 		{rule(`"when": {"path": "$.a", "op": "=="}`), at + "when", "needs value"},
@@ -418,6 +427,8 @@ func TestParseNamesThePlaceOfEachProblem(t *testing.T) {
 		{rule(`"undo": {"manual": "a", "args": {}}`), at + "undo", "must be"},
 		{rule(`"undo": {"tool": "close"}`), at + "undo", "needs args"},
 		{rule(`"undo": {"tool": "close", "args": []}`), at + "undo.args", "must be an object"},
+		{rule(`"undo": {"tool": "close", "args": {"a": 1, "a": 2}}`), at + "undo.args.a", "is there twice"},
+		{rule(`"undo": {"tool": "close", "args": {"l": [1, {"b": {}, "c.d": [], "b": 1}], "b": 1}}`), at + "undo.args.l[1].b", "is there twice"},
 		{rule(`"undo": {"tool": "close", "args": {}, "sever": "a"}`), at + "undo.sever", "unknown field"},
 	}
 	for _, tt := range tests {
@@ -429,6 +440,20 @@ func TestParseNamesThePlaceOfEachProblem(t *testing.T) {
 		require.ErrorIs(t, err, policy.ErrInvalid)
 		assert.Equal(t, tt.place, invalid.Problems[0].Place, tt.doc)
 		assert.Contains(t, invalid.Problems[0].Message, tt.message, tt.doc)
+	}
+
+	// One mistake is one problem.
+	for _, doc := range []string{
+		`{"servers": {"s": {"tools": [null]}}}`, rule(`"when": null`), rule(`"when": {"all": [1]}`),
+		rule(`"when": {"path": "$.a", "op": "=", "value": 1}`), rule(`"when": {"path": "$.a", "op": "is", "value": "b"}`),
+		rule(`"when": {"path": "$.a", "op": "contains", "value": [1, "a"]}`), rule(`"when": {"path": "$.a", "value": "b"}`),
+		rule(`"when": {"path": "$.a", "op": "in", "value": [null, 1, 2]}`), rule(`"undo": {"tool": "close", "args": []}`),
+	} {
+		var invalid *policy.InvalidError
+		_, err := policy.Parse(json.RawMessage(doc))
+		if assert.ErrorAs(t, err, &invalid, doc) {
+			assert.Len(t, invalid.Problems, 1, "%s: %v", doc, err)
+		}
 	}
 
 	_, err := policy.Parse(json.RawMessage(`{"severs": {}, "defaults": {"verdict": "no"}}`))
@@ -480,6 +505,7 @@ func TestAStoredDocumentWithAProblem(t *testing.T) {
 			{"match": "[", "verdict": "allow"},
 			{"match": "*", "verdict": "allow"}
 		]},
+		"twice": {"tools": [{"match": "a", "match": "b", "verdict": "deny"}, {"match": "*"}]},
 		"broken": {"default": {"verdict": "ask"}, "tools": [{"match": "a"}]}
 	}}`))
 	require.NoError(t, err)
@@ -488,6 +514,8 @@ func TestAStoredDocumentWithAProblem(t *testing.T) {
 		{"s", "b", "servers.s.tools[1].verdict"},
 		{"s", "c", ""},
 		{"s", "d", "servers.s.tools[3].match"},
+		{"twice", "a", "servers.twice.tools[0].match: is there twice"},
+		{"twice", "b", "servers.twice.tools[0].match: is there twice"},
 		{"broken", "a", "servers.broken.default.verdict"},
 		{"other", "a", ""},
 	} {
@@ -511,6 +539,7 @@ func TestWarnings(t *testing.T) {
 		noEffect     = policy.WarningNoEffect
 		noUndo       = policy.WarningWriteWithoutUndo
 		irreversible = policy.WarningIrreversibleAllowed
+		pattern      = policy.WarningIdempotentPattern
 	)
 	const when = `"when": {"path": "$.a", "op": "exists"}`
 	for _, tt := range []struct {
@@ -531,6 +560,21 @@ func TestWarnings(t *testing.T) {
 		{rule(`"effect": "read", "idempotent": true, ` + when), []string{noEffect + " servers.s.tools[0].idempotent"}},
 		{`{"servers": {"sdk": {"tools": [{"match": "x", "effect": "read", "ignore_args": ["$.a"], "idempotent": true}]}}}`, nil},
 		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "x"}, {"match": "y", "effect": "write"}]}}}`, []string{noUndo + " servers.s.tools[1]"}},
+		// idempotent works at once.
+		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "get|a*", "idempotent": true}]}}}`, []string{pattern + " servers.s.tools[0].idempotent"}},
+		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "get|set", "idempotent": true}]}}}`, nil},
+		{`{"servers": {"s": {"tools": [{"match": "*", "effect": "read", "idempotent": true}]}}}`, nil},
+		// Only the first rule that names a tool gives idempotent and ignore_args.
+		{
+			`{"servers": {"sdk": {"tools": [
+				{"match": "a*", "effect": "read", ` + when + `},
+				{"match": "b|c", "effect": "read"},
+				{"match": "ab*|b|a", "effect": "read", "idempotent": true, "ignore_args": ["$.a"]},
+				{"match": "a|d", "effect": "read", "idempotent": true, "ignore_args": ["$.a"]},
+				{"match": "b*", "effect": "read", "idempotent": true}
+			]}}}`,
+			[]string{noEffect + " servers.sdk.tools[2].ignore_args", noEffect + " servers.sdk.tools[2].idempotent"},
+		},
 		{rule(`"verdict": "ask"`), []string{policy.WarningInvalid + " servers.s.tools[0].verdict"}},
 		{`[]`, []string{policy.WarningInvalid + " "}},
 	} {
@@ -544,4 +588,35 @@ func TestWarnings(t *testing.T) {
 	}
 	warnings := policy.Warnings(json.RawMessage(rule(`"verdict": "deny"`)))
 	assert.Contains(t, warnings[0].Message, "does not enforce it yet")
+}
+
+func TestTheSizeOfADocument(t *testing.T) {
+	t.Parallel()
+	size := func(n int) json.RawMessage {
+		const empty = `{"servers":{"":{}}}`
+		return json.RawMessage(`{"servers":{"` + strings.Repeat("s", n-len(empty)) + `":{}}}`)
+	}
+	_, err := policy.Parse(size(policy.MaxDocumentBytes))
+	require.NoError(t, err)
+	_, err = policy.Parse(size(policy.MaxDocumentBytes + 1))
+	require.ErrorIs(t, err, policy.ErrInvalid)
+	assert.ErrorContains(t, err, "over the limit of 1 MiB")
+}
+
+// The search for rules that never apply stays short for the largest document.
+func TestWarningsOfALargeDocument(t *testing.T) {
+	t.Parallel()
+	const rules = 20_000
+	var doc strings.Builder
+	doc.WriteString(`{"servers":{"s":{"tools":[`)
+	for i := range rules {
+		if i > 0 {
+			doc.WriteByte(',')
+		}
+		fmt.Fprintf(&doc, `{"match":"*%d","idempotent":true}`, i)
+	}
+	doc.WriteString(`]}}}`)
+	start := time.Now()
+	assert.GreaterOrEqual(t, len(policy.Warnings(json.RawMessage(doc.String()))), rules)
+	assert.Less(t, time.Since(start), 20*time.Second)
 }

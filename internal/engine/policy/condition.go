@@ -118,11 +118,12 @@ func (c *comparison) holds(args any) truth {
 // another type than theirs: many tools read "5" as 5.
 func (c *comparison) equalsOne(value any) truth {
 	result := no
+	number, isNumber := rational(value)
 	for _, operand := range c.operands {
 		equal := unknown
 		switch operand := operand.(type) {
 		case *big.Rat:
-			if number, ok := rational(value); ok {
+			if isNumber {
 				equal = truthOf(number.Cmp(operand) == 0)
 			}
 		case string:

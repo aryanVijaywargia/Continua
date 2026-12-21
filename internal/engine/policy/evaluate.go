@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
@@ -23,7 +24,8 @@ type Call struct {
 type Decision struct {
 	Verdict Verdict
 	Effect  journal.StepEffect
-	// GateTimeout and OnTimeout are for the gate of VerdictRequireApproval.
+	// GateTimeout and OnTimeout are for the gate of VerdictRequireApproval. They are zero with
+	// another verdict, which waits for nobody.
 	GateTimeout time.Duration
 	OnTimeout   journal.GateTimeoutAction
 	// Rule is the rule that decided, or nil when a default did.
@@ -31,8 +33,8 @@ type Decision struct {
 }
 
 // Evaluate returns the decision of the document about the call. Rules are tried in order, and
-// the first one that applies wins. When a when cannot be evaluated, the call gets the stricter
-// of the decision of that rule and the one that it gets without the rule.
+// the first one that applies wins. When a when cannot be evaluated, the call gets the strictest
+// of the decisions of such rules and the one that it gets without them.
 func (d *Document) Evaluate(c *Call) (Decision, error) {
 	decoder := json.NewDecoder(bytes.NewReader(c.Args))
 	decoder.UseNumber()
@@ -54,7 +56,7 @@ func (d *Document) Evaluate(c *Call) (Decision, error) {
 		effect = journal.StepEffectRead
 	}
 
-	decision := decide(nil, defaults, effect)
+	certain := decide(nil, defaults, effect)
 	var possible []Decision
 rules:
 	for _, rule := range s.rules {
@@ -71,16 +73,13 @@ rules:
 		}
 		switch applies {
 		case yes:
-			decision = decide(rule, defaults, effect)
+			certain = decide(rule, defaults, effect)
 			break rules
 		case unknown:
 			possible = append(possible, decide(rule, defaults, effect))
 		}
 	}
-	for i := range possible {
-		decision = decision.stricter(&possible[i])
-	}
-	return decision, nil
+	return strictest(certain, possible), nil
 }
 
 // decide returns the decision of the rule, or of the defaults without one. effect is that of
@@ -92,27 +91,52 @@ func decide(rule *Rule, defaults settings, effect journal.StepEffect) Decision {
 			effect = rule.effect
 		}
 	}
-	return Decision{
-		Verdict: defaults.verdict, Effect: effect, GateTimeout: defaults.gateTimeout, OnTimeout: defaults.onTimeout, Rule: rule,
+	decision := Decision{Verdict: defaults.verdict, Effect: effect, Rule: rule}
+	if decision.Verdict == VerdictRequireApproval {
+		decision.GateTimeout, decision.OnTimeout = defaults.gateTimeout, defaults.onTimeout
 	}
+	return decision
 }
 
 // strictness orders the verdicts.
 var strictness = map[Verdict]int{VerdictAllow: 0, VerdictRequireApproval: 1, VerdictDeny: 2}
 
-// stricter returns d with each field of other that protects more: the verdict with its rule, a
-// write, a shorter wait, and a deny after the wait. So a rule that may not apply is the rule of
-// the result only when its verdict is stricter.
-func (d Decision) stricter(other *Decision) Decision {
-	if strictness[other.Verdict] > strictness[d.Verdict] {
-		d.Verdict, d.Rule = other.Verdict, other.Rule
+// strictest returns the decision that allows no more than certain and than each possible one:
+// the strictest verdict with its rule, and a write when one of them is a write. A possible rule
+// is the rule of the result only when its verdict is stricter than those before it.
+//
+// The wait combines the decisions that wait, all of them together. When one of them denies
+// after its wait, the result does too, after the shortest wait. When all of them allow, the
+// call would run after the wait without an approval, so the longest wait is the strictest.
+func strictest(certain Decision, possible []Decision) Decision {
+	result := certain
+	for i := range possible {
+		if strictness[possible[i].Verdict] > strictness[result.Verdict] {
+			result.Verdict, result.Rule = possible[i].Verdict, possible[i].Rule
+		}
+		if possible[i].Effect == journal.StepEffectWrite {
+			result.Effect = journal.StepEffectWrite
+		}
 	}
-	if other.Effect == journal.StepEffectWrite {
-		d.Effect = other.Effect
+	result.GateTimeout, result.OnTimeout = 0, ""
+	if result.Verdict != VerdictRequireApproval {
+		return result
 	}
-	if other.OnTimeout == journal.GateTimeoutDeny {
-		d.OnTimeout = other.OnTimeout
+	var waits []time.Duration
+	result.OnTimeout = journal.GateTimeoutAllow
+	for _, d := range append(possible, certain) {
+		if d.Verdict != VerdictRequireApproval {
+			continue
+		}
+		waits = append(waits, d.GateTimeout)
+		if d.OnTimeout == journal.GateTimeoutDeny {
+			result.OnTimeout = journal.GateTimeoutDeny
+		}
 	}
-	d.GateTimeout = min(d.GateTimeout, other.GateTimeout)
-	return d
+	if result.OnTimeout == journal.GateTimeoutDeny {
+		result.GateTimeout = slices.Min(waits)
+	} else {
+		result.GateTimeout = slices.Max(waits)
+	}
+	return result
 }

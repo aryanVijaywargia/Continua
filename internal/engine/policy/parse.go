@@ -17,6 +17,10 @@ import (
 	"github.com/continua-ai/continua/internal/engine/journal"
 )
 
+// MaxDocumentBytes bounds a document that a user stores. The engine reads the policy of a run
+// for its calls, and a policy that people write is far smaller.
+const MaxDocumentBytes = 1 << 20
+
 // The bounds of a gate_timeout.
 const (
 	minGateTimeout = time.Second
@@ -26,6 +30,9 @@ const (
 // Parse reads a document that a user wants to store. The error is an InvalidError with every
 // problem.
 func Parse(raw json.RawMessage) (*Document, error) {
+	if len(raw) > MaxDocumentBytes {
+		return nil, &InvalidError{Problems: []Problem{{Message: fmt.Sprintf("is %d bytes, over the limit of 1 MiB", len(raw))}}}
+	}
 	d, p := parse(raw, false)
 	if len(*p.all) > 0 {
 		return nil, &InvalidError{Problems: *p.all}
@@ -112,15 +119,16 @@ type member struct {
 	value json.RawMessage
 }
 
-// members returns the members of a JSON object in order. encoding/json would take the last of
-// two members with one key, and a key in another case, without a word.
+// members returns the members of a JSON object in order, or nil for another value.
+// encoding/json would take the last of two members with one key, and a key in another case,
+// without a word.
 func (p *parser) members(place string, raw json.RawMessage) []member {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
 		p.fail(place, "must be an object")
 		return nil
 	}
-	var list []member
+	list := []member{}
 	seen := map[string]bool{}
 	for decoder.More() {
 		token, err := decoder.Token()
@@ -147,10 +155,14 @@ func (p *parser) members(place string, raw json.RawMessage) []member {
 type fields map[string]func(place string, raw json.RawMessage)
 
 // object reads an object that has only the known fields, and returns the names of those that it
-// has.
+// has, or nil for another value.
 func (p *parser) object(place string, raw json.RawMessage, known fields) (present map[string]bool) {
+	members := p.members(place, raw)
+	if members == nil {
+		return nil
+	}
 	present = map[string]bool{}
-	for _, m := range p.members(place, raw) {
+	for _, m := range members {
 		read, ok := known[m.key]
 		if !ok {
 			p.fail(inside(place, m.key), "unknown field; the fields here are %s", strings.Join(slices.Sorted(maps.Keys(known)), ", "))
@@ -282,8 +294,12 @@ func (p *parser) rule(place string, raw json.RawMessage) *Rule {
 		p.undo(place, raw)
 		r.Undo = raw
 	}
-	if present := p.object(place, raw, known); !present["match"] {
+	if present := p.object(place, raw, known); present != nil && !present["match"] {
 		p.fail(place, "needs match, the names of its tools")
+	}
+	matchPlace := inside(place, "match")
+	if slices.ContainsFunc(p.own, func(problem Problem) bool { return problem.Place == matchPlace }) {
+		r.match = nil // also when match is there twice: the rule can be for the tools of each
 	}
 	r.err = p.err()
 	return r
@@ -302,7 +318,7 @@ func (p *parser) patterns(place string, raw json.RawMessage) patterns {
 }
 
 func (p *parser) path(place string, raw json.RawMessage) Path {
-	text, ok := value[string](p, place, raw, "an argument path such as $.key or $.list[0]")
+	text, ok := value[string](p, place, raw, `an argument path such as $.key, $.list[0] or $["a key"]`)
 	if !ok {
 		return nil
 	}
@@ -344,6 +360,9 @@ func (p *parser) comparison(place string, raw json.RawMessage) comparison {
 		"op":    func(place string, raw json.RawMessage) { c.op = oneOf(p, place, raw, operators...) },
 		"value": func(_ string, raw json.RawMessage) { operand = raw },
 	})
+	if present == nil {
+		return c
+	}
 	for _, name := range []string{"path", "op"} {
 		if !present[name] {
 			p.fail(place, "needs %s", name)
@@ -363,6 +382,7 @@ func (p *parser) comparison(place string, raw json.RawMessage) comparison {
 // operands reads the value of a comparison for its op.
 func (p *parser) operands(c *comparison, place string, raw json.RawMessage) {
 	switch c.op {
+	case "": // the op has a problem, and what value must be depends on it
 	case opMatches:
 		c.patterns = p.patterns(place, raw)
 	case opExists:
@@ -371,7 +391,7 @@ func (p *parser) operands(c *comparison, place string, raw json.RawMessage) {
 	case opIn, opNotIn:
 		for i, item := range p.array(place, raw) {
 			operand, err := parseOperand(item)
-			if err == nil && i > 0 && reflect.TypeOf(operand) != reflect.TypeOf(c.operands[0]) {
+			if err == nil && i > 0 && c.operands[0] != nil && reflect.TypeOf(operand) != reflect.TypeOf(c.operands[0]) {
 				err = errors.New("must have the type of the first value")
 			}
 			if err != nil {
@@ -428,7 +448,13 @@ func (p *parser) undo(place string, raw json.RawMessage) {
 	}
 	present := p.object(place, raw, fields{
 		"manual": name, "tool": name, "server": name,
-		"args": func(place string, raw json.RawMessage) { p.members(place, raw) },
+		"args": func(place string, raw json.RawMessage) {
+			if raw[0] != '{' {
+				p.fail(place, "must be an object")
+				return
+			}
+			p.uniqueKeys(place, json.NewDecoder(bytes.NewReader(raw)))
+		},
 	})
 	switch {
 	case present["manual"] == present["tool"], present["manual"] && len(present) > 1:
@@ -436,6 +462,36 @@ func (p *parser) undo(place string, raw json.RawMessage) {
 	case present["tool"] && !present["args"]:
 		p.fail(place, "needs args, the arguments of the tool; {} is none")
 	}
+}
+
+// uniqueKeys reports each key that is twice in one object, at any depth of the next value of the
+// decoder.
+func (p *parser) uniqueKeys(place string, decoder *json.Decoder) {
+	start, err := decoder.Token()
+	if err != nil {
+		p.fail(place, "cannot be read: %v", err)
+		return
+	}
+	switch start {
+	case json.Delim('['):
+		for i := 0; decoder.More(); i++ {
+			p.uniqueKeys(element(place, i), decoder)
+		}
+	case json.Delim('{'):
+		seen := map[json.Token]bool{}
+		for decoder.More() {
+			key, _ := decoder.Token() // parse checked that the document is JSON
+			keyPlace := inside(place, fmt.Sprint(key))
+			if seen[key] {
+				p.fail(keyPlace, "is there twice")
+			}
+			seen[key] = true
+			p.uniqueKeys(keyPlace, decoder)
+		}
+	default:
+		return
+	}
+	_, _ = decoder.Token() // the end of the object or the list
 }
 
 // undoIrreversible is the undo of a tool that nothing can undo.
