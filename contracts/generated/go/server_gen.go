@@ -2653,6 +2653,29 @@ type Policy struct {
 // counts. When all have `on_timeout: allow`, the longest wait counts.
 type PolicyDocument = map[string]interface{}
 
+// PolicyError defines model for PolicyError.
+type PolicyError struct {
+	Code string `json:"code"`
+
+	// Detail For code `invalid_policy`
+	Detail  *PolicyErrorDetail `json:"detail,omitempty"`
+	Message string             `json:"message"`
+}
+
+// PolicyErrorDetail For code `invalid_policy`
+type PolicyErrorDetail struct {
+	Problems []PolicyProblem `json:"problems"`
+}
+
+// PolicyProblem defines model for PolicyProblem.
+type PolicyProblem struct {
+	Message string `json:"message"`
+
+	// Place The place in the document, such as `servers.github.tools[0].when.op`. Empty for the
+	// document itself.
+	Place string `json:"place"`
+}
+
 // PolicyTestRequest defines model for PolicyTestRequest.
 type PolicyTestRequest struct {
 	// Args The call's arguments (any valid JSON)

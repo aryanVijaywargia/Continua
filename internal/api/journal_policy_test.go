@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -101,6 +102,72 @@ func TestPolicyRequestsThatAreRefused(t *testing.T) {
 		})
 	}
 	assert.Equal(t, int64(1), decodeJSONBody[Policy](t, call(router, http.MethodGet, "/v1/policy", "")).Version, "nothing was stored")
+}
+
+// The console shows each problem at its place, so the answer has them apart from the message.
+func TestARefusedPolicyListsItsProblems(t *testing.T) {
+	t.Parallel()
+	_, router := newEngineServer(t, filepath.Join(t.TempDir(), "continua.db"))
+	rec := call(router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": {"version": 2, "servers": {"a; b": {"tools": [{"verdict": "deny"}]}}}}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	got := decodeJSONBody[PolicyError](t, rec)
+	require.NotNil(t, got.Detail)
+	assert.Equal(t, []PolicyProblem{
+		{Place: "version", Message: "must be 1, the only version of the format"},
+		{Place: `servers["a; b"].tools[0]`, Message: "needs match, the names of its tools"},
+	}, got.Detail.Problems)
+}
+
+// The console finds a place in its own text, so it writes the names as the server does. Its test
+// in web/src/utils/rawJson.test.ts has the same names.
+func TestThePlacesOfNames(t *testing.T) {
+	t.Parallel()
+	_, router := newEngineServer(t, filepath.Join(t.TempDir(), "continua.db"))
+	for name, want := range map[string]string{
+		`a\"b`:                  `a\"b`,
+		`a\\b`:                  `a\\b`,
+		`a\u0007\u000b\n\u0001`: `a\a\v\n\x01`,
+		"a\x7f\u0080b":          `a\x7f\u0080b`,
+		"my\u00a0server":        `my\u00a0server`,
+		"a\u200bb":              `a\u200bb`,
+		"é 😀 <&>":               "é 😀 <&>",
+		"\U000e0001":            `\U000e0001`,
+		`\ud800`:                "\ufffd",
+		"q.tools[0]":            "q.tools[0]",
+	} {
+		rec := call(router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": {"servers": {"`+name+`": 1}}}`)
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Equal(t, `servers["`+want+`"]`, decodeJSONBody[PolicyError](t, rec).Detail.Problems[0].Place)
+	}
+}
+
+// A client shows the document to its user, so it comes back with the characters that were sent.
+func TestAPolicyKeepsItsCharacters(t *testing.T) {
+	t.Parallel()
+	_, router := newEngineServer(t, filepath.Join(t.TempDir(), "continua.db"))
+	const doc = `{"servers":{"a&b":{"tools":[{"match":"pay","when":{"path":"$.amount","op":">=","value":1},"undo":{"manual":"<b>\u003e\u2028` + "\u2028" + `"}}]}}}`
+	rec := call(router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": `+doc+`}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), doc)
+	assert.Contains(t, call(router, http.MethodGet, "/v1/policy", "").Body.String(), doc)
+	rec = call(router, http.MethodPost, "/v1/policy:test", `{"server": "a&b", "tool": "pay", "args": {"amount": 2}}`)
+	assert.Contains(t, rec.Body.String(), `{"manual":"<b>\u003e\u2028`+"\u2028"+`"}`)
+}
+
+// The example that the policy page of the console inserts is a policy that the server takes.
+func TestTheExampleOfThePolicyPage(t *testing.T) {
+	t.Parallel()
+	example, err := os.ReadFile("../../web/src/pages/policy/examplePolicy.json")
+	require.NoError(t, err)
+	_, router := newEngineServer(t, filepath.Join(t.TempDir(), "continua.db"))
+	rec := call(router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": `+string(example)+`}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	for _, w := range *decodeJSONBody[Policy](t, rec).Warnings {
+		assert.Equal(t, policy.WarningVerdictNotEnforced, w.Code, w.Message)
+	}
+	rec = call(router, http.MethodPost, "/v1/policy:test", `{"server": "github", "tool": "merge_pull_request", "args": {"base": "main"}}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, PolicyVerdictRequireApproval, decodeJSONBody[PolicyTestResponse](t, rec).Verdict)
 }
 
 // A completed write shows how to undo it, in the answer of the completion and in the run.
