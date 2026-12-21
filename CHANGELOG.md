@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `continua mcp wrap --header` and `continua mcp add --header` expand only `${NAME}`. A bare `$NAME` is now literal text: write `${NAME}` for an environment variable (#585)
 
 ### Fixed
-- Python SDK: a trace keeps the input that `set_input()` sets inside the `with TraceContext(...)` block. Before, only an input set before the block was sent (#767)
+- Python SDK: a trace keeps the input that `set_input()` sets inside the `with TraceContext(...)` block. Before, only an input set before the block was sent. A string with a lone surrogate no longer drops its record: the surrogate becomes U+FFFD (#767)
 - The MCP sessions of one agent process share one engine v2 run, also when the agent opens a session for each call and sends a trace on some calls only. Before, such an agent spread one life over several runs, and after a restart with the same trace a write could run again. A run that keeps a call with a new trace takes that trace in, so a restart finds the run by the trace also after 10 minutes (#735)
 - An idle SQLite server no longer keeps about 12 MB more memory after a large read, such as the first catch-up and query of the semantic search: each read connection's page cache is 500 KiB instead of SQLite's 2 MB (#737)
 - AI preview: the redactor finds cookies, objects below a secret key, JSON that is cut short, more token formats and Authorization schemes, and keeps code, ids and the counts of a model's tokens. A key that the AI settings could not remove from the credentials file no longer hides a newer key in the keychain, and `localhoſt` is no longer a loopback host (#670)

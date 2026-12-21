@@ -404,13 +404,15 @@ def test_a_converted_record_over_the_size_limit_is_cut(bodies: list[dict[str, An
         ({"k\x00": ["v\x00"]}, {"k\ufffd": ["v\ufffd"]}),
         # The literal text \u0000 holds no NUL, so it arrives unchanged.
         ("C:\\u0000dir", "C:\\u0000dir"),
+        ("cut \ud83d", "cut \ufffd"),
+        ({"k\udc80": ["\ud83d", "\U0001f600"]}, {"k\ufffd": ["\ufffd", "\U0001f600"]}),
     ],
-    ids=["text", "key-and-list", "literal-escape-text"],
+    ids=["text", "key-and-list", "literal-escape-text", "surrogate", "surrogate-in-key-and-list"],
 )
-def test_a_nul_character_is_replaced(
+def test_a_character_no_request_can_carry_is_replaced(
     bodies: list[dict[str, Any]], value: Any, expected: Any
 ) -> None:
-    """The server rejects a whole request with a NUL in any string."""
+    """The server rejects a NUL in any string, and UTF-8 cannot encode a lone surrogate."""
     _send_span_input(value)
 
     assert _sent(bodies, "traces") == [{"trace_id": "t1", "name": "trace"}]

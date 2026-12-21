@@ -98,7 +98,8 @@ converts them when it sends the record: a `datetime` becomes ISO 8601 text, a se
 becomes a list, a dataclass or Pydantic model becomes an object, a NumPy array
 becomes a list, and `NaN` or infinity becomes `null`. A `Decimal` becomes its
 exact text. Other values become `str(value)`. A NUL character in a string becomes
-U+FFFD, because the server rejects a request with a NUL.
+U+FFFD, because the server rejects a request with a NUL. A lone surrogate also
+becomes U+FFFD.
 
 The cost, the token counts, `sequence`, and `depth` stay JSON numbers: a
 `Decimal` there becomes a float, a NumPy integer becomes an int, and a value

@@ -131,3 +131,33 @@ def test_end_record_has_no_input_when_none_was_set(monkeypatch: pytest.MonkeyPat
         pass
 
     assert all("input" not in record for record in recorder.traces)
+
+
+def test_input_set_before_the_block_is_sent_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The end record does not repeat an input that the start record has."""
+    recorder = _RecordingClient()
+    monkeypatch.setattr(Continua, "_instance", recorder)
+
+    ctx = TraceContext(name="early_input")
+    ctx.set_input({"query": "test"})
+    with ctx:
+        pass
+
+    start, end = recorder.traces
+    assert start["input"] == {"query": "test"}
+    assert "input" not in end
+
+
+def test_input_set_again_inside_the_block_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new input inside the block replaces the one that the start record has."""
+    recorder = _RecordingClient()
+    monkeypatch.setattr(Continua, "_instance", recorder)
+
+    ctx = TraceContext(name="new_input")
+    ctx.set_input({"query": "first"})
+    with ctx:
+        ctx.set_input({"query": "second"})
+
+    start, end = recorder.traces
+    assert start["input"] == {"query": "first"}
+    assert end["input"] == {"query": "second"}
