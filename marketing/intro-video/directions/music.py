@@ -1,5 +1,5 @@
 """The soundtrack of film.html. All sound is made here from sine waves and noise: no samples, no
-third-party music. 100 beats a minute, 16 bars, the same grid as the picture.
+third-party music. 100 beats a minute, 18 bars, the same grid as the picture.
 
 python3 music.py out.wav
 """
@@ -12,7 +12,7 @@ from scipy.signal import butter, fftconvolve, sosfilt
 
 SR = 48000
 BEAT = 0.6
-BARS = 16
+BARS = 18
 TOTAL = BARS * 4 * BEAT
 SIZE = int(TOTAL * SR)
 rng = np.random.default_rng(7)
@@ -150,20 +150,20 @@ def chord(bar):
 # The pad is under everything, darker while the failed step is open.
 for bar in range(BARS):
     dark = bar in (4, 5)
-    root, notes = CHORDS[0] if bar >= 14 else chord(bar)
+    root, notes = CHORDS[0] if bar >= 15 else chord(bar)
     pad(notes, at(bar) - (0.25 if bar else 0), 4 * BEAT, 0.017 if dark or bar == 0 else 0.022, 520 if dark else 950 + 45 * min(bar, 12))
 
 # The motif of the logo: four notes, at the start and again at the end.
 MOTIF = [(0, 74), (0.5, 78), (1, 81), (2, 76)]
 for beat, note in MOTIF:
     play(keys, note, at(0, beat), 0.15, 0.15, 0.6, 0.35)
-    play(keys, note, at(14, beat + 0.5), 0.17, -0.1, 0.6, 0.35)
-play(keys, 74, at(15), 0.15, 0, 0.7, 0.3)
-play(keys, 62, at(15), 0.13, 0, 0.7)
+    play(keys, note, at(15, beat + 0.5), 0.17, -0.1, 0.6, 0.35)
+play(keys, 74, at(16), 0.15, 0, 0.7, 0.3)
+play(keys, 62, at(16), 0.13, 0, 0.7)
 
 # The figure that runs: it follows the beads, rests while the step is open, then returns full.
 ORDER = [0, 2, 3, 1, 4, 2, 5, 3]
-for bar in range(1, 14):
+for bar in range(1, 15):
     if bar in (3, 4, 5):
         continue
     ladder = LADDER[bar % 4]
@@ -203,13 +203,18 @@ for beat, note in ((0, 81), (0.5, 78), (1, 76), (1.5, 74)):
     play(wood, note, at(11, beat), 0.13, 0.4, 0.45, 0.2)
 play(keys, 86, at(11, 2), 0.09, 0, 0.8, 0.4)
 
-# All runs go into the file.
-for k in range(16):
-    play(wood, [62, 66, 69, 74, 76, 78, 81, 86][k % 8] + (0 if k < 8 else 5), at(12, 1 + k / 4), 0.045 + 0.003 * k, 0.6 * (-1) ** k, 0.5)
-play(wood, 50, at(13, 1), 0.16, 0, 0.6)
+# The five lines rise into the tree: the fall of bar 3, upside down.
+for k, note in enumerate((74, 76, 78, 81, 86)):
+    play(wood, note, at(12, 1) + k * 0.16, 0.13, 0.5 - k * 0.22, 0.5, 0.25)
+
+# The run plays again. Where the call failed before, the phrase now goes on and closes.
+for beat, note in ((1.1, 78), (1.85, 81), (2.6, 83), (3.5, 86), (5, 90)):
+    play(wood, note, at(13, beat), 0.12, 0.25 * (-1) ** int(beat), 0.5, 0.3)
+for note in (74, 78, 81):
+    play(keys, note, at(14, 1.2), 0.09, 0, 0.7, 0.3)
 
 # Bass.
-for bar in range(1, 14):
+for bar in range(1, 15):
     root, _ = chord(bar)
     if bar in (4, 5):
         bass(root, at(bar), 3.6 * BEAT, 0.10)
@@ -219,7 +224,7 @@ for bar in range(1, 14):
     elif bar > 6:
         for beat, length, step in ((0, 1.3, 0), (1.5, 0.45, 0), (2.5, 0.9, 0), (3.5, 0.45, 7)):
             bass(root + step, at(bar, beat), length * BEAT, 0.15)
-bass(38, at(14), 7 * BEAT, 0.12)
+bass(38, at(15), 8 * BEAT, 0.12)
 
 # Drums: a pulse for the run, the full beat for the view over all runs.
 for bar in (1, 2, 3):
@@ -228,7 +233,7 @@ for bar in (1, 2, 3):
         if bar > 1:
             shaker(at(bar, beat + 0.5), 0.05, 0.3)
 swell(at(5, 3), 4 * BEAT, 0.02)
-for bar in range(7, 13):
+for bar in range(7, 15):
     for beat in (0, 1, 2, 3):
         kick(at(bar, beat), 0.27 if beat % 2 == 0 else 0.22)
     for beat in (1, 3):
@@ -236,8 +241,8 @@ for bar in range(7, 13):
     for k in range(16):
         swing = 0.018 if k % 2 else 0
         shaker(at(bar, k / 4) + swing, (0.065, 0.028, 0.05, 0.028)[k % 4], 0.35)
-swell(at(11, 2), 3 * BEAT, 0.013)
-kick(at(13), 0.27)
+swell(at(12, 1), 3 * BEAT, 0.013)
+kick(at(15), 0.27)
 
 # Echo: a dotted eighth, from side to side.
 step = int(0.75 * BEAT * SR)
