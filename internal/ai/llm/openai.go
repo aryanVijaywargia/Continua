@@ -81,8 +81,10 @@ type openAIDetail struct {
 // openAIRecord is the Reasoning.Data of an assistant message.
 type openAIRecord struct {
 	openAIReasoning
-	// Thinking is the reasoning of a Mistral model, which is a chunk of the content.
-	Thinking *openAIPart `json:"thinking,omitempty"`
+	// Thinking and Signature are the reasoning of a Mistral model, which is a chunk of the
+	// content.
+	Thinking  string `json:"thinking,omitempty"`
+	Signature string `json:"signature,omitempty"`
 }
 
 // openAIPart is one part of a content that is a list: a text, or the thinking of a
@@ -94,8 +96,20 @@ type openAIPart struct {
 	Signature string       `json:"signature,omitempty"`
 }
 
-// openAIContent is the content of a message or of a stream delta. One text is a string in
-// JSON, and no content is null.
+// MarshalJSON writes the text of a text part also when it is empty: Mistral requires it.
+func (p openAIPart) MarshalJSON() ([]byte, error) {
+	if p.Type == "text" {
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}{p.Type, p.Text})
+	}
+	type part openAIPart
+	return json.Marshal(part(p))
+}
+
+// openAIContent is the content of a message. One text is a string in JSON, and no content is
+// null.
 type openAIContent []openAIPart
 
 func textContent(text string) openAIContent { return openAIContent{{Type: "text", Text: text}} }
@@ -105,14 +119,6 @@ func (c openAIContent) MarshalJSON() ([]byte, error) {
 		return json.Marshal(c[0].Text)
 	}
 	return json.Marshal([]openAIPart(c))
-}
-
-func (c *openAIContent) UnmarshalJSON(data []byte) error {
-	if data[0] != '"' {
-		return json.Unmarshal(data, (*[]openAIPart)(c))
-	}
-	*c = textContent("")
-	return json.Unmarshal(data, &(*c)[0].Text)
 }
 
 type openAIToolCall struct {
@@ -253,8 +259,9 @@ func (p *openAIProvider) assistantMessage(parts []Part) (openAIMessage, error) {
 		return message, nil
 	}
 	message.openAIReasoning = record.openAIReasoning
-	if record.Thinking != nil {
-		message.Content = append(openAIContent{*record.Thinking}, message.Content...)
+	if record.Thinking != "" || record.Signature != "" {
+		thinking := openAIPart{Type: "thinking", Thinking: textContent(record.Thinking), Signature: record.Signature}
+		message.Content = append(openAIContent{thinking}, message.Content...)
 	}
 	if p.chat.NeedsReasoning && message.ReasoningContent == "" {
 		// The message is of another model, or its reasoning was dropped to save space. The
@@ -282,14 +289,38 @@ type openAIDecoder struct {
 	usage Usage
 }
 
+// openAIDelta is a piece of the assistant message. Its reasoning stays raw, because a server
+// can give it any form.
+type openAIDelta struct {
+	Content          openAIDeltaContent `json:"content"`
+	ReasoningContent json.RawMessage    `json:"reasoning_content"`
+	Reasoning        json.RawMessage    `json:"reasoning"`
+	ReasoningDetails json.RawMessage    `json:"reasoning_details"`
+	ToolCalls        []openAIToolCall   `json:"tool_calls"`
+}
+
+// openAIDeltaContent is a string in JSON, or a list of parts from a Mistral model.
+type openAIDeltaContent []openAIDeltaPart
+
+type openAIDeltaPart struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	Thinking  json.RawMessage `json:"thinking"`
+	Signature json.RawMessage `json:"signature"`
+}
+
+func (c *openAIDeltaContent) UnmarshalJSON(data []byte) error {
+	if data[0] != '"' {
+		return json.Unmarshal(data, (*[]openAIDeltaPart)(c))
+	}
+	*c = openAIDeltaContent{{Type: "text"}}
+	return json.Unmarshal(data, &(*c)[0].Text)
+}
+
 type openAIChunk struct {
 	Choices []struct {
-		Delta struct {
-			Content openAIContent `json:"content"`
-			openAIReasoning
-			ToolCalls []openAIToolCall `json:"tool_calls"`
-		} `json:"delta"`
-		FinishReason *string `json:"finish_reason"`
+		Delta        openAIDelta `json:"delta"`
+		FinishReason *string     `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
 		PromptTokens        int `json:"prompt_tokens"`
@@ -324,16 +355,19 @@ func (d *openAIDecoder) decode(_ string, data []byte) ([]Event, bool, error) {
 		}
 	}
 	var events []Event
-	for _, choice := range chunk.Choices {
+	for i := range chunk.Choices {
+		choice := &chunk.Choices[i]
 		for _, part := range choice.Delta.Content {
 			if part.Text != "" {
 				d.text.WriteString(part.Text)
 				events = append(events, Event{Type: EventText, Text: part.Text})
 			}
 		}
-		d.record.add(&choice.Delta.openAIReasoning, choice.Delta.Content)
-		for i := range choice.Delta.ToolCalls {
-			d.addCallDelta(&choice.Delta.ToolCalls[i])
+		if d.source != "" {
+			d.record.add(&choice.Delta)
+		}
+		for j := range choice.Delta.ToolCalls {
+			d.addCallDelta(&choice.Delta.ToolCalls[j])
 		}
 		if choice.FinishReason != nil && *choice.FinishReason != "" {
 			d.stop = *choice.FinishReason
@@ -343,24 +377,32 @@ func (d *openAIDecoder) decode(_ string, data []byte) ([]Event, bool, error) {
 	return events, false, nil
 }
 
-// add adds the reasoning of a delta.
-func (r *openAIRecord) add(delta *openAIReasoning, content openAIContent) {
-	r.ReasoningContent += delta.ReasoningContent
-	r.Reasoning += delta.Reasoning
-	for i := range delta.ReasoningDetails {
-		r.addDetail(&delta.ReasoningDetails[i])
+// readable decodes a field of the reasoning. The reasoning is not part of the API, so a field
+// of another form counts as absent and does not stop the answer.
+func readable[T any](field json.RawMessage) T {
+	var value, none T
+	if json.Unmarshal(field, &value) != nil {
+		return none
 	}
-	for _, part := range content {
+	return value
+}
+
+// add adds the reasoning of a delta.
+func (r *openAIRecord) add(delta *openAIDelta) {
+	r.ReasoningContent += readable[string](delta.ReasoningContent)
+	r.Reasoning += readable[string](delta.Reasoning)
+	details := readable[[]openAIDetail](delta.ReasoningDetails)
+	for i := range details {
+		r.addDetail(&details[i])
+	}
+	for _, part := range delta.Content {
 		if part.Type != "thinking" {
 			continue
 		}
-		if r.Thinking == nil {
-			r.Thinking = &openAIPart{Type: "thinking", Thinking: textContent("")}
+		for _, thought := range readable[[]openAIPart](part.Thinking) {
+			r.Thinking += thought.Text
 		}
-		for _, thought := range part.Thinking {
-			r.Thinking.Thinking[0].Text += thought.Text
-		}
-		r.Thinking.Signature += part.Signature
+		r.Signature += readable[string](part.Signature)
 	}
 }
 
@@ -444,8 +486,8 @@ func (d *openAIDecoder) toolCalls() []ToolCall {
 func (d *openAIDecoder) turn() (Turn, error) {
 	calls := d.toolCalls()
 	parts := make([]Part, 0, len(calls)+2)
-	if record := &d.record; d.source != "" &&
-		(record.ReasoningContent != "" || record.Reasoning != "" || record.ReasoningDetails != nil || record.Thinking != nil) {
+	if record := &d.record; record.ReasoningContent != "" || record.Reasoning != "" || record.ReasoningDetails != nil ||
+		record.Thinking != "" || record.Signature != "" {
 		data, err := json.Marshal(record)
 		if err != nil {
 			return Turn{}, fmt.Errorf("encode the model's reasoning: %w", err)

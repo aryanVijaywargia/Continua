@@ -222,9 +222,8 @@ describe('AISettingsSection', () => {
     ]);
 
     await user.selectOptions(section.getByLabelText('Provider'), 'Azure OpenAI');
-    expect(section.getByLabelText('Base URL')).toHaveAttribute(
-      'placeholder',
-      'https://<resource>.openai.azure.com/openai/v1'
+    expect(section.getByLabelText('Base URL')).toHaveAccessibleDescription(
+      'Example: https://<resource>.openai.azure.com/openai/v1'
     );
     await user.selectOptions(section.getByLabelText('Provider'), 'OpenAI-compatible');
     await user.type(section.getByLabelText('Model'), 'glm-5');
@@ -249,6 +248,31 @@ describe('AISettingsSection', () => {
 
     await user.type(section.getByLabelText('Base URL'), '/other');
     expect(section.getByLabelText('API key')).toHaveAccessibleDescription(/Save to see/);
+  });
+
+  it('drops a typed key for another provider or another server', async () => {
+    const user = userEvent.setup();
+    fakeServer(UNCONFIGURED);
+    const { section } = await renderAISection();
+    const type = async (label: string, text: string) => {
+      await user.clear(section.getByLabelText(label));
+      await user.type(section.getByLabelText(label), text);
+    };
+
+    await user.selectOptions(section.getByLabelText('Provider'), 'Azure OpenAI');
+    await type('API key', 'azure-key');
+    await type('Base URL', 'https://one.example.com/v1');
+    expect(section.getByLabelText('API key')).toHaveValue('azure-key');
+
+    await type('API key', 'key-of-one');
+    await user.type(section.getByLabelText('Base URL'), '/more');
+    expect(section.getByLabelText('API key')).toHaveValue('key-of-one');
+    await type('Base URL', 'http://one.example.com/v1');
+    expect(section.getByLabelText('API key')).toHaveValue('');
+
+    await type('API key', 'key-over-http');
+    await user.selectOptions(section.getByLabelText('Provider'), 'OpenAI');
+    expect(section.getByLabelText('API key')).toHaveValue('');
   });
 
   it('starts a new provider with no model, and a switch back restores the saved values', async () => {

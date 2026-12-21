@@ -39,8 +39,8 @@ type keyStore struct {
 }
 
 // keyEntry names the stored key of provider at baseURL. A provider without a default
-// endpoint has a server of its own for each base URL, so it has a key for each host: the key
-// of one server never goes to another.
+// endpoint has a server of its own for each base URL, so it has a key for each scheme and
+// host: the key of one server never goes to another, nor over http when it was for https.
 func keyEntry(provider, baseURL string) string {
 	spec, err := llm.LookupSpec(provider)
 	if err != nil || spec.BaseURL != "" {
@@ -50,7 +50,7 @@ func keyEntry(provider, baseURL string) string {
 	if err != nil {
 		return provider
 	}
-	return provider + " " + strings.ToLower(u.Host)
+	return provider + " " + u.Scheme + "://" + strings.ToLower(u.Host)
 }
 
 // get returns the key of provider at baseURL and its source: CONTINUA_AI_API_KEY, then the
@@ -147,8 +147,9 @@ func (k *keyStore) readFile() (map[string]string, error) {
 	return keys, nil
 }
 
-// writeFile stores key for entry in the file, or removes the entry when key is empty. It writes a new file and renames it over the old one, so the file is
-// never half written and is never readable by other users.
+// writeFile stores key for entry in the file, or removes the entry when key is empty. It
+// writes a new file and renames it over the old one, so the file is never half written and
+// is never readable by other users.
 func (k *keyStore) writeFile(entry, key string) error {
 	keys, err := k.readFile()
 	if err != nil {

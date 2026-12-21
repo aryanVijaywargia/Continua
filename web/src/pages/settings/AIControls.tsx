@@ -54,7 +54,7 @@ export function Field({
       </label>
       {children({ id, className: fieldClass(readOnly), 'aria-describedby': note ? noteId : undefined })}
       {note ? (
-        <p id={noteId} className="m-0 text-[11px] text-fg-3">
+        <p id={noteId} className="m-0 break-words text-[11px] text-fg-3">
           {note}
         </p>
       ) : null}

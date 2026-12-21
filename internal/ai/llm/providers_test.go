@@ -256,6 +256,50 @@ func TestReasoningNeverGoesToAnotherModel(t *testing.T) {
 	}
 }
 
+// A Mistral model can think in references only, or give a signature without a text. The API
+// refuses a text chunk without its text.
+func TestMistralThinkingWithoutAText(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, delta, want string }{
+		{"empty", `{"content":[{"type":"thinking","thinking":[]}]}`, plainSent},
+		{"references", `{"content":[{"type":"thinking","thinking":[{"type":"reference","reference_ids":[1]}]}]}`, plainSent},
+		{"a signature", `{"content":[{"type":"thinking","thinking":[],"signature":"EqQB"}]}`,
+			`{"role":"assistant","content":[{"type":"thinking","thinking":[{"type":"text","text":""}],"signature":"EqQB"}],` + callSent + `}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv, got := scriptServer(t, chunks("tool_calls", tt.delta, callDelta), chunks("stop", `{"content":"Done."}`))
+			p := newProvider(t, "mistral", srv.URL+"/v1")
+			turn, _ := ask(t, p, got, userText("Why?"))
+			_, sent := ask(t, p, got, userText("Why?"), turn.Message, toolResult("call_1"))
+			var body struct {
+				Messages []json.RawMessage `json:"messages"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(sent.body), &body))
+			assert.JSONEq(t, tt.want, string(body.Messages[1]))
+		})
+	}
+}
+
+// Reasoning in a form that Continua does not know never stops the answer.
+func TestUnreadableReasoningIsIgnored(t *testing.T) {
+	t.Parallel()
+	for _, provider := range []string{"ollama", "custom-openai"} {
+		for _, reasoning := range []string{
+			`"reasoning":{"text":"hm"}`, `"reasoning_content":["hm"]`, `"reasoning_details":"hm"`,
+			`"reasoning_details":[{"type":"reasoning.summary","summary":[{"text":"hm"}]}]`,
+		} {
+			t.Run(provider+" "+reasoning, func(t *testing.T) {
+				t.Parallel()
+				srv, got := scriptServer(t, chunks("stop", `{"content":"It timed out.",`+reasoning+`}`))
+				turn, _ := ask(t, newProvider(t, provider, srv.URL+"/v1"), got, userText("Why?"))
+				assert.Equal(t, []llm.Part{llm.Text{Text: "It timed out."}}, turn.Message.Parts)
+			})
+		}
+	}
+}
+
 // Mistral refuses a user message right after a tool result, which the last turn of a run
 // has.
 func TestMistralGetsAnAnswerBetweenAResultAndAQuestion(t *testing.T) {

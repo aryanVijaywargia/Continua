@@ -39,10 +39,10 @@ CONTINUA_AI_PROVIDER=anthropic CONTINUA_AI_MODEL=<hosted model> make ai-gate
   `CONTINUA_AI_BASE_URL` too for `azure` and `bedrock`, or to reach another server. The
   local providers (`ollama`, `lmstudio`, `llamacpp`) and the custom ones
   (`custom-openai`, `custom-anthropic`) are not a hosted model: the gate skips the hosted
-  step for them. The server under test reads the key as Continua always does: `CONTINUA_AI_API_KEY`, the key of the provider (such as
-  `ANTHROPIC_API_KEY`), then the OS keychain. The eval never reads or prints it.
-  Its `CONTINUA_HOME` is a new temporary folder, so it does not read or change
-  `~/.continua`.
+  step for them. The server under test reads the key as Continua always does:
+  `CONTINUA_AI_API_KEY`, the key of the provider (such as `ANTHROPIC_API_KEY`), then the
+  OS keychain. The eval never reads or prints it. Its `CONTINUA_HOME` is a new temporary
+  folder, so it does not read or change `~/.continua`.
 - Ollama: `ollama serve` and `ollama pull qwen3:8b`, or set `AI_GATE_OLLAMA_MODEL`.
 - Claude Code: the `claude` command, signed in. Set `AI_EVAL_CLAUDE_MODEL` to pick
   its model. The eval starts it in an empty temporary folder with
@@ -116,8 +116,9 @@ pattern only when you are sure of the answer, add the answer to
 What the resource rows mean:
 
 - **Idle memory**: the memory of an idle server without the clean pages of files, before
-  and after the first AI request, with the RSS beside it as a record. The "after" window starts 2 min 15 s after the ingest and the first
-  catch-up, so that a forced GC gives their memory back first.
+  and after the first AI request, with the RSS beside it as a record. The "after" window
+  starts 2 min 15 s after the ingest and the first catch-up, so that a forced GC gives
+  their memory back first.
 - **Idle CPU after the first AI request**: on SQLite, the cost of the semantic
   sweeper, which runs every 30 s once semantic search is on. A record, with no
   mark.

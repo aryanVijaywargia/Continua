@@ -11,7 +11,8 @@ This is an unreleased preview. It can change or go away, and it is off unless yo
 
 The AI preview uses a model that you connect: a hosted provider with your API key, or a model
 server of your own. Continua hosts no model. Choose the provider in **Settings**, or set these
-variables where the server starts. A variable wins over the setting.
+variables where the server starts. A variable wins over the setting. A base URL in **Settings**
+counts only for the provider that it was saved for.
 
 | Variable | Value |
 | --- | --- |
@@ -72,7 +73,7 @@ context window of at least 32,000 tokens there.
 - A key that you type in **Settings** goes to the keychain of the OS. Where there is none, it
   goes to `credentials.json` in `$CONTINUA_HOME`, which only you can read. It never goes to the
   database.
-- Azure OpenAI, Amazon Bedrock and the custom endpoints have a key for each host. When you
-  change the host, enter its key.
+- Azure OpenAI, Amazon Bedrock and the custom endpoints have a key for each server: the scheme,
+  host and port of the base URL. When you change one of them, enter the key again.
 - Before the first request to a host other than your own machine, Continua asks for your
   consent to send data to it.

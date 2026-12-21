@@ -158,6 +158,44 @@ func TestUpdateResetsTheBaseURLOnAProviderChange(t *testing.T) {
 	assert.Equal(t, "http://192.168.1.20:1234/v1", baseURL())
 }
 
+// The stored base URL is of the provider that it was saved for. Another provider from the
+// environment does not use it, so its key goes to no server of the first one.
+func TestAProviderFromTheEnvironmentHasItsOwnBaseURL(t *testing.T) {
+	ctx := context.Background()
+	project := uuid.New()
+	one, two := "https://one.example.com/v1", "https://two.example.com/v1"
+	svc, s := newService(t, config.AIConfig{})
+	require.NoError(t, svc.Update(ctx, project, ai.Update{Provider: ptr("custom-openai"), BaseURL: &one, Model: ptr("m"), ConsentHost: ptr("one.example.com")}))
+	baseURL := func(env config.AIConfig) string {
+		t.Helper()
+		settings, err := ai.NewService(s, &env).Settings(ctx, project)
+		require.NoError(t, err)
+		return settings.BaseURL
+	}
+
+	const gemini = "https://generativelanguage.googleapis.com/v1beta/openai"
+	assert.Equal(t, gemini, baseURL(config.AIConfig{Provider: "gemini"}))
+	_, err := ai.NewService(s, &config.AIConfig{Provider: "azure"}).Model(ctx, project, false)
+	require.ErrorIs(t, err, ai.ErrNotConfigured)
+	require.ErrorContains(t, err, "base URL")
+
+	// Settings from before the record: the base URL is for the provider beside it.
+	require.NoError(t, s.PutAISettings(ctx, map[string]string{"base_url_provider": ""}))
+	assert.Equal(t, one, baseURL(config.AIConfig{}))
+	assert.Equal(t, one, baseURL(config.AIConfig{Provider: "custom-openai"}))
+	assert.Equal(t, gemini, baseURL(config.AIConfig{Provider: "gemini"}))
+
+	// A base URL that the user sets for the provider of the environment is for that one.
+	require.NoError(t, ai.NewService(s, &config.AIConfig{Provider: "azure"}).Update(ctx, project, ai.Update{BaseURL: &two}))
+	assert.Equal(t, two, baseURL(config.AIConfig{Provider: "azure"}))
+	assert.Empty(t, baseURL(config.AIConfig{}))
+
+	// While the environment sets the base URL, a new provider still drops the stored one.
+	require.NoError(t, svc.Update(ctx, project, ai.Update{BaseURL: &one}))
+	require.NoError(t, ai.NewService(s, &config.AIConfig{BaseURL: two}).Update(ctx, project, ai.Update{Provider: ptr("gemini")}))
+	assert.Equal(t, gemini, baseURL(config.AIConfig{}))
+}
+
 // The key goes first: when neither the keychain nor the file takes it, no other
 // setting changes.
 func TestUpdateChangesNothingWhenTheKeyFails(t *testing.T) {
@@ -393,6 +431,7 @@ func TestTheKeyOfACustomServerStaysWithItsHost(t *testing.T) {
 	for _, step := range []struct{ baseURL, last4 string }{
 		{"https://two.example.com/v1", ""},
 		{"https://ONE.example.com/v2", "0123"},
+		{"http://one.example.com/v1", ""},
 	} {
 		require.NoError(t, svc.Update(ctx, project, ai.Update{BaseURL: &step.baseURL}))
 		settings, err := svc.Settings(ctx, project)

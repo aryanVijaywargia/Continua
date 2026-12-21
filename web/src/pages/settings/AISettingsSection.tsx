@@ -10,7 +10,7 @@ import {
   type AISettings,
   type AISettingsUpdate,
 } from '../../api/client';
-import { AI_SETTINGS_KEY, BASE_URL_EXAMPLES } from '../../components/ai/aiSetup';
+import { AI_SETTINGS_KEY, BASE_URL_EXAMPLES, useTypedKey } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { DateTime } from '../../components/ui/DateTime';
 import { useAIEnabled } from '../../hooks/useAIEnabled';
@@ -141,9 +141,6 @@ function AISettingsForm({
 }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Draft>({});
-  // The new key lives only in this state until Save sends it; the server
-  // never returns it.
-  const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState<'save' | 'test' | 'flag' | 'key' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
@@ -154,14 +151,17 @@ function AISettingsForm({
   const value = (field: ModelField) => draft[field] ?? settings[field];
   const provider = value('provider');
   const providerInfo = settings.providers.find((p) => p.name === provider);
+  // A provider without a default endpoint needs a base URL, and has a key for each server.
+  const needsBaseURL = providerInfo?.base_url === '';
+  // The new key lives only in this state until Save sends it; the server
+  // never returns it.
+  const [apiKey, setApiKey] = useTypedKey(value('base_url'), needsBaseURL);
   const update = buildUpdate(settings, draft, apiKey);
   const dirty = Object.keys(update).length > 0;
   // The key state in settings belongs to the saved provider: each provider has
   // its own key.
   const savedProvider = provider === settings.provider;
   const keyLocked = savedProvider && locked('api_key');
-  // A provider without a default endpoint needs a base URL, and has a key for each host.
-  const needsBaseURL = providerInfo?.base_url === '';
   const savedKey = savedProvider && (!needsBaseURL || value('base_url') === settings.base_url);
   const showKey =
     providerInfo?.needs_key || needsBaseURL || (savedProvider && settings.api_key.set);
@@ -175,7 +175,7 @@ function AISettingsForm({
   };
 
   // A new provider starts at its default endpoint with no model; the saved
-  // provider gets its saved values back.
+  // provider gets its saved values back. A typed key was for the provider before.
   const changeProvider = (name: string) => {
     const saved = name === settings.provider;
     const defaults: Record<Exclude<ModelField, 'provider'>, string> = {
@@ -192,6 +192,7 @@ function AISettingsForm({
       }
       return next;
     });
+    setApiKey('');
     setNotice('');
   };
 
@@ -338,11 +339,17 @@ function AISettingsForm({
 
           {provider ? (
             <>
-              <Field label="Base URL" note={envNote('base_url')} readOnly={baseURLFixed}>
+              <Field
+                label="Base URL"
+                note={
+                  envNote('base_url') ??
+                  (needsBaseURL ? `Example: ${BASE_URL_EXAMPLES[provider]}` : undefined)
+                }
+                readOnly={baseURLFixed}
+              >
                 {(control) => (
                   <input
                     {...control}
-                    placeholder={BASE_URL_EXAMPLES[provider]}
                     readOnly={baseURLFixed}
                     required={needsBaseURL}
                     spellCheck={false}

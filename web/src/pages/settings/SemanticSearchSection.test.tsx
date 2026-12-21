@@ -188,6 +188,26 @@ describe('SemanticSearchSection', () => {
     await user.click(section.getByRole('button', { name: 'Save' }));
     expect(section.getByLabelText('Base URL')).toBeInvalid();
     expect(sent).toHaveLength(0);
+    expect(section.getByLabelText('Base URL')).toHaveAccessibleDescription(
+      /^Example: https:\/\/models\.example\.com\/v1\. A new URL/
+    );
+    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(/each server/);
+  });
+
+  it('drops a typed key for another provider or another server', async () => {
+    const user = userEvent.setup();
+    fakeServer(OFF);
+    const section = await renderSection();
+    const provider = section.getByLabelText('Embedding provider');
+    await user.selectOptions(provider, 'OpenAI');
+    await user.type(section.getByLabelText('API key'), 'openai-key');
+    await user.selectOptions(provider, 'OpenAI-compatible');
+    expect(section.getByLabelText('API key')).toHaveValue('');
+
+    await user.type(section.getByLabelText('Base URL'), 'https://one.example.com');
+    await user.type(section.getByLabelText('API key'), 'key-of-one');
+    await user.type(section.getByLabelText('Base URL'), ':8443');
+    expect(section.getByLabelText('API key')).toHaveValue('');
   });
 
   it('shows why the index stopped, and deletes it after a confirmation', async () => {

@@ -27,11 +27,14 @@ import (
 
 // The keys of the ai_settings table.
 const (
-	settingProvider     = "provider"
-	settingBaseURL      = "base_url"
-	settingModel        = "model"
-	settingFastModel    = "fast_model"
-	settingCapabilities = "capabilities"
+	settingProvider = "provider"
+	settingBaseURL  = "base_url"
+	// settingBaseURLProvider holds the provider that the stored base URL is for. Settings
+	// from before it have none: their base URL is for the stored provider.
+	settingBaseURLProvider = "base_url_provider"
+	settingModel           = "model"
+	settingFastModel       = "fast_model"
+	settingCapabilities    = "capabilities"
 	// settingFastCapabilities holds what Test measured for a fast model of its own.
 	settingFastCapabilities = "fast_capabilities"
 	settingDailyCap         = "daily_token_cap"
@@ -173,6 +176,11 @@ func (s *Service) effective(stored map[string]string) modelConfig {
 	}
 	cfg.provider = pick(settingProvider, s.env.Provider)
 	cfg.baseURL = pick(settingBaseURL, s.env.BaseURL)
+	// The key of a provider must not go to the server of another one. The two differ when the
+	// environment sets a provider beside the stored settings of another.
+	if s.env.BaseURL == "" && cmp.Or(stored[settingBaseURLProvider], stored[settingProvider]) != cfg.provider {
+		cfg.baseURL = ""
+	}
 	cfg.model = pick(settingModel, s.env.Model)
 	cfg.fastModel = pick(settingFastModel, s.env.FastModel)
 	if spec, err := llm.LookupSpec(cfg.provider); err == nil && cfg.baseURL == "" {
@@ -302,9 +310,16 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 		cfg.stored[field.name] = value
 	}
 	// A base URL belongs to its provider, so a new provider starts at its own default.
-	if provider, ok := values[settingProvider]; ok && provider != oldProvider && u.BaseURL == nil && s.env.BaseURL == "" {
-		values[settingBaseURL] = ""
-		cfg.stored[settingBaseURL] = ""
+	if provider, ok := values[settingProvider]; ok && provider != oldProvider {
+		if _, ok := values[settingBaseURL]; !ok {
+			values[settingBaseURL] = ""
+			cfg.stored[settingBaseURL] = ""
+		}
+	}
+	if _, ok := values[settingBaseURL]; ok {
+		provider := cmp.Or(s.env.Provider, cfg.stored[settingProvider])
+		values[settingBaseURLProvider] = provider
+		cfg.stored[settingBaseURLProvider] = provider
 	}
 	cfg = s.effective(cfg.stored)
 
