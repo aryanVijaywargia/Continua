@@ -174,6 +174,8 @@ class TraceContext:
         }
         if self.end_time:
             trace_data["end_time"] = self.end_time.isoformat()
+        if self._input is not None:
+            trace_data["input"] = self._input
         if self._output is not None:
             trace_data["output"] = self._output
         if self.metadata:

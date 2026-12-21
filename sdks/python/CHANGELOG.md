@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+Fixed: a trace keeps the input that `set_input()` sets inside the `with TraceContext(...)`
+block. Before, only an input set before the block was sent (#767).
+
 ## 0.2.0
 
 Breaking change: the SDK no longer takes an API key. The Continua server has no
