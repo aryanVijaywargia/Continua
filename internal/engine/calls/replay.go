@@ -3,11 +3,11 @@ package calls
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/policy"
 	"github.com/continua-ai/continua/internal/engine/proc"
 )
 
@@ -18,7 +18,7 @@ const maxCandidates = 50
 
 // gateTimeout is how long a divergence or in_doubt gate waits for a decision. Then it expires,
 // and the call does not run. It is the default gate_timeout of the policy (design 4.1).
-const gateTimeout = 24 * time.Hour
+const gateTimeout = policy.DefaultGateTimeout
 
 // replayed matches a new call of a replay run to the replay set (design 3.3, #590): the
 // recorded steps of its source run up to replay_through_seq. A replay never repeats a

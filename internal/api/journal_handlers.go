@@ -14,6 +14,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/policy"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/store"
 )
@@ -21,7 +22,7 @@ import (
 // The engine v2 endpoints (#578): runs, the call protocol, gates, executors, policy,
 // undo and payloads. The contract has them all; each answers 501 not_implemented
 // until its story builds it. Runs, calls and payloads are in journal_calls.go, gates in
-// journal_gates.go.
+// journal_gates.go, the policy in journal_policy.go.
 
 // errNotImplemented is the code of the 501 that an engine v2 endpoint answers before
 // it is built.
@@ -176,18 +177,6 @@ func (*Server) PollExecutor(w http.ResponseWriter, _ *http.Request) {
 	writeNotImplemented(w, "pollExecutor")
 }
 
-func (*Server) GetPolicy(w http.ResponseWriter, _ *http.Request) {
-	writeNotImplemented(w, "getPolicy")
-}
-
-func (*Server) PutPolicy(w http.ResponseWriter, _ *http.Request) {
-	writeNotImplemented(w, "putPolicy")
-}
-
-func (*Server) TestPolicy(w http.ResponseWriter, _ *http.Request) {
-	writeNotImplemented(w, "testPolicy")
-}
-
 // engineV2 returns the engine. On a server that stores its data in Postgres, it answers
 // 501 engine_unavailable and returns false.
 func (s *Server) engineV2(w http.ResponseWriter) (*supervisor.Supervisor, bool) {
@@ -204,6 +193,7 @@ func (s *Server) engineV2(w http.ResponseWriter) (*supervisor.Supervisor, bool) 
 func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 	var busy *store.ConflictError
 	var changed *calls.RunChangedError
+	var policyChanged *policy.ChangedError
 	switch {
 	// Before ErrOwnedElsewhere: the error of a read that cannot migrate is both.
 	case errors.Is(err, journal.ErrSchemaOutdated):
@@ -249,6 +239,8 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "executor_attached", err.Error())
 	case errors.Is(err, calls.ErrCallIDReused):
 		writeError(w, http.StatusConflict, "client_call_id_reused", err.Error())
+	case errors.As(err, &policyChanged):
+		writeError(w, http.StatusConflict, "policy_changed", err.Error())
 	case errors.Is(err, calls.ErrInvalidPolicy):
 		writeError(w, http.StatusConflict, "invalid_policy", err.Error())
 	case errors.Is(err, calls.ErrNotHeld):

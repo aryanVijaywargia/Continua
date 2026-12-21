@@ -161,6 +161,17 @@ func newClient(to *Continua) *client {
 
 const projectHeader = "X-Continua-Project"
 
+// Do sends one request of a command to the server, and decodes its answer into out. The error
+// has the message of the server, or says that no server answered.
+func (to *Continua) Do(ctx context.Context, method, path string, body, out any) error {
+	err := newClient(to).do(ctx, method, path, body, out)
+	var failed *sendError
+	if errors.As(err, &failed) {
+		return fmt.Errorf("no answer from Continua at %s. Start it with `continua serve`: %w", to.Endpoint, err)
+	}
+	return err
+}
+
 // join takes the project of the run that the shim joins, unless it has one of its own.
 func (c *client) join(project string) {
 	c.mu.Lock()
