@@ -68,11 +68,18 @@ func Put(ctx context.Context, engine *supervisor.Supervisor, base int64, d *Docu
 func sameJSON(a, b json.RawMessage) bool {
 	var values [2]any
 	for i, text := range []json.RawMessage{a, b} {
-		decoder := json.NewDecoder(bytes.NewReader(text))
-		decoder.UseNumber()
-		if decoder.Decode(&values[i]) != nil {
+		var err error
+		if values[i], err = decode(text); err != nil {
 			return false
 		}
 	}
 	return reflect.DeepEqual(values[0], values[1])
+}
+
+// decode decodes one JSON value and keeps the digits of its numbers.
+func decode(text json.RawMessage) (v any, err error) {
+	decoder := json.NewDecoder(bytes.NewReader(text))
+	decoder.UseNumber()
+	err = decoder.Decode(&v)
+	return v, err
 }

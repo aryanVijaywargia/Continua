@@ -22,8 +22,8 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 )
 
-// A value of up to 16 KiB is stored inline, a larger one once by the SHA-256 of its
-// bytes. Both read back whole.
+// A value of up to 16 KiB is stored inline, a larger one, or one that nests too deep for
+// SQLite, once by the SHA-256 of its bytes. Both read back whole.
 func TestPayloads(t *testing.T) {
 	t.Parallel()
 	// text is a JSON string of n bytes, its quotes included.
@@ -40,6 +40,10 @@ func TestPayloads(t *testing.T) {
 		{name: "null", value: "null", wantInline: true},
 		{name: "16 KiB is inline", value: text(journal.InlineLimit), wantInline: true},
 		{name: "one byte more is stored by hash", value: text(journal.InlineLimit + 1)},
+		{name: "500 levels are inline", value: strings.Repeat("[", 500) + strings.Repeat("]", 500), wantInline: true},
+		{name: "one level more is stored by hash", value: strings.Repeat(`{"a":`, 501) + "1" + strings.Repeat("}", 501)},
+		{name: "many lists beside each other are inline", value: "[" + strings.Repeat("[],", 600) + "[]]", wantInline: true},
+		{name: "brackets in a text are inline", value: `"\"` + strings.Repeat("[", 600) + `\\"`, wantInline: true},
 		{name: "8 MiB is stored by hash", value: text(journal.MaxPayloadBytes)},
 		{name: "one byte more is refused", value: text(journal.MaxPayloadBytes + 1), wantErr: journal.ErrPayloadTooLarge.Error()},
 		{name: "not JSON", value: `{"a":`, wantErr: "payload is not JSON"},
@@ -138,6 +142,7 @@ func TestDeleteUnreferencedPayloads(t *testing.T) {
 		require.NoError(t, err)
 		s := newStep(run.ID, "a")
 		s.Status, s.Input, s.EffectiveInput, s.Output = journal.StepStatusInDoubt, put("input"), put("edited"), put("output")
+		s.UndoState, s.UndoSpec = journal.UndoStateAvailable, &journal.UndoSpec{Tool: "revert", Args: put("undo args")}
 		step, err := tx.InsertStep(ctx, s)
 		require.NoError(t, err)
 		_, err = tx.InsertStep(ctx, newStep(run.ID, "b"))
@@ -265,6 +270,7 @@ func TestRetentionQueriesSearchTheIndexes(t *testing.T) {
 			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_input"),
 			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_effective_input"),
 			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_output"),
+			"SEARCH engine_steps" + fmt.Sprintf(lookup, "steps_undo_args"),
 			"SEARCH engine_gates" + fmt.Sprintf(lookup, "gates_input"),
 			"SEARCH engine_gates" + fmt.Sprintf(lookup, "gates_edited_input"),
 			"SEARCH engine_gates" + fmt.Sprintf(lookup, "gates_supplied_output"),

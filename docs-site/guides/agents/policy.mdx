@@ -9,8 +9,9 @@ whole Continua home, and each change makes a new version.
 <Warning>
   Continua does not enforce verdicts yet. It stores `deny` and `require_approval`, and it can
   tell you which verdict a call gets, but the call still runs, without an approval. `effect`,
-  `trust_annotations`, `gate_timeout`, `on_timeout` and `undo` do nothing yet either. Two fields
-  work today: `idempotent`, and `ignore_args` for SDK tools.
+  `trust_annotations`, `gate_timeout` and `on_timeout` do nothing yet either. Three fields work
+  today: `idempotent`, `ignore_args` for SDK tools, and `undo`, which Continua fills and stores
+  but does not run.
 </Warning>
 
 ## Store a policy
@@ -66,6 +67,60 @@ each call is allowed and recorded. The rules of SDK tools are under the server `
 - **`ignore_args`** leaves arguments such as a request ID out when Continua looks for the
   recorded result of an SDK call. It comes from the first rule that names the tool, also when
   its `when` does not hold.
+- **`undo`** says how to undo the write. See [Undo](#undo).
+
+## Undo
+
+```yaml
+servers:
+  github:
+    tools:
+      - match: create_issue
+        undo:
+          tool: update_issue
+          args:
+            owner: "{{args.owner}}"
+            repo: "{{args.repo}}"
+            issue_number: "{{result.number}}"
+            state: closed
+          idempotent: true
+      - match: merge_pull_request
+        undo: irreversible
+      - match: "send_*"
+        undo: { manual: "Send a correction to the same people." }
+```
+
+When a write completes, Continua fills its `undo` and stores it with the step as `undo_spec`. A
+later policy does not change it. The steps of the run show its tool or its text, and
+`GET /v1/runs/{id}` also has the arguments. Nothing runs it yet.
+
+- **`tool`** and **`args`** are the call that undoes the write. `server` is needed only for a tool
+  of another server. `idempotent: true` says that this call is safe to send again. The default is
+  false, also when the tool that it undoes is idempotent.
+- **`manual`** is a text for the person who undoes the write by hand.
+- **`irreversible`** says that nothing can undo the write.
+
+A text in `args` can have templates. `{{args.owner}}` is an argument that went to the tool, and
+`{{result.number}}` is a part of the result. After `args` or `result` comes a path as in `when`,
+without the `$` and without spaces: `{{result.items[0].id}}`, `{{args["dry.run"]}}`. `{{args}}` and
+`{{result}}` are the whole value. A bad template is an error when you store the policy.
+
+- A text that is one template and no more becomes the value with its type: the number `7`, not
+  `"7"`. In a longer text such as `"#{{result.number}}"`, the value must be a text, a number, true or
+  false.
+- A value goes into a longer text as it is, without escaping. The result can come from somebody
+  else, so do not build SQL, a shell command or a URL with a template. Use a tool that takes each
+  value as its own argument.
+- The result of an MCP tool is its `structuredContent`. Without that, it is the first text of the
+  result, which must be JSON. The result of an SDK tool or step is the value that it returned.
+
+Continua never guesses a value. The undo of the step is `manual`, with the reason, when a value is
+missing, null, empty or not valid Unicode, when the arguments or the result have a key twice in one
+object, when the tool reported an error, or when Continua cannot tell which rule is for the call. The call itself does not fail. A read, a call that failed or was not sent, and a
+result that came from a recording have no undo. A call in doubt gets its undo when its result arrives.
+
+The filled arguments are stored like the arguments and the result of the step: in full, on your
+computer, for as long as the step.
 
 ## Conditions
 

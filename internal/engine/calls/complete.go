@@ -48,6 +48,9 @@ type Completion struct {
 // undelivered end does the same: the agent can live on, and make the call again in another
 // session.
 //
+// A write that completes also stores how to undo it, as the policy version of its run says
+// (prepareUndo). What goes wrong there never fails the completion.
+//
 // A caller that abandoned the step and then completes it contradicts itself. The step stays
 // abandoned, and Complete logs a warning: the call went upstream, and the journal says that
 // it did not.
@@ -74,6 +77,7 @@ func Complete(
 	if c.IsError || c.Error != nil {
 		span.Status = spanFailed
 	}
+	undo := prepareUndo(ctx, engine, runID, seq, c)
 	err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 		run, held, err := heldStep(ctx, tx, projectID, runID, seq, c.ClientCallID)
 		if errors.Is(err, ErrNotHeld) && hasOutcome(&held) {
@@ -124,6 +128,9 @@ func Complete(
 				return err
 			}
 			st.Status, st.Output = journal.StepStatusCompleted, &ref
+			if err := undo.record(ctx, tx, &run, &st); err != nil {
+				return err
+			}
 		}
 		if st, err = tx.UpdateStep(ctx, &st); err != nil {
 			return err
