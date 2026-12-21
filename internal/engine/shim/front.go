@@ -377,9 +377,10 @@ func (f *Front) session(w http.ResponseWriter, r *http.Request, route Route, m *
 		if route.RunKey != "" {
 			f.restart(&agent)
 		}
-		s, ok = f.start(w, r, route, m, func(s *frontSession) {
+		s, ok = f.start(w, r, route, m, func(s *frontSession) *frontSession {
 			s.id, s.agent = uuid.NewString(), agent
 			f.sessions[s.id] = s
+			return s
 		})
 		return s, ok, ok
 	case id != "" && !sessionless:
@@ -409,10 +410,12 @@ func (f *Front) session(w http.ResponseWriter, r *http.Request, route Route, m *
 	if s != nil {
 		return s, false, true
 	}
-	s, ok = f.start(w, r, route, m, func(started *frontSession) {
-		if s = f.shared[key]; s == nil { // another request can have started one
-			f.shared[key], s = started, started
+	s, ok = f.start(w, r, route, m, func(started *frontSession) *frontSession {
+		if other := f.shared[key]; other != nil { // another request started one at the same time
+			return other
 		}
+		f.shared[key] = started
+		return started
 	})
 	return s, false, ok
 }
@@ -449,12 +452,12 @@ func (f *Front) restart(agent *sharedKey) {
 	}
 }
 
-// start opens a session, and add puts it in a map. When the front closed, or add takes
-// another session, the new one ends at once.
+// start opens a session. add puts it in a map, or returns the session to use in its place.
+// When the front closed, or add returns another session, the new one ends at once.
 func (f *Front) start(
-	w http.ResponseWriter, r *http.Request, route Route, m *message, add func(*frontSession),
-) (*frontSession, bool) {
-	s, err := f.open(r.Context(), route)
+	w http.ResponseWriter, r *http.Request, route Route, m *message, add func(*frontSession) *frontSession,
+) (s *frontSession, ok bool) {
+	started, err := f.open(r.Context(), route)
 	if err != nil {
 		status, text := http.StatusServiceUnavailable, "Continua cannot open the MCP session: "+err.Error()
 		if errors.Is(err, errNoUpstream) {
@@ -468,11 +471,13 @@ func (f *Front) start(
 	f.mu.Lock()
 	closed := f.closed
 	if !closed {
-		add(s)
+		s = add(started)
+	}
+	if s != started {
+		f.end(started) // before the unlock, so that Close waits for it
 	}
 	f.mu.Unlock()
 	if closed {
-		f.end(s)
 		writeRPCError(w, http.StatusServiceUnavailable, m.id, codeInternalError, "Continua is stopping.")
 		return nil, false
 	}
