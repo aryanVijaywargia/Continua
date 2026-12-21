@@ -1,46 +1,16 @@
-<p align="center">
-  <img src="./assets/banner.svg" alt="Continua: self-hosted durable execution engine with built-in observability for AI agent runs" />
-</p>
+# Continua
 
-<div align="center">
+Self-hosted durable execution engine with built-in observability for AI agent runs.
 
-  # Continua
+[![License: MIT](https://img.shields.io/badge/license-MIT-0EA5E9)](./LICENSE) ![Status: alpha](https://img.shields.io/badge/status-alpha-F59E0B) [![Docs](https://img.shields.io/badge/docs-Mintlify-22D3EE)](https://www.continua.in/docs)
 
-  **Self-hosted durable execution engine with built-in observability for AI agent runs.**
+[Quickstart](#quickstart) • [Why](#why-continua) • [Features](#features) • [Architecture](#architecture) • [Python SDK](#python-sdk) • [Docs](https://www.continua.in/docs) • [Issues](https://github.com/aryanVijaywargia/Continua/issues)
 
-  <p>
-    <a href="#quickstart"><b>Quickstart</b></a> ·
-    <a href="#why-continua"><b>Why</b></a> ·
-    <a href="#features"><b>Features</b></a> ·
-    <a href="#architecture"><b>Architecture</b></a> ·
-    <a href="#python-sdk"><b>Python SDK</b></a> ·
-    <a href="https://www.continua.in/docs"><b>Docs</b></a> ·
-    <a href="https://github.com/aryanVijaywargia/Continua/issues"><b>Issues</b></a>
-  </p>
-
-  <p>
-    <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-0EA5E9?style=flat-square"></a>
-    <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-F59E0B?style=flat-square">
-    <a href="https://www.continua.in/docs"><img alt="Docs" src="https://img.shields.io/badge/docs-Mintlify-22D3EE?style=flat-square"></a>
-  </p>
-
-</div>
-
-<p align="center">
-  <a href="https://cdn.jsdelivr.net/gh/aryanVijaywargia/Continua@main/assets/continua-intro.mp4"><img src="./assets/continua-intro.webp" width="820" alt="Animation in one continuous shot. The Continua logo opens into the tree of an agent run: plan, then search_docs, search_web and read_file at the same time. search_web fails and runs again, then write_answer ends the run. The lines fall into the trace view, and the failed step opens to show its input and a TimeoutError after 1,300 ms. The view moves back over many runs, and the filter Only traces with failed steps finds the runs that had a failure. Two runs are compared: 4.20s and 3.25s. The faster run plays again with no failure and closes into the logo, with the line: Know what your agent actually did." /></a>
-</p>
-
-<p align="center"><sub><a href="https://cdn.jsdelivr.net/gh/aryanVijaywargia/Continua@main/assets/continua-intro.mp4">Watch with sound</a> (43 seconds)</sub></p>
-
----
+<p align="center"><a href="https://cdn.jsdelivr.net/gh/aryanVijaywargia/Continua@main/assets/continua-intro.mp4"><img src="./assets/continua-intro.webp" width="640" title="Watch with sound" alt="Animation in one continuous shot. The Continua logo opens into the tree of an agent run: plan, then search_docs, search_web and read_file at the same time. search_web fails and runs again, then write_answer ends the run. The lines fall into the trace view, and the failed step opens to show its input and a TimeoutError after 1,300 ms. The view moves back over many runs, and the filter Only traces with failed steps finds the runs that had a failure. Two runs are compared: 4.20s and 3.25s. The faster run plays again with no failure and closes into the logo, with the line: Know what your agent actually did." /></a></p>
 
 Continua is a self-hosted **durable execution engine for AI agents, with built-in observability**. It runs agent workflows durably: they survive restarts and crashes through event-sourced history and replay, with activities, retries, timers, signals, and child workflows; and it captures every run as traces, spans, sessions, and events you inspect in an embedded React debugger. Self-hosted on your own infrastructure: one Go binary stores its data in SQLite by default, or in Postgres when `DATABASE_URL` is set. The `continua-engine` worker runtime needs Postgres.
 
 Two pillars. The **observability** path (REST ingest, SQLite or Postgres storage, read APIs, the failure-first debugger, and the Python SDK) is production-shaped: trace runs, inspect spans and payloads, compare session attempts, and keep enough durable state to understand why an agent failed, stalled, retried, or diverged. The **durable engine** runs Go-defined workflows end-to-end today (preview); see the [roadmap & status](./docs-site/roadmap.mdx) for exactly what's shippable versus preview.
-
-<p align="center">
-  <img src="./assets/screenshots/debugger-hero.png" alt="Continua debugger: failure-first trace view with execution waterfall and span detail" />
-</p>
 
 ## Quickstart
 
@@ -111,6 +81,10 @@ To listen on another address, set `HOST` and `CONTINUA_AUTH_TOKEN`. The server r
 Agent failures are rarely a single log line. The useful context is usually spread across model calls, tool calls, retries, state changes, branch decisions, and session-level attempts. Continua gives that context a durable home and a debugger built for investigation, not just dashboards.
 
 It's most useful when you need to answer: what failed first, what changed during the run, why a particular branch was taken, and how two attempts differed.
+
+<p align="center">
+  <img src="./assets/screenshots/debugger-hero.png" alt="Continua debugger: failure-first trace view with execution waterfall and span detail" />
+</p>
 
 ## Features
 
