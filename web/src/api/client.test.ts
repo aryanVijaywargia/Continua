@@ -51,11 +51,14 @@ describe('client', () => {
   it("scopes debugger and engine requests to the page URL's project", async () => {
     await fetchAPI('/api/traces');
     await fetchAPI('/v1/engine/runs/run-1/pending-work');
+    await fetchAPI('/v1/gates/gate-1/decision');
 
     expect(requestUrl(0).pathname).toBe('/api/traces');
     expect(requestUrl(0).searchParams.get('project_id')).toBe(PROJECT_ID);
     expect(requestUrl(1).pathname).toBe('/v1/engine/runs/run-1/pending-work');
     expect(requestUrl(1).searchParams.get('project_id')).toBe(PROJECT_ID);
+    expect(requestUrl(2).pathname).toBe('/v1/gates/gate-1/decision');
+    expect(requestUrl(2).searchParams.get('project_id')).toBe(PROJECT_ID);
   });
 
   it('keeps a project_id the request names itself', async () => {

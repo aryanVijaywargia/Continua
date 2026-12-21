@@ -236,7 +236,8 @@ function buildRequestUrl(path: string): URL {
   const scoped =
     (url.pathname.startsWith('/api/') && url.pathname !== '/api/projects') ||
     url.pathname.startsWith('/v1/engine/') ||
-    url.pathname.startsWith('/v1/runs');
+    url.pathname.startsWith('/v1/runs') ||
+    url.pathname.startsWith('/v1/gates');
   const pageProjectId = getProjectIdFromSearchParams(
     new URLSearchParams(window.location.search)
   );
@@ -1107,6 +1108,10 @@ export type PayloadRef = components['schemas']['PayloadRef'];
 /** One page of the engine v2 runs of the page's project, newest first. */
 export async function fetchRuns(params: {
   status?: RunStatus;
+  /** The exact name of the runs. */
+  name?: string;
+  /** Leaves out the output, launch, overrides and tool catalog of each run. */
+  metadataOnly?: boolean;
   limit: number;
   offset: number;
 }): Promise<RunList> {
@@ -1114,6 +1119,8 @@ export async function fetchRuns(params: {
     limit: String(params.limit),
     offset: String(params.offset),
     ...(params.status ? { status: params.status } : {}),
+    ...(params.name !== undefined ? { name: params.name } : {}),
+    ...(params.metadataOnly ? { metadata_only: 'true' } : {}),
   });
   return fetchAPI<RunList>(`/v1/runs?${query}`);
 }
@@ -1126,6 +1133,34 @@ export async function fetchRun(runId: string): Promise<RunDetail> {
 /** The full value of a payload that the engine's journal stores by hash. */
 export async function fetchJournalPayload(sha256: string): Promise<JsonValue> {
   return fetchAPI<JsonValue>(`/v1/payloads/${encodeURIComponent(sha256)}`);
+}
+
+export type ForkRunRequest = components['schemas']['ForkRunRequest'];
+export type ForkRunResponse = components['schemas']['ForkRunResponse'];
+export type Gate = components['schemas']['Gate'];
+export type GateKind = components['schemas']['GateKind'];
+export type GateVerdict = components['schemas']['GateVerdict'];
+export type GateDecisionRequest = components['schemas']['GateDecisionRequest'];
+
+/** Arms a replay run of the run (a fork). It does not start the agent: see launch_command. */
+export async function forkRun(runId: string, request: ForkRunRequest): Promise<ForkRunResponse> {
+  return fetchAPI<ForkRunResponse>(
+    `/v1/runs/${encodeURIComponent(runId)}/fork`,
+    withJsonBody(request)
+  );
+}
+
+/** "Go live": the replay run drops the rest of its replay set. */
+export async function releaseRun(runId: string): Promise<Run> {
+  return fetchAPI<Run>(`/v1/runs/${encodeURIComponent(runId)}/release`, withJsonBody());
+}
+
+/** Records a decision on a gate. The same decision_id again changes nothing. */
+export async function decideGate(gateId: string, request: GateDecisionRequest): Promise<Gate> {
+  return fetchAPI<Gate>(
+    `/v1/gates/${encodeURIComponent(gateId)}/decision`,
+    withJsonBody(request)
+  );
 }
 
 export type AISettings = components['schemas']['AISettings'];
