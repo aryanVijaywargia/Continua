@@ -80,16 +80,26 @@ side, in the order of the fork:
 
 - A replayed step is beside the recorded step that it served. The other steps are aligned by
   step key: the tool and its arguments, or the step name, and the number of the repeat.
-- A step that only one run has is beside **Not in this run**. While that run goes on, it is
-  **Not called yet**, because the call can still come.
+- A step that only one run has is beside **Not in this run**. While that run is open, it is
+  **Not called so far**, because the call can still come.
 - **Order changed** marks a call that the two runs made in another order. **Fork point** marks
   the last step that the fork replays, and **Edited output** a step that served your output.
 
 The page marks the **first divergence**: the first row where the agent of the fork did
-something else than the source run. That is a call that a divergence gate held, a call that the
-replay set does not have, a call with other arguments, or a call that only one run made. The
-fork point, an edited output and a changed order are not divergences. A call that the fork did
-not make counts only when the fork ended.
+something else than the source run:
+
+- A write that a divergence gate held, because the replay set has no recorded result for it.
+  The source run can have the same write: in doubt, or after the fork point.
+- A read or a model call that the replay set has no recorded result for. It ran live.
+- A call with other arguments.
+- A call that only the fork made, also while the source run is open.
+- A call that only the source run made, when the fork ended.
+
+The fork point, an edited output and a changed order are not divergences.
+
+Only `continua run` finishes its run when the agent exits. Any other run stays open, also when
+its agent is gone, until a client calls `POST /v1/runs/{id}/finish`. While a fork is open and
+has not made every call of its source run, the page says so and shows the time of its last call.
 
 A replayed step shows its **new cost**, which is the cost that its span recorded: $0, because
 nothing went upstream. When the span does not load, the cost is "not known". For a call that
@@ -106,7 +116,7 @@ the choices that the gate takes (`POST /v1/gates/{id}/decision`):
 
 | Gate | Choices |
 | --- | --- |
-| Divergence: a write of a replay that its recording does not have | Use the recorded result, Run live, Supply a result, Reject, Go live from here |
+| Divergence: a write of a replay that has no recorded result in the replay set | Use the recorded result, Run live, Supply a result, Reject, Go live from here |
 | In doubt: a write that may have run | It ran: supply its result; It did not run: run it live; Reject |
 | Approval | Approve, Reject |
 
