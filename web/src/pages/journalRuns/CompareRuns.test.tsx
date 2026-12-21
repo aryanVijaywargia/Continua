@@ -346,6 +346,22 @@ describe('the compare view of a run and its fork', () => {
     expect(diff.getAllByRole('row')[1]).toHaveTextContent('$.pr21');
   });
 
+  it('does not open the same rows of another fork', async () => {
+    const user = userEvent.setup();
+    serve([SOURCE, FORK, { ...FORK, id: OTHER_ID }]);
+    const name = 'Arguments and results of source step 1 and fork step 1';
+
+    // The other fork is in the cache, so the page shows it at once.
+    const { router } = renderTraceRoutes([`/engine/runs/compare?fork=${OTHER_ID}`]);
+    await findRows();
+    await act(() => router.navigate(URL_OF_FORK));
+    await user.click(await screen.findByRole('button', { name }));
+    expect(screen.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'true');
+    await act(() => router.navigate(`/engine/runs/compare?fork=${OTHER_ID}`));
+
+    expect(screen.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('opens a step on the page of its trace, whose Back link returns here', async () => {
     const user = userEvent.setup();
     serve([SOURCE, FORK]);

@@ -164,7 +164,7 @@ describe('compareRuns', () => {
     ['a model call that missed the replay set', { kind: 'model', diverged: true }, [], 'missed'],
     ['other arguments of the same step', { step_key: 'b(1)#1' }, [], 'arguments'],
     ['a later pass with other arguments', { step_key: 'b(1)#1', args_hash: 'b(1)', diverged: true, resumed: true }, [], 'arguments'],
-    ['a read that a later pass ran again with other arguments', { step_name: 'b', effect: 'read', diverged: true, attempt: 2 }, [], 'arguments'],
+    ['a read that a later pass ran again with other arguments', { step_key: 'b(1)#1', effect: 'read', diverged: true, attempt: 2 }, [], 'arguments'],
   ] as const)('marks %s', (_name, overrides, gates, divergence) => {
     const rows = compareRuns(
       source(['a(1)#1', 'b(1)#1']),
@@ -173,6 +173,18 @@ describe('compareRuns', () => {
 
     expect(rows.find((row) => row.divergence)?.fork?.seq).toBe(2);
     expect(rows.find((row) => row.divergence)?.divergence).toBe(divergence);
+  });
+
+  it('compares a read that a later pass ran again with the source run, not with that pass', () => {
+    const read = { step_name: 'load', kind: 'step', effect: 'read' } as const;
+    const recorded = run(SOURCE_ID, [step(SOURCE_ID, 1, 'load#1', { ...read, args_hash: 'x1' })]);
+    // Pass 1 called load with x2 and died. Pass 2 called it with x1, as the source run did.
+    const again = { ...read, args_hash: 'x1', attempt: 2, diverged: true, resumed: false };
+
+    expect(show(compareRuns(recorded, fork([live(1, 'load#1', again)])))).toEqual(['1:1']);
+    expect(
+      show(compareRuns(recorded, fork([live(1, 'load#1', { ...again, args_hash: 'x3' })])))
+    ).toEqual(['1:1 arguments']);
   });
 
   it('does not take an approval gate, or an in_doubt gate, for a divergence', () => {

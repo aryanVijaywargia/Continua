@@ -106,6 +106,7 @@ export function CompareRunsPage() {
   }
   return shell(
     <RunComparison
+      key={fork.id}
       fork={fork}
       nowMs={Math.max(forkQuery.dataUpdatedAt, sourceQuery.dataUpdatedAt)}
       projectId={projectId}

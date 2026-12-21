@@ -103,10 +103,12 @@ export function compareRuns(source: RunDetail, fork: RunDetail): CompareRow[] {
     if (divergenceGates.has(step.seq)) {
       return 'gate';
     }
-    if (step.diverged && isAgentCall(step)) {
-      // On a step that a later pass of the fork resumed, or ran again, the flag says that this
-      // pass changed the arguments.
-      return step.resumed || step.attempt > 1 ? 'arguments' : 'missed';
+    // On a step that a later pass of the fork ran again, the flag compares that pass with the
+    // one before it, and not with the source run: only the arguments count.
+    const ranAgain = step.attempt > 1 && !step.resumed;
+    if (step.diverged && !ranAgain && isAgentCall(step)) {
+      // On a resumed step the flag says that a later pass of the fork changed the arguments.
+      return step.resumed ? 'arguments' : 'missed';
     }
     if (sourceStep) {
       return step.args_hash === sourceStep.args_hash ? undefined : 'arguments';
