@@ -81,11 +81,11 @@ func (c *continua) stop() error {
 	}
 }
 
-// planLimit is the code of an answer, and the reason of a finished run, for a ChatGPT plan that
-// has reached its usage limit.
+// planLimit is the code of an answer, and the reason of a finished run, when the usage limit of
+// the ChatGPT plan, or the one of Continua in it, is reached.
 const planLimit = "plan_limit"
 
-var errPlanLimit = errors.New("the ChatGPT plan has reached its usage limit")
+var errPlanLimit = errors.New("the usage limit in ChatGPT is reached, for the plan or for this app")
 
 // send sends a request with a JSON body, when body is not nil, and returns the response.
 func (c *continua) send(ctx context.Context, method, path string, body any) (*http.Response, error) {

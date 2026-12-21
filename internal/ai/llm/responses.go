@@ -30,7 +30,7 @@ func (p *responsesProvider) Stream(ctx context.Context, req *Request) (Stream, e
 	if err != nil {
 		return nil, err
 	}
-	return newEventStream(resp.Body, &responsesDecoder{
+	return newEventStream(resp, &responsesDecoder{
 		source: p.cfg.source(), limit: cmp.Or(req.MaxTokens, DefaultMaxTokens) * responsesBytesPerToken,
 	}), nil
 }

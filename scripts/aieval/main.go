@@ -168,7 +168,7 @@ func run(ctx context.Context, o *options) (err error) {
 		err = rep.askAll(ctx, answerer, questions, d, o.timeout)
 	}
 	if errors.Is(err, errPlanLimit) {
-		rep.Stopped = fmt.Sprintf("the ChatGPT plan has reached its usage limit after %d of %d questions", len(rep.Results), len(questions))
+		rep.Stopped = fmt.Sprintf("the usage limit in ChatGPT is reached, for the plan or for this app, after %d of %d questions", len(rep.Results), len(questions))
 	} else if err != nil {
 		return err
 	}

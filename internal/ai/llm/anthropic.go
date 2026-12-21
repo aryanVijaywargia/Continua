@@ -32,7 +32,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, req *Request) (Stream, e
 	if err != nil {
 		return nil, err
 	}
-	return newEventStream(resp.Body, &anthropicDecoder{source: p.cfg.source()}), nil
+	return newEventStream(resp, &anthropicDecoder{source: p.cfg.source()}), nil
 }
 
 type anthropicCache struct {

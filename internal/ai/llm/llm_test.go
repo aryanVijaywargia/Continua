@@ -3,11 +3,13 @@ package llm_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -153,4 +155,61 @@ func TestStreamFollowsNoRedirect(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusTemporaryRedirect, apiErr.StatusCode)
 	assert.Empty(t, other, "the other host got no request")
+}
+
+// A server can repeat the headers of a request in its error, which goes to the log, to the
+// database and to the API. The key is long, so that a message that is cut ends inside it.
+func TestErrorsHideTheKey(t *testing.T) {
+	t.Parallel()
+	key := "sk-" + strings.Repeat("secret", 100)
+	ask := func(t *testing.T, provider, baseURL string) error {
+		p, err := llm.New(&llm.Config{Provider: provider, BaseURL: baseURL, APIKey: key, Model: "m"})
+		require.NoError(t, err)
+		stream, err := p.Stream(context.Background(), &llm.Request{Messages: []llm.Message{userText("hi")}})
+		if err != nil {
+			return err
+		}
+		_, err = collect(t, stream)
+		return err
+	}
+	embed := func(t *testing.T, provider, baseURL string) error {
+		e, err := llm.NewEmbedder(&llm.Config{Provider: provider, BaseURL: baseURL, APIKey: key, Model: "m"})
+		require.NoError(t, err)
+		_, err = e.Embed(context.Background(), []string{"a"}, false)
+		return err
+	}
+	for name, tt := range map[string]struct {
+		provider string
+		status   int
+		// body gets the key in place of %s.
+		body string
+		ask  func(t *testing.T, provider, baseURL string) error
+	}{
+		"bearer token":     {"openai", 400, `{"error":{"message":"Bad header Bearer %s"}}`, ask},
+		"code":             {"chatgpt", 400, `{"error":{"message":"Bad header.","code":"%s"}}`, ask},
+		"x-api-key":        {"anthropic", 401, `{"error":{"message":"Bad key %s"}}`, ask},
+		"api-key":          {"azure", 401, `{"error":"Bad key %s"}`, ask},
+		"plain text":       {"openai", 500, "Bad header: Bearer %s", ask},
+		"embedding":        {"openai", 400, `{"error":{"message":"Bad header Bearer %s"}}`, embed},
+		"chat stream":      {"openai", 200, `data: {"error":{"message":"Bad key %s"}}` + "\n\n", ask},
+		"no message":       {"openai", 200, `data: {"error":{"key":"%s"}}` + "\n\n", ask},
+		"responses stream": {"chatgpt", 200, `data: {"type":"response.failed","response":{"error":{"message":"Bad key %s"}}}` + "\n\n", ask},
+		"anthropic stream": {"anthropic", 200, `data: {"type":"error","error":{"type":"x","message":"Bad key %s"}}` + "\n\n", ask},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.status == http.StatusOK {
+					w.Header().Set("Content-Type", "text/event-stream")
+				}
+				w.WriteHeader(tt.status)
+				_, _ = fmt.Fprintf(w, tt.body, key)
+			}))
+			t.Cleanup(srv.Close)
+			var apiErr *llm.APIError
+			require.ErrorAs(t, tt.ask(t, tt.provider, srv.URL), &apiErr)
+			assert.Contains(t, apiErr.Message+apiErr.Code, "[API key]")
+			assert.NotContains(t, apiErr.Message+apiErr.Code, "secret")
+		})
+	}
 }

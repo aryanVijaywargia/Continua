@@ -52,9 +52,10 @@ such as `CONTINUA_AI_PROVIDER=anthropic`.
   plan. The eval's server uses that sign-in in place: `CONTINUA_AI_CHATGPT_HOME` names your
   `$CONTINUA_HOME`, or `~/.continua`. It makes no copy, because the refresh token changes at each
   refresh and a copy would end your sign-in. A lock file lets both servers run at the same time.
-  A plan has usage limits. When the plan reaches one, the eval stops, and the report says
-  `NOT DONE`: the question that met the limit and the later ones do not count as wrong answers.
-  Run the gate again after the limit resets.
+  A plan has usage limits, and ChatGPT can have one for this app. When OpenAI reports one, the
+  eval stops, and the report says `NOT DONE`: the question that met the limit and the later ones
+  do not count as wrong answers. Review the limits in the settings of ChatGPT, and run the gate
+  again when there is room. Another `429` answer is an ordinary rate limit, and stops nothing.
 - Ollama (optional): `ollama serve`, `ollama pull <model>`, and `AI_GATE_OLLAMA_MODEL=<model>`,
   such as `qwen3:8b`. Without the variable the gate does not run this step and can still pass.
   **The quality of the answers of local models is then not tested.** No other test covers it.
@@ -81,7 +82,7 @@ exits with status 130, and the script then exits.
 line for each step:
 
 - PASS or FAIL.
-- NOT DONE: the usage limit of the ChatGPT plan stopped the eval.
+- NOT DONE: a usage limit in ChatGPT, of the plan or of this app, stopped the eval.
 - SKIPPED: a step that the gate needs did not run.
 - NOT RUN: you did not ask for the optional Ollama step.
 

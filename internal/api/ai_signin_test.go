@@ -59,7 +59,8 @@ func TestAISignInRoutes(t *testing.T) {
 	const base = "/api/ai/providers"
 	router, provider, answers := newSignInRouter(t, "")
 	signedOut, signedIn, email := SignedOut, SignedIn, provider.Email
-	assert.Equal(t, AISignIn{Provider: "chatgpt", State: &signedOut}, signInsOf(t, serveAI(t, router, http.MethodGet, base, ""))["chatgpt"])
+	registered, notRegistered := true, false
+	assert.Equal(t, AISignIn{Provider: "chatgpt", State: &signedOut, Registered: &notRegistered}, signInsOf(t, serveAI(t, router, http.MethodGet, base, ""))["chatgpt"])
 	rec := serveAI(t, router, http.MethodPost, base+"/chatgpt/models", "")
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "ai_not_configured")
@@ -85,14 +86,22 @@ func TestAISignInRoutes(t *testing.T) {
 			return !signInsOf(t, serveAI(t, router, http.MethodGet, base, ""))[name].Pending
 		}, 10*time.Second, 10*time.Millisecond)
 	}
-	assert.Equal(t, AISignIn{Provider: "chatgpt", State: &signedIn, Email: &email},
+	assert.Equal(t, AISignIn{Provider: "chatgpt", State: &signedIn, Email: &email, Registered: &registered},
 		signInsOf(t, serveAI(t, router, http.MethodGet, base, ""))["chatgpt"])
 	assert.Len(t, decodeJSONBody[AIProviders](t, serveAI(t, router, http.MethodGet, base, "")).Keys, 1)
 	rec = serveAI(t, router, http.MethodPost, base+"/chatgpt/models", "")
 	assert.JSONEq(t, `{"models":[{"id":"plan-model-large","name":"Plan Model Large"},{"id":"plan-model-small","name":"Plan Model Small"}]}`, rec.Body.String())
+	const another = "/chatgpt/sign-in?new_account=true"
+	rec = serveAI(t, router, http.MethodPost, base+another, "")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "sign out before")
 	rec = serveAI(t, router, http.MethodPost, base+"/chatgpt/sign-out", "")
 	assert.JSONEq(t, `{"revoked":true}`, rec.Body.String())
-	assert.Equal(t, &signedOut, signInsOf(t, serveAI(t, router, http.MethodGet, base, ""))["chatgpt"].State)
+	assert.Equal(t, AISignIn{Provider: "chatgpt", State: &signedOut, Registered: &registered},
+		signInsOf(t, serveAI(t, router, http.MethodGet, base, ""))["chatgpt"])
+	assert.Contains(t, start("chatgpt"), "client_id=oaiapp_")
+	rec = serveAI(t, router, http.MethodPost, base+another, "")
+	assert.Contains(t, decodeJSONBody[AISignInStart](t, rec).AuthorizeUrl, "client_id=dynamic_agent_client")
 
 	require.NotEmpty(t, provider.Secrets())
 	for _, secret := range provider.Secrets() {

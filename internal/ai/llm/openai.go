@@ -33,7 +33,7 @@ func (p *openAIProvider) Stream(ctx context.Context, req *Request) (Stream, erro
 	if p.chat.ReplaysReasoning {
 		decoder.source = p.cfg.source()
 	}
-	return newEventStream(resp.Body, decoder), nil
+	return newEventStream(resp, decoder), nil
 }
 
 // keyHeader returns the header with the API key: name, or a bearer token when name is "".
