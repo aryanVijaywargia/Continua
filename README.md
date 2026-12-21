@@ -1,223 +1,155 @@
 # Continua
 
-Self-hosted durable execution engine with built-in observability for AI agent runs.
+See what your AI agent actually did, on your own machine.
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-0EA5E9)](./LICENSE) ![Status: alpha](https://img.shields.io/badge/status-alpha-F59E0B) [![Docs](https://img.shields.io/badge/docs-Mintlify-22D3EE)](https://www.continua.in/docs)
+[![release](https://img.shields.io/github/v/release/aryanVijaywargia/Continua)](https://github.com/aryanVijaywargia/Continua/releases) [![pypi](https://img.shields.io/pypi/v/continua-sdk?label=pypi)](https://pypi.org/project/continua-sdk/) [![platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#install) [![license](https://img.shields.io/github/license/aryanVijaywargia/Continua)](LICENSE)
 
-[Quickstart](#quickstart) • [Why](#why-continua) • [Features](#features) • [Architecture](#architecture) • [Python SDK](#python-sdk) • [Docs](https://www.continua.in/docs) • [Issues](https://github.com/aryanVijaywargia/Continua/issues)
+[Why Continua](#why-continua) • [How it works](#how-it-works) • [Install](#install) • [Trace your agent](#trace-your-agent) • [Commands](#everyday-commands) • [Your data](#your-data) • [Docs](https://www.continua.in/docs)
 
 <p align="center"><a href="https://cdn.jsdelivr.net/gh/aryanVijaywargia/Continua@main/assets/continua-intro.mp4"><img src="./assets/continua-intro.webp" width="640" title="Watch with sound" alt="Animation in one continuous shot. The Continua logo opens into the tree of an agent run: plan, then search_docs, search_web and read_file at the same time. search_web fails and runs again, then write_answer ends the run. The lines fall into the trace view, and the failed step opens to show its input and a TimeoutError after 1,300 ms. The view moves back over many runs, and the filter Only traces with failed steps finds the runs that had a failure. Two runs are compared: 4.20s and 3.25s. The faster run plays again with no failure and closes into the logo, with the line: Know what your agent actually did." /></a></p>
 
-Continua is a self-hosted **durable execution engine for AI agents, with built-in observability**. It runs agent workflows durably: they survive restarts and crashes through event-sourced history and replay, with activities, retries, timers, signals, and child workflows; and it captures every run as traces, spans, sessions, and events you inspect in an embedded React debugger. Self-hosted on your own infrastructure: one Go binary stores its data in SQLite by default, or in Postgres when `DATABASE_URL` is set. The `continua-engine` worker runtime needs Postgres.
-
-Two pillars. The **observability** path (REST ingest, SQLite or Postgres storage, read APIs, the failure-first debugger, and the Python SDK) is production-shaped: trace runs, inspect spans and payloads, compare session attempts, and keep enough durable state to understand why an agent failed, stalled, retried, or diverged. The **durable engine** runs Go-defined workflows end-to-end today (preview); see the [roadmap & status](./docs-site/roadmap.mdx) for exactly what's shippable versus preview.
-
-## Quickstart
-
-Two commands install and start Continua. There is no API key, no database server and no migration step.
-
-On macOS or Linux (amd64 or arm64):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh | sh
-continua   # or ~/.local/bin/continua, when ~/.local/bin is not on your PATH
-```
-
-The install script picks the archive for your OS and CPU, checks its SHA-256 checksum, and copies `continua` to `~/.local/bin` without sudo. `continua` creates `~/.continua/continua.db` (SQLite), applies migrations at start, and serves the console and the API at:
-
-```text
-http://127.0.0.1:8080
-```
-
-Then send your first trace:
-
-- **From Python**: [install the SDK and run the example](#python-sdk).
-- **From an app that uses OpenTelemetry**: set `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` ([guide](./docs-site/guides/opentelemetry.mdx)).
-- **Without an app**: `continua demo` loads three sample agent traces into the `demo` project and prints the link to them. A second run adds nothing.
-
-To give one trace to another person, [share a trace file](./docs-site/guides/share-a-trace.mdx) with `continua export <trace>`.
-
-### Build from source
-
-You need Git, Go 1.25+, Node.js 20+ and pnpm 9+:
-
-```bash
-git clone https://github.com/aryanVijaywargia/Continua.git
-cd Continua
-pnpm install --frozen-lockfile
-make build   # builds the web UI, then bin/continua with the UI embedded
-./bin/continua
-```
-
-### Homebrew and downloads
-
-Homebrew installs the same binary. This repository is the tap, and it needs Homebrew 7.0.11 or later, so run `brew update` first:
-
-```bash
-brew tap aryanvijaywargia/continua https://github.com/aryanVijaywargia/Continua
-brew install aryanvijaywargia/continua/continua
-```
-
-The [releases page](https://github.com/aryanVijaywargia/Continua/releases) has the archives for macOS, Linux and Windows, and the checksum file. The [installation guide](./docs-site/guides/installation.mdx) has the options and the manual steps.
-
-### Commands and settings
-
-Set `CONTINUA_HOME` to keep the data in another directory than `~/.continua`. Go workflows need Postgres: set `DATABASE_URL` to run them.
-
-When port 8080 is in use and `PORT` is not set, `continua` takes the next free port and prints its URL. `continua --open` opens the console in your browser. `continua doctor` checks the setup, and `continua reset` deletes the data file. See the [command list](./docs-site/guides/installation.mdx#commands).
-
-The server binds `127.0.0.1` by default and needs no credential there: there is no API key. A request picks its project with the `project_id` query parameter (the UUID of an existing project), else the `X-Continua-Project` header (a new name creates the project). A request that names no project goes to the `default` project, which the server creates at start.
-
-Send sample traces from a checkout (needs Python and uv):
-
-```bash
-make e2e
-```
-
-To listen on another address, set `HOST` and `CONTINUA_AUTH_TOKEN`. The server refuses to start on a non-loopback address without a token, and then every API route except `GET /api/health` needs `Authorization: Bearer <token>`. The console pages load without the token; the console asks for it on the first `401` and keeps it for the browser tab.
+Continua is a free, open-source tool that records what your AI agent does and shows it to you step by step. Each run becomes a trace, which is the full list of its model calls and tool calls with their inputs, outputs, errors and timing. You install one program, it stores everything in one file on your computer, and there's no account to make.
 
 ## Why Continua
 
-Agent failures are rarely a single log line. The useful context is usually spread across model calls, tool calls, retries, state changes, branch decisions, and session-level attempts. Continua gives that context a durable home and a debugger built for investigation, not just dashboards.
+If you build agents, you've probably hit these:
 
-It's most useful when you need to answer: what failed first, what changed during the run, why a particular branch was taken, and how two attempts differed.
+- **The answer is wrong and the logs don't say why.** The cause is often five steps earlier, in a tool that returned nothing or a prompt that lost half its context. Continua keeps the input and output of each step you record, so you can read back to the point where things went wrong.
+- **A step failed and the agent carried on.** The run looks fine from the outside. Continua marks the failed step in red and opens a failed run right at that step, with its error message next to it.
+- **You changed a prompt and can't tell what else changed.** Put both runs in the same session and compare them side by side. You see which steps were added or removed, and the difference in time, tokens and cost.
+- **You have hundreds of runs and need the broken ones.** Filter for traces with failed steps, or search by name, user or session. The filters are part of the page address, so you can bookmark a view.
+- **You don't want to set up a tracing stack to debug a script.** Continua is a single program. It needs no database server, no API key and no cloud service.
 
 <p align="center">
-  <img src="./assets/screenshots/debugger-hero.png" alt="Continua debugger: failure-first trace view with execution waterfall and span detail" />
+  <img src="./assets/screenshots/debugger-hero.png" alt="A failed run in Continua. The trace opens at the failed step, dependency_health_probe, with a waterfall of the steps on the left and the error of the step on the right." />
 </p>
 
-## Features
+## How it works
 
-![Continua features at a glance](./assets/diagrams/feature-strip.svg)
+1. **You start Continua.** Run `continua` in a terminal. It serves a web page on your machine and waits for data.
+2. **Your agent sends its steps.** Add a few lines with the Python SDK, or point an app that already uses OpenTelemetry at Continua.
+3. **You open the run.** The page shows each step on a timeline. Click one to read its input, its output and its error. A run that's still going updates while you watch.
+4. **You fix it and compare.** Run the agent again in the same session, then compare the old run with the new one.
 
-- **Durable execution engine (preview)**: run Go-defined agent workflows that survive restarts and crashes: event-sourced history + replay, activities with retries/backoff, timers, signals, child workflows, cancellation, and continue-as-new. Driven by the `continua-engine` worker runtime and projected into the debugger. See [Roadmap](./docs-site/roadmap.mdx) for preview scope.
-- **Trace debugger**: span tree, execution waterfall, selected spans, payload inspection, breadcrumbs, truncation banners, and merged timeline events.
-- **Session workflows**: browse sessions, open session detail, read the experimental narrative summary, and compare baseline vs. candidate traces from the same workflow.
-- **Durable ingest path**: per-project ingest selected by the `X-Continua-Project` header, idempotent batches via `batch_key`, and synchronous writes: data is readable as soon as `POST /v1/ingest` answers.
-- **Background processing**: no job queue. When engine retention is configured, one timer in the server runs it at start and then every 24 h. Trace totals are written in the ingest transaction.
-- **Embedded operator console**: the Vite React app is built into `internal/web/static/` and served by the Go binary. Includes a `⌘K` command palette, dark/light/system theming, and URL-driven filter state.
-- **Projects and auth**: projects are created on first use by name (`X-Continua-Project`) or through `POST /api/projects`, with list, rename and delete endpoints. On a loopback bind the server needs no credential; on any other bind it requires one bearer token from `CONTINUA_AUTH_TOKEN` (see [projects & auth](./docs-site/concepts/projects-and-auth.mdx)).
-- **Engine runs console**: `/engine/runs` lists durable engine runs, surfaces pending activity and inbox work, and exposes signal / suspend / resume / cancel / terminate against the engine control endpoints (preview).
-- **Python SDK**: `trace`, `span`, `session`, `event`, batching, and retries live under `sdks/python`. SDK also exports engine-control helpers for the preview engine surface; see [Roadmap](./docs-site/roadmap.mdx) before relying on them in production.
-- **Typed events**: Continua emits 11 event kinds (`log`, `error`, `exception`, `message`, `metric`, `custom`, `state_change`, `decision`, `effect`, `wait`, `snapshot_marker`); see the [events concept guide](./docs-site/concepts/events.mdx).
+A few words you'll see in the app: a **trace** is one run of your agent, a **span** is one step in that run, and a **session** groups runs that belong together, such as one conversation. A **project** keeps the traces of one app apart from the others.
 
-![Implemented event types](./assets/diagrams/event-types.svg)
+## Install
 
-## Architecture
-
-![Continua runtime architecture](./assets/diagrams/runtime-architecture.svg)
-
-```mermaid
-flowchart LR
-  client["Python SDK or custom client"]
-  ingest["REST ingest"]
-  store[("SQLite (default) or Postgres")]
-  readapi["REST read APIs"]
-  ui["Embedded React debugger"]
-
-  client --> ingest --> store
-  store --> readapi --> ui
-```
-
-A request hits the ingest API, gets validated, and lands in the database in one transaction before the API answers. Each ingest transaction also writes the trace totals. The debugger reads everything back through REST and polls `GET /api/traces/{id}/events` for live trace detail. There is no live WebSocket runtime in the current checkout.
-
-Alongside the platform server, the **`continua-engine` worker runtime** executes durable workflows: it claims runs, drives activities / timers / signals, and replays event-sourced history to recover across restarts, then projects run state back into the platform's Postgres so the debugger's engine-runs console can read it. Go workflows need a server that runs with `DATABASE_URL`. Workflow execution is preview: Go-defined workflows, driven through the always-on `/v1/engine/*` control plane. See the [engine concept guide](./docs-site/concepts/engine-foundation.mdx).
-
-![Continua ingest flow](./assets/diagrams/ingest-flow.svg)
-
-Stack: Go 1.25+ (Chi, Fx), SQLite (modernc.org/sqlite) or PostgreSQL 16+, through sqlc, Vite/React/TypeScript with TanStack Query for the UI, OpenAPI 3 contracts driving generated Go/TS/Python types.
-
-![Continua data model](./assets/diagrams/data-model.svg)
-
-External IDs (`trace_id`, `span_id`, `parent_span_id`) are the SDK-facing identifiers; timeline responses merge stored events with synthetic span lifecycle markers.
-
-See the [architecture overview](./docs-site/concepts/overview.mdx) for the full storage model and ingest flow.
-
-## Python SDK
-
-Install it from PyPI:
+On macOS or Linux:
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install continua-sdk
+curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh | sh
 ```
 
-On macOS, Linux and Windows (amd64 or arm64), this one install gives the SDK and the `continua` command. On other platforms it gives the SDK only.
+The script downloads the latest release, checks its checksum and puts `continua` in `~/.local/bin`. It doesn't use sudo. If that folder isn't on your `PATH`, the script prints the line to add.
 
-Create a trace:
+You can also get it in one of these ways:
+
+- **With pip.** `pip install continua-sdk` gives you the `continua` command and the Python SDK together. It works on macOS, Linux and Windows, and needs Python 3.10 or later.
+- **With Homebrew.** Run `brew update` first, because this needs Homebrew 7.0.11 or later:
+
+  ```bash
+  brew tap aryanvijaywargia/continua https://github.com/aryanVijaywargia/Continua
+  brew install aryanvijaywargia/continua/continua
+  ```
+
+- **As a download.** The [releases page](https://github.com/aryanVijaywargia/Continua/releases) has archives for macOS, Linux and Windows.
+
+Now load three sample runs and start Continua:
+
+```bash
+continua demo
+continua --open
+```
+
+Your browser opens the traces page. Click `incident_triage_agent`, the one that failed, to see what a broken run looks like.
+
+## Trace your agent
+
+### With Python
+
+Install the SDK in your project with `pip install continua-sdk`. Then mark the function that runs your agent with `@trace`, and wrap each step in a `span`:
 
 ```python
 from continua import Continua, span, trace
 
-Continua.init()  # http://localhost:8080, project "default"
+Continua.init()
 
 
-@trace(name="agent-run")
-def run() -> None:
-    with span("plan") as s:
-        s.set_input({"goal": "summarize doc"})
-        s.set_output({"plan": ["read", "summarize"]})
+@trace(name="support-agent")
+def answer(question: str) -> str:
+    with span("search_docs", kind="tool") as s:
+        s.set_input({"query": question})
+        docs = ["Open Settings and choose Reset password."]  # your search goes here
+        s.set_output({"docs": docs})
+
+    with span("write_answer", kind="llm") as s:
+        s.set_input({"question": question, "docs": docs})
+        reply = docs[0]  # your model call goes here
+        s.set_output({"answer": reply})
+        return reply
 
 
-run()
+answer("How do I reset my password?")
 ```
 
-`Continua.init()` reads `CONTINUA_ENDPOINT` (default `http://localhost:8080`), `CONTINUA_PROJECT`, and `CONTINUA_AUTH_TOKEN`. Pass `project=` or `token=` to override them. The SDK needs no API key.
+Run it while Continua is running, and `support-agent` shows up in the `default` project. The [Python SDK guide](https://www.continua.in/docs/sdk/python/overview) covers sessions, token counts, cost and events.
 
-> [!NOTE]
-> The server stores each batch before it answers, so data from a finished `flush()` can be read back at once.
+### With OpenTelemetry
 
-See [`sdks/python/README.md`](./sdks/python/README.md) for SDK-specific usage and development commands.
-
-## REST API
-
-The full REST contract lives in [`contracts/openapi/openapi.yaml`](./contracts/openapi/openapi.yaml). On a loopback bind no route needs a credential; with `CONTINUA_AUTH_TOKEN` set, every route under `/api/` and `/v1/` except `GET /api/health` needs `Authorization: Bearer <token>`. The 5 MB request-body cap applies to `/v1/ingest`.
-
-## Configuration & development
-
-The platform server is configured via environment variables read by [`internal/config/config.go`](./internal/config/config.go). None is required: without `DATABASE_URL` the server stores its data in SQLite at `$CONTINUA_HOME/continua.db` (default `~/.continua`). With `DATABASE_URL` it stores its data in Postgres, which Go workflows need. See the [installation guide](./docs-site/guides/installation.mdx) for the full list, the native development path (Go / React / SDK), and operational tunables.
-
-After changing OpenAPI, sqlc queries, or migrations that affect generated types, run `make generate`.
-
-## Roadmap
-
-Continua is in alpha. The authoritative status breakdown of what's shippable, what's preview, and what's coming next lives at [`docs-site/roadmap.mdx`](./docs-site/roadmap.mdx).
-
-Shippable today: REST ingest, SQLite or Postgres persistence, trace/session/timeline/compare read APIs, the embedded React debugger (incl. engine runs console), project management, and the Python SDK.
-
-Preview: durable engine workflow execution: the `continua-engine` worker runtime runs Go-defined workflows end-to-end with crash-recovery (event-sourced history + replay, activities, timers, signals, child workflows), but authoring is Go-only and the `/v1/engine/*` REST contract is not frozen. To run your own workflows, build a Go worker that embeds `engine/pkg/runtime` ([guide](./docs-site/guides/run-your-own-workflows.mdx)); `continua-engine serve` runs only the built-in demo definitions.
-
-Not implemented: a TypeScript SDK, a live WebSocket runtime, proxy capture, and platform trace-replay execution against new code or model versions.
-
-## Documentation
-
-The full documentation site lives under [`docs-site/`](./docs-site/) (Mintlify) and is organised into six tabs:
-
-- **Guides**: [quickstart](./docs-site/guides/quickstart.mdx), [instrument your app](./docs-site/guides/instrument-your-app.mdx), [OpenTelemetry](./docs-site/guides/opentelemetry.mdx), [share a trace file](./docs-site/guides/share-a-trace.mdx), [installation](./docs-site/guides/installation.mdx), [self-hosting](./docs-site/guides/self-hosting.mdx), [managing projects](./docs-site/guides/managing-projects.mdx), [run your own workflows](./docs-site/guides/run-your-own-workflows.mdx), and failure-debugging workflows.
-- **Concepts**: [architecture overview](./docs-site/concepts/overview.mdx), [data model](./docs-site/concepts/data-model.mdx), [traces / spans / sessions](./docs-site/concepts/traces-spans-sessions.mdx), [events](./docs-site/concepts/events.mdx), [ingest lifecycle](./docs-site/concepts/ingest-lifecycle.mdx), [cost & tokens](./docs-site/concepts/cost-and-tokens.mdx), [projects & auth](./docs-site/concepts/projects-and-auth.mdx), [engine foundation](./docs-site/concepts/engine-foundation.mdx).
-- **Debugger**: [tour of the UI](./docs-site/debugger/overview.mdx) plus per-page references for traces, trace detail, sessions, session compare, engine runs, command palette, and settings.
-- **Python SDK**: [overview](./docs-site/sdk/python/overview.mdx), tracing, sessions, span events, batching & ingest, exceptions.
-- **API Reference**: [auth & headers](./docs-site/api-reference/auth-and-headers.mdx) intro plus the auto-rendered OpenAPI playground.
-- **Roadmap**: [shippable, preview, and not-implemented status](./docs-site/roadmap.mdx).
-
-Related: [`engine/README.md`](./engine/README.md) for the engine binary's CLI commands, and [`sdks/python/README.md`](./sdks/python/README.md) for SDK-local development.
-
-## Contributing
-
-See [`CONTRIBUTING.md`](./CONTRIBUTING.md). The short version:
+If your app already sends OpenTelemetry traces, you don't need the SDK. Set two variables and restart the app:
 
 ```bash
-make generate
-make lint
-make test
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
-Documentation in [`docs-site/`](./docs-site/) is authoritative for the public docs surface alongside the source tree.
+This is also the way to trace an agent in TypeScript or another language, because the only SDK today is the Python one. The [OpenTelemetry guide](https://www.continua.in/docs/guides/opentelemetry) has examples for Python and Node.js.
+
+> [!TIP]
+> Continua uses port 8080. If another program has that port, Continua takes the next free one and prints its address. Set `CONTINUA_ENDPOINT` to that address for the Python SDK.
+
+## Everyday commands
+
+| Command | What it does |
+|---|---|
+| `continua` | Starts Continua. Add `--open` to open it in your browser |
+| `continua demo` | Loads three sample runs into the `demo` project |
+| `continua doctor` | Checks the version, the data file and the port |
+| `continua export <trace>` | Writes one trace to a file that you can send to a teammate |
+| `continua reset` | Deletes all your traces. It asks first |
+
+To open an exported trace, your teammate needs only `continua` and the file. [Share a trace file](https://www.continua.in/docs/guides/share-a-trace) shows how.
+
+## Your data
+
+**Where is it?** In one SQLite file on your machine, `~/.continua/continua.db`. Set `CONTINUA_HOME` to keep it in another folder.
+
+**Who can read it?** By default Continua listens only on your own machine, so other computers can't reach it. If you set `HOST` to open it to your network, you must also set `CONTINUA_AUTH_TOKEN`. Continua doesn't start without it, and then every request for data needs that token.
+
+**Are prompts and outputs hidden?** No. Continua stores what your agent sends as plain text, because you need to read it. Keep that in mind before you share an exported trace.
+
+## Durable workflows (preview)
+
+Continua also has an engine that runs workflows written in Go. It saves each step, so after a crash or a restart a workflow continues from where it stopped. It has retries, timers, signals and child workflows, and its runs show up in the same web page.
+
+The engine is a preview, and its API can still change. It also needs Postgres, while everything above works without it. If you want to try it, start with [Run your own workflows](https://www.continua.in/docs/guides/run-your-own-workflows).
+
+## Project status
+
+Continua is in alpha. Tracing, the web page, run comparison and the Python SDK work today. A TypeScript SDK and a way to run a recorded trace again don't exist yet. The [roadmap](https://www.continua.in/docs/roadmap) lists what is ready, what is a preview and what comes next.
+
+## Learn more
+
+- The [quickstart](https://www.continua.in/docs/guides/quickstart) takes you from the install to your first trace.
+- The [installation guide](https://www.continua.in/docs/guides/installation) lists every setting, and shows how to build Continua from source.
+- The [tour of the debugger](https://www.continua.in/docs/debugger/overview) explains each page of the app.
+- The [architecture overview](https://www.continua.in/docs/concepts/overview) shows how Continua is built and stores data.
+- [`contracts/openapi/openapi.yaml`](contracts/openapi/openapi.yaml) describes the REST API.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) covers building, testing and releasing Continua.
+
+Found a bug or missing something? [Open an issue](https://github.com/aryanVijaywargia/Continua/issues).
 
 ## License
 
-Continua is released under the [MIT License](./LICENSE).
-
----
-
-<sub>Made with Go · Chi · Fx · SQLite · Postgres · sqlc · React · Vite · TanStack Query · OpenAPI.</sub>
+Continua is free and open source under the [MIT license](LICENSE).
