@@ -195,3 +195,29 @@ func TestAReplayOfNestedTools(t *testing.T) {
 	assert.Equal(t, calls.ActionReplay, f.begin(t, tool(agent, "process")).Action)
 	assert.Equal(t, calls.ActionExecute, f.begin(t, tool(agent, "another")).Action)
 }
+
+// A read that failed and ran again has a second step, and its nested calls keep the name that they
+// got from the occurrence of the first one.
+func TestAReplayOfToolsInAReadThatRanAgain(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	recorder := f.attach(t, "recorder")
+	look := func(a *agent) *calls.Call {
+		c := a.readCall(`{}`)
+		name := "look"
+		c.Tool, c.StepName, c.Occurrence = &name, &name, 1
+		return c
+	}
+	f.fail(t, look(recorder))
+	answer := f.begin(t, look(recorder))
+	require.Equal(t, "look#2", answer.Step.StepKey)
+	log := recorder.stepCall("look#1 > log", `{}`)
+	log.Kind, log.Tool = journal.StepKindTool, log.StepName
+	f.record(t, log, `"kept"`)
+	f.complete(t, &answer, *answer.Step.ClientCallID, `"seen"`)
+	f.replay(t, 0)
+
+	agent := f.attach(t, "agent")
+	assert.Equal(t, calls.ActionReplay, f.begin(t, look(agent)).Action)
+	assert.Equal(t, calls.ActionExecute, f.begin(t, merge(agent)).Action, "no nested step is left")
+}

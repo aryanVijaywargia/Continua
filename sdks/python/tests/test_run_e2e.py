@@ -12,6 +12,7 @@ import multiprocessing
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -639,6 +640,231 @@ def test_a_resume_does_not_mix_nested_and_other_calls(server: str, key: str) -> 
             assert len(ran) == 4
             charge(6)
     assert ran[4:] == ["charge 6"]
+
+
+class Slow:
+    """Holds one request up: before the server gets it, or before the program gets the answer."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.end = ""
+        self.when = ""
+        send = httpx.AsyncHTTPTransport.handle_async_request
+
+        async def handle(transport: Any, request: httpx.Request) -> httpx.Response:
+            holds = bool(self.end) and request.url.path.endswith(self.end)
+            if holds:
+                self.end = ""
+            if holds and self.when == "before":
+                await asyncio.sleep(60)
+            response = await send(transport, request)
+            if holds:
+                await asyncio.sleep(60)
+            return response
+
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+
+    def next(self, end: str, when: str) -> None:
+        self.end, self.when = end, when
+
+
+@pytest.fixture
+def slow(monkeypatch: pytest.MonkeyPatch) -> Slow:
+    return Slow(monkeypatch)
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("raises", [False, True])
+async def test_a_cancel_while_the_result_is_on_its_way(
+    server: str, key: str, slow: Slow, when: str, raises: bool
+) -> None:
+    ran: list[int] = []
+
+    @continua.tool
+    async def charge(amount: int) -> str:
+        ran.append(amount)
+        if raises:
+            raise ValueError("no money")
+        return f"paid {len(ran)}"
+
+    async def outcome() -> str:
+        try:
+            return await charge(5)
+        except continua.ToolError as error:
+            return error.message
+
+    async with continua.run("cancel", key=key):
+        slow.next(":complete", when)
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(charge(5), 0.3)
+        first, second = await outcome(), await outcome()
+    assert ran == [5, 5], "the second call gets the result of the first one, and the third runs"
+    assert (first, second) == (("no money",) * 2 if raises else ("paid 1", "paid 2"))
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("raises", [False, True])
+async def test_a_cancel_while_a_recorded_result_is_on_its_way(
+    server: str, key: str, slow: Slow, when: str, raises: bool
+) -> None:
+    ran: list[int] = []
+
+    @continua.tool
+    async def charge(amount: int) -> str:
+        ran.append(amount)
+        if raises:
+            raise ValueError("no money")
+        return "paid"
+
+    with contextlib.suppress(continua.ToolError, ConnectionError):
+        async with continua.run("cancel", key=key):
+            await charge(5)
+            raise ConnectionError
+    async with continua.run("cancel", key=key):
+        slow.next(":begin", when)
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(charge(5), 0.3)
+        with contextlib.suppress(continua.ToolError):
+            await charge(5)
+        assert ran == [5], "the program did not get the recorded result before"
+        with contextlib.suppress(continua.ToolError):
+            await charge(5)
+        assert ran == [5, 5]
+
+
+async def test_a_cancel_while_the_begin_of_a_new_call_is_on_its_way(
+    server: str, key: str, slow: Slow
+) -> None:
+    ran: list[int] = []
+
+    @continua.tool
+    async def charge(amount: int) -> int:
+        ran.append(amount)
+        return amount
+
+    for when in ("before", "after"):
+        async with continua.run("cancel", key=key + when) as run:
+            slow.next(":begin", when)
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(charge(5), 0.3)
+            assert await charge(5) == 5
+        steps = get(server, f"/v1/runs/{run.run_id}")["steps"]
+        assert [step["status"] for step in steps] == ["abandoned", "completed"]
+    assert ran == [5, 5]
+
+
+async def test_a_cancel_while_a_supplied_result_is_on_its_way(
+    server: str, key: str, slow: Slow
+) -> None:
+    ran: list[int] = []
+
+    @continua.tool
+    async def charge(amount: int) -> str:
+        ran.append(amount)
+        if len(ran) == 1:
+            await asyncio.sleep(60)
+        return "paid"
+
+    async with continua.run("cancel", key=key) as run:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(charge(5), 0.3)
+        slow.next(":claim", "after")
+        waiting = asyncio.create_task(charge(5))
+        decider = Decider(server, run.run_id, verdict="supply_result", result="by hand")
+        while decider.is_alive() or slow.end:
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.5)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert await charge(5) == "by hand"
+        assert ran == [5]
+        assert await charge(5) == "paid"
+    assert ran == [5, 5]
+
+
+def test_a_result_that_the_server_got_after_the_program_gave_up(
+    tmp_path: Path, key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, port = tmp_path / "home", free_port()
+    monkeypatch.setenv("CONTINUA_ENDPOINT", f"http://127.0.0.1:{port}")
+    server = start_server(home, port)
+    ran: list[int] = []
+
+    @continua.tool
+    def charge(amount: int) -> str:
+        ran.append(amount)
+        if len(ran) == 1:
+            server.kill()
+            server.wait()
+        return f"paid {len(ran)}"
+
+    try:
+        with continua.run("late", key=key, timeout=1.0) as run:
+            with pytest.raises(continua.ResultNotRecordedError):
+                charge(5)
+            server = start_server(home, port)
+            started_pass = run._entered()
+            started_pass.journal.timeout = 30.0
+            assert [charge(5), charge(5)] == ["paid 1", "paid 2"]
+        assert ran == [5, 5]
+    finally:
+        server.kill()
+        server.wait()
+
+
+def test_a_result_that_comes_without_an_attachment(server: str, key: str) -> None:
+    """The step is in doubt when its result comes, and the program gets the result."""
+    ran: list[int] = []
+
+    @continua.tool
+    def tick() -> int:
+        ran.append(len(ran) + 1)
+        if len(ran) == 1:
+            attachment = run._entered()._attachment
+            assert attachment is not None
+            attachment.executor["run_id"] = str(uuid.uuid4())  # it cannot attach again
+            assert attachment._socket is not None
+            attachment._socket.shutdown(socket.SHUT_RDWR)
+            while get(server, f"/v1/runs/{run.run_id}")["steps"][0]["status"] != "in_doubt":
+                time.sleep(0.01)
+            attachment.executor["run_id"] = run.run_id
+        return ran[-1]
+
+    with continua.run("tick", key=key) as run:
+        assert [tick(), tick(), tick()] == [1, 2, 3]
+    assert ran == [1, 2, 3]
+    steps = get(server, f"/v1/runs/{run.run_id}")["steps"]
+    assert [(step["step_key"], step["status"]) for step in steps] == [
+        *(("tick#1", "completed"), ("tick#2", "completed"), ("tick#3", "completed")),
+    ]
+
+
+async def test_an_outer_call_that_runs_again_in_the_same_pass(server: str, key: str) -> None:
+    ran: list[str] = []
+
+    @continua.tool
+    async def notify(text: str) -> str:
+        ran.append(text)
+        return text
+
+    @continua.tool
+    async def refund() -> str:
+        ran.append("refund")
+        await notify("start")
+        if ran.count("refund") == 1:
+            await asyncio.sleep(60)
+        return await notify("end")
+
+    async with continua.run("outer", key=key) as run:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(refund(), 0.5)
+        Decider(server, run.run_id, verdict="approve")
+        assert await refund() == "end"
+    assert ran == ["refund", "start", "refund", "end"]
+    steps = get(server, f"/v1/runs/{run.run_id}")["steps"]
+    assert [step["step_key"] for step in steps] == [
+        *("refund#1", "refund#1 > notify#1", "refund#1 > notify#2"),
+    ]
 
 
 def test_a_read_that_raised_runs_again(server: str, key: str) -> None:

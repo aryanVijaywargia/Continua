@@ -5,6 +5,7 @@ the `continua` binary. tests/test_run_e2e.py has the tests with the real server.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import json
 import logging
@@ -496,6 +497,58 @@ async def test_nested_calls_of_tools_that_run_at_the_same_time(journal: FakeJour
     assert {step["step_key"] for step in journal.steps} >= {
         *("refund-a#1 > log#1", "refund-b#1 > log#1", "log#1"),
     }
+
+
+def test_a_step_name_that_looks_nested(journal: FakeJournal) -> None:
+    @continua.tool(step="{name}")
+    def act(name: str) -> str:
+        return name
+
+    with continua.run("agent", key="k"):
+        with pytest.raises(continua.StepNameError, match="marks a tool that another tool calls"):
+            act("process#1 > notify")
+        assert act("process#1>notify") == "process#1>notify"
+    assert len(journal.steps) == 1
+
+
+async def test_each_end_says_whether_the_program_got_it(journal: FakeJournal) -> None:
+    @continua.tool
+    async def act(how: str) -> Any:
+        if how == "raise":
+            raise ValueError(how)
+        if how == "slow":
+            await asyncio.sleep(60)
+        return object() if how == "object" else how
+
+    async with continua.run("agent", key="k"):
+        for how in ("return", "raise", "object", "slow"):
+            with contextlib.suppress(continua.ContinuaError, asyncio.TimeoutError):
+                await asyncio.wait_for(act(how), 0.05)
+    ends = [(end["undelivered"], "outcome_unknown" in end) for end in journal.paths(":complete")]
+    assert ends == [(False, False), (False, False), (True, True), (True, True)]
+
+
+def test_a_refused_result_of_a_cancelled_call_still_ends_the_step(journal: FakeJournal) -> None:
+    @continua.tool
+    def act() -> str:
+        return "large"
+
+    def interrupt(path: str) -> httpx.Response | None:
+        if path.endswith(":complete"):
+            journal.before = too_large
+            raise KeyboardInterrupt
+        return None
+
+    refused = iter([httpx.Response(413, json={"code": "too_large", "message": "over 64 MiB"})])
+
+    def too_large(path: str) -> httpx.Response | None:
+        return next(refused, None) if path.endswith(":complete") else None
+
+    journal.before = interrupt
+    with pytest.raises(KeyboardInterrupt), continua.run("agent", key="k"):
+        act()
+    assert journal.steps[0]["status"] == "failed"
+    assert journal.paths(":complete")[0]["undelivered"] is True
 
 
 def test_a_recorded_error_of_a_write_says_how_to_go_on(journal: FakeJournal) -> None:

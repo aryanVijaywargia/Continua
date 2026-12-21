@@ -124,6 +124,7 @@ def _wrap(function: F, effect: Effect, name: str, step: str | None) -> F:
                 if isinstance(answer, Recorded):
                     return answer.value
                 edit(call, bound, answer.edited)
+                call.started = True
                 try:
                     call.returned(await function(*bound.args, **bound.kwargs))
                 except Exception as error:
@@ -143,6 +144,7 @@ def _wrap(function: F, effect: Effect, name: str, step: str | None) -> F:
             if isinstance(answer, Recorded):
                 return answer.value
             edit(call, bound, answer.edited)
+            call.started = True
             try:
                 call.returned(function(*bound.args, **bound.kwargs))
             except Exception as error:

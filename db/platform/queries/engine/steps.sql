@@ -297,7 +297,8 @@ LIMIT sqlc.arg(max_candidates);
 --
 -- An SDK tool that another tool calls has the step name "<step key of the outer call> > <name>".
 -- It is not left when the outer call was served: then the outer tool does not run, and nothing
--- makes the inner call.
+-- makes the inner call. A read that failed and ran again has several steps, so there the name has
+-- the occurrence of the outer call in place of the number of its key.
 SELECT engine_steps.seq FROM engine_steps
 WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc.arg(through_seq)
   AND engine_steps.kind <> 'undo'
@@ -305,6 +306,12 @@ WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc
        JOIN engine_steps AS served ON served.run_id = sqlc.arg(run_id) AND served.source_seq = outer_step.seq
        WHERE engine_steps.kind = 'tool' AND outer_step.run_id = engine_steps.run_id
          AND outer_step.step_key = substr(engine_steps.step_name, 1, instr(engine_steps.step_name, ' > ') - 1)) = 0
+  AND (SELECT count(*) FROM engine_steps AS served
+       JOIN engine_steps AS outer_step ON outer_step.run_id = served.source_run_id AND outer_step.seq = served.source_seq
+       WHERE engine_steps.kind = 'tool' AND instr(engine_steps.step_name, ' > ') > 0
+         AND served.run_id = sqlc.arg(run_id) AND outer_step.effect = 'read'
+         AND outer_step.step_name || '#' || outer_step.occurrence
+           = substr(engine_steps.step_name, 1, instr(engine_steps.step_name, ' > ') - 1)) = 0
   AND (engine_steps.status IN ('completed', 'replayed', 'failed')
     OR engine_steps.effect = 'write' AND engine_steps.status IN ('running', 'in_doubt', 'awaiting_gate', 'pending'))
   AND (SELECT count(*) FROM engine_steps AS consumer

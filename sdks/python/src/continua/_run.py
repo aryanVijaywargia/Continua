@@ -52,6 +52,11 @@ _CLAIM_WAIT = 25.0
 _ACTIVE_RUN = "CONTINUA_ACTIVE_RUN"
 
 _ENDED = ("completed", "failed", "cancelled")
+# What a nested call has between the key of its outer call and its own name.
+_NESTED = " > "
+
+# The key of a call, and the path and the body of the request that ends it.
+End = tuple[str, str, dict[str, Any]]
 
 _current_pass: ContextVar[Pass | None] = ContextVar("continua_current_pass", default=None)
 # The call whose tool runs now: the calls that it makes are nested in it.
@@ -235,10 +240,12 @@ class Pass:
         self._steps: dict[str, tuple[Callable[..., Any], object]] = {}
         self._counts: dict[str, int] = {}
         self._running: set[str] = set()
-        # The calls whose begin got no answer. None of them ran.
-        self._lost: list[str] = []
-        # The ends of calls that the server does not have yet.
-        self._unsent: list[tuple[str, dict[str, Any]]] = []
+        # The steps that the calls of this pass got.
+        self._seqs: set[int] = set()
+        # The begins that got no answer. None of these calls ran.
+        self._lost: list[dict[str, Any]] = []
+        # The ends of calls that the server does not have yet, or has as delivered.
+        self._unsent: list[End] = []
 
     def open(self) -> Flow[None]:
         """Find the run, or make it, and attach this pass to it."""
@@ -379,6 +386,7 @@ class Pass:
         with self._lock:
             running = sorted(self._running)
         try:
+            yield from self.send_ends()
             if not failed:
                 # A pass that lost the run while the server was away does not end it.
                 yield from self._take_run(self._attachment.executor)
@@ -410,20 +418,17 @@ class Pass:
         starts at once.
         """
         assert self._attachment is not None
-        try:
-            yield from self.send_ends()
-        finally:
-            self._attachment.end()
+        self._attachment.end()
         give_up = time.monotonic() + _DETACH_WAIT
         while (yield from self._executor(self.executor_id))["attached"]:
             if time.monotonic() > give_up:
                 raise ContinuaError("The server did not confirm the end of the attachment")
             yield 0.005
-        for client_call_id in self._lost:
+        for begin in self._lost:
             yield from self.journal.request(
                 "POST",
                 "/v1/calls:withdraw",
-                {"executor_id": self.executor_id, "client_call_id": client_call_id},
+                {"executor_id": self.executor_id, "client_call_id": begin["client_call_id"]},
             )
 
     def leave(self) -> None:
@@ -447,12 +452,59 @@ class Pass:
         while self._unsent:
             end = self._unsent[0]
             try:
-                yield from self.journal.request("POST", *end)
+                yield from self.send_end(end)
             except JournalError as error:
-                logger.warning("Continua: the end of a call is not in the journal: %s", error)
+                logger.warning("Continua: the end of %s is not in the journal: %s", end[0], error)
             with self._lock:
                 if end in self._unsent:  # another call can have sent it too
                     self._unsent.remove(end)
+
+    def send_end(self, end: End) -> Flow[dict[str, Any]]:
+        """Send the end of a call. When the server takes no such result, send the reason."""
+        key, path, body = end
+        try:
+            step: dict[str, Any] = yield from self.journal.request("POST", path, body)
+        except JournalError as error:
+            if error.status_code not in (400, 413) or "result" not in body:
+                raise
+            logger.warning("Continua: the result of %s is not kept: %s", key, error)
+            reason = f"The call ran, but its result is not kept: {error}"
+            body = {name: body[name] for name in ("client_call_id", "undelivered")}
+            step = yield from self.journal.request("POST", path, {**body, "error": reason})
+        return step
+
+    def settle_lost(self) -> Flow[None]:
+        """Give back what the server answered to the begins whose answer did not arrive.
+
+        Such an answer can be a recorded result. For the server the program has it then, and the
+        next equal call would run. The begin gets the same answer again, so this pass sees it.
+        """
+        for begin in list(self._lost):
+            try:
+                answer = yield from self.journal.request(
+                    "POST", f"/v1/runs/{self.run_id}/calls:begin", begin
+                )
+                if answer["action"] == "wait":
+                    continue  # nothing is used up, unless a claim of the call still comes
+                path = f"/v1/runs/{self.run_id}/calls/{answer['seq']}"
+                if answer["action"] == "execute":
+                    body = {"client_call_id": begin["client_call_id"]}
+                    yield from self.journal.request("POST", f"{path}:abandon", body)
+                else:
+                    yield from self.give_back(path, begin["client_call_id"])
+            except JournalError as error:
+                logger.debug("Continua: a lost call is not settled: %s", error)
+                continue  # the end of the pass withdraws it
+            with self._lock:
+                if begin in self._lost:
+                    self._lost.remove(begin)
+
+    def give_back(self, path: str, client_call_id: str) -> Flow[None]:
+        try:
+            yield from self.journal.request("POST", *_not_received(path, client_call_id))
+        except JournalError as error:
+            # The call was denied for the step of another call, so it used nothing up.
+            logger.debug("Continua: a call had no outcome to give back: %s", error)
 
     def start(
         self,
@@ -469,9 +521,16 @@ class Pass:
         one level never move the numbers of another: a resume does not make the nested calls of
         a tool that has a recorded result.
         """
+        if _NESTED in step:
+            raise StepNameError(
+                f"The step name {step!r} contains {_NESTED!r}, which marks a tool that another "
+                "tool calls. This call did not run. Give the step another name."
+            )
         outer = _current_call.get()
         if outer is not None and outer.owner is self:
-            step = f"{outer.numbered} > {step}"
+            step = f"{outer.numbered}{_NESTED}{step}"
+        else:
+            outer = None
         if self.forked:
             raise ContinuaError(
                 f"The run {self.run_id} belongs to the process {self._pid}, which forked this "
@@ -501,20 +560,40 @@ class Pass:
                 )
             self._running.add(step)
             self._counts[step] = self._counts.get(step, 0) + 1
-            return Call(self, tool, step, effect, arguments, self._counts[step])
+            return Call(self, outer, tool, step, effect, arguments, self._counts[step])
+
+    def is_new(self, seq: int) -> bool:
+        """Return whether no call of this pass got the step before."""
+        with self._lock:
+            new = seq not in self._seqs
+            self._seqs.add(seq)
+            return new
 
     def end(
-        self, call: Call, *, counts: bool, lost: bool, unsent: tuple[str, dict[str, Any]] | None
+        self, call: Call, *, counts: bool, lost: dict[str, Any] | None, unsent: list[End]
     ) -> None:
         with self._lock:
             self._running.discard(call.step)
             if not counts:
                 # A resume does not see this call either.
                 self._counts[call.step] -= 1
-            if lost:
-                self._lost.append(call.client_call_id)
-            if unsent is not None:
-                self._unsent.append(unsent)
+            if lost is not None:
+                self._lost.append(lost)
+            self._unsent.extend(unsent)
+
+
+def _not_received(path: str, client_call_id: str) -> tuple[str, dict[str, Any]]:
+    """Return the request that says that the program did not get the recorded outcome of a call.
+
+    The next equal call of the pass gets it then, and does not run. The request does not change
+    an outcome, and it gives none to a step without one.
+    """
+    return f"{path}:complete", {
+        "client_call_id": client_call_id,
+        "error": "The program did not get the answer.",
+        "outcome_unknown": True,
+        "undelivered": True,
+    }
 
 
 @dataclass(frozen=True)
@@ -537,6 +616,7 @@ class Call:
     def __init__(
         self,
         owner: Pass,
+        outer: Call | None,
         tool: str,
         step: str,
         effect: Effect,
@@ -546,25 +626,33 @@ class Call:
         self.step = step
         self.client_call_id = str(uuid.uuid4())
         self.owner = owner
-        # The key as this pass counts it, also when the server gives the step another number. A
-        # read that runs again has the same one, and so finds the calls that it made before.
+        # The key that the nested calls get. For a write it is the key of its step. A read that
+        # runs again can have another step, so there it is the key as this pass counts it, and
+        # the read finds the calls that it made before.
         self.numbered = f"{step}#{occurrence}"
-        self._outer: Call | None = None
+        self._outer = outer
+        self._before: Call | None = None
+        # The nested calls whose outcome this call has, with their paths.
+        self._inner: list[tuple[str, str]] = []
         self._tool = tool
         self._effect = effect
         self._arguments = arguments
         self._occurrence = occurrence
         self._key = self.numbered
         self._path = ""
+        self._begin: dict[str, Any] | None = None
         self._answered = False
+        self._new = False
         self._executes = False
+        # True from the moment when the function can have run.
+        self.started = False
         # What to send when the call ended, and what the caller gets then.
-        self._end: tuple[str, dict[str, Any]] | None = None
+        self._end: End | None = None
         self._value: Any = None
         self._error: ContinuaError | None = None
 
     def __enter__(self) -> Call:
-        self._outer = _current_call.get()
+        self._before = _current_call.get()
         _current_call.set(self)
         return self
 
@@ -574,19 +662,48 @@ class Call:
         error: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        _current_call.set(self._outer)
+        _current_call.set(self._before)
         if self._executes and self._end is None:
-            # An interrupt or a cancellation broke the tool off.
-            self._unknown(f"The call was broken off: {type(error).__name__}")
-        # A read that broke off or raised runs again, so the next call gets its number.
-        abandoned = self._end is not None and self._end[0].endswith(":abandon")
-        failed_read = self._effect == "read" and self._error is not None
+            # An interrupt or a cancellation broke the call off.
+            if self.started:
+                self._unknown(f"The call was broken off: {type(error).__name__}")
+            else:
+                self._abandon()
+        # Whether the program gets the outcome. It does not when it cancels the call while the
+        # outcome is on the way to the server, or while the answer of the server is on its way
+        # back. Then the next equal call gets it, and does not run.
+        delivered = error is None or error is self._error
+        unsent = []
+        if not delivered:
+            unsent = self._undelivered()
+        abandoned = self._end is not None and self._end[1].endswith(":abandon")
+        unknown = self._end is not None and "outcome_unknown" in self._end[2]
+        if unknown:
+            # When a user approves the call, it runs again, and makes the nested calls again.
+            unsent += [(self._key, *_not_received(*inner)) for inner in self._inner]
+        elif self._outer is not None:
+            if delivered and self._answered and not abandoned:
+                self._outer._inner.append((self._path, self.client_call_id))
+            else:
+                self._outer._inner += self._inner
+        # A read that broke off or raised runs again, so the next call gets its number. So does
+        # the next call after one that got a step which this pass counted already.
+        failed_read = self._effect == "read" and self._executes and self._error is not None
         self.owner.end(
             self,
-            counts=self._answered and not abandoned and not failed_read,
-            lost=not self._answered,
-            unsent=self._end if self._executes else None,
+            counts=self._new and not abandoned and not failed_read,
+            lost=None if self._answered else self._begin,
+            unsent=unsent,
         )
+
+    def _undelivered(self) -> list[End]:
+        """Return what the server has to know about a call whose outcome the program lacks."""
+        if self._end is not None:
+            key, path, body = self._end
+            return [(key, path, {**body, "undelivered": True} if "undelivered" in body else body)]
+        if self._answered:
+            return [(self._key, *_not_received(self._path, self.client_call_id))]
+        return []
 
     def begin(self) -> Flow[Execute | Recorded]:
         """Journal the call, and return what to do with it. A gate blocks until its decision."""
@@ -605,6 +722,8 @@ class Call:
         try:
             # An unknown outcome holds up the calls after it, so it goes first.
             yield from self.owner.send_ends()
+            yield from self.owner.settle_lost()
+            self._begin = body
             answer = yield from journal.request("POST", f"/v1/runs/{run_id}/calls:begin", body)
             self._key = answer["step_key"]
             self._path = f"/v1/runs/{run_id}/calls/{answer['seq']}"
@@ -617,18 +736,23 @@ class Call:
         except JournalError as error:
             raise self.owner.refused(error) from error
         self._answered = True
+        self._new = self.owner.is_new(answer["seq"])
         if answer["action"] == "execute":
             self._executes = True
+            if self._effect == "write":
+                self.numbered = self._key
             effective = answer["effective_args"]
             return Execute(None if effective == self._arguments else effective)
         if answer["action"] == "replay":
             return Recorded(self._recorded(answer))
         gate = answer.get("gate")
         if gate is not None and gate["status"] == "rejected":
-            raise GateRejectedError(
+            self._error = GateRejectedError(
                 self._key, answer["reason"], gate["id"], gate["decision"].get("comment")
             )
-        raise CallDeniedError(self._key, answer["reason"])
+        else:
+            self._error = CallDeniedError(self._key, answer["reason"])
+        raise self._error
 
     def _decision(self, gate: dict[str, Any]) -> Flow[dict[str, Any]]:
         why = {
@@ -666,11 +790,12 @@ class Call:
 
     def _recorded(self, answer: dict[str, Any]) -> Any:
         if answer.get("truncated"):
-            raise ResultNotRecordedError(
+            self._error = ResultNotRecordedError(
                 self._key,
                 "the call ran, but its result was over 8 MiB, so the journal has only its start. "
                 "The call does not run again.",
             )
+            raise self._error
         if answer.get("diverged"):
             logger.warning(
                 "Continua: %s got its recorded result, but it ran with other arguments than it "
@@ -679,9 +804,10 @@ class Call:
             )
         value: Any = answer.get("result")
         if answer.get("is_error"):
-            raise ToolError(
+            self._error = ToolError(
                 self._key, value["type"], value["message"], replayed=True, hint=self._go_on(answer)
             )
+            raise self._error
         return value
 
     def _go_on(self, answer: dict[str, Any]) -> str:
@@ -726,12 +852,11 @@ class Call:
                 "not recorded: end the forked process in the tool, with os._exit."
             )
         try:
-            step = yield from self._send(*self._end)
+            step = yield from self.owner.send_end(self._end)
         except ContinuaError as error:
             raise ResultNotRecordedError(
                 self._key, f"the call ran, but the journal does not have its result: {error}"
             ) from (self._error or error)
-        self._executes = False  # nothing is left to send
         if (step.get("output") or {}).get("truncated"):
             logger.warning(
                 "Continua: the result of %s is over 8 MiB. The journal keeps only its start, so "
@@ -742,32 +867,21 @@ class Call:
             raise self._error
         return self._value
 
-    def _send(self, path: str, body: dict[str, Any]) -> Flow[dict[str, Any]]:
-        try:
-            step: dict[str, Any] = yield from self.owner.journal.request("POST", path, body)
-        except JournalError as error:
-            if error.status_code not in (400, 413):
-                raise
-            # The server takes no such result, so the step ends with the reason.
-            logger.warning("Continua: the result of %s is not kept: %s", self._key, error)
-            body = {
-                "client_call_id": self.client_call_id,
-                "error": f"The call ran, but its result is not kept: {error}",
-            }
-            step = yield from self.owner.journal.request("POST", path, body)
-        return step
-
-    def _completed(self, **end: Any) -> None:
-        self._end = (f"{self._path}:complete", {"client_call_id": self.client_call_id, **end})
+    def _completed(self, undelivered: bool = False, **end: Any) -> None:
+        # Always with undelivered. Without it the server guesses, and takes the result of a call
+        # that lost its attachment for one that the program did not get.
+        body = {"client_call_id": self.client_call_id, "undelivered": undelivered, **end}
+        self._end = (self._key, f"{self._path}:complete", body)
 
     def _abandon(self) -> None:
-        self._end = (f"{self._path}:abandon", {"client_call_id": self.client_call_id})
+        body = {"client_call_id": self.client_call_id}
+        self._end = (self._key, f"{self._path}:abandon", body)
 
     def _unknown(self, text: str) -> None:
         if self._effect == "read":
             self._abandon()  # a read runs again
         else:
-            self._completed(error=text, outcome_unknown=True)
+            self._completed(undelivered=True, error=text, outcome_unknown=True)
 
 
 def check_json(value: Any, where: str) -> None:
