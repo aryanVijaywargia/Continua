@@ -67,9 +67,37 @@ secret), start the agent yourself with `continua run --fork <id> -- <command>`, 
 `CONTINUA_RUN_ID=<id>` in its environment. For a gateway run, give the agent the same task:
 Continua cannot send its prompt again.
 
-A fork shows its source run and how far it replays. A run shows its armed forks. **Release**
+A fork shows its source run and how far it replays. A run shows its armed forks, and the
+forks that an agent joined, each with a **Compare** link. **Release**
 (`POST /v1/runs/{id}/release`) drops the rest of a fork's replay set: its later calls run live
 under the normal policy.
+
+### Compare a run and its fork
+
+**Compare with the source run** on a fork, and **Compare** in the list of forks of a run, open
+`/engine/runs/compare?source=<run>&fork=<run>`. The page shows the steps of both runs side by
+side, in the order of the fork:
+
+- A replayed step is beside the recorded step that it served. The other steps are aligned by
+  step key: the tool and its arguments, or the step name, and the number of the repeat.
+- A step that only one run has is beside **Not in this run**. While that run goes on, it is
+  **Not called yet**, because the call can still come.
+- **Order changed** marks a call that the two runs made in another order. **Fork point** marks
+  the last step that the fork replays, and **Edited output** a step that served your output.
+
+The page marks the **first divergence**: the first row where the agent of the fork did
+something else than the source run. That is a call that a divergence gate held, a call that the
+replay set does not have, a call with other arguments, or a call that only one run made. The
+fork point, an edited output and a changed order are not divergences. A call that the fork did
+not make counts only when the fork ended.
+
+A replayed step shows its **new cost**, which is the cost that its span recorded: $0, because
+nothing went upstream. When the span does not load, the cost is "not known". For a call that
+ran live, the page shows a cost only when its span has one.
+
+**Arguments and results** on a row shows both sides, and where the arguments differ. A value
+that retention removed from the journal says so. When the source run was deleted, or the two
+runs are not a run and its fork, the page says so and compares nothing.
 
 ### Decide a gate
 
