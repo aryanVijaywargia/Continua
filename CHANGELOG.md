@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `continua engine policy apply|show|test`, `GET|PUT /v1/policy` and `POST /v1/policy:test` store and evaluate a versioned policy for tool calls: rules for each server and tool, with conditions on the arguments. The verdicts `deny` and `require_approval` are stored and are **not enforced yet**, and each one gives a warning. `idempotent` and, for SDK tools, `ignore_args` work (#594)
 - `continua mcp wrap` records the tool calls of an agent to a stdio or Streamable HTTP MCP server, sends no call twice after a crash, and leaves no MCP server behind when a signal ends it (#150)
 - Setup guides for Claude Code, Cursor, Hermes and OpenClaw, and a coverage table of what the MCP gateway records and does not record, with the probe results on Claude Code. The Hermes, OpenClaw and Cursor guides are not yet verified end to end (#587)
 - `continua run -- COMMAND` records an agent as one run: the calls of each `continua mcp wrap` that the agent starts join it, also when the agent does not pass `CONTINUA_RUN_ID` on. A `continua mcp wrap` outside of it starts a new run after 10 minutes without a call. When an MCP session ends before the answer of Continua to a call, `POST /v1/calls:withdraw` gives the recorded result back, so the next equal call of the agent gets it and the write does not run twice (#584)

@@ -1,0 +1,85 @@
+---
+title: "Policy for tool calls"
+description: "Write, store and test the policy document: rules for each MCP server and tool."
+---
+
+The policy says what may happen with each tool call of an agent. There is one policy for the
+whole Continua home, and each change makes a new version.
+
+<Warning>
+  Continua does not enforce verdicts yet. It stores `deny` and `require_approval`, and it can
+  tell you which verdict a call gets, but the call still runs, without an approval. `effect`,
+  `trust_annotations`, `gate_timeout`, `on_timeout` and `undo` do nothing yet either. Two fields
+  work today: `idempotent`, and `ignore_args` for SDK tools.
+</Warning>
+
+## Store a policy
+
+```yaml continua.policy.yaml
+version: 1
+defaults: { verdict: allow, gate_timeout: 24h, on_timeout: deny }
+servers:
+  github:
+    trust_annotations: true       # the readOnlyHint of its tools counts
+    tools:
+      - match: "get_*|list_*"
+        effect: read
+      - match: merge_pull_request
+        verdict: require_approval
+        when: { path: $.base, op: in, value: [main, release] }
+        gate_timeout: 30m
+        undo: irreversible
+      - match: "delete_*"
+        verdict: deny
+  payments:
+    default: { verdict: require_approval }
+```
+
+```bash
+continua engine policy apply -f continua.policy.yaml
+continua engine policy test github merge_pull_request '{"base": "main"}'
+continua engine policy show
+```
+
+The commands talk to the running server at `CONTINUA_ENDPOINT`. `apply` replaces the whole
+policy and prints warnings, for example for each verdict that is not enforced. A field, an
+operator or a value that Continua does not know is an error that names its place, and nothing
+is stored. A run keeps the version that was active when it started.
+
+In YAML, write numbers as in JSON: `010`, `0x1F` and `1_000` are errors. `on`, `yes` and dates
+are texts. Anchors and tags are not supported.
+
+## Which rule wins
+
+The first rule of the server whose `match` names the tool and whose `when` holds wins. What it
+does not say comes from the `default` of the server, then from `defaults`. Without a policy,
+each call is allowed and recorded. The rules of SDK tools are under the server `sdk`.
+
+- **`match`** is the whole name of the tool. `*` is any text, and `|` separates names.
+- **`effect`**: each tool is a write, unless a rule says `read`, or the server has
+  `trust_annotations: true` and its tool has the MCP hint `readOnlyHint`.
+- **`idempotent: true`** is for a tool that is safe to send again: a call that may have run then
+  runs again with no gate. It counts only in the first rule that names the tool, and only when
+  that rule has no `when`.
+- **`ignore_args`** leaves arguments such as a request ID out when Continua looks for the
+  recorded result of an SDK call. It comes from the first rule that names the tool, also when
+  its `when` does not hold.
+
+## Conditions
+
+`when` is one comparison, or a list of them in `all` or `any`.
+
+| `op` | `value` |
+| --- | --- |
+| `==`, `!=` | A string, a number, true or false |
+| `>`, `>=`, `<`, `<=` | A number |
+| `in`, `not_in` | A list of values of one type |
+| `matches` | A pattern as in `match`, for a string argument |
+| `exists` | true (the default) or false. An argument that is null exists |
+
+`path` is an argument such as `$.base` or `$.items[0].id`.
+
+When the call does not have the argument, or has it with another type (`"100"` for `100`),
+the comparison cannot be evaluated, also with `!=` and `not_in`. Then the call gets the
+stricter of the results with and without the rule. So a missing `base` needs an approval in the
+example above. To test for an argument first, put `exists` and the comparison in one `all`.
