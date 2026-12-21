@@ -10,13 +10,16 @@ import {
   type AISettings,
   type AISettingsUpdate,
 } from '../../api/client';
-import { AI_SETTINGS_KEY, BASE_URL_EXAMPLES, useTypedKey } from '../../components/ai/aiSetup';
+import { AI_PROVIDERS_KEY, AI_SETTINGS_KEY, BASE_URL_EXAMPLES } from '../../components/ai/aiSetup';
 import { Btn } from '../../components/DebuggerKit';
 import { DateTime } from '../../components/ui/DateTime';
 import { useAIEnabled } from '../../hooks/useAIEnabled';
 import { AI_TRACES_PROJECT } from '../../utils/startProject';
 import { ConsentDialog, Fact, Field, ProviderOptions } from './AIControls';
+import { ProviderKeyDialog } from './ProviderKeyDialog';
+import { ProviderKeyField } from './ProviderKeyField';
 import { SettingsSection } from './SettingsSection';
+import { useProviderKeys } from './useProviderKeys';
 
 type ModelField = 'provider' | 'base_url' | 'model' | 'fast_model';
 type Draft = Partial<Record<ModelField, string>>;
@@ -31,18 +34,12 @@ const FIELD_ENV: Record<ModelField, string> = {
   fast_model: 'CONTINUA_AI_FAST_MODEL',
 };
 
-const KEY_SOURCE_LABELS = {
-  env: 'the environment',
-  keychain: 'the OS keychain',
-  file: 'credentials.json',
-} as const;
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unknown error';
 }
 
 /**
- * The model, key, connection test and redaction flag of the AI features. It
+ * The model, connection test and redaction flag of the AI features. It
  * does not show on a server without the ai flag (CONTINUA_AI_PREVIEW).
  */
 export function AISettingsSection({ projectId }: { projectId?: string }) {
@@ -61,6 +58,8 @@ export function AISettingsSection({ projectId }: { projectId?: string }) {
     queryClient.setQueryData<AISettings>(queryKey, (current) =>
       typeof next === 'function' ? current && next(current) : next
     );
+    // The list of the keys names the provider in use.
+    void queryClient.invalidateQueries({ queryKey: AI_PROVIDERS_KEY });
   };
 
   return (
@@ -99,7 +98,7 @@ export function AISettingsSection({ projectId }: { projectId?: string }) {
  * gives a new provider its default base URL when the body has none, so the
  * body leaves that default out.
  */
-function buildUpdate(settings: AISettings, draft: Draft, apiKey: string): AISettingsUpdate {
+function buildUpdate(settings: AISettings, draft: Draft): AISettingsUpdate {
   const update: AISettingsUpdate = {};
   for (const field of MODEL_FIELDS) {
     const value = draft[field]?.trim();
@@ -116,18 +115,7 @@ function buildUpdate(settings: AISettings, draft: Draft, apiKey: string): AISett
       update.base_url = baseURL;
     }
   }
-  if (apiKey.trim()) {
-    update.api_key = apiKey.trim();
-  }
   return update;
-}
-
-function describeKey(key: AISettings['api_key']): string {
-  if (!key.set || !key.source) {
-    return 'No key saved.';
-  }
-  const ending = key.last4 ? `, ends in ••••${key.last4}` : '';
-  return `Set from ${KEY_SOURCE_LABELS[key.source]}${ending}.`;
 }
 
 function AISettingsForm({
@@ -141,31 +129,20 @@ function AISettingsForm({
 }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Draft>({});
-  const [busy, setBusy] = useState<'save' | 'test' | 'flag' | 'key' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'test' | 'flag' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [consentOpen, setConsentOpen] = useState(false);
-  const [confirmRemoveKey, setConfirmRemoveKey] = useState(false);
+  const [keyOpen, setKeyOpen] = useState(false);
+  const { data: providerKeys } = useProviderKeys(projectId);
 
-  const locked = (field: ModelField | 'api_key') => settings.from_env.includes(field);
+  const locked = (field: ModelField) => settings.from_env.includes(field);
   const value = (field: ModelField) => draft[field] ?? settings[field];
   const provider = value('provider');
   const providerInfo = settings.providers.find((p) => p.name === provider);
-  // A provider without a default endpoint needs a base URL, and has a key for each server.
   const needsBaseURL = providerInfo?.base_url === '';
-  // The new key lives only in this state until Save sends it; the server
-  // never returns it.
-  const [apiKey, setApiKey] = useTypedKey(value('base_url'), needsBaseURL);
-  const update = buildUpdate(settings, draft, apiKey);
+  const update = buildUpdate(settings, draft);
   const dirty = Object.keys(update).length > 0;
-  // The key state in settings belongs to the saved provider: each provider has
-  // its own key.
-  const savedProvider = provider === settings.provider;
-  const keyLocked = savedProvider && locked('api_key');
-  const savedKey = savedProvider && (!needsBaseURL || value('base_url') === settings.base_url);
-  const showKey =
-    providerInfo?.needs_key || needsBaseURL || (savedProvider && settings.api_key.set);
-  const canRemoveKey = savedProvider && settings.api_key.set && settings.api_key.source !== 'env';
   // Only OpenAI-compatible and local providers take another endpoint.
   const baseURLFixed = locked('base_url') || provider === 'anthropic';
 
@@ -175,7 +152,7 @@ function AISettingsForm({
   };
 
   // A new provider starts at its default endpoint with no model; the saved
-  // provider gets its saved values back. A typed key was for the provider before.
+  // provider gets its saved values back.
   const changeProvider = (name: string) => {
     const saved = name === settings.provider;
     const defaults: Record<Exclude<ModelField, 'provider'>, string> = {
@@ -192,7 +169,6 @@ function AISettingsForm({
       }
       return next;
     });
-    setApiKey('');
     setNotice('');
   };
 
@@ -201,14 +177,9 @@ function AISettingsForm({
       const next = await updateAISettings(update);
       setSettings(next);
       setDraft({});
-      setApiKey('');
       return next;
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.code === 'set_by_env' && update.api_key !== undefined
-          ? 'Save failed: an environment variable on the server sets the API key of this provider. Clear the API key field and save again.'
-          : `Save failed: ${errorMessage(err)}`
-      );
+      setError(`Save failed: ${errorMessage(err)}`);
       return null;
     }
   };
@@ -294,18 +265,6 @@ function AISettingsForm({
     setBusy(null);
   };
 
-  const removeKey = async () => {
-    setConfirmRemoveKey(false);
-    start('key');
-    try {
-      setSettings(await updateAISettings({ api_key: '' }));
-      setNotice('The key is removed.');
-    } catch (err) {
-      setError(`Removing the key failed: ${errorMessage(err)}`);
-    }
-    setBusy(null);
-  };
-
   const envNote = (field: ModelField) => (locked(field) ? `Set by ${FIELD_ENV[field]}` : undefined);
 
   return (
@@ -332,12 +291,12 @@ function AISettingsForm({
                 value={provider}
                 onChange={(event) => changeProvider(event.target.value)}
               >
-                <ProviderOptions providers={settings.providers} />
+                <ProviderOptions keys={providerKeys?.keys} providers={settings.providers} />
               </select>
             )}
           </Field>
 
-          {provider ? (
+          {providerInfo ? (
             <>
               <Field
                 label="Base URL"
@@ -384,71 +343,16 @@ function AISettingsForm({
                   />
                 )}
               </Field>
-              {showKey ? (
-                <Field
-                  label="API key"
-                  note={
-                    savedKey
-                      ? describeKey(settings.api_key)
-                      : 'Save to see whether this provider already has a key.'
-                  }
-                  readOnly={keyLocked}
-                >
-                  {(control) => (
-                    <input
-                      {...control}
-                      // Keep password managers from offering to save or fill the key.
-                      autoComplete="new-password"
-                      data-1p-ignore="true"
-                      data-lpignore="true"
-                      placeholder={
-                        keyLocked
-                          ? ''
-                          : savedKey && settings.api_key.set
-                            ? 'Enter a new key to replace it'
-                            : 'Paste the API key'
-                      }
-                      readOnly={keyLocked}
-                      spellCheck={false}
-                      type="password"
-                      value={apiKey}
-                      onChange={(event) => {
-                        setApiKey(event.target.value);
-                        setNotice('');
-                      }}
-                    />
-                  )}
-                </Field>
-              ) : null}
+              <ProviderKeyField
+                baseURL={value('base_url')}
+                projectId={projectId}
+                provider={providerInfo}
+                shared={providerKeys?.env_chat_key}
+                onEdit={() => setKeyOpen(true)}
+              />
             </>
           ) : null}
         </fieldset>
-
-        {canRemoveKey && settings.api_key.source ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-fg-2">
-            {confirmRemoveKey ? (
-              <>
-                <span>Remove the key from {KEY_SOURCE_LABELS[settings.api_key.source]}?</span>
-                <Btn kind="secondary" size="sm" type="button" onClick={() => void removeKey()}>
-                  Remove
-                </Btn>
-                <Btn kind="ghost" size="sm" type="button" onClick={() => setConfirmRemoveKey(false)}>
-                  Cancel
-                </Btn>
-              </>
-            ) : (
-              <Btn
-                kind="ghost"
-                size="sm"
-                type="button"
-                disabled={busy !== null}
-                onClick={() => setConfirmRemoveKey(true)}
-              >
-                Remove stored key
-              </Btn>
-            )}
-          </div>
-        ) : null}
 
         {settings.from_env.length > 0 ? (
           <p className="m-0 text-xs text-fg-3">
@@ -518,6 +422,14 @@ function AISettingsForm({
         />
       </div>
 
+      {keyOpen && providerKeys ? (
+        <ProviderKeyDialog
+          data={providerKeys}
+          target={{ provider, baseURL: value('base_url') }}
+          onClose={() => setKeyOpen(false)}
+          onSaved={() => setNotice('The key is saved.')}
+        />
+      ) : null}
       {consentOpen ? (
         <ConsentDialog
           acceptLabel="Agree and test"

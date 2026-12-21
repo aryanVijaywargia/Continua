@@ -70,10 +70,32 @@ context window of at least 32,000 tokens there.
 
 ## Keys and consent
 
+**Settings** > **Model providers** lists the providers that have a key or are in use. To add,
+replace or remove a key there, you do not have to select the provider. The AI model and semantic
+search share the keys, and their forms offer the providers with a key first.
+
 - A key that you type in **Settings** goes to the keychain of the OS. Where there is none, it
   goes to `credentials.json` in `$CONTINUA_HOME`, which only you can read. It never goes to the
   database.
+- Continua sends nothing to a provider when you save its key.
 - Azure OpenAI, Amazon Bedrock and the custom endpoints have a key for each server: the scheme,
-  host and port of the base URL. When you change one of them, enter the key again.
+  host and port of the base URL. When you change one of them, add the key of the new server.
+- A key from a variable is read-only in **Settings**. The variable of a provider wins over a
+  key that you saved for it, and the list shows only the variable.
 - Before the first request to a host other than your own machine, Continua asks for your
   consent to send data to it.
+
+### When the list and the keychain differ
+
+**Settings** opens without a read of the keychain for each provider. For each key in the
+keychain, `credentials.json` has the name of the provider, and the server if there is one, with
+an empty value. The list comes from there.
+
+The two can differ: you deleted a key in the keychain, you copied `$CONTINUA_HOME` to another
+computer, or an earlier version saved the key. Continua corrects the list when it reads the
+key, which it does for the providers in use when **Settings** opens. For the others, select
+**Check the keychain**. This does not find the key of an Azure OpenAI, Amazon Bedrock or custom
+server that is not in the list or in the settings: add that key again.
+
+The last 4 characters of a key in the keychain are not stored. The list shows them after
+Continua has read the key once since the server started.

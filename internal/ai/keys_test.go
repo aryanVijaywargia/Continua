@@ -29,7 +29,7 @@ func TestKeysLookInTheEnvironmentThenTheFileThenTheKeychain(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte(`{"anthropic":"sk-ant-file"}`), 0o600))
 	require.NoError(t, keyring.Set("continua", "anthropic", "sk-ant-keychain-old"))
 	require.NoError(t, keyring.Set("continua", "openai", "sk-keychain"))
-	keys := &keyStore{file: file}
+	keys := newKeyStore(file)
 
 	get := func(provider string) (string, KeySource) {
 		t.Helper()
@@ -66,7 +66,7 @@ func TestKeysStoreInTheKeychain(t *testing.T) {
 	llmtest.ClearKeyEnv(t)
 	file := filepath.Join(t.TempDir(), "credentials.json")
 	require.NoError(t, os.WriteFile(file, []byte(`{"anthropic":"sk-ant-old"}`), 0o600))
-	keys := &keyStore{file: file}
+	keys := newKeyStore(file)
 
 	source, err := keys.set("anthropic", "sk-ant-new")
 	require.NoError(t, err)
@@ -76,7 +76,7 @@ func TestKeysStoreInTheKeychain(t *testing.T) {
 	assert.Equal(t, "sk-ant-new", stored)
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{}`, string(data), "the old key leaves the file")
+	assert.JSONEq(t, `{"anthropic":""}`, string(data), "a note takes the place of the old key")
 
 	require.NoError(t, keys.delete("anthropic"))
 	_, err = keyring.Get("continua", "anthropic")
@@ -94,7 +94,7 @@ func TestKeysFallBackToTheFileWithoutAKeychain(t *testing.T) {
 	t.Cleanup(keyring.MockInit)
 	llmtest.ClearKeyEnv(t)
 	file := filepath.Join(t.TempDir(), "home", ".continua", "credentials.json")
-	keys := &keyStore{file: file}
+	keys := newKeyStore(file)
 
 	source, err := keys.set("openrouter", "sk-or-v1-abc")
 	require.NoError(t, err)
@@ -131,10 +131,14 @@ func TestKeysSetChangesNothingWhenTheFileStays(t *testing.T) {
 			if old != "" {
 				require.NoError(t, keyring.Set("continua", "anthropic", old))
 			}
-			file := filepath.Join(t.TempDir(), "credentials.json")
-			require.NoError(t, os.WriteFile(file, []byte("not JSON"), 0o600))
+			// The directory takes no new file, so the old key stays.
+			dir := t.TempDir()
+			file := filepath.Join(dir, "credentials.json")
+			require.NoError(t, os.WriteFile(file, []byte(`{"anthropic":"sk-ant-file"}`), 0o600))
+			require.NoError(t, os.Chmod(dir, 0o500))
+			t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
 
-			_, err := (&keyStore{file: file}).set("anthropic", "sk-ant-new")
+			_, err := newKeyStore(file).set("anthropic", "sk-ant-new")
 			require.ErrorContains(t, err, "credentials file")
 			stored, err := keyring.Get("continua", "anthropic")
 			if old == "" {
@@ -150,5 +154,73 @@ func TestKeysDeleteNothingWithoutAKeychain(t *testing.T) {
 	keyring.MockInitWithError(errors.New("no secret service"))
 	t.Cleanup(keyring.MockInit)
 	llmtest.ClearKeyEnv(t)
-	require.NoError(t, (&keyStore{file: filepath.Join(t.TempDir(), "credentials.json")}).delete("anthropic"))
+	require.NoError(t, newKeyStore(filepath.Join(t.TempDir(), "credentials.json")).delete("anthropic"))
+}
+
+// The keychain changes without Continua, so each read of a key corrects the list.
+func TestKeysListFollowsTheKeychain(t *testing.T) {
+	keyring.MockInit()
+	llmtest.ClearKeyEnv(t)
+	file := filepath.Join(t.TempDir(), "credentials.json")
+	keys := newKeyStore(file)
+	list := func(k *keyStore) []savedKey {
+		t.Helper()
+		saved, err := k.list()
+		require.NoError(t, err)
+		return saved
+	}
+	require.NoError(t, keyring.Set("continua", "openai", "sk-saved-before-the-list"))
+	assert.Empty(t, list(keys))
+
+	_, _, err := keys.get("openai", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, []savedKey{{"openai", KeyFromKeychain, "list"}}, list(keys))
+	assert.Equal(t, []savedKey{{"openai", KeyFromKeychain, ""}}, list(newKeyStore(file)), "another process has not seen the key")
+
+	require.NoError(t, keyring.Delete("continua", "openai"))
+	assert.Len(t, list(keys), 1, "the list reads no keychain")
+	_, _, err = keys.get("openai", "", false)
+	require.NoError(t, err)
+	assert.Empty(t, list(keys))
+}
+
+func TestKeysCheckCorrectsTheList(t *testing.T) {
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	file := filepath.Join(t.TempDir(), "credentials.json")
+	// The notes of anthropic and of the custom server are of another machine.
+	require.NoError(t, os.WriteFile(file,
+		[]byte(`{"anthropic":"","custom-openai https://models.example.com":"","mistral":"mistral-key-in-the-file"}`), 0o600))
+	require.NoError(t, keyring.Set("continua", "openai", "sk-saved-before-the-list"))
+	require.NoError(t, keyring.Set("continua", "mistral", "older-than-the-file"))
+	keys := newKeyStore(file)
+
+	require.NoError(t, keys.check([]string{"anthropic", "mistral", "openai"}))
+	saved, err := keys.list()
+	require.NoError(t, err)
+	assert.Equal(t, []savedKey{{"mistral", KeyFromFile, "file"}, {"openai", KeyFromKeychain, "list"}}, saved)
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"mistral":"mistral-key-in-the-file","openai":""}`, string(data))
+
+	// A locked keychain proves nothing.
+	keyring.MockInitWithError(errors.New("locked"))
+	require.ErrorIs(t, keys.check([]string{"openai"}), ErrKeychain)
+	saved, err = keys.list()
+	require.NoError(t, err)
+	assert.Len(t, saved, 2)
+}
+
+// The note can come from another machine, so it goes, but the user learns that the key may
+// still be in the keychain.
+func TestKeysDeleteTellsThatTheKeychainIsLocked(t *testing.T) {
+	keyring.MockInitWithError(errors.New("locked"))
+	t.Cleanup(keyring.MockInit)
+	file := filepath.Join(t.TempDir(), "credentials.json")
+	require.NoError(t, os.WriteFile(file, []byte(`{"openai":""}`), 0o600))
+	keys := newKeyStore(file)
+	require.ErrorIs(t, keys.delete("openai"), ErrKeychain)
+	saved, err := keys.list()
+	require.NoError(t, err)
+	assert.Empty(t, saved)
 }

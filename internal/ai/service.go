@@ -147,7 +147,7 @@ type Service struct {
 
 // NewService returns the service over the settings in s and the environment's env.
 func NewService(s store.Store, env *config.AIConfig) *Service {
-	return &Service{store: s, env: *env, keys: &keyStore{file: env.CredentialsFile}}
+	return &Service{store: s, env: *env, keys: newKeyStore(env.CredentialsFile)}
 }
 
 // modelConfig is the effective model setup.
@@ -253,9 +253,7 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 		return Settings{}, err
 	}
 	settings.KeySource = source
-	if len(key) > 8 {
-		settings.KeyLast4 = key[len(key)-4:]
-	}
+	settings.KeyLast4 = last4(key)
 	if source == KeyFromEnv {
 		settings.FromEnv = append(settings.FromEnv, settingAPIKey)
 	}
@@ -369,22 +367,18 @@ func consentTo(host, baseURL string, values map[string]string) error {
 }
 
 // putKey stores key as the key of provider at baseURL, or deletes the stored key when key
-// is "". shared is as in keyStore.get.
+// is "". shared is as in envKey.
 func (s *Service) putKey(provider, baseURL, key string, shared bool) error {
 	if provider == "" || baseURL == "" {
 		return fmt.Errorf("%w: api_key needs a provider and a base URL", ErrInvalidSetting)
 	}
-	_, source, err := s.keys.get(provider, baseURL, shared)
-	if err != nil {
-		return err
-	}
-	if source == KeyFromEnv {
-		return fmt.Errorf("%w: %s", ErrSetByEnv, settingAPIKey)
+	if inEnv, variable := envKey(provider, shared); inEnv != "" {
+		return fmt.Errorf("%w: %s, with %s", ErrSetByEnv, settingAPIKey, variable)
 	}
 	if key == "" {
 		return s.keys.delete(keyEntry(provider, baseURL))
 	}
-	_, err = s.keys.set(keyEntry(provider, baseURL), key)
+	_, err := s.keys.set(keyEntry(provider, baseURL), key)
 	return err
 }
 

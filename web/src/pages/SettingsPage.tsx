@@ -10,6 +10,7 @@ import {
 } from '../utils/projectSearchParams';
 import { PROJECTION_REPAIR_ID } from './EngineProjectionRepair';
 import { AISettingsSection } from './settings/AISettingsSection';
+import { ProviderKeysSection } from './settings/ProviderKeysSection';
 import { SemanticSearchSection } from './settings/SemanticSearchSection';
 import { SettingsSection } from './settings/SettingsSection';
 
@@ -66,6 +67,7 @@ export function SettingsPage() {
 
         <AISettingsSection projectId={projectId} />
         <SemanticSearchSection projectId={projectId} />
+        <ProviderKeysSection projectId={projectId} />
 
         {getAccessToken() ? (
           <SettingsSection
