@@ -109,3 +109,110 @@ class EngineRunContinuationDepthError(ContinuaError):
         super().__init__(message)
         self.run_id = run_id
         self.max_continuations = max_continuations
+
+
+class JournalError(ContinuaError):
+    """Raised when the Continua server refuses a request of ``continua.run``.
+
+    A call that raises it did not run.
+
+    Attributes:
+        code: The error code of the server, such as "invalid_policy"
+        status_code: The HTTP status
+    """
+
+    def __init__(self, message: str, code: str = "", status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
+
+class RunEndedError(ContinuaError):
+    """Raised when the run of ``continua.run`` has ended. A run that ended does not open again.
+
+    Attributes:
+        run_id: The run
+        status: "completed", "failed" or "cancelled", or "ended" when it ended during the block
+    """
+
+    def __init__(self, message: str, run_id: str, status: str) -> None:
+        super().__init__(message)
+        self.run_id = run_id
+        self.status = status
+
+
+class RunBusyError(ContinuaError):
+    """Raised when another pass works on the run: in this process, or in another one.
+
+    Attributes:
+        run_id: The run
+    """
+
+    def __init__(self, message: str, run_id: str) -> None:
+        super().__init__(message)
+        self.run_id = run_id
+
+
+class StepNameError(ContinuaError):
+    """Raised when one pass uses a step name for two different steps. The call did not run."""
+
+
+class CallDeniedError(ContinuaError):
+    """Raised when Continua does not let a call run.
+
+    Attributes:
+        step: The key of the step, such as "refund#1"
+        reason: Why the call did not run
+    """
+
+    def __init__(self, step: str, reason: str) -> None:
+        super().__init__(f"{step}: {reason}")
+        self.step = step
+        self.reason = reason
+
+
+class GateRejectedError(CallDeniedError):
+    """Raised when a user rejected the call at its gate.
+
+    Attributes:
+        gate_id: The gate
+        comment: The comment of the decision, or None
+    """
+
+    def __init__(self, step: str, reason: str, gate_id: str, comment: str | None) -> None:
+        super().__init__(step, reason)
+        self.gate_id = gate_id
+        self.comment = comment
+
+
+class ToolError(ContinuaError):
+    """Raised when a ``@continua.tool`` raised an exception under ``continua.run``.
+
+    The first pass and each later pass get this same class, so your code takes the same way
+    in both. In the first pass ``__cause__`` is the original exception.
+
+    Attributes:
+        step: The key of the step, such as "refund#1"
+        type: The class name of the original exception, such as "CardDeclined"
+        message: The text of the original exception
+        replayed: True when the exception is the recorded one, and the tool did not run now
+    """
+
+    def __init__(self, step: str, type: str, message: str, replayed: bool = False) -> None:
+        super().__init__(f"{step}: {type}: {message}" + (" (recorded)" if replayed else ""))
+        self.step = step
+        self.type = type
+        self.message = message
+        self.replayed = replayed
+
+
+class ResultNotRecordedError(ContinuaError):
+    """Raised when the journal does not have the result of a call that ran.
+
+    Attributes:
+        step: The key of the step, such as "refund#1"
+    """
+
+    def __init__(self, step: str, reason: str) -> None:
+        super().__init__(f"{step}: {reason}")
+        self.step = step

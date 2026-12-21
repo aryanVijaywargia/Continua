@@ -1,0 +1,756 @@
+"""``continua.run``: one pass of a program over a durable run.
+
+A pass is one walk of the program through the ``with`` block. It has its own executor and
+counts its own calls. When the program dies, the next pass makes the same calls again, and the
+server answers each one that has a recorded result with that result. The rule for each doubt:
+a write that may have run never runs again without a decision of the user.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from contextvars import ContextVar
+from dataclasses import dataclass
+from types import TracebackType
+from typing import Any, Literal
+from urllib.parse import quote
+
+from ._connection import resolve_connection
+from ._journal import Attachment, Flow, Journal, encode, logger
+from .client import _get_client_if_initialized
+from .exceptions import (
+    CallDeniedError,
+    ContinuaError,
+    GateRejectedError,
+    JournalError,
+    NetworkError,
+    ResultNotRecordedError,
+    RunBusyError,
+    RunEndedError,
+    StepNameError,
+    ToolError,
+)
+
+Effect = Literal["read", "write"]
+
+DEFAULT_TIMEOUT = 30.0
+# How long to wait until the server sees the end of an attachment. It sees it in milliseconds.
+_DETACH_WAIT = 5.0
+# How long a pass whose block raised waits for a server that does not answer.
+_FAILED_TIMEOUT = 5.0
+# How long the server holds one claim of a decision.
+_CLAIM_WAIT = 25.0
+
+_current_pass: ContextVar[Pass | None] = ContextVar("continua_current_pass", default=None)
+
+_lock = threading.Lock()
+# The runs that a pass of this process works on.
+_active: set[str] = set()
+# The name and key that this process uses for a run of CONTINUA_RUN_ID.
+_bound: dict[str, tuple[str, str]] = {}
+
+
+def run(
+    name: str,
+    key: str,
+    *,
+    endpoint: str | None = None,
+    project: str | None = None,
+    token: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> RunContext:
+    """Make the ``@continua.tool`` calls in a ``with`` or ``async with`` block durable.
+
+    The same name and key are the same run. When the program dies in the block, run it again
+    with the same key: each call that has a recorded result returns it and does not run.
+
+        with continua.run("refund-agent", key=ticket_id):
+            order = find_order(ticket_id)
+            refund(order["id"], order["amount"])
+
+    The run ends as completed when the block ends. When the block raises, the run stays open,
+    so the same key goes on with it.
+
+    Under ``continua run``, the environment variable CONTINUA_RUN_ID names the run: the block
+    joins it, and ``name`` and ``key`` do not choose the run. ``continua run`` ends it.
+
+    Args:
+        name: The name of the agent or program
+        key: What the run is about, such as a ticket id. The same key is the same run
+        endpoint: Server URL. Defaults to that of ``Continua.init()``, else to
+            CONTINUA_ENDPOINT, else to http://localhost:8080
+        project: Project name. Defaults to that of ``Continua.init()``, else to
+            CONTINUA_PROJECT
+        token: Bearer token. Defaults to that of ``Continua.init()``, else to
+            CONTINUA_AUTH_TOKEN
+        timeout: Seconds that a call waits for a server that does not answer. Then it raises
+            NetworkError, and the tool does not run
+
+    Raises:
+        NetworkError: The server does not answer. No tool runs without the journal
+        RunEndedError: The run with this name and key ended
+        RunBusyError: Another pass works on the run
+    """
+    if not name or not key:
+        raise ValueError("continua.run needs a name and a key that are not empty")
+    return RunContext(name, key, endpoint, project, token, timeout)
+
+
+class RunContext:
+    """The context manager of ``continua.run``, for ``with`` and ``async with``."""
+
+    def __init__(
+        self,
+        name: str,
+        key: str,
+        endpoint: str | None,
+        project: str | None,
+        token: str | None,
+        timeout: float,
+    ) -> None:
+        self.name = name
+        self.key = key
+        client = _get_client_if_initialized()
+        if client is not None and endpoint is None and project is None and token is None:
+            self._endpoint, self._headers = client.endpoint, client.headers
+        else:
+            self._endpoint, self._headers = resolve_connection(endpoint, project, token)
+        self._timeout = timeout
+        self._pass: Pass | None = None
+        self._outer: Pass | None = None
+
+    @property
+    def run_id(self) -> str:
+        """The id of the run. It is known in the block."""
+        return self._entered().run_id
+
+    @property
+    def executor_id(self) -> str:
+        """The id of the executor of this pass: ``GET /v1/executors/{id}`` shows it."""
+        return self._entered().executor_id
+
+    def _entered(self) -> Pass:
+        if self._pass is None:
+            raise ContinuaError("The run is known after the start of the block")
+        return self._pass
+
+    def _new_pass(self) -> Pass:
+        journal = Journal(self._endpoint, self._headers, self._timeout)
+        return Pass(self.name, self.key, journal)
+
+    def _started(self, started: Pass) -> RunContext:
+        self._pass = started
+        self._outer = _current_pass.get()
+        _current_pass.set(started)
+        return self
+
+    def _closing(self, error: BaseException | None) -> tuple[Pass, Flow[None]]:
+        closing = self._entered()
+        # Not reset(token): the block of an async generator can end in another context.
+        _current_pass.set(self._outer)
+        return closing, closing.close(failed=error is not None)
+
+    def __enter__(self) -> RunContext:
+        started = self._new_pass()
+        try:
+            started.journal.drive(started.open())
+        except BaseException:
+            started.leave()
+            raise
+        return self._started(started)
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        closing, flow = self._closing(error)
+        try:
+            closing.journal.drive(flow)
+        finally:
+            closing.leave()
+
+    async def __aenter__(self) -> RunContext:
+        started = self._new_pass()
+        try:
+            await started.journal.adrive(started.open())
+        except BaseException:
+            started.leave()
+            raise
+        return self._started(started)
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        closing, flow = self._closing(error)
+        try:
+            await closing.journal.adrive(flow)
+        finally:
+            closing.leave()
+
+
+class Pass:
+    """One walk of the program through the block, with an executor of its own."""
+
+    def __init__(self, name: str, key: str, journal: Journal) -> None:
+        self.name = name
+        self.key = key
+        self.journal = journal
+        self.run_id = ""
+        self.trace_id = ""
+        # The server tells passes apart by the ids, so each pass has new ones.
+        self.pass_id = str(uuid.uuid4())
+        self.executor_id = str(uuid.uuid4())
+        self._pid = os.getpid()
+        self._launched = False
+        self._attachment: Attachment | None = None
+        self._active = False
+        self._closed = False
+        # The executors that are no other pass, and whether a check found no other pass.
+        self._gone: set[str] = set()
+        self._alone = False
+        self._lock = threading.Lock()
+        # For each step name: the function and the object of its calls, and their number.
+        self._steps: dict[str, tuple[Callable[..., Any], object]] = {}
+        self._counts: dict[str, int] = {}
+        self._running: set[str] = set()
+        # The calls whose begin got no answer. None of them ran.
+        self._lost: list[str] = []
+        # The ends of calls that the server does not have yet.
+        self._unsent: list[tuple[str, dict[str, Any]]] = []
+
+    def open(self) -> Flow[None]:
+        """Find the run, or make it, and attach this pass to it."""
+        launched = os.environ.get("CONTINUA_RUN_ID")
+        if launched:
+            self._launched = True
+            try:
+                run = yield from self.journal.request("GET", f"/v1/runs/{quote(launched, safe='')}")
+            except JournalError as error:
+                raise JournalError(
+                    f"CONTINUA_RUN_ID names the run {launched}: {error}",
+                    error.code,
+                    error.status_code,
+                ) from error
+        else:
+            run = yield from self.journal.request(
+                "POST", "/v1/runs", {"origin": "sdk", "name": self.name, "run_key": self.key}
+            )
+        self.run_id, self.trace_id = run["id"], run["trace_id"]
+        if run["status"] in ("completed", "failed", "cancelled"):
+            raise self._ended(run["status"])
+        self._reserve()
+        if not launched:
+            run = yield from self.journal.request("GET", f"/v1/runs/{self.run_id}")
+        yield from self._await_other_passes(run["steps"])
+        executor = {
+            "executor_id": self.executor_id,
+            "kind": "sdk",
+            "cwd": os.getcwd(),
+            "pid_chain": [],
+            "run_id": self.run_id,
+            "client_info": {"name": "continua-sdk-python"},
+        }
+        yield from self.journal.request("POST", "/v1/executors", executor)
+        self._attachment = Attachment(self.journal, executor)
+        self._attachment.start()
+        give_up = time.monotonic() + self.journal.timeout
+        while not self._attachment.attached.is_set():
+            if time.monotonic() > give_up:
+                raise NetworkError(f"No attachment to Continua at {self.journal.endpoint}")
+            yield 0.005
+
+    def _reserve(self) -> None:
+        with _lock:
+            if self._launched:
+                name, key = _bound.setdefault(self.run_id, (self.name, self.key))
+                if (name, key) != (self.name, self.key):
+                    # The steps of two keys in one run would get each other's results.
+                    raise RunBusyError(
+                        f"CONTINUA_RUN_ID binds this process to the run {self.run_id}, which "
+                        f"continua.run({name!r}, key={key!r}) uses already. One run has one key: "
+                        "start `continua run` once for each key, or start the program without it.",
+                        self.run_id,
+                    )
+            if self.run_id in _active:
+                raise RunBusyError(
+                    f"This process works on the run {self.run_id} already. A second pass of "
+                    f"continua.run({self.name!r}, key={self.key!r}) starts after the first one.",
+                    self.run_id,
+                )
+            _active.add(self.run_id)
+            self._active = True
+
+    def _await_other_passes(self, steps: list[dict[str, Any]]) -> Flow[None]:
+        """Wait until the passes before this one are gone: two at once would both run a call."""
+        give_up = time.monotonic() + _DETACH_WAIT
+        while (yield from self._other_pass(steps)):
+            if time.monotonic() > give_up:
+                raise self._busy()
+            yield 0.02
+
+    def check_alone(self) -> Flow[None]:
+        """Refuse to run a tool next to another pass that started at the same time.
+
+        The step of the call is in the journal already. So of two passes that check, the later
+        one always sees the step of the other, and at most one of them goes on.
+        """
+        if self._alone:
+            return
+        run = yield from self.journal.request("GET", f"/v1/runs/{self.run_id}")
+        if (yield from self._other_pass(run["steps"])):
+            raise self._busy()
+        self._alone = True
+
+    def _other_pass(self, steps: list[dict[str, Any]]) -> Flow[bool]:
+        """Return whether another pass that has a step in the run is attached."""
+        for executor_id in dict.fromkeys(s["executor_id"] for s in reversed(steps)):
+            if executor_id == self.executor_id or executor_id in self._gone:
+                continue
+            executor = yield from self._executor(executor_id)
+            # A shim of the same `continua run` works next to the pass.
+            if executor["attached"] and executor["kind"] == "sdk":
+                return True
+            self._gone.add(executor_id)
+        return False
+
+    def _busy(self) -> RunBusyError:
+        return RunBusyError(
+            f"Another process works on the run {self.run_id} ({self.name!r}, key {self.key!r}). "
+            "Stop it, or wait until it ends.",
+            self.run_id,
+        )
+
+    def _executor(self, executor_id: str) -> Flow[dict[str, Any]]:
+        path = f"/v1/executors/{quote(executor_id, safe='')}"
+        executor: dict[str, Any] = yield from self.journal.request("GET", path)
+        return executor
+
+    def _ended(self, status: str) -> RunEndedError:
+        message = f"The run {self.run_id} ({self.name!r}, key {self.key!r}) ended as {status}"
+        if self._launched:
+            message += ". `continua run` starts a new run each time: start the program again."
+        else:
+            message += ", and a run that ended does not open again. Use a new key for new work."
+        if status != "completed":
+            message += (
+                " To go on from the recorded steps, fork the run: "
+                f"continua run --fork {self.run_id} -- COMMAND"
+            )
+        return RunEndedError(message, self.run_id, status)
+
+    def refused(self, error: JournalError) -> ContinuaError:
+        return self._ended("ended") if error.code == "run_ended" else error
+
+    def close(self, failed: bool) -> Flow[None]:
+        """End the pass. When the block did not raise, end the run too."""
+        self._closed = True
+        if failed:
+            self.journal.timeout = min(self.journal.timeout, _FAILED_TIMEOUT)
+        with self._lock:
+            running = sorted(self._running)
+        try:
+            yield from self._detach()
+            if failed:
+                logger.info(
+                    "Continua: the run %s stays open. Use the same key to go on with it.",
+                    self.run_id,
+                )
+            elif running:
+                raise ContinuaError(
+                    f"The block of the run {self.run_id} ended while these calls still run: "
+                    f"{', '.join(running)}. Await them in the block. The run stays open."
+                )
+            elif not self._launched:
+                yield from self.journal.request(
+                    "POST", f"/v1/runs/{self.run_id}/finish", {"status": "completed"}
+                )
+        except ContinuaError as error:
+            if not failed:
+                raise self.refused(error) if isinstance(error, JournalError) else error
+            # The error of the block goes on. The server sees the end of the pass by itself.
+            logger.warning("Continua: the pass did not end cleanly: %s", error)
+
+    def _detach(self) -> Flow[None]:
+        """End the attachment and wait until the server confirms it.
+
+        After that the server gives the recorded results to the next pass, also to one that
+        starts at once.
+        """
+        assert self._attachment is not None
+        try:
+            yield from self.send_ends()
+        finally:
+            self._attachment.end()
+        give_up = time.monotonic() + _DETACH_WAIT
+        while (yield from self._executor(self.executor_id))["attached"]:
+            if time.monotonic() > give_up:
+                raise ContinuaError("The server did not confirm the end of the attachment")
+            yield 0.005
+        for client_call_id in self._lost:
+            yield from self.journal.request(
+                "POST",
+                "/v1/calls:withdraw",
+                {"executor_id": self.executor_id, "client_call_id": client_call_id},
+            )
+
+    def leave(self) -> None:
+        """Free what the pass has in this process."""
+        if self._attachment is not None:
+            self._attachment.end()
+        if not self._running:  # a call that still runs sends its end later
+            self.journal.close()
+        if self._active:
+            with _lock:
+                _active.discard(self.run_id)
+
+    def send_ends(self) -> Flow[None]:
+        """Send the ends of calls that the server does not have yet, the oldest first."""
+        while self._unsent:
+            end = self._unsent[0]
+            try:
+                yield from self.journal.request("POST", *end)
+            except JournalError as error:
+                logger.warning("Continua: the end of a call is not in the journal: %s", error)
+            with self._lock:
+                if end in self._unsent:  # another call can have sent it too
+                    self._unsent.remove(end)
+
+    def start(
+        self,
+        function: Callable[..., Any],
+        owner: object,
+        tool: str,
+        step: str,
+        effect: Effect,
+        arguments: dict[str, Any],
+    ) -> Call:
+        """Count a call. Refuse one that a later pass could not tell from another call."""
+        if os.getpid() != self._pid:
+            raise ContinuaError(
+                f"The run {self.run_id} belongs to the process {self._pid}, which forked this "
+                f"one. {step!r} did not run: call tools in the process of the block."
+            )
+        if self._closed:
+            raise ContinuaError(f"The block of the run {self.run_id} ended. {step!r} did not run.")
+        with self._lock:
+            known, known_owner = self._steps.setdefault(step, (function, owner))
+            if known is not function:
+                raise StepNameError(
+                    f"Two tools of this run have the step name {step!r}: {known.__module__}."
+                    f"{known.__qualname__} and {function.__module__}.{function.__qualname__}. "
+                    "Give one of them another name: @continua.tool(name=...)"
+                )
+            if known_owner is not owner:
+                raise StepNameError(
+                    f"The step {step!r} is a method, and this run called it on another object "
+                    "before. The journal does not record the object. Give the steps names that "
+                    'tell the objects apart: @continua.tool(step="...{argument}")'
+                )
+            if step in self._running:
+                raise StepNameError(
+                    f"Two calls with the step name {step!r} run at the same time, so a resume "
+                    "could not tell which is which. This call did not run. Give each its own "
+                    'name from an argument: @continua.tool(step="...{argument}")'
+                )
+            self._running.add(step)
+            self._counts[step] = self._counts.get(step, 0) + 1
+            return Call(self, tool, step, effect, arguments, self._counts[step])
+
+    def end(
+        self, call: Call, *, counts: bool, lost: bool, unsent: tuple[str, dict[str, Any]] | None
+    ) -> None:
+        with self._lock:
+            self._running.discard(call.step)
+            if not counts:
+                # A resume does not see this call either.
+                self._counts[call.step] -= 1
+            if lost:
+                self._lost.append(call.client_call_id)
+            if unsent is not None:
+                self._unsent.append(unsent)
+
+
+@dataclass(frozen=True)
+class Execute:
+    """The tool runs, with ``edited`` arguments when a user changed them at a gate."""
+
+    edited: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class Recorded:
+    """The tool does not run: this is its recorded result."""
+
+    value: Any
+
+
+class Call:
+    """One call of a tool. As a context manager, it accounts for a call that breaks off."""
+
+    def __init__(
+        self,
+        owner: Pass,
+        tool: str,
+        step: str,
+        effect: Effect,
+        arguments: dict[str, Any],
+        occurrence: int,
+    ) -> None:
+        self.step = step
+        self.client_call_id = str(uuid.uuid4())
+        self._pass = owner
+        self._tool = tool
+        self._effect = effect
+        self._arguments = arguments
+        self._occurrence = occurrence
+        self._key = f"{step}#{occurrence}"
+        self._path = ""
+        self._answered = False
+        self._executes = False
+        # What to send when the call ended, and what the caller gets then.
+        self._end: tuple[str, dict[str, Any]] | None = None
+        self._value: Any = None
+        self._error: ContinuaError | None = None
+
+    def __enter__(self) -> Call:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        if self._executes and self._end is None:
+            # An interrupt or a cancellation broke the tool off.
+            self._unknown(f"The call was broken off: {type(error).__name__}")
+        abandoned = self._end is not None and self._end[0].endswith(":abandon")
+        self._pass.end(
+            self,
+            counts=self._answered and not abandoned,
+            lost=not self._answered,
+            unsent=self._end if self._executes else None,
+        )
+
+    def begin(self) -> Flow[Execute | Recorded]:
+        """Journal the call, and return what to do with it. A gate blocks until its decision."""
+        journal, run_id = self._pass.journal, self._pass.run_id
+        body = {
+            "client_call_id": self.client_call_id,
+            "executor_id": self._pass.executor_id,
+            "pass_id": self._pass.pass_id,
+            "occurrence": self._occurrence,
+            "kind": "tool",
+            "tool": self._tool,
+            "step_name": self.step,
+            "args": self._arguments,
+            "effect_hint": self._effect,
+        }
+        try:
+            # An unknown outcome holds up the calls after it, so it goes first.
+            yield from self._pass.send_ends()
+            answer = yield from journal.request("POST", f"/v1/runs/{run_id}/calls:begin", body)
+            self._key = answer["step_key"]
+            self._path = f"/v1/runs/{run_id}/calls/{answer['seq']}"
+            if answer["action"] == "wait":
+                answer = yield from self._decision(answer["gate"])
+        except NetworkError as error:
+            raise NetworkError(
+                f"{error.message}. {self._key} did not run", error.retry_count, error
+            ) from error
+        except JournalError as error:
+            raise self._pass.refused(error) from error
+        self._answered = True
+        if answer["action"] == "execute":
+            self._abandon()  # what to send when the check breaks off: the tool did not run
+            self._executes = True
+            yield from self._pass.check_alone()
+            self._end = None
+            effective = answer["effective_args"]
+            return Execute(None if effective == self._arguments else effective)
+        if answer["action"] == "replay":
+            return Recorded(self._recorded(answer))
+        gate = answer.get("gate")
+        if gate is not None and gate["status"] == "rejected":
+            raise GateRejectedError(
+                self._key, answer["reason"], gate["id"], gate["decision"].get("comment")
+            )
+        raise CallDeniedError(self._key, answer["reason"])
+
+    def _decision(self, gate: dict[str, Any]) -> Flow[dict[str, Any]]:
+        why = {
+            "in_doubt": "it may have run before, and its result was lost. Check whether it took "
+            "effect. Then supply its result, approve it to run it again, or reject it",
+            "divergence": "it differs from the recorded run. Use a recorded result, approve it, "
+            "supply a result, reject it, or go live",
+            "approval": "it needs an approval. Approve or reject it",
+        }[gate["kind"]]
+        endpoint = self._pass.journal.endpoint
+        # A warning goes to stderr also in a program that sets up no logging.
+        logger.warning(
+            "Continua: %s waits for your decision, and the program waits with it: %s. "
+            "Decide in the console at %s/traces/%s, or with POST %s/v1/gates/%s/decision.",
+            self._key,
+            why,
+            endpoint,
+            self._pass.trace_id,
+            endpoint,
+            gate["id"],
+        )
+        body = {
+            "client_call_id": self.client_call_id,
+            "executor_id": self._pass.executor_id,
+            "wait_ms": int(_CLAIM_WAIT * 1000),
+        }
+        while True:
+            answer = yield from self._pass.journal.request(
+                "POST", f"{self._path}:claim", body, hold=_CLAIM_WAIT
+            )
+            if answer is not None:
+                logger.warning("Continua: %s has a decision: %s.", self._key, answer["action"])
+                decided: dict[str, Any] = answer
+                return decided
+
+    def _recorded(self, answer: dict[str, Any]) -> Any:
+        if answer.get("truncated"):
+            raise ResultNotRecordedError(
+                self._key,
+                "the call ran, but its result was over 8 MiB, so the journal has only its start. "
+                "The call does not run again.",
+            )
+        if answer.get("diverged"):
+            logger.warning(
+                "Continua: %s got its recorded result, but it ran with other arguments than it "
+                "has now. A step is the same step when it has the same name.",
+                self._key,
+            )
+        value: Any = answer.get("result")
+        if answer.get("is_error"):
+            raise ToolError(self._key, value["type"], value["message"], replayed=True)
+        return value
+
+    def refuse_edit(self) -> None:
+        """Say that the call did not run, because the tool cannot take the edited arguments."""
+        self._abandon()
+
+    def raised(self, error: Exception) -> None:
+        """Record that the tool raised. A resume raises it again: the tool does not run again."""
+        text = str(error).encode("utf-8", "replace").decode()
+        name = type(error).__name__
+        self._error = ToolError(self._key, name, text)
+        self._error.__cause__ = error
+        self._completed(result={"type": name, "message": text}, is_error=True)
+
+    def returned(self, value: Any) -> None:
+        """Record what the tool returned."""
+        try:
+            check_json(value, "the result")
+            # The caller gets what a resume gets: a list for a tuple.
+            self._value = json.loads(encode(value))
+        except TypeError as error:
+            text = f"The tool ran, but the journal cannot keep its result: {error}"
+            self._unknown(text)
+            self._error = ResultNotRecordedError(self._key, text)
+            return
+        self._completed(result=self._value)
+
+    def settle(self) -> Flow[Any]:
+        """Send the end of the call. Return the result of the tool, or raise its error."""
+        assert self._end is not None
+        try:
+            step = yield from self._send(*self._end)
+        except ContinuaError as error:
+            raise ResultNotRecordedError(
+                self._key, f"the call ran, but the journal does not have its result: {error}"
+            ) from (self._error or error)
+        self._executes = False  # nothing is left to send
+        if (step.get("output") or {}).get("truncated"):
+            logger.warning(
+                "Continua: the result of %s is over 8 MiB. The journal keeps only its start, so "
+                "a resume cannot return it.",
+                self._key,
+            )
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+    def _send(self, path: str, body: dict[str, Any]) -> Flow[dict[str, Any]]:
+        try:
+            step: dict[str, Any] = yield from self._pass.journal.request("POST", path, body)
+        except JournalError as error:
+            if error.status_code not in (400, 413):
+                raise
+            # The server takes no such result, so the step ends with the reason.
+            logger.warning("Continua: the result of %s is not kept: %s", self._key, error)
+            body = {
+                "client_call_id": self.client_call_id,
+                "error": f"The call ran, but its result is not kept: {error}",
+            }
+            step = yield from self._pass.journal.request("POST", path, body)
+        return step
+
+    def _completed(self, **end: Any) -> None:
+        self._end = (f"{self._path}:complete", {"client_call_id": self.client_call_id, **end})
+
+    def _abandon(self) -> None:
+        self._end = (f"{self._path}:abandon", {"client_call_id": self.client_call_id})
+
+    def _unknown(self, text: str) -> None:
+        if self._effect == "read":
+            self._abandon()  # a read runs again
+        else:
+            self._completed(error=text, outcome_unknown=True)
+
+
+def check_json(value: Any, where: str) -> None:
+    """Raise TypeError when the value has no stable JSON form. ``where`` names it."""
+    if value is None or isinstance(value, bool | int):
+        return
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise TypeError(f"{where} is {value}, which JSON does not have")
+    elif isinstance(value, str):
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            raise TypeError(f"{where} has a character that UTF-8 does not have") from None
+    elif isinstance(value, list | tuple):
+        for i, item in enumerate(value):
+            check_json(item, f"{where}[{i}]")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError(f"{where} has the key {key!r}, which is not a string")
+            check_json(key, f"a key of {where}")
+            check_json(item, f"{where}[{key!r}]")
+    else:
+        raise TypeError(
+            f"{where} is a {type(value).__name__}, which has no JSON form. Use strings, numbers, "
+            "booleans, None, lists and dicts"
+        )
+
+
+def current_pass(tool: str) -> Pass | None:
+    """Return the pass of the block around the call, or None outside of each block."""
+    current = _current_pass.get()
+    if current is None:
+        with _lock:
+            active = bool(_active)
+        if active:
+            raise ContinuaError(
+                f"{tool!r} did not run: a run is active in this process, but not in this thread "
+                "or task. A new thread does not get the run by itself: start it with "
+                "contextvars.copy_context().run(...) or asyncio.to_thread(...). To call the "
+                f"function without the journal, use {tool}.__wrapped__(...)."
+            )
+    return current

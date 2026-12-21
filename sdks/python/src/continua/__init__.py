@@ -17,22 +17,43 @@ Example:
                 result = call_openai(query)
                 s.set_llm_response("gpt-4", query, result, tokens_in=100, tokens_out=50)
             return result
+
+A run makes the calls of tools durable: a program that died goes on where it stopped.
+
+    import continua
+
+    @continua.tool
+    def refund(order_id: str) -> str:
+        return payments.refund(order_id)
+
+    with continua.run("refund-agent", key="ticket-17"):
+        refund("order-1")
 """
 
 __version__ = "0.2.0"
 
 from ._connection import resolve_connection
+from ._run import RunContext, run
+from ._tool import tool
 from .client import Continua
 from .engine_control import EngineControlClient
 from .exceptions import (
     AuthenticationError,
+    CallDeniedError,
     ContinuaError,
     EngineRunContinuationDepthError,
     EngineRunNotFoundError,
     EngineRunNotTerminalError,
     EngineRunWaitTimeoutError,
+    GateRejectedError,
+    JournalError,
     NetworkError,
     RateLimitError,
+    ResultNotRecordedError,
+    RunBusyError,
+    RunEndedError,
+    StepNameError,
+    ToolError,
     ValidationError,
 )
 from .session import SessionContext, get_current_session, session
@@ -49,7 +70,10 @@ __all__ = [
     "trace",
     "span",
     "session",
+    "run",
+    "tool",
     # Context classes
+    "RunContext",
     "TraceContext",
     "SpanContext",
     "SessionContext",
@@ -70,4 +94,12 @@ __all__ = [
     "RateLimitError",
     "ValidationError",
     "NetworkError",
+    "CallDeniedError",
+    "GateRejectedError",
+    "JournalError",
+    "ResultNotRecordedError",
+    "RunBusyError",
+    "RunEndedError",
+    "StepNameError",
+    "ToolError",
 ]
