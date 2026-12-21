@@ -48,6 +48,7 @@ export function getReturnToDestination(state: unknown): string {
     returnTo.startsWith('/investigate?') ||
     returnTo === '/engine/runs' ||
     returnTo.startsWith('/engine/runs?') ||
+    returnTo.startsWith('/engine/runs/compare?') ||
     returnTo.startsWith('/sessions/')
     ? returnTo
     : '/traces';
