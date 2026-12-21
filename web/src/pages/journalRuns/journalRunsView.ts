@@ -47,6 +47,22 @@ export function runStepName(step: RunStep): string {
   return step.server ? `${step.server}/${step.tool}` : step.tool;
 }
 
+/** How to undo the completed write, or null for a step without a stored undo. */
+export function runStepUndo(step: RunStep): string | null {
+  const spec = step.undo_spec;
+  if (!spec) {
+    return null;
+  }
+  if (step.undo_state === 'irreversible') {
+    return 'Cannot be undone';
+  }
+  if (step.undo_state === 'manual') {
+    return `Undo by hand: ${[spec.instruction, spec.reason].filter(Boolean).join(' ')}`;
+  }
+  const args = spec.args?.sha256 ? '…' : JSON.stringify(spec.args?.value);
+  return `Undo: ${spec.server}/${spec.tool}(${args})`;
+}
+
 /**
  * How long the step ran: up to `nowMs` while it runs. A step in doubt has no duration,
  * because nobody knows when, or if, its call ended.
