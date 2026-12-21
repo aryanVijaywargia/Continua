@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- New `continua.run(name, key)` and `@continua.tool`: a program that died and runs again
+  with the same key gets the recorded results of its tool calls, and a write that may have
+  run waits for a decision of the user. See
+  [Durable runs](https://www.continua.in/docs/sdk/python/durable-runs).
+
 ## 0.2.0
 
 Breaking change: the SDK no longer takes an API key. The Continua server has no

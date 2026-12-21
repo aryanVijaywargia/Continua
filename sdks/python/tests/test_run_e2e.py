@@ -37,7 +37,7 @@ effects, key, die_after, die_in, extra = sys.argv[1:6]
 def die():
     os.kill(os.getpid(), signal.SIGKILL)
 
-@continua.tool
+@continua.tool(effect=os.environ.get("EFFECT", "write"))
 def act(number, note):
     with open(effects, "a") as file:
         file.write(f"{number}\\n")
@@ -176,6 +176,16 @@ def test_a_script_killed_in_a_write_asks_before_it_runs_the_write_again(
     assert decider.gate["kind"] == "in_doubt"
     assert "act#3 waits for your decision" in second.stderr
     assert f"/v1/gates/{decider.gate['id']}/decision" in second.stderr
+
+
+def test_a_script_killed_in_a_read_runs_the_read_again(
+    agent: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EFFECT", "read")
+    assert agent.run(die_in=3).returncode == -signal.SIGKILL
+    second = agent.run()
+    assert second.returncode == 0, second.stderr
+    assert agent.done() == [1, 2, 3, 3, 4, 5]
 
 
 def test_the_sdk_attaches_as_an_executor(server: str, key: str) -> None:

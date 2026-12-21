@@ -1,0 +1,111 @@
+---
+title: "Durable runs"
+description: "Run a Python agent again after a crash without repeating the tool calls that finished."
+---
+
+`continua.run` gives a program a run with a key, and `@continua.tool` records each call of a
+function in it. When the program dies, run it again with the same key. A call that finished
+returns its recorded result, and the function does not run again.
+
+```python
+import continua
+
+
+@continua.tool(effect="read")
+def find_order(ticket: str) -> dict:
+    return shop.find_order(ticket)
+
+
+@continua.tool
+def refund(order_id: str, amount: int) -> str:
+    return payments.refund(order_id, amount)
+
+
+with continua.run("refund-agent", key="ticket-17"):
+    order = find_order("ticket-17")
+    refund(order["id"], order["amount"])
+```
+
+Start a server with `continua` first. `examples/durable_run.py` in the SDK is a complete
+script to try it with. Both parts also work with async code: use `async with continua.run(...)`
+and `@continua.tool` on an `async def`.
+
+The code between the tool calls runs again in each pass. Put each side effect, and each value
+that changes from pass to pass, such as the time or an answer of a model, in a tool.
+
+## When a run ends
+
+| What happened | What the same key does |
+| --- | --- |
+| The block ended | The run is completed. The key raises `RunEndedError`: use a new key for new work. |
+| The block raised, or the process died | The run stays open, and the key goes on with it. |
+| The run ended as failed or cancelled | The key raises `RunEndedError`. To go on, fork the run: `continua run --fork RUN_ID -- python agent.py`. |
+| Retention deleted the run | The key starts a new run, and all steps run again. |
+
+One pass at a time works on a run. A second one raises `RunBusyError`.
+
+## Reads and writes
+
+A tool is a write unless you say `effect="read"`. The difference matters when a call broke off,
+for example with a crash or Ctrl+C in the middle:
+
+- A read runs again.
+- A write may have taken effect, so it never runs again by itself. The next pass stops at the
+  call, and prints a warning with the link to the console. Check what happened. Then supply the
+  result, approve the call to run it again, or reject it, which raises `GateRejectedError`.
+
+In a fork, a call that differs from the recorded run also waits for your decision.
+
+## Step names
+
+The step name tells calls apart. It is the name of the function, and calls one after the other
+get the numbers 1, 2 and 3 in the order of the program. Calls that run at the same time have no
+fixed order, so each one needs a name of its own from an argument:
+
+```python
+@continua.tool(step="refund-{order_id}")
+async def refund(order_id: str) -> str: ...
+
+
+async with continua.run("refund-agent", key="ticket-17"):
+    await asyncio.gather(refund("order-1"), refund("order-2"))
+```
+
+Without the names, the second call raises `StepNameError` and does not run. The same error comes
+when two functions share a name, or when a method runs on two objects: the journal does not
+record `self`.
+
+A step with the same name and number gets its recorded result also when its arguments changed.
+The SDK logs a warning then.
+
+A new thread does not get the run by itself. Use `asyncio.to_thread(...)` or
+`contextvars.copy_context().run(...)`. Else the call raises an error and does not run.
+
+## Arguments, results and errors
+
+- Arguments and results are JSON values: strings, finite numbers, booleans, `None`, lists and
+  dicts with string keys. Any other argument raises `TypeError`, and the tool does not run.
+- Your code gets the result as JSON returns it, also in the first pass. A tuple becomes a list.
+- When a tool raises, your code gets `ToolError` with the type and the text of the exception.
+  A later pass gets the same error, and the tool does not run again. A call that your code
+  repeats is a new step, so a retry loop works.
+- When a write returns a value that is not JSON, the call raises `ResultNotRecordedError`, and
+  the next pass asks you for the result.
+- The journal keeps results up to 8 MiB. A later pass raises `ResultNotRecordedError` for a
+  larger one.
+
+## Without a server
+
+`continua.run` raises `NetworkError` when no server answers for `timeout` seconds, 30 by default.
+A tool never runs in a run without its journal. Outside of `continua.run`, a tool is the plain
+function. In a run, `refund.__wrapped__(...)` calls the function without the journal.
+
+## Under `continua run`
+
+`continua run -- python agent.py` starts a run and gives its id to the program in
+`CONTINUA_RUN_ID`. `continua.run` then joins this run: its `name` and `key` do not choose one,
+and `continua run` ends it. A second block with another key in the same process raises
+`RunBusyError`.
+
+`undo=` and `approval=` raise `NotImplementedError`. They come with
+[#609](https://github.com/aryanVijaywargia/Continua/issues/609).
