@@ -9,6 +9,7 @@ import { SessionsPage } from './pages/SessionsPage';
 import { SessionDetailPage } from './pages/SessionDetailPage';
 import { SessionComparePage } from './pages/SessionComparePage';
 import { InvestigateRoute } from './pages/investigate/InvestigateRoute';
+import { PolicyPage } from './pages/PolicyPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { EngineHealthPage, EngineProjectionRepairRedirect } from './pages/EngineHealthPage';
 import { ThemeProvider } from './hooks/ThemeProvider';
@@ -39,6 +40,7 @@ export function App() {
                 <Route path="/traces" element={<TracesPage />} />
                 <Route path="/engine/runs" element={<EngineRunsPage />} />
                 <Route path="/engine/runs/compare" element={<CompareRunsPage />} />
+                <Route path="/engine/policy" element={<PolicyPage />} />
                 <Route path="/traces/:id" element={<TraceDetailPage />} />
                 <Route path="/sessions" element={<SessionsPage />} />
                 <Route path="/sessions/:id" element={<SessionDetailPage />} />

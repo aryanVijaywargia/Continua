@@ -33,6 +33,7 @@ import { SessionComparePage } from './SessionComparePage';
 import { SessionDetailPage } from './SessionDetailPage';
 import { SessionsPage } from './SessionsPage';
 import { SettingsPage } from './SettingsPage';
+import { PolicyPage } from './PolicyPage';
 import { TracesPage } from './TracesPage';
 import { OverviewPage } from './OverviewPage';
 import { InvestigateRoute } from './investigate/InvestigateRoute';
@@ -386,6 +387,7 @@ export function renderTraceRoutes(
       { path: '/sessions/:id/compare', element: <SessionComparePage /> },
       { path: '/engine/runs', element: <EngineRunsPage /> },
       { path: '/engine/runs/compare', element: <CompareRunsPage /> },
+      { path: '/engine/policy', element: <PolicyPage /> },
       { path: '/settings', element: <SettingsPage /> },
       { path: '/investigate/:threadId?', element: <InvestigateRoute /> },
     ],
