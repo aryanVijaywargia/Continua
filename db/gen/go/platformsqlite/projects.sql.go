@@ -35,12 +35,149 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 	return i, err
 }
 
+const deleteOldBatches = `-- name: DeleteOldBatches :execrows
+DELETE FROM ingest_batches WHERE rowid IN (
+    SELECT b.rowid FROM ingest_batches b
+    WHERE b.project_id = ?1 AND b.created_at < ?2
+    LIMIT ?3
+)
+`
+
+type DeleteOldBatchesParams struct {
+	ProjectID  uuid.UUID
+	Before     int64
+	LimitCount int64
+}
+
+func (q *Queries) DeleteOldBatches(ctx context.Context, arg DeleteOldBatchesParams) (int64, error) {
+	result, err := q.exec(ctx, q.deleteOldBatchesStmt, deleteOldBatches, arg.ProjectID, arg.Before, arg.LimitCount)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteOldEmptyTraces = `-- name: DeleteOldEmptyTraces :execrows
+DELETE FROM traces WHERE rowid IN (
+    SELECT old.rowid
+    FROM (
+        SELECT t.rowid, t.id FROM traces t
+        WHERE t.project_id = ?1 AND t.created_at < ?2
+        ORDER BY COALESCE(t.start_time, t.server_received_at), t.id
+        LIMIT ?3
+    ) AS old
+    WHERE old.id NOT IN (SELECT s.trace_id FROM spans s WHERE s.trace_id = old.id AND s.created_at < ?2)
+      AND old.id NOT IN (SELECT e.trace_id FROM span_events e WHERE e.trace_id = old.id AND e.created_at < ?2)
+)
+`
+
+type DeleteOldEmptyTracesParams struct {
+	ProjectID  uuid.UUID
+	Before     int64
+	LimitCount int64
+}
+
+// Deletes those of the project's oldest limit_count traces that have no span and no event
+// from before the time. What a trace got since goes with it. sqlc does not bind an argument
+// inside EXISTS.
+func (q *Queries) DeleteOldEmptyTraces(ctx context.Context, arg DeleteOldEmptyTracesParams) (int64, error) {
+	result, err := q.exec(ctx, q.deleteOldEmptyTracesStmt, deleteOldEmptyTraces, arg.ProjectID, arg.Before, arg.LimitCount)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteOldSessions = `-- name: DeleteOldSessions :execrows
+DELETE FROM sessions WHERE rowid IN (
+    SELECT s.rowid FROM sessions s
+    WHERE s.project_id = ?1 AND s.created_at < ?2
+    LIMIT ?3
+)
+`
+
+type DeleteOldSessionsParams struct {
+	ProjectID  uuid.UUID
+	Before     int64
+	LimitCount int64
+}
+
+func (q *Queries) DeleteOldSessions(ctx context.Context, arg DeleteOldSessionsParams) (int64, error) {
+	result, err := q.exec(ctx, q.deleteOldSessionsStmt, deleteOldSessions, arg.ProjectID, arg.Before, arg.LimitCount)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteOldSpanEvents = `-- name: DeleteOldSpanEvents :execrows
+DELETE FROM span_events WHERE rowid IN (
+    SELECT e.rowid
+    FROM (
+        SELECT t.id FROM traces t
+        WHERE t.project_id = ?1 AND t.created_at < ?2
+        ORDER BY COALESCE(t.start_time, t.server_received_at), t.id
+        LIMIT ?3
+    ) AS old
+    CROSS JOIN span_events e ON e.trace_id = old.id
+    WHERE e.created_at < ?2
+    LIMIT ?3
+)
+`
+
+type DeleteOldSpanEventsParams struct {
+	ProjectID  uuid.UUID
+	Before     int64
+	LimitCount int64
+}
+
+// As DeleteOldSpans, for the events.
+func (q *Queries) DeleteOldSpanEvents(ctx context.Context, arg DeleteOldSpanEventsParams) (int64, error) {
+	result, err := q.exec(ctx, q.deleteOldSpanEventsStmt, deleteOldSpanEvents, arg.ProjectID, arg.Before, arg.LimitCount)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteOldSpans = `-- name: DeleteOldSpans :execrows
+DELETE FROM spans WHERE rowid IN (
+    SELECT s.rowid
+    FROM (
+        SELECT t.id FROM traces t
+        WHERE t.project_id = ?1 AND t.created_at < ?2
+        ORDER BY COALESCE(t.start_time, t.server_received_at), t.id
+        LIMIT ?3
+    ) AS old
+    CROSS JOIN spans s ON s.trace_id = old.id
+    WHERE s.created_at < ?2
+    LIMIT ?3
+)
+`
+
+type DeleteOldSpansParams struct {
+	ProjectID  uuid.UUID
+	Before     int64
+	LimitCount int64
+}
+
+// Deletes at most limit_count spans that the project's oldest limit_count traces had
+// before the time. CROSS JOIN makes SQLite read those traces first: no index of spans has
+// the project. The totals of a trace that keeps some of its spans do not change.
+func (q *Queries) DeleteOldSpans(ctx context.Context, arg DeleteOldSpansParams) (int64, error) {
+	result, err := q.exec(ctx, q.deleteOldSpansStmt, deleteOldSpans, arg.ProjectID, arg.Before, arg.LimitCount)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteProject = `-- name: DeleteProject :execrows
 DELETE FROM projects WHERE id = ?
 `
 
 // The project's batches, sessions, traces, spans and events go with it, on a connection
-// with foreign_keys=ON.
+// with foreign_keys=ON. SQLite reads every span and event of the file to find them.
 func (q *Queries) DeleteProject(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.exec(ctx, q.deleteProjectStmt, deleteProject, id)
 	if err != nil {

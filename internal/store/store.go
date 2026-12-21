@@ -30,7 +30,8 @@ type Store interface {
 	// the id, and with ErrProjectNameTaken when another project has the name.
 	UpdateProject(ctx context.Context, id uuid.UUID, name string) (Project, error)
 	// DeleteProject deletes a project and everything in it. It fails with ErrNotFound
-	// when no project has the id.
+	// when no project has the id. After another error, a part of the project's rows can be
+	// gone; another call deletes the rest.
 	DeleteProject(ctx context.Context, id uuid.UUID) error
 
 	GetTrace(ctx context.Context, scope Scope, id uuid.UUID) (TraceRead, error)

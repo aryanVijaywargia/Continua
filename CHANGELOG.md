@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The trace digest of an engine v2 run does not count a call abandoned before it went upstream as a failed span, an error event or a root cause; `totals.abandoned_call_count` counts such calls. The digest knows them by their status message until #710 marks them (#710)
 - An agent that cancels a call whose recorded result comes after the cancel, and keeps that MCP session open, no longer runs the write again in another open session. `continua mcp wrap` gives the result back at once, and not at the end of the session, and the next equal call of the same session waits until Continua has it back (#742)
 - On Linux, `continua run` could stop again when its stopped job went on, and then stay stopped: a change of the command from before the SIGCONT stopped it before it passed the SIGCONT on. It now ignores such a change until it has passed the SIGCONT on (#744)
+- On SQLite, a project delete no longer stops ingest until it ends, which took 26 s for a project of 950,000 spans. It deletes the data in batches of at most 500 spans, each in its own transaction. Only the last transaction still reads every span that is left in the file: 0.2 s for 50,000, 4 s for 950,000. A delete that ends early leaves the project with the rest of its data, and the same request again deletes it. The answer also comes when the delete takes longer than 60 s (#700)
 
 ## [0.2.0] - 2026-12-18
 
