@@ -1343,12 +1343,32 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the active policy (not implemented yet) */
+        /**
+         * Get the active policy
+         * @description Returns the active version of the policy, with the linter's warnings. A stored document
+         *     that this server cannot read is returned too, with an `invalid_policy` warning for each
+         *     problem.
+         *
+         */
         get: operations["getPolicy"];
         /**
-         * Store a new policy version (not implemented yet)
-         * @description Stores the document as the next version and makes it active. The response has
+         * Store a new policy version
+         * @description Stores the document as the next version and makes it active, for the runs that start
+         *     from now on: a run keeps the version that was active when it was made. The response has
          *     the linter's warnings; a warning does not stop the store.
+         *
+         *     `base_version` is the version that the document was made from. When another version is
+         *     active, the server answers `409 policy_changed` and stores nothing. A document that
+         *     equals the active one makes no new version, with any `base_version`, and the response
+         *     is the active version.
+         *
+         *     A document with an unknown field, operator or value, or with a pattern, a path or a
+         *     duration that is not valid, gets `400 invalid_policy`. The message names each place. A
+         *     document over 1 MiB gets `400 invalid_policy` too.
+         *
+         *     **Continua does not enforce verdicts yet.** It stores `deny` and `require_approval`,
+         *     and these calls still run, without an approval. Each such verdict has a
+         *     `verdict_not_enforced` warning.
          *
          */
         put: operations["putPolicy"];
@@ -1369,8 +1389,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Evaluate the active policy for one call (not implemented yet)
-         * @description Returns the verdict, the effect and the rule that the active policy gives the call. It journals nothing.
+         * Evaluate the active policy for one call
+         * @description Returns the verdict, the effect and the rule that the active policy gives the call. It
+         *     journals nothing. `calls:begin` does not enforce the verdict yet.
+         *
          */
         post: operations["testPolicy"];
         delete?: never;
@@ -1419,9 +1441,14 @@ export interface paths {
         post?: never;
         /**
          * Delete a project and all its data
-         * @description Permanently deletes the project row. Associated traces, sessions, spans, and
-         *     payloads cascade via foreign keys. Deleting the project `default` removes its data;
+         * @description Permanently deletes the project and its traces, sessions, spans, events, and
+         *     payloads. Deleting the project `default` removes its data;
          *     the next request that names no project creates it again.
+         *
+         *     The SQLite store deletes the data in batches, so that ingest continues. Until the
+         *     answer, the project exists with less and less data, and what it gets in that time
+         *     is deleted too. If the request ends early, the project stays with the rest of its
+         *     data: send the request again to delete it.
          *
          */
         delete: operations["deleteProject"];
@@ -1849,9 +1876,9 @@ export interface paths {
          *     semantic search.
          *
          *     `api_key` and `consent_host` are as in `PUT /api/ai/settings`, and both settings
-         *     share them: a provider has one key, and a host one consent. The variable
-         *     `CONTINUA_AI_API_KEY` counts here only when the chat model has the same provider and
-         *     endpoint.
+         *     share them: a provider has one key, or one for each server when it has no default
+         *     `base_url`, and a host has one consent. The variable `CONTINUA_AI_API_KEY` counts here
+         *     only when the chat model has the same provider and endpoint.
          *
          */
         put: operations["updateAISemantic"];
@@ -2128,8 +2155,9 @@ export interface components {
         };
         AIProviderInfo: {
             name: string;
-            /** @description The endpoint that the provider uses when none is configured. */
+            /** @description The endpoint that the provider uses when none is configured; empty for a provider that needs one, such as Azure OpenAI or a custom server. */
             base_url: string;
+            /** @description Whether the provider needs an API key. A local or custom server can take one. */
             needs_key: boolean;
             /** @description The embedding model that the semantic search uses when none is configured. */
             embedding_model?: string;
@@ -4429,9 +4457,9 @@ export interface components {
         };
         /**
          * @description `approval`: the policy asks for an approval. `divergence`: a write of a replay that
-         *     its recording does not have. `in_doubt`: a write that may have run and has no
-         *     result; the gate is on that step, which stays `in_doubt`, and is `cancelled` when
-         *     the result arrives before a decision.
+         *     the replay set has no recorded result for. `in_doubt`: a write that may have run and
+         *     has no result; the gate is on that step, which stays `in_doubt`, and is `cancelled`
+         *     when the result arrives before a decision.
          *
          * @enum {string}
          */
@@ -4652,10 +4680,47 @@ export interface components {
             /** Format: int32 */
             attempt: number;
         };
-        /** @description The policy document: `version`, `defaults`, and rules per server under
-         *     `servers`. The first matching rule of a server wins. Verdicts are `allow`,
-         *     `deny` and `require_approval`; the default is `allow`, and a server can set
-         *     `default: {verdict: require_approval}`.
+        /** @description The policy document. No field is required but `match`, and an unknown field is an error.
+         *
+         *     - `version`: the version of the format, 1.
+         *     - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
+         *       `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
+         *       `write`). Without them: `allow`, `24h`, `deny`, `write`.
+         *     - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
+         *       A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
+         *       (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
+         *
+         *     A rule has:
+         *
+         *     - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
+         *       match, with the same case.
+         *     - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
+         *     - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
+         *     - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
+         *       write.
+         *     - `idempotent`: true for a tool that is safe to send again. See beginCall.
+         *     - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+         *     - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+         *
+         *     The first rule of the server whose `match` names the tool and whose `when` holds wins.
+         *
+         *     A comparison is `{path, op, value}`. `path` is `$` with `.key`, `[index]` or `["key"]`
+         *     parts. A key with a character that is not `a-z`, `A-Z`, `0-9`, `_` or `-` needs the form
+         *     with quotes, such as `$["dry.run"]`. The key there is a JSON string, in which an invisible
+         *     character needs its escape. The ops are:
+         *
+         *     - `==`, `!=`: `value` is a string, a number or a boolean.
+         *     - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
+         *     - `in`, `not_in`: `value` is a list of values of one type.
+         *     - `matches`: `value` is a pattern as in `match`, for a string argument.
+         *     - `exists`: `value` is true (the default) or false. An argument that is null exists.
+         *
+         *     A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
+         *     have the path (`exists` can), or have a value of another type than `value` there. When a
+         *     `when` depends on such a comparison, the call gets the strictest of the results with and
+         *     without the rule: `deny` before `require_approval` before `allow`, and `write` before
+         *     `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
+         *     counts. When all have `on_timeout: allow`, the longest wait counts.
          *      */
         PolicyDocument: Record<string, never>;
         Policy: {
@@ -4667,19 +4732,27 @@ export interface components {
             doc: components["schemas"]["PolicyDocument"];
             /** Format: date-time */
             created_at?: string;
-            /** @description The linter's warnings on the document, such as a write tool with no undo and
-             *     no approval, or an irreversible tool that the policy allows
+            /** @description The linter's warnings on the document, such as a verdict that is not enforced yet,
+             *     a write tool with no undo and no approval, or an irreversible tool that the policy
+             *     allows
              *      */
             warnings?: components["schemas"]["PolicyWarning"][];
         };
         PolicyWarning: {
-            /** @description Such as `write_without_undo` or `irreversible_allowed` */
+            /** @description `verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,
+             *     `irreversible_allowed` or `invalid_policy`
+             *      */
             code: string;
             message: string;
-            /** @description Where the rule is in the document */
+            /** @description The place in the document, such as `servers.github.tools[0].verdict` */
             rule?: string;
         };
         PutPolicyRequest: {
+            /**
+             * Format: int64
+             * @description The `version` of the Policy that the document was made from. 0 when none was stored.
+             */
+            base_version: number;
             doc: components["schemas"]["PolicyDocument"];
         };
         /** @enum {string} */
@@ -4697,8 +4770,15 @@ export interface components {
             effect: components["schemas"]["StepEffect"];
             /** Format: int64 */
             policy_version: number;
-            /** @description Where the matching rule is in the document. Absent when a default decided. */
+            /** @description Where the matching rule is in the document, such as `servers.github.tools[0]`.
+             *     Absent when a default decided.
+             *      */
             rule?: string;
+            /** @description How long the approval of a `require_approval` call waits, such as `30m`. Absent for
+             *     another verdict.
+             *      */
+            gate_timeout?: string;
+            on_timeout?: components["schemas"]["GateTimeoutAction"];
             /** @description The matching rule's `undo` declaration (any valid JSON) */
             undo?: unknown;
         };
@@ -4870,7 +4950,8 @@ export interface components {
          *     `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
          *     and `run_not_armed` for bindRun. Code `invalid_policy` means that the
          *     stored policy has a rule that the server cannot apply to the call, such as an
-         *     `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin.
+         *     `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin. Code
+         *     `policy_changed` is for putPolicy.
          *
          *     Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
          *     this home: only that process writes, and every process reads. Do not delete its
@@ -6125,6 +6206,8 @@ export interface operations {
                 origin?: components["schemas"]["RunOrigin"];
                 /** @description Filter by the exact name of the run. */
                 name?: string;
+                /** @description Keep the forks and replay runs of this run. */
+                source_run_id?: string;
                 /** @description Keep the runs created at or after this time. */
                 created_from?: string;
                 /** @description True keeps the runs that ended, false the runs that run or wait. */
@@ -7122,7 +7205,8 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     putPolicy: {
@@ -7138,7 +7222,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The stored policy, with the linter's warnings */
+            /** @description The active policy, with the linter's warnings */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7150,7 +7234,8 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     testPolicy: {
@@ -7177,7 +7262,9 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
-            501: components["responses"]["NotImplemented"];
+            409: components["responses"]["EngineConflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     listProjects: {

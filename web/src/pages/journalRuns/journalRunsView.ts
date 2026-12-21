@@ -1,5 +1,6 @@
 import type { Run, RunDetail, RunStatus, RunStep } from '../../api/client';
 import { calculateDuration } from '../../utils/format';
+import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { ENGINE_RUNS_POLL_MS } from '../engineRuns/engineRunsView';
 
 export type RunsTab = 'all' | RunStatus;
@@ -67,4 +68,10 @@ export function stepHasOutcome(step: RunStep): boolean {
 /** The start of the command that starts an agent on an armed fork; the agent's command follows. */
 export function forkCommandPrefix(runId: string): string {
   return `continua run --fork ${runId} -- `;
+}
+
+/** The page that shows a run and its fork side by side. */
+export function compareRunsPath(sourceRunId: string, forkId: string, projectId?: string): string {
+  const query = new URLSearchParams({ source: sourceRunId, fork: forkId });
+  return appendProjectToPath(`/engine/runs/compare?${query}`, projectId);
 }

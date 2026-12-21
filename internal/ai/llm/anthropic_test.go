@@ -59,7 +59,7 @@ func TestAnthropicStreamsATurnWithParallelToolCalls(t *testing.T) {
 	assert.Equal(t, llm.EventDone, events[len(events)-1].Type)
 	assert.Equal(t, llm.Turn{
 		Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
-			llm.Reasoning{Data: json.RawMessage(`{"signature":"EqQBCgIYAhIM1gbcDa9GJwZA2b3hGgxQ","thinking":"","type":"thinking"}`)},
+			llm.Reasoning{Source: "anthropic " + srv.URL + " test-model", Data: json.RawMessage(`{"signature":"EqQBCgIYAhIM1gbcDa9GJwZA2b3hGgxQ","thinking":"","type":"thinking"}`)},
 			llm.Text{Text: "I'll read the digest and the spans."},
 			digestCall,
 			spansCall,
@@ -75,12 +75,15 @@ func TestAnthropicSendsTheTurnBackInOrder(t *testing.T) {
 	t.Parallel()
 	srv, got := replayServer(t, http.StatusOK, "anthropic_tool_calls.sse")
 	p := newProvider(t, "anthropic", srv.URL)
-	thinking := json.RawMessage(`{"type":"thinking","thinking":"","signature":"EqQB"}`)
+	thinking := llm.Reasoning{
+		Source: "anthropic " + srv.URL + " test-model",
+		Data:   json.RawMessage(`{"type":"thinking","thinking":"","signature":"EqQB"}`),
+	}
 
 	stream, err := p.Stream(context.Background(), &llm.Request{Messages: []llm.Message{
 		userText("Why did trace 4f2a9c fail?"),
 		{Role: llm.RoleAssistant, Parts: []llm.Part{
-			llm.Reasoning{Data: thinking},
+			thinking,
 			llm.Text{Text: "Reading the digest."},
 			llm.ToolCall{ID: "toolu_1", Name: "get_trace_digest", Input: json.RawMessage(`{"trace_id":"4f2a9c"}`)},
 		}},
@@ -88,7 +91,7 @@ func TestAnthropicSendsTheTurnBackInOrder(t *testing.T) {
 			llm.ToolResult{CallID: "toolu_1", Content: `{"status":"error"}`},
 			llm.Text{Text: ""},
 		}},
-		{Role: llm.RoleAssistant, Parts: []llm.Part{llm.Text{Text: " \n"}, llm.Reasoning{Data: thinking}}},
+		{Role: llm.RoleAssistant, Parts: []llm.Part{llm.Text{Text: " \n"}, thinking}},
 		userText("Go on."),
 	}})
 	require.NoError(t, err)

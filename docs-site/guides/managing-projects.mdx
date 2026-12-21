@@ -63,6 +63,12 @@ curl -X DELETE http://127.0.0.1:8080/api/projects/{id}
 This deletes the project and its traces, sessions, spans, and events. It cannot be
 undone.
 
+A project with a million spans can take half a minute or more. On SQLite, the data goes in
+batches, so other projects continue to ingest. Until the request returns, the project
+exists with less and less data, and data that you send to it is deleted too. If the request
+ends early, for example because the server stops, the project stays with the rest of its
+data. Send the same request again to delete it.
+
 ### List
 
 ```bash

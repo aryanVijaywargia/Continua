@@ -25,6 +25,7 @@ func TestUpdateEmbedding(t *testing.T) {
 		{Provider: ptr("acme")},
 		{Provider: ptr("anthropic")},
 		{Provider: ptr("lmstudio"), Enabled: ptr(true)},
+		{Provider: ptr("azure"), Model: ptr("my-embeddings"), Enabled: ptr(true)},
 		{Provider: ptr("openai"), BaseURL: ptr("api.openai.com")},
 		{Provider: ptr("openai"), ConsentHost: ptr("example.com")},
 		{APIKey: ptr("sk-proj-0123456789")},
@@ -62,6 +63,18 @@ func TestUpdateEmbedding(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "nomic-embed-text", settings.Model, "the model and the base URL belong to the provider")
 	assert.Equal(t, "http://localhost:11434/v1", settings.BaseURL)
+}
+
+// A base URL that goes away after the search was turned on stops it.
+func TestEmbedderNeedsABaseURL(t *testing.T) {
+	svc, s := newService(t, config.AIConfig{})
+	ctx := context.Background()
+	require.NoError(t, s.PutAISettings(ctx, map[string]string{
+		"embedding_enabled": "on", "embedding_provider": "custom-openai", "embedding_model": "m",
+	}))
+	_, err := svc.Embedder(ctx, uuid.New())
+	require.ErrorIs(t, err, ai.ErrNotConfigured)
+	require.ErrorContains(t, err, "base URL")
 }
 
 // CONTINUA_AI_API_KEY is the key of the chat model, so only its server gets it.

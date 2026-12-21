@@ -2,10 +2,11 @@
 # The owner's part of the AI release gate (#625), in one command: make ai-gate.
 #
 # 1. The answer-quality eval on a hosted model: the one that CONTINUA_AI_PROVIDER
-#    (anthropic, openai or openrouter) and CONTINUA_AI_MODEL name. It must pass both
-#    marks: 80 % correct, and no unverified citation shown as evidence. The server reads
-#    the key from the environment (such as ANTHROPIC_API_KEY) or from the OS keychain, as
-#    it always does. This script never reads or prints it.
+#    and CONTINUA_AI_MODEL name, of any hosted provider. azure and bedrock need
+#    CONTINUA_AI_BASE_URL too. It must pass both marks: 80 % correct, and no unverified
+#    citation shown as evidence. The server reads the key from the environment (such as
+#    ANTHROPIC_API_KEY) or from the OS keychain, as it always does. This script never reads
+#    or prints it.
 # 2. The eval on a local Ollama model, AI_GATE_OLLAMA_MODEL (default qwen3:8b). It must
 #    show no unverified citation as evidence, and each run must end with an answer; its
 #    score is a record, with no mark.
@@ -71,7 +72,8 @@ fi
 
 provider="${CONTINUA_AI_PROVIDER:-}"
 case "$provider" in
-anthropic | openai | openrouter)
+anthropic | openai | gemini | mistral | xai | deepseek | groq | together | fireworks | cerebras | \
+	moonshot | openrouter | vercel | huggingface | azure | bedrock)
 	if [ -n "${CONTINUA_AI_MODEL:-}" ]; then
 		step "$out/aieval" -bin "$out/continua" -label hosted -out "$out/hosted"
 		verdict "hosted model ($provider, $CONTINUA_AI_MODEL)" "$out/hosted"
@@ -81,7 +83,7 @@ anthropic | openai | openrouter)
 	fi
 	;;
 *)
-	note "- hosted model: SKIPPED: set CONTINUA_AI_PROVIDER to anthropic, openai or openrouter, and CONTINUA_AI_MODEL"
+	note "- hosted model: SKIPPED: set CONTINUA_AI_PROVIDER to a hosted provider, such as anthropic, and CONTINUA_AI_MODEL (scripts/aieval/README.md lists them)"
 	status=1
 	;;
 esac

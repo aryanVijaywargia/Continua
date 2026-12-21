@@ -12,6 +12,7 @@ import logging
 import math
 import operator
 import random
+import re
 import time
 import uuid
 from collections.abc import Iterable, Iterator, Mapping
@@ -72,6 +73,10 @@ _NUMBER_FIELDS: dict[str, dict[str, bool]] = {
 # json writes a NUL character as this escape. The server rejects a whole request with a
 # NUL in any string.
 _NUL_ESCAPE = b"\\u0000"
+
+# The characters that no request can carry: NUL, and a surrogate, which UTF-8 cannot encode.
+# A string gets a lone surrogate from JSON that was cut inside an emoji, for example.
+_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
 
 
 def _module_shutdown() -> None:
@@ -461,7 +466,7 @@ def _json_safe(value: Any, open_ids: set[int]) -> Any:
 
     - NaN and infinity become null, as in JavaScript's JSON.stringify.
     - A NUL character in a string or a key becomes U+FFFD. The server rejects a whole
-      request with a NUL in any string.
+      request with a NUL in any string. A lone surrogate also becomes U+FFFD.
     - datetime, date, and time become ISO 8601 text.
     - Decimal becomes its exact text. The server reads a JSON number as a 64-bit float.
       A field the server types as a number is the exception (see _json_safe_record).
@@ -481,7 +486,7 @@ def _json_safe(value: Any, open_ids: set[int]) -> Any:
     open_ids holds the ids of the containers that the conversion is inside.
     """
     if isinstance(value, str):
-        return _without_nul(value)
+        return _storable_text(value)
     if value is None or isinstance(value, int):
         return value
     if isinstance(value, float):
@@ -550,9 +555,9 @@ def _call(value: Any, method: str) -> Any:
 
 
 def _json_key(key: Any) -> Any:
-    """Return key if json can use it as an object key, else str(key), without NUL."""
+    """Return key if json can use it as an object key, else str(key), see _storable_text."""
     if isinstance(key, str):
-        return _without_nul(key)
+        return _storable_text(key)
     if key is None or isinstance(key, int):
         return key
     if isinstance(key, float) and math.isfinite(key):
@@ -560,9 +565,9 @@ def _json_key(key: Any) -> Any:
     return _text(key)
 
 
-def _without_nul(text: str) -> str:
-    """Return text with each NUL character replaced by U+FFFD."""
-    return text.replace("\x00", "\ufffd")
+def _storable_text(text: str) -> str:
+    """Return text with each NUL character and each surrogate replaced by U+FFFD."""
+    return _UNSTORABLE.sub("\ufffd", text)
 
 
 def _bytes_text(value: bytes) -> str:
@@ -581,10 +586,10 @@ def _exception_text(exc: BaseException) -> str:
 
 
 def _text(value: Any) -> str:
-    """Return str(value), else repr(value), else a placeholder, without NUL. It never raises."""
+    """Return str(value), else repr(value), else a placeholder. It never raises."""
     for convert in (str, repr):
         try:
-            return _without_nul(convert(value))
+            return _storable_text(convert(value))
         except Exception:
             pass
     return f"<unprintable {type(value).__name__}>"

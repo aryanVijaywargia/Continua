@@ -193,6 +193,24 @@ func TestDeleteProject_ReturnsNotFoundForUnknownID(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rec.Code)
 }
 
+// A delete that takes longer than the server's WriteTimeout still gets its answer.
+func TestDeleteProject_AnswersAfterTheWriteTimeout(t *testing.T) {
+	handler, platformStore := newIngestRouter(t, "")
+	project := testutil.CreateProject(t, platformStore)
+	httpServer := httptest.NewUnstartedServer(handler)
+	httpServer.Config.WriteTimeout = time.Nanosecond
+	httpServer.Start()
+	defer httpServer.Close()
+
+	req, err := http.NewRequestWithContext(
+		context.Background(), http.MethodDelete, httpServer.URL+"/api/projects/"+project.ID.String(), http.NoBody)
+	require.NoError(t, err)
+	resp, err := httpServer.Client().Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+}
+
 func invokeCreateProject(t *testing.T, server *Server, name string) *httptest.ResponseRecorder {
 	t.Helper()
 

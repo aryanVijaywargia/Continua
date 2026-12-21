@@ -15,6 +15,8 @@ const PROVIDERS: AISettings['providers'] = [
   { name: 'anthropic', base_url: 'https://api.anthropic.com', needs_key: true },
   { name: 'openai', base_url: 'https://api.openai.com/v1', needs_key: true },
   { name: 'ollama', base_url: 'http://localhost:11434/v1', needs_key: false },
+  { name: 'azure', base_url: '', needs_key: true },
+  { name: 'custom-openai', base_url: '', needs_key: false },
 ];
 
 const UNCONFIGURED: AISettings = {
@@ -208,6 +210,69 @@ describe('AISettingsSection', () => {
       { provider: 'ollama', model: 'llama3.2' },
     ]);
     expect(section.queryByText('No model configured')).not.toBeInTheDocument();
+  });
+
+  it('needs a base URL, and no key, for a custom endpoint', async () => {
+    const user = userEvent.setup();
+    const { sent } = fakeServer(UNCONFIGURED);
+    const { section } = await renderAISection();
+    const custom = within(section.getByRole('group', { name: 'Custom endpoint' }));
+    expect(custom.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'OpenAI-compatible',
+    ]);
+
+    await user.selectOptions(section.getByLabelText('Provider'), 'Azure OpenAI');
+    expect(section.getByLabelText('Base URL')).toHaveAccessibleDescription(
+      'Example: https://<resource>.openai.azure.com/openai/v1'
+    );
+    await user.selectOptions(section.getByLabelText('Provider'), 'OpenAI-compatible');
+    await user.type(section.getByLabelText('Model'), 'glm-5');
+    expect(section.getByLabelText('Base URL')).toBeRequired();
+    expect(section.getByRole('button', { name: 'Test connection' })).toBeDisabled();
+    await user.click(section.getByRole('button', { name: 'Save' }));
+    expect(sent('PUT', '/api/ai/settings')).toHaveLength(0);
+
+    await user.type(section.getByLabelText('Base URL'), 'https://one.example.com/v1');
+    await user.type(section.getByLabelText('API key'), 'sk-test-continua-5678');
+    await user.click(section.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(section.getByRole('status')).toHaveTextContent('Saved.'));
+    expect(sent('PUT', '/api/ai/settings').map((request) => request.body)).toEqual([
+      {
+        provider: 'custom-openai',
+        base_url: 'https://one.example.com/v1',
+        model: 'glm-5',
+        api_key: 'sk-test-continua-5678',
+      },
+    ]);
+    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(/ends in ••••5678/);
+
+    await user.type(section.getByLabelText('Base URL'), '/other');
+    expect(section.getByLabelText('API key')).toHaveAccessibleDescription(/Save to see/);
+  });
+
+  it('drops a typed key for another provider or another server', async () => {
+    const user = userEvent.setup();
+    fakeServer(UNCONFIGURED);
+    const { section } = await renderAISection();
+    const type = async (label: string, text: string) => {
+      await user.clear(section.getByLabelText(label));
+      await user.type(section.getByLabelText(label), text);
+    };
+
+    await user.selectOptions(section.getByLabelText('Provider'), 'Azure OpenAI');
+    await type('API key', 'azure-key');
+    await type('Base URL', 'https://one.example.com/v1');
+    expect(section.getByLabelText('API key')).toHaveValue('azure-key');
+
+    await type('API key', 'key-of-one');
+    await user.type(section.getByLabelText('Base URL'), '/more');
+    expect(section.getByLabelText('API key')).toHaveValue('key-of-one');
+    await type('Base URL', 'http://one.example.com/v1');
+    expect(section.getByLabelText('API key')).toHaveValue('');
+
+    await type('API key', 'key-over-http');
+    await user.selectOptions(section.getByLabelText('Provider'), 'OpenAI');
+    expect(section.getByLabelText('API key')).toHaveValue('');
   });
 
   it('starts a new provider with no model, and a switch back restores the saved values', async () => {
@@ -529,6 +594,7 @@ describe('AISettingsSection', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(section.getByRole('button', { name: 'Test connection' })).toHaveFocus();
     expect(sent('PUT', '/api/ai/settings')).toHaveLength(0);
     expect(sent('POST', '/api/ai/settings/test')).toHaveLength(0);
 
@@ -544,6 +610,7 @@ describe('AISettingsSection', () => {
     ]);
     expect(sent('POST', '/api/ai/settings/test')).toHaveLength(1);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(section.getByRole('button', { name: 'Test connection' })).toHaveFocus();
   });
 
   it('does not mention an API key in the consent for a host without one', async () => {

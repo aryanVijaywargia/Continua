@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/config"
 )
 
@@ -275,6 +276,19 @@ func TestLoadServer_AuthToken(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantToken, cfg.Server.AuthToken)
 		})
+	}
+}
+
+// CONTINUA_AI_PROVIDER takes every provider that the AI features know.
+func TestLoad_AIProviders(t *testing.T) {
+	t.Setenv("CONTINUA_HOME", t.TempDir())
+	t.Setenv("CONTINUA_AI_PREVIEW", "1")
+	t.Setenv("CONTINUA_AI_DISABLED", "")
+	for _, spec := range llm.Specs() {
+		t.Setenv("CONTINUA_AI_PROVIDER", spec.Name)
+		cfg, err := config.Load()
+		require.NoError(t, err)
+		assert.Equal(t, spec.Name, cfg.AI.Provider)
 	}
 }
 

@@ -27,11 +27,14 @@ import (
 
 // The keys of the ai_settings table.
 const (
-	settingProvider     = "provider"
-	settingBaseURL      = "base_url"
-	settingModel        = "model"
-	settingFastModel    = "fast_model"
-	settingCapabilities = "capabilities"
+	settingProvider = "provider"
+	settingBaseURL  = "base_url"
+	// settingBaseURLProvider holds the provider that the stored base URL is for. Settings
+	// from before it have none: their base URL is for the stored provider.
+	settingBaseURLProvider = "base_url_provider"
+	settingModel           = "model"
+	settingFastModel       = "fast_model"
+	settingCapabilities    = "capabilities"
 	// settingFastCapabilities holds what Test measured for a fast model of its own.
 	settingFastCapabilities = "fast_capabilities"
 	settingDailyCap         = "daily_token_cap"
@@ -76,7 +79,8 @@ func (e *ConsentError) Error() string {
 // wins over the stored one.
 type Settings struct {
 	Provider string
-	// BaseURL is the provider's endpoint: the stored one, or the provider's default.
+	// BaseURL is the provider's endpoint: the stored one, or the provider's default. It is
+	// empty for a provider without a default until the user sets one.
 	BaseURL   string
 	Model     string
 	FastModel string
@@ -172,6 +176,11 @@ func (s *Service) effective(stored map[string]string) modelConfig {
 	}
 	cfg.provider = pick(settingProvider, s.env.Provider)
 	cfg.baseURL = pick(settingBaseURL, s.env.BaseURL)
+	// The key of a provider must not go to the server of another one. The two differ when the
+	// environment sets a provider beside the stored settings of another.
+	if s.env.BaseURL == "" && cmp.Or(stored[settingBaseURLProvider], stored[settingProvider]) != cfg.provider {
+		cfg.baseURL = ""
+	}
 	cfg.model = pick(settingModel, s.env.Model)
 	cfg.fastModel = pick(settingFastModel, s.env.FastModel)
 	if spec, err := llm.LookupSpec(cfg.provider); err == nil && cfg.baseURL == "" {
@@ -239,7 +248,7 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 		return settings, nil
 	}
 
-	key, source, err := s.keys.get(cfg.provider, true)
+	key, source, err := s.keys.get(cfg.provider, cfg.baseURL, true)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -301,9 +310,16 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 		cfg.stored[field.name] = value
 	}
 	// A base URL belongs to its provider, so a new provider starts at its own default.
-	if provider, ok := values[settingProvider]; ok && provider != oldProvider && u.BaseURL == nil && s.env.BaseURL == "" {
-		values[settingBaseURL] = ""
-		cfg.stored[settingBaseURL] = ""
+	if provider, ok := values[settingProvider]; ok && provider != oldProvider {
+		if _, ok := values[settingBaseURL]; !ok {
+			values[settingBaseURL] = ""
+			cfg.stored[settingBaseURL] = ""
+		}
+	}
+	if _, ok := values[settingBaseURL]; ok {
+		provider := cmp.Or(s.env.Provider, cfg.stored[settingProvider])
+		values[settingBaseURLProvider] = provider
+		cfg.stored[settingBaseURLProvider] = provider
 	}
 	cfg = s.effective(cfg.stored)
 
@@ -331,7 +347,7 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 		}
 	}
 	if u.APIKey != nil {
-		if err := s.putKey(cfg.provider, strings.TrimSpace(*u.APIKey), true); err != nil {
+		if err := s.putKey(cfg.provider, cfg.baseURL, strings.TrimSpace(*u.APIKey), true); err != nil {
 			return err
 		}
 	}
@@ -352,13 +368,13 @@ func consentTo(host, baseURL string, values map[string]string) error {
 	return nil
 }
 
-// putKey stores key as the key of provider, or deletes the stored key when key is "".
-// shared is as in keyStore.get.
-func (s *Service) putKey(provider, key string, shared bool) error {
-	if provider == "" {
-		return fmt.Errorf("%w: api_key needs a provider", ErrInvalidSetting)
+// putKey stores key as the key of provider at baseURL, or deletes the stored key when key
+// is "". shared is as in keyStore.get.
+func (s *Service) putKey(provider, baseURL, key string, shared bool) error {
+	if provider == "" || baseURL == "" {
+		return fmt.Errorf("%w: api_key needs a provider and a base URL", ErrInvalidSetting)
 	}
-	_, source, err := s.keys.get(provider, shared)
+	_, source, err := s.keys.get(provider, baseURL, shared)
 	if err != nil {
 		return err
 	}
@@ -366,9 +382,9 @@ func (s *Service) putKey(provider, key string, shared bool) error {
 		return fmt.Errorf("%w: %s", ErrSetByEnv, settingAPIKey)
 	}
 	if key == "" {
-		return s.keys.delete(provider)
+		return s.keys.delete(keyEntry(provider, baseURL))
 	}
-	_, err = s.keys.set(provider, key)
+	_, err = s.keys.set(keyEntry(provider, baseURL), key)
 	return err
 }
 
@@ -447,11 +463,14 @@ func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error)
 	if cfg.provider == "" || model == "" {
 		return nil, ErrNotConfigured
 	}
+	if cfg.baseURL == "" {
+		return nil, fmt.Errorf("%w: %s needs a base URL", ErrNotConfigured, cfg.provider)
+	}
 	spec, err := llm.LookupSpec(cfg.provider)
 	if err != nil {
 		return nil, err
 	}
-	key, _, err := s.keys.get(cfg.provider, true)
+	key, _, err := s.keys.get(cfg.provider, cfg.baseURL, true)
 	if err != nil {
 		return nil, err
 	}

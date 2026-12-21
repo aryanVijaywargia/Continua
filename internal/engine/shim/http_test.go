@@ -370,6 +370,25 @@ func TestRemoteCallWithoutAnswer(t *testing.T) {
 	}
 }
 
+// Other code of the process closes the idle connections of http.DefaultTransport, as each
+// httptest.Server.Close does. net/http puts a connection back into the pool before it returns
+// a response without a body, and that response is lost when the connection closes between the
+// two. So the shim must not share that transport.
+func TestRemoteKeepsItsConnections(t *testing.T) {
+	addresses := make(chan string, 2)
+	server := newMCPServer(t, func(w http.ResponseWriter, r *http.Request, _ *message) {
+		addresses <- r.RemoteAddr
+		w.WriteHeader(http.StatusUnauthorized)
+	}, nil)
+	s := startShim(t, newFakeContinua(t), server.URL)
+	s.call(1)
+	s.nextToolError(1)
+	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+	s.call(2)
+	s.nextToolError(2)
+	assert.Equal(t, <-addresses, <-addresses, "the second call uses the connection of the first")
+}
+
 // A server that nobody listens for did not get the call. Any request gets an error.
 func TestRemoteThatIsDown(t *testing.T) {
 	down := httptest.NewServer(http.NotFoundHandler())

@@ -85,8 +85,10 @@ func (s *Server) writeSemanticSettings(w http.ResponseWriter, r *http.Request, p
 		DailyTokenCap:   settings.DailyTokenCap,
 		TokensToday:     used,
 	}
-	for _, spec := range llm.Specs() {
-		if spec.Embeds() {
+	specs := llm.Specs()
+	for i := range specs {
+		spec := &specs[i]
+		if spec.Embeds {
 			resp.Providers = append(resp.Providers, AIProviderInfo{
 				Name: spec.Name, BaseUrl: spec.BaseURL, NeedsKey: spec.KeyEnv != "", EmbeddingModel: &spec.EmbeddingModel,
 			})

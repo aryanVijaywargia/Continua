@@ -24,13 +24,15 @@ func (p *anthropicProvider) Capabilities() Caps { return p.cfg.Caps }
 // model to call a tool.
 func (p *anthropicProvider) Stream(ctx context.Context, req *Request) (Stream, error) {
 	header := http.Header{}
-	header.Set("x-api-key", p.cfg.APIKey)
+	if p.cfg.APIKey != "" {
+		header.Set("x-api-key", p.cfg.APIKey)
+	}
 	header.Set("anthropic-version", anthropicVersion)
-	resp, err := postStream(ctx, p.cfg.BaseURL+"/v1/messages", header, anthropicRequest(p.cfg.Model, req))
+	resp, err := postStream(ctx, p.cfg.BaseURL+"/v1/messages", header, anthropicRequest(&p.cfg, req))
 	if err != nil {
 		return nil, err
 	}
-	return newEventStream(resp.Body, &anthropicDecoder{}), nil
+	return newEventStream(resp.Body, &anthropicDecoder{source: p.cfg.source()}), nil
 }
 
 type anthropicCache struct {
@@ -57,16 +59,16 @@ type anthropicMessage struct {
 	Content []any `json:"content"`
 }
 
-func anthropicRequest(model string, req *Request) map[string]any {
+func anthropicRequest(cfg *Config, req *Request) map[string]any {
 	maxTokens := req.MaxTokens
 	if maxTokens == 0 {
 		maxTokens = DefaultMaxTokens
 	}
 	body := map[string]any{
-		"model":      model,
+		"model":      cfg.Model,
 		"max_tokens": maxTokens,
 		"stream":     true,
-		"messages":   anthropicMessages(req.Messages),
+		"messages":   anthropicMessages(cfg.source(), req.Messages),
 	}
 	if len(req.Tools) > 0 {
 		tools := make([]anthropicTool, len(req.Tools))
@@ -85,7 +87,7 @@ func anthropicRequest(model string, req *Request) map[string]any {
 	return body
 }
 
-func anthropicMessages(messages []Message) []anthropicMessage {
+func anthropicMessages(source string, messages []Message) []anthropicMessage {
 	out := make([]anthropicMessage, 0, len(messages))
 	// last is the block that ends the conversation, a user message.
 	var last map[string]any
@@ -115,7 +117,9 @@ func anthropicMessages(messages []Message) []anthropicMessage {
 					"type": "tool_result", "tool_use_id": part.CallID, "content": part.Content, "is_error": part.IsError,
 				})
 			case Reasoning:
-				content = append(content, part.Data)
+				if part.Source == source {
+					content = append(content, part.Data)
+				}
 			}
 		}
 		// The API rejects a message that is empty or ends with reasoning. The messages
@@ -137,10 +141,11 @@ func anthropicMessages(messages []Message) []anthropicMessage {
 // then per content block a content_block_start, its deltas and a content_block_stop,
 // then message_delta and message_stop. ping and unknown events carry nothing it needs.
 type anthropicDecoder struct {
-	parts []Part
-	block *anthropicBlock
-	stop  StopReason
-	usage anthropicUsage
+	source string // of the reasoning
+	parts  []Part
+	block  *anthropicBlock
+	stop   StopReason
+	usage  anthropicUsage
 }
 
 // anthropicBlock is the content block that the stream is writing.
@@ -263,9 +268,9 @@ func (d *anthropicDecoder) finishBlock() ([]Event, bool, error) {
 		if err != nil {
 			return nil, false, fmt.Errorf("encode a thinking block: %w", err)
 		}
-		d.parts = append(d.parts, Reasoning{Data: data})
+		d.parts = append(d.parts, Reasoning{Source: d.source, Data: data})
 	case "redacted_thinking":
-		d.parts = append(d.parts, Reasoning{Data: block.raw})
+		d.parts = append(d.parts, Reasoning{Source: d.source, Data: block.raw})
 	}
 	return nil, false, nil
 }
