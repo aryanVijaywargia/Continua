@@ -16,8 +16,9 @@ import (
 	"github.com/continua-ai/continua/internal/config"
 )
 
-// ErrPlanLimit is the error of a request that the plan of the user's account has no room for.
-var ErrPlanLimit = errors.New("your ChatGPT plan has reached its usage limit: see your usage at https://chatgpt.com/settings/usage")
+// ErrPlanLimit is the error of a request that OpenAI refuses for its usage limit. The limit can
+// be the one of the plan, or one that the user set for this app.
+var ErrPlanLimit = errors.New("usage limit reached: review your plan or this app's limit in ChatGPT settings, at https://chatgpt.com/settings/usage")
 
 // SignInServers are the servers of the sign-ins and of the models that a plan pays for. No
 // setting and no variable of the environment changes them, so that no other server gets a token.
@@ -118,8 +119,9 @@ func (s *Service) SignIns() ([]SignIn, error) {
 
 // StartSignIn starts to sign in with provider, and returns the page that the browser must open.
 // The browser must be on this machine, because the provider sends it back to the loopback
-// address. An attempt that still runs ends.
-func (s *Service) StartSignIn(ctx context.Context, provider string) (string, error) {
+// address. An attempt that still runs ends. A plan stays with the account of the last sign-in,
+// unless newAccount is set.
+func (s *Service) StartSignIn(ctx context.Context, provider string, newAccount bool) (string, error) {
 	spec, err := signInSpec(provider)
 	if err != nil {
 		return "", err
@@ -134,7 +136,10 @@ func (s *Service) StartSignIn(ctx context.Context, provider string) (string, err
 	}
 	var attempt *signin.Attempt
 	if spec.SignIn == llm.SignInPlan {
-		attempt, err = s.signIns.plan.Start(ctx)
+		attempt, err = s.signIns.plan.Start(ctx, newAccount)
+		if errors.Is(err, signin.ErrSignedIn) {
+			err = fmt.Errorf("%w: %w", ErrInvalidSetting, err)
+		}
 	} else {
 		attempt, err = signin.StartOpenRouter(s.signIns.servers.Hosts, func(ctx context.Context, key string) error {
 			return s.SetProviderKey(ctx, provider, "", key)
@@ -161,7 +166,7 @@ func (s *Service) CancelSignIn(provider string) error {
 	return nil
 }
 
-// SignOut deletes the tokens of provider and revokes them there. revoked is false when the
+// SignOut revokes the tokens of provider there, and deletes them. revoked is false when the
 // provider did not confirm that.
 func (s *Service) SignOut(ctx context.Context, provider string) (revoked bool, err error) {
 	if !usesPlan(provider) {
@@ -180,8 +185,11 @@ func (s *Service) PlanModels(ctx context.Context, provider string) ([]llm.PlanMo
 	}
 	plan := &planProvider{session: s.signIns.plan}
 	token, err := plan.token(ctx)
-	if err != nil {
+	if errors.Is(err, ErrNotConfigured) {
 		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrProvider, err)
 	}
 	models, err := llm.PlanModels(ctx, s.planURL(provider), token)
 	if err != nil {
@@ -260,7 +268,7 @@ func (s *planStream) Err() error { return s.explain(s.Stream.Err()) }
 
 // explain turns an error of OpenAI into one that tells the user what to do, and records a plan
 // that OpenAI refuses. The codes are at
-// https://developers.openai.com/siwc/token-sharing-open-source/errors.
+// https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery.
 func (p *planProvider) explain(ctx context.Context, token string, err error) error {
 	var refused *llm.APIError
 	if !errors.As(err, &refused) {
@@ -270,8 +278,7 @@ func (p *planProvider) explain(ctx context.Context, token string, err error) err
 		"status", refused.StatusCode, "code", refused.Code, "param", refused.Param, "request_id", refused.RequestID)
 	note := ""
 	switch {
-	case refused.Code == "subscription_sharing_usage_limit_exceeded",
-		refused.StatusCode == http.StatusTooManyRequests && refused.Code != "rate_limit_exceeded":
+	case refused.Code == "subscription_sharing_usage_limit_exceeded":
 		return ErrPlanLimit
 	case refused.Code == "subscription_sharing_user_not_eligible":
 		note = "Your ChatGPT account or workspace cannot use its plan in other apps. Use an API key, or another account."

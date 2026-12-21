@@ -2344,6 +2344,8 @@ export interface components {
             email?: string;
             /** @description Why the state is `expired` or `no_plan`. */
             message?: string;
+            /** @description Only for a `plan`. Whether the next sign-in is for the account of the last one, unless it has `new_account`. It stays true after a sign-out. */
+            registered?: boolean;
         };
         AISignInStart: {
             /** @description The page of the provider to open in a browser on this machine. */
@@ -8803,7 +8805,10 @@ export interface operations {
     };
     startAISignIn: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Registers Continua for another account than the one of the last sign-in. Only for a `plan`, and only when no account is signed in. */
+                new_account?: boolean;
+            };
             header?: never;
             path: {
                 /** @description The name of the provider, one of the `providers` of the list. */
@@ -8822,7 +8827,7 @@ export interface operations {
                     "application/json": components["schemas"]["AISignInStart"];
                 };
             };
-            /** @description A provider without a sign-in, with code `invalid_setting` */
+            /** @description A provider without a sign-in, or `new_account` while an account is signed in, with code `invalid_setting` */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8995,7 +9000,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The plan has reached its usage limit, with code `plan_limit` */
+            /** @description The usage limit of the plan or of this app is reached, with code `plan_limit` */
             429: {
                 headers: {
                     [name: string]: unknown;

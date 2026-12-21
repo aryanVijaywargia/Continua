@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -99,7 +101,7 @@ func result(t *testing.T, a *signin.Attempt) error {
 
 func (w *world) signIn(t *testing.T, decision signintest.Decision) error {
 	t.Helper()
-	attempt, err := w.Start(t.Context())
+	attempt, err := w.Start(t.Context(), false)
 	require.NoError(t, err)
 	browse(t, w.server.Answer(attempt.URL, decision))
 	return result(t, attempt)
@@ -119,7 +121,7 @@ func TestSignIn(t *testing.T) {
 	_, err := w.Token(t.Context())
 	require.ErrorIs(t, err, signin.ErrNoSession)
 
-	attempt, err := w.Start(t.Context())
+	attempt, err := w.Start(t.Context(), false)
 	require.NoError(t, err)
 	page, err := url.Parse(attempt.URL)
 	require.NoError(t, err)
@@ -138,7 +140,7 @@ func TestSignIn(t *testing.T) {
 	require.NoError(t, result(t, attempt))
 	account, err := w.Account()
 	require.NoError(t, err)
-	assert.Equal(t, signin.Account{State: signin.SignedIn, Email: "dev@example.com"}, account)
+	assert.Equal(t, signin.Account{State: signin.SignedIn, Email: "dev@example.com", Registered: true}, account)
 	token, err := w.Token(t.Context())
 	require.NoError(t, err)
 
@@ -171,9 +173,9 @@ func TestSignInAgain(t *testing.T) {
 	require.ErrorIs(t, err, signin.ErrNoSession)
 	account, err := w.Account()
 	require.NoError(t, err)
-	assert.Equal(t, signin.Account{State: signin.Expired, Email: "dev@example.com", Message: "Your ChatGPT sign-in ended. Sign in again."}, account)
+	assert.Equal(t, signin.Account{State: signin.Expired, Email: "dev@example.com", Message: "Your ChatGPT sign-in ended. Sign in again.", Registered: true}, account)
 
-	attempt, err := w.Start(t.Context())
+	attempt, err := w.Start(t.Context(), false)
 	require.NoError(t, err)
 	assert.Contains(t, attempt.URL, "client_id=oaiapp_")
 	attempt.Cancel()
@@ -183,6 +185,36 @@ func TestSignInAgain(t *testing.T) {
 	w.server.Subject = "user-1"
 	require.NoError(t, w.signIn(t, signintest.Allow))
 	assert.Equal(t, signin.SignedIn, w.state(t))
+	_, err = w.Start(t.Context(), true)
+	require.ErrorIs(t, err, signin.ErrSignedIn)
+}
+
+// OpenAI registers a client for one account, so another one needs a new registration.
+func TestSignInWithAnotherAccount(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	require.NoError(t, w.signIn(t, signintest.Allow))
+	_, err := w.SignOut(t.Context())
+	require.NoError(t, err)
+	account, err := w.Account()
+	require.NoError(t, err)
+	assert.Equal(t, signin.Account{State: signin.SignedOut, Registered: true}, account)
+	attempt, err := w.Start(t.Context(), false)
+	require.NoError(t, err)
+	assert.Contains(t, attempt.URL, "client_id=oaiapp_")
+	attempt.Cancel()
+
+	w.server.Subject, w.server.Email = "user-2", "two@example.com"
+	attempt, err = w.Start(t.Context(), true)
+	require.NoError(t, err)
+	assert.Contains(t, attempt.URL, "client_id=dynamic_agent_client")
+	browse(t, w.server.Answer(attempt.URL, signintest.Allow))
+	require.NoError(t, result(t, attempt))
+	account, err = w.Account()
+	require.NoError(t, err)
+	assert.Equal(t, "two@example.com", account.Email)
+	_, err = w.Token(t.Context())
+	require.NoError(t, err)
 }
 
 func TestSignInWithoutThePlan(t *testing.T) {
@@ -193,7 +225,7 @@ func TestSignInWithoutThePlan(t *testing.T) {
 	_, err := w.Token(t.Context())
 	require.ErrorIs(t, err, signin.ErrNoSession)
 
-	attempt, err := w.Start(t.Context())
+	attempt, err := w.Start(t.Context(), false)
 	require.NoError(t, err)
 	assert.Contains(t, attempt.URL, "prompt=consent")
 	attempt.Cancel()
@@ -246,7 +278,7 @@ func TestSignInFails(t *testing.T) {
 			if tt.prepare != nil {
 				tt.prepare(w.server)
 			}
-			attempt, err := w.Start(t.Context())
+			attempt, err := w.Start(t.Context(), false)
 			require.NoError(t, err)
 			address, err := url.Parse(w.server.Answer(attempt.URL, signintest.Allow))
 			require.NoError(t, err)
@@ -273,7 +305,7 @@ func TestSignInFails(t *testing.T) {
 func TestAttemptTakesOnlyItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	attempt, err := w.Start(t.Context())
+	attempt, err := w.Start(t.Context(), false)
 	require.NoError(t, err)
 	good := w.server.Answer(attempt.URL, signintest.Allow)
 	address, err := url.Parse(good)
@@ -314,7 +346,7 @@ func TestAttemptTakesOnlyItsOwnAnswer(t *testing.T) {
 func TestCancelledAttempt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	attempt, err := w.Start(t.Context())
+	attempt, err := w.Start(t.Context(), false)
 	require.NoError(t, err)
 	attempt.Cancel()
 	ended, err := attempt.Result()
@@ -325,7 +357,42 @@ func TestCancelledAttempt(t *testing.T) {
 	assert.Equal(t, signin.SignedOut, w.state(t))
 }
 
-// Many calls in two processes share one renewal, and no refresh token is used twice.
+// A browser can open a connection ahead of time and send nothing on it.
+func TestCancelWithAnUnusedConnection(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	attempt, err := w.Start(t.Context(), false)
+	require.NoError(t, err)
+	page, err := url.Parse(attempt.URL)
+	require.NoError(t, err)
+	callback, err := url.Parse(page.Query().Get("redirect_uri"))
+	require.NoError(t, err)
+	conn, err := net.Dial("tcp", callback.Host)
+	require.NoError(t, err)
+	defer conn.Close()
+	browse(t, "http://"+callback.Host+"/done") // The server has accepted conn before this one.
+	start := time.Now()
+	attempt.Cancel()
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+// A sign-out in another process while the browser is at OpenAI wins, and the tokens that the
+// attempt got do not stay alive at OpenAI.
+func TestSignOutElsewhereDuringAnAttempt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	require.NoError(t, w.signIn(t, signintest.Allow))
+	attempt, err := w.Start(t.Context(), false)
+	require.NoError(t, err)
+	_, err = w.process().SignOut(t.Context())
+	require.NoError(t, err)
+	browse(t, w.server.Answer(attempt.URL, signintest.Allow))
+	require.ErrorContains(t, result(t, attempt), "another Continua changed")
+	assert.Equal(t, signin.SignedOut, w.state(t))
+	require.Eventually(t, func() bool { return w.server.Requests("POST /oauth/revoke") == 2 }, 10*time.Second, 5*time.Millisecond)
+}
+
+// Many calls in two processes share one renewal.
 func TestRenewOnce(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -371,7 +438,8 @@ func TestRenewSurvivesACancelledCall(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// A renewal that fails for now keeps the sign-in, and the next one goes on.
+// A renewal that fails for now keeps the sign-in, and the next one goes on. It is no reason for
+// a later end.
 func TestRenewFailsForNow(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -391,6 +459,91 @@ func TestRenewFailsForNow(t *testing.T) {
 	down = false
 	_, err = w.Token(t.Context())
 	require.NoError(t, err)
+
+	down = true
+	_, err = w.Token(t.Context())
+	require.ErrorContains(t, err, "503")
+	down = false
+	w.server.Revoke()
+	_, err = w.Token(t.Context())
+	require.ErrorIs(t, err, signin.ErrNoSession)
+	assert.NotContains(t, err.Error(), "interrupted")
+}
+
+// When the answer of a renewal gets lost, only another try with the same refresh token shows
+// whether OpenAI has replaced it.
+func TestRenewAfterALostAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.server.ExpiresIn = time.Second
+	require.NoError(t, w.signIn(t, signintest.Allow))
+	lost := false
+	w.server.Intercept = func(_ http.ResponseWriter, r *http.Request) bool {
+		if lost || r.URL.Path != "/api/accounts/oauth/token" {
+			return false
+		}
+		lost = true
+		w.server.Config.Handler.ServeHTTP(httptest.NewRecorder(), r)
+		panic(http.ErrAbortHandler)
+	}
+	_, err := w.Token(t.Context())
+	require.Error(t, err)
+	require.NotErrorIs(t, err, signin.ErrNoSession)
+	assert.Equal(t, signin.SignedIn, w.state(t))
+	_, err = w.Token(t.Context())
+	require.ErrorIs(t, err, signin.ErrNoSession)
+	assert.ErrorContains(t, err, "was interrupted")
+	assert.Equal(t, signin.Expired, w.state(t))
+}
+
+// OpenAI does not say that an answer always has expires_in. The new refresh token counts more.
+func TestRenewWithoutAnExpiry(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.server.ExpiresIn = time.Second
+	require.NoError(t, w.signIn(t, signintest.Allow))
+	w.server.ExpiresIn = 0
+	token, err := w.Token(t.Context())
+	require.NoError(t, err)
+	again, err := w.Token(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, token, again)
+}
+
+// A file that is cut short is an ended sign-in, which a new one or a sign-out replaces.
+func TestDamagedFile(t *testing.T) {
+	t.Parallel()
+	for name, replace := range map[string]func(*testing.T, *world) signin.State{
+		"sign in": func(t *testing.T, w *world) signin.State {
+			require.NoError(t, w.signIn(t, signintest.Allow))
+			return signin.SignedIn
+		},
+		"sign out": func(t *testing.T, w *world) signin.State {
+			revoked, err := w.SignOut(t.Context())
+			require.NoError(t, err)
+			assert.False(t, revoked, "nobody can revoke the tokens that were in the file")
+			return signin.SignedOut
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			require.NoError(t, w.signIn(t, signintest.Allow))
+			data, err := os.ReadFile(w.file)
+			require.NoError(t, err)
+			for _, left := range [][]byte{data[:len(data)/2], nil} {
+				require.NoError(t, os.WriteFile(w.file, left, 0o600))
+				account, err := w.Account()
+				require.NoError(t, err)
+				assert.Equal(t, signin.Expired, account.State)
+				assert.Contains(t, account.Message, "damaged")
+				_, err = w.Token(t.Context())
+				require.ErrorIs(t, err, signin.ErrNoSession)
+				want := replace(t, w)
+				assert.Equal(t, want, w.state(t))
+			}
+		})
+	}
 }
 
 // A process that stops after OpenAI replaced the tokens and before it stored them loses the
@@ -414,11 +567,11 @@ func TestRenewAfterACrash(t *testing.T) {
 	require.NoError(t, os.WriteFile(w.file, marked, 0o600)) // The file of the process that crashed.
 	_, err = w.process().Token(t.Context())
 	require.ErrorIs(t, err, signin.ErrNoSession)
-	assert.ErrorContains(t, err, "stopped while it renewed")
+	assert.ErrorContains(t, err, "was interrupted")
 	account, err := w.Account()
 	require.NoError(t, err)
 	assert.Equal(t, signin.Expired, account.State)
-	assert.Contains(t, account.Message, "stopped while it renewed")
+	assert.Contains(t, account.Message, "was interrupted")
 }
 
 // New tokens that the disk refuses stay in memory, and the next call stores them.
@@ -469,6 +622,7 @@ func TestSignOut(t *testing.T) {
 	w.server.Intercept = func(rw http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path == "/oauth/revoke" && fails > 0 {
 			fails--
+			assert.Equal(t, signin.SignedIn, w.state(t), "the tokens stay until the end of the revocation")
 			rw.WriteHeader(http.StatusBadGateway)
 			return true
 		}
@@ -482,11 +636,23 @@ func TestSignOut(t *testing.T) {
 	assert.Empty(t, w.keys.keys)
 	_, err = w.Renew(t.Context(), access)
 	require.ErrorIs(t, err, signin.ErrNoSession)
+}
 
-	attempt, err := w.Start(t.Context())
+// The user closes the tab during the sign-out.
+func TestSignOutSurvivesACancelledCall(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	require.NoError(t, w.signIn(t, signintest.Allow))
+	ctx, cancel := context.WithCancel(t.Context())
+	w.server.Intercept = func(http.ResponseWriter, *http.Request) bool {
+		cancel()
+		return false
+	}
+	revoked, err := w.SignOut(ctx)
 	require.NoError(t, err)
-	assert.Contains(t, attempt.URL, "client_id=dynamic_agent_client", "another account can sign in")
-	attempt.Cancel()
+	assert.True(t, revoked)
+	assert.Equal(t, 1, w.server.Requests("POST /oauth/revoke"))
+	assert.Equal(t, signin.SignedOut, w.state(t))
 }
 
 func TestSignOutWithoutAnAnswer(t *testing.T) {
@@ -516,7 +682,7 @@ func TestSealKeyIsMissing(t *testing.T) {
 	_, err = other.SignOut(t.Context())
 	require.ErrorIs(t, err, locked)
 	assert.Equal(t, signin.SignedIn, w.state(t))
-	_, err = other.Start(t.Context())
+	_, err = other.Start(t.Context(), false)
 	require.ErrorIs(t, err, locked)
 
 	w.keys.fail(nil)

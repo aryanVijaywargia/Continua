@@ -2,6 +2,7 @@ package ai_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -50,7 +51,7 @@ func planService(s store.Store, cfg config.AIConfig, server *signintest.Server) 
 // signIn signs in with provider the way a browser on this machine does.
 func signIn(t *testing.T, svc *ai.Service, server *signintest.Server, provider string) {
 	t.Helper()
-	address, err := svc.StartSignIn(t.Context(), provider)
+	address, err := svc.StartSignIn(t.Context(), provider, false)
 	require.NoError(t, err)
 	assert.True(t, signInOf(t, svc, provider).Pending)
 	resp, err := http.Get(server.Answer(address, signintest.Allow))
@@ -209,7 +210,7 @@ func TestPlanErrors(t *testing.T) {
 		state  signin.State
 	}{
 		"usage limit":  {429, fmt.Sprintf(code, "subscription_sharing_usage_limit_exceeded"), "usage limit", true, signin.SignedIn},
-		"no code":      {429, `{"detail":"Too many"}`, "usage limit", true, signin.SignedIn},
+		"no code":      {429, `{"detail":"Too many"}`, "Too many", false, signin.SignedIn},
 		"rate limit":   {429, fmt.Sprintf(code, "rate_limit_exceeded"), "No.", false, signin.SignedIn},
 		"in a stream":  {200, `data: {"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"No."}}}` + "\n\n", "usage limit", true, signin.SignedIn},
 		"not eligible": {403, fmt.Sprintf(code, "subscription_sharing_user_not_eligible"), "cannot use its plan", false, signin.NoPlan},
@@ -231,9 +232,7 @@ func TestPlanErrors(t *testing.T) {
 			}
 			_, err := askPlan(t, svc)
 			require.ErrorContains(t, err, tt.want)
-			if tt.limit {
-				require.ErrorIs(t, err, ai.ErrPlanLimit)
-			}
+			assert.Equal(t, tt.limit, errors.Is(err, ai.ErrPlanLimit))
 			assert.Equal(t, 1, server.Requests("POST /v1/responses"), "a refused request does not go again")
 			assert.Equal(t, tt.state, signInOf(t, svc, "chatgpt").Account.State)
 
@@ -270,6 +269,20 @@ func TestPlanModelsOfTheAccount(t *testing.T) {
 	require.ErrorIs(t, err, ai.ErrInvalidSetting)
 }
 
+// The user must see why a renewal failed: it can ask for something, such as room on the disk.
+func TestPlanModelsAfterAFailedRenewal(t *testing.T) {
+	svc, _, server := newPlanService(t, config.AIConfig{})
+	server.ExpiresIn = time.Second
+	signIn(t, svc, server, "chatgpt")
+	server.Intercept = func(w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return true
+	}
+	_, err := svc.PlanModels(t.Context(), "chatgpt")
+	require.ErrorIs(t, err, ai.ErrProvider)
+	assert.ErrorContains(t, err, "renew the ChatGPT sign-in")
+}
+
 func TestSignInWithOpenRouter(t *testing.T) {
 	svc, _, server := newPlanService(t, config.AIConfig{})
 	signIn(t, svc, server, "openrouter")
@@ -284,16 +297,16 @@ func TestSignInWithOpenRouter(t *testing.T) {
 	require.ErrorIs(t, err, ai.ErrInvalidSetting)
 
 	t.Setenv("OPENROUTER_API_KEY", "sk-or-of-the-environment")
-	_, err = svc.StartSignIn(t.Context(), "openrouter")
+	_, err = svc.StartSignIn(t.Context(), "openrouter", false)
 	require.ErrorIs(t, err, ai.ErrSetByEnv)
 }
 
 // A new attempt, of any provider, and a cancel close the listener of the one before.
 func TestOneSignInAtATime(t *testing.T) {
 	svc, _, server := newPlanService(t, config.AIConfig{})
-	first, err := svc.StartSignIn(t.Context(), "chatgpt")
+	first, err := svc.StartSignIn(t.Context(), "chatgpt", false)
 	require.NoError(t, err)
-	second, err := svc.StartSignIn(t.Context(), "openrouter")
+	second, err := svc.StartSignIn(t.Context(), "openrouter", false)
 	require.NoError(t, err)
 	assert.False(t, signInOf(t, svc, "chatgpt").Pending)
 	require.NoError(t, svc.CancelSignIn("chatgpt"))
@@ -306,6 +319,6 @@ func TestOneSignInAtATime(t *testing.T) {
 		_, err = http.Get(callback.String())
 		require.Error(t, err)
 	}
-	_, err = svc.StartSignIn(t.Context(), "openai")
+	_, err = svc.StartSignIn(t.Context(), "openai", false)
 	require.ErrorIs(t, err, ai.ErrInvalidSetting)
 }

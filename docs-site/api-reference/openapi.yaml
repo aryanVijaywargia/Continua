@@ -3859,6 +3859,12 @@ paths:
           description: The name of the provider, one of the `providers` of the list.
           schema:
             type: string
+        - name: new_account
+          in: query
+          description: Registers Continua for another account than the one of the last sign-in. Only for a `plan`, and only when no account is signed in.
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: The page to open
@@ -3867,7 +3873,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AISignInStart'
         '400':
-          description: A provider without a sign-in, with code `invalid_setting`
+          description: A provider without a sign-in, or `new_account` while an account is signed in, with code `invalid_setting`
           content:
             application/json:
               schema:
@@ -4007,7 +4013,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          description: The plan has reached its usage limit, with code `plan_limit`
+          description: The usage limit of the plan or of this app is reached, with code `plan_limit`
           content:
             application/json:
               schema:
@@ -4841,6 +4847,9 @@ components:
         message:
           type: string
           description: Why the state is `expired` or `no_plan`.
+        registered:
+          type: boolean
+          description: Only for a `plan`. Whether the next sign-in is for the account of the last one, unless it has `new_account`. It stays true after a sign-out.
     AISignInStart:
       type: object
       required:

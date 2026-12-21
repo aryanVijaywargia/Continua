@@ -38,11 +38,20 @@ const (
 	expiryRoom = 2 * time.Minute
 	// lockTimeout is longer than a renewal by another process.
 	lockTimeout = requestTimeout + 10*time.Second
+	// revokeTimeout bounds the revocation, which runs under the lock, with its retries.
+	revokeTimeout = 15 * time.Second
+	// usualExpiry is how long OpenAI says that an access token is valid.
+	usualExpiry = time.Hour
+	// damaged is the Ended of a file that holds no record.
+	damaged = "The file with your ChatGPT sign-in is damaged, so the sign-in ended. Sign in again."
 )
 
 // ErrNoSession is the error of a call that needs a sign-in when there is none to use: the user
 // never signed in, signed out, or has to sign in again.
 var ErrNoSession = errors.New("sign in with ChatGPT in the AI settings")
+
+// ErrSignedIn is the error of a sign-in with another account while there are tokens of one.
+var ErrSignedIn = errors.New("sign out before you sign in with another ChatGPT account")
 
 // State is where a sign-in stands.
 type State string
@@ -62,6 +71,9 @@ type Account struct {
 	Email string
 	// Message says why the state is Expired or NoPlan.
 	Message string
+	// Registered reports that Continua has a client ID for the account that signed in last. The
+	// next sign-in is for that account, unless it asks for another one.
+	Registered bool
 }
 
 // SealKeys holds the key that seals the tokens, in the OS keychain where there is one.
@@ -77,8 +89,8 @@ type SealKeys interface {
 //
 // The tokens are in a file, sealed with a key from SealKeys: together they are too long for an
 // entry in the keychain of macOS or Windows, and a renewal then never writes to the keychain.
-// A refresh token works only once, so all that changes the file holds a lock on it, and reads it
-// again under the lock.
+// OpenAI replaces a refresh token at each use, so all that changes the file holds a lock on it,
+// and reads it again under the lock.
 type Session struct {
 	hosts Hosts
 	file  string
@@ -100,20 +112,24 @@ func NewSession(hosts Hosts, file string, keys SealKeys) *Session {
 type record struct {
 	// HostID names this installation to OpenAI, and the key in SealKeys. It is random.
 	HostID string `json:"host_id"`
-	// ClientID and Subject stay after the tokens end, so that the user signs in to the same
-	// registration again.
+	// Epoch counts the sign-ins and sign-outs, so that an attempt sees one of another process.
+	Epoch int `json:"epoch,omitempty"`
+	// ClientID, Subject and Scope stay after the tokens end and after a sign-out: OpenAI
+	// registers Continua once for each account, and wants the same client ID again. Another
+	// account needs a registration of its own, which takes the place of this one.
 	ClientID  string    `json:"client_id,omitempty"`
 	Subject   string    `json:"subject,omitempty"`
-	Email     string    `json:"email,omitempty"`
 	Scope     string    `json:"scope,omitempty"`
+	Email     string    `json:"email,omitempty"`
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 	// Sealed holds the tokens. It is empty when they have ended, for the reason Ended.
 	Sealed []byte `json:"sealed,omitempty"`
 	Ended  string `json:"ended,omitempty"`
 	// Refused is OpenAI's reason to refuse the plan of the account.
 	Refused string `json:"refused,omitempty"`
-	// Renewing marks a renewal that began. It is still set after a crash, when OpenAI may have
-	// replaced the tokens that the file holds.
+	// Renewing marks a renewal whose answer did not come: Continua stopped, or the connection
+	// broke. OpenAI may have replaced the tokens that the file holds, and only another try with
+	// the same refresh token shows it: OpenAI then refuses that one.
 	Renewing bool `json:"renewing,omitempty"`
 }
 
@@ -149,12 +165,12 @@ func (s *Session) Account() (Account, error) {
 	if err != nil {
 		return Account{}, err
 	}
-	account := Account{State: SignedIn, Email: rec.Email}
+	account := Account{State: SignedIn, Email: rec.Email, Registered: rec.ClientID != ""}
 	switch {
-	case rec.ClientID == "":
-		account.State = SignedOut
-	case len(rec.Sealed) == 0:
+	case rec.Ended != "":
 		account.State, account.Message = Expired, rec.Ended
+	case len(rec.Sealed) == 0:
+		account.State = SignedOut
 	case !rec.hasPlanScope():
 		account.State = NoPlan
 		account.Message = "You did not allow Continua to use your ChatGPT plan. Sign in again and allow it."
@@ -164,12 +180,20 @@ func (s *Session) Account() (Account, error) {
 	return account, nil
 }
 
-// Start starts an attempt to sign in with ChatGPT.
-func (s *Session) Start(ctx context.Context) (*Attempt, error) {
+// Start starts an attempt to sign in with ChatGPT: with the account of the last sign-in, or with
+// any one when there was none or newAccount is set.
+func (s *Session) Start(ctx context.Context, newAccount bool) (*Attempt, error) {
 	rec, err := s.prepare(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if newAccount {
+		if len(rec.Sealed) > 0 {
+			return nil, ErrSignedIn
+		}
+		rec.ClientID, rec.Subject = "", ""
+	}
+	var got grant
 	state, nonce, verifier := randomText(), randomText(), randomText()
 	return startAttempt(&flow{
 		host: "127.0.0.1", path: "/auth/callback", state: state,
@@ -190,7 +214,12 @@ func (s *Session) Start(ctx context.Context) (*Attempt, error) {
 		finish: func(ctx context.Context, redirect string, answer url.Values) error {
 			return s.finish(ctx, &rec, answer, nonce, url.Values{
 				"grant_type": {"authorization_code"}, "code_verifier": {verifier}, "redirect_uri": {redirect}, "resource": {resource},
-			})
+			}, &got)
+		},
+		abandon: func() {
+			if got.refresh != "" {
+				s.revoke(context.Background(), got)
+			}
 		},
 	})
 }
@@ -224,9 +253,13 @@ func (s *Session) prepare(ctx context.Context) (record, error) {
 	return rec, nil
 }
 
+// grant is what OpenAI needs to revoke a sign-in.
+type grant struct{ clientID, refresh string }
+
 // finish exchanges the code in answer for the tokens and stores them. before is the record
-// that the attempt began with, and exchange the rest of the token request.
-func (s *Session) finish(ctx context.Context, before *record, answer url.Values, nonce string, exchange url.Values) error {
+// that the attempt began with, and exchange the rest of the token request. It sets got when
+// OpenAI has given the tokens out.
+func (s *Session) finish(ctx context.Context, before *record, answer url.Values, nonce string, exchange url.Values, got *grant) error {
 	code, err := codeOf(answer)
 	if err != nil {
 		return err
@@ -238,7 +271,7 @@ func (s *Session) finish(ctx context.Context, before *record, answer url.Values,
 	case clientID == "":
 		clientID = issued
 	case issued != "" && issued != clientID:
-		return errors.New("OpenAI answered for another registration: sign out, and sign in again")
+		return errors.New("OpenAI answered for another registration: sign out, and select Use another account")
 	}
 	key, err := s.keys.Get(before.keyName())
 	if err != nil {
@@ -253,12 +286,13 @@ func (s *Session) finish(ctx context.Context, before *record, answer url.Values,
 	if granted.Refresh == "" {
 		return errors.New("OpenAI sent no refresh token")
 	}
+	*got = grant{clientID: clientID, refresh: granted.Refresh}
 	user, err := checkIDToken(ctx, s.hosts.OpenAI, granted.IDToken, clientID, nonce)
 	if err != nil {
 		return err
 	}
 	if before.Subject != "" && before.Subject != user.Subject {
-		return errors.New("this is another ChatGPT account than before: sign out first to use it")
+		return errors.New("this is another ChatGPT account than before: sign out, and select Use another account")
 	}
 
 	unlock, err := s.lock(ctx)
@@ -266,8 +300,15 @@ func (s *Session) finish(ctx context.Context, before *record, answer url.Values,
 		return err
 	}
 	defer unlock()
+	now, err := s.read()
+	if err != nil {
+		return err
+	}
+	if now.HostID != before.HostID || now.Epoch != before.Epoch {
+		return errors.New("another Continua changed the ChatGPT sign-in meanwhile, so this one ended")
+	}
 	return s.store(&renewal{tokens: granted.tokens, key: key, record: record{
-		HostID: before.HostID, ClientID: clientID, Subject: user.Subject, Email: user.Email,
+		HostID: before.HostID, Epoch: before.Epoch + 1, ClientID: clientID, Subject: user.Subject, Email: user.Email,
 		Scope: granted.Scope, ExpiresAt: granted.expiry(),
 	}})
 }
@@ -316,12 +357,23 @@ func (s *Session) Renew(ctx context.Context, old string) (string, error) {
 	err = s.askTokens(askCtx, url.Values{
 		"grant_type": {"refresh_token"}, "client_id": {rec.ClientID}, "refresh_token": {held.Refresh}, "resource": {resource},
 	}, &granted)
-	if ended := endedReason(err, interrupted); ended != "" {
-		rec = record{HostID: rec.HostID, ClientID: rec.ClientID, Subject: rec.Subject, Email: rec.Email, Scope: rec.Scope, Ended: ended}
-		if err := s.write(&rec); err != nil {
-			return "", err
+	var refused *serverError
+	if errors.As(err, &refused) {
+		// The answer came, so this renewal was not interrupted. An earlier one can still be.
+		rec.Renewing = interrupted
+		if refused.endsSignIn() {
+			rec.Renewing, rec.Sealed, rec.Ended = false, nil, "Your ChatGPT sign-in ended. Sign in again."
+			if interrupted {
+				rec.Ended = "A renewal of your ChatGPT sign-in was interrupted, so the sign-in ended. Sign in again."
+			}
+			err = fmt.Errorf("%w: %s", ErrNoSession, rec.Ended)
 		}
-		return "", fmt.Errorf("%w: %s", ErrNoSession, ended)
+		if writeErr := s.write(&rec); writeErr != nil {
+			return "", errors.Join(err, writeErr)
+		}
+	}
+	if errors.Is(err, ErrNoSession) {
+		return "", err
 	}
 	if err != nil {
 		return "", fmt.Errorf("renew the ChatGPT sign-in: %w", err)
@@ -346,22 +398,13 @@ func (s *Session) Renew(ctx context.Context, old string) (string, error) {
 	return granted.Access, nil
 }
 
-// endedReason tells the user why a failed renewal ended the sign-in. It returns "" for no error,
-// and for one that can pass.
-func endedReason(err error, interrupted bool) string {
-	var refused *serverError
-	if !errors.As(err, &refused) {
-		return ""
-	}
-	switch refused.code {
+// endsSignIn reports that the refresh token does not work any more. Other errors can pass.
+func (e *serverError) endsSignIn() bool {
+	switch e.code {
 	case "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused":
-	default:
-		return ""
+		return true
 	}
-	if interrupted {
-		return "Continua stopped while it renewed your ChatGPT sign-in, so the sign-in ended. Sign in again."
-	}
-	return "Your ChatGPT sign-in ended. Sign in again."
+	return false
 }
 
 func unsavedError(err error) error {
@@ -411,76 +454,73 @@ func (s *Session) SetRefused(ctx context.Context, reason string) error {
 	return s.write(&rec)
 }
 
-// SignOut deletes the tokens and the registration, and then asks OpenAI to revoke them. revoked
-// is false when OpenAI did not confirm that.
+// SignOut asks OpenAI to revoke the tokens, and then deletes them, in the order that OpenAI
+// wants. It deletes them also when OpenAI does not confirm, and revoked is then false. A caller
+// that goes away does not stop it. It changes nothing when the OS keychain refuses the key of
+// the tokens, which nobody could revoke then.
 func (s *Session) SignOut(ctx context.Context) (revoked bool, err error) {
-	rec, held, err := s.forget(ctx)
+	ctx = context.WithoutCancel(ctx)
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return false, err
 	}
-	if rec.ClientID == "" || len(rec.Sealed) == 0 {
-		return true, nil
-	}
-	if held.Refresh == "" {
-		return false, nil
-	}
-	if err := s.revoke(ctx, rec.ClientID, held.Refresh); err != nil {
-		slog.WarnContext(ctx, "revoke the ChatGPT sign-in", "err", err)
-		return false, nil
-	}
-	return true, nil
-}
-
-// forget leaves only the host ID in the file, and returns what it held. It changes nothing
-// when the OS keychain refuses the key of the tokens, which could not be revoked then.
-func (s *Session) forget(ctx context.Context) (record, tokens, error) {
-	unlock, err := s.lock(ctx)
-	if err != nil {
-		return record{}, tokens{}, err
-	}
 	defer unlock()
 	if err := s.saveUnsaved(); err != nil {
-		return record{}, tokens{}, err
+		return false, err
 	}
 	rec, err := s.read()
-	if err != nil || rec.HostID == "" {
-		return record{}, tokens{}, err
+	if err != nil {
+		return false, err
 	}
-	var held tokens
-	if len(rec.Sealed) > 0 {
-		held, err = s.open(&rec)
+	switch {
+	case len(rec.Sealed) > 0:
+		held, err := s.open(&rec)
 		if err != nil && !errors.Is(err, errUnreadable) {
-			return record{}, tokens{}, err
+			return false, err
 		}
+		revoked = err == nil && s.revoke(ctx, grant{clientID: rec.ClientID, refresh: held.Refresh})
+	case rec.Ended == "":
+		return true, nil
+	default:
+		// The tokens of a damaged file can still work.
+		revoked = rec.Ended != damaged
 	}
-	if err := s.write(&record{HostID: rec.HostID}); err != nil {
-		return record{}, tokens{}, err
+	if err := s.write(&record{
+		HostID: rec.HostID, Epoch: rec.Epoch + 1, ClientID: rec.ClientID, Subject: rec.Subject, Scope: rec.Scope,
+	}); err != nil {
+		return false, err
 	}
 	if err := s.keys.Delete(ctx, rec.keyName()); err != nil {
 		slog.WarnContext(ctx, "delete the key of the ChatGPT sign-in, which seals nothing now", "err", err)
 	}
-	return rec, held, nil
+	return revoked, nil
 }
 
-// revoke asks OpenAI three times at most.
-func (s *Session) revoke(ctx context.Context, clientID, refresh string) error {
+// revoke reports whether OpenAI confirmed that the tokens of g no longer work. It asks three
+// times at most.
+func (s *Session) revoke(ctx context.Context, g grant) bool {
 	const attempts = 3
+	ctx, cancel := context.WithTimeout(ctx, revokeTimeout)
+	defer cancel()
 	wait := 500 * time.Millisecond
 	for attempt := 1; ; attempt++ {
-		err := s.askRevoke(ctx, clientID, refresh)
-		if err == nil || attempt == attempts {
-			return err
+		err := s.askRevoke(ctx, g)
+		if err == nil {
+			return true
+		}
+		if attempt == attempts || ctx.Err() != nil {
+			slog.WarnContext(ctx, "revoke the ChatGPT sign-in", "err", err)
+			return false
 		}
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
-			return errors.Join(err, ctx.Err())
 		}
 		wait *= 2
 	}
 }
 
-func (s *Session) askRevoke(ctx context.Context, clientID, refresh string) error {
+func (s *Session) askRevoke(ctx context.Context, g grant) error {
 	var discovery struct {
 		Endpoint string `json:"revocation_endpoint"`
 	}
@@ -491,7 +531,7 @@ func (s *Session) askRevoke(ctx context.Context, clientID, refresh string) error
 		return errors.New("the revocation endpoint is on another server")
 	}
 	return postForm(ctx, discovery.Endpoint, url.Values{
-		"token": {refresh}, "token_type_hint": {"refresh_token"}, "client_id": {clientID},
+		"token": {g.refresh}, "token_type_hint": {"refresh_token"}, "client_id": {g.clientID},
 	}, nil)
 }
 
@@ -499,14 +539,18 @@ func (s *Session) askTokens(ctx context.Context, form url.Values, granted *token
 	if err := postForm(ctx, s.hosts.OpenAI+"/api/accounts/oauth/token", form, granted); err != nil {
 		return err
 	}
-	if granted.Access == "" || granted.ExpiresIn <= 0 {
-		return errors.New("OpenAI sent no access token, or no time when it ends")
+	if granted.Access == "" {
+		return errors.New("OpenAI sent no access token")
 	}
 	return nil
 }
 
 func (t *tokenResponse) expiry() time.Time {
-	return time.Now().UTC().Add(time.Duration(t.ExpiresIn) * time.Second)
+	life := time.Duration(t.ExpiresIn) * time.Second
+	if life <= 0 {
+		life = usualExpiry
+	}
+	return time.Now().UTC().Add(life)
 }
 
 // current returns the record with its tokens. It fails with ErrNoSession when there is none
@@ -553,8 +597,9 @@ func (s *Session) read() (record, error) {
 	if err != nil {
 		return rec, fmt.Errorf("read the ChatGPT sign-in: %w", err)
 	}
-	if err := json.Unmarshal(data, &rec); err != nil {
-		return rec, fmt.Errorf("read the ChatGPT sign-in in %s: %w", s.file, err)
+	if json.Unmarshal(data, &rec) != nil {
+		// A new sign-in or a sign-out replaces the file.
+		return record{Ended: damaged}, nil
 	}
 	return rec, nil
 }

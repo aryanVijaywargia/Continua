@@ -1178,6 +1178,9 @@ type AISignIn struct {
 	Pending  bool   `json:"pending"`
 	Provider string `json:"provider"`
 
+	// Registered Only for a `plan`. Whether the next sign-in is for the account of the last one, unless it has `new_account`. It stays true after a sign-out.
+	Registered *bool `json:"registered,omitempty"`
+
 	// State Only for a provider whose sign-in is a `plan`. `no_plan` is an account whose plan the provider does not let Continua use.
 	State *AISignInState `json:"state,omitempty"`
 }
@@ -4275,6 +4278,12 @@ type PayloadTooLarge = Error
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// StartAISignInParams defines parameters for StartAISignIn.
+type StartAISignInParams struct {
+	// NewAccount Registers Continua for another account than the one of the last sign-in. Only for a `plan`, and only when no account is signed in.
+	NewAccount *bool `form:"new_account,omitempty" json:"new_account,omitempty"`
+}
+
 // CancelAIRunParams defines parameters for CancelAIRun.
 type CancelAIRunParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -4964,7 +4973,7 @@ type ServerInterface interface {
 	CancelAISignIn(w http.ResponseWriter, r *http.Request, provider string)
 	// Start to sign in with an account of a provider
 	// (POST /api/ai/providers/{provider}/sign-in)
-	StartAISignIn(w http.ResponseWriter, r *http.Request, provider string)
+	StartAISignIn(w http.ResponseWriter, r *http.Request, provider string, params StartAISignInParams)
 	// Sign out of a provider
 	// (POST /api/ai/providers/{provider}/sign-out)
 	SignOutAIProvider(w http.ResponseWriter, r *http.Request, provider string)
@@ -5267,7 +5276,7 @@ func (_ Unimplemented) CancelAISignIn(w http.ResponseWriter, r *http.Request, pr
 
 // Start to sign in with an account of a provider
 // (POST /api/ai/providers/{provider}/sign-in)
-func (_ Unimplemented) StartAISignIn(w http.ResponseWriter, r *http.Request, provider string) {
+func (_ Unimplemented) StartAISignIn(w http.ResponseWriter, r *http.Request, provider string, params StartAISignInParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5961,8 +5970,19 @@ func (siw *ServerInterfaceWrapper) StartAISignIn(w http.ResponseWriter, r *http.
 
 	r = r.WithContext(ctx)
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartAISignInParams
+
+	// ------------- Optional query parameter "new_account" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "new_account", r.URL.Query(), &params.NewAccount)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "new_account", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.StartAISignIn(w, r, provider)
+		siw.Handler.StartAISignIn(w, r, provider, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

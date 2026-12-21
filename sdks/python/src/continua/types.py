@@ -119,6 +119,10 @@ class AISignIn(BaseModel):
     message: str | None = Field(
         None, description="Why the state is `expired` or `no_plan`."
     )
+    registered: bool | None = Field(
+        None,
+        description="Only for a `plan`. Whether the next sign-in is for the account of the last one, unless it has `new_account`. It stays true after a sign-out.",
+    )
 
 
 class AISignInStart(BaseModel):

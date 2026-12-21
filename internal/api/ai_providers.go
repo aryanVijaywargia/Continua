@@ -40,13 +40,13 @@ func (s *Server) SetAIProviderKey(w http.ResponseWriter, r *http.Request, provid
 }
 
 // StartAISignIn implements ServerInterface.
-func (s *Server) StartAISignIn(w http.ResponseWriter, r *http.Request, provider string) {
+func (s *Server) StartAISignIn(w http.ResponseWriter, r *http.Request, provider string, params StartAISignInParams) {
 	if !fromLoopback(r) {
 		writeError(w, http.StatusForbidden, "sign_in_not_local",
 			"A sign-in needs a browser on the machine of the server: use an API key, or open Continua there")
 		return
 	}
-	address, err := s.aiService().StartSignIn(r.Context(), provider)
+	address, err := s.aiService().StartSignIn(r.Context(), provider, params.NewAccount != nil && *params.NewAccount)
 	if err != nil {
 		writeAIError(w, r, err)
 		return
@@ -137,7 +137,7 @@ func apiAISignIn(signIn *ai.SignIn) AISignIn {
 	}
 	if signIn.Account.State != "" {
 		state := AISignInState(signIn.Account.State)
-		out.State = &state
+		out.State, out.Registered = &state, &signIn.Account.Registered
 	}
 	if signIn.Err != nil {
 		out.Error = stringPtr(signIn.Err.Error())

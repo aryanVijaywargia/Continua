@@ -54,6 +54,9 @@ type flow struct {
 	authorizeURL func(redirect string) string
 	// finish turns the provider's answer into a stored sign-in.
 	finish func(ctx context.Context, redirect string, answer url.Values) error
+	// abandon gives back what a finish that failed got from the provider. It runs last, when
+	// nobody waits for the attempt. It can be nil.
+	abandon func()
 }
 
 func startAttempt(f *flow) (*Attempt, error) {
@@ -75,6 +78,9 @@ func startAttempt(f *flow) (*Attempt, error) {
 		defer stop()
 		defer cancel(nil)
 		a.run(ctx, listener, f, host, redirect)
+		if a.err != nil && f.abandon != nil {
+			f.abandon()
+		}
 	}()
 	return a, nil
 }
@@ -123,10 +129,14 @@ func (a *Attempt) run(ctx context.Context, listener net.Listener, f *flow, host,
 	case <-ctx.Done():
 	case <-time.After(pageTimeout):
 	}
-	drain, stop := context.WithTimeout(context.Background(), pageTimeout)
+	// A browser can hold a connection open that it never used, which Shutdown waits for. Cancel
+	// ends that wait, and Close then ends the connection.
+	drain, stop := context.WithTimeout(ctx, pageTimeout)
 	defer stop()
-	if err := errors.Join(server.Shutdown(drain), server.Close()); err != nil {
-		slog.Warn("close the listener of a sign-in", "err", err)
+	if server.Shutdown(drain) != nil {
+		if err := server.Close(); err != nil {
+			slog.Warn("close the listener of a sign-in", "err", err)
+		}
 	}
 }
 
