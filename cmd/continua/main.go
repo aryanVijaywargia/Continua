@@ -73,6 +73,7 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(serve)
 	rootCmd.AddCommand(demoCmd())
 	rootCmd.AddCommand(doctorCmd())
+	rootCmd.AddCommand(engineCmd())
 	rootCmd.AddCommand(exportCmd())
 	rootCmd.AddCommand(mcpCmd())
 	rootCmd.AddCommand(migrateCmd())
