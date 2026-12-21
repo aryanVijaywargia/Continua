@@ -104,6 +104,7 @@ func TestNewRejectsABadConfig(t *testing.T) {
 	}{
 		{name: "unknown provider", cfg: llm.Config{Provider: "acme", Model: "m"}},
 		{name: "no model", cfg: llm.Config{Provider: "anthropic"}},
+		{name: "no base URL and no default", cfg: llm.Config{Provider: "azure", Model: "m"}},
 		{name: "base URL without a scheme", cfg: llm.Config{Provider: "ollama", Model: "m", BaseURL: "localhost:11434"}},
 		{name: "base URL with another scheme", cfg: llm.Config{Provider: "ollama", Model: "m", BaseURL: "ftp://host/v1"}},
 	}

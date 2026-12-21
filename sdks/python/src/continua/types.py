@@ -63,9 +63,13 @@ class AISettingsTest(AICapabilities):
 class AIProviderInfo(BaseModel):
     name: str
     base_url: str = Field(
-        ..., description="The endpoint that the provider uses when none is configured."
+        ...,
+        description="The endpoint that the provider uses when none is configured; empty for a provider that needs one, such as Azure OpenAI or a custom server.",
     )
-    needs_key: bool
+    needs_key: bool = Field(
+        ...,
+        description="Whether the provider needs an API key. A local or custom server can take one.",
+    )
     embedding_model: str | None = Field(
         None,
         description="The embedding model that the semantic search uses when none is configured.",

@@ -365,7 +365,7 @@ func sizeOf(messages []llm.Message) int {
 			case llm.Text:
 				size += len(part.Text)
 			case llm.ToolCall:
-				size += len(part.Name) + len(part.Input)
+				size += len(part.Name) + len(part.Input) + len(part.Reasoning.Data)
 			case llm.ToolResult:
 				size += len(part.Content)
 			case llm.Reasoning:

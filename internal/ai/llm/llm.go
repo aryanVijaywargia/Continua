@@ -1,7 +1,7 @@
 // Package llm is how Continua talks to a language model. A Provider streams one model
 // turn: text deltas, tool calls and usage. Two adapters implement it: the Anthropic
 // Messages API (anthropic.go) and the OpenAI Chat Completions API (openai.go), which
-// covers OpenAI, OpenRouter, Ollama, llama.cpp server and LM Studio.
+// covers every other provider. How the servers of that API differ is data in their Spec.
 //
 // Both adapters are written by hand on net/http. The official SDKs were measured for
 // #620: anthropic-sdk-go v1.84.0 adds 13.4 MB to the continua binary, and every
@@ -114,6 +114,9 @@ type ToolCall struct {
 	// Input is the call's arguments as the model wrote them: a JSON object from a
 	// capable model, but a small local model can write invalid JSON.
 	Input json.RawMessage
+	// Reasoning is the provider's record that belongs to this call, such as the thought
+	// signature that Gemini wants back with it. It is empty for most providers.
+	Reasoning Reasoning
 }
 
 // ToolResult answers the ToolCall with the ID CallID.
@@ -126,10 +129,12 @@ type ToolResult struct {
 }
 
 // Reasoning is the provider's record of the model's reasoning, such as an Anthropic
-// thinking block with its signature. Only the provider that wrote it reads it: send it
-// back unchanged, in the assistant message it came in. Other providers skip it.
+// thinking block with its signature. Only the model that wrote it reads it: send it
+// back unchanged, in the assistant message it came in. Other models never get it.
 type Reasoning struct {
-	Data json.RawMessage
+	// Source names the provider, the endpoint and the model that wrote Data.
+	Source string
+	Data   json.RawMessage
 }
 
 func (Text) isPart()       {}
@@ -224,31 +229,105 @@ type Spec struct {
 	Name string
 	API  API
 	// BaseURL is the default endpoint. An Anthropic base URL has no /v1; an OpenAI one
-	// ends in /v1, as the providers' own SDKs write them.
+	// usually ends in /v1, as the providers' own SDKs write them. It is "" when each user
+	// has an endpoint of their own.
 	BaseURL string
 	// KeyEnv is the environment variable that holds the provider's API key, or "" for
-	// a local server, which needs none.
+	// a local or custom server, which can work without one.
 	KeyEnv string
+	// Embeds reports that the provider serves embedding models.
+	Embeds bool
 	// EmbeddingModel is the provider's usual embedding model, or "" for none.
 	EmbeddingModel string
-	// Caps is what the provider's models can do before a test measures them. A local
-	// server's model gets no tools until it passes the test.
+	// Chat is how the provider's Chat Completions API differs from the common one.
+	Chat ChatSpec
+	// Caps is what the provider's models can do before a test measures them. The model of
+	// a local or custom server gets no tools until it passes the test.
 	Caps Caps
 }
 
+// ChatSpec is how an OpenAIChat provider differs from the others.
+type ChatSpec struct {
+	// KeyHeader is the header that carries the API key; "" means a bearer token in
+	// Authorization.
+	KeyHeader string
+	// CompletionTokens sends the output bound as max_completion_tokens, which the
+	// reasoning models of some providers need. The others know max_tokens.
+	CompletionTokens bool
+	// NoStreamOptions leaves out stream_options, for an API that does not document it. Such
+	// an API reports the usage without it.
+	NoStreamOptions bool
+	// ReplaysReasoning sends the model's reasoning back in its assistant message, in the
+	// fields that it came in.
+	ReplaysReasoning bool
+	// NeedsReasoning refuses an assistant message without reasoning_content in a
+	// conversation with tools.
+	NeedsReasoning bool
+	// NoUserAfterTool refuses a user message right after a tool result.
+	NoUserAfterTool bool
+}
+
+// A default context window is the one that the provider's docs state, or a careful guess.
 var specs = []Spec{
 	{Name: "anthropic", API: AnthropicMessages, BaseURL: "https://api.anthropic.com", KeyEnv: "ANTHROPIC_API_KEY",
 		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 200_000, Cache: true}},
 	{Name: "openai", API: OpenAIChat, BaseURL: "https://api.openai.com/v1", KeyEnv: "OPENAI_API_KEY",
-		EmbeddingModel: "text-embedding-3-small",
-		Caps:           Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000, Cache: true}},
+		Embeds: true, EmbeddingModel: "text-embedding-3-small",
+		Chat: ChatSpec{CompletionTokens: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000, Cache: true}},
+	{Name: "gemini", API: OpenAIChat, BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", KeyEnv: "GEMINI_API_KEY",
+		Embeds: true, EmbeddingModel: "gemini-embedding-001",
+		Chat: ChatSpec{ReplaysReasoning: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 1_000_000}},
+	{Name: "mistral", API: OpenAIChat, BaseURL: "https://api.mistral.ai/v1", KeyEnv: "MISTRAL_API_KEY",
+		Embeds: true, EmbeddingModel: "mistral-embed",
+		Chat: ChatSpec{NoStreamOptions: true, ReplaysReasoning: true, NoUserAfterTool: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+	{Name: "xai", API: OpenAIChat, BaseURL: "https://api.grok.com/v1", KeyEnv: "XAI_API_KEY",
+		Chat: ChatSpec{CompletionTokens: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 500_000}},
+	{Name: "deepseek", API: OpenAIChat, BaseURL: "https://api.deepseek.com", KeyEnv: "DEEPSEEK_API_KEY",
+		Chat: ChatSpec{ReplaysReasoning: true, NeedsReasoning: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 1_000_000}},
+	{Name: "groq", API: OpenAIChat, BaseURL: "https://api.groq.com/openai/v1", KeyEnv: "GROQ_API_KEY",
+		Chat: ChatSpec{CompletionTokens: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 131_072}},
+	{Name: "together", API: OpenAIChat, BaseURL: "https://api.together.ai/v1", KeyEnv: "TOGETHER_API_KEY",
+		Chat: ChatSpec{NoStreamOptions: true, ReplaysReasoning: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+	{Name: "fireworks", API: OpenAIChat, BaseURL: "https://api.fireworks.ai/inference/v1", KeyEnv: "FIREWORKS_API_KEY",
+		Embeds: true, EmbeddingModel: "fireworks/qwen3-embedding-8b",
+		Chat: ChatSpec{ReplaysReasoning: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+	{Name: "cerebras", API: OpenAIChat, BaseURL: "https://api.cerebras.ai/v1", KeyEnv: "CEREBRAS_API_KEY",
+		Chat: ChatSpec{CompletionTokens: true, NoStreamOptions: true, ReplaysReasoning: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 64_000}},
+	{Name: "moonshot", API: OpenAIChat, BaseURL: "https://api.moonshot.ai/v1", KeyEnv: "MOONSHOT_API_KEY",
+		Chat: ChatSpec{CompletionTokens: true, ReplaysReasoning: true, NeedsReasoning: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 1_000_000}},
 	{Name: "openrouter", API: OpenAIChat, BaseURL: "https://openrouter.ai/api/v1", KeyEnv: "OPENROUTER_API_KEY",
-		EmbeddingModel: "openai/text-embedding-3-small",
-		Caps:           Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
-	{Name: "ollama", API: OpenAIChat, BaseURL: "http://localhost:11434/v1", EmbeddingModel: "nomic-embed-text",
+		Embeds: true, EmbeddingModel: "openai/text-embedding-3-small",
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+	{Name: "vercel", API: OpenAIChat, BaseURL: "https://ai-gateway.vercel.sh/v1", KeyEnv: "AI_GATEWAY_API_KEY",
+		Embeds: true, EmbeddingModel: "openai/text-embedding-3-small",
+		Chat: ChatSpec{ReplaysReasoning: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+	{Name: "huggingface", API: OpenAIChat, BaseURL: "https://router.huggingface.co/v1", KeyEnv: "HF_TOKEN",
+		Embeds: true, EmbeddingModel: "Qwen/Qwen3-Embedding-8B",
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+	// The model of an Azure request is the name of the user's deployment.
+	{Name: "azure", API: OpenAIChat, KeyEnv: "AZURE_OPENAI_API_KEY", Embeds: true,
+		Chat: ChatSpec{KeyHeader: "api-key", CompletionTokens: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+	{Name: "bedrock", API: OpenAIChat, KeyEnv: "AWS_BEARER_TOKEN_BEDROCK",
+		Chat: ChatSpec{CompletionTokens: true},
+		Caps: Caps{Tools: true, ParallelTools: true, ContextWindow: 128_000}},
+	{Name: "ollama", API: OpenAIChat, BaseURL: "http://localhost:11434/v1", Embeds: true, EmbeddingModel: "nomic-embed-text",
 		Caps: Caps{ContextWindow: 8192}},
-	{Name: "lmstudio", API: OpenAIChat, BaseURL: "http://localhost:1234/v1", Caps: Caps{ContextWindow: 8192}},
-	{Name: "llamacpp", API: OpenAIChat, BaseURL: "http://localhost:8080/v1", Caps: Caps{ContextWindow: 8192}},
+	{Name: "lmstudio", API: OpenAIChat, BaseURL: "http://localhost:1234/v1", Embeds: true, Caps: Caps{ContextWindow: 8192}},
+	{Name: "llamacpp", API: OpenAIChat, BaseURL: "http://localhost:8080/v1", Embeds: true, Caps: Caps{ContextWindow: 8192}},
+	{Name: "custom-openai", API: OpenAIChat, Embeds: true, Chat: ChatSpec{ReplaysReasoning: true}, Caps: Caps{ContextWindow: 32_000}},
+	{Name: "custom-anthropic", API: AnthropicMessages, Caps: Caps{ContextWindow: 32_000}},
 }
 
 // ErrUnknownProvider reports a provider name that LookupSpec does not know.
@@ -256,9 +335,9 @@ var ErrUnknownProvider = errors.New("unknown model provider")
 
 // LookupSpec returns the provider named name.
 func LookupSpec(name string) (Spec, error) {
-	for _, spec := range specs {
-		if spec.Name == name {
-			return spec, nil
+	for i := range specs {
+		if specs[i].Name == name {
+			return specs[i], nil
 		}
 	}
 	names := make([]string, len(specs))
@@ -267,9 +346,6 @@ func LookupSpec(name string) (Spec, error) {
 	}
 	return Spec{}, fmt.Errorf("%w %q: want one of %s", ErrUnknownProvider, name, strings.Join(names, ", "))
 }
-
-// Embeds reports whether the provider has embedding models.
-func (s *Spec) Embeds() bool { return s.API != AnthropicMessages }
 
 // Specs returns the specs of the providers, in a fixed order.
 func Specs() []Spec {
@@ -292,11 +368,16 @@ func ParseBaseURL(raw string) (*url.URL, error) {
 type Config struct {
 	// Provider is a name that LookupSpec knows.
 	Provider string
-	// BaseURL is the endpoint; "" means the provider's default.
+	// BaseURL is the endpoint; "" means the provider's default, if it has one.
 	BaseURL string
 	APIKey  string
 	Model   string
 	Caps    Caps
+}
+
+// source is the Reasoning.Source of the model.
+func (c *Config) source() string {
+	return c.Provider + " " + c.BaseURL + " " + c.Model
 }
 
 // New returns the provider that cfg selects.
@@ -319,5 +400,5 @@ func New(cfg *Config) (Provider, error) {
 	if spec.API == AnthropicMessages {
 		return &anthropicProvider{cfg: c}, nil
 	}
-	return &openAIProvider{cfg: c, completionTokens: spec.Name == "openai"}, nil
+	return &openAIProvider{cfg: c, chat: spec.Chat}, nil
 }

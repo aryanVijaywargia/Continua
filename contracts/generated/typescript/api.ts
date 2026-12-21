@@ -1441,9 +1441,14 @@ export interface paths {
         post?: never;
         /**
          * Delete a project and all its data
-         * @description Permanently deletes the project row. Associated traces, sessions, spans, and
-         *     payloads cascade via foreign keys. Deleting the project `default` removes its data;
+         * @description Permanently deletes the project and its traces, sessions, spans, events, and
+         *     payloads. Deleting the project `default` removes its data;
          *     the next request that names no project creates it again.
+         *
+         *     The SQLite store deletes the data in batches, so that ingest continues. Until the
+         *     answer, the project exists with less and less data, and what it gets in that time
+         *     is deleted too. If the request ends early, the project stays with the rest of its
+         *     data: send the request again to delete it.
          *
          */
         delete: operations["deleteProject"];
@@ -1871,9 +1876,9 @@ export interface paths {
          *     semantic search.
          *
          *     `api_key` and `consent_host` are as in `PUT /api/ai/settings`, and both settings
-         *     share them: a provider has one key, and a host one consent. The variable
-         *     `CONTINUA_AI_API_KEY` counts here only when the chat model has the same provider and
-         *     endpoint.
+         *     share them: a provider has one key, or one for each server when it has no default
+         *     `base_url`, and a host has one consent. The variable `CONTINUA_AI_API_KEY` counts here
+         *     only when the chat model has the same provider and endpoint.
          *
          */
         put: operations["updateAISemantic"];
@@ -2150,8 +2155,9 @@ export interface components {
         };
         AIProviderInfo: {
             name: string;
-            /** @description The endpoint that the provider uses when none is configured. */
+            /** @description The endpoint that the provider uses when none is configured; empty for a provider that needs one, such as Azure OpenAI or a custom server. */
             base_url: string;
+            /** @description Whether the provider needs an API key. A local or custom server can take one. */
             needs_key: boolean;
             /** @description The embedding model that the semantic search uses when none is configured. */
             embedding_model?: string;
