@@ -51,32 +51,55 @@ func tracesCursor(s *platformsqlite.SpanVecState) store.VecCursor {
 	return store.VecCursor{Through: s.TracesThrough, GapFrom: s.TracesGapFrom, GapTo: s.TracesGapTo}
 }
 
-// PrepareVecIndex implements store.VecStore.
+// PrepareVecIndex implements store.VecStore. Other calls can prepare or delete the index
+// meanwhile, also in another process: it deletes only what is not of spec, and creates the
+// index only when nothing is left. Otherwise it looks again.
 func (s *Store) PrepareVecIndex(ctx context.Context, projectID uuid.UUID, spec store.VecSpec, dim int) error {
-	state, err := vecState(ctx, s.q, projectID, spec)
-	if err == nil && state.Dim == int64(dim) {
-		return nil
-	}
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
-	if err := s.DeleteVecIndex(ctx, projectID); err != nil {
-		return err
-	}
-	return s.writeTx(ctx, func(tx *Tx) error {
-		// Another process can have made the same index since the read.
-		if _, err := vecState(ctx, tx.q, projectID, spec); !errors.Is(err, store.ErrNotFound) {
+	for {
+		ready, err := vecReady(ctx, s.q, projectID, spec, dim)
+		if ready || err != nil {
 			return err
 		}
-		// The clock keeps the generation apart from those of a deleted index.
-		err := tx.q.CreateVecState(ctx, platformsqlite.CreateVecStateParams{
-			ProjectID: projectID, Model: spec.Model, Dim: int64(dim), Redacted: *boolInt(&spec.Redacted), Generation: tx.now,
+		err = s.writeTx(ctx, func(tx *Tx) (err error) {
+			if ready, err = vecReady(ctx, tx.q, projectID, spec, dim); ready || err != nil {
+				return err
+			}
+			return tx.q.DeleteVecState(ctx, projectID)
 		})
-		if isForeignKeyViolation(err) {
-			return store.ErrNotFound
+		if ready || err != nil {
+			return err
 		}
-		return err
-	})
+		if err := s.deleteVecDocs(ctx, projectID); err != nil {
+			return err
+		}
+		created := false
+		err = s.writeTx(ctx, func(tx *Tx) error {
+			if left, err := tx.q.HasVecIndex(ctx, projectID); left == 1 || err != nil {
+				return err
+			}
+			created = true
+			// The clock keeps the generation apart from those of a deleted index.
+			err := tx.q.CreateVecState(ctx, platformsqlite.CreateVecStateParams{
+				ProjectID: projectID, Model: spec.Model, Dim: int64(dim), Redacted: *boolInt(&spec.Redacted), Generation: tx.now,
+			})
+			if isForeignKeyViolation(err) {
+				return store.ErrNotFound
+			}
+			return err
+		})
+		if created || err != nil {
+			return err
+		}
+	}
+}
+
+// vecReady reports whether the project's index is of spec, with vectors of dim numbers.
+func vecReady(ctx context.Context, q *platformsqlite.Queries, projectID uuid.UUID, spec store.VecSpec, dim int) (bool, error) {
+	state, err := vecState(ctx, q, projectID, spec)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return state.Dim == int64(dim), err
 }
 
 // DeleteVecIndex implements store.VecStore. The state goes first, so a delete that stops
@@ -85,6 +108,11 @@ func (s *Store) DeleteVecIndex(ctx context.Context, projectID uuid.UUID) error {
 	if err := s.writeTx(ctx, func(tx *Tx) error { return tx.q.DeleteVecState(ctx, projectID) }); err != nil {
 		return fmt.Errorf("delete the vector index: %w", err)
 	}
+	return s.deleteVecDocs(ctx, projectID)
+}
+
+// deleteVecDocs deletes the documents of a project without a state.
+func (s *Store) deleteVecDocs(ctx context.Context, projectID uuid.UUID) error {
 	for deleted := int64(vecDeleteBatch); deleted == vecDeleteBatch; {
 		err := s.writeTx(ctx, func(tx *Tx) (err error) {
 			deleted, err = tx.q.DeleteSomeVecDocs(ctx, platformsqlite.DeleteSomeVecDocsParams{ProjectID: projectID, LimitCount: vecDeleteBatch})

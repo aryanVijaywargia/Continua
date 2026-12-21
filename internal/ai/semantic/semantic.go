@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -74,7 +75,8 @@ type Index struct {
 	// projects holds each project that had a semantic query, until its settings change.
 	projects map[uuid.UUID]*project
 	passes   map[passKey]*pass
-	// queries holds the last query vectors, and the requests for them that run.
+	// asking holds the requests for a query vector that run, and queries the last vectors.
+	asking   map[queryKey]*queryVector
 	queries  []*queryVector
 	sweeping bool
 	// reserved is the estimate of the tokens of the requests that run.
@@ -127,7 +129,7 @@ func New(s store.VecStore, models Models) *Index {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Index{
 		store: s, models: models, ctx: ctx, cancel: cancel,
-		projects: map[uuid.UUID]*project{}, passes: map[passKey]*pass{}, waits: map[string]time.Time{},
+		projects: map[uuid.UUID]*project{}, asking: map[queryKey]*queryVector{}, passes: map[passKey]*pass{}, waits: map[string]time.Time{},
 	}
 }
 
@@ -197,6 +199,9 @@ func (x *Index) queryVector(ctx context.Context, projectID uuid.UUID, e *ai.Embe
 func (x *Index) startQuery(key queryKey, e *ai.Embedder) *queryVector {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if running := x.asking[key]; running != nil {
+		return running
+	}
 	if i := slices.IndexFunc(x.queries, func(q *queryVector) bool { return q.key == key }); i >= 0 {
 		return x.queries[i]
 	}
@@ -205,24 +210,34 @@ func (x *Index) startQuery(key queryKey, e *ai.Embedder) *queryVector {
 		close(q.done)
 		return q
 	}
-	x.queries = append(x.queries, q)
-	if len(x.queries) > maxCachedQueries {
-		x.queries = x.queries[1:]
-	}
+	x.asking[key] = q
 	x.wg.Go(func() {
 		vector, err := x.embedQuery(key, e)
 		x.mu.Lock()
 		defer x.mu.Unlock()
 		q.vector, q.err = vector, err
-		if err != nil {
-			x.queries = slices.DeleteFunc(x.queries, func(other *queryVector) bool { return other == q })
-		}
 		close(q.done)
+		delete(x.asking, key)
+		if err != nil {
+			return
+		}
+		x.queries = append(x.queries, q)
+		if len(x.queries) > maxCachedQueries {
+			x.queries = x.queries[1:]
+		}
 	})
 	return q
 }
 
-func (x *Index) embedQuery(key queryKey, e *ai.Embedder) ([]float32, error) {
+// embedQuery asks the model for the vector of key. It runs in a goroutine of the index, where
+// a panic would stop the server, so it returns one as an error.
+func (x *Index) embedQuery(key queryKey, e *ai.Embedder) (vector []float32, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("the embedder panicked", "project_id", key.project, "panic", p, "stack", string(debug.Stack()))
+			err = errors.New("the embedder panicked")
+		}
+	}()
 	ctx, cancel := context.WithTimeout(x.ctx, queryTimeout)
 	defer cancel()
 	vectors, err := x.embed(ctx, key.project, e, []string{key.text}, true)

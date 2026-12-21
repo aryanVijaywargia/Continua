@@ -223,6 +223,9 @@ func TestVecIndexWaitsForARunningSpan(t *testing.T) {
 	w.index(t, right)
 	assert.Equal(t, []string{"t"}, w.hashes(t))
 	assert.InDelta(t, 1.0/3, w.coverage(t), 1e-9, "a search does not find the two spans")
+	index, err := w.store.VecIndex(context.Background(), w.project, testSpec)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), index.Docs, "the documents are those that the index has read")
 
 	write("ends", "completed", `"3"`)
 	w.index(t, right)
@@ -239,6 +242,27 @@ func TestVecIndexWaitsForARunningSpan(t *testing.T) {
 	write("crashed", "failed", `"5"`)
 	w.index(t, right)
 	assert.Equal(t, []string{"t", `ends"3"`, `crashed"5"`}, w.hashes(t))
+}
+
+// A producer can send the end of a span and no status, which ingest stores as running.
+func TestVecIndexReadsASpanWithAnEndTime(t *testing.T) {
+	t.Parallel()
+	w := newVecWorld(t)
+	trace := w.trace(t, w.project, "t")
+	write := func(name string, end *time.Time) {
+		testutil.UpsertSpan(t, w.store, &store.UpsertSpanParams{
+			ProjectID: w.project, TraceID: trace, SpanID: name, Name: name, Type: "llm", Status: "running", Level: "default",
+			StartTime: t0Time(), EndTime: end,
+		})
+	}
+	write("ended", testutil.Ptr(t0Time().Add(time.Second)))
+	write("ends", nil)
+	w.index(t, right)
+	assert.Equal(t, []string{"t", "ended"}, w.hashes(t))
+	write("ends", testutil.Ptr(t0Time().Add(time.Second)))
+	w.index(t, right)
+	assert.Equal(t, []string{"t", "ended", "ends"}, w.hashes(t))
+	assert.InDelta(t, 1, w.coverage(t), 0)
 }
 
 // A document follows its row: a changed span is read again, a span that fails gets a
@@ -491,6 +515,70 @@ func TestVecIndexAfterADeleteInAGap(t *testing.T) {
 	require.NoError(t, err)
 	add(w.project, "e")
 	assert.InDelta(t, 4.0/6, w.coverage(t), 1e-9)
+}
+
+// A row that is deleted while the model reads its batch does not count as read: the index
+// drops the batch and reads the rows that are left.
+func TestVecIndexDropsABatchWithADeletedRow(t *testing.T) {
+	t.Parallel()
+	for name, remove := range map[string]string{
+		"span":  "DELETE FROM spans WHERE span_id = 'c'",
+		"trace": "DELETE FROM traces WHERE trace_id = 't-c'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newVecWorld(t)
+			for _, name := range []string{"a", "b", "c", "d"} {
+				w.span(t, w.project, w.trace(t, w.project, "t-"+name), name, "llm", "completed")
+			}
+			batch := w.next(t, 4, right)
+			_, err := w.db.Exec(remove)
+			require.NoError(t, err)
+			_, err = w.db.Exec("UPDATE traces SET total_spans = (SELECT COUNT(*) FROM spans s WHERE s.trace_id = traces.id)")
+			require.NoError(t, err)
+			assert.False(t, w.save(t, &batch))
+			assert.Zero(t, w.coverage(t))
+
+			var rows, read int64
+			w.index(t, right)
+			require.NoError(t, w.db.QueryRow(`SELECT (SELECT COUNT(*) FROM spans) + (SELECT COUNT(*) FROM traces), rows_read
+				FROM span_vec_state`).Scan(&rows, &read))
+			assert.Equal(t, rows, read)
+			assert.InDelta(t, 1, w.coverage(t), 0)
+		})
+	}
+}
+
+// Calls at the same time make one index of a spec, and none deletes what another one made.
+// Calls with different specs do not fail.
+func TestPrepareVecIndexAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newVecWorld(t)
+	other := store.VecSpec{Model: "fake/other"}
+	prepare := func(specs ...store.VecSpec) (generations []int64) {
+		const calls = 10
+		errs, found := make(chan error, calls), make([]int64, calls)
+		for i := range calls {
+			go func() {
+				err := w.store.PrepareVecIndex(ctx, w.project, specs[i%len(specs)], 2)
+				if err == nil {
+					err = w.db.QueryRow("SELECT COALESCE(MAX(generation), 0) FROM span_vec_state").Scan(&found[i])
+				}
+				errs <- err
+			}()
+		}
+		for range calls {
+			require.NoError(t, <-errs)
+		}
+		slices.Sort(found)
+		return slices.Compact(found)
+	}
+	for range 20 {
+		require.NoError(t, w.store.DeleteVecIndex(ctx, w.project))
+		assert.Len(t, prepare(testSpec), 1)
+		prepare(testSpec, other)
+	}
 }
 
 // Another model, dimension or redaction starts the index again.

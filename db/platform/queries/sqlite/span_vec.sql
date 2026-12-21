@@ -33,12 +33,12 @@ SELECT CAST(COALESCE((SELECT MAX(s.rowid) FROM spans s), 0) AS INTEGER) AS spans
        CAST(COALESCE((SELECT MAX(t.rowid) FROM traces t), 0) AS INTEGER) AS traces;
 
 -- name: ListStaleVecDocs :many
--- Newest spans first, then traces. A span that runs and was written after quiet_since waits.
+-- Newest spans first, then traces. A span that runs, so has no end_time, and was written after quiet_since waits.
 -- One that gets no document does not wait: the index deletes what the trigger made.
 SELECT d.doc_id FROM span_vec_docs d
 LEFT JOIN spans s ON s.rowid = d.doc_id
 WHERE d.project_id = sqlc.arg(project_id) AND d.stale = 1
-  AND (COALESCE(s.status, '') <> 'running' OR s.type NOT IN ('llm', 'generation', 'tool', 'agent')
+  AND (COALESCE(s.status, '') <> 'running' OR s.end_time IS NOT NULL OR s.type NOT IN ('llm', 'generation', 'tool', 'agent')
        OR s.updated_at <= CAST(sqlc.arg(quiet_since) AS INTEGER))
 ORDER BY d.doc_id DESC LIMIT sqlc.arg(limit_count);
 
@@ -51,11 +51,11 @@ ON CONFLICT (doc_id) DO UPDATE SET stale = 1;
 
 -- name: ListNewVecSpans :many
 -- The project's spans with a rowid in (after, through]. has_doc tells whether the span gets
--- a document, and waits whether it runs and was written after quiet_since. updated_at comes
+-- a document, and waits whether it runs, without an end_time, and was written after quiet_since. updated_at comes
 -- after the payloads in a row, so the CASE reads it, and with it the payloads, only for a
 -- running span.
 SELECT CAST(s.rowid AS INTEGER) AS row_id, CAST(s.type IN ('llm', 'generation', 'tool', 'agent') OR s.status IN ('failed', 'error') AS INTEGER) AS has_doc,
-       CAST(CASE WHEN s.status = 'running' THEN s.updated_at > CAST(sqlc.arg(quiet_since) AS INTEGER) ELSE 0 END AS INTEGER) AS waits
+       CAST(CASE WHEN s.status = 'running' AND s.end_time IS NULL THEN s.updated_at > CAST(sqlc.arg(quiet_since) AS INTEGER) ELSE 0 END AS INTEGER) AS waits
 FROM spans s
 WHERE s.rowid > CAST(sqlc.arg(after) AS INTEGER) AND s.rowid <= CAST(sqlc.arg(through) AS INTEGER) AND s.project_id = sqlc.arg(project_id)
 ORDER BY s.rowid;
@@ -104,7 +104,8 @@ DELETE FROM span_vec_docs WHERE doc_id = ?;
 SELECT s.version FROM spans s WHERE s.rowid = CAST(sqlc.arg(span_rowid) AS INTEGER);
 
 -- name: CountVecDocs :one
-SELECT COUNT(*) AS docs, CAST(COALESCE(SUM(stale), 0) AS INTEGER) AS stale,
+-- A document without a hash is one that the index has not read, such as that of a span that runs.
+SELECT CAST(COALESCE(SUM(content_hash <> ''), 0) AS INTEGER) AS docs, CAST(COALESCE(SUM(stale), 0) AS INTEGER) AS stale,
        CAST(COALESCE(SUM(skipped), 0) AS INTEGER) AS skipped
 FROM span_vec_docs WHERE project_id = ?;
 

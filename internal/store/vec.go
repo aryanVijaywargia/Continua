@@ -22,8 +22,8 @@ type VecStore interface {
 	// state of an index that has read nothing.
 	VecIndex(ctx context.Context, projectID uuid.UUID, spec VecSpec) (VecIndex, error)
 	// NextVecBatch reads the next documents that the index has to embed: at most limit, and
-	// the newest first. A span that runs waits until it ends, or until nothing wrote to it for
-	// VecQuietTime. It fails with ErrNotFound when the project has no index of spec.
+	// the newest first. A span that runs waits until it has an end time or another status, or
+	// until nothing wrote to it for VecQuietTime. It fails with ErrNotFound when the project has no index of spec.
 	NextVecBatch(ctx context.Context, projectID uuid.UUID, spec VecSpec, limit int) (VecBatch, error)
 	// SaveVecBatch stores the documents of batch and moves the index past them, in one write
 	// transaction. It stores nothing, and returns false, when the index changed after
@@ -57,7 +57,7 @@ type VecSpec struct {
 
 // VecIndex is the state of a project's vector index.
 type VecIndex struct {
-	// Docs is the number of documents, and Skipped of those that the model refused.
+	// Docs is the number of documents that the index has read, and Skipped of those that the model refused.
 	Docs, Skipped int64
 	// Coverage is the part of the project's spans and traces that the index has read, from 0
 	// to 1. Those that get no document count too.

@@ -274,6 +274,55 @@ func TestClientsShareTheRequestOfAQuery(t *testing.T) {
 	assert.Equal(t, int64(3), w.tokens(t), "each request counts once")
 }
 
+// Equal queries share a request also when more queries run than the index keeps.
+func TestManyQueriesShareTheirRequests(t *testing.T) {
+	w := newWorld(t)
+	const queries = 2 * maxCachedQueries
+	asked, release := make(chan struct{}, 2*queries), make(chan struct{})
+	w.server.Answer(func(*llmtest.EmbedRequest) int {
+		asked <- struct{}{}
+		<-release
+		return http.StatusOK
+	})
+	embedder, err := w.service.Embedder(context.Background(), w.project)
+	require.NoError(t, err)
+	running := map[*queryVector]bool{}
+	for range 2 {
+		for i := range queries {
+			key := queryKey{project: w.project, spec: embedder.Spec, baseURL: embedder.BaseURL, text: fmt.Sprint("q", i)}
+			running[w.index.startQuery(key, &embedder)] = true
+		}
+	}
+	for range queries {
+		<-asked
+	}
+	close(release)
+	require.Len(t, running, queries)
+	for q := range running {
+		<-q.done
+		require.NoError(t, q.err)
+	}
+	w.index.Stop()
+	assert.Len(t, w.server.Texts(), queries)
+	assert.Empty(t, w.index.asking)
+	assert.Len(t, w.index.queries, maxCachedQueries)
+}
+
+type panicEmbedder struct{}
+
+func (panicEmbedder) Embed(context.Context, []string, bool) (llm.Embedding, error) { panic("a bug") }
+
+// A panic for a query does not stop the server: the query fails, and the next one asks again.
+func TestAPanicFailsOnlyTheQuery(t *testing.T) {
+	w := newWorld(t)
+	embedder, err := w.service.Embedder(context.Background(), w.project)
+	require.NoError(t, err)
+	embedder.Embedder = panicEmbedder{}
+	_, err = w.index.queryVector(context.Background(), w.project, &embedder, "q")
+	require.ErrorContains(t, err, "panicked")
+	assert.InDelta(t, 1, w.query(t, "q"), 0)
+}
+
 // Clients that share a request share its error, and the next query asks again.
 func TestAFailedQueryIsNotKept(t *testing.T) {
 	w := newWorld(t)
