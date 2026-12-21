@@ -2266,8 +2266,9 @@ type Gate struct {
 	Id         string        `json:"id"`
 
 	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2327,8 +2328,9 @@ type GateDecision struct {
 	DecisionId string `json:"decision_id"`
 
 	// EditedArgs A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2337,8 +2339,9 @@ type GateDecision struct {
 	EditedArgs *PayloadRef `json:"edited_args,omitempty"`
 
 	// Result A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2567,8 +2570,9 @@ type IngestTraceInput struct {
 type IngestTraceInputStatus string
 
 // PayloadRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-// getPayload returns it. A span keeps only a truncated copy.
+// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+// truncated copy.
 //
 // The journal stores at most 8 MiB of one value. A result or a run output over it
 // has `truncated`, and its value is an object in place of the original:
@@ -2612,7 +2616,20 @@ type Policy struct {
 	//   write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
 	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
-	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
+	//   write completes, its `undo` is filled and stored as the `undo_spec` of the step. Nothing
+	//   runs it yet. `server` is that of the rule by default, and `idempotent` is false.
+	//
+	// A text in the `args` of an `undo` can have templates: `{{args PATH}}` for the arguments
+	// that went upstream, and `{{result PATH}}` for the result, without the space. PATH is as in
+	// `path` below, without the `$`, or nothing for the whole value: `{{args.repo}}`,
+	// `{{result.items[0].id}}`, `{{result}}`. The result of an MCP tool is its
+	// `structuredContent`, or else its first text as JSON. A text that is one template and no
+	// more becomes the value with its type. In a longer text, the value must be a text, a
+	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
+	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
+	// the arguments or the result that a template reads have a key twice in one object, or when
+	// the tool reported an error.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
 	//
@@ -2664,7 +2681,20 @@ type Policy struct {
 //     write.
 //   - `idempotent`: true for a tool that is safe to send again. See beginCall.
 //   - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
-//   - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+//   - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
+//     write completes, its `undo` is filled and stored as the `undo_spec` of the step. Nothing
+//     runs it yet. `server` is that of the rule by default, and `idempotent` is false.
+//
+// A text in the `args` of an `undo` can have templates: `{{args PATH}}` for the arguments
+// that went upstream, and `{{result PATH}}` for the result, without the space. PATH is as in
+// `path` below, without the `$`, or nothing for the whole value: `{{args.repo}}`,
+// `{{result.items[0].id}}`, `{{result}}`. The result of an MCP tool is its
+// `structuredContent`, or else its first text as JSON. A text that is one template and no
+// more becomes the value with its type. In a longer text, the value must be a text, a
+// number, true or false, and it goes in without escaping. The step gets the `undo_state`
+// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
+// the arguments or the result that a template reads have a key twice in one object, or when
+// the tool reported an error.
 //
 // The first rule of the server whose `match` names the tool and whose `when` holds wins.
 //
@@ -2783,7 +2813,20 @@ type PutPolicyRequest struct {
 	//   write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
 	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
-	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
+	//   write completes, its `undo` is filled and stored as the `undo_spec` of the step. Nothing
+	//   runs it yet. `server` is that of the rule by default, and `idempotent` is false.
+	//
+	// A text in the `args` of an `undo` can have templates: `{{args PATH}}` for the arguments
+	// that went upstream, and `{{result PATH}}` for the result, without the space. PATH is as in
+	// `path` below, without the `$`, or nothing for the whole value: `{{args.repo}}`,
+	// `{{result.items[0].id}}`, `{{result}}`. The result of an MCP tool is its
+	// `structuredContent`, or else its first text as JSON. A text that is one template and no
+	// more becomes the value with its type. In a longer text, the value must be a text, a
+	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
+	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
+	// the arguments or the result that a template reads have a key twice in one object, or when
+	// the tool reported an error.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
 	//
@@ -2831,8 +2874,9 @@ type Run struct {
 	Origin RunOrigin `json:"origin"`
 
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2863,8 +2907,9 @@ type Run struct {
 	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2899,8 +2944,9 @@ type RunDetail struct {
 	Origin RunOrigin `json:"origin"`
 
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -2932,8 +2978,9 @@ type RunDetail struct {
 	Steps      []RunStep      `json:"steps"`
 
 	// ToolCatalogRef A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3023,9 +3070,14 @@ type RunDigestCall struct {
 	// served a recorded result. `pending`: a compensation waits for an executor.
 	// `abandoned`: the caller gave the call up before it went upstream. `superseded`:
 	// a retried call took over the step's gate.
-	Status    StepStatus         `json:"status"`
-	TraceId   openapi_types.UUID `json:"trace_id"`
-	UndoState *UndoState         `json:"undo_state,omitempty"`
+	Status  StepStatus         `json:"status"`
+	TraceId openapi_types.UUID `json:"trace_id"`
+
+	// UndoState `none`: the step has no undo, because it is no completed write or the policy has no
+	// `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
+	// user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
+	// `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
+	UndoState *UndoState `json:"undo_state,omitempty"`
 }
 
 // RunDigestFailure How the run failed. Present when the run failed.
@@ -3177,8 +3229,9 @@ type RunOrigin string
 // RunOverride A result that a fork serves in place of the recorded one
 type RunOverride struct {
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3215,8 +3268,9 @@ type RunStep struct {
 	Effect   StepEffect `json:"effect"`
 
 	// EffectiveInput A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3229,8 +3283,9 @@ type RunStep struct {
 	GateId         *string     `json:"gate_id,omitempty"`
 
 	// Input A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3244,8 +3299,9 @@ type RunStep struct {
 	Occurrence *int32   `json:"occurrence,omitempty"`
 
 	// Output A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
-	// in `value`. A larger value is stored once by content hash: `sha256` names it, and
-	// getPayload returns it. A span keeps only a truncated copy.
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
 	//
 	// The journal stores at most 8 MiB of one value. A result or a run output over it
 	// has `truncated`, and its value is an object in place of the original:
@@ -3280,9 +3336,19 @@ type RunStep struct {
 	// `occurrence`, which the caller counts in its pass, when two passes of the run
 	// make the same call at the same time. A caller takes the key from the server's
 	// answers and does not compute it.
-	StepKey   string    `json:"step_key"`
-	StepName  *string   `json:"step_name,omitempty"`
-	Tool      *string   `json:"tool,omitempty"`
+	StepKey  string  `json:"step_key"`
+	StepName *string `json:"step_name,omitempty"`
+	Tool     *string `json:"tool,omitempty"`
+
+	// UndoSpec How to undo a completed write, from the `undo` of its policy rule. It is fixed when the
+	// step completes: a later policy does not change it. Present for each `undo_state` but
+	// `none`.
+	UndoSpec *UndoSpec `json:"undo_spec,omitempty"`
+
+	// UndoState `none`: the step has no undo, because it is no completed write or the policy has no
+	// `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
+	// user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
+	// `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
 	UndoState UndoState `json:"undo_state"`
 }
 
@@ -4074,7 +4140,48 @@ type UndoRequest struct {
 	Seqs *[]int64 `json:"seqs,omitempty"`
 }
 
-// UndoState defines model for UndoState.
+// UndoSpec How to undo a completed write, from the `undo` of its policy rule. It is fixed when the
+// step completes: a later policy does not change it. Present for each `undo_state` but
+// `none`.
+type UndoSpec struct {
+	// Args A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
+	// in `value`. A larger value, or one that nests over 500 levels deep, is stored once by
+	// content hash: `sha256` names it, and getPayload returns it. A span keeps only a
+	// truncated copy.
+	//
+	// The journal stores at most 8 MiB of one value. A result or a run output over it
+	// has `truncated`, and its value is an object in place of the original:
+	// `_truncated` is true, `original_size_bytes` is the size of the original, and
+	// `preview` is the start of its JSON text.
+	Args *PayloadRef `json:"args,omitempty"`
+
+	// Idempotent True when the policy says that the compensator is safe to send again
+	Idempotent bool `json:"idempotent"`
+
+	// Instruction The text of the policy for the user who undoes the step by hand
+	Instruction *string `json:"instruction,omitempty"`
+
+	// PolicyRule The place of the rule in the policy, such as `servers.github.tools[0]`
+	PolicyRule *string `json:"policy_rule,omitempty"`
+
+	// PolicyVersion The policy version of the run, which the undo comes from
+	PolicyVersion int64 `json:"policy_version"`
+
+	// Reason Why Continua cannot undo the step itself. It has no value of the arguments or the result.
+	Reason *string `json:"reason,omitempty"`
+
+	// Server The server of the compensator. `sdk` is for a tool of the program itself.
+	Server *string `json:"server,omitempty"`
+
+	// Tool The tool of the compensator. A `manual` undo has it too when Continua could not fill
+	// the arguments: `reason` says why.
+	Tool *string `json:"tool,omitempty"`
+}
+
+// UndoState `none`: the step has no undo, because it is no completed write or the policy has no
+// `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
+// user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
+// `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
 type UndoState string
 
 // UpdateProjectRequest defines model for UpdateProjectRequest.
