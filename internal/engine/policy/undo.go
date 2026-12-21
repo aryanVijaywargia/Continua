@@ -32,7 +32,8 @@ type Write struct {
 	// MCP is true for a Result that is an MCP tool result. Its value is then its
 	// structuredContent, or else its first text as JSON. Another result is the value itself.
 	MCP bool
-	// IsError is true when the tool reported an error.
+	// IsError is true when the caller says that the tool reported an error. The isError of an MCP
+	// tool result says it too.
 	IsError bool
 }
 
@@ -52,13 +53,16 @@ type Undo struct {
 // is worse than none. That is so when
 //
 //   - a template has no value, or an empty one;
+//   - JSON does not say which value went upstream or came back: a key is twice in one object, or
+//     the value has a character that is not valid Unicode;
 //   - the tool reported an error, so the write may not have happened, or only a part of it;
 //   - the when of a rule cannot be evaluated, and the rule has another undo than the next one;
 //   - the rule or its undo cannot be read (Load).
 //
 // A rule that says that the tool is a read has no undo.
 func (d *Document) Undo(w *Write) Undo {
-	args := sync.OnceValues(func() (any, error) { return decode(w.Args) })
+	args := sync.OnceValues(func() (any, error) { return decodeOnce(w.Args, "the arguments of the call") })
+	result := sync.OnceValues(func() (any, error) { return decodeOnce(w.Result, "the result of the call") })
 	rule, problem := d.undoRule(w, args)
 	if problem != "" {
 		return ByHand(&journal.UndoSpec{}, problem)
@@ -71,24 +75,23 @@ func (d *Document) Undo(w *Write) Undo {
 		Server: declared.server, Tool: declared.tool, Idempotent: declared.idempotent,
 		Instruction: declared.manual, PolicyRule: rule.Place,
 	}
-	const toolFailed = "The tool reported an error, so Continua does not know whether the call changed something."
+	if declared.tool != "" && spec.Server == "" {
+		spec.Server = w.Server
+	}
 	switch {
 	case rule.undoErr != nil:
 		return ByHand(&journal.UndoSpec{PolicyRule: rule.Place}, fmt.Sprintf("Continua cannot read the undo of the policy rule: %v.", rule.undoErr))
-	case declared.manual != "" && w.IsError:
-		return ByHand(spec, toolFailed)
+	case declared.manual == "" && declared.tool == "":
+		return Undo{State: journal.UndoStateIrreversible, Spec: spec}
+	case w.failed(result):
+		return ByHand(spec, "The tool reported an error, so Continua does not know whether the call changed something.")
 	case declared.manual != "":
 		return Undo{State: journal.UndoStateManual, Spec: spec}
-	case declared.tool == "":
-		return Undo{State: journal.UndoStateIrreversible, Spec: spec}
 	}
-	if spec.Server == "" {
-		spec.Server = w.Server
+	f := &filler{args: args, result: result}
+	if w.MCP {
+		f.result = sync.OnceValues(func() (any, error) { return toolValue(result()) })
 	}
-	if w.IsError {
-		return ByHand(spec, toolFailed)
-	}
-	f := &filler{args: args, result: sync.OnceValues(w.result)}
 	if err := f.write(declared.args); err != nil {
 		return ByHand(spec, fmt.Sprintf("Continua could not fill the arguments of %s: %v.", declared.tool, err))
 	}
@@ -127,7 +130,7 @@ rules:
 		if rule.when != nil {
 			decoded, err := args()
 			if err != nil {
-				return nil, fmt.Sprintf("Continua cannot read the arguments of the call: %v.", err)
+				return nil, fmt.Sprintf("Continua cannot tell which policy rule is for this call, because %v.", err)
 			}
 			applies = rule.when.holds(decoded)
 		}
@@ -162,11 +165,63 @@ func sameUndo(a, b *Rule) bool {
 	return sameJSON(a.Undo, b.Undo)
 }
 
-// result returns the value that the references to the result read.
-func (w *Write) result() (any, error) {
-	value, err := decode(w.Result)
-	if err != nil || !w.MCP {
-		return value, err
+// decodeOnce is decode for a value that must have each key once in an object: programs do not
+// agree on which value of a repeated key counts. It returns the value also with this error, which
+// calls the value name.
+func decodeOnce(text json.RawMessage, name string) (any, error) {
+	v, err := decode(text)
+	if err == nil && countKeys(v) != countColons(text) {
+		err = fmt.Errorf("an object in %s has a key twice", name)
+	}
+	return v, err
+}
+
+// countKeys returns the number of keys in all objects of a decoded value.
+func countKeys(v any) (n int) {
+	switch v := v.(type) {
+	case map[string]any:
+		n = len(v)
+		for _, item := range v {
+			n += countKeys(item)
+		}
+	case []any:
+		for _, item := range v {
+			n += countKeys(item)
+		}
+	}
+	return n
+}
+
+// countColons returns the number of colons outside of the texts of the JSON: one for each key.
+func countColons(text json.RawMessage) (n int) {
+	inString := false
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case inString && c == '\\':
+			i++ // the escaped character can be a quote
+		case c == '"':
+			inString = !inString
+		case !inString && c == ':':
+			n++
+		}
+	}
+	return n
+}
+
+// failed reports whether the tool reported an error.
+func (w *Write) failed(result func() (any, error)) bool {
+	if w.IsError || !w.MCP {
+		return w.IsError
+	}
+	value, _ := result()
+	fields, _ := value.(map[string]any)
+	return fields["isError"] == true
+}
+
+// toolValue returns the value that the references to the result of an MCP tool read.
+func toolValue(value any, err error) (any, error) {
+	if err != nil {
+		return nil, err
 	}
 	result, _ := value.(map[string]any)
 	if structured := result["structuredContent"]; structured != nil {
@@ -179,7 +234,7 @@ func (w *Write) result() (any, error) {
 			continue
 		}
 		if text, _ := block["text"].(string); json.Valid([]byte(text)) {
-			return decode(json.RawMessage(text))
+			return decodeOnce(json.RawMessage(text), "the text of the result of the call")
 		}
 		return nil, errors.New("the text of the result of the call is not JSON")
 	}

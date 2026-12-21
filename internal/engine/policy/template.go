@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 )
@@ -165,7 +166,8 @@ func (f *filler) fill(t template) error {
 var errUndoTooLarge = errors.New("they are over 8 MiB")
 
 // value returns the value of a reference. A value that is null or empty is an error: the undo
-// could then act on more than the call did, such as on each issue in place of one.
+// could then act on more than the call did, such as on each issue in place of one. So is a value
+// that may not be the one of the call, because encoding/json reads what is not Unicode as U+FFFD.
 func (f *filler) value(ref *templatePart) (any, error) {
 	root, name := f.args, "the arguments of the call have"
 	if ref.root == rootResult {
@@ -182,6 +184,9 @@ func (f *filler) value(ref *templatePart) (any, error) {
 	if isEmpty(value) {
 		return nil, fmt.Errorf("the value of %s is null or empty", ref.text)
 	}
+	if hasReplacement(value) {
+		return nil, fmt.Errorf("the value of %s has a character that is not valid Unicode, or U+FFFD in its place", ref.text)
+	}
 	return value, nil
 }
 
@@ -195,6 +200,23 @@ func isEmpty(value any) bool {
 		return len(value) == 0
 	case map[string]any:
 		return len(value) == 0
+	}
+	return false
+}
+
+// hasReplacement reports whether a text or a key in the value has U+FFFD.
+func hasReplacement(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return strings.ContainsRune(value, utf8.RuneError)
+	case []any:
+		return slices.ContainsFunc(value, hasReplacement)
+	case map[string]any:
+		for key, item := range value {
+			if hasReplacement(key) || hasReplacement(item) {
+				return true
+			}
+		}
 	}
 	return false
 }

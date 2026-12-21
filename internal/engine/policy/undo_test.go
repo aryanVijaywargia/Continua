@@ -25,7 +25,8 @@ func TestTemplates(t *testing.T) {
 	t.Parallel()
 	const (
 		callArgs = `{"repo": "a/b", "n": 9007199254740993, "f": 1.50, "ok": false, "a key": "k", "a}}b": "c", "list": [{"id": "i0"}, 7],
-			"none": null, "blank": " ", "empty": [], "tpl": "{{args.repo}}", "html": "<a> & <b>"}`
+			"none": null, "blank": " ", "empty": [], "tpl": "{{args.repo}}", "html": "<a> & <b>",
+			"cut": "party \ud83c", "deep": [{"k\udf89": 1}], "raw": "` + "\xff" + `", "pair": "\ud83c\udf89"}`
 		result = `{"number": 12345678901234567890, "items": [{"id": "r0"}]}`
 	)
 	tests := []struct {
@@ -42,6 +43,7 @@ func TestTemplates(t *testing.T) {
 		{args: `{"a": "{{args[\"a key\"]}}", "b": "{{args[\"a}}b\"]}}"}`, want: `{"a":"k","b":"c"}`},
 		// In a longer text the value becomes a text.
 		{args: `{"a": "{{args.repo}}#{{args.n}}", "b": " {{args.ok}}", "c": "{{args.f}}}}"}`, want: `{"a":"a/b#9007199254740993","b":" false","c":"1.50}}"}`},
+		{args: `{"a": "{{args.pair}}"}`, want: `{"a":"🎉"}`},
 		// What is no text with a template stays as it is, at any depth.
 		{
 			args: `{"l": [1, null, true, 10.0, "", ["{{result.items[0].id}}"]], "o": {"p": "{{args.list[1]}}"}, "s": "a}}"}`,
@@ -56,6 +58,10 @@ func TestTemplates(t *testing.T) {
 		{args: `{"a": "{{args.none}}"}`, manual: true, want: "the value of {{args.none}} is null or empty"},
 		{args: `{"a": "{{args.blank}}"}`, manual: true, want: "the value of {{args.blank}} is null or empty"},
 		{args: `{"a": "{{args.empty}}"}`, manual: true, want: "the value of {{args.empty}} is null or empty"},
+		{args: `{"a": "{{args.cut}}"}`, manual: true, want: "the value of {{args.cut}} has a character that is not valid Unicode"},
+		{args: `{"a": "#{{args.cut}}"}`, manual: true, want: "the value of {{args.cut}} has a character that is not valid Unicode"},
+		{args: `{"a": "{{args.deep}}"}`, manual: true, want: "the value of {{args.deep}} has a character that is not valid Unicode"},
+		{args: `{"a": "{{args.raw}}"}`, manual: true, want: "the value of {{args.raw}} has a character that is not valid Unicode"},
 		{args: `{"a": "#{{args.list}}"}`, manual: true, want: "{{args.list}} is a list or an object"},
 	}
 	for _, tt := range tests {
@@ -98,6 +104,12 @@ func TestTheResultOfAWrite(t *testing.T) {
 		{name: "no text", result: `{"content": []}`, reason: "has no JSON"},
 		{name: "no MCP result", result: `"done"`, reason: "has no JSON"},
 		{name: "not in the envelope", result: `{"id": 1, "content": [{"type": "text", "text": "{}"}]}`, reason: "no value for {{result.id}}"},
+		{name: "an error", result: `{"isError": true, "structuredContent": {"id": 1}}`, reason: "The tool reported an error"},
+		{name: "no error", result: `{"isError": false, "structuredContent": {"id": 1}}`, want: `1`},
+		{name: "a key twice", result: `{"structuredContent": {"id": 1, "id": 2}}`, reason: "an object in the result of the call has a key twice"},
+		{name: "a key twice in the text", result: `{"content": [{"type": "text", "text": "{\"id\": 1, \"i\\u0064\": 2}"}]}`, reason: "an object in the text of the result of the call has a key twice"},
+		{name: "keys and colons in texts", result: `{"structuredContent": {"id": 1, "a:\"b": ": \\", "l": [{"id": 2}, {"id": 3}]}}`, want: `1`},
+		{name: "SDK with isError", sdk: true, result: `{"id": 1, "isError": true}`, want: `1`},
 		{name: "SDK", sdk: true, result: `{"id": 1, "structuredContent": {"id": 2}}`, want: `1`},
 		{name: "SDK text", sdk: true, result: `"{\"id\": 1}"`, reason: "no value for {{result.id}}"},
 	} {
@@ -194,6 +206,24 @@ func TestUndoOfAWrite(t *testing.T) {
 			got.Spec.Reason = ""
 		}
 		assert.Equal(t, tt.want, got, tt.name)
+	}
+}
+
+// When a key of the arguments is there twice, nobody knows which value the tool took: neither for
+// a template nor for the when of a rule. An undo that needs no argument is not in doubt.
+func TestAnArgumentThatIsThereTwice(t *testing.T) {
+	t.Parallel()
+	const twice = "an object in the arguments of the call has a key twice"
+	for _, tt := range []struct{ rule, reason string }{
+		{`"undo": {"tool": "revert", "args": {"a": "{{args.id}}"}}`, twice},
+		{`"when": {"path": "$.id", "op": "==", "value": 2}, "undo": {"tool": "revert", "args": {}}`, twice},
+		{`"undo": {"tool": "revert", "args": {}}`, ""},
+	} {
+		got := parse(t, rule(tt.rule)).Undo(&policy.Write{
+			Server: "s", Tool: "x", Args: json.RawMessage(`{"id": 1, "id": 2}`), Result: json.RawMessage(`{}`),
+		})
+		assert.Contains(t, got.Spec.Reason, tt.reason)
+		assert.Equal(t, tt.reason != "", got.State == journal.UndoStateManual, tt.rule)
 	}
 }
 
