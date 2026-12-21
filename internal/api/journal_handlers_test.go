@@ -20,6 +20,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/policy"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/sqlite"
@@ -41,9 +42,6 @@ func TestEngineV2RoutesAnswerNotImplemented(t *testing.T) {
 		{http.MethodPost, run + "/undo", "undoRun"},
 		{http.MethodPost, run + "/undo/7:done", "markUndoDone"},
 		{http.MethodPost, "/v1/executors/poll", "pollExecutor"},
-		{http.MethodGet, "/v1/policy", "getPolicy"},
-		{http.MethodPut, "/v1/policy", "putPolicy"},
-		{http.MethodPost, "/v1/policy:test", "testPolicy"},
 	}
 	for _, route := range routes {
 		t.Run(route.operation, func(t *testing.T) {
@@ -327,6 +325,9 @@ func TestServerWithoutEngineV2(t *testing.T) {
 		{http.MethodPost, "/v1/calls:resolve"},
 		{http.MethodPost, "/v1/calls:withdraw"},
 		{http.MethodGet, "/v1/payloads/" + strings.Repeat("ab", 32)},
+		{http.MethodGet, "/v1/policy"},
+		{http.MethodPut, "/v1/policy"},
+		{http.MethodPost, "/v1/policy:test"},
 	} {
 		rec := call(router, route[0], route[1], `{}`)
 		assert.Equal(t, http.StatusNotImplemented, rec.Code, route)
@@ -367,6 +368,8 @@ func TestEngineV2ErrorCodes(t *testing.T) {
 		{calls.ErrAttached, http.StatusConflict, "executor_attached"},
 		{calls.ErrCallIDReused, http.StatusConflict, "client_call_id_reused"},
 		{calls.ErrNotHeld, http.StatusConflict, "call_not_held"},
+		{calls.ErrInvalidPolicy, http.StatusConflict, "invalid_policy"},
+		{&policy.ChangedError{}, http.StatusConflict, "policy_changed"},
 		{journal.ErrPayloadTooLarge, http.StatusRequestEntityTooLarge, "payload_too_large"},
 		{supervisor.ErrStopping, http.StatusServiceUnavailable, "server_stopping"},
 		{&store.ConflictError{Code: "SQLITE_BUSY", Err: errors.New("busy")}, http.StatusServiceUnavailable, "engine_busy"},

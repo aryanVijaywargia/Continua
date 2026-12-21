@@ -2381,23 +2381,66 @@ class ExecutorWork(BaseModel):
 
 class PolicyDocument(BaseModel):
     """
-    The policy document: `version`, `defaults`, and rules per server under
-    `servers`. The first matching rule of a server wins. Verdicts are `allow`,
-    `deny` and `require_approval`; the default is `allow`, and a server can set
-    `default: {verdict: require_approval}`.
+    The policy document. No field is required but `match`, and an unknown field is an error.
+
+    - `version`: the version of the format, 1.
+    - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
+      `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
+      `write`). Without them: `allow`, `24h`, `deny`, `write`.
+    - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
+      A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
+      (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
+
+    A rule has:
+
+    - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
+      match, with the same case.
+    - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
+    - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
+    - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
+      write.
+    - `idempotent`: true for a tool that is safe to send again. See beginCall.
+    - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+    - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args}`. It is only stored.
+
+    The first rule of the server whose `match` names the tool and whose `when` holds wins.
+
+    A comparison is `{path, op, value}`. `path` is `$` with `.key` or `[index]` parts. The
+    ops are:
+
+    - `==`, `!=`: `value` is a string, a number or a boolean.
+    - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
+    - `in`, `not_in`: `value` is a list of values of one type.
+    - `matches`: `value` is a pattern as in `match`, for a string argument.
+    - `exists`: `value` is true (the default) or false. An argument that is null exists.
+
+    A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
+    have the path (`exists` can), or have a value of another type than `value` there. When a
+    `when` depends on such a comparison, the call gets the stricter of the results with and
+    without the rule: `deny` before `require_approval` before `allow`, and `write` before
+    `read`.
 
     """
 
 
 class PolicyWarning(BaseModel):
     code: str = Field(
-        ..., description="Such as `write_without_undo` or `irreversible_allowed`"
+        ...,
+        description="`verdict_not_enforced`, `no_effect`, `write_without_undo`, `irreversible_allowed` or\n`invalid_policy`\n",
     )
     message: str
-    rule: str | None = Field(None, description="Where the rule is in the document")
+    rule: str | None = Field(
+        None,
+        description="The place in the document, such as `servers.github.tools[0].verdict`",
+    )
 
 
 class PutPolicyRequest(BaseModel):
+    base_version: int = Field(
+        ...,
+        description="The `version` of the Policy that the document was made from. 0 when none was stored.",
+        ge=0,
+    )
     doc: PolicyDocument
 
 
@@ -2423,7 +2466,7 @@ class PolicyTestResponse(BaseModel):
     policy_version: int
     rule: str | None = Field(
         None,
-        description="Where the matching rule is in the document. Absent when a default decided.",
+        description="Where the matching rule is in the document, such as `servers.github.tools[0]`.\nAbsent when a default decided.\n",
     )
     undo: Any | None = Field(
         None, description="The matching rule's `undo` declaration (any valid JSON)"
@@ -3114,7 +3157,7 @@ class Policy(BaseModel):
     created_at: AwareDatetime | None = None
     warnings: list[PolicyWarning] | None = Field(
         None,
-        description="The linter's warnings on the document, such as a write tool with no undo and\nno approval, or an irreversible tool that the policy allows\n",
+        description="The linter's warnings on the document, such as a verdict that is not enforced yet,\na write tool with no undo and no approval, or an irreversible tool that the policy\nallows\n",
     )
 
 
