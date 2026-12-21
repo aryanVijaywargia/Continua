@@ -558,6 +558,7 @@ func TestWarnings(t *testing.T) {
 		{rule(`"effect": "read"`), nil},
 		{rule(`"verdict": "allow"`), []string{noUndo + " servers.s.tools[0]"}},
 		{rule(`"undo": {"manual": "a"}`), nil},
+		{rule(`"effect": "read", "undo": "irreversible"`), []string{noEffect + " servers.s.tools[0].undo"}},
 		{rule(`"undo": "irreversible"`), []string{irreversible + " servers.s.tools[0]"}},
 		{rule(`"effect": "read", "ignore_args": ["$.a"]`), []string{noEffect + " servers.s.tools[0].ignore_args"}},
 		{rule(`"effect": "read", "idempotent": true, ` + when), []string{noEffect + " servers.s.tools[0].idempotent"}},

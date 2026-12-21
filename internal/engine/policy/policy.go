@@ -7,9 +7,9 @@
 // comes from the default of the server, then from defaults, then from the built-in default:
 // allow, write, 24h, deny.
 //
-// Two parts of a document work today: ignore_args of the rules of the server sdk, and
-// idempotent (internal/engine/calls). Nothing enforces a verdict, an effect or a timeout yet
-// (#595), and nothing runs an undo (#341).
+// Three parts of a document work today: ignore_args of the rules of the server sdk, idempotent
+// (internal/engine/calls), and undo, which is filled and stored when a write completes (Undo).
+// Nothing enforces a verdict, an effect or a timeout yet (#595), and nothing runs an undo (#602).
 //
 // # What cannot be evaluated
 //
@@ -25,7 +25,8 @@
 // Parse is strict: each unknown field, operator or value is a Problem that says where it is.
 // Load reads a stored version, which can come from another continua. It fails for a document
 // that it cannot read. A problem in one server fails the calls of this server, and a problem in
-// one rule the calls that the rule names. A call never skips a rule that it cannot read.
+// one rule the calls that the rule names. A call never skips a rule that it cannot read. A
+// problem in an undo fails no call: a user then has to undo the write by hand.
 package policy
 
 import (
@@ -140,7 +141,10 @@ type Rule struct {
 	effect journal.StepEffect
 	match  patterns
 	when   *condition
-	// err has the problems of the rule.
+	// undo is Undo as Parse read it, or nil, and undoErr has its problems.
+	undo    *undoDeclaration
+	undoErr error
+	// err has the problems of the rule, without those of its undo.
 	err error
 }
 
