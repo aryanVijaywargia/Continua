@@ -71,6 +71,12 @@ type Index struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
+	// capMu makes one step of a check of the daily cap, and one of the end of a request, which
+	// moves its tokens from reserved to the store. So a check counts each request once.
+	capMu sync.Mutex
+	// reserved is the estimate of the tokens of the requests that run.
+	reserved int64
+
 	mu sync.Mutex
 	// projects holds each project that had a semantic query, until its settings change.
 	projects map[uuid.UUID]*project
@@ -79,8 +85,6 @@ type Index struct {
 	asking   map[queryKey]*queryVector
 	queries  []*queryVector
 	sweeping bool
-	// reserved is the estimate of the tokens of the requests that run.
-	reserved int64
 	// waits holds, for each base URL, the time until which the server asked to wait.
 	waits map[string]time.Time
 }
@@ -254,39 +258,32 @@ func (x *Index) embedQuery(key queryKey, e *ai.Embedder) (vector []float32, err 
 // stores its tokens.
 func (x *Index) embed(
 	ctx context.Context, projectID uuid.UUID, e *ai.Embedder, texts []string, query bool,
-) ([][]float32, error) {
-	size := 0
-	for _, text := range texts {
-		size += len(text)
-	}
-	tokens := llm.EmbedTokens(int64(size))
+) (vectors [][]float32, err error) {
 	x.mu.Lock()
 	wait := time.Until(x.waits[e.BaseURL])
-	x.reserved += tokens
-	reserved := x.reserved
 	x.mu.Unlock()
-	defer func() {
-		x.mu.Lock()
-		x.reserved -= tokens
-		x.mu.Unlock()
-	}()
 	if wait > 0 {
 		return nil, fmt.Errorf("%w: %w", ai.ErrProvider, &llm.APIError{
 			StatusCode: http.StatusTooManyRequests, Message: "the server asked to wait", RetryAfter: wait,
 		})
 	}
-	if err := x.models.CheckEmbed(ctx, projectID, e, reserved); err != nil {
+	size := 0
+	for _, text := range texts {
+		size += len(text)
+	}
+	tokens := llm.EmbedTokens(int64(size))
+	if err := x.reserve(ctx, projectID, e, tokens); err != nil {
 		return nil, err
 	}
-
-	embedding, err := e.Embed(ctx, texts, query)
-	if embedding.Tokens > 0 {
+	var embedding llm.Embedding
+	defer func() {
 		// The provider counts the tokens now, so a stop of the server does not lose them.
-		usage := store.AIUsage{Day: ai.Today(), Provider: e.ProviderName, Model: e.Name, InputTokens: int64(embedding.Tokens)}
-		if err := x.store.AddAIUsage(context.WithoutCancel(ctx), &usage); err != nil {
-			return nil, fmt.Errorf("store the token usage: %w", err)
+		if storeErr := x.settle(context.WithoutCancel(ctx), e, tokens, int64(embedding.Tokens)); storeErr != nil {
+			vectors, err = nil, storeErr
 		}
-	}
+	}()
+
+	embedding, err = e.Embed(ctx, texts, query)
 	if err != nil {
 		if wait := apiError(err).RetryAfter; wait > 0 {
 			x.mu.Lock()
@@ -296,6 +293,33 @@ func (x *Index) embed(
 		return nil, fmt.Errorf("%w: %w", ai.ErrProvider, err)
 	}
 	return embedding.Vectors, nil
+}
+
+// reserve checks that the settings and the daily cap allow a request of about tokens tokens,
+// and reserves them until settle.
+func (x *Index) reserve(ctx context.Context, projectID uuid.UUID, e *ai.Embedder, tokens int64) error {
+	x.capMu.Lock()
+	defer x.capMu.Unlock()
+	if err := x.models.CheckEmbed(ctx, projectID, e, x.reserved+tokens); err != nil {
+		return err
+	}
+	x.reserved += tokens
+	return nil
+}
+
+// settle ends a request that reserved tokens, and stores the tokens that it used.
+func (x *Index) settle(ctx context.Context, e *ai.Embedder, reserved, used int64) error {
+	x.capMu.Lock()
+	defer x.capMu.Unlock()
+	x.reserved -= reserved
+	if used <= 0 {
+		return nil
+	}
+	usage := store.AIUsage{Day: ai.Today(), Provider: e.ProviderName, Model: e.Name, InputTokens: used}
+	if err := x.store.AddAIUsage(ctx, &usage); err != nil {
+		return fmt.Errorf("store the token usage: %w", err)
+	}
+	return nil
 }
 
 // LastError returns the error that stopped the last pass of the project, or nil.

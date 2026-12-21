@@ -360,6 +360,54 @@ func TestParallelQueriesShareTheDailyCap(t *testing.T) {
 	assert.Equal(t, int64(3), w.tokens(t))
 }
 
+// models runs a function before each check of the daily cap.
+type models struct {
+	*ai.Service
+	beforeCheck func()
+}
+
+func (m models) CheckEmbed(ctx context.Context, projectID uuid.UUID, e *ai.Embedder, tokens int64) error {
+	m.beforeCheck()
+	return m.Service.CheckEmbed(ctx, projectID, e, tokens)
+}
+
+// The daily cap counts a request once, also when the request ends while the index checks
+// another one: its tokens are then either reserved or stored.
+func TestARequestThatEndsDuringACheckCountsOnce(t *testing.T) {
+	w := newWorld(t)
+	require.NoError(t, w.service.Update(context.Background(), w.project, ai.Update{DailyTokenCap: testutil.Ptr(int64(2))}))
+	arrived, release := make(chan struct{}, 2), make(chan struct{})
+	w.server.Answer(func(*llmtest.EmbedRequest) int {
+		arrived <- struct{}{}
+		<-release
+		return http.StatusOK
+	})
+	checks := 0
+	index := New(w.store, models{w.service, func() {
+		if checks++; checks != 2 {
+			return
+		}
+		close(release)
+		// Time for the first request to store its tokens, if the check does not stop that.
+		for end := time.Now().Add(200 * time.Millisecond); w.tokens(t) == 0 && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+	}})
+	t.Cleanup(index.Stop)
+	embedder, err := w.service.Embedder(context.Background(), w.project)
+	require.NoError(t, err)
+	first := make(chan error, 1)
+	go func() {
+		_, err := index.queryVector(context.Background(), w.project, &embedder, "q1")
+		first <- err
+	}()
+	<-arrived
+	_, err = index.queryVector(context.Background(), w.project, &embedder, "q2")
+	require.NoError(t, err)
+	require.NoError(t, <-first)
+	assert.Equal(t, int64(2), w.tokens(t))
+}
+
 // A document that the model refuses, or has no vector for, does not stop the index. The
 // other documents of its batch get their vectors, and the model does not see it again until
 // its text changes.
