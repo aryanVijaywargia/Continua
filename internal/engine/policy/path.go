@@ -6,23 +6,26 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Path is a path in the arguments of a call: object keys (string) and array indexes (int).
 type Path []any
 
-// A key without quotes has letters, digits, _ and -. With another character, a path would look
-// as if it worked, and name a key that no call has.
+// A key without quotes has ASCII letters, digits, _ and -. With another character, a path would
+// look as if it worked, and name a key that no call has.
 var (
-	pathKey   = regexp.MustCompile(`^\.([\pL\pM\pN_-]+)`)
+	pathKey   = regexp.MustCompile(`^\.([A-Za-z0-9_-]+)`)
 	pathIndex = regexp.MustCompile(`^\[(0|[1-9]\d*)\]`)
 )
 
 // ParsePath parses the small JSONPath subset of the policy: "$" and then ".key", "[n]" or
 // ["key"], at least once, such as "$.meta.request_id" or "$.items[0].nonce". The key in quotes
-// is a JSON string, for a key with a dot, a space or another character.
+// is a JSON string, for a key with a dot, a space or another character. A character that nobody
+// can see is refused there too: it needs its JSON escape.
 func ParsePath(text string) (Path, error) {
 	rest, ok := strings.CutPrefix(text, "$")
+	ok = ok && !strings.ContainsFunc(text, invisible)
 	var p Path
 	for ok && rest != "" {
 		if key := pathKey.FindStringSubmatch(rest); key != nil {
@@ -38,9 +41,15 @@ func ParsePath(text string) (Path, error) {
 	}
 	if !ok || len(p) == 0 {
 		return nil, fmt.Errorf(`%q is not an argument path such as $.key, $.list[0] or $["a key"]. `+
-			"A key with a character that is no letter, digit, _ or - needs the last form", text)
+			"A key with a character that is not a-z, A-Z, 0-9, _ or - needs the last form, and an invisible character its escape there", text)
 	}
 	return p, nil
+}
+
+// invisible reports whether a reader of the document cannot see the character, or can take it
+// for a space.
+func invisible(r rune) bool {
+	return !unicode.IsPrint(r) || unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
 }
 
 // cutQuotedKey cuts ["key"] from the start of text.

@@ -150,7 +150,9 @@ func TestPathsAndArguments(t *testing.T) {
 		{"$.a[2]", `{"a": [1]}`, unknown},
 		{"$.a.b", `{"a": 1}`, unknown},
 		{"$.a", `{"A": 1}`, unknown},
-		{"$.dry-run_2.é", `{"dry-run_2": {"é": 1}}`, holds},
+		{`$.dry-run_2["é"]`, `{"dry-run_2": {"é": 1}}`, holds},
+		{`$["a\ufe0f"]`, `{"a\ufe0f": 1}`, holds},
+		{`$["a\ufe0f"]`, `{"a": 1}`, unknown},
 		{`$["dry.run"]`, `{"dry.run": 1}`, holds},
 		{`$["dry.run"]`, `{"dry": {"run": 1}}`, unknown},
 		{`$.a["b [c]\"\u00e9"][0].d`, `{"a": {"b [c]\"é": [{"d": 1}]}}`, holds},
@@ -171,7 +173,8 @@ func TestPathsAndArguments(t *testing.T) {
 func TestParsePathRefuses(t *testing.T) {
 	t.Parallel()
 	for _, invalid := range []string{"", "$", "a", "$.", "$..a", "$a", "$[]", "$[-1]", "$[x]", "$[1", "$.a[1]b", "$.*", "$.a[*]", "$['a']",
-		"$.force ", " $.force", `$."dry.run"`, "$.'force'", "$.opts*", "$.a]", "$.a b", "$.a\u200b", "$.a$b", "$.a|b", "$[01]", "$[+1]", "$[-0]", "$[ 1]", "$[1 ]",
+		"$.force ", " $.force", `$."dry.run"`, "$.'force'", "$.opts*", "$.a]", "$.a b", "$.a\u200b", "$.force\ufe0f", "$.force\u3164", "$.é", "$.e\u0301", "$[\"force\ufe0f\"]", "$[\"force\u3164\"]", "$[\"a\u200b\"]", "$[\"a\u00a0b\"]",
+		"$.a$b", "$.a|b", "$[01]", "$[+1]", "$[-0]", "$[ 1]", "$[1 ]",
 		"$[99999999999999999999]", `$["a"`, `$["a]`, `$["a"b]`, `$["a" ]`, `$[ "a"]`, `$["a\q"]`, `$["a","b"]`, `$.["a"]`, `$["a"]b`} {
 		_, err := policy.ParsePath(invalid)
 		assert.Error(t, err, invalid)

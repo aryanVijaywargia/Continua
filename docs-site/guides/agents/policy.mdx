@@ -79,13 +79,14 @@ each call is allowed and recorded. The rules of SDK tools are under the server `
 | `matches` | A pattern as in `match`, for a string argument |
 | `exists` | true (the default) or false. An argument that is null exists |
 
-`path` is an argument such as `$.base` or `$.items[0].id`. A key with another character than
-letters, digits, `_` and `-` needs brackets and quotes: `'$["dry.run"]'`.
+`path` is an argument such as `$.base` or `$.items[0].id`. A key with a character other
+than `a-z`, `A-Z`, `0-9`, `_` and `-` needs brackets and quotes: `'$["dry.run"]'`. Write an
+invisible character there as its JSON escape.
 
 When the call does not have the argument, or has it with another type (`"100"` for `100`),
 the comparison cannot be evaluated, also with `!=` and `not_in`. Then the call gets the
 strictest of the results with and without the rule. So a missing `base` needs an approval in the
-example above. When several results wait for an approval, one with `on_timeout: deny` wins, with
-the shortest `gate_timeout`. When all have `on_timeout: allow`, the longest one counts.
+example above. When several results wait for an approval, those with `on_timeout: deny` win, and
+the shortest `gate_timeout` of these counts. When all have `on_timeout: allow`, the longest one counts.
 
 To test for an argument first, put `exists` and the comparison in one `all`.

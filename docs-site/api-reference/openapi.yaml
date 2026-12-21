@@ -9435,8 +9435,9 @@ components:
         The first rule of the server whose `match` names the tool and whose `when` holds wins.
 
         A comparison is `{path, op, value}`. `path` is `$` with `.key`, `[index]` or `["key"]`
-        parts. A key with a character that is no letter, digit, `_` or `-` needs the form with
-        quotes, such as `$["dry.run"]`. The ops are:
+        parts. A key with a character that is not `a-z`, `A-Z`, `0-9`, `_` or `-` needs the form
+        with quotes, such as `$["dry.run"]`. The key there is a JSON string, in which an invisible
+        character needs its escape. The ops are:
 
         - `==`, `!=`: `value` is a string, a number or a boolean.
         - `>`, `>=`, `<`, `<=`: `value` is a number. Numbers of any size are compared exactly.
@@ -9448,8 +9449,8 @@ components:
         have the path (`exists` can), or have a value of another type than `value` there. When a
         `when` depends on such a comparison, the call gets the strictest of the results with and
         without the rule: `deny` before `require_approval` before `allow`, and `write` before
-        `read`. Of the approvals, `on_timeout: deny` with the shortest wait is the strictest, and
-        when all have `on_timeout: allow`, the longest wait.
+        `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
+        counts. When all have `on_timeout: allow`, the longest wait counts.
     Policy:
       type: object
       required:

@@ -32,6 +32,14 @@ func TestTheWaitOfARuleThatMayApply(t *testing.T) {
 		{"a long wait that allows", `"require_approval", "gate_timeout": "1s", "on_timeout": "allow"`, []string{rule(approve, "24h", allow)}, "require_approval 24h0m0s allow"},
 		{"waits that deny", `"require_approval", "gate_timeout": "24h"`, []string{rule(approve, "1s", deny)}, "require_approval 1s deny"},
 		{
+			"a short wait that allows does not end a longer one that denies", `"require_approval", "gate_timeout": "24h", "on_timeout": "deny"`,
+			[]string{rule(approve, "1s", allow)}, "require_approval 24h0m0s deny",
+		},
+		{
+			"the shortest of the waits that deny", `"require_approval", "gate_timeout": "3h", "on_timeout": "deny"`,
+			[]string{rule(approve, "1h", allow), rule(approve, "2h", deny)}, "require_approval 2h0m0s deny",
+		},
+		{
 			"the longest wait before one that denies does not count", `"require_approval", "gate_timeout": "2h", "on_timeout": "deny"`,
 			[]string{rule(approve, "48h", allow), rule(approve, "3h", allow)}, "require_approval 2h0m0s deny",
 		},
@@ -126,8 +134,8 @@ func TestTheDecisionIsTheStrictestOfAllTheResults(t *testing.T) {
 			waiting := slices.DeleteFunc(slices.Clone(results), func(m modelRule) bool { return m.verdict != "require_approval" })
 			slices.SortFunc(waiting, func(a, b modelRule) int { return int(a.timeout - b.timeout) })
 			want.timeout = waiting[len(waiting)-1].timeout
-			if slices.ContainsFunc(waiting, func(m modelRule) bool { return m.onTimeout == "deny" }) {
-				want.onTimeout, want.timeout = "deny", waiting[0].timeout
+			if first := slices.IndexFunc(waiting, func(m modelRule) bool { return m.onTimeout == "deny" }); first >= 0 {
+				want.onTimeout, want.timeout = "deny", waiting[first].timeout
 			}
 		}
 		if !assert.Equal(t, want, got, doc) {

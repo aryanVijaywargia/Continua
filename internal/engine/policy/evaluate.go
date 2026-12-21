@@ -105,9 +105,10 @@ var strictness = map[Verdict]int{VerdictAllow: 0, VerdictRequireApproval: 1, Ver
 // the strictest verdict with its rule, and a write when one of them is a write. A possible rule
 // is the rule of the result only when its verdict is stricter than those before it.
 //
-// The wait combines the decisions that wait, all of them together. When one of them denies
-// after its wait, the result does too, after the shortest wait. When all of them allow, the
-// call would run after the wait without an approval, so the longest wait is the strictest.
+// The wait combines the decisions that wait, all of them together. When some of them deny after
+// their wait, the result does too, after the shortest wait of these: the others do not stop an
+// approval that comes later. When all of them allow, the call would run after the wait without
+// an approval, so the longest wait is the strictest.
 func strictest(certain Decision, possible []Decision) Decision {
 	result := certain
 	for i := range possible {
@@ -122,21 +123,16 @@ func strictest(certain Decision, possible []Decision) Decision {
 	if result.Verdict != VerdictRequireApproval {
 		return result
 	}
-	var waits []time.Duration
-	result.OnTimeout = journal.GateTimeoutAllow
+	waits := map[journal.GateTimeoutAction][]time.Duration{}
 	for _, d := range append(possible, certain) {
-		if d.Verdict != VerdictRequireApproval {
-			continue
-		}
-		waits = append(waits, d.GateTimeout)
-		if d.OnTimeout == journal.GateTimeoutDeny {
-			result.OnTimeout = journal.GateTimeoutDeny
+		if d.Verdict == VerdictRequireApproval {
+			waits[d.OnTimeout] = append(waits[d.OnTimeout], d.GateTimeout)
 		}
 	}
-	if result.OnTimeout == journal.GateTimeoutDeny {
-		result.GateTimeout = slices.Min(waits)
+	if denies := waits[journal.GateTimeoutDeny]; len(denies) > 0 {
+		result.GateTimeout, result.OnTimeout = slices.Min(denies), journal.GateTimeoutDeny
 	} else {
-		result.GateTimeout = slices.Max(waits)
+		result.GateTimeout, result.OnTimeout = slices.Max(waits[journal.GateTimeoutAllow]), journal.GateTimeoutAllow
 	}
 	return result
 }
