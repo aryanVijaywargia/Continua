@@ -164,6 +164,7 @@ describe('compareRuns', () => {
     ['a model call that missed the replay set', { kind: 'model', diverged: true }, [], 'missed'],
     ['other arguments of the same step', { step_key: 'b(1)#1' }, [], 'arguments'],
     ['a later pass with other arguments', { step_key: 'b(1)#1', args_hash: 'b(1)', diverged: true, resumed: true }, [], 'arguments'],
+    ['a read that a later pass ran again with other arguments', { step_name: 'b', effect: 'read', diverged: true, attempt: 2 }, [], 'arguments'],
   ] as const)('marks %s', (_name, overrides, gates, divergence) => {
     const rows = compareRuns(
       source(['a(1)#1', 'b(1)#1']),
@@ -198,16 +199,48 @@ describe('compareRuns', () => {
     expect(show(rows)).toEqual(['1:1', '-:2', '2:-', '3:-']);
   });
 
-  it('waits for a source run that still runs before it calls a step extra', () => {
+  it('marks a call that only the fork made, also while the source run is open', () => {
     const steps = [replayed(1, 'a(1)#1', 1), live(2, 'b(1)#1')];
+    const extra = ['1:1', '-:2 only_fork'];
 
-    expect(show(compareRuns(source(['a(1)#1'], RUNNING), fork(steps)))).toEqual(['1:1', '-:2']);
-    // The source run did something else already.
+    expect(show(compareRuns(source(['a(1)#1'], RUNNING), fork(steps)))).toEqual(extra);
+    expect(show(compareRuns(source(['a(1)#1'], RUNNING), fork(steps, RUNNING)))).toEqual(extra);
     expect(show(compareRuns(source(['a(1)#1', 'c(1)#1'], RUNNING), fork(steps, RUNNING)))).toEqual([
-      '1:1',
-      '-:2 only_fork',
+      ...extra,
       '2:-',
     ]);
+  });
+
+  it('gives every step of both runs exactly one row, in the order of the fork', () => {
+    let seed = 1;
+    const random = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const statuses = ['completed', 'failed', 'abandoned', 'superseded', 'awaiting_gate'] as const;
+    const randomSteps = (runId: string, sourceLength = 0) =>
+      Array.from({ length: random(12) }, (_, index) =>
+        step(runId, index + 1, `call(${random(3)})#${random(4) + 1}`, {
+          kind: random(8) === 0 ? 'undo' : 'mcp',
+          status: statuses[random(statuses.length)],
+          diverged: random(4) === 0,
+          // Also a seq that another step served, and one that the source run does not have.
+          ...(sourceLength && random(2)
+            ? { source: { run_id: SOURCE_ID, seq: random(sourceLength + 2) + 1 } }
+            : {}),
+        })
+      );
+
+    for (let round = 0; round < 1000; round++) {
+      const recorded = run(SOURCE_ID, randomSteps(SOURCE_ID), random(2) ? RUNNING : {});
+      const made = fork(randomSteps(FORK_ID, recorded.steps.length), random(2) ? RUNNING : {});
+      const rows = compareRuns(recorded, made);
+
+      expect(rows.flatMap((row) => row.fork ?? [])).toEqual(made.steps);
+      expect(
+        rows.flatMap((row) => row.source ?? []).sort((a, b) => a.seq - b.seq)
+      ).toEqual(recorded.steps);
+    }
   });
 
   it('aligns every step of a long run', () => {

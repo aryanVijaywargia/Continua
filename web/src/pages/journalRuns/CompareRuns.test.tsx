@@ -93,7 +93,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 function serve(
   runs: RunDetail[],
   costs: Record<string, number | undefined> = {},
-  spansOf?: (run: RunDetail) => Response
+  spansOf?: (run: RunDetail) => Response | Promise<Response>
 ) {
   const platform = buildFetchHandler();
   fetchMock.mockImplementation(async (input: RequestInput, init?: RequestInit) => {
@@ -191,16 +191,20 @@ describe('the compare view of a run and its fork', () => {
     await waitFor(() => expect(stat('New cost of replayed steps')).toHaveTextContent('not known'));
   });
 
-  it('says "not called yet" while the fork runs, and "not in this run" once it ended', async () => {
+  it('says "not called so far" while the fork runs, and "not in this run" once it ended', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const steps = FORK.steps.slice(0, 2);
-    const runs = [SOURCE, { ...FORK, ...RUNNING, steps }];
+    const lastCall = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    const runs = [SOURCE, { ...FORK, ...RUNNING, steps, last_call_at: lastCall }];
     serve(runs);
 
     renderTraceRoutes([URL_OF_FORK]);
-    expect((await findRows())[2]).toHaveTextContent(/3 github\/merge.*Not called yet/);
-    expect(screen.getByText(/No divergence so far. The fork still runs/)).toBeInTheDocument();
-    expect(stat('Not called yet by the fork')).toHaveTextContent('1');
+    expect((await findRows())[2]).toHaveTextContent(/3 github\/merge.*Not called so far/);
+    const summary = screen.getByRole('region', { name: 'First divergence' });
+    expect(summary).toHaveTextContent('No divergence so far. The fork is still open.');
+    expect(summary).toHaveTextContent('The fork has not made every call of the source run.');
+    expect(summary).toHaveTextContent('Its last call was 3h ago.');
+    expect(stat('Not called so far by the fork')).toHaveTextContent('1');
 
     runs[1] = { ...FORK, steps };
     await act(() => vi.advanceTimersByTimeAsync(5000));
@@ -209,6 +213,70 @@ describe('the compare view of a run and its fork', () => {
     expect(rows[2]).toHaveTextContent('The fork ended without this call. The original also did this.');
     expect(rows[3]).toHaveTextContent('Not in this run');
     expect(screen.getByText(/First divergence at source step 3/)).toBeInTheDocument();
+    expect(screen.queryByText(/has not made every call/)).not.toBeInTheDocument();
+  });
+
+  it('marks an extra write of the fork while the source run is still open', async () => {
+    const source = { ...SOURCE, ...RUNNING, steps: SOURCE.steps.slice(0, 2) };
+    serve([source, FORK]);
+
+    const { unmount } = renderTraceRoutes([URL_OF_FORK]);
+    const rows = await findRows();
+
+    expect(rows[2]).toHaveTextContent('First divergence: The source run has not made this call.');
+    expect(rows[3]).toHaveTextContent(/Not called so far.*3 github\/close_issue/);
+    expect(screen.queryByText(/No divergence/)).not.toBeInTheDocument();
+    unmount();
+
+    serve([source, { ...FORK, steps: FORK.steps.slice(0, 2) }]);
+    renderTraceRoutes([URL_OF_FORK]);
+    expect(
+      await screen.findByText('No divergence so far. The source run is still open.')
+    ).toBeInTheDocument();
+  });
+
+  it('says why a divergence gate held a write that the source run has too', async () => {
+    const source = { ...SOURCE, steps: [step(SOURCE_ID, 1, 'merge', { status: 'in_doubt' })] };
+    const held = step(FORK_ID, 1, 'merge', { status: 'awaiting_gate', diverged: true });
+    const gate = { kind: 'divergence', run_id: FORK_ID, seq: 1 } as RunDetail['gates'][number];
+    serve([source, { ...FORK, ...RUNNING, steps: [held], gates: [gate] }]);
+
+    renderTraceRoutes([URL_OF_FORK]);
+
+    expect((await findRows())[0]).toHaveTextContent(
+      'The replay set has no recorded result for this write, so a divergence gate held it.'
+    );
+  });
+
+  it('keeps a row open, and its known costs, when a poll brings the step of the fork', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const runs = [SOURCE, { ...FORK, ...RUNNING, steps: FORK.steps.slice(0, 1) }];
+    let hold = false;
+    serve(runs, {}, (run) =>
+      hold && run.id === FORK_ID
+        ? new Promise<Response>(() => {})
+        : jsonResponse({
+            spans: run.steps.map(({ span_id }) => createSpan({ span_id, cost_usd: 0 })),
+          })
+    );
+    renderTraceRoutes([URL_OF_FORK]);
+    await waitFor(() => expect(stat('New cost of replayed steps')).toHaveTextContent('$0'));
+    await user.click(
+      screen.getByRole('button', { name: 'Arguments and results of source step 2' })
+    );
+
+    hold = true;
+    runs[1] = { ...FORK, ...RUNNING, steps: FORK.steps.slice(0, 2) };
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+
+    expect(
+      screen.getByRole('button', { name: 'Arguments and results of source step 2 and fork step 2' })
+    ).toHaveAttribute('aria-expanded', 'true');
+    expect(stat('New cost of replayed steps')).toHaveTextContent('…');
+    const rows = await findRows();
+    expect(rows[0]).toHaveTextContent('replays step 1 · new cost $0');
+    expect(rows[1]).toHaveTextContent('replays step 2 · new cost …');
   });
 
   it('says that a fork made the same calls, and that an armed fork has none', async () => {
@@ -240,7 +308,7 @@ describe('the compare view of a run and its fork', () => {
 
     expect(await findRows()).toHaveLength(100);
     expect(stat('In both runs')).toHaveTextContent('249');
-    expect(stat('Not called yet by the fork')).toHaveTextContent('1');
+    expect(stat('Not called so far by the fork')).toHaveTextContent('1');
     expect(screen.getByText('Showing 1-100 of 251')).toBeInTheDocument();
     expect(screen.queryByText(/^First divergence: /)).not.toBeInTheDocument();
 
@@ -249,6 +317,7 @@ describe('the compare view of a run and its fork', () => {
     expect(router.state.location.search).toContain('offset=200&limit=100');
     expect(await screen.findByText(/^First divergence: The replay set has no/)).toBeInTheDocument();
     expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toHaveAttribute('id', 'first-divergence');
   });
 
   it('shows the arguments and results of a row, and a value that retention removed', async () => {

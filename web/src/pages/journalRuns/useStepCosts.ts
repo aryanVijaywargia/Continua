@@ -9,11 +9,15 @@ function costsBySpan({ spans }: SpanList): ReadonlyMap<string, number> {
 
 const NO_COSTS: ReadonlyMap<string, number> = new Map();
 
-/**
- * The recorded cost of the run's steps by span id, from the spans of its trace. It is undefined
- * while the spans load, and empty when they do not load.
- */
-export function useStepCosts(run: RunDetail, projectId: string | undefined) {
+/** The recorded costs of the steps of a run by span id, and whether more of them can come. */
+export interface StepCosts {
+  bySpan: ReadonlyMap<string, number>;
+  /** The spans load. bySpan can have the costs of the steps before. */
+  loading: boolean;
+}
+
+/** The recorded cost of the run's steps, from the spans of its trace. */
+export function useStepCosts(run: RunDetail, projectId: string | undefined): StepCosts {
   const query = useQuery({
     // The server writes the span of a step with the step, so new steps are new costs.
     queryKey: ['run-step-costs', run.trace_id, run.steps.length, run.ended_at ?? null],
@@ -21,5 +25,8 @@ export function useStepCosts(run: RunDetail, projectId: string | undefined) {
     placeholderData: keepPreviousData,
     select: costsBySpan,
   });
-  return query.data ?? (query.error ? NO_COSTS : undefined);
+  return {
+    bySpan: query.data ?? NO_COSTS,
+    loading: query.isPending || query.isPlaceholderData,
+  };
 }

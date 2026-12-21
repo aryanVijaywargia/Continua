@@ -11,28 +11,45 @@ import { JsonViewer } from '../../components/JsonViewer';
 import { PaginationControls } from '../../components/PaginationControls';
 import { PageHeaderStats } from '../../components/ui/PageHeader';
 import { StatusPill } from '../../components/ui/StatusPill';
-import { formatCost } from '../../utils/format';
+import { formatCost, formatRelativeTime } from '../../utils/format';
 import { PAGE_SIZE_OPTIONS, normalizeUiPageSize } from '../../utils/pagination';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { plural } from '../engineRuns/engineRunsView';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ArgumentDiffTable } from './ArgumentDiffTable';
-import { compareRuns, replayedCost, type CompareRow, type Divergence } from './compareRuns';
+import {
+  compareRuns,
+  isAgentCall,
+  replayedCost,
+  type CompareRow,
+  type Divergence,
+} from './compareRuns';
 import { runStepName } from './journalRunsView';
 import { RunStepSummary } from './RunStepParts';
 import { usePayloadValue } from './usePayloadValue';
-import { useStepCosts } from './useStepCosts';
+import { useStepCosts, type StepCosts } from './useStepCosts';
 
 const FIRST_DIVERGENCE_ID = 'first-divergence';
 const COMPARE_PAGE_SIZE = 100;
 
 const DIVERGENCE_REASONS: Record<Divergence, string> = {
-  gate: 'The recording does not have this write, so a divergence gate held it.',
+  gate: 'The replay set has no recorded result for this write, so a divergence gate held it.',
   missed: 'The replay set has no recorded result for this call, so it ran live.',
   arguments: 'The fork made this call with other arguments.',
   only_fork: 'The source run did not make this call.',
   only_source: 'The fork ended without this call. The original also did this.',
 };
+
+function divergenceReason(divergence: Divergence, source: RunDetail): string {
+  return divergence === 'only_fork' && !source.ended_at
+    ? 'The source run has not made this call.'
+    : DIVERGENCE_REASONS[divergence];
+}
+
+/** The steps of a row, by names that stay the same when the row gets or loses a pair. */
+function stepIds({ fork, source }: CompareRow): string[] {
+  return [...(fork ? [`fork:${fork.seq}`] : []), ...(source ? [`source:${source.seq}`] : [])];
+}
 
 const tagClass = 'rounded-[3px] border border-line-strong px-1.5 py-px text-[11px] text-fg-2';
 
@@ -65,14 +82,23 @@ export function RunComparison({
   const firstDivergence = rows.findIndex((row) => row.divergence);
   const visible = rows.slice(offset, offset + limit);
   const replayed = fork.steps.filter((step) => step.source);
+  // The steps whose rows are open. A row stays open when a poll changes the pair of its step.
+  const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (ids: string[], open: boolean) =>
+    setOpenSteps((current) => {
+      const next = new Set(current);
+      ids.forEach((id) => (open ? next.add(id) : next.delete(id)));
+      return next;
+    });
 
-  // A link to the first divergence scrolls to it once, and not again on a poll.
-  const wantsDivergence = location.hash === `#${FIRST_DIVERGENCE_ID}` && firstDivergence >= 0;
+  // A link to the first divergence moves the view and the focus there once, never on a poll.
   useEffect(() => {
-    if (wantsDivergence) {
-      document.getElementById(FIRST_DIVERGENCE_ID)?.scrollIntoView({ block: 'center' });
+    if (location.hash === `#${FIRST_DIVERGENCE_ID}`) {
+      const row = document.getElementById(FIRST_DIVERGENCE_ID);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: 'center' });
     }
-  }, [wantsDivergence, location.key]);
+  }, [location.hash, location.key]);
 
   const pageAt = (nextOffset: number, nextLimit = limit, hash = ''): To => {
     const next = new URLSearchParams(location.search);
@@ -88,13 +114,13 @@ export function RunComparison({
           { label: 'In both runs', value: rows.filter((row) => row.source && row.fork).length },
           { label: 'Only in the fork', value: rows.filter((row) => !row.source).length },
           {
-            label: fork.ended_at ? 'Only in the source' : 'Not called yet by the fork',
+            label: fork.ended_at ? 'Only in the source' : 'Not called so far by the fork',
             value: rows.filter((row) => !row.fork).length,
           },
           { label: 'Replayed steps', value: replayed.length },
           {
             label: 'New cost of replayed steps',
-            value: forkCosts ? newCostText(replayedCost(fork, forkCosts)) : '…',
+            value: newCostText(replayedCost(fork, forkCosts.bySpan), forkCosts.loading),
           },
         ]}
       />
@@ -105,7 +131,10 @@ export function RunComparison({
           `#${FIRST_DIVERGENCE_ID}`
         )}
         fork={fork}
+        nowMs={nowMs}
         row={rows[firstDivergence]}
+        source={source}
+        waiting={!fork.ended_at && rows.some((row) => !row.fork && row.source && isAgentCall(row.source))}
       />
       {rows.length === 0 ? (
         <p className="m-0 text-fg-2">Neither run has made a call yet.</p>
@@ -123,15 +152,17 @@ export function RunComparison({
           <tbody>
             {visible.map((row, index) => (
               <ComparedStep
-                key={`${row.source?.seq ?? ''}:${row.fork?.seq ?? ''}`}
+                key={stepIds(row)[0]}
                 first={offset + index === firstDivergence}
                 fork={fork}
                 forkCosts={forkCosts}
                 nowMs={nowMs}
+                open={stepIds(row).some((id) => openSteps.has(id))}
                 projectId={projectId}
                 row={row}
                 source={source}
                 sourceCosts={sourceCosts}
+                onToggle={(open) => toggle(stepIds(row), open)}
               />
             ))}
           </tbody>
@@ -153,8 +184,11 @@ export function RunComparison({
 }
 
 /** The recorded cost of replayed steps: it is not zero because they are replayed. */
-function newCostText(cost: number | undefined): string {
-  return cost === undefined ? 'not known' : cost === 0 ? '$0' : formatCost(cost);
+function newCostText(cost: number | undefined, loading: boolean): string {
+  if (cost === undefined) {
+    return loading ? '…' : 'not known';
+  }
+  return cost === 0 ? '$0' : formatCost(cost);
 }
 
 function RunHead({ label, path, run }: { label: string; path: string; run: RunDetail }) {
@@ -176,11 +210,18 @@ function RunHead({ label, path, run }: { label: string; path: string; run: RunDe
 function DivergenceSummary({
   firstTo,
   fork,
+  nowMs,
   row,
+  source,
+  waiting,
 }: {
   firstTo: To;
   fork: RunDetail;
+  nowMs: number;
   row: CompareRow | undefined;
+  source: RunDetail;
+  /** The fork is open, and has not made a call of the source run. */
+  waiting: boolean;
 }) {
   const through = fork.replay_through_seq;
   const edited = fork.overrides?.length ?? 0;
@@ -192,19 +233,30 @@ function DivergenceSummary({
           <>
             First divergence at {row.fork ? 'fork' : 'source'} step {step.seq}{' '}
             <span className="font-mono">{runStepName(step)}</span>.{' '}
-            {DIVERGENCE_REASONS[row.divergence]}{' '}
+            {divergenceReason(row.divergence, source)}{' '}
             <Link className="text-accent hover:underline" to={firstTo}>
               Go to the first divergence
             </Link>
           </>
         ) : fork.status === 'armed' ? (
           'No agent has joined this fork yet, so it has no step to compare.'
-        ) : fork.ended_at ? (
+        ) : fork.ended_at && source.ended_at ? (
           'No divergence: the fork made the same calls as its source run.'
         ) : (
-          'No divergence so far. The fork still runs, and can still make the calls that it has not made yet.'
+          `No divergence so far. The ${fork.ended_at ? 'source run' : 'fork'} is still open.`
         )}
       </p>
+      {waiting && fork.status !== 'armed' ? (
+        <p className="m-0 mt-1 text-fg-2">
+          The fork has not made every call of the source run. While it is open, that is not marked
+          as a divergence, because the calls can still come.
+          {fork.last_call_at
+            ? ` Its last call was ${formatRelativeTime(fork.last_call_at, new Date(nowMs))}.`
+            : ''}{' '}
+          Only <code>continua run</code> finishes its run when the agent exits. Any other run stays
+          open, also when its agent is gone, until a client finishes it.
+        </p>
+      ) : null}
       <p className="m-0 mt-1 text-fg-2">
         {through === undefined
           ? 'The fork replays all the steps of its source run'
@@ -223,21 +275,24 @@ function ComparedStep({
   fork,
   forkCosts,
   nowMs,
+  open,
   projectId,
   row,
   source,
   sourceCosts,
+  onToggle,
 }: {
   first: boolean;
   fork: RunDetail;
-  forkCosts: ReadonlyMap<string, number> | undefined;
+  forkCosts: StepCosts;
   nowMs: number;
+  open: boolean;
   projectId?: string;
   row: CompareRow;
   source: RunDetail;
-  sourceCosts: ReadonlyMap<string, number> | undefined;
+  sourceCosts: StepCosts;
+  onToggle: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const seqs = [
     row.source ? `source step ${row.source.seq}` : '',
     row.fork ? `fork step ${row.fork.seq}` : '',
@@ -249,12 +304,12 @@ function ComparedStep({
   return (
     <Fragment>
       {first && row.divergence ? (
-        <tr id={FIRST_DIVERGENCE_ID}>
+        <tr id={FIRST_DIVERGENCE_ID} tabIndex={-1}>
           <td
             colSpan={2}
             className="border-b border-warn-line bg-warn-bg px-2.5 py-1.5 font-medium text-warn"
           >
-            First divergence: {DIVERGENCE_REASONS[row.divergence]}
+            First divergence: {divergenceReason(row.divergence, source)}
           </td>
         </tr>
       ) : null}
@@ -286,7 +341,7 @@ function ComparedStep({
                 </span>
               ) : null}
               {row.divergence && !first ? (
-                <span className="text-warn">{DIVERGENCE_REASONS[row.divergence]}</span>
+                <span className="text-warn">{divergenceReason(row.divergence, source)}</span>
               ) : null}
             </StepCell>
           ) : (
@@ -297,7 +352,7 @@ function ComparedStep({
             aria-expanded={open}
             aria-label={`Arguments and results of ${seqs.join(' and ')}`}
             className="mb-1.5 ml-2 inline-flex items-center gap-1 text-fg-2 hover:text-fg"
-            onClick={() => setOpen(!open)}
+            onClick={() => onToggle(!open)}
           >
             <Chevron aria-hidden="true" className="h-3.5 w-3.5" />
             Arguments and results
@@ -315,11 +370,11 @@ function ComparedStep({
   );
 }
 
-/** A run without the step. While it runs, it can still make the call. */
+/** A run without the step. While it is open, it can still make the call. */
 function AbsentStep({ run }: { run: RunDetail }) {
   return (
     <span className="block px-2.5 py-2 text-fg-3">
-      {run.ended_at ? 'Not in this run' : 'Not called yet'}
+      {run.ended_at ? 'Not in this run' : 'Not called so far'}
     </span>
   );
 }
@@ -334,14 +389,14 @@ function StepCell({
   step,
 }: {
   children: ReactNode;
-  costs: ReadonlyMap<string, number> | undefined;
+  costs: StepCosts;
   nowMs: number;
   projectId?: string;
   run: RunDetail;
   step: RunStep;
 }) {
   const { pathname, search } = useLocation();
-  const cost = costs?.get(step.span_id);
+  const cost = costs.bySpan.get(step.span_id);
   return (
     <>
       <Link
@@ -357,7 +412,7 @@ function StepCell({
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 pb-1.5 text-fg-2">
         {step.source ? (
           <span>
-            replays step {step.source.seq} · new cost {costs ? newCostText(cost) : '…'}
+            replays step {step.source.seq} · new cost {newCostText(cost, costs.loading)}
           </span>
         ) : cost ? (
           // The engine records 0 for a live call too, because it does not know its cost.

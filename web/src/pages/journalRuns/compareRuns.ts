@@ -4,11 +4,13 @@ import type { RunDetail, RunStep } from '../../api/client';
  * Why a row of the comparison is a divergence: the agent of the fork did something else than
  * the agent of the source run.
  *
- * - `gate`: a write of the replay that the recording does not have (a divergence gate).
+ * - `gate`: a write of the replay without a recorded result in the replay set. The source run
+ *   can have the call: in doubt, or after the steps that the fork replays.
  * - `missed`: a read or a model call that the replay set does not have; it ran live.
  * - `arguments`: the same step, or the recorded step that a decision picked, with other
  *   arguments.
- * - `only_fork`: a call after the replay that the source run did not make.
+ * - `only_fork`: a call after the replay that the source run did not make, or has not made while
+ *   it is open. Most runs never end (only `continua run` finishes its run), so this cannot wait.
  * - `only_source`: the fork ended without this call of the source run.
  */
 export type Divergence = 'gate' | 'missed' | 'arguments' | 'only_fork' | 'only_source';
@@ -36,7 +38,7 @@ export function runRelation(fork: RunDetail, sourceId: string | undefined): RunR
 }
 
 /** False for a call that never went upstream, and for a compensation, which no agent calls. */
-function isAgentCall(step: RunStep): boolean {
+export function isAgentCall(step: RunStep): boolean {
   return step.status !== 'abandoned' && step.status !== 'superseded' && step.kind !== 'undo';
 }
 
@@ -96,22 +98,20 @@ export function compareRuns(source: RunDetail, fork: RunDetail): CompareRow[] {
   const divergenceGates = new Set(
     fork.gates.filter((gate) => gate.kind === 'divergence').map((gate) => gate.seq)
   );
-  // While the source run goes on, and the fork made all its calls, its next call can still be
-  // the one that only the fork has.
-  const sourceCanCatchUp = !source.ended_at && !onlySource.some(isAgentCall);
 
   const divergenceOf = (step: RunStep, sourceStep?: RunStep): Divergence | undefined => {
     if (divergenceGates.has(step.seq)) {
       return 'gate';
     }
     if (step.diverged && isAgentCall(step)) {
-      // On a resumed step the flag says that a later pass of the fork changed the arguments.
-      return step.resumed ? 'arguments' : 'missed';
+      // On a step that a later pass of the fork resumed, or ran again, the flag says that this
+      // pass changed the arguments.
+      return step.resumed || step.attempt > 1 ? 'arguments' : 'missed';
     }
     if (sourceStep) {
       return step.args_hash === sourceStep.args_hash ? undefined : 'arguments';
     }
-    return isAgentCall(step) && !sourceCanCatchUp ? 'only_fork' : undefined;
+    return isAgentCall(step) ? 'only_fork' : undefined;
   };
 
   const rows: CompareRow[] = [];
