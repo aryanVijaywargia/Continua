@@ -2422,8 +2422,8 @@ paths:
         is the active version.
 
         A document with an unknown field, operator or value, or with a pattern, a path or a
-        duration that is not valid, gets `400 invalid_policy`. The message names each place. A
-        document over 1 MiB gets `400 invalid_policy` too.
+        duration that is not valid, gets `400 invalid_policy`. The message names each place, and
+        `detail.problems` has them as a list. A document over 1 MiB gets `400 invalid_policy` too.
 
         **Continua does not enforce verdicts yet.** It stores `deny` and `require_approval`,
         and these calls still run, without an approval. Each such verdict has a
@@ -2444,7 +2444,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Policy'
         '400':
-          $ref: '#/components/responses/InvalidRequest'
+          description: The request or the document is not valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyError'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '409':
@@ -9509,6 +9513,41 @@ components:
           description: The `version` of the Policy that the document was made from. 0 when none was stored.
         doc:
           $ref: '#/components/schemas/PolicyDocument'
+    PolicyError:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        detail:
+          $ref: '#/components/schemas/PolicyErrorDetail'
+    PolicyErrorDetail:
+      type: object
+      description: For code `invalid_policy`
+      required:
+        - problems
+      properties:
+        problems:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyProblem'
+    PolicyProblem:
+      type: object
+      required:
+        - place
+        - message
+      properties:
+        place:
+          type: string
+          description: |
+            The place in the document, such as `servers.github.tools[0].when.op`. Empty for the
+            document itself.
+        message:
+          type: string
     PolicyVerdict:
       type: string
       enum:

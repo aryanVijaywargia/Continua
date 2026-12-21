@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -69,7 +70,7 @@ func (s *Server) PutPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	doc, err := policy.Parse(req.Doc)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_policy", err.Error())
+		writeInvalidPolicy(w, err)
 		return
 	}
 	stored, err := policy.Put(r.Context(), engine, *req.BaseVersion, doc)
@@ -78,6 +79,20 @@ func (s *Server) PutPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, policyToAPI(&stored))
+}
+
+// writeInvalidPolicy answers with each problem that Parse found, so that a client can show it at
+// its place.
+func writeInvalidPolicy(w http.ResponseWriter, err error) {
+	out := PolicyError{Code: "invalid_policy", Message: err.Error()}
+	var invalid *policy.InvalidError
+	if errors.As(err, &invalid) {
+		out.Detail = &PolicyErrorDetail{Problems: make([]PolicyProblem, len(invalid.Problems))}
+		for i, p := range invalid.Problems {
+			out.Detail.Problems[i] = PolicyProblem{Place: p.Place, Message: p.Message}
+		}
+	}
+	writeJSON(w, http.StatusBadRequest, out)
 }
 
 // TestPolicy implements ServerInterface.

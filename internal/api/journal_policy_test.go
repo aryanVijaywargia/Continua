@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,6 +97,36 @@ func TestPolicyRequestsThatAreRefused(t *testing.T) {
 		})
 	}
 	assert.Equal(t, int64(1), decodeJSONBody[Policy](t, call(router, http.MethodGet, "/v1/policy", "")).Version, "nothing was stored")
+}
+
+// The console shows each problem at its place, so the answer has them apart from the message.
+func TestARefusedPolicyListsItsProblems(t *testing.T) {
+	t.Parallel()
+	_, router := newEngineServer(t, filepath.Join(t.TempDir(), "continua.db"))
+	rec := call(router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": {"version": 2, "servers": {"a; b": {"tools": [{"verdict": "deny"}]}}}}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	got := decodeJSONBody[PolicyError](t, rec)
+	require.NotNil(t, got.Detail)
+	assert.Equal(t, []PolicyProblem{
+		{Place: "version", Message: "must be 1, the only version of the format"},
+		{Place: `servers["a; b"].tools[0]`, Message: "needs match, the names of its tools"},
+	}, got.Detail.Problems)
+}
+
+// The example that the policy page of the console inserts is a policy that the server takes.
+func TestTheExampleOfThePolicyPage(t *testing.T) {
+	t.Parallel()
+	example, err := os.ReadFile("../../web/src/pages/policy/examplePolicy.json")
+	require.NoError(t, err)
+	_, router := newEngineServer(t, filepath.Join(t.TempDir(), "continua.db"))
+	rec := call(router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": `+string(example)+`}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	for _, w := range *decodeJSONBody[Policy](t, rec).Warnings {
+		assert.Equal(t, policy.WarningVerdictNotEnforced, w.Code, w.Message)
+	}
+	rec = call(router, http.MethodPost, "/v1/policy:test", `{"server": "github", "tool": "merge_pull_request", "args": {"base": "main"}}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, PolicyVerdictRequireApproval, decodeJSONBody[PolicyTestResponse](t, rec).Verdict)
 }
 
 // A stored document that this server cannot read, such as one of a newer continua, is shown
