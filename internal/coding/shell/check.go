@@ -8,7 +8,7 @@ import (
 
 // CheckVersion changes when Check can give another answer for the same command. Counts of
 // two versions cannot be compared.
-const CheckVersion = 7
+const CheckVersion = 8
 
 // Verdict is what the output of a check shows.
 type Verdict string

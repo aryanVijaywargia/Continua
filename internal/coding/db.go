@@ -203,10 +203,7 @@ func (db *DB) finishRemoval(ctx context.Context) error {
 	if settings.RebuildNeeded == 0 {
 		return nil
 	}
-	if err := db.file.Rebuild(ctx); err != nil {
-		return err
-	}
-	return db.write(ctx, func(q *codingsqlite.Queries) error { return q.SetRebuildNeeded(ctx, 0) })
+	return db.file.Rebuild(ctx, func(tx *sql.Tx) error { return db.writeQ.WithTx(tx).SetRebuildNeeded(ctx, 0) })
 }
 
 func flag(set bool) int64 {

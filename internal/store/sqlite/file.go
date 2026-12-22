@@ -273,7 +273,10 @@ func inSQLTx(ctx context.Context, conn *sql.Conn, fn func(*sql.Tx) error) error 
 // Rebuild writes the file again without the content of deleted rows, and empties the WAL, so
 // no byte of a deleted value stays in the file or in its side files. It fails when a reader
 // in another process still needs the WAL after busy_timeout; the caller can try again.
-func (f *File) Rebuild(ctx context.Context) error {
+//
+// Then it runs done in a transaction, before another process can write: what done notes as
+// removed is what this rebuild removed.
+func (f *File) Rebuild(ctx context.Context, done func(*sql.Tx) error) error {
 	return f.withWriteConn(ctx, func(conn *sql.Conn) error {
 		if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
 			return conflictOrErr(fmt.Errorf("rebuild %s: %w", f.path, err))
@@ -285,6 +288,6 @@ func (f *File) Rebuild(ctx context.Context) error {
 		if busy != 0 {
 			return fmt.Errorf("empty the WAL of %s: %w", f.path, ErrInUse)
 		}
-		return nil
+		return inSQLTx(ctx, conn, done)
 	})
 }

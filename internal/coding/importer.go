@@ -154,7 +154,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 	}
 	var todo []work
 	var listErrs error
-	var leftOut []string
+	var leftOut []agentlog.Source
 	total := 0
 	listed := map[string]bool{}
 	for _, history := range im.histories {
@@ -162,7 +162,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		files = slices.DeleteFunc(files, func(file agentlog.File) bool {
 			isDeleted := deleted.Has(&file.Source)
 			if isDeleted && !deleted[file.Source.Key] {
-				leftOut = append(leftOut, file.Source.Key)
+				leftOut = append(leftOut, file.Source)
 			}
 			return isDeleted
 		})
@@ -188,7 +188,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			}
 		}
 	}
-	if err := im.db.rememberDeleted(ctx, leftOut); err != nil {
+	if err := im.db.rememberDeleted(ctx, deleted, leftOut); err != nil {
 		return false, err
 	}
 	if full && listErrs == nil {
