@@ -379,7 +379,8 @@ func (u *Update) command(command *agentlog.Command, start time.Time) error {
 	row := codingsqlite.UpsertCommandParams{
 		Source: u.source.ID, Seq: command.Seq, ErrorClass: orNull(command.ErrorClass),
 		CheckTool: orNull(command.CheckTool), CheckVerdict: orNull(command.CheckVerdict), FeedsPipe: flag(command.FeedsPipe),
-		ReadsOnly: flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
+		CheckByMain: flag(command.CheckByMain),
+		ReadsOnly:   flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
 	}
 	if command.ExitCode != nil {
 		code := int64(*command.ExitCode)

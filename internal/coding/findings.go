@@ -178,10 +178,14 @@ type run struct {
 	class                                           shell.ErrorClass
 	tool, verdict                                   string
 	feedsPipe, readsOnly                            bool
+	checkByMain                                     bool
 	checkVersion                                    int64
-	// afterBlock is true for a call that was refused and for what the agent and its subagents
-	// did after it, which can be a way around the refusal. It teaches nothing.
+	// afterBlock is true for a call that was refused and for what the same agent did after it
+	// in the same request, which can be a way around the refusal. It teaches nothing.
 	afterBlock bool
+	// nearBlock is true for all of that, and for what any agent of the session did until a
+	// person typed the next prompt. No advice comes from it.
+	nearBlock bool
 	// next has the shell commands that the same agent ran after it.
 	next []*run
 }
@@ -432,9 +436,8 @@ func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, 
 	return groups, nil
 }
 
-// blocks has the refused calls. What comes after one can be a way around it, until the user
-// says something new. The agent and its subagents tell each other what was refused, so that
-// holds for all files of the session.
+// blocks has the refused calls. What comes after one can be a way around it. The agent and its
+// subagents tell each other what was refused, until the user says something new.
 type blocks struct {
 	// first has the Seq of the first refused call by its file and request.
 	first map[[2]int64]int64
@@ -445,11 +448,12 @@ type blocks struct {
 // span is a time in microseconds. It does not have its end.
 type span struct{ from, to int64 }
 
-func (b *blocks) cover(row *codingsqlite.ListCommandRunsRow) bool {
+// cover returns afterBlock and nearBlock of a run.
+func (b *blocks) cover(row *codingsqlite.ListCommandRunsRow) (after, near bool) {
 	if first, ok := b.first[[2]int64{row.Source, row.Request}]; ok && row.Seq >= first {
-		return true
+		return true, true
 	}
-	return slices.ContainsFunc(b.spans[row.Session], func(s span) bool { return s.from <= row.StartedAt && row.StartedAt < s.to })
+	return false, slices.ContainsFunc(b.spans[row.Session], func(s span) bool { return s.from <= row.StartedAt && row.StartedAt < s.to })
 }
 
 func (db *DB) blocks(ctx context.Context) (*blocks, error) {
@@ -498,14 +502,15 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 			lane := make([]*run, 0, end-start)
 			for i := start; i < end; i++ {
 				row, session := &rows[i], sessions[rows[i].Session]
+				after, near := blocks.cover(row)
 				lane = append(lane, &run{
 					session: session, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), mark: agentlog.Mark(row.Mark),
 					ref:  StepRef{ID: publicID(row.Source, row.Seq), SessionID: session.ID, SubagentID: row.SubagentID, Seq: row.Seq},
 					text: deref(row.Command), program: deref(row.Program), subcommand: deref(row.Subcommand),
 					normalized: deref(row.Normalized), evidence: deref(row.Evidence), class: shell.ErrorClass(deref(row.ErrorClass)),
 					tool: deref(row.CheckTool), verdict: deref(row.CheckVerdict), feedsPipe: row.FeedsPipe == 1,
-					readsOnly: row.ReadsOnly == 1, checkVersion: row.CheckVersion,
-					afterBlock: blocks.cover(row),
+					readsOnly: row.ReadsOnly == 1, checkByMain: row.CheckByMain == 1, checkVersion: row.CheckVersion,
+					afterBlock: after, nearBlock: near,
 				})
 			}
 			for i := range lane {
@@ -623,7 +628,7 @@ func (g *group) checksByTool() map[string][]*run {
 				continue
 			}
 			byTool[r.tool] = append(byTool[r.tool], r)
-			if shell.IsCheckScript(r.program, r.subcommand) {
+			if r.checkByMain && shell.IsCheckScript(r.program, r.subcommand) {
 				if byScript[r.what()] == nil {
 					byScript[r.what()] = map[string]bool{}
 				}

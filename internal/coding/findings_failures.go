@@ -79,13 +79,16 @@ func (g *group) notSeenAgain(key string, failed, uses []*run) (Finding, bool) {
 	return f, true
 }
 
-// chores are programs that agents run between all other work.
-var chores = []string{"cd", "chmod", "cp", "echo", "export", "git", "kill", "ln", "mkdir", "mv", "pkill", "rm", "sleep", "touch"}
+// chores are programs that agents run between all other work, or to change files.
+var chores = []string{
+	"awk", "cat", "cd", "chmod", "cp", "echo", "export", "find", "git", "kill", "ln", "mkdir", "mv", "perl", "pkill",
+	"printf", "rm", "sed", "sleep", "tee", "touch",
+}
 
 // replaces reports whether the command can do the work of the one that failed. One that only
-// reads, or tidies up, follows every failure.
+// reads, or tidies up, follows every failure, so it has to be the same command with other words.
 func (r *run) replaces(failure *run) bool {
-	return r.program == failure.program || !r.readsOnly && !slices.Contains(chores, r.program)
+	return r.what() == failure.what() || !r.readsOnly && !slices.Contains(chores, r.program)
 }
 
 func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
@@ -98,7 +101,7 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	inSessions := map[string]map[*Session]bool{}
 	for _, failure := range before {
 		for _, next := range failure.next[:min(soon, len(failure.next))] {
-			if failure.afterBlock || next.afterBlock {
+			if failure.nearBlock || next.nearBlock {
 				break
 			}
 			if !next.worked() || !next.replaces(failure) || next.normalized == "" || next.normalized == failure.normalized || !f.counts(next.at) {
@@ -113,10 +116,12 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	}
 	failedSessions := len(sessionsOf(before))
 	usual, places := g.usual(key, &f)
+	elsewhere, others := g.elsewhere(sessionsOf(failed), &f)
 	best, bestSessions := "", 0
 	for _, command := range sortedKeys(worked) {
 		sessions := len(inSessions[command])
-		more := sessions*places >= moreCommon*usual[command]*failedSessions
+		more := sessions*places >= moreCommon*usual[command]*failedSessions &&
+			sessions*others >= moreCommon*elsewhere[command]*failedSessions
 		if sessions >= findingSessions && sessions*2 >= failedSessions && more && sessions > bestSessions {
 			best, bestSessions = command, sessions
 		}
@@ -147,6 +152,32 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	}
 	g.sinceChange(&f, chances, after)
 	return f, true
+}
+
+// elsewhere counts, before the change, in how many of the sessions without the failure each
+// command worked. When there are none, only usual says how common a command is.
+func (g *group) elsewhere(failed map[*Session]bool, f *Finding) (worked map[string]int, others int) {
+	worked = map[string]int{}
+	seen := map[string]map[*Session]bool{"": {}}
+	for _, lane := range g.lanes {
+		for _, r := range lane {
+			if failed[r.session] || !f.counts(r.at) {
+				continue
+			}
+			seen[""][r.session] = true
+			if !r.worked() || r.normalized == "" {
+				continue
+			}
+			if seen[r.normalized] == nil {
+				seen[r.normalized] = map[*Session]bool{}
+			}
+			seen[r.normalized][r.session] = true
+		}
+	}
+	for command, sessions := range seen {
+		worked[command] = len(sessions)
+	}
+	return worked, len(seen[""])
 }
 
 // usual counts, before the change, how often each command worked within the next commands of

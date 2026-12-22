@@ -8,7 +8,7 @@ import (
 
 // CheckVersion changes when Check can give another answer for the same command. Counts of
 // two versions cannot be compared.
-const CheckVersion = 4
+const CheckVersion = 5
 
 // Verdict is what the output of a check shows.
 type Verdict string
@@ -29,6 +29,8 @@ type Result struct {
 	Marked bool
 	// ExitCode is nil when the history does not have it.
 	ExitCode *int
+	// Cut is true when a part of the output is missing. A failure can be in that part.
+	Cut bool
 }
 
 // Check is a test, build, lint or type check.
@@ -41,6 +43,8 @@ type Check struct {
 	FeedsPipe bool
 	// Evidence is the line of the output that shows the failure. It is private text.
 	Evidence string
+	// ByMain is true when the main command of the line is the check.
+	ByMain bool
 }
 
 // tool is a check that this package knows.
@@ -51,7 +55,7 @@ type tool struct {
 	// failed has text that only a failed run prints, the most telling first.
 	failed []*regexp.Regexp
 	// weak has text that a failed run prints at its end, and that other programs print too. It
-	// counts when nothing after it says that the run went well.
+	// counts when no good text, of a run that went well, comes after it.
 	weak, good *regexp.Regexp
 	// passed has text that only a run without a failure prints. A tool that says nothing then
 	// has none.
@@ -112,7 +116,7 @@ var tools = []tool{
 	{
 		name: "pytest",
 		runs: program("pytest", "py.test"),
-		failed: lines(`^(FAILED|ERROR) \S+\.py.*`, `^=+ (FAILURES|ERRORS) =+$`,
+		failed: lines(`^(FAILED|ERROR) \S+\.py(::.*| - .*)?$`, `^=+ (FAILURES|ERRORS) =+$`,
 			`^(=+ )?([1-9]\d* \w+, )*[1-9]\d* (failed|errors?)\b.* in [\d.]+s.*`,
 			`^(FAIL Required test coverage|ERROR: Coverage failure).*`),
 		passed: line(`^(=+ )?(\d+ \w+, )*[1-9]\d* passed\b.* in [\d.]+s`),
@@ -127,7 +131,7 @@ var tools = []tool{
 		name: "vitest",
 		runs: program("vitest"),
 		failed: lines(`^\s*FAIL  \S.*`, `^\s*Test Files\s+[1-9]\d* failed.*`, `^\s*Tests\s+[1-9]\d* failed.*`,
-			`^Vitest caught \d+ unhandled errors?.*`, `^ERROR: Coverage for .*`),
+			`^Vitest caught \d+ unhandled errors?.*`, `^\s*Errors\s+[1-9]\d* errors?$`, `^ERROR: Coverage for .*`),
 		passed: line(`^\s*Test Files\s+[1-9]\d* passed`),
 	},
 	{
@@ -232,9 +236,10 @@ var tools = []tool{
 	// These know that a script failed, and not which check it ran.
 	{name: "make", runs: subcommand("make"), failed: lines(`^make(\[\d+\])?: \*\*\* .* Error \d+$`)},
 	{
-		name:   "package script",
-		runs:   subcommand("npm"),
-		failed: lines(`^npm (error|ERR!) Lifecycle script .*`, `^\s*ELIFECYCLE\b.*`, `^error: script ".+" exited with code [1-9].*`),
+		name: "package script",
+		runs: subcommand("npm"),
+		failed: lines(`^npm (error|ERR!) Lifecycle script .*`, `^\s*ELIFECYCLE\b.*`, `^error: script ".+" exited with code [1-9].*`,
+			`^error Command failed with exit code [1-9]\d*\.$`),
 	},
 }
 
@@ -246,6 +251,9 @@ var (
 	// Such a script prints nothing that looks like the result of a check.
 	quietScript = regexp.MustCompile(`(?i)gen|format|fmt|install|clean|sync`)
 	colors      = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]")
+	// What agents put in the place of a part of a long output.
+	cutOutput = regexp.MustCompile(`(?mi)^<persisted-output>|^Output too large \(|\[\d+ (lines|characters|chars|bytes|tokens) truncated\]|\[output truncated`)
+	bareFail  = line(`^FAIL$`)
 )
 
 // Check finds the check that the line ran and what its output shows. It is nil when the line
@@ -254,6 +262,8 @@ var (
 func (l *Line) Check(result Result) *Check {
 	output := strings.ReplaceAll(colors.ReplaceAllString(result.Output, ""), "\r\n", "\n")
 	linted := linterOutput.MatchString(output) || slices.ContainsFunc(l.Commands, func(c Command) bool { return c.lints() })
+	cut := result.Cut || cutOutput.MatchString(output)
+	main := l.Main()
 	var last, failed *Check
 	for i := range l.Commands {
 		command := &l.Commands[i]
@@ -261,18 +271,19 @@ func (l *Line) Check(result Result) *Check {
 		if known == nil {
 			continue
 		}
-		last = &Check{Tool: known.name, Verdict: Unknown, FeedsPipe: command.feedsPipe}
+		last = &Check{Tool: known.name, Verdict: Unknown, FeedsPipe: command.feedsPipe, ByMain: command == main}
 		if l.hidesOutput(command) {
 			continue
 		}
-		if evidence := known.failure(l.withoutSaid(command, text, false), linted); evidence != "" {
+		if evidence := known.failure(l.withoutSaid(i, text, false), linted); evidence != "" {
 			last.Verdict, last.Evidence = Failed, evidence
 			// The output does not say which of two runs of one tool failed.
 			if failed != nil && failed.Tool == last.Tool {
 				last.FeedsPipe = last.FeedsPipe && failed.FeedsPipe
 			}
 			failed = last
-		} else if known.passed != nil && known.passed.MatchString(l.withoutSaid(command, text, true)) && l.showsEnd(command) {
+		} else if text = l.withoutSaid(i, text, true); known.passed != nil && known.passed.MatchString(text) && !cut &&
+			l.showsEnd(command) && !l.canHideFailure(command, text) && (!result.Marked || !l.decidesAlone(command)) {
 			last.Verdict = Passed
 		}
 	}
@@ -365,37 +376,85 @@ func lastLine(text string) string {
 	return text[strings.LastIndexByte(text, '\n')+1:]
 }
 
-// withoutSaid removes the lines that an echo in the line itself prints. One that runs only
-// after a failure can say so.
-func (l *Line) withoutSaid(check *Command, output string, all bool) string {
+// withoutSaid removes the lines that the echos of the line print. all is false for the text
+// that has to show a failure: there an echo that runs only after one can say so.
+func (l *Line) withoutSaid(check int, output string, all bool) string {
 	for i := range l.Commands {
 		c := &l.Commands[i]
-		if c.pipeline == check.pipeline || c.Program != "echo" && c.Program != "printf" || c.conditional && !all {
+		if c.Program != "echo" && c.Program != "printf" || !all && l.followsFailure(c, check) {
 			continue
 		}
-		said := strings.ReplaceAll(strings.Join(c.Args, " "), `\n`, "\n")
-		for text := range strings.Lines(said) {
-			if text = strings.TrimSpace(text); text != "" {
-				output = regexp.MustCompile(`(?m)^\s*`+regexp.QuoteMeta(text)+`\s*$`).ReplaceAllString(output, "")
+		said := strings.Join(c.Args[countWhile(c.Args, echoOption.MatchString):], " ")
+		for text := range strings.Lines(strings.ReplaceAll(said, `\n`, "\n")) {
+			if text = strings.TrimSpace(text); text == "" {
+				continue
+			}
+			places := regexp.MustCompile(`(?m)^[ \t]*`+regexp.QuoteMeta(text)+`[ \t]*$`).FindAllStringIndex(output, -1)
+			if !c.repeats && len(places) > 1 { // The others are from a program.
+				places = places[len(places)-1:]
+			}
+			for _, at := range slices.Backward(places) {
+				output = output[:at[0]] + output[at[1]:]
 			}
 		}
 	}
 	return output
 }
 
+var (
+	echoOption = regexp.MustCompile(`^-[neE]+$`)
+	// exitCode is a word with the result of an earlier command.
+	exitCode = regexp.MustCompile(`(?i)\$(\?|\{?(PIPESTATUS|e?rc|ret|code|status|exit\w*)\b)`)
+)
+
+// followsFailure is true for a command that runs only when the check failed, or when a test of
+// an exit code says so.
+func (l *Line) followsFailure(c *Command, check int) bool {
+	for when := c.after; when != nil; when = when.before {
+		if when.failed && when.first <= check && check < when.last ||
+			slices.ContainsFunc(l.Commands[when.first:when.last], func(test Command) bool {
+				return test.prepares() && slices.ContainsFunc(test.Args, exitCode.MatchString)
+			}) {
+			return true
+		}
+	}
+	return false
+}
+
 // hidesOutput is true when the output can be from something else: the shell did not wait for
-// the check, or another command of the line prints text that this package does not know. In
-// a pipeline that is a filter with a file of its own, because it does not read the pipe.
+// the check, or another command of the line prints text that this package does not know.
 func (l *Line) hidesOutput(check *Command) bool {
 	return check.background || slices.ContainsFunc(l.Commands, func(c Command) bool {
-		if always, isFilter := filters[c.Program]; c.pipeline == check.pipeline && c.readsPipe && isFilter && !always && len(c.files()) > 0 {
-			return !l.readsFileOf(&c, check)
+		if c.pipeline == check.pipeline && c.readsPipe && c.isFilter() {
+			return false
 		}
-		if c.pipeline == check.pipeline || c.writesElsewhere(check) || c.isQuiet() && !l.losesNumbers(&c) {
+		if c.writesElsewhere(check) || c.isQuiet() && !l.losesNumbers(&c) {
 			return false
 		}
 		return !l.readsFileOf(&c, check)
 	})
+}
+
+// canHideFailure is true when nobody shows the output of the check, or when the output has a
+// failure that can be its own. A whole output of `go test` names each package that failed.
+func (l *Line) canHideFailure(check *Command, output string) bool {
+	if isFile(check.writesTo) && !slices.ContainsFunc(l.Commands, func(c Command) bool { return l.readsFileOf(&c, check) }) {
+		return true
+	}
+	isWhole := directTool(check) != nil && !check.repeats && !slices.ContainsFunc(l.Commands, func(c Command) bool {
+		return c.readsPipe || l.readsFileOf(&c, check)
+	})
+	return bareFail.MatchString(output) && !isWhole
+}
+
+// decidesAlone is true when no other command can be why the line failed.
+func (l *Line) decidesAlone(check *Command) bool {
+	for i := range l.Commands {
+		if c := &l.Commands[i]; c != check && c.decides && !c.prepares() && !c.shortens() {
+			return false
+		}
+	}
+	return check.decides
 }
 
 // losesNumbers is true when a later command of the pipeline can cut the numbers of `grep -n`

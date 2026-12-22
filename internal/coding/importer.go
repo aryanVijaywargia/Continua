@@ -236,8 +236,12 @@ func (im *importer) changed(ctx context.Context, history agentlog.History, file 
 		if int(source.ReaderVersion) != history.ReaderVersion() || source.ReadOffset < source.FileSize {
 			return true, nil
 		}
+		task, err := im.storedTask(ctx, source.ID, stateOf(file).task)
+		if err != nil {
+			return false, err
+		}
 		state = fileState{
-			task: stateOf(file).task, // The stored one can be hidden or cut.
+			task: task,
 			size: source.FileSize, modTime: time.UnixMicro(source.ModifiedAt),
 			name: orEmpty(source.SubagentName), startedBy: orEmpty(source.StartedBy),
 		}
@@ -248,6 +252,25 @@ func (im *importer) changed(ctx context.Context, history agentlog.History, file 
 	}
 	now := stateOf(file)
 	return state.size != now.size || !state.modTime.Equal(now.modTime) || state.name != now.name || state.startedBy != now.startedBy || state.task != now.task, nil
+}
+
+// storedTask returns the task that is stored for a subagent, or task itself when the store
+// cannot tell them apart: it can have only the length of a text.
+func (im *importer) storedTask(ctx context.Context, source int64, task string) (string, error) {
+	if task == "" {
+		return "", nil
+	}
+	text, err := im.db.q.GetText(ctx, codingsqlite.GetTextParams{Source: source, Role: string(agentlog.Task)})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the task of a subagent: %w", err)
+	}
+	if text.OriginalBytes != int64(len(task)) || text.Text != nil && text.Cut == 0 && text.Masked == 0 && *text.Text != task {
+		return "", nil
+	}
+	return task, nil
 }
 
 func (im *importer) report(total, left int) {

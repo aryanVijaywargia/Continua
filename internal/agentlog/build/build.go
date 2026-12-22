@@ -214,7 +214,7 @@ func (b *Builder) Ran(s *Step, result *shell.Result) {
 		c.ErrorClass = string(line.ErrorClass(*result))
 		if check := line.Check(*result); check != nil {
 			c.CheckTool, c.CheckVerdict, c.Evidence = check.Tool, string(check.Verdict), check.Evidence
-			c.FeedsPipe = check.FeedsPipe
+			c.FeedsPipe, c.CheckByMain = check.FeedsPipe, check.ByMain
 		}
 	}
 	b.Part.Commands = append(b.Part.Commands, c)

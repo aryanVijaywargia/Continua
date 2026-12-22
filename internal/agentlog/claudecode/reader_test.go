@@ -206,6 +206,38 @@ func TestReader_SkillsWithoutACall(t *testing.T) {
 	require.Len(t, batch.Invoked, 1)
 	assert.Equal(t, "forms", batch.Invoked[0].Skill)
 	assert.False(t, batch.Invoked[0].At.IsZero())
+
+	// The text of a skill after the prompt says more than a list. In a later batch, only its
+	// folder has the name.
+	expanded := []string{
+		typed(1, "tidy"), user(2, "Base directory for this skill: /home/dev/.claude/skills/tidy\n\nTidy up.", `"isMeta":true,`), says(3, "Done."),
+		user(4, "Go on.", ""), user(5, "Base directory for this skill: /home/dev/.claude/skills/other\n\nText.", `"isMeta":true,`), says(6, "Yes."),
+		typed(7, "sk_live_x"), user(8, "Thanks.", ""), says(9, "Bye."),
+	}
+	saved, skills := "", map[string]string{}
+	for _, all := range []bool{true, false} {
+		var r *reader
+		for i, l := range expanded {
+			if i == 0 || !all {
+				var err error
+				r, err = newReader(mainFile, saved, nothingStored{})
+				require.NoError(t, err)
+			}
+			r.Line([]byte(l))
+			if all && i < len(expanded)-1 {
+				continue
+			}
+			batch, state, err := r.Batch()
+			require.NoError(t, err)
+			assert.NotContains(t, state, "sk_live", "a name that is no skill can be anything")
+			for i := range batch.Steps {
+				skills[batch.Steps[i].SourceID] = batch.Steps[i].Skill
+			}
+			saved = state
+		}
+		assert.Equal(t, map[string]string{"m3": "tidy", "m6": "", "m9": ""}, skills)
+		saved, skills = "", map[string]string{}
+	}
 }
 
 func TestReader_Title(t *testing.T) {

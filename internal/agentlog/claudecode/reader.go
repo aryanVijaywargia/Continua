@@ -7,6 +7,7 @@
 package claudecode
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,8 @@ type reader struct {
 
 	branch   string
 	branchAt time.Time
+	// typed is the command that the last prompt was, until the model answers.
+	typed string
 }
 
 // state is what the reader needs to go on after a batch. It is stored, so it must not have
@@ -41,8 +44,8 @@ type state struct {
 	Title titleRank `json:"title,omitempty"`
 	// Recent has the ids of the last records: after a crash the agent can write them again.
 	Recent []string `json:"recent,omitempty"`
-	// Typed is the name of the command that the last prompt was, until the model answers.
-	Typed string `json:"typed,omitempty"`
+	// Skill is the skill that the user started with the last prompt, until the model answers.
+	Skill string `json:"skill,omitempty"`
 }
 
 // recentRecords is how many ids the state keeps. When the agent writes more records again, and
@@ -204,10 +207,13 @@ func (r *reader) user(rec *record, at time.Time) {
 			r.result(rec, &parts[i], at)
 		}
 	}
+	text := plainText(parts)
+	if rec.IsMeta && strings.HasPrefix(text, expansion) {
+		r.expanded(text)
+	}
 	if isResult || !isPrompt(rec) || rec.IsSidechain && !r.subagent {
 		return
 	}
-	text := plainText(parts)
 	if strings.HasPrefix(text, "<local-command-std") {
 		r.dropCommand()
 		return
@@ -268,13 +274,13 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 	}
 	r.EndRequest()
 	next := &build.Request{Changed: true}
-	r.state.Typed = ""
+	r.typed, r.state.Skill = "", ""
 	name, isCommand := between(text, "<command-name>", "</command-name>")
 	if isCommand && strings.HasPrefix(text, "<command-") {
 		args, _ := between(text, "<command-args>", "</command-args>")
 		text, next.Command = strings.TrimSpace(name+" "+args), true
-		if typed := strings.TrimPrefix(strings.TrimSpace(name), "/"); skillName.MatchString(typed) {
-			r.state.Typed = typed
+		if r.typed = strings.TrimPrefix(strings.TrimSpace(name), "/"); r.IsListed(agentlog.Skill, r.typed) {
+			r.state.Skill = r.typed
 		}
 	}
 	next.Request = agentlog.Request{
@@ -330,7 +336,7 @@ func (r *reader) dropCommand() {
 	if r.state.Title == fromPrompt && number == 1 {
 		r.state.Title = noTitle
 	}
-	r.state.Request, r.state.Typed = current.Before, ""
+	r.state.Request, r.typed, r.state.Skill = current.Before, "", ""
 }
 
 func (r *reader) assistant(rec *record, at time.Time) {
@@ -381,12 +387,32 @@ func (r *reader) assistant(rec *record, at time.Time) {
 // typedSkill returns the skill that the user started with the last prompt, as in "/name". The
 // model gets it without a call. Other commands look the same, but the agent does not list them.
 func (r *reader) typedSkill() string {
-	typed := r.state.Typed
-	r.state.Typed = ""
-	if typed == "" || !r.IsListed(agentlog.Skill, typed) {
-		return ""
+	skill := r.state.Skill
+	if skill == "" && r.typed != "" && r.IsListed(agentlog.Skill, r.typed) {
+		skill = r.typed
 	}
-	return typed
+	r.typed, r.state.Skill = "", ""
+	return skill
+}
+
+// expansion is the start of the text of a skill, which the agent adds after the prompt or the
+// call that started it.
+const expansion = "Base directory for this skill: "
+
+// expanded notes the skill whose text comes after a prompt, also when the agent never listed
+// it. The name that the user typed is not saved before that, because it can be anything. When
+// it is in an earlier batch, the folder has the name, without that of a plugin.
+func (r *reader) expanded(text string) {
+	current := r.state.Request
+	if current == nil || !current.Command || current.Answer != "" || r.state.Skill != "" {
+		return
+	}
+	folder, _, _ := strings.Cut(strings.TrimPrefix(text, expansion), "\n")
+	folder = strings.TrimSpace(folder)
+	skill := cmp.Or(r.typed, folder[strings.LastIndexAny(folder, `/\\`)+1:])
+	if skillName.MatchString(skill) {
+		r.state.Skill = skill
+	}
 }
 
 // call adds a tool call. It has the mark no_result until its result comes.
@@ -533,7 +559,8 @@ func (r *reader) attachment(rec *record) {
 		}
 	case "invoked_skills":
 		for _, skill := range a.Skills {
-			if skill.Name != "" && !r.state.Last.IsZero() {
+			if skillName.MatchString(skill.Name) && !r.state.Last.IsZero() {
+				r.Listed(agentlog.Skill, skill.Name)
 				r.Part.Invoked = append(r.Part.Invoked, agentlog.Invoked{Skill: skill.Name, At: r.state.Last})
 			}
 		}

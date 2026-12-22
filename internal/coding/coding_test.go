@@ -760,8 +760,8 @@ func TestOpen_AFileOfTheFirstSchema(t *testing.T) {
 	assert.True(t, settings.HideText)
 	store(t, db, mainFile("one"), batchOf(1, turn{"t1", 1}))
 	require.NoError(t, db.DeleteSession(ctx, "one"))
-	var last int
+	var last int64
 	require.NoError(t, db.file.ReadDB().QueryRow("SELECT last_source FROM settings").Scan(&last))
-	assert.Equal(t, 1, last)
+	assert.Greater(t, last, time.Now().Add(-time.Minute).Unix())
 	require.NoError(t, db.Close())
 }

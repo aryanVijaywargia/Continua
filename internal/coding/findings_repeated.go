@@ -45,8 +45,8 @@ func (g *group) repeated() []Finding {
 	for _, command := range sortedKeys(single) {
 		f := g.finding(FindingRepeated, command)
 		before, after := f.split(single[command])
-		if !cameBack(before) {
-			continue
+		if !cameBack(before) || !slices.ContainsFunc(before, func(r *run) bool { return !r.nearBlock }) {
+			continue // When each run follows a refusal, it can be the way around it.
 		}
 		f.setCases(single[command])
 		f.Repeated = &Repeated{Commands: []string{shown(before)}, Times: len(before)}
@@ -136,6 +136,11 @@ func (g *group) repeatedChains(lanes [][]*run) (findings []Finding, inChains map
 		f := c.finding
 		_, after := f.split(starts(lanes, c.places))
 		commands, places := grow(lanes, c.chain, &f)
+		if !slices.ContainsFunc(places, func(at place) bool {
+			return !slices.ContainsFunc(lanes[at.lane][at.at:at.at+len(commands)], func(r *run) bool { return r.nearBlock })
+		}) {
+			continue
+		}
 		texts := make([]string, len(commands))
 		for n := range commands {
 			column := make([]*run, len(places))

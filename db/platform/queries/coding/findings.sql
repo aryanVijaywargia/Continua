@@ -4,7 +4,7 @@ SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.requ
        CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
        commands.command, commands.program, commands.subcommand, commands.normalized, commands.evidence,
        commands.error_class, commands.check_tool, commands.check_verdict, commands.feeds_pipe,
-       commands.reads_only, commands.check_version
+       commands.reads_only, commands.check_version, commands.check_by_main
 FROM commands
 JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
@@ -22,11 +22,11 @@ WHERE steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permis
 ORDER BY steps.source, steps.seq;
 
 -- name: ListRequestStarts :many
--- When the main agent of each session got its prompts.
+-- When a person typed each prompt of a session.
 SELECT sources.session, requests.started_at
 FROM requests
 JOIN sources ON sources.id = requests.source
-WHERE sources.subagent_id = ''
+WHERE sources.subagent_id = '' AND requests.typed = 1
 ORDER BY sources.session, requests.started_at;
 
 -- name: ListTypedRequests :many

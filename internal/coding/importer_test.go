@@ -153,6 +153,12 @@ func TestImporter_AboutASubagentLater(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-x1.meta.json"),
 		[]byte(`{"agentType":"Explore","description":"look at the prices","toolUseId":"t1"}`), 0o600))
 	assert.Equal(t, "x1,Explore,t1,look at the prices", about(true))
+
+	// While the server was off.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-x1.meta.json"),
+		[]byte(`{"agentType":"Explore","description":"look at the ships","toolUseId":"t1"}`), 0o600))
+	im = newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
+	assert.Equal(t, "x1,Explore,t1,look at the ships", about(false))
 	assert.Equal(t, 2, countRequests(t, db))
 }
 

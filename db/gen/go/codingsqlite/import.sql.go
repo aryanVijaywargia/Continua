@@ -674,8 +674,8 @@ func (q *Queries) UpdateSource(ctx context.Context, arg UpdateSourceParams) erro
 const upsertCommand = `-- name: UpsertCommand :exec
 INSERT INTO commands (
     source, seq, command, program, subcommand, normalized, evidence, reads_only, exit_code, error_class,
-    check_tool, check_verdict, feeds_pipe, check_version
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    check_tool, check_verdict, feeds_pipe, check_version, check_by_main
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET evidence = excluded.evidence,
     exit_code = excluded.exit_code,
@@ -683,7 +683,8 @@ SET evidence = excluded.evidence,
     check_tool = excluded.check_tool,
     check_verdict = excluded.check_verdict,
     feeds_pipe = excluded.feeds_pipe,
-    check_version = excluded.check_version
+    check_version = excluded.check_version,
+    check_by_main = excluded.check_by_main
 `
 
 type UpsertCommandParams struct {
@@ -701,6 +702,7 @@ type UpsertCommandParams struct {
 	CheckVerdict *string
 	FeedsPipe    int64
 	CheckVersion int64
+	CheckByMain  int64
 }
 
 func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) error {
@@ -719,6 +721,7 @@ func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) er
 		arg.CheckVerdict,
 		arg.FeedsPipe,
 		arg.CheckVersion,
+		arg.CheckByMain,
 	)
 	return err
 }

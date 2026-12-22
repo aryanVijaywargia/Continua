@@ -97,7 +97,7 @@ SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.requ
        CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
        commands.command, commands.program, commands.subcommand, commands.normalized, commands.evidence,
        commands.error_class, commands.check_tool, commands.check_verdict, commands.feeds_pipe,
-       commands.reads_only, commands.check_version
+       commands.reads_only, commands.check_version, commands.check_by_main
 FROM commands
 JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
@@ -125,6 +125,7 @@ type ListCommandRunsRow struct {
 	FeedsPipe    int64
 	ReadsOnly    int64
 	CheckVersion int64
+	CheckByMain  int64
 }
 
 // The shell commands without inherited ones, in the order in which each agent ran them.
@@ -156,6 +157,7 @@ func (q *Queries) ListCommandRuns(ctx context.Context) ([]ListCommandRunsRow, er
 			&i.FeedsPipe,
 			&i.ReadsOnly,
 			&i.CheckVersion,
+			&i.CheckByMain,
 		); err != nil {
 			return nil, err
 		}
@@ -174,7 +176,7 @@ const listRequestStarts = `-- name: ListRequestStarts :many
 SELECT sources.session, requests.started_at
 FROM requests
 JOIN sources ON sources.id = requests.source
-WHERE sources.subagent_id = ''
+WHERE sources.subagent_id = '' AND requests.typed = 1
 ORDER BY sources.session, requests.started_at
 `
 
@@ -183,7 +185,7 @@ type ListRequestStartsRow struct {
 	StartedAt int64
 }
 
-// When the main agent of each session got its prompts.
+// When a person typed each prompt of a session.
 func (q *Queries) ListRequestStarts(ctx context.Context) ([]ListRequestStartsRow, error) {
 	rows, err := q.query(ctx, q.listRequestStartsStmt, listRequestStarts)
 	if err != nil {

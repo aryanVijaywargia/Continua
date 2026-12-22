@@ -172,9 +172,10 @@ type Command struct {
 	// CheckTool is the test runner, compiler, linter or type checker that ran, or "", and
 	// CheckVerdict is what the output shows, as in the contract. Evidence is the line that
 	// shows a failure. With FeedsPipe the shell returns the result of the next command in the
-	// pipe, not that of the check. CheckVersion is that of the code which found all this.
+	// pipe, not that of the check. With CheckByMain the check is the main command of the line.
+	// CheckVersion is that of the code which found all this.
 	CheckTool, CheckVerdict, Evidence string
-	FeedsPipe                         bool
+	FeedsPipe, CheckByMain            bool
 	CheckVersion                      int
 }
 
