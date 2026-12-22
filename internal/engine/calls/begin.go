@@ -61,11 +61,12 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 //     is known now. It gets it, with a note (recorded).
 //  3. Began: the pass began a step for this call itself and did not abandon it, so it is
 //     past the history of the call and on its own. It gets no outcome of another pass any
-//     more: go on with rule 7.
+//     more: go on with rule 7. The same after it ran a read of a gone agent again.
 //  4. sameOccurrence: the step of a gone agent with the arguments and the number of the call.
 //  5. leftOver: the oldest outcome of a gone agent for these arguments at any other number.
 //  6. otherArguments: for a step with a name, the one of a gone agent with the same number
 //     and other arguments, unless the pass is on its own for the name or was denied for it.
+//     A read does not get the outcome of a read with other arguments: it runs.
 //  7. heldUp: a write that may have run, in another pass or for another call of this one,
 //     is denied, or waits on the in_doubt gate of a step in doubt (inDoubt). One that a live
 //     agent made too waits for that agent a moment. One that the agent cancelled in another
@@ -250,6 +251,9 @@ func (b *beginning) atOccurrence(ctx context.Context, sameArgs bool) (a Answer, 
 			return Answer{}, false, err
 		} else if !left {
 			continue
+		}
+		if hasOutcome(st) && !sameArgs && st.Effect == journal.StepEffectRead && b.call.effect() == journal.StepEffectRead {
+			continue // another read can have another result, and it can run any number of times (#803)
 		}
 		switch {
 		case hasOutcome(st):
@@ -459,6 +463,12 @@ func (b *beginning) runAgain(ctx context.Context, st *journal.Step) (Answer, err
 	input, err := b.tx.PutPayload(ctx, b.call.input)
 	if err != nil {
 		return Answer{}, err
+	}
+	if st.Effect == journal.StepEffectRead && b.call.effect() == journal.StepEffectRead {
+		// The pass has a new result now, so no equal read of it gets an older one (rule 3).
+		if err := b.tx.KeepPassCall(ctx, b.lookup, &journal.Step{RunID: st.RunID, Seq: st.Seq, ArgsHash: &b.call.argsHash}, true); err != nil {
+			return Answer{}, err
+		}
 	}
 	now := b.tx.Now()
 	st.Diverged = !b.sameArgs(st)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -151,10 +152,12 @@ func EnsurePlatformProject(t *testing.T, pool *pgxpool.Pool, projectID uuid.UUID
 }
 
 // SeedProjectionShell creates the platform trace/root-span shell expected by
-// strict projection writes.
+// strict projection writes. db is a pool, or a transaction that also starts the run.
 func SeedProjectionShell(
 	t *testing.T,
-	pool *pgxpool.Pool,
+	db interface {
+		Begin(ctx context.Context) (pgx.Tx, error)
+	},
 	instance *enginedb.EngineInstance,
 	run *enginedb.EngineRun,
 	definitionName string,
@@ -165,7 +168,7 @@ func SeedProjectionShell(
 	t.Helper()
 
 	ctx := context.Background()
-	tx, err := pool.Begin(ctx)
+	tx, err := db.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin seed projection shell tx: %v", err)
 	}

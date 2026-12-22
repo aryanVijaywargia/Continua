@@ -100,9 +100,11 @@ func (a *testAgent) nextRecorded(id int) string {
 	a.t.Helper()
 	texts := a.nextTexts(id, false)
 	require.Len(a.t, texts, 2)
-	assert.Equal(a.t, "Continua: This call did not run. This is the recorded result of an earlier equal call.", texts[1])
+	assert.Equal(a.t, recordedNote, texts[1])
 	return texts[0]
 }
+
+const recordedNote = "Continua: This call did not run. This is the recorded result of an earlier equal call."
 
 func (a *testAgent) nextTexts(id int, isError bool) (texts []string) {
 	a.t.Helper()
@@ -598,17 +600,21 @@ func TestWrapTheNextAgentDoesNotRepeatAWrite(t *testing.T) {
 // continua to its begin is lost. The write does not run again (#150).
 func TestWrapTakesOverALostBegin(t *testing.T) {
 	t.Parallel()
+	noAnswer := func(t *testing.T, a *testAgent, _ *continuaProxy, _ *testProcess, server string, _ []string) string {
+		assert.Contains(t, a.nextResult(1, true), "This call was not sent to the MCP server")
+		return server
+	}
 	tests := []struct {
 		name string
 		// lose loses the answer that the proxy holds, and returns the server that runs next.
 		// env is that of the server.
 		lose func(t *testing.T, a *testAgent, proxy *continuaProxy, process *testProcess, server string, env []string) string
+		// pause is the time until the agent makes the call again.
+		pause time.Duration
 	}{
-		{"the answer does not come", func(t *testing.T, a *testAgent, _ *continuaProxy, _ *testProcess, server string, _ []string) string {
-			assert.Contains(t, a.nextResult(1, true), "This call was not sent to the MCP server")
-			return server
-		}},
-		{"the server dies", func(t *testing.T, a *testAgent, proxy *continuaProxy, process *testProcess, _ string, env []string) string {
+		{name: "the answer does not come", lose: noAnswer},
+		{name: "the answer does not come, and the agent waits", lose: noAnswer, pause: time.Second},
+		{name: "the server dies", lose: func(t *testing.T, a *testAgent, proxy *continuaProxy, process *testProcess, _ string, env []string) string {
 			process.kill()
 			proxy.setTarget(t, "")
 			proxy.CloseClientConnections()
@@ -618,7 +624,7 @@ func TestWrapTakesOverALostBegin(t *testing.T) {
 			proxy.setTarget(t, server)
 			return server
 		}},
-		{"the agent cancels the call", func(_ *testing.T, a *testAgent, _ *continuaProxy, _ *testProcess, server string, _ []string) string {
+		{name: "the agent cancels the call", lose: func(_ *testing.T, a *testAgent, _ *continuaProxy, _ *testProcess, server string, _ []string) string {
 			a.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
 			return server
 		}},
@@ -642,8 +648,15 @@ func TestWrapTakesOverALostBegin(t *testing.T) {
 			a.call(1, "append_line", appendArgs(path, "one"))
 			<-proxy.held
 			server = tt.lose(t, a, proxy, process, server, env)
+			time.Sleep(tt.pause)
 			a.call(2, "append_line", appendArgs(path, "one"))
-			assert.Equal(t, "appended one", a.nextResult(2, false))
+			// The call takes the begin over, or the shim gave its result back before: then the agent
+			// also hears that the result is a recorded one (#807).
+			texts := a.nextTexts(2, false)
+			assert.Equal(t, "appended one", texts[0])
+			if len(texts) > 1 || tt.pause > 0 {
+				assert.Equal(t, []string{recordedNote}, texts[1:])
+			}
 			assert.Equal(t, []string{"one"}, linesOf(path))
 			a.call(3, "append_line", appendArgs(path, "one"))
 			assert.Equal(t, "appended one", a.nextResult(3, false))

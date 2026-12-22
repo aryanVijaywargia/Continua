@@ -83,9 +83,22 @@ WHERE run_id = sqlc.arg(run_id) AND seq = sqlc.arg(seq)
 RETURNING *;
 
 -- name: ListRunningExecutors :many
--- The executors that have a running write step.
+-- The executors that have a running step.
 SELECT DISTINCT CAST(executor_id AS TEXT) AS executor_id FROM engine_steps
-WHERE status = 'running' AND effect = 'write' AND executor_id IS NOT NULL;
+WHERE status = 'running' AND executor_id IS NOT NULL;
+
+-- name: ListRunningReads :many
+-- The running reads of an executor in runs that ended.
+SELECT engine_steps.* FROM engine_steps
+CROSS JOIN engine_runs ON engine_runs.id = engine_steps.run_id
+WHERE engine_steps.status = 'running' AND engine_steps.effect = 'read'
+  AND engine_steps.executor_id = sqlc.arg(executor_id) AND engine_runs.ended_at IS NOT NULL
+ORDER BY engine_steps.run_id, engine_steps.seq;
+
+-- name: ListRunningExecutorsOfRun :many
+-- The executors that have a running read in the run.
+SELECT DISTINCT CAST(executor_id AS TEXT) AS executor_id FROM engine_steps
+WHERE status = 'running' AND effect = 'read' AND executor_id IS NOT NULL AND +run_id = sqlc.arg(run_id);
 
 -- name: MarkStepsInDoubt :execrows
 -- The running write steps of one executor, or with a NULL executor_id those that no
@@ -314,6 +327,19 @@ WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc
     OR engine_steps.seq IN (sqlc.slice(overridden)))
 ORDER BY engine_steps.seq
 LIMIT 1;
+
+-- name: CountReplayedWrites :one
+-- The writes of the replay set that are equal to the call, that ran, may have run or can still run,
+-- and that no step of the replay run consumed. The + keeps SQLite on idx_engine_steps_match: by
+-- the primary key it reads the whole run.
+SELECT count(*) FROM engine_steps
+WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND +engine_steps.seq <= sqlc.arg(through_seq)
+  AND engine_steps.status IN ('completed', 'replayed', 'failed', 'running', 'in_doubt', 'awaiting_gate', 'pending')
+  AND engine_steps.effect = 'write' AND engine_steps.kind = sqlc.arg(kind)
+  AND engine_steps.server IS sqlc.narg(server) AND engine_steps.tool IS sqlc.narg(tool)
+  AND engine_steps.args_hash = sqlc.arg(args_hash) AND engine_steps.step_name IS sqlc.narg(step_name)
+  AND (SELECT count(*) FROM engine_steps AS consumer
+       WHERE consumer.run_id = sqlc.arg(run_id) AND consumer.source_seq = engine_steps.seq) = 0;
 
 -- name: ListReplayCandidates :many
 -- The steps of the replay set with an outcome that the call can use in place of its own: of

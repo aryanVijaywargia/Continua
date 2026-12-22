@@ -2,15 +2,23 @@ package proc
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
+	"syscall"
 )
 
 // Read reads /proc/<pid>/stat (proc_pid_stat(5)). The start is the time since the machine
 // started: the kernel keeps that one, and it does not change with the clock.
 func Read(pid int) (Info, error) {
 	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	// The file goes away while the process ends: then the open file gives ESRCH. The mount option
+	// hidepid can hide the file of a process that lives, and a signal finds that one.
+	if errors.Is(err, syscall.ESRCH) || errors.Is(err, fs.ErrNotExist) && (pid <= 0 || errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)) {
+		err = errGone
+	}
 	if err != nil {
 		return Info{}, fmt.Errorf("read process %d: %w", pid, err)
 	}

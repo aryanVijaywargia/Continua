@@ -171,10 +171,8 @@ Know these limits:
   `continua run --fork <run> -- claude`.
 - **A run that ended takes no calls.** After `continua run` exits, start a new run.
 - **After `kill -9` of the shim**, the MCP server gets a SIGTERM on Linux. On macOS and
-  Windows only its input closes, so a server that does not end then stays alive, and it keeps
-  the standard error of Claude Code open. On macOS, Claude Code saw `Connection closed` only
-  when the server ended, 3 minutes later in our test
-  ([#750](https://github.com/aryanVijaywargia/Continua/issues/750)).
+  Windows only its input closes, so a server that does not end then stays alive, until it
+  writes to its closed output or standard error. The connection to Claude Code closes at once.
 - **The front lives in the Continua server.** When the server stops, open HTTP calls fail.
 
 ## Find your way

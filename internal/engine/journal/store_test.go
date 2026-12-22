@@ -508,6 +508,7 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		{"ListUnreadStepsOfOtherRuns :many", []string{
 			"SCAN engine_unread_answers\n" + steps + "sqlite_autoindex_engine_steps_3 (run_id=? AND client_call_id=?)",
 		}},
+		{"CountReplayedWrites :one", []string{steps + "idx_engine_steps_match (run_id=? AND"}},
 		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
 		{"ListStepsOfCall :many", []string{steps + "idx_engine_steps_call (client_call_id=? AND executor_id=?)"}},
 	} {

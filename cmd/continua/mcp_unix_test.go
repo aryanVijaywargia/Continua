@@ -3,8 +3,11 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -75,6 +78,49 @@ func TestWrapKilledLeavesNoServerBehind(t *testing.T) {
 	a, pid := startStaying(t, server, "", nil)
 	require.NoError(t, a.cmd.Process.Kill())
 	assert.Eventually(t, func() bool { return !lives(pid) }, 10*time.Second, 5*time.Millisecond)
+}
+
+// When the shim is killed, the agent sees the end of its output and of its standard error at once,
+// also while the MCP server goes on (#750). An agent that waits for both hangs else. On Linux the
+// server of this test ignores the signal that it gets then, as one on another system gets none.
+func TestWrapKilledClosesItsPipes(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	stdout, outWrite, err := os.Pipe()
+	require.NoError(t, err)
+	stderr, errWrite, err := os.Pipe()
+	require.NoError(t, err)
+	cmd := exec.Command(self, "--name", "toy", "--", "sh", "-c", `trap "" TERM; echo "server $$" >&2; exec sleep 60`)
+	cmd.Env = append(append(os.Environ(), testProgramEnv+"=wrap"), wrapEnv(server, "")...)
+	cmd.Stdout, cmd.Stderr = outWrite, errWrite
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	defer func() { _ = stdin.Close() }()
+	require.NoError(t, cmd.Start())
+	_, _ = outWrite.Close(), errWrite.Close()
+
+	log := bufio.NewReader(stderr)
+	line, err := log.ReadString('\n')
+	require.NoError(t, err)
+	var pid int
+	_, err = fmt.Sscanf(line, "server %d", &pid)
+	require.NoError(t, err, "the standard error of the server goes to the agent")
+	defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
+
+	killed := time.Now()
+	require.NoError(t, cmd.Process.Kill())
+	for _, pipe := range []struct {
+		io.Reader
+		file *os.File
+	}{{stdout, stdout}, {log, stderr}} {
+		require.NoError(t, pipe.file.SetReadDeadline(killed.Add(time.Second)))
+		_, err := io.Copy(io.Discard, pipe)
+		require.NoError(t, err)
+	}
+	assert.True(t, lives(pid), "the server goes on")
+	_ = cmd.Wait()
 }
 
 // startStaying starts a toy that outlives its input behind the shim, with a write in

@@ -94,9 +94,16 @@ export function SpanDetail({
         </div>
       ) : null}
 
-      {isFull && span.error_message ? (
-        <Section title="Error">
-          <pre className="whitespace-pre-wrap break-words rounded-[3px] border border-err-line bg-err-bg px-3 py-2 font-mono text-xs leading-5 text-err">
+      {/* The Error tab of the inspector shows the message of a failed step. */}
+      {span.error_message && (isFull || span.status !== 'FAILED') ? (
+        <Section title={span.status === 'FAILED' ? 'Error' : 'Message'}>
+          <pre
+            className={`whitespace-pre-wrap break-words rounded-[3px] border px-3 py-2 font-mono text-xs leading-5 ${
+              span.status === 'FAILED'
+                ? 'border-err-line bg-err-bg text-err'
+                : 'border-line text-fg-2'
+            }`}
+          >
             {span.error_message}
           </pre>
         </Section>
