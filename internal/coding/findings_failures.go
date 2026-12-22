@@ -2,6 +2,7 @@ package coding
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 
 	"github.com/continua-ai/continua/internal/agentlog"
@@ -117,6 +118,14 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 		}
 	}
 	failedSessions := len(sessionsOf(before))
+	often := func(command string) bool {
+		sessions := len(inSessions[command])
+		return sessions >= findingSessions && sessions*2 >= failedSessions
+	}
+	maps.DeleteFunc(worked, func(command string, _ []*run) bool { return !often(command) })
+	if len(worked) == 0 {
+		return Finding{}, false // What follows looks at all commands.
+	}
 	usual, places := g.usual(key, &f)
 	elsewhere, others := g.elsewhere(sessionsOf(failed), &f)
 	best, bestSessions := "", 0
@@ -124,7 +133,7 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 		sessions := len(inSessions[command])
 		more := sessions*places >= moreCommon*usual[command]*failedSessions &&
 			sessions*others >= moreCommon*elsewhere[command]*failedSessions
-		if sessions >= findingSessions && sessions*2 >= failedSessions && more && sessions > bestSessions {
+		if more && sessions > bestSessions {
 			if g.wasRefused(worked[command]) {
 				g.leftOut[key] = true
 				continue

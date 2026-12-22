@@ -138,6 +138,25 @@ func (q *Queries) DeleteProjectConsents(ctx context.Context) error {
 	return err
 }
 
+const getSessionsState = `-- name: GetSessionsState :one
+SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM deleted_sessions) AS deleted,
+       CAST((SELECT coalesce(max(deleted_at), 0) FROM deleted_sessions) AS INTEGER) AS last_deleted_at
+`
+
+type GetSessionsStateRow struct {
+	Sessions      int64
+	Deleted       int64
+	LastDeletedAt int64
+}
+
+// It is another one after a session came or went.
+func (q *Queries) GetSessionsState(ctx context.Context) (GetSessionsStateRow, error) {
+	row := q.queryRow(ctx, q.getSessionsStateStmt, getSessionsState)
+	var i GetSessionsStateRow
+	err := row.Scan(&i.Sessions, &i.Deleted, &i.LastDeletedAt)
+	return i, err
+}
+
 const getSettings = `-- name: GetSettings :one
 SELECT id, hide_text, keep_text_days, rebuild_needed, last_source, price_version, totals_version FROM settings
 `

@@ -26,6 +26,8 @@ type Coding struct {
 	Folder string
 	// Histories are what a check-up reads, as far as the user allows it.
 	Histories []agentlog.History
+	// kept has what the last calls found.
+	kept coding.Kept
 }
 
 // codingTool is a tool about the sessions of coding agents. These tools are written by hand and
@@ -183,6 +185,9 @@ func (s *server) answerCoding(ctx context.Context, tool *codingTool, args json.R
 	}
 	if may, err := db.MayTell(ctx, q.project.ID); err != nil || !may {
 		return tookBack(), tool.limit, err
+	}
+	if err := db.Only(ctx, q.project.ID, &s.Coding.kept); err != nil {
+		return nil, 0, err
 	}
 	result, err = tool.run(ctx, q, args)
 	if errors.Is(err, coding.ErrNotFound) {

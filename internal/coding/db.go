@@ -43,14 +43,16 @@ type DB struct {
 	// q runs the reads on the read pool, and writeQ holds each query prepared on the write
 	// connection.
 	q, writeQ *codingsqlite.Queries
-	found     foundCache
-	folders   folders
+	found     *foundCache
+	// only is the project whose findings and habits are looked for, or "" for all.
+	only    string
+	folders folders
 }
 
 // Open opens the file at path, and creates it when it does not exist. It finishes a removal
 // of text that a crash interrupted.
 func Open(ctx context.Context, path string) (*DB, error) {
-	db := &DB{path: path}
+	db := &DB{path: path, found: newFoundCache(maxFoundAge)}
 	file, err := sqlite.OpenFile(ctx, path, sqlite.Component{
 		Name:       SchemaComponent,
 		Migrations: codingschema.Migrations,
@@ -122,7 +124,7 @@ func openReadOnly(ctx context.Context, path string, setup ...string) (*DB, error
 	if err != nil {
 		return nil, err
 	}
-	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB())}, nil
+	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB()), found: newFoundCache(maxFoundAge)}, nil
 }
 
 // nameMachine gives the machine that Continua runs on the name of its host.
