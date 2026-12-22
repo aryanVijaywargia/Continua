@@ -563,6 +563,31 @@ type itemStep struct {
 	start   time.Time
 }
 
+// appServer is the MCP server that has all apps of the user. A program calls the tool of an app
+// mcp__codex_apps__boards__add, and its item has the tool boards_add.
+const appServer = "mcp__codex_apps__"
+
+// isOf reports whether the item can be from a call with this name in a program. There a server
+// has an underscore for each character that code cannot have in a name.
+func (i *itemStep) isOf(name string) bool {
+	if name == i.name {
+		return true
+	}
+	if !strings.HasPrefix(i.name, "mcp__") {
+		return false
+	}
+	of := notInCode.ReplaceAllString(i.name, "_")
+	if of == name {
+		return true
+	}
+	of, isApp := strings.CutPrefix(of, appServer)
+	called, ok := strings.CutPrefix(name, appServer)
+	app, tool, _ := strings.Cut(called, "__")
+	return isApp && ok && of == app+"_"+tool
+}
+
+var notInCode = regexp.MustCompile(`[^A-Za-z0-9_]`)
+
 // done ends the call that the item belongs to, or adds a step for a call of a program that
 // makes several.
 func (r *reader) done(i *itemStep) {
@@ -611,7 +636,7 @@ func (r *reader) programOf(i *itemStep) (found *build.Step, shared bool) {
 	for n := range r.state.Programs {
 		p := &r.state.Programs[n]
 		s := r.Step(p.ID)
-		if p.Taken || s == nil || s.Name != i.name || i.start.Before(s.Start.Add(-time.Second)) {
+		if p.Taken || s == nil || !i.isOf(s.Name) || i.start.Before(s.Start.Add(-time.Second)) {
 			continue
 		}
 		if !s.End.IsZero() && i.start.After(s.End) && p.ID != r.state.Stopped {

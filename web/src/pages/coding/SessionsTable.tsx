@@ -27,7 +27,8 @@ import {
 const ROW_STEPS: Record<string, number> = { j: 1, k: -1 };
 /** On a phone the row keeps the request, the outcome, the project and the length. */
 const WIDE = 'hidden md:table-cell';
-const WIDEST = 'hidden min-[1180px]:table-cell';
+/** With the side menu there is room for all columns only from here. */
+const WIDEST = 'hidden min-[1280px]:table-cell';
 /** So many models are named in a row before it says how many more there are. */
 const MODELS = 2;
 
@@ -78,10 +79,10 @@ export function SessionsTable({
           <th scope="col" className={`${TH} w-[132px] ${WIDE}`}>
             When
           </th>
-          <th scope="col" className={`${TH} md:w-[32%] md:min-w-[220px]`}>
+          <th scope="col" className={`${TH} md:w-[32%] md:min-w-[180px]`}>
             You asked
           </th>
-          <th scope="col" className={`${TH} ${WIDE} min-w-[150px]`}>
+          <th scope="col" className={`${TH} ${WIDE} min-w-[120px] min-[1280px]:min-w-[150px]`}>
             What went wrong
           </th>
           <th scope="col" className={`${TH} ${WIDE}`}>
@@ -132,7 +133,7 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
       }}
       className="group cursor-pointer hover:bg-soft focus-visible:bg-sel focus-visible:!outline-offset-[-2px]"
     >
-      <td className={`${TD} ${WIDE} whitespace-nowrap text-fg-2`}>
+      <td className={`${TD} ${WIDE} text-fg-2 min-[1440px]:whitespace-nowrap`}>
         {whenText(session.last_activity_at)}
       </td>
       <th scope="row" className={`${TD} text-left font-normal`}>
@@ -168,7 +169,10 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
         <Outcome session={session} />
       </td>
       <td className={`${TD} ${WIDE} text-fg-2`}>
-        <span className="block max-w-[150px] truncate" title={session.repository.name}>
+        <span
+          className="block max-w-[110px] truncate min-[1440px]:max-w-[150px]"
+          title={session.repository.name}
+        >
           {session.repository.name}
         </span>
       </td>

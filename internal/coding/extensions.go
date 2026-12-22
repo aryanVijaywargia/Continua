@@ -66,6 +66,7 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	if err != nil {
 		return nil, 0, fmt.Errorf("read the uses of extensions: %w", err)
 	}
+	servers := serversOf(all, listed)
 	rows := map[extensionKey]*extensionRow{}
 	rowOf := func(key extensionKey) *extensionRow {
 		if rows[key] == nil {
@@ -82,7 +83,7 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	}
 	for i := range uses {
 		if by := picked[uses[i].Session]; by != nil {
-			key, tool := usedExtension(uses[i].Name, uses[i].Skill)
+			key, tool := servers.usedExtension(by.Agent, uses[i].Name, uses[i].Skill)
 			rowOf(key).addUse(&uses[i], by.Agent, tool)
 		}
 	}
@@ -106,13 +107,125 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	return extensions, len(picked), nil
 }
 
+// listedServers has the names of the MCP servers that the histories of each agent list. The name
+// of a call has the server and the tool in one, and for Codex only these say where the server
+// ends: it calls the apps of the user codex_apps__github and the like. The reader of Claude Code
+// takes its list from names of tools, and cuts them at the first two underscores.
+type listedServers map[agentlog.Agent][]string
+
+func serversOf(all []Session, listed []codingsqlite.ListListedRow) listedServers {
+	agents := make(map[int64]agentlog.Agent, len(all))
+	for i := range all {
+		agents[all[i].row.ID] = all[i].Agent
+	}
+	servers, known := listedServers{}, map[extensionOf]bool{}
+	for _, row := range listed {
+		key := extensionOf{agents[row.Session], extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}}
+		if key.kind == agentlog.MCPServer && !known[key] {
+			known[key] = true
+			servers[key.agent] = append(servers[key.agent], row.Name)
+		}
+	}
+	return servers
+}
+
 // usedExtension returns the extension of a call, and the tool of an MCP server.
-func usedExtension(name string, skill *string) (key extensionKey, tool string) {
+func (l listedServers) usedExtension(agent agentlog.Agent, name string, skill *string) (key extensionKey, tool string) {
 	if skill != nil {
 		return extensionKey{agentlog.Skill, *skill}, ""
 	}
-	server, tool, _ := strings.Cut(strings.TrimPrefix(name, "mcp__"), "__")
+	name = strings.TrimPrefix(name, "mcp__")
+	server, tool, _ := strings.Cut(name, "__")
+	if agent == agentlog.Codex {
+		if listed, toolOfListed := l.listedServer(name); listed != "" {
+			server, tool = listed, toolOfListed
+		}
+	}
 	return extensionKey{agentlog.MCPServer, server}, tool
+}
+
+// listedServer returns the server that Codex lists for a call, or "".
+func (l listedServers) listedServer(name string) (server, tool string) {
+	listed := l[agentlog.Codex]
+	server, tool = longest(name, listed, splitTool)
+	if !isApp(server) {
+		if app, toolOfApp := longest(name, listed, splitAppTool); app != "" {
+			return app, toolOfApp
+		}
+	}
+	return server, tool
+}
+
+// isApp reports whether a server is an app of the user in Codex, or named like one.
+func isApp(server string) bool { return strings.Contains(server, "__") }
+
+// maybeUsed returns each listed server that a call of Codex can be from. For the count one of them is
+// enough, but nobody should switch off another one that the agent needs for the call: the server
+// of all apps, or an app that the call does not name.
+func (l listedServers) maybeUsed(name string) (servers []string) {
+	name = strings.TrimPrefix(name, "mcp__")
+	named := false
+	for _, server := range l[agentlog.Codex] {
+		_, isTool := splitTool(name, server)
+		_, isAppTool := splitAppTool(name, server)
+		if isTool || isAppTool {
+			servers = append(servers, server)
+			named = named || isApp(server)
+		}
+	}
+	if named {
+		return servers
+	}
+	of, _, _ := strings.Cut(name, "__")
+	for _, server := range l[agentlog.Codex] {
+		if strings.HasPrefix(server, of+"__") {
+			servers = append(servers, server)
+		}
+	}
+	return servers
+}
+
+func longest(name string, servers []string, split func(name, server string) (tool string, ok bool)) (server, tool string) {
+	for _, listed := range servers {
+		// The same letters come before the ones that Codex changes.
+		isLonger := len(listed) > len(server) || len(listed) == len(server) && strings.HasPrefix(name, listed)
+		if part, ok := split(name, listed); ok && isLonger {
+			server, tool = listed, part
+		}
+	}
+	return server, tool
+}
+
+// splitTool returns the tool of a call when it is one of this server. Codex lists a server with
+// an underscore for each character that code cannot have, and its calls can have the real name.
+func splitTool(name, server string) (tool string, ok bool) {
+	rest, ok := afterServer(name, server)
+	return strings.TrimLeft(rest, "_"), ok && (rest == "" || strings.HasPrefix(rest, "__"))
+}
+
+// splitAppTool is the same for the other way in which Codex writes the call of an app: with
+// codex_apps__boards_list_cards for the tool list_cards of codex_apps__boards.
+func splitAppTool(name, server string) (tool string, ok bool) {
+	rest, ok := afterServer(name, server)
+	return strings.TrimLeft(rest, "_"), ok && isApp(server) && strings.HasPrefix(rest, "_")
+}
+
+func afterServer(name, server string) (rest string, ok bool) {
+	server = strings.TrimRight(server, "_")
+	if server == "" || len(name) < len(server) || inCode(name[:len(server)]) != inCode(server) {
+		return "", false
+	}
+	return name[len(server):], true
+}
+
+// inCode returns a name as Codex lists it.
+func inCode(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '_' || r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' {
+			return r
+		}
+		return '_'
+	}, name)
 }
 
 func (r *extensionRow) addUse(row *codingsqlite.ListExtensionUsesRow, agent agentlog.Agent, tool string) {

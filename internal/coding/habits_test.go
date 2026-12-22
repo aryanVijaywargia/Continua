@@ -128,6 +128,40 @@ func TestHabits_AnUnusedSkillOfASecondProject(t *testing.T) {
 	assert.True(t, after.Decided())
 }
 
+// An MCP server that a call can be from is no server to switch off.
+func TestHabits_NoUsedServerIsUnused(t *testing.T) {
+	const boards, mail = "codex_apps__boards", "codex_apps__mail"
+	for call, want := range map[string][]string{
+		"mcp__codex_apps__boards__list_cards":         {mail, "music_studio"},
+		"mcp__codex_apps__boards_list_cards":          {mail, "music_studio"},
+		"mcp__codex_apps__search":                     {"music_studio"}, // Of one of the apps.
+		"mcp__music-studio__play":                     {"codex_apps", boards, mail},
+		"mcp__codex_apps__boards_enterprise__look_up": {mail, "music_studio"},
+	} {
+		db := openTestDB(t)
+		histories := make([]*history, 0, unusedSessions+1)
+		for i := range unusedSessions + 1 {
+			h := day(2*i+1, "x")
+			for _, name := range []string{"codex_apps", boards, mail, "music_studio"} {
+				h.Listed = append(h.Listed, agentlog.Extension{Kind: agentlog.MCPServer, Name: name})
+			}
+			histories = append(histories, h)
+		}
+		// A session of an older version, with one name for all apps.
+		histories[0].Listed = histories[0].Listed[:1]
+		histories[0].call(call, agentlog.OK)
+		for i, h := range histories {
+			store(t, db, codexFile(fmt.Sprint(i)), &h.Batch)
+		}
+		habits := habitsOf(t, db, HabitUnused)
+		unused := make([]string, 0, len(habits))
+		for i := range habits {
+			unused = append(unused, habits[i].Name)
+		}
+		assert.ElementsMatch(t, want, unused, call)
+	}
+}
+
 // What the user said about a habit stays when its folder becomes a part of a project.
 func TestHabits_OfAFolderThatGetsAProject(t *testing.T) {
 	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)

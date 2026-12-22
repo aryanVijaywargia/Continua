@@ -81,6 +81,12 @@ func mainFile(id string) *agentlog.Source {
 	return &agentlog.Source{Agent: agentlog.ClaudeCode, Key: "key-" + id, SessionID: id, MainKey: "key-" + id}
 }
 
+func codexFile(id string) *agentlog.Source {
+	source := mainFile(id)
+	source.Agent = agentlog.Codex
+	return source
+}
+
 func subagentFile(session string) *agentlog.Source {
 	return &agentlog.Source{
 		Agent: agentlog.ClaudeCode, Key: "key-" + session + "-sub", SessionID: session, MainKey: "key-" + session,

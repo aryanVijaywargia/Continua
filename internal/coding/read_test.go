@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -431,6 +432,45 @@ func TestExtensions(t *testing.T) {
 	assert.Equal(t, []any{"deploy", 1, 1, int64(1)}, []any{deploy.Name, deploy.ListedSessions, deploy.UsedSessions, deploy.Uses})
 	assert.Equal(t, []any{"review", 1, 0, int64(0)}, []any{review.Name, review.ListedSessions, review.UsedSessions, review.Uses})
 	assert.True(t, review.LastUsed.IsZero())
+}
+
+// Codex gives each app of the user a server name with two underscores in it, and it has more
+// than one way to write a call. Only the listed names say where the server ends.
+func TestExtensions_AppsOfCodex(t *testing.T) {
+	db := openTestDB(t)
+	one := day(2, "a")
+	for call, tool := range map[string]string{
+		"mcp__codex_apps__boards__list_cards":     "codex_apps__boards list_cards",
+		"mcp__codex_apps__boards_list_tags":       "codex_apps__boards list_tags",
+		"mcp__codex_apps__boards_team__add_card":  "codex_apps__boards_team add_card",
+		"mcp__codex_apps__boards-team__drop-card": "codex_apps__boards_team drop-card",
+		"mcp__codex_apps__other__look":            "codex_apps other__look",
+		"mcp__music-studio__play":                 "music_studio play",
+		"mcp__drafts__save":                       "drafts_ save",
+		"mcp__notes_old__add":                     "notes_old add",
+		"mcp__notes__add":                         "notes add",
+		"mcp__notes":                              "notes ",
+	} {
+		server, name, _ := strings.Cut(tool, " ")
+		listed := []string{"codex_apps", "codex_apps__boards", "codex_apps__boards_team", "music_studio", "drafts_", "notes"}
+		key, got := listedServers{agentlog.Codex: listed}.usedExtension(agentlog.Codex, call, nil)
+		assert.Equal(t, []string{server, name}, []string{key.name, got}, call)
+	}
+	key, tool := listedServers{agentlog.ClaudeCode: {"foo_bar", "foo__bar"}}.usedExtension(agentlog.ClaudeCode, "mcp__foo__bar__look", nil)
+	assert.Equal(t, []string{"foo", "bar__look"}, []string{key.name, tool}, "the reader of Claude Code cuts there too")
+
+	one.call("mcp__codex_apps__boards__list_cards", agentlog.OK)
+	// It lists nothing, so the other sessions of the agent say it.
+	two := day(1, "b").call("mcp__codex_apps__boards__list_cards", agentlog.OK)
+	one.Listed = []agentlog.Extension{{Kind: agentlog.MCPServer, Name: "codex_apps__boards"}}
+	store(t, db, codexFile("one"), &one.Batch)
+	store(t, db, codexFile("two"), &two.Batch)
+
+	extensions, _, err := db.Extensions(context.Background(), &Filter{})
+	require.NoError(t, err)
+	require.Len(t, extensions, 1)
+	assert.Equal(t, []any{"codex_apps__boards", 2, int64(2)}, []any{extensions[0].Name, extensions[0].UsedSessions, extensions[0].Uses})
+	assert.Equal(t, []FacetValue{{Value: "list_cards", Count: 2}}, extensions[0].Tools)
 }
 
 // A skill that the agent says it has in use counts once, and only in a session that shows no
