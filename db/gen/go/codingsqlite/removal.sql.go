@@ -34,7 +34,7 @@ func (q *Queries) ExpireCommands(ctx context.Context, before int64) (int64, erro
 }
 
 const expireRepositories = `-- name: ExpireRepositories :execrows
-UPDATE repositories SET name = NULL, path = NULL
+UPDATE repositories SET path = NULL
 WHERE path IS NOT NULL AND repositories.id NOT IN (
     SELECT kept.id FROM sessions
     JOIN repositories AS folder ON folder.id = sessions.repository
@@ -44,8 +44,9 @@ WHERE path IS NOT NULL AND repositories.id NOT IN (
         (SELECT max(sources.modified_at) FROM sources WHERE sources.session = sessions.id)) >= CAST(?1 AS INTEGER))
 `
 
-// A project keeps its name while one of its folders does. A session without activity yet has
-// only the start of its file, and that is as old as the file.
+// The name stays, because a list of projects without names is of no use; only hide_text and
+// the last session take it away. A project keeps its path while one of its folders does. A
+// session without activity yet has only the start of its file, and that is as old as the file.
 func (q *Queries) ExpireRepositories(ctx context.Context, before int64) (int64, error) {
 	result, err := q.exec(ctx, q.expireRepositoriesStmt, expireRepositories, before)
 	if err != nil {

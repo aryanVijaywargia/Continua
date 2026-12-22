@@ -365,9 +365,14 @@ func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
 			id := repositoryID(folder)
 			u.source.Repository = &id
 		}
-		// An old text has expired, and a new part of the file brings the name back.
-		private := u.hide || to.ModTime.Before(u.expired)
-		if err := u.folder(folder, *u.source.Repository, private); err != nil {
+		keep := all
+		switch {
+		case u.hide:
+			keep = nothing
+		case to.ModTime.Before(u.expired): // A new part of the file brings the path back.
+			keep = onlyName
+		}
+		if err := u.folder(folder, *u.source.Repository, keep); err != nil {
 			return err
 		}
 	}
@@ -396,11 +401,11 @@ func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
 
 // folder stores the folder that a file named, and its project. id is the one of the file's first
 // folder: an agent can go to another one.
-func (u *Update) folder(folder, id string, private bool) error {
+func (u *Update) folder(folder, id string, keep keeps) error {
 	if repositoryID(folder) != id {
 		return u.q.UpsertRepository(u.ctx, codingsqlite.UpsertRepositoryParams{ID: id})
 	}
-	if err := storeRepository(u.ctx, u.q, folder, private); err != nil {
+	if err := storeRepository(u.ctx, u.q, folder, keep); err != nil {
 		return err
 	}
 	project, there := u.folders.projectOf(folder)
@@ -410,24 +415,24 @@ func (u *Update) folder(folder, id string, private bool) error {
 			return err
 		}
 		if stored != nil { // What was found while the folder was there is better.
-			// The name can have expired, and in the folder's own path it still is.
-			for at := folder; !private && at != path.Dir(at); at = path.Dir(at) {
+			// The path can have expired, and in the folder's own path it still is.
+			for at := folder; keep != nothing && at != path.Dir(at); at = path.Dir(at) {
 				if repositoryID(at) == *stored {
-					return storeRepository(u.ctx, u.q, at, private)
+					return storeRepository(u.ctx, u.q, at, keep)
 				}
 			}
 			return nil
 		}
 	}
-	return linkProject(u.ctx, u.q, id, project, private)
+	return linkProject(u.ctx, u.q, id, project, keep)
 }
 
 // linkProject stores the project of a folder, or that it has none. The project of a project is
 // always itself, so the folders of one that became a part of another one go with it.
-func linkProject(ctx context.Context, q *codingsqlite.Queries, id, project string, private bool) error {
+func linkProject(ctx context.Context, q *codingsqlite.Queries, id, project string, keep keeps) error {
 	var of *string
 	if project != "" {
-		if err := storeRepository(ctx, q, project, private); err != nil {
+		if err := storeRepository(ctx, q, project, keep); err != nil {
 			return err
 		}
 		projectID := repositoryID(project)
@@ -442,18 +447,32 @@ func linkProject(ctx context.Context, q *codingsqlite.Queries, id, project strin
 	)
 }
 
-func storeRepository(ctx context.Context, q *codingsqlite.Queries, folder string, private bool) error {
+// keeps is how much of a folder's path is stored: nothing when the user hides all text, and only
+// the last part of an old one.
+type keeps int
+
+const (
+	nothing keeps = iota
+	onlyName
+	all
+)
+
+func storeRepository(ctx context.Context, q *codingsqlite.Queries, folder string, keep keeps) error {
 	row := codingsqlite.UpsertRepositoryParams{ID: repositoryID(folder)}
-	if !private {
-		folder = clean(agentlog.Branch, folder).text
-		name := path.Base(folder)
-		row.Name, row.Path = &name, &folder
+	folder = clean(agentlog.Branch, folder).text
+	name := path.Base(folder)
+	if keep >= onlyName {
+		row.Name = &name
+	}
+	if keep == all {
+		row.Path = &folder
 	}
 	return q.UpsertRepository(ctx, row)
 }
 
 // FindProjects looks again at every folder that is still there: a folder becomes a repository
-// after its first sessions, and the rows of an older schema have no answer yet.
+// after its first sessions, and the rows of an older schema have no answer yet. A folder that was
+// deleted can come back as another repository, and what was done in the old one stays there.
 func (db *DB) FindProjects(ctx context.Context) error {
 	rows, err := db.q.ListFolders(ctx)
 	if err != nil {
@@ -464,7 +483,8 @@ func (db *DB) FindProjects(ctx context.Context) error {
 		// A path with a hidden secret in it is not the folder.
 		if folder := deref(row.Path); repositoryID(folder) == row.ID {
 			project, there := db.folders.projectOf(folder)
-			if there && (project == "" && row.Project != nil || project != "" && deref(row.Project) != repositoryID(project)) {
+			changed := project == "" && row.Project != nil || project != "" && deref(row.Project) != repositoryID(project)
+			if there && changed && db.folders.left(folder, deref(row.Project)) {
 				found[row.ID] = project
 			}
 		}
@@ -478,16 +498,24 @@ func (db *DB) FindProjects(ctx context.Context) error {
 			return err
 		}
 		for id, project := range found {
-			// The session can be deleted by now.
-			if _, err := q.ProjectOf(ctx, id); errors.Is(err, sql.ErrNoRows) {
+			// The session can be deleted by now, or the path expired.
+			if there, err := q.HasPath(ctx, id); err != nil || there == 0 {
+				if err != nil {
+					return err
+				}
 				continue
 			}
-			if err := linkProject(ctx, q, id, project, false); err != nil {
+			if err := linkProject(ctx, q, id, project, all); err != nil {
 				return fmt.Errorf("store the project of a folder: %w", err)
 			}
 		}
-		return q.DeleteUnusedRepositories(ctx)
+		return dropUnused(ctx, q)
 	})
+}
+
+// dropUnused removes the folders without sessions.
+func dropUnused(ctx context.Context, q *codingsqlite.Queries) error {
+	return errors.Join(q.ClearUnusedRepositories(ctx), q.DeleteUnusedRepositories(ctx))
 }
 
 func repositoryID(folder string) string {

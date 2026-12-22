@@ -2820,10 +2820,11 @@ class CodingRepository(BaseModel):
     )
     name: str = Field(
         ...,
-        description="The last part of the folder's path. When `hide_text` is on, it is `repository-` and\nthe start of `id`, so the filter still works.\n",
+        description="The last part of the folder's path. It stays when old text goes away, so the list of\nprojects is still of use. When `hide_text` is on, it is `repository-` and the start\nof `id`, so the filter still works.\n",
     )
     path: str | None = Field(
-        None, description="The folder, with `~` for the home folder. Private text."
+        None,
+        description="The folder, with `~` for the home folder. Private text, which goes away with the old\ntext of its sessions.\n",
     )
 
 

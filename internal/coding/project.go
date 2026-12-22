@@ -6,6 +6,8 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -110,7 +112,7 @@ func projectFolder(folder string) (project string, there bool) {
 	if info, err := os.Stat(target); err != nil || !info.IsDir() {
 		return folder, false
 	}
-	if isHome(target) {
+	if target = onDisk(target); isHome(target) {
 		return "", true
 	}
 	// A home folder can be a repository too, of settings, and the projects in it are no part of
@@ -129,6 +131,61 @@ func projectFolder(folder string) (project string, there bool) {
 		}
 	}
 	return target, true
+}
+
+// left reports whether a folder is no part of its stored project any more, so what was done in it
+// goes with it to another one. That is not so for a folder that was deleted and is something else
+// now, such as a new worktree with an old name. A folder that was a project of its own always goes:
+// nobody may have looked at it before.
+func (f *folders) left(folder, stored string) bool {
+	for at := folder; ; at = path.Dir(at) {
+		if repositoryID(at) == stored {
+			if at == folder || isHome(at) {
+				return true
+			}
+			project, there := f.projectOf(at)
+			if !there || project != at {
+				return there
+			}
+			_, err := os.Stat(filepath.Join(at, ".git"))
+			return os.IsNotExist(err)
+		}
+		if at == path.Dir(at) {
+			return stored == ""
+		}
+	}
+}
+
+// spelled returns the path of a folder with the names that the file system lists. A Mac finds a
+// folder also by a name in another case or in another form of Unicode, and it is one folder.
+func spelled(folder string, list func(string) ([]os.DirEntry, error), same func(a, b string) bool) string {
+	parent, name := filepath.Split(folder)
+	if name == "" {
+		return folder
+	}
+	parent = spelled(filepath.Clean(parent), list, same)
+	folder = filepath.Join(parent, name)
+	entries, err := list(parent)
+	if err != nil || slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == name }) {
+		return folder
+	}
+	for _, entry := range entries {
+		if other := filepath.Join(parent, entry.Name()); same(folder, other) {
+			return other
+		}
+	}
+	return folder
+}
+
+func onDisk(folder string) string {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		return folder // Two names are two folders.
+	}
+	return spelled(folder, os.ReadDir, func(a, b string) bool {
+		one, err := os.Lstat(a)
+		other, otherErr := os.Lstat(b)
+		return err == nil && otherErr == nil && os.SameFile(one, other)
+	})
 }
 
 func isHome(folder string) bool {
@@ -168,6 +225,7 @@ func mainCopy(folder string) (project string, there bool) {
 	if err != nil {
 		return folder, false
 	}
+	whole = onDisk(whole)
 	main := whole
 	if strings.HasPrefix(filepath.Base(whole), ".") { // .git, or a bare one that is hidden, such as .bare.
 		main = filepath.Dir(whole)

@@ -2116,11 +2116,13 @@ type CodingRepository struct {
 	// Id Stable for one folder on this machine, and `none` without a project
 	Id string `json:"id"`
 
-	// Name The last part of the folder's path. When `hide_text` is on, it is `repository-` and
-	// the start of `id`, so the filter still works.
+	// Name The last part of the folder's path. It stays when old text goes away, so the list of
+	// projects is still of use. When `hide_text` is on, it is `repository-` and the start
+	// of `id`, so the filter still works.
 	Name string `json:"name"`
 
-	// Path The folder, with `~` for the home folder. Private text.
+	// Path The folder, with `~` for the home folder. Private text, which goes away with the old
+	// text of its sessions.
 	Path *string `json:"path,omitempty"`
 }
 

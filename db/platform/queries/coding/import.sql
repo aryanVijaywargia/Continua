@@ -82,6 +82,9 @@ SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.
 -- name: ProjectOf :one
 SELECT project FROM repositories WHERE id = ?;
 
+-- name: HasPath :one
+SELECT EXISTS (SELECT 1 FROM repositories WHERE id = ? AND path IS NOT NULL);
+
 -- name: SetProject :exec
 UPDATE repositories SET project = sqlc.narg(project) WHERE id = sqlc.arg(id);
 
@@ -97,12 +100,27 @@ SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_
     read_offset = 0, fingerprint = '', reader_state = ''
 WHERE id = ?;
 
--- name: DeleteUnusedRepositories :exec
--- A folder stays while a file or a session is in it, and a project while one of its folders does.
-DELETE FROM repositories
+-- name: ListFormerFolders :many
+-- The folders whose project is another one: what the user said about their findings is still
+-- under the id of the folder.
+SELECT id, project FROM repositories WHERE project <> id ORDER BY id;
+
+-- name: ClearUnusedRepositories :exec
+-- A folder keeps its name and its path while a file or a session is in it, and a project while
+-- one of its folders does.
+UPDATE repositories SET name = NULL, path = NULL
 WHERE NOT EXISTS (
     SELECT 1 FROM repositories AS folder
     WHERE (folder.id = repositories.id OR folder.project = repositories.id)
+      AND (EXISTS (SELECT 1 FROM sources WHERE sources.repository = folder.id)
+        OR EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = folder.id)));
+
+-- name: DeleteUnusedRepositories :exec
+-- The id of a folder stays while its project has a file or a session, for ListFormerFolders.
+DELETE FROM repositories
+WHERE NOT EXISTS (
+    SELECT 1 FROM repositories AS folder
+    WHERE (folder.id = repositories.id OR folder.project IN (repositories.id, repositories.project))
       AND (EXISTS (SELECT 1 FROM sources WHERE sources.repository = folder.id)
         OR EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = folder.id)));
 

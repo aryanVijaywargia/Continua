@@ -224,7 +224,7 @@ type skillUse struct {
 type group struct {
 	agent      agentlog.Agent
 	repository Repository
-	// folders has the ids of the folders of its sessions.
+	// folders has the ids of the other folders that are or were a part of it.
 	folders  []string
 	sessions []*Session
 	// lanes has the commands of each history file in their order.
@@ -395,6 +395,14 @@ func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, 
 	if err != nil {
 		return nil, err
 	}
+	former, err := db.q.ListFormerFolders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the folders of the projects: %w", err)
+	}
+	folders := map[string][]string{}
+	for _, row := range former {
+		folders[*row.Project] = append(folders[*row.Project], row.ID)
+	}
 	var groups []*group
 	byKey, bySession := map[[2]string]*group{}, map[int64]*group{}
 	sessions := make(map[int64]*Session, len(all))
@@ -406,14 +414,14 @@ func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, 
 		key := [2]string{session.Repository.ID, string(session.Agent)}
 		g := byKey[key]
 		if g == nil {
-			g = &group{agent: session.Agent, repository: session.Repository, answers: answers, now: time.Now()}
+			g = &group{
+				agent: session.Agent, repository: session.Repository, folders: folders[session.Repository.ID],
+				answers: answers, now: time.Now(),
+			}
 			byKey[key] = g
 			groups = append(groups, g)
 		}
 		g.sessions = append(g.sessions, session)
-		if folder := *session.row.Repository; !slices.Contains(g.folders, folder) {
-			g.folders = append(g.folders, folder)
-		}
 		sessions[session.row.ID], bySession[session.row.ID] = session, g
 	}
 	if err := db.addRuns(ctx, sessions, bySession); err != nil {

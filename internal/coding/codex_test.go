@@ -386,7 +386,7 @@ func TestImporter_TheRepositoryOfANewFile(t *testing.T) {
 	for name, tt := range map[string]struct {
 		age  time.Duration
 		want []string
-	}{"new": {0, []string{"shop"}}, "old": {1000 * 24 * time.Hour, nil}} {
+	}{"new": {0, []string{"/home/dev/shop"}}, "old": {1000 * 24 * time.Hour, nil}} {
 		folder, db := t.TempDir(), openTestDB(t)
 		writeThread(t, folder, "a", lines...)
 		im := newImporter(db, []agentlog.History{codex.NewHistory(folder)})
@@ -398,14 +398,14 @@ func TestImporter_TheRepositoryOfANewFile(t *testing.T) {
 			}))
 			require.NoError(t, db.ExpireText(context.Background()))
 		}
-		var names []string
+		var paths []string
 		query(t, db, func(scan func(...any) error) error {
-			var name string
-			err := scan(&name)
-			names = append(names, name)
+			var path string
+			err := scan(&path)
+			paths = append(paths, path)
 			return err
-		}, "SELECT name FROM repositories WHERE name IS NOT NULL")
-		assert.Equal(t, tt.want, names, name)
+		}, "SELECT path FROM repositories WHERE path IS NOT NULL")
+		assert.Equal(t, tt.want, paths, name)
 	}
 }
 

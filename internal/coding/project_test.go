@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,6 +230,70 @@ func TestSessions_AProjectThatMoves(t *testing.T) {
 	assert.Equal(t, map[string]string{"web": mono + "/shop/web"}, projectsOf(t, db), "what is in the home folder is no part of it")
 }
 
+// A worktree that was deleted can come back as one of another repository.
+func TestSessions_AFolderThatIsSomethingElseNow(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	writeTree(t, root, map[string]string{
+		"shop/.git/worktrees/fix/commondir": "../..", "blog/.git/worktrees/fix/commondir": "../..",
+		"fix/.git": "gitdir: ../shop/.git/worktrees/fix", "shop/docs/": "",
+	})
+	storeIn(t, db, "fix", root+"/fix", start)
+	storeIn(t, db, "docs", root+"/shop/docs", start.Add(time.Minute))
+	want := map[string]string{"fix": root + "/shop", "docs": root + "/shop"}
+	require.Equal(t, want, projectsOf(t, db))
+
+	writeTree(t, root, map[string]string{"fix/.git": "gitdir: ../blog/.git/worktrees/fix", "shop/docs/.git/": ""})
+	db.folders = folders{}
+	require.NoError(t, db.FindProjects(ctx))
+	assert.Equal(t, want, projectsOf(t, db))
+
+	// A repository that was made by mistake holds nothing back.
+	require.NoError(t, os.RemoveAll(root+"/shop/.git"))
+	db.folders = folders{}
+	require.NoError(t, db.FindProjects(ctx))
+	assert.Equal(t, map[string]string{"fix": root + "/shop", "docs": root + "/shop/docs"}, projectsOf(t, db))
+}
+
+func TestFindProjects_BringsNoOldPathBack(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	writeTree(t, root, map[string]string{"shop/web/": ""})
+	storeIn(t, db, "web", root+"/shop/web", time.Now())
+	writeTree(t, root, map[string]string{"shop/.git/": ""})
+	db.folders = folders{}
+	// The look at the folder ends only after the path is gone.
+	slow := &look{at: time.Now(), done: make(chan struct{}), project: root + "/shop", there: true}
+	db.folders.looks = map[string]*look{root + "/shop/web": slow}
+	go func() {
+		defer close(slow.done)
+		assert.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error {
+			_, err := q.ExpireRepositories(ctx, time.Now().Add(time.Hour).UnixMicro())
+			return err
+		}))
+	}()
+	require.NoError(t, db.FindProjects(ctx))
+	assert.Equal(t, map[string]string{"web": ""}, projectsOf(t, db))
+}
+
+// A Mac finds "Shop" also as "shop", and an accent in two forms.
+func TestSpelled(t *testing.T) {
+	root := realTempDir(t)
+	composed, apart := "Caf\u00e9", "Cafe\u0301"
+	writeTree(t, root, map[string]string{"Code/" + composed + "/Web/": "", "Code/notes/": ""})
+	form := func(name string) string { return strings.ToLower(strings.ReplaceAll(name, apart, composed)) }
+	list := func(folder string) ([]os.DirEntry, error) {
+		if folder == filepath.Dir(root) {
+			return nil, os.ErrPermission
+		}
+		return os.ReadDir(folder)
+	}
+	same := func(a, b string) bool { return form(a) == form(b) }
+	want := filepath.Join(root, "Code", composed, "Web")
+	for _, folder := range []string{"Code/" + composed + "/Web", "code/" + composed + "/web", "Code/" + apart + "/WEB"} {
+		assert.Equal(t, want, spelled(filepath.Join(root, folder), list, same))
+	}
+	assert.Equal(t, root+"/Code/gone", spelled(root+"/code/gone", list, same))
+}
+
 // What the user said about a finding stays when its folder becomes a part of a project.
 func TestFindings_OfAFolderThatGetsAProject(t *testing.T) {
 	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
@@ -255,6 +320,37 @@ func TestFindings_OfAFolderThatGetsAProject(t *testing.T) {
 	answers, err := db.q.ListAnswers(ctx)
 	require.NoError(t, err)
 	assert.Len(t, answers, 1, "it moved to the new id")
+}
+
+// An answer from a folder still counts when only the other folders of its project have sessions.
+func TestFindings_OfAFolderThatIsEmptyNow(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	writeTree(t, root, map[string]string{"shop/a/": "", "shop/b/": ""})
+	for i, folder := range []string{"a", "a", "a", "b", "b", "b"} {
+		h := doing(9-i, "a", "make migrate", "make seed", "make serve")
+		h.Folder = filepath.Join(root, "shop", folder)
+		store(t, db, mainFile(fmt.Sprintf("s%d", i)), &h.Batch)
+	}
+	findings, err := db.Findings(ctx)
+	require.NoError(t, err)
+	for i := range findings {
+		if f := &findings[i]; f.Kind == FindingRepeated && f.Repository.Name == "a" {
+			_, err := db.Decide(ctx, f.ID, &Decision{State: DecisionRejected, Reason: "no"})
+			require.NoError(t, err)
+		}
+	}
+	writeTree(t, root, map[string]string{"shop/.git/": ""})
+	db.folders = folders{}
+	require.NoError(t, db.FindProjects(ctx))
+	for _, id := range []string{"s0", "s1", "s2"} {
+		require.NoError(t, db.DeleteSession(ctx, id))
+	}
+	assert.Equal(t, DecisionRejected, theFinding(t, db, FindingRepeated).Decision.State)
+	folders, err := db.q.ListFolders(ctx)
+	require.NoError(t, err)
+	for _, folder := range folders {
+		assert.NotEqual(t, "a", *folder.Name, "the name goes with the last session")
+	}
 }
 
 func TestSessions_OfAPeriod(t *testing.T) {

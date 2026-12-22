@@ -135,6 +135,22 @@ func (q *Queries) ClearSource(ctx context.Context, id int64) error {
 	return err
 }
 
+const clearUnusedRepositories = `-- name: ClearUnusedRepositories :exec
+UPDATE repositories SET name = NULL, path = NULL
+WHERE NOT EXISTS (
+    SELECT 1 FROM repositories AS folder
+    WHERE (folder.id = repositories.id OR folder.project = repositories.id)
+      AND (EXISTS (SELECT 1 FROM sources WHERE sources.repository = folder.id)
+        OR EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = folder.id)))
+`
+
+// A folder keeps its name and its path while a file or a session is in it, and a project while
+// one of its folders does.
+func (q *Queries) ClearUnusedRepositories(ctx context.Context) error {
+	_, err := q.exec(ctx, q.clearUnusedRepositoriesStmt, clearUnusedRepositories)
+	return err
+}
+
 const countSources = `-- name: CountSources :one
 SELECT count(*) FROM sources WHERE session = ?
 `
@@ -262,12 +278,12 @@ const deleteUnusedRepositories = `-- name: DeleteUnusedRepositories :exec
 DELETE FROM repositories
 WHERE NOT EXISTS (
     SELECT 1 FROM repositories AS folder
-    WHERE (folder.id = repositories.id OR folder.project = repositories.id)
+    WHERE (folder.id = repositories.id OR folder.project IN (repositories.id, repositories.project))
       AND (EXISTS (SELECT 1 FROM sources WHERE sources.repository = folder.id)
         OR EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = folder.id)))
 `
 
-// A folder stays while a file or a session is in it, and a project while one of its folders does.
+// The id of a folder stays while its project has a file or a session, for ListFormerFolders.
 func (q *Queries) DeleteUnusedRepositories(ctx context.Context) error {
 	_, err := q.exec(ctx, q.deleteUnusedRepositoriesStmt, deleteUnusedRepositories)
 	return err
@@ -563,6 +579,17 @@ func (q *Queries) HasListed(ctx context.Context, arg HasListedParams) (int64, er
 	return column_1, err
 }
 
+const hasPath = `-- name: HasPath :one
+SELECT EXISTS (SELECT 1 FROM repositories WHERE id = ? AND path IS NOT NULL)
+`
+
+func (q *Queries) HasPath(ctx context.Context, id string) (int64, error) {
+	row := q.queryRow(ctx, q.hasPathStmt, hasPath, id)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const hasRequest = `-- name: HasRequest :one
 SELECT EXISTS (SELECT 1 FROM requests WHERE record_id = ? AND source = ?)
 `
@@ -690,6 +717,40 @@ func (q *Queries) ListFolders(ctx context.Context) ([]Repository, error) {
 			&i.Path,
 			&i.Project,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFormerFolders = `-- name: ListFormerFolders :many
+SELECT id, project FROM repositories WHERE project <> id ORDER BY id
+`
+
+type ListFormerFoldersRow struct {
+	ID      string
+	Project *string
+}
+
+// The folders whose project is another one: what the user said about their findings is still
+// under the id of the folder.
+func (q *Queries) ListFormerFolders(ctx context.Context) ([]ListFormerFoldersRow, error) {
+	rows, err := q.query(ctx, q.listFormerFoldersStmt, listFormerFolders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFormerFoldersRow{}
+	for rows.Next() {
+		var i ListFormerFoldersRow
+		if err := rows.Scan(&i.ID, &i.Project); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -5525,11 +5525,14 @@ export interface components {
         CodingRepository: {
             /** @description Stable for one folder on this machine, and `none` without a project */
             id: string;
-            /** @description The last part of the folder's path. When `hide_text` is on, it is `repository-` and
-             *     the start of `id`, so the filter still works.
+            /** @description The last part of the folder's path. It stays when old text goes away, so the list of
+             *     projects is still of use. When `hide_text` is on, it is `repository-` and the start
+             *     of `id`, so the filter still works.
              *      */
             name: string;
-            /** @description The folder, with `~` for the home folder. Private text. */
+            /** @description The folder, with `~` for the home folder. Private text, which goes away with the old
+             *     text of its sessions.
+             *      */
             path?: string;
         };
         /** @description Token counts from the usage that the agent recorded. They are apart, because a token
