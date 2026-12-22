@@ -139,7 +139,7 @@ describe('Home', () => {
     api.getStatus = never;
     open('/agents', api);
     expect(screen.getByRole('main')).toHaveAttribute('aria-busy', 'true');
-    expect(screen.getByRole('link', { name: /Continua Coding agents/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Continua, coding agents' })).toBeInTheDocument();
   });
 
   it('asks again for suggestions that are from before the last work of an agent', async () => {
@@ -360,12 +360,11 @@ describe('the chosen projects, agent and time', () => {
 describe('the simple view', () => {
   beforeEach(() => keepView({ advanced: false }));
 
-  it('has no list of sessions, and shows the steps of one only from a proof', async () => {
+  it('shows the steps of a session only from a proof', async () => {
     const api = createSampleApi();
     const id = await idOf(api, 'nested tables');
     const { router, user } = open(`/agents/sessions/${id}`, api);
     expect(await screen.findByText('A check failed, and the log did not say so.')).toBeVisible();
-    expect(screen.queryByRole('link', { name: 'Sessions' })).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Requests' })).not.toBeInTheDocument();
 
     await user.click(screen.getAllByRole('link', { name: /go test/ })[0]);
@@ -382,11 +381,11 @@ describe('the simple view', () => {
     expect(localStorage.getItem('continua_coding_advanced')).toBe('1');
   });
 
-  it('leaves the list of sessions when the advanced view goes off', async () => {
-    keepView();
-    const { router, user } = open(PATHS.sessions);
-    await user.click(await screen.findByRole('switch', { name: 'Advanced view' }));
-    expect(router.state.location.pathname).toBe('/agents');
+  it('has the list of sessions too', async () => {
+    const { user } = open(PATHS.home);
+    const menu = await screen.findByRole('navigation', { name: 'Sections' });
+    await user.click(within(menu).getByRole('link', { name: 'Sessions' }));
+    expect(await screen.findByRole('table')).toBeInTheDocument();
   });
 });
 
@@ -485,7 +484,7 @@ describe('the session list', () => {
 });
 
 describe('the models in a row', () => {
-  it('names two of many, and says how many more there are', async () => {
+  it('names the first of many, and says how many more there are', async () => {
     const api = createSampleApi();
     const { sessions, ...rest } = await api.listSessions({});
     const models = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2'];
@@ -495,8 +494,8 @@ describe('the models in a row', () => {
       total: 1,
     });
     open(PATHS.sessions, api);
-    const more = await screen.findByText('and 2 more');
-    expect(more.closest('td')).toHaveTextContent(/Opus 5\.6.*Sonnet 5\.6and 2 more$/i);
+    const more = await screen.findByText('and 3 more');
+    expect(more.closest('td')).toHaveTextContent(/Opus 5\.6.*and 3 more$/i);
     expect(more.closest('[title]')).toHaveAttribute('title', expect.stringMatching(/Fable 5\.2/i));
   });
 });

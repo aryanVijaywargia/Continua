@@ -27,7 +27,10 @@ export function FactLine({ fact }: { fact: CodingFact }) {
   const text = factText(fact);
   return (
     <span className="flex min-w-0 items-center gap-2 text-xs text-fg" title={text}>
-      <span aria-hidden="true" className={`h-[7px] w-[7px] shrink-0 ${FACT_TONES[fact.kind]}`} />
+      <span
+        aria-hidden="true"
+        className={`h-[7px] w-[7px] shrink-0 rounded-full ${FACT_TONES[fact.kind]}`}
+      />
       <span className="truncate">{text}</span>
     </span>
   );
@@ -109,7 +112,11 @@ export function CheckResult({ check }: { check: NonNullable<CodingStep['check']>
     );
   }
   const tone = { passed: 'text-ok', failed: 'text-err', unknown: 'text-fg-3' }[check.verdict];
-  const label = { passed: 'passed', failed: 'failed', unknown: 'result not clear' }[check.verdict];
+  const label = {
+    passed: 'passed',
+    failed: 'failed',
+    unknown: 'result not clear',
+  }[check.verdict];
   return <span className={`shrink-0 text-[11px] font-medium ${tone}`}>{label}</span>;
 }
 
@@ -149,7 +156,7 @@ export function FilterSelect({
       aria-label={label}
       value={value ?? ''}
       onChange={(event) => onChange(event.target.value || undefined)}
-      className={`h-[38px] rounded-[9px] border border-line-strong bg-ground px-2.5 text-[13px] font-semibold ${
+      className={`h-8 rounded-[8px] border border-line-strong bg-raised px-2 text-xs font-medium max-md:h-10 ${
         value ? 'text-fg' : 'text-fg-2'
       }`}
     >

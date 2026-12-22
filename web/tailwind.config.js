@@ -32,6 +32,13 @@ export default {
         block: 'var(--block)',
         alarm: 'var(--alarm)',
         good: 'var(--good)',
+        series: {
+          1: 'var(--series-1)',
+          2: 'var(--series-2)',
+          3: 'var(--series-3)',
+          4: 'var(--series-4)',
+          rest: 'var(--series-rest)',
+        },
         tip: { DEFAULT: 'var(--tip)', on: 'var(--on-tip)' },
         kind: {
           llm: 'var(--kind-llm)',
