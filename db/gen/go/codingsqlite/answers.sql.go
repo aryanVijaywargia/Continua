@@ -193,11 +193,9 @@ func (q *Queries) ListLargeOutputs(ctx context.Context, leastBytes int64) ([]Lis
 }
 
 const listRefusedCommands = `-- name: ListRefusedCommands :many
-SELECT sources.session, CAST(commands.command AS TEXT) AS command
-FROM commands
-JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
-JOIN sources ON sources.id = commands.source
-WHERE commands.command IS NOT NULL AND (steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission')
+SELECT sources.session, CAST(refused_commands.command AS TEXT) AS command
+FROM refused_commands
+JOIN sources ON sources.id = refused_commands.source
 `
 
 type ListRefusedCommandsRow struct {
@@ -205,7 +203,7 @@ type ListRefusedCommandsRow struct {
 	Command string
 }
 
-// What the user, a rule, a hook or the system did not let an agent run, also in a session that runs.
+// What was not allowed, also in a session that runs. The text can be one that no answer may have.
 func (q *Queries) ListRefusedCommands(ctx context.Context) ([]ListRefusedCommandsRow, error) {
 	rows, err := q.query(ctx, q.listRefusedCommandsStmt, listRefusedCommands)
 	if err != nil {
@@ -368,6 +366,42 @@ func (q *Queries) ListSkippedLines(ctx context.Context) ([]ListSkippedLinesRow, 
 	for rows.Next() {
 		var i ListSkippedLinesRow
 		if err := rows.Scan(&i.Session, &i.Lines); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUsedExtensions = `-- name: ListUsedExtensions :many
+SELECT DISTINCT sources.session, used_extensions.name, used_extensions.skill
+FROM used_extensions
+JOIN sources ON sources.id = used_extensions.source
+`
+
+type ListUsedExtensionsRow struct {
+	Session int64
+	Name    string
+	Skill   *string
+}
+
+// What each session used, also with a name that no answer may have.
+func (q *Queries) ListUsedExtensions(ctx context.Context) ([]ListUsedExtensionsRow, error) {
+	rows, err := q.query(ctx, q.listUsedExtensionsStmt, listUsedExtensions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsedExtensionsRow{}
+	for rows.Next() {
+		var i ListUsedExtensionsRow
+		if err := rows.Scan(&i.Session, &i.Name, &i.Skill); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

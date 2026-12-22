@@ -330,6 +330,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listTypedRequestsStmt, err = db.PrepareContext(ctx, listTypedRequests); err != nil {
 		return nil, fmt.Errorf("error preparing query ListTypedRequests: %w", err)
 	}
+	if q.listUsedExtensionsStmt, err = db.PrepareContext(ctx, listUsedExtensions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListUsedExtensions: %w", err)
+	}
 	if q.listVersionsStmt, err = db.PrepareContext(ctx, listVersions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListVersions: %w", err)
 	}
@@ -1001,6 +1004,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listTypedRequestsStmt: %w", cerr)
 		}
 	}
+	if q.listUsedExtensionsStmt != nil {
+		if cerr := q.listUsedExtensionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listUsedExtensionsStmt: %w", cerr)
+		}
+	}
 	if q.listVersionsStmt != nil {
 		if cerr := q.listVersionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listVersionsStmt: %w", cerr)
@@ -1402,6 +1410,7 @@ type Queries struct {
 	listSubagentRowsStmt         *sql.Stmt
 	listSubagentStartsStmt       *sql.Stmt
 	listTypedRequestsStmt        *sql.Stmt
+	listUsedExtensionsStmt       *sql.Stmt
 	listVersionsStmt             *sql.Stmt
 	listWrongOwnersStmt          *sql.Stmt
 	longestCommandStmt           *sql.Stmt
@@ -1562,6 +1571,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSubagentRowsStmt:         q.listSubagentRowsStmt,
 		listSubagentStartsStmt:       q.listSubagentStartsStmt,
 		listTypedRequestsStmt:        q.listTypedRequestsStmt,
+		listUsedExtensionsStmt:       q.listUsedExtensionsStmt,
 		listVersionsStmt:             q.listVersionsStmt,
 		listWrongOwnersStmt:          q.listWrongOwnersStmt,
 		longestCommandStmt:           q.longestCommandStmt,

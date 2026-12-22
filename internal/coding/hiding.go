@@ -12,7 +12,8 @@ import (
 // hiding returns what a connection has to run so that it does not see two kinds of text, or nil
 // when there is none of them. One is too old: the server deletes it once a day, and it may not run.
 // The other is in the histories of two projects, because a session went on in another folder. The
-// histories do not say for certain where it began, so it is hidden in both.
+// histories do not say for certain where it began, so it is hidden in both. When only one of the
+// two sessions is stored, nothing says that there is another project, and its text shows.
 func (db *DB) hiding(ctx context.Context, now time.Time) ([]string, error) {
 	settings, err := db.Settings(ctx)
 	if err != nil {
@@ -38,7 +39,7 @@ func (db *DB) hiding(ctx context.Context, now time.Time) ([]string, error) {
 	}
 	var setup []string
 	if shared != 0 {
-		setup = append(setup, sharedMessages, sharedSources)
+		setup = append(setup, sharedMessages, sharedSources, sharedPrompts, ownExtensions)
 		isShared = func(message string) string { return message + " IN (SELECT id FROM temp.shared_messages)" }
 		inShared = "source IN (SELECT id FROM temp.shared_sources)"
 	}
@@ -63,17 +64,24 @@ func (db *DB) hiding(ctx context.Context, now time.Time) ([]string, error) {
 	texts["cut"], texts["masked"] = "iif(old OR shared, 0, cut)", "iif(old OR shared, 0, masked)"
 	ofStep := "EXISTS (SELECT 1 FROM main.steps AS s WHERE s.source = t.source AND s.seq = t.n AND " + isShared("s.message") + ")"
 	view("texts", `(SELECT *, state = 'stored' AND `+isOld("at")+` AS old, state = 'stored' AND `+inShared+` AND CASE role
-			WHEN 'prompt' THEN EXISTS (SELECT 1 FROM main.requests AS r WHERE r.source = t.source AND r.number = t.n AND `+isShared("r.message")+`)
+			WHEN 'prompt' THEN (t.source, t.n) IN (SELECT source, number FROM temp.shared_prompts)
 			WHEN 'step_title' THEN `+ofStep+` WHEN 'input' THEN `+ofStep+` WHEN 'output' THEN `+ofStep+`
 			ELSE 1 END AS shared FROM main.texts AS t)`, texts)
-	view("commands", `(SELECT c.*, `+isOld("s.started_at")+` AS old, `+isShared("s.message")+` AS shared
-			FROM main.commands AS c JOIN main.steps AS s ON s.source = c.source AND s.seq = c.seq)`,
+	// With a join here SQLite would read all commands for each page of steps.
+	view("commands", `(SELECT *, EXISTS (SELECT 1 FROM main.steps AS s WHERE s.source = c.source AND s.seq = c.seq
+				AND `+isOld("s.started_at")+`) AS old, EXISTS (SELECT 1 FROM main.steps AS s WHERE s.source = c.source AND s.seq = c.seq
+				AND `+isShared("s.message")+`) AS shared FROM main.commands AS c)`,
 		none("command", "program", "subcommand", "normalized", "evidence"))
 	if shared != 0 {
-		// These names can come from the setup of the other project.
+		// These names can come from the setup of the other project, when this one does not have them.
+		foreign := func(kind, isIt string) string {
+			return isShared("message") + ` AND NOT EXISTS (SELECT 1 FROM temp.shared_sources AS f
+				JOIN temp.own_extensions AS o ON o.project IS f.project AND o.kind = '` + kind + `' AND ` + isIt + ` WHERE f.id = steps.source)`
+		}
 		view("steps", "main.steps", map[string]string{
-			"name":  "iif(substr(name, 1, 5) = 'mcp__' AND " + isShared("message") + ", 'a tool of another project', name)",
-			"skill": "iif(skill IS NOT NULL AND " + isShared("message") + ", NULL, skill)",
+			"name": "iif(substr(name, 1, 5) = 'mcp__' AND " + foreign("mcp_server", "substr(steps.name, 6, length(o.name) + 2) = o.name || '__'") +
+				", 'a tool of another project', name)",
+			"skill": "iif(skill IS NOT NULL AND " + foreign("skill", "o.name = steps.skill") + ", NULL, skill)",
 		})
 		view("sources", "main.sources", map[string]string{"subagent_name": "iif(id IN (SELECT id FROM temp.shared_sources), NULL, subagent_name)"})
 		view("listed_extensions", "main.listed_extensions WHERE NOT "+inShared, nil)
@@ -99,10 +107,28 @@ const (
 		JOIN main.sessions AS o ON o.id = other.session
 		LEFT JOIN main.repositories AS q ON q.id = o.repository
 		WHERE s.shares_messages = 1 AND coalesce(r.project, r.id) IS NOT coalesce(q.project, q.id)`
-	sharedSources = `CREATE TEMP TABLE shared_sources (id INTEGER NOT NULL PRIMARY KEY);
+	sharedSources = `CREATE TEMP TABLE shared_sources (id INTEGER NOT NULL PRIMARY KEY, project TEXT);
 		INSERT INTO temp.shared_sources
-		SELECT id FROM main.sources
-		WHERE session IN (SELECT m.session FROM temp.shared_messages AS f JOIN main.messages AS m ON m.id = f.id)`
+		SELECT sources.id, coalesce(r.project, r.id)
+		FROM main.sources
+		JOIN main.sessions AS s ON s.id = sources.session
+		LEFT JOIN main.repositories AS r ON r.id = s.repository
+		WHERE s.id IN (SELECT m.session FROM temp.shared_messages AS f JOIN main.messages AS m ON m.id = f.id)`
+	// The message of a request is its first answer, which can be a new one to an old prompt.
+	sharedPrompts = `CREATE TEMP TABLE shared_prompts (source INTEGER NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (source, number)) WITHOUT ROWID;
+		INSERT INTO temp.shared_prompts
+		SELECT source, number FROM main.requests
+		WHERE source IN (SELECT id FROM temp.shared_sources) AND (message IN (SELECT id FROM temp.shared_messages)
+			OR (source, started_at) IN (SELECT m.source, m.at FROM temp.shared_messages AS f JOIN main.messages AS m ON m.id = f.id))`
+	// What the sessions of a project had that share nothing with another one.
+	ownExtensions = `CREATE TEMP TABLE own_extensions (project TEXT, kind TEXT NOT NULL, name TEXT NOT NULL);
+		INSERT INTO temp.own_extensions
+		SELECT DISTINCT coalesce(r.project, r.id), l.kind, l.name
+		FROM main.listed_extensions AS l
+		JOIN main.sources ON sources.id = l.source
+		JOIN main.sessions AS s ON s.id = sources.session
+		LEFT JOIN main.repositories AS r ON r.id = s.repository
+		WHERE l.source NOT IN (SELECT id FROM temp.shared_sources)`
 )
 
 func (db *DB) columns(ctx context.Context, table string) (names []string, err error) {

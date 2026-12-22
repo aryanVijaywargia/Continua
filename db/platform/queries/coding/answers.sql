@@ -128,12 +128,16 @@ WHERE hits.has > 0 AND (hits.role = 'title' OR messages.id IS NOT NULL) AND mess
 ORDER BY hits.at DESC, hits.source, hits.n;
 
 -- name: ListRefusedCommands :many
--- What the user, a rule, a hook or the system did not let an agent run, also in a session that runs.
-SELECT sources.session, CAST(commands.command AS TEXT) AS command
-FROM commands
-JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
-JOIN sources ON sources.id = commands.source
-WHERE commands.command IS NOT NULL AND (steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission');
+-- What was not allowed, also in a session that runs. The text can be one that no answer may have.
+SELECT sources.session, CAST(refused_commands.command AS TEXT) AS command
+FROM refused_commands
+JOIN sources ON sources.id = refused_commands.source;
+
+-- name: ListUsedExtensions :many
+-- What each session used, also with a name that no answer may have.
+SELECT DISTINCT sources.session, used_extensions.name, used_extensions.skill
+FROM used_extensions
+JOIN sources ON sources.id = used_extensions.source;
 
 -- name: HasTextBefore :one
 SELECT EXISTS (SELECT 1 FROM texts WHERE state = 'stored' AND at < CAST(sqlc.arg(before) AS INTEGER));

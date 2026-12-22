@@ -34,11 +34,11 @@ claude mcp add --scope user --transport stdio continua -- continua mcp serve --t
 ```
 
 First let Continua read the sessions, on the page **Agents** of the console. The tools need no
-`CONTINUA_AI_PREVIEW`, work while the server runs and while it does not, and change nothing. When a command was refused
-before, they tell the agent to ask you, and not what else would work. They
-answer about the project of the folder in which the agent works. About your other projects they
-give only numbers, models, and the skills and servers that this project has too. When a session went on in the folder of another
-project, they leave out what both have. With
+`CONTINUA_AI_PREVIEW`, work while the server runs and while it does not, and change nothing.
+When a command was refused before, they tell the agent to ask you, and not what else would
+work. They answer about the project of the folder in which the agent works. About your other
+projects they give only numbers, models, and the skills and servers that this project has too.
+When a session went on in the folder of another project, they leave out what both have. With
 `CONTINUA_AI_DISABLED=1`, or with `DATABASE_URL`, they do not start.
 
 | Tool | What it answers |

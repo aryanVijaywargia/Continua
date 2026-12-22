@@ -405,6 +405,10 @@ func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session, sa
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the uses of extensions: %w", err)
 	}
+	all, err := db.q.ListUsedExtensions(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the names of used extensions: %w", err)
+	}
 	invoked, err := db.q.ListInvokedSkills(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the skills in use: %w", err)
@@ -428,9 +432,14 @@ func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session, sa
 		}
 		key, _ := usedExtension(uses[i].Name, uses[i].Skill)
 		at := placeOf(s, key)
-		used[at.extensionOf] = true
 		times[at] += int(uses[i].Uses)
 		calls[at] = append(calls[at], &run{session: s, at: timeOf(uses[i].LastAt)})
+	}
+	for _, row := range all {
+		if s := sessions[row.Session]; s != nil {
+			key, _ := usedExtension(row.Name, row.Skill)
+			used[extensionOf{s.Agent, key}] = true
+		}
 	}
 	for _, row := range invoked {
 		if s := sessions[row.Session]; s != nil {

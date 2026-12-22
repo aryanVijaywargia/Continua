@@ -34,6 +34,8 @@ type claim struct {
 	// SameChange names what else the same change answers, and SameChangeTotal counts all of it.
 	SameChange      []string `json:"same_change,omitempty"`
 	SameChangeTotal int      `json:"same_change_total,omitempty"`
+	// AppliedOn is when the user made the change, for a problem that has one.
+	AppliedOn string `json:"applied_on,omitempty"`
 	// Since is only there after the user applied the change.
 	Since *sinceChange `json:"since_change,omitempty"`
 }
@@ -51,6 +53,9 @@ func (q *question) claim(c *answers.Claim) claim {
 	}
 	if c.Setup {
 		mapped.Scope = "setup"
+	}
+	if c.Decision.State == coding.DecisionApplied {
+		mapped.AppliedOn = date(c.Decision.At)
 	}
 	for _, proof := range c.Proof {
 		if proof.Project == q.project.ID {
@@ -508,7 +513,8 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 	}
 	for i := range claims {
 		c := &claims[i]
-		if c.Change == "" || c.StillTrue == coding.NoLonger {
+		applied := c.Decision.State == coding.DecisionApplied && !c.LastSeen.After(c.Decision.At)
+		if c.Change == "" || c.StillTrue == coding.NoLonger || applied {
 			continue
 		}
 		result.Total++

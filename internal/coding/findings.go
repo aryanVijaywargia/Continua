@@ -603,6 +603,15 @@ func (db *DB) groups(ctx context.Context, all []Session, said *answers) ([]*grou
 	if err := db.addRuns(ctx, sessions, bySession); err != nil {
 		return nil, err
 	}
+	refused, err := db.q.ListRefusedCommands(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the refused commands: %w", err)
+	}
+	for _, row := range refused {
+		if g := bySession[row.Session]; g != nil && g.project.refused[row.Command] == nil {
+			g.project.refused[row.Command] = shell.Parse(row.Command)
+		}
+	}
 	requests, err := db.q.ListTypedRequests(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the typed requests: %w", err)
@@ -717,9 +726,6 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 			}
 			for i, r := range lane {
 				r.next = lane[i+1:]
-				if r.blocked() && r.text != "" {
-					g.project.refused[r.text] = shell.Parse(r.text)
-				}
 			}
 			g.lanes = append(g.lanes, lane)
 		}

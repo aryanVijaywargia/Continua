@@ -36,6 +36,7 @@ func (p *past) ask(prompt string) *past {
 	key := fmt.Sprintf("%s-prompt-%d", p.id, n)
 	p.Requests = append(p.Requests, agentlog.Request{
 		Number: n, RecordID: key, CopyKey: key, Typed: true, Start: p.at, End: p.at, FirstSeq: int64(len(p.Steps) + 1),
+		Answer: fmt.Sprintf("%s-%d", p.id, len(p.Steps)+1),
 	})
 	p.Texts = append(p.Texts, agentlog.Text{Role: agentlog.Prompt, N: int64(n), At: p.at, Text: prompt})
 	p.add(&agentlog.Step{Kind: agentlog.Answer, Name: "model"})
@@ -81,6 +82,15 @@ func pastFile(t *testing.T, sessions ...*past) string {
 	return path
 }
 
+// goesOn returns a session that starts with a copy of this one, a day later in another folder.
+func (p *past) goesOn(id, folder string) *past {
+	copied := *p
+	copied.id, copied.Folder, copied.at = id, folder, p.at.AddDate(0, 0, 1)
+	copied.Requests, copied.Steps = slices.Clone(p.Requests), slices.Clone(p.Steps)
+	copied.Commands, copied.Texts = slices.Clone(p.Commands), slices.Clone(p.Texts)
+	return &copied
+}
+
 const shop = "/home/dev/shop"
 
 // A session can go on in the folder of another project, with a copy of what was before. No text of
@@ -91,10 +101,7 @@ func TestCoding_CopyInAnotherProject(t *testing.T) {
 		origin.add(&agentlog.Step{Kind: agentlog.Tool, Name: "mcp__heliotrope__find", Mark: agentlog.OK})
 		origin.Texts = append(origin.Texts, agentlog.Text{Role: agentlog.Title, At: origin.at, Text: "The heliotrope"})
 		origin.Listed = []agentlog.Extension{{Kind: agentlog.Skill, Name: "heliotrope-skill"}}
-		fork := *origin
-		fork.id, fork.Folder, fork.at = "fork", shop, origin.at.AddDate(0, 0, 1)
-		fork.Requests, fork.Steps = slices.Clone(fork.Requests), slices.Clone(fork.Steps)
-		fork.Commands, fork.Texts = slices.Clone(fork.Commands), slices.Clone(fork.Texts)
+		fork := origin.goesOn("fork", shop)
 		fork.ask("Now the cart").run("make cart", "done", agentlog.OK)
 		if originGoesOn {
 			origin.at = origin.at.AddDate(0, 0, 3)
@@ -102,7 +109,7 @@ func TestCoding_CopyInAnotherProject(t *testing.T) {
 		}
 		// One without a copy has the tools of the project.
 		own := pastSession("own", shop, 5, "Look").run("make cart", "done", agentlog.OK)
-		c := newCodingClient(t, pastFile(t, origin, &fork, own), shop)
+		c := newCodingClient(t, pastFile(t, origin, fork, own), shop)
 
 		requests := list(c.ask(t, "coding_open", map[string]any{"id": "session_fork"}), "requests")
 		require.Len(t, requests, 2, name)
@@ -127,6 +134,82 @@ func TestCoding_CopyInAnotherProject(t *testing.T) {
 		c.ask(t, "coding_suggestions", nil)
 		assert.NotContains(t, strings.Join(c.said, "\n"), "heliotrope", name)
 	}
+}
+
+// A copy can end at a prompt that gets its answer only in the other folder.
+func TestCoding_CopiedPromptWithANewAnswer(t *testing.T) {
+	origin := pastSession("origin", "/home/dev/other", 9, "Look").ask("Plan the heliotrope")
+	fork := origin.goesOn("fork", shop)
+	last := len(fork.Steps) - 1
+	fork.Steps[last].SourceID, fork.Steps[last].Message, fork.Requests[1].Answer = "new", "new", "new"
+	fork.ask("Now the cart")
+	c := newCodingClient(t, pastFile(t, origin, fork), shop)
+	requests := list(c.ask(t, "coding_open", map[string]any{"id": "session_fork"}), "requests")
+	require.Len(t, requests, 3)
+	assert.Equal(t, "Now the cart", requests[2]["prompt"])
+	c.ask(t, "coding_open", map[string]any{"id": requests[1]["id"], "detail": "full"})
+	assert.Empty(t, list(c.ask(t, "coding_search", map[string]any{"query": "heliotrope"}), "sessions"))
+	assert.NotContains(t, strings.Join(c.said, "\n"), "Plan the")
+}
+
+// What is hidden still counts: a refused command is no advice, and a used extension is not unused.
+func TestCoding_HiddenPartStillCounts(t *testing.T) {
+	sessions := make([]*past, 0, 25)
+	extensions := []agentlog.Extension{{Kind: agentlog.Skill, Name: "invoice"}, {Kind: agentlog.MCPServer, Name: "tracker"}}
+	for i := range 25 {
+		s := pastSession(fmt.Sprint("s", i), shop, 50-2*i, "Ship it")
+		if s.Listed = extensions; i < 5 {
+			s.run("npm run ship", "npm error Missing script: \"ship\"", agentlog.Failed).run("make ship-now", "shipped", agentlog.OK)
+			s.Commands[0].ErrorClass = string(shell.NotFound)
+		}
+		sessions = append(sessions, s)
+	}
+	ask := func(t *testing.T, copied bool) {
+		refused := pastSession("refused", shop, 3, "Now").run("make ship-now", "", agentlog.Denied)
+		skill := "invoice"
+		refused.add(&agentlog.Step{Kind: agentlog.Tool, Name: "Skill", Skill: skill, Mark: agentlog.OK})
+		refused.add(&agentlog.Step{Kind: agentlog.Tool, Name: "mcp__tracker__find", Mark: agentlog.OK})
+		all := append(slices.Clone(sessions), refused)
+		if copied {
+			all = append(all, refused.goesOn("fork", "/home/dev/other").ask("More"))
+		}
+		c := newCodingClient(t, pastFile(t, all...), shop)
+		assert.Empty(t, list(c.ask(t, "coding_suggestions", nil), "suggestions"))
+		for _, command := range []string{"npm run ship", "make ship-now"} {
+			answer := c.ask(t, "coding_check_command", map[string]any{"command": command})
+			assert.Contains(t, fmt.Sprint(answer), "sk the user", command)
+			assert.NotContains(t, fmt.Sprint(answer), "from the start", command)
+		}
+		for _, e := range list(c.ask(t, "coding_extensions", nil), "extensions") {
+			assert.EqualValues(t, 1, e["uses"], e["name"])
+		}
+	}
+	t.Run("one session", func(t *testing.T) { ask(t, false) })
+	t.Run("it went on in another project", func(t *testing.T) { ask(t, true) })
+}
+
+// What the user changed already is no suggestion, until the problem comes back.
+func TestCoding_AppliedChange(t *testing.T) {
+	sessions := make([]*past, 0, 5)
+	for i := range 5 {
+		s := pastSession(fmt.Sprint("s", i), shop, 20-i, "Build").run("npm run ship", "npm error Missing script: \"ship\"", agentlog.Failed)
+		s.Commands[0].ErrorClass = string(shell.NotFound)
+		sessions = append(sessions, s.run("make ship", "shipped", agentlog.OK))
+	}
+	path := pastFile(t, sessions...)
+	c := newCodingClient(t, path, shop)
+	found := list(c.ask(t, "coding_suggestions", nil), "suggestions")
+	require.Len(t, found, 1)
+	assert.Nil(t, found[0]["applied_on"])
+
+	db, err := coding.Open(context.Background(), path)
+	require.NoError(t, err)
+	id := strings.TrimPrefix(found[0]["id"].(string), "claim_")
+	require.NoError(t, db.Decide(context.Background(), []string{id}, &coding.Decision{State: coding.DecisionApplied}))
+	require.NoError(t, db.Close())
+	assert.Empty(t, list(c.ask(t, "coding_suggestions", nil), "suggestions"))
+	answer := c.ask(t, "coding_check_command", map[string]any{"command": "npm run ship"})
+	assert.Contains(t, fmt.Sprint(answer), "applied_on")
 }
 
 // What an answer says about a command is so for this command, and not only for one like it.
