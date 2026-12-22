@@ -1,4 +1,4 @@
-import { compactJson } from './compactJson';
+import { compactJson } from './safeJson';
 
 export const INITIAL_COLLAPSE_DEPTH = 2;
 export const INITIAL_COLLAPSE_CHILD_COUNT = 200;
@@ -114,15 +114,6 @@ export function formatLeafValueForClipboard(
   }
 
   return String(value);
-}
-
-export function serializeJsonForClipboard(value: unknown): string {
-  try {
-    return JSON.stringify(value, null, 2) ?? 'null';
-  } catch {
-    // Nested too deep to indent.
-    return compactJson(value);
-  }
 }
 
 function buildNode(

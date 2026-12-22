@@ -10,6 +10,7 @@ import {
   recordedName,
   shortId,
 } from '../../utils/format';
+import { indentedJson } from '../../utils/safeJson';
 import { isUsageUnverified } from './sessionDisplay';
 import {
   buildAxisTicks,
@@ -216,7 +217,7 @@ function Attributes({ range, session }: { range: SessionTimeRange | null; sessio
         {metadataEntries.map(([key, value]) => (
           <Attribute key={key} label={key}>
             <span className="block max-h-40 overflow-auto whitespace-pre-wrap">
-              {typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
+              {typeof value === 'string' ? value : indentedJson(value)}
             </span>
           </Attribute>
         ))}

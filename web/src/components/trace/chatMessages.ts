@@ -1,3 +1,5 @@
+import { compactJson, indentedJson } from '../../utils/safeJson';
+
 export interface ChatMessage {
   role: string;
   text: string;
@@ -23,18 +25,16 @@ function contentText(message: Record<string, unknown>): string {
         if (typeof part === 'string') return part;
         if (isRecord(part) && typeof part.text === 'string') return part.text;
         if (isRecord(part) && typeof part.type === 'string') return `[${part.type}]`;
-        return JSON.stringify(part);
+        return compactJson(part);
       })
       .join('\n');
   }
   if (content !== undefined && content !== null) {
-    return JSON.stringify(content, null, 2);
+    return indentedJson(content);
   }
   // No content (e.g. an assistant tool call): show the other fields.
-  return JSON.stringify(
-    Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'role' && key !== 'content')),
-    null,
-    2
+  return indentedJson(
+    Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'role' && key !== 'content'))
   );
 }
 

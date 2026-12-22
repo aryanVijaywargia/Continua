@@ -1,4 +1,4 @@
-import { compactJson } from '../../utils/compactJson';
+import { compactJson } from '../../utils/safeJson';
 
 /** One place where the arguments of a call and those of a recorded step differ. */
 export interface ArgumentChange {

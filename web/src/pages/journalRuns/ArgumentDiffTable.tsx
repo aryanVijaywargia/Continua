@@ -1,5 +1,5 @@
 import type { RunStep } from '../../api/client';
-import { compactJson } from '../../utils/compactJson';
+import { compactJson } from '../../utils/safeJson';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { argumentDiff } from './argumentDiff';
 import { usePayloadValue } from './usePayloadValue';

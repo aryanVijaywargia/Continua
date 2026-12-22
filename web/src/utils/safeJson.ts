@@ -1,4 +1,18 @@
-/** The JSON text of a value on one line, also when it nests too deep for JSON.stringify. */
+/**
+ * JSON text of recorded data. JSON.stringify runs out of stack on a payload that nests
+ * thousands of levels deep, and an error while rendering takes the whole page down.
+ */
+
+/** Indented; on one line when the value nests too deep to indent. */
+export function indentedJson(value: unknown): string {
+  try {
+    return JSON.stringify(value, null, 2) ?? 'null';
+  } catch {
+    return compactJson(value);
+  }
+}
+
+/** On one line. */
 export function compactJson(value: unknown): string {
   try {
     return JSON.stringify(value) ?? 'null';

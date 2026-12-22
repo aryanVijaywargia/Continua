@@ -21,6 +21,7 @@ import {
   getTraceTiming,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
+import { compactJson } from '../../utils/safeJson';
 import { summarizeTimelineEvent } from '../../utils/timeline';
 import { isTerminalTraceStatus } from '../sessionCompareUtils';
 import { CompareRoleButton } from './SessionCompareBar';
@@ -320,7 +321,7 @@ function MessageRow({
     );
   }
   if (value != null) {
-    const json = JSON.stringify(value);
+    const json = compactJson(value);
     return (
       <TurnRow label={label}>
         <p className="break-all font-mono text-xs text-fg-2">

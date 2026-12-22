@@ -42,6 +42,7 @@ import {
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import type { RetrySafetyAssessment } from '../../utils/retrySafety';
+import { indentedJson } from '../../utils/safeJson';
 import { extractStateChanges } from '../../utils/stateChanges';
 import { RunStepStatus, RunStepTraits } from '../journalRuns/RunStepParts';
 import { useFullPayload } from '../journalRuns/useFullPayload';
@@ -625,7 +626,7 @@ function PayloadSection({
           value !== undefined ? (
             <CopyIconButton
               aria-label={`Copy ${title.toLowerCase()}`}
-              getValue={() => (typeof value === 'string' ? value : JSON.stringify(value, null, 2))}
+              getValue={() => (typeof value === 'string' ? value : indentedJson(value))}
             />
           ) : null
         }

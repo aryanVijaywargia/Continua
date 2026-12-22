@@ -20,6 +20,7 @@ import {
   stepLabel,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
+import { indentedJson } from '../../utils/safeJson';
 import {
   formatClockTime,
   formatSignedMs,
@@ -539,7 +540,7 @@ function SemanticSide({
       </p>
       {event.payload ? (
         <pre className="mt-1.5 max-h-48 overflow-auto rounded bg-code px-2 py-1.5 font-mono text-[11px] text-fg-2">
-          {JSON.stringify(event.payload, null, 2)}
+          {indentedJson(event.payload)}
         </pre>
       ) : null}
     </div>

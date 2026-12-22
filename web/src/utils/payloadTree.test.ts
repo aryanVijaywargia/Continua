@@ -6,7 +6,6 @@ import {
   findPayloadMatches,
   formatLeafValueForDisplay,
   MAX_TREE_DEPTH,
-  serializeJsonForClipboard,
   type TreeNode,
 } from './payloadTree';
 
@@ -54,7 +53,6 @@ describe('payloadTree', () => {
     }
     expect(formatLeafValueForDisplay(node)).toMatch(/^\{"a":\{"a":.*"needle"\}+$/);
     expect(findPayloadMatches(tree, 'needle').matches).toHaveLength(1);
-    expect(serializeJsonForClipboard(data)).toContain('"needle"');
   });
 
   it('uses collision-safe paths for object keys that look like array accessors', () => {
