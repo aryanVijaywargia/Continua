@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -263,6 +265,145 @@ func TestReader_SkillsWithoutACall(t *testing.T) {
 		}
 		assert.Equal(t, map[string]string{"m3": "tidy", "m6": "", "m9": ""}, skills)
 		saved, skills = "", map[string]string{}
+	}
+}
+
+// A prompt can start several skills, a subagent can get some before it starts, and the model can
+// read the file of one itself.
+func TestReader_MoreWaysToUseASkill(t *testing.T) {
+	t.Parallel()
+	typed := func(n int, skill, prompt string) string {
+		return user(n, "<command-message>"+skill+"</command-message>\n<command-name>/"+skill+"</command-name>\n<command-args>now</command-args>", `"promptId":"`+prompt+`",`)
+	}
+	given := func(n int, skill, folder string) string {
+		return line(n, "user", fmt.Sprintf(`"isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"<command-name>%s</command-name>\n<skill-format>true</skill-format>"},{"type":"text","text":"Base directory for this skill: /p/skills/%s\n\nText."}]}`, skill, folder))
+	}
+	text := func(n int, skill string) string {
+		return user(n, "Base directory for this skill: /home/dev/.claude/skills/"+skill+"\n\nText.", `"isMeta":true,`)
+	}
+	const installed, project = `{"file_path":"/home/dev/.claude/skills/tidy/SKILL.md"}`, `{"file_path":"/home/dev/shop/.claude/skills/tidy/SKILL.md"}`
+	read := func(n int, file string) string {
+		return calls(n, "Read", file) + "\n" + result(n+20, n, "Tidy up.", false, "")
+	}
+	edit := func(n int, denied bool) string {
+		return calls(n, "Edit", installed) + "\n" + result(n+20, n, "x", denied, "")
+	}
+	bash := func(n int, command, output string, failed bool) string {
+		return calls(n, "Bash", fmt.Sprintf(`{"command":%q}`, command)) + "\n" + result(n+20, n, output, failed, "")
+	}
+	subagent := &agentlog.Source{Agent: agentlog.ClaudeCode, Key: "k/a", MainKey: "k", SessionID: "s", Subagent: &agentlog.Subagent{}}
+	for name, test := range map[string]struct {
+		source  *agentlog.Source
+		lines   []string
+		started string
+		invoked []string
+	}{
+		"two in one prompt":            {mainFile, []string{typed(1, "tidy", "p"), text(2, "tidy"), typed(3, "notes", "p"), text(4, "notes"), says(5, "Done.")}, "notes", []string{"tidy"}},
+		"one, and a later text":        {mainFile, []string{typed(1, "tidy", "p"), text(2, "tidy"), says(3, "Done."), text(4, "notes")}, "tidy", nil},
+		"only words":                   {mainFile, []string{user(1, "<command-name>/tidy</command-name>\n<command-args>/notes now</command-args>", ""), text(2, "tidy"), says(3, "Done.")}, "tidy", nil},
+		"no answer":                    {mainFile, []string{typed(1, "sk_live_x", "p"), user(2, "Go on.", ""), says(3, "Done.")}, "", nil},
+		"no command":                   {mainFile, []string{user(1, "Go on.", ""), text(2, "notes"), says(3, "Done.")}, "", nil},
+		"given to a subagent":          {subagent, []string{user(1, "Look.", ""), given(2, "shop:tidy", "tidy"), given(3, "notes", "write-notes"), says(4, "Done.")}, "", []string{"shop:tidy", "notes"}},
+		"called by a subagent":         {subagent, []string{user(1, "Look.", ""), calls(2, "Skill", `{"skill":"/tidy"}`), text(3, "tidy")}, "tidy", nil},
+		"read":                         {mainFile, []string{user(1, "x", ""), read(2, installed)}, "tidy", nil},
+		"of another place of settings": {mainFile, []string{user(1, "x", ""), read(2, `{"file_path":"/home/dev/.claude-work/skills/tidy/SKILL.md"}`)}, "tidy", nil},
+		"printed":                      {mainFile, []string{user(1, "x", ""), bash(2, "cat ~/.claude/plugins/cache/shop/1/skills/tidy/SKILL.md", "Tidy up.", false)}, "tidy", nil},
+		"by its place in the project":  {mainFile, []string{user(1, "x", ""), bash(2, "cat .claude/skills/{tidy,notes}/SKILL.md", "Tidy up.", false)}, "tidy", []string{"notes"}},
+		"another command failed":       {mainFile, []string{user(1, "x", ""), bash(2, "cat .claude/skills/tidy/SKILL.md; grep x y", "Exit code 1\nTidy up.", true)}, "tidy", nil},
+		"nothing to print":             {mainFile, []string{user(1, "x", ""), bash(2, "cat .claude/skills/tidy/SKILL.md", "Exit code 1\ncat: .claude/skills/tidy/SKILL.md: No such file or directory", true)}, "", nil},
+		"not there":                    {mainFile, []string{user(1, "x", ""), calls(2, "Read", installed), result(3, 2, "File does not exist.", true, "")}, "", nil},
+		"in one of two places":         {mainFile, []string{user(1, "x", ""), calls(2, "Read", project), calls(3, "Read", installed), result(4, 2, "File does not exist.", true, ""), result(5, 3, "Tidy up.", false, "")}, "tidy", nil},
+		"started and read":             {mainFile, []string{user(1, "x", ""), calls(2, "Skill", `{"skill":"tidy"}`), read(3, installed), read(4, installed)}, "tidy", nil},
+		"read and changed":             {mainFile, []string{user(1, "x", ""), read(2, installed), edit(3, false), read(4, installed)}, "", nil},
+		"read, and no change":          {mainFile, []string{user(1, "x", ""), read(2, installed), edit(3, true)}, "tidy", nil},
+		"read in a repository of it":   {mainFile, []string{user(1, "x", ""), read(2, `{"file_path":"/home/dev/shop/skills/tidy/SKILL.md"}`)}, "", nil},
+		"read in one of plugins":       {mainFile, []string{user(1, "x", ""), read(2, `{"file_path":"/home/dev/plugins/shop/skills/tidy/SKILL.md"}`)}, "", nil},
+		"another file is read":         {mainFile, []string{user(1, "x", ""), read(2, `{"file_path":"/home/dev/.claude/skills/tidy/notes.md"}`)}, "", nil},
+	} {
+		batch := readLines(t, test.source, strings.Split(strings.Join(test.lines, "\n"), "\n")...)
+		started := ""
+		for i := range batch.Steps {
+			started += batch.Steps[i].Skill
+		}
+		var invoked []string
+		for _, skill := range batch.Invoked {
+			assert.False(t, skill.At.IsZero(), name)
+			invoked = append(invoked, skill.Skill)
+		}
+		assert.Equal(t, test.started, started, name)
+		assert.Equal(t, test.invoked, invoked, name)
+	}
+}
+
+// The agent writes a prompt with two skills as two, and it is one request.
+func TestReader_TwoSkillsAreOneRequest(t *testing.T) {
+	t.Parallel()
+	typed := func(n int, skill, id string) string {
+		return user(n, "<command-name>/"+skill+"</command-name>\n<command-args>now</command-args>", `"promptId":"`+id+`",`)
+	}
+	at := func(l, clock string) string { return regexp.MustCompile(`09:\d\d:\d\d`).ReplaceAllString(l, clock) }
+	text := func(n int) string { return user(n, "Base directory for this skill: /s\n\nText.", `"isMeta":true,`) }
+	for name, test := range map[string]struct {
+		between  []string
+		second   string
+		after    []string
+		requests int
+	}{
+		"the same prompt":     {nil, at(typed(4, "notes", "p"), "09:01:30"), []string{text(5)}, 1},
+		"another prompt":      {nil, at(typed(4, "notes", "q"), "09:01:00"), []string{text(5)}, 2},
+		"no id, at once":      {nil, at(typed(4, "notes", ""), "09:01:01"), []string{text(5)}, 1},
+		"no id, a later time": {nil, at(typed(4, "notes", ""), "09:01:09"), []string{text(5)}, 2},
+		"much later":          {nil, at(typed(4, "notes", "p"), "09:30:00"), []string{text(5)}, 2},
+		"interrupted":         {[]string{user(3, "[Request interrupted by user]", "")}, at(typed(4, "notes", "p"), "09:01:30"), []string{text(5)}, 2},
+		"a local command":     {nil, at(typed(4, "cost", "p"), "09:01:30"), []string{user(5, "<local-command-stdout>$1</local-command-stdout>", "")}, 1},
+		"written again":       {nil, at(typed(4, "notes", "p"), "09:01:30"), []string{text(5), at(typed(4, "notes", "p"), "09:01:30")}, 1},
+	} {
+		lines := append([]string{typed(1, "tidy", "p"), text(2)}, test.between...)
+		lines = append(append(lines, test.second), test.after...)
+		if name == "no id, at once" || name == "no id, a later time" {
+			lines[0] = typed(1, "tidy", "")
+		}
+		if name == "written again" { // After more records than the state keeps.
+			for i := range recentRecords + 1 {
+				lines = slices.Insert(lines, 4, strings.Replace(line(5, "system", `"subtype":"x"`), `"u5"`, fmt.Sprintf(`"x%d"`, i), 1))
+			}
+		}
+		lines = append(lines, says(6, "Done."))
+		for _, byLine := range []bool{false, true} {
+			parts := [][]string{lines}
+			if byLine {
+				parts = nil
+				for _, l := range lines {
+					parts = append(parts, []string{l})
+				}
+			}
+			saved, numbers, answered, used := "", map[int]bool{}, 0, []string(nil)
+			for _, part := range parts {
+				r, err := newReader(mainFile, saved, nothingStored{})
+				require.NoError(t, err)
+				for _, l := range part {
+					r.Line([]byte(l))
+				}
+				var batch *agentlog.Batch
+				batch, saved, err = r.Batch()
+				require.NoError(t, err)
+				for i := range batch.Requests {
+					numbers[batch.Requests[i].Number] = true
+				}
+				for _, number := range batch.Dropped {
+					delete(numbers, number)
+				}
+				for i := range batch.Steps {
+					answered = batch.Steps[i].Request
+				}
+				for _, invoked := range batch.Invoked {
+					used = append(used, invoked.Skill)
+				}
+			}
+			assert.Len(t, numbers, test.requests, "%s, line by line: %t", name, byLine)
+			assert.Equal(t, test.requests, answered, "%s, line by line: %t", name, byLine)
+			assert.Len(t, used, 1, "%s, line by line: %t", name, byLine)
+		}
 	}
 }
 

@@ -129,6 +129,24 @@ func serversOf(all []Session, listed []codingsqlite.ListListedRow) listedServers
 	return servers
 }
 
+// skillsOfPlugins has the listed skills of plugins by the name of the skill alone, without that
+// of its plugin. A history can have only that, because it is the name of the folder of the skill.
+type skillsOfPlugins map[extensionOf][]string
+
+func pluginSkillsOf(all map[int64]*Session, listed []codingsqlite.ListListedRow) skillsOfPlugins {
+	skills := skillsOfPlugins{}
+	for _, row := range listed {
+		s := all[row.Session]
+		if i := strings.LastIndexByte(row.Name, ':'); i > 0 && s != nil && agentlog.ExtensionKind(row.Kind) == agentlog.Skill {
+			of := extensionOf{s.Agent, extensionKey{agentlog.Skill, row.Name[i+1:]}}
+			if !slices.Contains(skills[of], row.Name) {
+				skills[of] = append(skills[of], row.Name)
+			}
+		}
+	}
+	return skills
+}
+
 // usedExtension returns the extension of a call, and the tool of an MCP server.
 func (l listedServers) usedExtension(agent agentlog.Agent, name string, skill *string) (key extensionKey, tool string) {
 	if skill != nil {
