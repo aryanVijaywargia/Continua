@@ -153,7 +153,7 @@ func (q *question) openClaim(ctx context.Context, in *opening) (answer, error) {
 	result := &claimAnswer{opened: q.open(in.ID, ""), Claim: q.claim(c), Cases: []caseSeen{}, Total: total, offset: in.Offset}
 	result.Claim.Change, result.Claim.Where = c.Change, c.Where
 	if c.FindingID != "" {
-		result.URL += "/findings/" + c.FindingID
+		result.URL += "/suggestions/" + c.FindingID
 	}
 	for i := range cases {
 		seen := &cases[i]

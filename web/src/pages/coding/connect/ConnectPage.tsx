@@ -13,7 +13,7 @@ import {
   TEXT_LINK,
 } from '../kit';
 import { useCodingStatus } from '../queries';
-import { PATHS } from '../words';
+import { AGENT_NAMES, PATHS } from '../words';
 import { AGENTS, commandFor, type ConnectAgent } from './agents';
 
 /** How a coding agent can ask Continua by itself. */
@@ -22,7 +22,9 @@ export function ConnectPage() {
   const { data: status } = useCodingStatus();
   const [agent, setAgent] = useState<ConnectAgent>('claude_code');
   const { ask, name, prompts } = AGENTS[agent];
-  const readsAll = status?.agents.some(({ consented }) => consented);
+  const read = (status?.agents ?? [])
+    .filter(({ consented }) => consented)
+    .map((source) => AGENT_NAMES[source.agent]);
   return (
     <div className={PAGE}>
       <PageTitle lead="You should not have to read logs. Your coding agent can ask Continua what went wrong before, which skills are really used and what to change. These pages show you the same things.">
@@ -45,7 +47,9 @@ export function ConnectPage() {
           <p className="m-0 mt-2.5 max-w-[72ch] leading-[1.5] text-fg-2">
             It adds Continua to {name} for all your projects. Your terminal has to know the program{' '}
             <Code>continua</Code>. If it does not, write the full path of the program after{' '}
-            <Code>--</Code> in its place.
+            <Code>--</Code> in its place. If you start Continua with your own{' '}
+            <Code>CONTINUA_HOME</Code>, add <Code>--env CONTINUA_HOME=…</Code> before{' '}
+            <Code>--</Code>, so that both use the same data.
           </p>
         </Step>
         <Step number={2} title="Ask for a first check-up">
@@ -54,18 +58,28 @@ export function ConnectPage() {
           </p>
           <ToCopy label="Copy the message">{ask}</ToCopy>
         </Step>
-        <Step number={3} title={readsAll ? 'Continua looks at the project' : 'Say yes or no'}>
+        <Step
+          number={3}
+          title={read.length > 0 ? 'Continua looks at the project' : 'Say yes or no'}
+        >
           <p className="m-0 max-w-[72ch] leading-[1.5] text-fg-2">
-            {readsAll ? (
+            {read.length > 0 ? (
               <>
-                You let Continua read your sessions already, so it does not ask again. To end that,
-                delete all sessions in the <SettingsLink />.
+                You let Continua read the sessions of {read.join(' and ')} already, so it does not
+                ask again. To end that, delete all sessions in the <SettingsLink />.
+                {read.includes(name) ? null : (
+                  <>
+                    {' '}
+                    It does not read those of {name}, unless you allow it in the <SettingsLink />.
+                  </>
+                )}
               </>
             ) : (
               <>
                 {name} shows you a question from Continua: may it read the past sessions of this
-                project? Without your yes it reads nothing. You can take a yes back in the{' '}
-                <SettingsLink />.
+                project? Without your yes it reads nothing. An agent that cannot show the question
+                sends you to the <SettingsLink />, where you can also take a yes back. A project
+                that you allowed before gets no question.
               </>
             )}{' '}
             Then your agent tells you what came back most, and what you can ask next.
@@ -99,7 +113,10 @@ export function ConnectPage() {
           facts={[
             ['A command failed twice', 'It asks how that command went before, and what worked.'],
             ['A command is costly or risky', 'It asks first if you refused it, or if it failed.'],
-            ['You ask about past work', 'Any question on problems, tokens, skills or a session.'],
+            [
+              'Past work can help',
+              'You ask about it, or the agent looks for how something was solved before.',
+            ],
           ]}
         />
       </section>

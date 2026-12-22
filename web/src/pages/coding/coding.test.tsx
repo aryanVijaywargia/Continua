@@ -1224,6 +1224,19 @@ describe('the other pages', () => {
     await user.click(screen.getByRole('button', { name: 'Codex' }));
     expect(screen.getByText(/^codex mcp add continua -- continua mcp serve/)).toBeInTheDocument();
     expect(screen.queryByText(/mcp__continua__/)).not.toBeInTheDocument();
+    // No number on this page depends on the filters.
+    expect(screen.queryByRole('group', { name: 'Agent' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Period' })).not.toBeInTheDocument();
+  });
+
+  it('says which agents Continua reads already', async () => {
+    const api = createSampleApi();
+    await api.giveConsent({ agents: ['claude_code'] });
+    const { user } = open(PATHS.connect, api);
+    expect(await screen.findByText(/the sessions of Claude Code already/)).toBeInTheDocument();
+    expect(screen.queryByText(/does not read those of/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Codex' }));
+    expect(screen.getByText(/It does not read those of Codex/)).toBeInTheDocument();
   });
 
   it('says that Continua asks first, when it may read only some projects', async () => {

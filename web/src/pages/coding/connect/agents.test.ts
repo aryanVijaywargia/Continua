@@ -10,6 +10,12 @@ describe('commandFor', () => {
     );
   });
 
+  it('names no address of another computer', () => {
+    expect(commandFor('codex', at('https://continua.example.com/agents/connect'))).not.toContain(
+      '--console-url'
+    );
+  });
+
   it('names the address when the console has another port', () => {
     expect(commandFor('claude_code', at('http://localhost:8081/agents/connect'))).toBe(
       'claude mcp add --scope user --transport stdio continua -- continua mcp serve --tools coding --console-url http://localhost:8081'
