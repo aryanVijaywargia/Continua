@@ -1,3 +1,5 @@
+import { compactJson } from '../../utils/compactJson';
+
 /** One place where the arguments of a call and those of a recorded step differ. */
 export interface ArgumentChange {
   /** A JSONPath of keys and array indexes, as policy `ignore_args` takes it: `$.title`. */
@@ -8,6 +10,8 @@ export interface ArgumentChange {
   recorded?: unknown;
 }
 
+/** Deeper values compare as a whole, because a call for each level would crash the page. */
+const MAX_DEPTH = 200;
 const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -22,7 +26,14 @@ function childPath(path: string, key: string): string {
  * The paths where `call` and `recorded` differ, in document order: objects and arrays are
  * compared member by member, and any other value as a whole.
  */
-export function argumentDiff(call: unknown, recorded: unknown, path = '$'): ArgumentChange[] {
+export function argumentDiff(call: unknown, recorded: unknown): ArgumentChange[] {
+  return diffAt('$', 0, call, recorded);
+}
+
+function diffAt(path: string, depth: number, call: unknown, recorded: unknown): ArgumentChange[] {
+  if (depth === MAX_DEPTH) {
+    return diffWhole(path, call, recorded);
+  }
   if (isObject(call) && isObject(recorded)) {
     const keys = [...Object.keys(call), ...Object.keys(recorded).filter((key) => !(key in call))];
     return keys.flatMap((key) => {
@@ -33,7 +44,7 @@ export function argumentDiff(call: unknown, recorded: unknown, path = '$'): Argu
       if (!(key in call)) {
         return [{ path: next, recorded: recorded[key] }];
       }
-      return argumentDiff(call[key], recorded[key], next);
+      return diffAt(next, depth + 1, call[key], recorded[key]);
     });
   }
   if (Array.isArray(call) && Array.isArray(recorded)) {
@@ -45,8 +56,12 @@ export function argumentDiff(call: unknown, recorded: unknown, path = '$'): Argu
       if (index >= call.length) {
         return [{ path: next, recorded: recorded[index] }];
       }
-      return argumentDiff(call[index], recorded[index], next);
+      return diffAt(next, depth + 1, call[index], recorded[index]);
     }).flat();
   }
-  return JSON.stringify(call) === JSON.stringify(recorded) ? [] : [{ path, call, recorded }];
+  return diffWhole(path, call, recorded);
+}
+
+function diffWhole(path: string, call: unknown, recorded: unknown): ArgumentChange[] {
+  return compactJson(call) === compactJson(recorded) ? [] : [{ path, call, recorded }];
 }

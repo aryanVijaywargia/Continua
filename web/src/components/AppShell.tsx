@@ -26,6 +26,7 @@ import type { InvestigateState } from '../pages/InvestigatePage';
 import { BrandMark } from './BrandMark';
 import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
 import { ThemeMenu } from './ThemeMenu';
+import { Dialog } from './ui/Dialog';
 import {
   describeEngineStatus,
   engineHealthQueryOptions,
@@ -151,6 +152,7 @@ export function AppShell() {
   const { setMode } = useTheme();
   const isWide = useMediaQuery(WIDE_MEDIA_QUERY);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const closeMobile = useCallback(() => setMobileOpen(false), []);
   const [lastProjectId, setLastProjectId] = useState<string | undefined>();
   const currentProjectId = getProjectIdFromSearchParams(
     new URLSearchParams(location.search)
@@ -404,30 +406,28 @@ export function AppShell() {
       </div>
 
       {!isWide && mobileOpen ? (
-        <div className="app-overlay-enter fixed inset-0 z-[70]">
-          <button
-            type="button"
-            aria-label="Close navigation"
-            className="absolute inset-0 bg-black/40"
-            onClick={() => setMobileOpen(false)}
-          />
-          <aside className="app-drawer-enter relative flex h-full w-64 max-w-[88vw] flex-col gap-3.5 border-r border-line-strong bg-rail px-2.5 pb-3 pt-3.5">
-            <div className="flex items-center gap-2">
-              <BrandLink projectId={selectedProjectId} />
-              <span className="flex-1" />
-              <button
-                type="button"
-                aria-label="Close navigation"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] border border-line-strong text-fg-2"
-                onClick={() => setMobileOpen(false)}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {projectSwitcher('Project')}
-            {railNav('Mobile primary')}
-          </aside>
-        </div>
+        <Dialog
+          label="Navigation"
+          closeOnBackdrop
+          onClose={closeMobile}
+          overlayClassName="app-overlay-enter fixed inset-0 z-[70] bg-black/40"
+          className="app-drawer-enter relative flex h-full w-64 max-w-[88vw] flex-col gap-3.5 border-r border-line-strong bg-rail px-2.5 pb-3 pt-3.5"
+        >
+          <div className="flex items-center gap-2">
+            <BrandLink projectId={selectedProjectId} />
+            <span className="flex-1" />
+            <button
+              type="button"
+              aria-label="Close navigation"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] border border-line-strong text-fg-2"
+              onClick={closeMobile}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {projectSwitcher('Project')}
+          {railNav('Mobile primary')}
+        </Dialog>
       ) : null}
     </div>
   );

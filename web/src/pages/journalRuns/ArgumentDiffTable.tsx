@@ -1,4 +1,5 @@
 import type { RunStep } from '../../api/client';
+import { compactJson } from '../../utils/compactJson';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { argumentDiff } from './argumentDiff';
 import { usePayloadValue } from './usePayloadValue';
@@ -27,7 +28,7 @@ export function ArgumentDiffTable({ callArgs, step }: { callArgs: unknown; step:
   // A long value scrolls in its cell.
   const show = (value: unknown) => (
     <div className="max-h-24 overflow-y-auto">
-      {value === undefined ? '—' : JSON.stringify(value)}
+      {value === undefined ? '—' : compactJson(value)}
     </div>
   );
   return (

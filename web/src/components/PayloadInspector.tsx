@@ -346,7 +346,7 @@ function PayloadNodeRow({
                 matchId={valueMatchId}
                 registerMatchElement={registerMatchElement}
               >
-                {formatLeafValueForDisplay(node.value)}
+                {formatLeafValueForDisplay(node)}
               </HighlightableText>
             )}
 

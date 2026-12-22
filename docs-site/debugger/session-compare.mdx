@@ -1,6 +1,6 @@
 ---
 title: "Session compare"
-description: "Diff a baseline and a candidate trace from the same session: span by span, payload by payload."
+description: "Diff a baseline and a candidate trace from the same session: span by span."
 ---
 
 Session compare answers a specific question: **"what changed between these two runs of
@@ -26,29 +26,32 @@ You can also build the URL by hand if you already have both trace ids.
 | Section | What it tells you |
 | --- | --- |
 | Header | Both traces side-by-side: status, duration, cost, token totals |
-| Semantic summary | High-level diff: which spans were added, removed, or changed |
-| Span diff table | Row per span pair: duration delta, payload delta, status delta |
-| Row expand | Inline payload diff for input, output, metadata, key events |
+| Summary | How many spans match, and the difference in duration, tokens, and cost |
+| Span diff table | Row per span pair: added, removed, changed, or unchanged, and the duration delta |
+| Row expand | Status, timing, and usage of both spans, links to them, and their decision, effect, and wait events side by side |
 | Engine projection state | When the traces are engine runs, projection-state labels for both sides |
 
 The page is read-only and computes the diff server-side via `GET
 /api/sessions/{id}/compare`.
 
+## How spans match
+
+1. Two spans with the same span id match.
+2. The other spans under the same parent match by name and kind, in order. When a name
+   repeats, the steps around it decide: with `llm`, `search`, `llm` against `plan`, `search`,
+   `llm`, the last `llm` matches the last one, and the first one shows as removed.
+3. A step that moved to another place still matches, and the page does not mark the move.
+
 ## When the comparison is too large
 
-For very long traces, the comparison can exceed the server's payload-diff budget. When
-that happens you'll see an inline `ComparisonTooLargeError` banner with the offending
-limit. Mitigation options:
-
-- Compare a shorter window of the session.
-- Use the [Trace detail](/debugger/trace-detail) page on each trace separately and diff
-  by eye.
-- Truncate payloads at ingest using SDK metadata so the comparison stays within budget.
+A trace in a comparison has at most 500 spans and 1,000 decision, effect, and wait events.
+Past that, the page shows the counts and the limits instead of a diff. Use the
+[Trace detail](/debugger/trace-detail) page on each trace separately and diff by eye.
 
 ## Limitations
 
 - Compare works **within a single session**. Cross-session compare is not supported.
-- The diff is structural, not semantic: a JSON field reorder shows as a change even if
-  the meaning is identical.
+- The page does not compare the inputs, outputs, and metadata of spans. Open both spans from
+  the expanded row to read them.
 - Comparison is read-only. The debugger does not re-execute either trace. See
   [Roadmap](/roadmap) for the replay workstream.

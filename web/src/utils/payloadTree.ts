@@ -1,6 +1,10 @@
+import { compactJson } from './compactJson';
+
 export const INITIAL_COLLAPSE_DEPTH = 2;
 export const INITIAL_COLLAPSE_CHILD_COUNT = 200;
 export const MAX_EXPAND_ALL_NODE_COUNT = 5000;
+/** A value nested deeper shows as JSON text: thousands of rows inside each other crash the page. */
+export const MAX_TREE_DEPTH = 200;
 const SIMPLE_OBJECT_KEY_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 export type PayloadPathSegment = string | number;
@@ -28,6 +32,8 @@ export interface ArrayNode extends PayloadTreeNodeBase {
 
 export interface PrimitiveNode extends PayloadTreeNodeBase {
   type: 'primitive';
+  /** The value is the JSON text of an object or array below MAX_TREE_DEPTH. */
+  isJsonText?: boolean;
   value: string | number | boolean | null;
 }
 
@@ -92,10 +98,8 @@ export function describeCollection(node: ObjectNode | ArrayNode): string {
   return `[${node.childCount} ${pluralize(node.childCount, 'item')}]`;
 }
 
-export function formatLeafValueForDisplay(
-  value: PrimitiveNode['value']
-): string {
-  if (typeof value === 'string') {
+export function formatLeafValueForDisplay({ isJsonText, value }: PrimitiveNode): string {
+  if (typeof value === 'string' && !isJsonText) {
     return `"${value}"`;
   }
 
@@ -114,10 +118,10 @@ export function formatLeafValueForClipboard(
 
 export function serializeJsonForClipboard(value: unknown): string {
   try {
-    const serialized = JSON.stringify(value, null, 2);
-    return serialized ?? 'null';
+    return JSON.stringify(value, null, 2) ?? 'null';
   } catch {
-    return String(value);
+    // Nested too deep to indent.
+    return compactJson(value);
   }
 }
 
@@ -127,6 +131,20 @@ function buildNode(
   path: string,
   depth: number
 ): TreeNode {
+  if (depth === MAX_TREE_DEPTH && value !== null && typeof value === 'object') {
+    return {
+      type: 'primitive',
+      childCount: 0,
+      defaultExpanded: false,
+      depth,
+      isJsonText: true,
+      key,
+      path,
+      subtreeNodeCount: 1,
+      value: compactJson(value),
+    };
+  }
+
   if (Array.isArray(value)) {
     const children = value.map((item, index) =>
       buildNode(item, index, appendPathSegment(path, index), depth + 1)
