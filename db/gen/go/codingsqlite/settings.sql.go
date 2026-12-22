@@ -33,7 +33,7 @@ func (q *Queries) DeleteConsents(ctx context.Context) error {
 }
 
 const getSettings = `-- name: GetSettings :one
-SELECT id, hide_text, keep_text_days, rebuild_needed FROM settings
+SELECT id, hide_text, keep_text_days, rebuild_needed, last_source FROM settings
 `
 
 func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
@@ -44,6 +44,7 @@ func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
 		&i.HideText,
 		&i.KeepTextDays,
 		&i.RebuildNeeded,
+		&i.LastSource,
 	)
 	return i, err
 }

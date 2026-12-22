@@ -144,6 +144,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getTextStmt, err = db.PrepareContext(ctx, getText); err != nil {
 		return nil, fmt.Errorf("error preparing query GetText: %w", err)
 	}
+	if q.hasListedStmt, err = db.PrepareContext(ctx, hasListed); err != nil {
+		return nil, fmt.Errorf("error preparing query HasListed: %w", err)
+	}
 	if q.hasOldTextStmt, err = db.PrepareContext(ctx, hasOldText); err != nil {
 		return nil, fmt.Errorf("error preparing query HasOldText: %w", err)
 	}
@@ -177,6 +180,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAnswersStmt, err = db.PrepareContext(ctx, listAnswers); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnswers: %w", err)
 	}
+	if q.listBlocksStmt, err = db.PrepareContext(ctx, listBlocks); err != nil {
+		return nil, fmt.Errorf("error preparing query ListBlocks: %w", err)
+	}
 	if q.listCommandRunsStmt, err = db.PrepareContext(ctx, listCommandRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCommandRuns: %w", err)
 	}
@@ -189,8 +195,8 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listExtensionUsesStmt, err = db.PrepareContext(ctx, listExtensionUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListExtensionUses: %w", err)
 	}
-	if q.listFirstBlocksStmt, err = db.PrepareContext(ctx, listFirstBlocks); err != nil {
-		return nil, fmt.Errorf("error preparing query ListFirstBlocks: %w", err)
+	if q.listInvokedSkillsStmt, err = db.PrepareContext(ctx, listInvokedSkills); err != nil {
+		return nil, fmt.Errorf("error preparing query ListInvokedSkills: %w", err)
 	}
 	if q.listListedStmt, err = db.PrepareContext(ctx, listListed); err != nil {
 		return nil, fmt.Errorf("error preparing query ListListed: %w", err)
@@ -200,6 +206,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listNotableStepsStmt, err = db.PrepareContext(ctx, listNotableSteps); err != nil {
 		return nil, fmt.Errorf("error preparing query ListNotableSteps: %w", err)
+	}
+	if q.listRequestStartsStmt, err = db.PrepareContext(ctx, listRequestStarts); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRequestStarts: %w", err)
 	}
 	if q.listRequestsStmt, err = db.PrepareContext(ctx, listRequests); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRequests: %w", err)
@@ -529,6 +538,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getTextStmt: %w", cerr)
 		}
 	}
+	if q.hasListedStmt != nil {
+		if cerr := q.hasListedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hasListedStmt: %w", cerr)
+		}
+	}
 	if q.hasOldTextStmt != nil {
 		if cerr := q.hasOldTextStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing hasOldTextStmt: %w", cerr)
@@ -584,6 +598,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAnswersStmt: %w", cerr)
 		}
 	}
+	if q.listBlocksStmt != nil {
+		if cerr := q.listBlocksStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listBlocksStmt: %w", cerr)
+		}
+	}
 	if q.listCommandRunsStmt != nil {
 		if cerr := q.listCommandRunsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listCommandRunsStmt: %w", cerr)
@@ -604,9 +623,9 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listExtensionUsesStmt: %w", cerr)
 		}
 	}
-	if q.listFirstBlocksStmt != nil {
-		if cerr := q.listFirstBlocksStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listFirstBlocksStmt: %w", cerr)
+	if q.listInvokedSkillsStmt != nil {
+		if cerr := q.listInvokedSkillsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listInvokedSkillsStmt: %w", cerr)
 		}
 	}
 	if q.listListedStmt != nil {
@@ -622,6 +641,11 @@ func (q *Queries) Close() error {
 	if q.listNotableStepsStmt != nil {
 		if cerr := q.listNotableStepsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listNotableStepsStmt: %w", cerr)
+		}
+	}
+	if q.listRequestStartsStmt != nil {
+		if cerr := q.listRequestStartsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRequestStartsStmt: %w", cerr)
 		}
 	}
 	if q.listRequestsStmt != nil {
@@ -908,6 +932,7 @@ type Queries struct {
 	getSourceIDStmt              *sql.Stmt
 	getStepStmt                  *sql.Stmt
 	getTextStmt                  *sql.Stmt
+	hasListedStmt                *sql.Stmt
 	hasOldTextStmt               *sql.Stmt
 	hasRequestStmt               *sql.Stmt
 	hideCommandsStmt             *sql.Stmt
@@ -919,14 +944,16 @@ type Queries struct {
 	insertSourceStmt             *sql.Stmt
 	isDeletedStmt                *sql.Stmt
 	listAnswersStmt              *sql.Stmt
+	listBlocksStmt               *sql.Stmt
 	listCommandRunsStmt          *sql.Stmt
 	listConsentsStmt             *sql.Stmt
 	listDeletedStmt              *sql.Stmt
 	listExtensionUsesStmt        *sql.Stmt
-	listFirstBlocksStmt          *sql.Stmt
+	listInvokedSkillsStmt        *sql.Stmt
 	listListedStmt               *sql.Stmt
 	listModelsStmt               *sql.Stmt
 	listNotableStepsStmt         *sql.Stmt
+	listRequestStartsStmt        *sql.Stmt
 	listRequestsStmt             *sql.Stmt
 	listSessionRowsStmt          *sql.Stmt
 	listSkillUsesStmt            *sql.Stmt
@@ -1014,6 +1041,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getSourceIDStmt:              q.getSourceIDStmt,
 		getStepStmt:                  q.getStepStmt,
 		getTextStmt:                  q.getTextStmt,
+		hasListedStmt:                q.hasListedStmt,
 		hasOldTextStmt:               q.hasOldTextStmt,
 		hasRequestStmt:               q.hasRequestStmt,
 		hideCommandsStmt:             q.hideCommandsStmt,
@@ -1025,14 +1053,16 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertSourceStmt:             q.insertSourceStmt,
 		isDeletedStmt:                q.isDeletedStmt,
 		listAnswersStmt:              q.listAnswersStmt,
+		listBlocksStmt:               q.listBlocksStmt,
 		listCommandRunsStmt:          q.listCommandRunsStmt,
 		listConsentsStmt:             q.listConsentsStmt,
 		listDeletedStmt:              q.listDeletedStmt,
 		listExtensionUsesStmt:        q.listExtensionUsesStmt,
-		listFirstBlocksStmt:          q.listFirstBlocksStmt,
+		listInvokedSkillsStmt:        q.listInvokedSkillsStmt,
 		listListedStmt:               q.listListedStmt,
 		listModelsStmt:               q.listModelsStmt,
 		listNotableStepsStmt:         q.listNotableStepsStmt,
+		listRequestStartsStmt:        q.listRequestStartsStmt,
 		listRequestsStmt:             q.listRequestsStmt,
 		listSessionRowsStmt:          q.listSessionRowsStmt,
 		listSkillUsesStmt:            q.listSkillUsesStmt,

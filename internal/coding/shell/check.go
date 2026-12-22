@@ -8,7 +8,7 @@ import (
 
 // CheckVersion changes when Check can give another answer for the same command. Counts of
 // two versions cannot be compared.
-const CheckVersion = 3
+const CheckVersion = 4
 
 // Verdict is what the output of a check shows.
 type Verdict string
@@ -50,6 +50,9 @@ type tool struct {
 	runs func(*Command) bool
 	// failed has text that only a failed run prints, the most telling first.
 	failed []*regexp.Regexp
+	// weak has text that a failed run prints at its end, and that other programs print too. It
+	// counts when nothing after it says that the run went well.
+	weak, good *regexp.Regexp
 	// passed has text that only a run without a failure prints. A tool that says nothing then
 	// has none.
 	passed *regexp.Regexp
@@ -93,7 +96,9 @@ var tools = []tool{
 	{
 		name:   "go test",
 		runs:   subcommand("go", "test"),
-		failed: lines(`^--- FAIL: .+`, `^FAIL\t.+`, `^FAIL$`, `^\{.*"Action":"fail".*`),
+		failed: lines(`^--- FAIL: .+`, `^FAIL\t.+`, `^\{.*"Action":"fail".*`),
+		weak:   line(`^FAIL$`),
+		good:   line(`^ok  \t.+|^PASS$|^--- PASS: `),
 		passed: line(`^ok  \t.+|^PASS$`),
 	},
 	{name: "go vet", runs: subcommand("go", "vet"), failed: lines(`^(vet: )?` + goError[1:]), compiles: true},
@@ -260,14 +265,14 @@ func (l *Line) Check(result Result) *Check {
 		if l.hidesOutput(command) {
 			continue
 		}
-		if evidence := known.failure(text, linted); evidence != "" {
+		if evidence := known.failure(l.withoutSaid(command, text, false), linted); evidence != "" {
 			last.Verdict, last.Evidence = Failed, evidence
 			// The output does not say which of two runs of one tool failed.
 			if failed != nil && failed.Tool == last.Tool {
 				last.FeedsPipe = last.FeedsPipe && failed.FeedsPipe
 			}
 			failed = last
-		} else if known.passed != nil && known.passed.MatchString(text) && l.showsEnd(command) {
+		} else if known.passed != nil && known.passed.MatchString(l.withoutSaid(command, text, true)) && l.showsEnd(command) {
 			last.Verdict = Passed
 		}
 	}
@@ -296,7 +301,7 @@ func toolOf(command *Command, output string, linted bool) (known *tool, text str
 		texts = append(texts, stripped)
 	}
 	for _, text := range texts {
-		if i := slices.IndexFunc(tools, func(t tool) bool { return t.failure(text, linted) != "" }); i >= 0 {
+		if i := slices.IndexFunc(tools, func(t tool) bool { return t.isNamed(text, linted) }); i >= 0 {
 			return &tools[i], text
 		}
 	}
@@ -341,7 +346,18 @@ func (t *tool) failure(output string, linted bool) string {
 			return found
 		}
 	}
+	if t.weak != nil {
+		if at := t.weak.FindAllStringIndex(output, -1); len(at) > 0 && !t.good.MatchString(output[at[len(at)-1][1]:]) {
+			return output[at[len(at)-1][0]:at[len(at)-1][1]]
+		}
+	}
 	return ""
+}
+
+// isNamed reports whether the output is that of a failed run of this check. For that, weak text
+// needs other text of the check next to it.
+func (t *tool) isNamed(output string, linted bool) bool {
+	return t.failure(output, linted) != "" && (t.weak == nil || (&tool{failed: t.failed}).failure(output, linted) != "" || t.good.MatchString(output))
 }
 
 func lastLine(text string) string {
@@ -349,10 +365,32 @@ func lastLine(text string) string {
 	return text[strings.LastIndexByte(text, '\n')+1:]
 }
 
+// withoutSaid removes the lines that an echo in the line itself prints. One that runs only
+// after a failure can say so.
+func (l *Line) withoutSaid(check *Command, output string, all bool) string {
+	for i := range l.Commands {
+		c := &l.Commands[i]
+		if c.pipeline == check.pipeline || c.Program != "echo" && c.Program != "printf" || c.conditional && !all {
+			continue
+		}
+		said := strings.ReplaceAll(strings.Join(c.Args, " "), `\n`, "\n")
+		for text := range strings.Lines(said) {
+			if text = strings.TrimSpace(text); text != "" {
+				output = regexp.MustCompile(`(?m)^\s*`+regexp.QuoteMeta(text)+`\s*$`).ReplaceAllString(output, "")
+			}
+		}
+	}
+	return output
+}
+
 // hidesOutput is true when the output can be from something else: the shell did not wait for
-// the check, or another command of the line prints text that this package does not know.
+// the check, or another command of the line prints text that this package does not know. In
+// a pipeline that is a filter with a file of its own, because it does not read the pipe.
 func (l *Line) hidesOutput(check *Command) bool {
 	return check.background || slices.ContainsFunc(l.Commands, func(c Command) bool {
+		if always, isFilter := filters[c.Program]; c.pipeline == check.pipeline && c.readsPipe && isFilter && !always && len(c.files()) > 0 {
+			return !l.readsFileOf(&c, check)
+		}
 		if c.pipeline == check.pipeline || c.writesElsewhere(check) || c.isQuiet() && !l.losesNumbers(&c) {
 			return false
 		}

@@ -156,6 +156,47 @@ func (q *Queries) ListExtensionUses(ctx context.Context) ([]ListExtensionUsesRow
 	return items, nil
 }
 
+const listInvokedSkills = `-- name: ListInvokedSkills :many
+SELECT sources.session, listed_extensions.name, CAST(max(listed_extensions.invoked_at) AS INTEGER) AS last_at
+FROM listed_extensions
+JOIN sources ON sources.id = listed_extensions.source
+WHERE listed_extensions.kind = 'skill' AND listed_extensions.invoked_at IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM steps JOIN sources AS other ON other.id = steps.source
+      WHERE other.session = sources.session AND steps.skill = listed_extensions.name)
+GROUP BY sources.session, listed_extensions.name
+`
+
+type ListInvokedSkillsRow struct {
+	Session int64
+	Name    string
+	LastAt  int64
+}
+
+// The skills that a session had in use, and that no step of it started, not even an inherited one.
+func (q *Queries) ListInvokedSkills(ctx context.Context) ([]ListInvokedSkillsRow, error) {
+	rows, err := q.query(ctx, q.listInvokedSkillsStmt, listInvokedSkills)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInvokedSkillsRow{}
+	for rows.Next() {
+		var i ListInvokedSkillsRow
+		if err := rows.Scan(&i.Session, &i.Name, &i.LastAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listListed = `-- name: ListListed :many
 SELECT DISTINCT sources.session, listed_extensions.kind, listed_extensions.name
 FROM listed_extensions

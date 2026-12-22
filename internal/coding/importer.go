@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -65,15 +66,15 @@ type importer struct {
 type fileState struct {
 	size    int64
 	modTime time.Time
-	// name and startedBy are those of a subagent. The agent can write them after the file.
-	name, startedBy string
-	failed          bool
+	// name, startedBy and task are those of a subagent. The agent can write them after the file.
+	name, startedBy, task string
+	failed                bool
 }
 
 func stateOf(file *agentlog.File) fileState {
 	state := fileState{size: file.Size, modTime: file.ModTime}
 	if subagent := file.Source.Subagent; subagent != nil {
-		state.name, state.startedBy = subagent.Name, subagent.StartedBy
+		state.name, state.startedBy, state.task = subagent.Name, subagent.StartedBy, subagent.Task
 	}
 	return state
 }
@@ -186,7 +187,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			return true, listErrs
 		}
 		state := stateOf(&todo[i].File)
-		if err := im.importFile(ctx, todo[i].history, &todo[i].File); err != nil {
+		if err := im.importSafely(ctx, todo[i].history, &todo[i].File); err != nil {
 			if ctx.Err() != nil {
 				return false, err
 			}
@@ -236,6 +237,7 @@ func (im *importer) changed(ctx context.Context, history agentlog.History, file 
 			return true, nil
 		}
 		state = fileState{
+			task: stateOf(file).task, // The stored one can be hidden or cut.
 			size: source.FileSize, modTime: time.UnixMicro(source.ModifiedAt),
 			name: orEmpty(source.SubagentName), startedBy: orEmpty(source.StartedBy),
 		}
@@ -245,7 +247,7 @@ func (im *importer) changed(ctx context.Context, history agentlog.History, file 
 		return true, nil
 	}
 	now := stateOf(file)
-	return state.size != now.size || !state.modTime.Equal(now.modTime) || state.name != now.name || state.startedBy != now.startedBy, nil
+	return state.size != now.size || !state.modTime.Equal(now.modTime) || state.name != now.name || state.startedBy != now.startedBy || state.task != now.task, nil
 }
 
 func (im *importer) report(total, left int) {
@@ -302,10 +304,33 @@ func (db *DB) markMissing(ctx context.Context, agent agentlog.Agent, files []age
 	return nil
 }
 
+// errTextLost reports that the store does not have the text of a running command, which says
+// what its result means.
+var errTextLost = errors.New("coding: the text of a running command is not stored")
+
+// importSafely is importFile for any content of a file: one that the reader cannot handle
+// must not stop the server, and with it the reading of all others.
+func (im *importer) importSafely(ctx context.Context, history agentlog.History, file *agentlog.File) (err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			err = errors.New("the reader panicked")
+			if bug, ok := cause.(runtime.Error); ok { // Other values can have text of the file.
+				err = fmt.Errorf("the reader panicked: %w", bug)
+			}
+		}
+	}()
+	err = im.importFile(ctx, history, file, false)
+	if errors.Is(err, errTextLost) {
+		return im.importFile(ctx, history, file, true)
+	}
+	return err
+}
+
 // importFile stores what a file has after the stored position. A file that was written again,
 // or that another version of the reader read, takes the place of what is stored in one
-// transaction. Otherwise each batch commits, so the start of a long file shows early.
-func (im *importer) importFile(ctx context.Context, history agentlog.History, file *agentlog.File) error {
+// transaction. Otherwise each batch commits, so the start of a long file shows early. With
+// again it reads the file from its start in any case.
+func (im *importer) importFile(ctx context.Context, history agentlog.History, file *agentlog.File, again bool) error {
 	db, key := im.db, file.Source.Key
 	source, err := db.q.GetSource(ctx, key)
 	isNew := errors.Is(err, sql.ErrNoRows)
@@ -322,7 +347,7 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 	if err != nil {
 		return err
 	}
-	goesOn := !isNew && in.goOn(&position)
+	goesOn := !isNew && !again && in.goOn(&position)
 	var state string
 	var before agentlog.Stored
 	if goesOn {
@@ -415,6 +440,9 @@ func (s stored) Step(sourceID string) (step *agentlog.Step, command string, err 
 	if command, ok := s.running[[2]string{s.key, sourceID}]; ok {
 		return step, command, nil
 	}
+	if row.Command == nil && row.IsCommand == 1 && step.End.IsZero() {
+		return nil, "", errTextLost
+	}
 	return step, orEmpty(row.Command), nil
 }
 
@@ -422,6 +450,14 @@ func (s stored) HasRequest(recordID string) (bool, error) {
 	found, err := s.q.HasRequest(s.ctx, codingsqlite.HasRequestParams{RecordID: recordID, Source: s.source})
 	if err != nil {
 		return false, fmt.Errorf("look for a request: %w", err)
+	}
+	return found != 0, nil
+}
+
+func (s stored) HasListed(extension agentlog.Extension) (bool, error) {
+	found, err := s.q.HasListed(s.ctx, codingsqlite.HasListedParams{Source: s.source, Kind: string(extension.Kind), Name: extension.Name})
+	if err != nil {
+		return false, fmt.Errorf("look for a skill or a server: %w", err)
 	}
 	return found != 0, nil
 }

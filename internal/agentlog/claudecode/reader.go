@@ -41,6 +41,8 @@ type state struct {
 	Title titleRank `json:"title,omitempty"`
 	// Recent has the ids of the last records: after a crash the agent can write them again.
 	Recent []string `json:"recent,omitempty"`
+	// Typed is the name of the command that the last prompt was, until the model answers.
+	Typed string `json:"typed,omitempty"`
 }
 
 // recentRecords is how many ids the state keeps. When the agent writes more records again, and
@@ -266,10 +268,14 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 	}
 	r.EndRequest()
 	next := &build.Request{Changed: true}
+	r.state.Typed = ""
 	name, isCommand := between(text, "<command-name>", "</command-name>")
 	if isCommand && strings.HasPrefix(text, "<command-") {
 		args, _ := between(text, "<command-args>", "</command-args>")
 		text, next.Command = strings.TrimSpace(name+" "+args), true
+		if typed := strings.TrimPrefix(strings.TrimSpace(name), "/"); skillName.MatchString(typed) {
+			r.state.Typed = typed
+		}
 	}
 	next.Request = agentlog.Request{
 		Number: 1, RecordID: rec.UUID, PromptID: rec.PromptID, Typed: !r.subagent && isTyped(rec),
@@ -324,7 +330,7 @@ func (r *reader) dropCommand() {
 	if r.state.Title == fromPrompt && number == 1 {
 		r.state.Title = noTitle
 	}
-	r.state.Request = current.Before
+	r.state.Request, r.state.Typed = current.Before, ""
 }
 
 func (r *reader) assistant(rec *record, at time.Time) {
@@ -343,6 +349,7 @@ func (r *reader) assistant(rec *record, at time.Time) {
 	if answer == nil {
 		answer = r.Add(&build.Step{Step: agentlog.Step{
 			SourceID: id, Kind: agentlog.Answer, Name: rec.Message.Model, Message: id, Start: at, End: at,
+			Skill: r.typedSkill(),
 		}})
 	}
 	if at.After(answer.End) {
@@ -369,6 +376,17 @@ func (r *reader) assistant(rec *record, at time.Time) {
 			r.call(part, id, at)
 		}
 	}
+}
+
+// typedSkill returns the skill that the user started with the last prompt, as in "/name". The
+// model gets it without a call. Other commands look the same, but the agent does not list them.
+func (r *reader) typedSkill() string {
+	typed := r.state.Typed
+	r.state.Typed = ""
+	if typed == "" || !r.IsListed(agentlog.Skill, typed) {
+		return ""
+	}
+	return typed
 }
 
 // call adds a tool call. It has the mark no_result until its result comes.
@@ -513,6 +531,12 @@ func (r *reader) attachment(rec *record) {
 				r.Listed(agentlog.Skill, name[1])
 			}
 		}
+	case "invoked_skills":
+		for _, skill := range a.Skills {
+			if skill.Name != "" && !r.state.Last.IsZero() {
+				r.Part.Invoked = append(r.Part.Invoked, agentlog.Invoked{Skill: skill.Name, At: r.state.Last})
+			}
+		}
 	case "deferred_tools_delta":
 		for _, tool := range a.AddedNames {
 			if server, _, ok := strings.Cut(strings.TrimPrefix(tool, "mcp__"), "__"); ok && strings.HasPrefix(tool, "mcp__") {
@@ -525,3 +549,5 @@ func (r *reader) attachment(rec *record) {
 // skillLine is a line that starts a skill. A description can have lists of its own, whose
 // items are private text and rarely one word.
 var skillLine = regexp.MustCompile(`^- ([\w.-]+(?::[\w.-]+)*)(?:: |\s*$)`)
+
+var skillName = regexp.MustCompile(`^[\w.-]+(:[\w.-]+)*$`)

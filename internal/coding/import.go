@@ -257,6 +257,14 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 			return err
 		}
 	}
+	for _, invoked := range batch.Invoked {
+		at := invoked.At.UnixMicro()
+		if err := u.q.AddListed(u.ctx, codingsqlite.AddListedParams{
+			Source: u.source.ID, Kind: string(agentlog.Skill), Name: invoked.Skill, InvokedAt: &at,
+		}); err != nil {
+			return err
+		}
+	}
 	for i := range batch.Texts {
 		if batch.Texts[i].At.IsZero() {
 			batch.Texts[i].At = to.ModTime

@@ -18,7 +18,7 @@ import (
 
 // readerVersion is the version of the Reader. A change of what it finds in the same file
 // needs a new one, and then every file is read again. So does a new shell.CheckVersion.
-const readerVersion = 3
+const readerVersion = 4
 
 // History is a history folder of Claude Code. It has a folder per working folder, with a file
 // <session>.jsonl per session, and next to it the files of the session's subagents,
@@ -41,8 +41,8 @@ type meta struct {
 var _ agentlog.History = (*History)(nil)
 
 // NewHistory returns the history in this folder.
-func NewHistory(folder string) *History {
-	return &History{folder: folder}
+func NewHistory(root string) *History {
+	return &History{folder: root}
 }
 
 // DefaultFolder returns where Claude Code keeps its history on this machine.

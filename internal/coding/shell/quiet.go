@@ -130,7 +130,7 @@ func (c *Command) files() []string {
 		if takesScript && scriptOption.MatchString(arg) {
 			takesScript = false
 		}
-		if strings.HasPrefix(arg, "-") {
+		if strings.HasPrefix(arg, "-") || program == "tail" && strings.HasPrefix(arg, "+") {
 			continue
 		}
 		if options := valueOptions[program]; options == nil || i == 0 || !options.MatchString(c.Args[i-1]) {

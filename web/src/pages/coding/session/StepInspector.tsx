@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingSession, CodingStep, CodingText } from '../../../api/coding';
 import { CopyIconButton } from '../../../components/trace/CopyIconButton';
@@ -36,11 +36,17 @@ export function StepInspector({
     session.id,
     selection.subagentId ? { subagent_id: selection.subagentId } : { request_id: requestId ?? '' }
   );
-  const step = stepsQuery.data?.pages
-    .flatMap((page) => page.steps)
-    .find((candidate) => candidate.seq === selection.seq);
-  const loading =
-    stepsQuery.isPending || (stepsQuery.hasNextPage && !stepsQuery.isFetchNextPageError);
+  const steps = stepsQuery.data?.pages.flatMap((page) => page.steps) ?? [];
+  const step = steps.find((candidate) => candidate.seq === selection.seq);
+  const { fetchNextPage, hasNextPage, isFetching } = stepsQuery;
+  // The list of the step can be closed, and then only this gets the page that has it.
+  const isLater =
+    hasNextPage &&
+    !stepsQuery.isFetchNextPageError &&
+    (steps.at(-1)?.seq ?? 0) < selection.seq;
+  useEffect(() => {
+    if (isLater && !isFetching) void fetchNextPage({ cancelRefetch: false });
+  }, [fetchNextPage, isFetching, isLater]);
 
   return (
     <section aria-label="Open step">
@@ -69,8 +75,14 @@ export function StepInspector({
       </div>
       {step ? (
         <StepBody key={step.id} session={session} step={step} />
-      ) : loading ? null : (
-        <p className="m-0 px-4 py-5 text-[13px] text-fg-2">This session has no such step.</p>
+      ) : (
+        <p className="m-0 px-4 py-5 text-[13px] text-fg-2">
+          {stepsQuery.isPending || isLater
+            ? 'Loading the step.'
+            : stepsQuery.isError
+              ? `Could not load the step: ${stepsQuery.error.message}`
+              : 'This session has no such step.'}
+        </p>
       )}
     </section>
   );

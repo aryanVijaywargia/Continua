@@ -45,6 +45,53 @@ func (q *Queries) ListAnswers(ctx context.Context) ([]FindingAnswer, error) {
 	return items, nil
 }
 
+const listBlocks = `-- name: ListBlocks :many
+SELECT sources.session, steps.source, steps.request, steps.seq, steps.started_at
+FROM steps
+JOIN sources ON sources.id = steps.source
+LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+WHERE steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission'
+ORDER BY steps.source, steps.seq
+`
+
+type ListBlocksRow struct {
+	Session   int64
+	Source    int64
+	Request   int64
+	Seq       int64
+	StartedAt int64
+}
+
+// The calls that were refused, by the user, a rule, a hook or the system.
+func (q *Queries) ListBlocks(ctx context.Context) ([]ListBlocksRow, error) {
+	rows, err := q.query(ctx, q.listBlocksStmt, listBlocks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBlocksRow{}
+	for rows.Next() {
+		var i ListBlocksRow
+		if err := rows.Scan(
+			&i.Session,
+			&i.Source,
+			&i.Request,
+			&i.Seq,
+			&i.StartedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommandRuns = `-- name: ListCommandRuns :many
 SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.request, steps.started_at,
        CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
@@ -123,31 +170,30 @@ func (q *Queries) ListCommandRuns(ctx context.Context) ([]ListCommandRunsRow, er
 	return items, nil
 }
 
-const listFirstBlocks = `-- name: ListFirstBlocks :many
-SELECT steps.source, steps.request, CAST(min(steps.seq) AS INTEGER) AS seq
-FROM steps
-LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
-WHERE steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission'
-GROUP BY steps.source, steps.request
+const listRequestStarts = `-- name: ListRequestStarts :many
+SELECT sources.session, requests.started_at
+FROM requests
+JOIN sources ON sources.id = requests.source
+WHERE sources.subagent_id = ''
+ORDER BY sources.session, requests.started_at
 `
 
-type ListFirstBlocksRow struct {
-	Source  int64
-	Request int64
-	Seq     int64
+type ListRequestStartsRow struct {
+	Session   int64
+	StartedAt int64
 }
 
-// The first call of each request that was refused, by the user, a rule, a hook or the system.
-func (q *Queries) ListFirstBlocks(ctx context.Context) ([]ListFirstBlocksRow, error) {
-	rows, err := q.query(ctx, q.listFirstBlocksStmt, listFirstBlocks)
+// When the main agent of each session got its prompts.
+func (q *Queries) ListRequestStarts(ctx context.Context) ([]ListRequestStartsRow, error) {
+	rows, err := q.query(ctx, q.listRequestStartsStmt, listRequestStarts)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListFirstBlocksRow{}
+	items := []ListRequestStartsRow{}
 	for rows.Next() {
-		var i ListFirstBlocksRow
-		if err := rows.Scan(&i.Source, &i.Request, &i.Seq); err != nil {
+		var i ListRequestStartsRow
+		if err := rows.Scan(&i.Session, &i.StartedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

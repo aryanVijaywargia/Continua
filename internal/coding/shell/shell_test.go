@@ -42,6 +42,23 @@ func TestMain_FindsTheProgramThatDoesTheWork(t *testing.T) {
 	}
 }
 
+func TestParse_CutOffLine(t *testing.T) {
+	for _, line := range []string{
+		"python -m", "python3 -W ignore -m", "python -m unittest", "bash -o", "bash -c", "xargs -n", "git -C", "docker compose -f", "env -u",
+		"timeout -s", "make -j", "npm -w", "yarn workspace", "npx -p", "node -e", "sed -e", "go test ./... | tail -n", "echo",
+	} {
+		words := strings.Fields(line)
+		for n := range words {
+			parsed := Parse(strings.Join(words[:n+1], " "))
+			parsed.Main()
+			parsed.ReadsOnly()
+			parsed.Normalized()
+			parsed.Check(Result{Output: goFailed, Marked: true})
+		}
+	}
+	assert.NotNil(t, Parse("python3 -m").Main())
+}
+
 func TestParse_LineThatIsNoShell(t *testing.T) {
 	for _, text := range []string{"", "   ", "echo 'half", "a && ", "# only a comment", strings.Repeat("a ", maxLine)} {
 		line := Parse(text)
@@ -103,6 +120,21 @@ func TestCheck_Structure(t *testing.T) {
 		"build error in test": {"go build ./... && go test ./... 2>&1 | tail -5", Result{Output: "./a_test.go:10:5: undefined: foo\nFAIL\tquill [build failed]\nFAIL"}, &Check{Verdict: Failed, FeedsPipe: true}},
 		"part of its file":    {"go test ./... > out 2>&1; grep '^ok' out", Result{Output: goPassed}, &Check{Verdict: Unknown}},
 		"file of a group":     {"(cd api && go test ./...) > out 2>&1; tail -5 out", Result{Output: goFailed}, &Check{Verdict: Failed}},
+		"printed by a test":   {"go test -v ./...", Result{Output: "FAIL\n--- PASS: TestA (0.00s)\nPASS\n" + goPassed}, &Check{Verdict: Passed}},
+		"only the last line":  {"go test ./... | tail -1", Result{Output: "FAIL"}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"end of two packages": {"go test ./... | tail -2", Result{Output: "ok  \tb\t0.1s\nFAIL"}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"echo of a failure":   {"go test ./...; echo FAIL", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed}},
+		"printf of a failure": {"go test ./...; printf 'FAIL\\n'", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed}},
+		"echo of a pass":      {"go test ./... | head -1; echo PASS", Result{Output: "=== RUN   TestA\nPASS"}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"echo after an error": {"go test ./... > /dev/null || echo FAIL", Result{Output: "FAIL"}, &Check{Verdict: Failed}},
+		"echo after a pipe":   {"go test ./... | grep x && echo PASS", Result{Output: "x\nPASS"}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"echo and a failure":  {"go test ./...; echo FAIL", Result{Output: goFailed + "\nFAIL"}, &Check{Verdict: Failed}},
+		"cat of an old file":  {"go test ./... | cat old.log", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"tail of an old file": {"go test ./... | tail -5 old.log", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"grep in an old file": {"go test ./... | grep FAIL old.log", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"tail from a line":    {"go test ./... | tail -n +3", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"old form of tail":    {"go test ./... | tail +3", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"grep with options":   {"go test ./... | grep -E -A 3 'FAIL|ok'", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
 		"function":            {"check() { go test ./...; }", Result{Output: goFailed}, nil},
 	}
 	for name, test := range tests {
@@ -305,6 +337,7 @@ func TestCheck_Tools(t *testing.T) {
 		{"pnpm test", "vitest", "stderr | src/auth.test.ts\nerror: invalid token\n\n Test Files  3 passed (3)"},
 		{"npm test", "jest", "[error] upstream refused the connection\nTest Suites: 2 passed, 2 total"},
 		{"make test", "pytest", "[ERROR] bad config\n===== 12 passed in 0.31s ====="},
+		{"make test", "pytest", "FAIL\n3 passed in 0.10s"},
 		{"mvn verify", "maven", "[ERROR] simulated outage\n[INFO] BUILD SUCCESS"},
 		{"cargo test", "cargo test", "error: no such ship\ntest result: ok. 3 passed; 0 failed"},
 	} {
@@ -325,6 +358,7 @@ func TestCheck_Tools(t *testing.T) {
 	}
 	assert.Nil(t, Parse("make check").Check(Result{Output: "row.go:7:2: exported type Row should have a comment"}))
 	assert.Nil(t, Parse("npm run check").Check(Result{Output: "port 4000 is in use", Marked: true}))
+	assert.Nil(t, Parse("make test").Check(Result{Output: "FAIL"}))
 	assert.Nil(t, Parse("npm start").Check(Result{Output: goFailed}))
 }
 
@@ -410,7 +444,7 @@ func TestReadsOnly(t *testing.T) {
 }
 
 func FuzzParse(f *testing.F) {
-	for _, line := range []string{"bash -c 'a | b' | c", "env timeout", "npm -w", "a <<X\nb\nX", "((1+2))", "a && { b; } | c &"} {
+	for _, line := range []string{"bash -c 'a | b' | c", "env timeout", "npm -w", "a <<X\nb\nX", "((1+2))", "python -m", "a && { b; } | c &"} {
 		f.Add(line, "Exit code 1\nFAIL")
 	}
 	f.Fuzz(func(_ *testing.T, text, output string) {

@@ -45,6 +45,9 @@ func (db *DB) Cases(ctx context.Context, f *Finding, limit, offset int) (cases [
 	return cases, len(f.cases), nil
 }
 
+// cleanReason masks the secrets of a text that the user wrote here: people paste commands.
+func cleanReason(reason string) string { return clean(agentlog.Input, reason).text }
+
 // Decide stores what the user did with a finding, and returns the finding after it.
 func (db *DB) Decide(ctx context.Context, id string, decision *Decision) (*Finding, error) {
 	f, err := db.Finding(ctx, id)
@@ -54,7 +57,7 @@ func (db *DB) Decide(ctx context.Context, id string, decision *Decision) (*Findi
 	row := codingsqlite.SetDecisionParams{Finding: id, Kind: string(f.Kind), State: string(decision.State)}
 	if decision.State != DecisionOpen {
 		now := time.Now().UnixMicro()
-		row.Reason, row.Skill, row.DecidedAt = orNull(decision.Reason), orNull(decision.Skill), &now
+		row.Reason, row.Skill, row.DecidedAt = orNull(cleanReason(decision.Reason)), orNull(decision.Skill), &now
 	}
 	if err := db.write(ctx, func(q *codingsqlite.Queries) error { return q.SetDecision(ctx, row) }); err != nil {
 		return nil, fmt.Errorf("store the decision: %w", err)
@@ -76,7 +79,7 @@ func (db *DB) Review(ctx context.Context, id string, review Review) (*Finding, e
 		return nil, err
 	}
 	row := codingsqlite.SetReviewParams{
-		Finding: id, Kind: string(f.Kind), Verdict: orNull(review.Verdict), ReviewReason: orNull(review.Reason),
+		Finding: id, Kind: string(f.Kind), Verdict: orNull(review.Verdict), ReviewReason: orNull(cleanReason(review.Reason)),
 	}
 	if err := db.write(ctx, func(q *codingsqlite.Queries) error { return q.SetReview(ctx, row) }); err != nil {
 		return nil, fmt.Errorf("store the review: %w", err)

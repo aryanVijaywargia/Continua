@@ -168,7 +168,7 @@ func TestReader_CommandsOfThePrompt(t *testing.T) {
 		r.Line([]byte(l))
 		batch, saved, err = r.Batch()
 		require.NoError(t, err)
-		assert.NotContains(t, saved, "review", "the state has no private text")
+		assert.NotContains(t, saved, "the last change", "the state has no private text")
 		dropped = append(dropped, batch.Dropped...)
 		for i := range batch.Requests {
 			last = batch.Requests[i].Number
@@ -182,6 +182,31 @@ type nothingStored struct{}
 
 func (nothingStored) Step(string) (*agentlog.Step, string, error) { return nil, "", nil }
 func (nothingStored) HasRequest(string) (bool, error)             { return false, nil }
+func (nothingStored) HasListed(agentlog.Extension) (bool, error)  { return false, nil }
+
+// The user starts a skill with its name, and the model then gets it without a call. The agent's
+// own commands look the same, but it does not list them.
+func TestReader_SkillsWithoutACall(t *testing.T) {
+	t.Parallel()
+	typed := func(n int, name string) string {
+		return user(n, "<command-message>"+name+"</command-message>\n<command-name>/"+name+"</command-name>", "")
+	}
+	const listing = `{"type":"attachment","timestamp":"2026-12-01T10:00:00Z","attachment":{"type":"skill_listing","content":"- shop:notes: Write notes\n- forms: Fill in"}}`
+	const inUse = `{"type":"attachment","timestamp":"2026-12-01T10:09:00Z","attachment":{"type":"invoked_skills","skills":[{"name":"forms","content":"private"}]}}`
+	lines := []string{
+		typed(1, "shop:notes"), listing, says(2, "Done."), says(3, "And more."),
+		typed(4, "review"), says(5, "Good."), user(6, "Thanks.", ""), says(7, "Bye."), inUse,
+	}
+	batch := readLines(t, mainFile, lines...)
+	skills := map[string]string{}
+	for i := range batch.Steps {
+		skills[batch.Steps[i].SourceID] = batch.Steps[i].Skill
+	}
+	assert.Equal(t, map[string]string{"m2": "shop:notes", "m3": "", "m5": "", "m7": ""}, skills)
+	require.Len(t, batch.Invoked, 1)
+	assert.Equal(t, "forms", batch.Invoked[0].Skill)
+	assert.False(t, batch.Invoked[0].At.IsZero())
+}
 
 func TestReader_Title(t *testing.T) {
 	t.Parallel()
@@ -258,7 +283,8 @@ func (s storedSteps) Step(id string) (step *agentlog.Step, command string, err e
 	}
 	return nil, "", nil
 }
-func (storedSteps) HasRequest(string) (bool, error) { return false, nil }
+func (storedSteps) HasRequest(string) (bool, error)            { return false, nil }
+func (storedSteps) HasListed(agentlog.Extension) (bool, error) { return false, nil }
 
 // After a crash the agent can write the last records again. They count once, also when the
 // first ones were in a batch before.

@@ -526,12 +526,20 @@ func (b *builder) extensions() {
 		{name: "mcp__tracker__get_issue", input: record{"id": 14}, result: "Issue 14: result count", took: 350 * time.Millisecond},
 	}})
 	t.answer(&answer{text: "The notes are in CHANGES.md.", tokens: tokens(3, 300, 6_900, 38)})
-	// After a compaction the agent lists the skills that it used; that is no second use.
+	// The person can start a skill with its name, and the model then gets it without a call.
+	t.prompt("<command-message>sql-review</command-message>\n<command-name>/sql-review</command-name>\n<command-args>the last migration</command-args>")
+	t.run.Requests[len(t.run.Requests)-1].Prompt = "/sql-review the last migration"
+	t.note("Base directory for this skill: /home/dev/.claude/skills/sql-review", record{"isMeta": true})
+	t.answer(&answer{text: "The migration is safe.", tokens: tokens(4, 700, 7_200, 22)})
+	// After a compaction the agent lists the skills that it used. That is no second use, but the
+	// only sign of a skill that came in another way.
 	t.chained("attachment", t.clock, record{"attachment": record{
 		"type": "invoked_skills",
-		"skills": []any{record{
-			"name": "release-notes", "path": "/home/dev/.claude/skills/release-notes/SKILL.md", "content": "Group the commits.",
-		}},
+		"skills": []any{
+			record{"name": "release-notes", "path": "/home/dev/.claude/skills/release-notes/SKILL.md", "content": "Group the commits."},
+			record{"name": "sql-review", "path": "/home/dev/.claude/skills/sql-review/SKILL.md", "content": "Look for locks."},
+			record{"name": "tests-first", "path": "/home/dev/.claude/skills/tests-first/SKILL.md", "content": "Write a test."},
+		},
 	}})
 	b.add(t)
 	b.answers.Extensions = []Extension{
@@ -540,6 +548,7 @@ func (b *builder) extensions() {
 		{Kind: "mcp_server", Name: "tracker", ListedSessions: 1, UsedSessions: 1, Uses: 2},
 		{Kind: "skill", Name: "pdf-forms", ListedSessions: 1},
 		{Kind: "skill", Name: "release-notes", ListedSessions: 1, UsedSessions: 1, Uses: 1},
-		{Kind: "skill", Name: "sql-review", ListedSessions: 1},
+		{Kind: "skill", Name: "sql-review", ListedSessions: 1, UsedSessions: 1, Uses: 1},
+		{Kind: "skill", Name: "tests-first", ListedSessions: 1, UsedSessions: 1, Uses: 1},
 	}
 }

@@ -51,6 +51,7 @@ type Stored interface {
 	// shell command, as far as it is stored.
 	Step(sourceID string) (step *Step, command string, err error)
 	HasRequest(recordID string) (bool, error)
+	HasListed(extension Extension) (bool, error)
 }
 
 // Batch is what a reader found in one part of a file. A request or a step that a later
@@ -65,6 +66,9 @@ type Batch struct {
 	Texts    []Text
 	// Listed has the skills and MCP servers that the agent could use.
 	Listed []Extension
+	// Invoked has the skills that the agent says it has in use. It can have started them long
+	// before, also in a step that the history has.
+	Invoked []Invoked
 
 	// Folder is where the agent worked, and Version the agent's version in the last record
 	// that has one. Both are "" when the part does not say.
@@ -187,6 +191,12 @@ const (
 type Extension struct {
 	Kind ExtensionKind
 	Name string
+}
+
+// Invoked is a skill in use, and when the agent said so.
+type Invoked struct {
+	Skill string
+	At    time.Time
 }
 
 // Tokens has the counts that the contract keeps apart.

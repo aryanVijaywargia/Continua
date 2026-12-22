@@ -4,19 +4,24 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
+	codingschema "github.com/continua-ai/continua/db/schema/coding"
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
 // start is recent, because old text is not stored.
@@ -731,4 +736,32 @@ func TestService_AFileThatCannotOpen(t *testing.T) {
 	require.NoError(t, s.Err())
 	require.NoError(t, s.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{}))
 	require.NoError(t, s.Close())
+}
+
+// A file of the first schema keeps its rows, and its ids do not come back either.
+func TestOpen_AFileOfTheFirstSchema(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "coding.db")
+	first, err := fs.ReadFile(codingschema.Migrations, "0001_init.sql")
+	require.NoError(t, err)
+	file, err := sqlite.OpenFile(ctx, path, sqlite.Component{
+		Name: SchemaComponent, Migrations: fstest.MapFS{"0001_init.sql": {Data: first}},
+		Prepare: func(context.Context, *sql.DB) (io.Closer, error) { return io.NopCloser(nil), nil },
+	})
+	require.NoError(t, err)
+	require.NoError(t, file.WithSQLTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE settings SET hide_text = 1")
+		return err
+	}))
+	require.NoError(t, file.Close())
+	db, err := Open(ctx, path)
+	require.NoError(t, err)
+	settings, err := db.Settings(ctx)
+	require.NoError(t, err)
+	assert.True(t, settings.HideText)
+	store(t, db, mainFile("one"), batchOf(1, turn{"t1", 1}))
+	require.NoError(t, db.DeleteSession(ctx, "one"))
+	var last int
+	require.NoError(t, db.file.ReadDB().QueryRow("SELECT last_source FROM settings").Scan(&last))
+	assert.Equal(t, 1, last)
+	require.NoError(t, db.Close())
 }

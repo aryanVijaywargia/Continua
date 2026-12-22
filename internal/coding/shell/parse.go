@@ -39,6 +39,9 @@ type Command struct {
 	decides bool
 	// background is true when the shell does not wait for the command.
 	background bool
+	// conditional is true when the command runs only after the success or the failure of
+	// another one.
+	conditional bool
 	// pipeline is the same for the commands of one pipeline.
 	pipeline int
 	// writesTo is the file that gets the output.
@@ -76,8 +79,8 @@ type parser struct {
 
 // place is where a statement is in its line.
 type place struct {
-	decides, background, feedsPipe, readsPipe bool
-	pipeline                                  int
+	decides, background, conditional, feedsPipe, readsPipe bool
+	pipeline                                               int
 	// writesTo is the file that gets the output of a group.
 	writesTo    string
 	hidesErrors bool
@@ -165,9 +168,10 @@ func (p *parser) binary(cmd *syntax.BinaryCmd, at place, set *options) {
 		left.feedsPipe, left.decides = true, at.decides && set.pipefail
 		right.readsPipe = true
 	case syntax.OrStmt:
-		left.decides = false
+		left.decides, right.conditional = false, true
 		left.pipeline, right.pipeline = p.splitPipeline(at)
 	default:
+		right.conditional = true
 		left.pipeline, right.pipeline = p.splitPipeline(at)
 	}
 	p.statement(cmd.X, left, set)
@@ -186,7 +190,9 @@ func (p *parser) splitPipeline(at place) (left, right int) {
 func (p *parser) branches(cmd *syntax.IfClause, at place, set *options) {
 	for clause := cmd; clause != nil; clause = clause.Else {
 		p.statements(clause.Cond, place{}, set)
-		p.statements(clause.Then, at, set)
+		then := at
+		then.conditional = true
+		p.statements(clause.Then, then, set)
 	}
 }
 
@@ -218,6 +224,7 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 		readsPipe:   at.readsPipe,
 		decides:     at.decides,
 		background:  at.background,
+		conditional: at.conditional,
 		pipeline:    at.pipeline,
 		writesTo:    at.writesTo,
 		hidesErrors: at.hidesErrors,
@@ -233,6 +240,7 @@ func (p *parser) nested(script string, pipefail bool, at place) {
 	for i := first; i < len(p.commands); i++ {
 		command := &p.commands[i]
 		command.background = command.background || at.background
+		command.conditional = command.conditional || at.conditional
 		if command.writesTo == "" {
 			command.writesTo = at.writesTo
 		}

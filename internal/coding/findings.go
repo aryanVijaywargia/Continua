@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding/shell"
 )
@@ -178,8 +179,8 @@ type run struct {
 	tool, verdict                                   string
 	feedsPipe, readsOnly                            bool
 	checkVersion                                    int64
-	// afterBlock is true for a call that was refused and for what the agent did after it in the
-	// same request, which can be a way around the refusal. It teaches nothing.
+	// afterBlock is true for a call that was refused and for what the agent and its subagents
+	// did after it, which can be a way around the refusal. It teaches nothing.
 	afterBlock bool
 	// next has the shell commands that the same agent ran after it.
 	next []*run
@@ -240,6 +241,7 @@ type foundCache struct {
 	mu       sync.Mutex
 	writes   int
 	at       time.Time
+	settings Settings
 	findings []Finding
 }
 
@@ -255,18 +257,19 @@ func (c *foundCache) drop() {
 }
 
 // get returns the findings when they are still good, and else the number of writes so far.
-func (c *foundCache) get() (findings []Finding, ok bool, writes int) {
+// Another process can have changed the settings, and then hidden text must not come back.
+func (c *foundCache) get(settings Settings) (findings []Finding, ok bool, writes int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return slices.Clone(c.findings), time.Since(c.at) < maxFoundAge, c.writes
+	return slices.Clone(c.findings), c.settings == settings && time.Since(c.at) < maxFoundAge, c.writes
 }
 
 // put keeps the findings, unless something was written since get returned writes.
-func (c *foundCache) put(findings []Finding, writes int) {
+func (c *foundCache) put(findings []Finding, settings Settings, writes int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.writes == writes {
-		c.at, c.findings = time.Now(), slices.Clone(findings)
+		c.at, c.settings, c.findings = time.Now(), settings, slices.Clone(findings)
 	}
 }
 
@@ -274,28 +277,28 @@ func (c *foundCache) put(findings []Finding, writes int) {
 func (db *DB) Findings(ctx context.Context) ([]Finding, error) {
 	db.found.finding.Lock()
 	defer db.found.finding.Unlock()
-	findings, ok, writes := db.found.get()
-	if ok {
-		return findings, nil
-	}
-	findings, err := db.find(ctx)
+	settings, err := db.Settings(ctx)
 	if err != nil {
 		return nil, err
 	}
-	db.found.put(findings, writes)
+	findings, ok, writes := db.found.get(settings)
+	if ok {
+		return findings, nil
+	}
+	findings, err = db.find(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
+	db.found.put(findings, settings, writes)
 	return findings, nil
 }
 
-func (db *DB) find(ctx context.Context) ([]Finding, error) {
+func (db *DB) find(ctx context.Context, settings Settings) ([]Finding, error) {
 	answers, trial, err := db.answers(ctx)
 	if err != nil {
 		return nil, err
 	}
 	groups, err := db.groups(ctx, answers)
-	if err != nil {
-		return nil, err
-	}
-	settings, err := db.Settings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +420,64 @@ func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, 
 			g.skills = append(g.skills, skillUse{session: sessions[row.Session], skill: deref(row.Skill), at: timeOf(row.StartedAt)})
 		}
 	}
+	invoked, err := db.q.ListInvokedSkills(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the skills in use: %w", err)
+	}
+	for _, row := range invoked {
+		if g := bySession[row.Session]; g != nil {
+			g.skills = append(g.skills, skillUse{session: sessions[row.Session], skill: row.Name, at: timeOf(row.LastAt)})
+		}
+	}
 	return groups, nil
+}
+
+// blocks has the refused calls. What comes after one can be a way around it, until the user
+// says something new. The agent and its subagents tell each other what was refused, so that
+// holds for all files of the session.
+type blocks struct {
+	// first has the Seq of the first refused call by its file and request.
+	first map[[2]int64]int64
+	// spans has the times from a refused call to the next prompt, by the session.
+	spans map[int64][]span
+}
+
+// span is a time in microseconds. It does not have its end.
+type span struct{ from, to int64 }
+
+func (b *blocks) cover(row *codingsqlite.ListCommandRunsRow) bool {
+	if first, ok := b.first[[2]int64{row.Source, row.Request}]; ok && row.Seq >= first {
+		return true
+	}
+	return slices.ContainsFunc(b.spans[row.Session], func(s span) bool { return s.from <= row.StartedAt && row.StartedAt < s.to })
+}
+
+func (db *DB) blocks(ctx context.Context) (*blocks, error) {
+	refused, err := db.q.ListBlocks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the refused calls: %w", err)
+	}
+	requests, err := db.q.ListRequestStarts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the times of the requests: %w", err)
+	}
+	starts := map[int64][]int64{}
+	for _, request := range requests {
+		starts[request.Session] = append(starts[request.Session], request.StartedAt)
+	}
+	b := &blocks{first: map[[2]int64]int64{}, spans: map[int64][]span{}}
+	for _, block := range refused {
+		key := [2]int64{block.Source, block.Request}
+		if _, ok := b.first[key]; !ok {
+			b.first[key] = block.Seq
+		}
+		s := span{from: block.StartedAt, to: math.MaxInt64}
+		if next, _ := slices.BinarySearch(starts[block.Session], block.StartedAt+1); next < len(starts[block.Session]) {
+			s.to = starts[block.Session][next]
+		}
+		b.spans[block.Session] = append(b.spans[block.Session], s)
+	}
+	return b, nil
 }
 
 func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups map[int64]*group) error {
@@ -425,13 +485,9 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 	if err != nil {
 		return fmt.Errorf("read the commands: %w", err)
 	}
-	blocks, err := db.q.ListFirstBlocks(ctx)
+	blocks, err := db.blocks(ctx)
 	if err != nil {
-		return fmt.Errorf("read the refused calls: %w", err)
-	}
-	blocked := make(map[[2]int64]int64, len(blocks))
-	for _, block := range blocks {
-		blocked[[2]int64{block.Source, block.Request}] = block.Seq
+		return err
 	}
 	for start := 0; start < len(rows); {
 		end := start + 1
@@ -442,7 +498,6 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 			lane := make([]*run, 0, end-start)
 			for i := start; i < end; i++ {
 				row, session := &rows[i], sessions[rows[i].Session]
-				block, refused := blocked[[2]int64{row.Source, row.Request}]
 				lane = append(lane, &run{
 					session: session, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), mark: agentlog.Mark(row.Mark),
 					ref:  StepRef{ID: publicID(row.Source, row.Seq), SessionID: session.ID, SubagentID: row.SubagentID, Seq: row.Seq},
@@ -450,7 +505,7 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 					normalized: deref(row.Normalized), evidence: deref(row.Evidence), class: shell.ErrorClass(deref(row.ErrorClass)),
 					tool: deref(row.CheckTool), verdict: deref(row.CheckVerdict), feedsPipe: row.FeedsPipe == 1,
 					readsOnly: row.ReadsOnly == 1, checkVersion: row.CheckVersion,
-					afterBlock: refused && row.Seq >= block,
+					afterBlock: blocks.cover(row),
 				})
 			}
 			for i := range lane {
@@ -557,16 +612,40 @@ func shown(runs []*run) string {
 const pipefailChange = "For tests, builds and lint: start the command with `set -o pipefail`, put no other command after it, " +
 	"and shorten the output only with `tail`."
 
-// unmarkedFailures finds the checks that failed without an error mark.
-func (g *group) unmarkedFailures() (findings []Finding) {
-	byTool := map[string][]*run{}
+// checksByTool returns the runs of each check. Only its output says what a script of the
+// repository ran, so a run of such a script that says nothing counts, as unknown, for the
+// checks that other runs of it showed.
+func (g *group) checksByTool() map[string][]*run {
+	byTool, byScript := map[string][]*run{}, map[string]map[string]bool{}
 	for _, lane := range g.lanes {
 		for _, r := range lane {
-			if r.tool != "" {
-				byTool[r.tool] = append(byTool[r.tool], r)
+			if r.tool == "" {
+				continue
+			}
+			byTool[r.tool] = append(byTool[r.tool], r)
+			if shell.IsCheckScript(r.program, r.subcommand) {
+				if byScript[r.what()] == nil {
+					byScript[r.what()] = map[string]bool{}
+				}
+				byScript[r.what()][r.tool] = true
 			}
 		}
 	}
+	for _, lane := range g.lanes {
+		for _, r := range lane {
+			if r.tool == "" && (r.mark == agentlog.OK || r.mark == agentlog.Failed) {
+				for tool := range byScript[r.what()] {
+					byTool[tool] = append(byTool[tool], r)
+				}
+			}
+		}
+	}
+	return byTool
+}
+
+// unmarkedFailures finds the checks that failed without an error mark.
+func (g *group) unmarkedFailures() (findings []Finding) {
+	byTool := g.checksByTool()
 	for _, tool := range sortedKeys(byTool) {
 		f := g.finding(FindingUnmarked, tool)
 		var cases []*run

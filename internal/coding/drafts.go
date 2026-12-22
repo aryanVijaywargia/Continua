@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding/shell"
 )
 
 // DraftKind is a kind of Draft, as in the contract.
@@ -115,17 +116,36 @@ type lesson struct {
 	hint string
 }
 
+// checkCommand returns the command of the check, or "". The names of most checks are commands.
+// The others stand for several, and then the newest case has the one of this repository.
+func (f *Finding) checkCommand() string {
+	switch check := f.Unmarked.Check; check {
+	case "unittest":
+		return "python -m unittest"
+	case "gradle", "make", "maven", "package script", "xcodebuild":
+		for _, r := range f.cases {
+			if shell.IsCheckScript(r.program, r.subcommand) || slices.Contains([]string{"gradle", "gradlew", "mvn", "mvnw", "xcodebuild"}, r.program) {
+				return r.what()
+			}
+		}
+		return ""
+	default:
+		return check
+	}
+}
+
 func (f *Finding) lesson() lesson {
 	switch f.Kind {
 	case FindingUnmarked:
 		check := f.Unmarked.Check
+		command := f.checkCommand()
 		return lesson{
 			name: "run-" + nameOf(check, "checks"),
-			use:  "Use before you run " + check + ", a build or lint in this repository. Keeps a failed check visible.",
+			use:  "Use before you run " + cmp.Or(command, "a test") + ", a build or lint in this repository. Keeps a failed check visible.",
 			steps: []string{
 				"Start the command with `set -o pipefail`.",
 				"Put no other command after it.",
-				"Shorten the output only with `tail`, as in `set -o pipefail; " + check + " 2>&1 | tail -20`.",
+				"Shorten the output only with `tail`, as in `set -o pipefail; " + cmp.Or(command, fillIn) + " 2>&1 | tail -20`.",
 			},
 			check: "A run that prints a failure also ends with an error. If it does not, run it again without the pipe.",
 			hint:  "The check of this repository: " + check,

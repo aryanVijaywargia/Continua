@@ -79,6 +79,15 @@ func (g *group) notSeenAgain(key string, failed, uses []*run) (Finding, bool) {
 	return f, true
 }
 
+// chores are programs that agents run between all other work.
+var chores = []string{"cd", "chmod", "cp", "echo", "export", "git", "kill", "ln", "mkdir", "mv", "pkill", "rm", "sleep", "touch"}
+
+// replaces reports whether the command can do the work of the one that failed. One that only
+// reads, or tidies up, follows every failure.
+func (r *run) replaces(failure *run) bool {
+	return r.program == failure.program || !r.readsOnly && !slices.Contains(chores, r.program)
+}
+
 func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	f := g.finding(FindingWorkedInstead, key)
 	before, after := f.split(failed)
@@ -92,7 +101,7 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 			if failure.afterBlock || next.afterBlock {
 				break
 			}
-			if !next.worked() || next.normalized == "" || next.normalized == failure.normalized || !f.counts(next.at) {
+			if !next.worked() || !next.replaces(failure) || next.normalized == "" || next.normalized == failure.normalized || !f.counts(next.at) {
 				continue
 			}
 			if inSessions[next.normalized] == nil {

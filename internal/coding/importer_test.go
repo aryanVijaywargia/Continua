@@ -137,19 +137,22 @@ func TestImporter_AboutASubagentLater(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-x1.jsonl"), []byte(promptLine("p2", 1)+"\n"), 0o600))
 	db := openTestDB(t)
 	im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
-	about := func() string {
+	about := func(full bool) string {
 		t.Helper()
-		_, err := im.once(ctx, false, time.Now().Add(time.Hour))
+		_, err := im.once(ctx, full, time.Now().Add(time.Hour))
 		require.NoError(t, err)
 		var about string
 		require.NoError(t, db.file.ReadDB().QueryRow(`SELECT f.subagent_id || ',' || coalesce(f.subagent_name || ',' || f.started_by || ',' || t.text, '')
 			FROM sources f LEFT JOIN texts t ON t.source = f.id AND t.role = 'task' WHERE f.subagent_id <> ''`).Scan(&about))
 		return about
 	}
-	assert.Equal(t, "x1,", about())
+	assert.Equal(t, "x1,", about(false))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-x1.meta.json"),
 		[]byte(`{"agentType":"Explore","description":"look","toolUseId":"t1"}`), 0o600))
-	assert.Equal(t, "x1,Explore,t1,look", about())
+	assert.Equal(t, "x1,Explore,t1,look", about(false))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-x1.meta.json"),
+		[]byte(`{"agentType":"Explore","description":"look at the prices","toolUseId":"t1"}`), 0o600))
+	assert.Equal(t, "x1,Explore,t1,look at the prices", about(true))
 	assert.Equal(t, 2, countRequests(t, db))
 }
 
@@ -297,14 +300,14 @@ func TestImporter_AFileWrittenAgainMeanwhile(t *testing.T) {
 	}
 }
 
-func bashCall(id, command string, minute int) string {
-	return fmt.Sprintf(`{"type":"assistant","uuid":"c%s","timestamp":%q,"version":"2.1.0","message":{"id":"m%s","model":"model","usage":{},"content":[{"type":"tool_use","id":%q,"name":"Bash","input":{"command":%q}}]}}`,
-		id, start.Add(time.Duration(minute)*time.Minute).Format(time.RFC3339), id, id, command)
+func bashCall(command string) string {
+	return fmt.Sprintf(`{"type":"assistant","uuid":"c1","timestamp":%q,"version":"2.1.0","message":{"id":"m1","model":"model","usage":{},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":%q}}]}}`,
+		start.Add(time.Minute).Format(time.RFC3339), command)
 }
 
-func bashResult(id, output string, minute int) string {
-	return fmt.Sprintf(`{"type":"user","uuid":"r%s","timestamp":%q,"version":"2.1.0","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":%q}]}}`,
-		id, start.Add(time.Duration(minute)*time.Minute).Format(time.RFC3339), id, output)
+func bashResult(output string, minute int) string {
+	return fmt.Sprintf(`{"type":"user","uuid":"r1","timestamp":%q,"version":"2.1.0","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":%q}]}}`,
+		start.Add(time.Duration(minute)*time.Minute).Format(time.RFC3339), output)
 }
 
 // The check of a command does not depend on what is stored of its text, when the result comes
@@ -318,12 +321,12 @@ func TestImporter_ChecksACommandWithHiddenText(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			folder := t.TempDir()
-			path := historyFile(t, folder, promptLine("p1", 0), bashCall("t1", command, 1), "")
+			path := historyFile(t, folder, promptLine("p1", 0), bashCall(command), "")
 			db := openTestDB(t)
 			require.NoError(t, db.setConsents(context.Background(), nil, SettingsChange{HideText: ptr(true)}, 1))
 			im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
 			importOnce(t, im)
-			appendTo(t, path, bashResult("t1", "--- FAIL: TestPrices (0.00s)\nFAIL\tshop\t0.1s\nFAIL", 2)+"\n")
+			appendTo(t, path, bashResult("--- FAIL: TestPrices (0.00s)\nFAIL\tshop\t0.1s\nFAIL", 2)+"\n")
 			importOnce(t, im)
 			var tool, verdict string
 			var text *string
@@ -335,11 +338,61 @@ func TestImporter_ChecksACommandWithHiddenText(t *testing.T) {
 	}
 }
 
+// After a new start of the server nothing has the hidden text of a command that runs. The file
+// still has it.
+func TestImporter_ChecksAHiddenCommandAfterARestart(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), bashCall("go test ./... | tail"), "")
+	db := openTestDB(t)
+	require.NoError(t, db.setConsents(context.Background(), nil, SettingsChange{HideText: ptr(true)}, 1))
+	importOnce(t, newImporter(db, []agentlog.History{claudecode.NewHistory(folder)}))
+	appendTo(t, path, bashResult("FAIL\tshop\t0.1s\nFAIL", 2)+"\n")
+	im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
+	importOnce(t, im)
+	assert.Zero(t, im.state().FilesFailed)
+	var verdict string
+	require.NoError(t, db.file.ReadDB().QueryRow("SELECT coalesce(check_verdict, '') FROM commands").Scan(&verdict))
+	assert.Equal(t, "failed", verdict)
+	assert.Equal(t, 1, countRequests(t, db))
+}
+
+// A file that makes the reader panic is a file that cannot be read, and no more.
+func TestImporter_AReaderThatPanics(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), "")
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "b.jsonl"), []byte(promptLine("p2", 0)+"\n"), 0o600))
+	db := openTestDB(t)
+	panics := 1
+	history := &hookedHistory{History: claudecode.NewHistory(folder), hook: func() error {
+		if panics--; panics == 0 {
+			panic("the text of a prompt")
+		}
+		return nil
+	}}
+	im := newImporter(db, []agentlog.History{history})
+	importOnce(t, im)
+	assert.Equal(t, 1, countRequests(t, db))
+	assert.Equal(t, 1, im.state().FilesFailed)
+	importOnce(t, im)
+	assert.Equal(t, 2, countRequests(t, db))
+	assert.Zero(t, im.state().FilesFailed)
+
+	panics = 1
+	files, err := history.Files(true)
+	require.NoError(t, err)
+	appendTo(t, files[0].Path, promptLine("p3", 1)+"\n")
+	err = im.importSafely(context.Background(), history, &files[0])
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "prompt")
+}
+
 // A change of the settings while a command runs does not lose its check.
 func TestService_ChecksACommandAfterAChange(t *testing.T) {
 	t.Parallel()
 	ctx, folder := context.Background(), t.TempDir()
-	path := historyFile(t, folder, promptLine("p1", 0), bashCall("t1", "go test ./...", 1), "")
+	path := historyFile(t, folder, promptLine("p1", 0), bashCall("go test ./..."), "")
 	s := NewService(filepath.Join(t.TempDir(), "coding.db"), claudecode.NewHistory(folder))
 	s.round = 10 * time.Millisecond
 	require.NoError(t, s.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{}))
@@ -350,7 +403,7 @@ func TestService_ChecksACommandAfterAChange(t *testing.T) {
 	require.Eventually(t, func() bool { return count("1") == 1 }, 10*time.Second, time.Millisecond)
 	require.NoError(t, s.ChangeSettings(ctx, SettingsChange{HideText: ptr(true)}))
 	require.Equal(t, 1, count("command IS NULL"))
-	appendTo(t, path, bashResult("t1", "FAIL\tshop\t0.1s\nFAIL", 2)+"\n")
+	appendTo(t, path, bashResult("FAIL\tshop\t0.1s\nFAIL", 2)+"\n")
 	require.Eventually(t, func() bool { return count("check_verdict = 'failed'") == 1 }, 10*time.Second, time.Millisecond)
 	require.NoError(t, s.Close())
 }
@@ -374,11 +427,11 @@ func TestImporter_SlowLook(t *testing.T) {
 func TestImporter_AResultAfterTheNextPrompt(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()
-	path := historyFile(t, folder, promptLine("p1", 0), bashCall("t1", "make", 1), promptLine("p2", 2), "")
+	path := historyFile(t, folder, promptLine("p1", 0), bashCall("make"), promptLine("p2", 2), "")
 	db := openTestDB(t)
 	im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
 	importOnce(t, im)
-	appendTo(t, path, bashResult("t1", "ok", 5)+"\n")
+	appendTo(t, path, bashResult("ok", 5)+"\n")
 	importOnce(t, im)
 	fresh := openTestDB(t)
 	importOnce(t, newImporter(fresh, []agentlog.History{claudecode.NewHistory(folder)}))

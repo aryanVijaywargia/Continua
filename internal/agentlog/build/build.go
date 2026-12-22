@@ -51,12 +51,13 @@ type Builder struct {
 	// steps has the steps of this pass by their SourceID.
 	steps   map[string]*Step
 	changed []*Step
+	listed  map[agentlog.Extension]bool
 }
 
 // New returns a Builder that goes on after progress, which it changes. stored is nil at the
 // start of a file.
 func New(progress *Progress, stored agentlog.Stored) *Builder {
-	return &Builder{Stored: stored, Part: &agentlog.Batch{}, progress: progress, steps: map[string]*Step{}}
+	return &Builder{Stored: stored, Part: &agentlog.Batch{}, progress: progress, steps: map[string]*Step{}, listed: map[agentlog.Extension]bool{}}
 }
 
 // Take returns the batch and starts the next one.
@@ -131,7 +132,21 @@ func (b *Builder) Listed(kind agentlog.ExtensionKind, name string) {
 	extension := agentlog.Extension{Kind: kind, Name: name}
 	if name != "" && !slices.Contains(b.Part.Listed, extension) {
 		b.Part.Listed = append(b.Part.Listed, extension)
+		b.listed[extension] = true
 	}
+}
+
+// IsListed reports whether the file has listed the skill or the MCP server so far.
+func (b *Builder) IsListed(kind agentlog.ExtensionKind, name string) bool {
+	extension := agentlog.Extension{Kind: kind, Name: name}
+	if b.listed[extension] || b.Stored == nil || b.Err != nil {
+		return b.listed[extension]
+	}
+	found, err := b.Stored.HasListed(extension)
+	if err != nil {
+		b.Err = err
+	}
+	return found
 }
 
 // Step returns the step with this id, from this pass or from the store, or nil.

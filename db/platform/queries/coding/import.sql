@@ -11,7 +11,10 @@ SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ?);
 INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING *;
 
 -- name: InsertSource :one
-INSERT INTO sources (session, file_key, subagent_id) VALUES (?, ?, ?) RETURNING *;
+-- SQLite would give the highest id again after its row is gone.
+INSERT INTO sources (id, session, file_key, subagent_id)
+VALUES ((SELECT max(settings.last_source, coalesce((SELECT max(sources.id) FROM sources), 0)) + 1 FROM settings), ?, ?, ?)
+RETURNING *;
 
 -- name: UpdateSource :exec
 UPDATE sources
@@ -114,7 +117,11 @@ SET evidence = excluded.evidence,
     check_version = excluded.check_version;
 
 -- name: AddListed :exec
-INSERT INTO listed_extensions (source, kind, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING;
+INSERT INTO listed_extensions (source, kind, name, invoked_at) VALUES (?, ?, ?, ?)
+ON CONFLICT DO UPDATE SET invoked_at = coalesce(excluded.invoked_at, invoked_at);
+
+-- name: HasListed :one
+SELECT EXISTS (SELECT 1 FROM listed_extensions WHERE source = ? AND kind = ? AND name = ?);
 
 -- name: ListSources :many
 SELECT sources.id, sources.file_key, sources.missing FROM sources
