@@ -238,6 +238,32 @@ func (c *Claim) Concerns(line *shell.Line) bool {
 	return c.habit.Concerns(line)
 }
 
+// Question is what the user can ask their agent because of the claim, or "" when it needs no answer.
+func (c *Claim) Question() string {
+	if c.StillTrue == coding.NoLonger {
+		return ""
+	}
+	switch {
+	case c.Kind == string(coding.FindingUnmarked):
+		return "Which checks failed here without anybody noticing?"
+	case c.Kind == string(coding.FindingWorkedInstead):
+		return "Why does " + command(c.finding.WorkedInstead.Failed) + " fail here, and what works?"
+	case c.Kind == string(coding.FindingRepeated):
+		return "Which work comes back here that could be a skill?"
+	case c.Kind == string(coding.HabitFailing):
+		return "Why does " + command(c.habit.Name) + " keep failing here?"
+	case c.Kind == string(coding.HabitRefused):
+		return "Which commands do agents try here that I refuse?"
+	case c.Kind == string(coding.HabitLargeOutput), c.Kind == string(coding.HabitCompactions):
+		return "What fills the context in this project?"
+	case c.Kind == string(coding.HabitUnused):
+		return "Which skills and servers can I switch off?"
+	case c.Kind == string(coding.HabitFailingExtension):
+		return "Why does " + c.habit.Name + " keep failing?"
+	}
+	return ""
+}
+
 // Since says what came after the user applied a change, or is nil.
 func (c *Claim) Since() *coding.SinceChange {
 	if c.finding == nil {

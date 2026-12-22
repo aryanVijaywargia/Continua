@@ -19,6 +19,31 @@ DELETE FROM consents;
 -- name: AddConsent :exec
 INSERT INTO consents (agent, given_at) VALUES (?, ?);
 
+-- name: ListProjectConsents :many
+SELECT * FROM project_consents ORDER BY agent, project;
+
+-- name: ListAllowedProjects :many
+SELECT DISTINCT project_consents.project, repositories.name, repositories.path
+FROM project_consents LEFT JOIN repositories ON repositories.id = project_consents.project
+ORDER BY project_consents.project;
+
+-- name: DeleteProjectConsent :execrows
+DELETE FROM project_consents WHERE project = ?;
+
+-- name: MayRead :one
+-- The project is '' when nothing says which one it is.
+SELECT CAST(EXISTS (SELECT 1 FROM consents WHERE consents.agent = sqlc.arg(agent))
+    OR EXISTS (SELECT 1 FROM project_consents WHERE project_consents.agent = sqlc.arg(agent) AND project_consents.project = sqlc.arg(project)) AS INTEGER) AS may;
+
+-- name: DeleteProjectConsents :exec
+DELETE FROM project_consents;
+
+-- name: AddProjectConsent :exec
+INSERT INTO project_consents (agent, project, given_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING;
+
+-- name: HideSummaries :exec
+UPDATE checkups SET summary = NULL;
+
 -- name: HideTexts :exec
 UPDATE texts SET state = 'hidden', text = NULL, cut = 0, masked = 0 WHERE state = 'stored';
 

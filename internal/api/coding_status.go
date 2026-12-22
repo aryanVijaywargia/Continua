@@ -65,6 +65,19 @@ func (s *Server) GiveCodingConsent(w http.ResponseWriter, r *http.Request) {
 	s.writeCodingStatus(w, r)
 }
 
+// TakeBackCodingPermission handles DELETE /api/coding/permissions/{project}.
+func (s *Server) TakeBackCodingPermission(w http.ResponseWriter, r *http.Request, project string) {
+	if s.coding == nil {
+		writeCodingUnavailable(w)
+		return
+	}
+	if err := s.coding.ForbidProject(r.Context(), project); err != nil {
+		writeCodingError(w, err)
+		return
+	}
+	s.writeCodingStatus(w, r)
+}
+
 // UpdateCodingSettings handles PUT /api/coding/settings.
 func (s *Server) UpdateCodingSettings(w http.ResponseWriter, r *http.Request) {
 	if s.coding == nil {
@@ -164,13 +177,17 @@ func (s *Server) codingStatus(ctx context.Context) (*CodingStatus, error) {
 		return nil, err
 	default:
 		status.Settings, status.StoredBytes = codingSettings(stored.Settings), &stored.Bytes
+		if len(stored.Projects) > 0 {
+			projects := mapAll(stored.Projects, func(project *coding.Repository) CodingRepository { return codingRepository(*project) })
+			status.Projects = &projects
+		}
 		progress, runs := s.coding.Progress()
 		status.Import = &CodingImport{
 			FilesTotal: progress.FilesTotal, FilesDone: progress.FilesDone, Sessions: stored.Sessions,
 			StartedAt: present(progress.StartedAt), FinishedAt: present(progress.FinishedAt),
 		}
 		// Sample sessions can be there without a consent.
-		if len(stored.Consents) > 0 || stored.Sessions > 0 {
+		if len(stored.Consents) > 0 || len(stored.Projects) > 0 || stored.Sessions > 0 {
 			status.State = CodingStatusStateReady
 		}
 		// After a change of the settings the reader starts again, and soon knows that it has all.

@@ -140,4 +140,17 @@ FROM used_extensions
 JOIN sources ON sources.id = used_extensions.source;
 
 -- name: HasTextBefore :one
-SELECT EXISTS (SELECT 1 FROM texts WHERE state = 'stored' AND at < CAST(sqlc.arg(before) AS INTEGER));
+SELECT CAST(EXISTS (SELECT 1 FROM texts WHERE texts.state = 'stored' AND texts.at < CAST(sqlc.arg(before) AS INTEGER))
+    OR EXISTS (SELECT 1 FROM checkups WHERE checkups.summary IS NOT NULL AND checkups.at < CAST(sqlc.arg(before) AS INTEGER)) AS INTEGER) AS has;
+
+-- name: ListLastCheckups :many
+SELECT * FROM checkups WHERE project = ? ORDER BY at DESC, id DESC LIMIT 2;
+
+-- name: AddCheckup :exec
+INSERT INTO checkups (project, at, claims) VALUES (?, ?, ?);
+
+-- name: RepeatCheckup :exec
+UPDATE checkups SET claims = ? WHERE id = ?;
+
+-- name: SetSummary :execrows
+UPDATE checkups SET summary = ? WHERE id = (SELECT newest.id FROM checkups AS newest WHERE newest.project = sqlc.arg(project) ORDER BY newest.at DESC, newest.id DESC LIMIT 1);

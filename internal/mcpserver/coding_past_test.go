@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -186,6 +187,25 @@ func TestCoding_HiddenPartStillCounts(t *testing.T) {
 	}
 	t.Run("one session", func(t *testing.T) { ask(t, false) })
 	t.Run("it went on in another project", func(t *testing.T) { ask(t, true) })
+}
+
+// The agent can tell the user what to do about a file of another version of Continua.
+func TestCoding_FileOfAnotherVersion(t *testing.T) {
+	path := pastFile(t, pastSession("s", shop, 1, "Look"))
+	c := newCodingClient(t, path, shop)
+	for _, tc := range []struct {
+		shift int
+		says  string
+	}{{1, "update the continua program"}, {-2, "start continua serve one time"}} {
+		db, err := sql.Open("sqlite", path)
+		require.NoError(t, err)
+		_, err = db.Exec("UPDATE schema_versions SET version = version + ?", tc.shift)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+		text, failed := c.call(t, "coding_overview", nil)
+		assert.True(t, failed)
+		assert.Contains(t, text, tc.says)
+	}
 }
 
 // What the user changed already is no suggestion, until the problem comes back.

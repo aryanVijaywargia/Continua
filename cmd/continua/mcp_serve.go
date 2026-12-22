@@ -51,7 +51,8 @@ runs and while it does not, and refuses a SQLite file with another schema versio
 With --tools coding, the tools answer about the past sessions of the coding agents instead:
 how a command went, what goes wrong, which skills are used. They read only the project of the
 folder in which the agent runs, from coding.db in $CONTINUA_HOME, which has the sessions that
-the user lets Continua read. These tools need no CONTINUA_AI_PREVIEW, and stop with CONTINUA_AI_DISABLED=1. --tools all serves both.`,
+the user lets Continua read. For a project without that permission, coding_checkup lets the
+agent ask the user, and reads its sessions after a yes. These tools need no CONTINUA_AI_PREVIEW, and stop with CONTINUA_AI_DISABLED=1. --tools all serves both.`,
 		// Hidden until the AI features pass their release gate (#625).
 		Hidden: true,
 		Args:   cobra.NoArgs,
@@ -137,10 +138,7 @@ func codingSource(cfg *config.Config) (*mcpserver.Coding, error) {
 			return nil, fmt.Errorf("find the folder of the project: %w", err)
 		}
 	}
-	return &mcpserver.Coding{
-		Folder: folder,
-		Open:   func(ctx context.Context) (*coding.DB, error) { return coding.OpenReadOnly(ctx, path) },
-	}, nil
+	return &mcpserver.Coding{Path: path, Folder: folder, Histories: coding.LocalHistories()}, nil
 }
 
 // traceSource opens the traces of a project for one call.

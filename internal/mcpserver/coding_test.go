@@ -25,7 +25,7 @@ import (
 // codingCaps is how many bytes an answer of each tool has at most.
 var codingCaps = map[string]int{
 	"coding_check_command": 1536, "coding_overview": 4096, "coding_suggestions": 6144,
-	"coding_extensions": 4096, "coding_search": 5120, "coding_open": 6144,
+	"coding_extensions": 4096, "coding_search": 5120, "coding_open": 6144, "coding_checkup": 4096,
 }
 
 // codingFile imports the made-up history with the planted facts.
@@ -62,10 +62,7 @@ type codingClient struct {
 
 func newCodingClient(t *testing.T, path, folder string) *codingClient {
 	t.Helper()
-	server, err := mcpserver.New(&mcpserver.Options{ConsoleURL: consoleURL, Coding: &mcpserver.Coding{
-		Folder: folder,
-		Open:   func(ctx context.Context) (*coding.DB, error) { return coding.OpenReadOnly(ctx, path) },
-	}})
+	server, err := mcpserver.New(&mcpserver.Options{ConsoleURL: consoleURL, Coding: &mcpserver.Coding{Path: path, Folder: folder}})
 	require.NoError(t, err)
 	return &codingClient{ClientSession: connect(t, server)}
 }
@@ -266,6 +263,9 @@ func TestCoding_FirstUse(t *testing.T) {
 	} {
 		c := newCodingClient(t, tt.path, tt.folder)
 		for tool := range codingCaps {
+			if tool == "coding_checkup" {
+				continue // TestCheckup asks it.
+			}
 			answer := c.ask(t, tool, map[string]any{"command": "ls", "query": "x", "id": "claim_1"})
 			assert.Contains(t, answer["says"], tt.says, tool)
 			assert.Equal(t, tt.firstUse, answer["first_use"] == true, tool)
@@ -336,7 +336,7 @@ func TestCoding_WhatAClientReads(t *testing.T) {
 	names := make([]string, len(listed.Tools))
 	for i, tool := range listed.Tools {
 		names[i] = tool.Name
-		assert.True(t, tool.Annotations.ReadOnlyHint)
+		assert.Equal(t, tool.Name != "coding_checkup", tool.Annotations.ReadOnlyHint)
 	}
 	assert.Len(t, names, len(codingCaps))
 	for name := range codingCaps {
@@ -353,7 +353,7 @@ func TestCoding_WhatAClientReads(t *testing.T) {
 
 	prompts, err := c.ListPrompts(ctx, nil)
 	require.NoError(t, err)
-	assert.Len(t, prompts.Prompts, 3)
+	assert.Len(t, prompts.Prompts, 4)
 	for _, prompt := range prompts.Prompts {
 		got, err := c.GetPrompt(ctx, &mcp.GetPromptParams{Name: prompt.Name})
 		require.NoError(t, err)

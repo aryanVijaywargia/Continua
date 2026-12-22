@@ -4,6 +4,14 @@
 
 package codingsqlite
 
+type Checkup struct {
+	ID      int64
+	Project string
+	At      int64
+	Claims  string
+	Summary *string
+}
+
 type Consent struct {
 	Agent   string
 	GivenAt int64
@@ -18,6 +26,12 @@ type FindingAnswer struct {
 	DecidedAt    *int64
 	Verdict      *string
 	ReviewReason *string
+}
+
+type ProjectConsent struct {
+	Agent   string
+	Project string
+	GivenAt int64
 }
 
 type Repository struct {

@@ -328,3 +328,21 @@ func TestCodingFilters(t *testing.T) {
 	// The home folder is no project.
 	assert.Equal(t, CodingRepository{Id: "none", Name: "No project"}, codingRepository(coding.Repository{}))
 }
+
+// A check-up in an agent can allow one project, which the status names.
+func TestCodingStatus_OneProject(t *testing.T) {
+	router, section := newCodingRouter(t, claudecode.NewHistory(t.TempDir()))
+	require.NoError(t, section.AllowProject(context.Background(), "/home/dev/shop"))
+	status := getCoding[CodingStatus](t, router, "/api/coding/status")
+	assert.NotEqual(t, CodingStatusStateConsentNeeded, status.State)
+	assert.False(t, status.Agents[0].Consented)
+	require.NotNil(t, status.Projects)
+	require.Len(t, *status.Projects, 1)
+
+	target := "/api/coding/permissions/" + (*status.Projects)[0].Id
+	require.Equal(t, http.StatusOK, codingRequestTo(router, http.MethodDelete, target, "").Code)
+	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodDelete, target, "").Code)
+	status = getCoding[CodingStatus](t, router, "/api/coding/status")
+	assert.Equal(t, CodingStatusStateConsentNeeded, status.State)
+	assert.Nil(t, status.Projects)
+}

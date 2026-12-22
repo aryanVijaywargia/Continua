@@ -14,8 +14,8 @@ import (
 // Module provides the section of a server that keeps its data in SQLite, and runs it.
 var Module = fx.Module("coding", fx.Provide(newModuleService), fx.Invoke(func(*Service) {}))
 
-func newModuleService(lc fx.Lifecycle, cfg *config.Config) *Service {
-	var histories []agentlog.History
+// LocalHistories returns the histories that the agents of this user write.
+func LocalHistories() (histories []agentlog.History) {
 	if folder, err := claudecode.DefaultFolder(); err != nil {
 		slog.Warn("coding_no_history", "err", err) // The rest of the server works without a home folder.
 	} else {
@@ -26,7 +26,11 @@ func newModuleService(lc fx.Lifecycle, cfg *config.Config) *Service {
 	} else {
 		histories = append(histories, codex.NewHistory(folder))
 	}
-	s := NewService(cfg.Database.CodingFile(), histories...)
+	return histories
+}
+
+func newModuleService(lc fx.Lifecycle, cfg *config.Config) *Service {
+	s := NewService(cfg.Database.CodingFile(), LocalHistories()...)
 	lc.Append(fx.StartStopHook(s.Start, s.Close))
 	return s
 }

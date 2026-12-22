@@ -9,12 +9,35 @@ import (
 	"context"
 )
 
+const clearSummariesOfSession = `-- name: ClearSummariesOfSession :exec
+UPDATE checkups SET summary = NULL WHERE checkups.project IN (
+    SELECT coalesce(repositories.project, repositories.id) FROM sessions
+    JOIN repositories ON repositories.id = sessions.repository WHERE sessions.id = ?)
+`
+
+// A summary can be about the session.
+func (q *Queries) ClearSummariesOfSession(ctx context.Context, id int64) error {
+	_, err := q.exec(ctx, q.clearSummariesOfSessionStmt, clearSummariesOfSession, id)
+	return err
+}
+
 const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE id = ?
 `
 
 func (q *Queries) DeleteSession(ctx context.Context, id int64) error {
 	_, err := q.exec(ctx, q.deleteSessionStmt, deleteSession, id)
+	return err
+}
+
+const deleteUnusedCheckups = `-- name: DeleteUnusedCheckups :exec
+DELETE FROM checkups WHERE checkups.project NOT IN (
+    SELECT coalesce(repositories.project, repositories.id) FROM sessions
+    JOIN repositories ON repositories.id = sessions.repository)
+`
+
+func (q *Queries) DeleteUnusedCheckups(ctx context.Context) error {
+	_, err := q.exec(ctx, q.deleteUnusedCheckupsStmt, deleteUnusedCheckups)
 	return err
 }
 
@@ -49,6 +72,18 @@ WHERE path IS NOT NULL AND repositories.id NOT IN (
 // session without activity yet has only the start of its file, and that is as old as the file.
 func (q *Queries) ExpireRepositories(ctx context.Context, before int64) (int64, error) {
 	result, err := q.exec(ctx, q.expireRepositoriesStmt, expireRepositories, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const expireSummaries = `-- name: ExpireSummaries :execrows
+UPDATE checkups SET summary = NULL WHERE summary IS NOT NULL AND at < ?1
+`
+
+func (q *Queries) ExpireSummaries(ctx context.Context, before int64) (int64, error) {
+	result, err := q.exec(ctx, q.expireSummariesStmt, expireSummaries, before)
 	if err != nil {
 		return 0, err
 	}

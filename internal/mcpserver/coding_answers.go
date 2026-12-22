@@ -19,13 +19,15 @@ import (
 
 // claim is an answers.Claim in a tool's answer.
 type claim struct {
-	ID         string   `json:"id"`
-	Kind       string   `json:"kind"`
-	Says       string   `json:"says"`
-	Next       string   `json:"next"`
-	Change     string   `json:"change,omitempty"`
-	Where      string   `json:"where,omitempty"`
-	StillTrue  string   `json:"still_true"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Says      string `json:"says"`
+	Next      string `json:"next"`
+	Change    string `json:"change,omitempty"`
+	Where     string `json:"where,omitempty"`
+	StillTrue string `json:"still_true"`
+	// New is true in a check-up when the last one did not say it.
+	New        bool     `json:"new,omitempty"`
 	Sessions   int      `json:"sessions"`
 	OfSessions int      `json:"of_sessions"`
 	LastSeen   string   `json:"last_seen"`
@@ -331,11 +333,18 @@ type overviewAnswer struct {
 	Weeks         []weekCount `json:"weeks,omitempty"`
 	Claims        []claim     `json:"claims"`
 	ClaimTotal    int         `json:"claims_total"`
-	NotCovered    []string    `json:"not_covered,omitempty"`
-	ReadUpTo      string      `json:"read_up_to"`
-	More          string      `json:"more,omitempty"`
-	URL           string      `json:"url"`
-	Trust         string      `json:"content_trust"`
+	// Checkup is the last check-up, only with the focus all.
+	Checkup    *checkupSeen `json:"last_checkup,omitempty"`
+	NotCovered []string     `json:"not_covered,omitempty"`
+	ReadUpTo   string       `json:"read_up_to"`
+	More       string       `json:"more,omitempty"`
+	URL        string       `json:"url"`
+	Trust      string       `json:"content_trust"`
+}
+
+type checkupSeen struct {
+	At      string `json:"at"`
+	Summary string `json:"summary,omitempty"`
 }
 
 const moreClaims = "Some was left out. Ask with one focus, or call coding_suggestions."
@@ -351,6 +360,8 @@ func (a *overviewAnswer) shorten() bool {
 		return drop(&a.Models)
 	case a.Weeks != nil:
 		a.Weeks = nil
+		return true
+	case a.Checkup != nil && cutLongest(&a.Checkup.Summary):
 		return true
 	default:
 		return drop(&a.Claims) || drop(&a.Models) || drop(&a.Problems) || drop(&a.NotCovered)
@@ -415,6 +426,15 @@ func overview(ctx context.Context, q *question, args json.RawMessage) (answer, e
 		mapped := q.claim(&claims[i])
 		mapped.Proof = mapped.Proof[:min(1, len(mapped.Proof))]
 		result.Claims = append(result.Claims, mapped)
+	}
+	if in.Focus == "all" {
+		last, err := q.db.Checkup(ctx, q.project.ID)
+		if err != nil {
+			return nil, err
+		}
+		if last != nil {
+			result.Checkup = &checkupSeen{At: date(last.At), Summary: last.Summary}
+		}
 	}
 	if in.Focus != "problems" {
 		result.Agents, result.Models = parts(o.ByAgent), parts(o.ByModel)

@@ -49,6 +49,18 @@ type Progress struct {
 type importer struct {
 	db        *DB
 	histories []agentlog.History
+	// ask is true to read only what the user allowed, which another process can change.
+	ask bool
+	// guest is true in a process that is no server. The variables of an agent can name other
+	// folders of histories there, so a file that it does not find is not gone.
+	guest bool
+	// projects has the id of the project of each file whose agent the user did not allow, by its
+	// key.
+	projects map[string]string
+	// listErr and waiting are of the last look: what could not be listed, and how many files have
+	// to be looked at again, because another process reads them too.
+	listErr error
+	waiting int
 	// round is the time between two looks at the live files.
 	round time.Duration
 
@@ -65,6 +77,8 @@ type importer struct {
 
 	mu       sync.Mutex
 	progress Progress
+	// idle is true while the user allows nothing.
+	idle bool
 }
 
 type fileState struct {
@@ -127,7 +141,7 @@ func (im *importer) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err == nil {
+		if err == nil || errors.Is(err, ErrNoConsent) {
 			lastErr = ""
 		} else if err = withoutPath(err); err.Error() != lastErr { // Not again every round.
 			lastErr = err.Error()
@@ -150,6 +164,18 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			return false, err
 		}
 	}
+	allowed := &Permission{}
+	if im.ask {
+		if allowed, err = im.db.Permission(ctx); err != nil {
+			return false, err
+		}
+		im.mu.Lock()
+		im.idle = allowed.none()
+		im.mu.Unlock()
+		if allowed.none() {
+			return false, ErrNoConsent
+		}
+	}
 	if !im.counted {
 		// Not when the file opens: the start of the server would wait for it.
 		if err := im.db.updateTotals(ctx); err != nil {
@@ -157,6 +183,10 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		}
 		im.counted = true
 	}
+	if full || im.projects == nil {
+		im.projects = map[string]string{} // A folder can be a part of another project now.
+	}
+	im.listErr, im.waiting = nil, 0
 	deleted, err := im.db.Deleted(ctx)
 	if err != nil {
 		return false, err
@@ -167,6 +197,9 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 	total := 0
 	listed := map[string]bool{}
 	for _, history := range im.histories {
+		if im.ask && !slices.Contains(allowed.Agents, history.Agent()) && len(allowed.Projects[history.Agent()]) == 0 {
+			continue
+		}
 		files, listErr := history.Files(full)
 		files = slices.DeleteFunc(files, func(file agentlog.File) bool {
 			isDeleted := deleted.Has(&file.Source)
@@ -176,12 +209,26 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			return isDeleted
 		})
 		listErrs = errors.Join(listErrs, listErr)
-		total += len(files)
-		if full && listErr == nil {
+		if full && listErr == nil && !im.guest {
 			if err := im.db.markMissing(ctx, history.Agent(), files); err != nil {
 				return false, err
 			}
 		}
+		if im.ask && !slices.Contains(allowed.Agents, history.Agent()) {
+			mains := map[string]*agentlog.File{}
+			all := slices.Clone(files) // DeleteFunc moves the others.
+			for i := range all {
+				if all[i].Source.Subagent == nil {
+					mains[all[i].Source.Key] = &all[i]
+				}
+			}
+			files = slices.DeleteFunc(files, func(file agentlog.File) bool {
+				project := im.projectOf(history, cmp.Or(mains[file.Source.MainKey], &file))
+				im.projects[file.Source.Key] = project
+				return !allowed.covers(history.Agent(), project)
+			})
+		}
+		total += len(files)
 		for i := range files {
 			file := &files[i]
 			if full {
@@ -197,6 +244,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			}
 		}
 	}
+	im.listErr = listErrs
 	if err := im.db.rememberDeleted(ctx, deleted, leftOut); err != nil {
 		return false, err
 	}
@@ -217,6 +265,12 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			if ctx.Err() != nil {
 				return false, err
 			}
+			if errors.Is(err, ErrNoConsent) {
+				return false, err
+			}
+			if errors.Is(err, ErrMoved) || errors.Is(err, errRewritten) {
+				im.waiting++
+			}
 			if errors.Is(err, ErrMoved) || errors.Is(err, ErrDeleted) || errors.Is(err, errRewritten) {
 				continue // The next round looks again.
 			}
@@ -226,7 +280,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		}
 		im.done[todo[i].Source.Key] = state
 	}
-	im.report(total, 0)
+	im.report(total, im.waiting)
 	if time.Since(im.expiredAt) >= expireEvery {
 		im.expiredAt = time.Now()
 		if err := errors.Join(im.db.FindProjects(ctx), im.db.ExpireText(ctx)); err != nil {
@@ -235,6 +289,74 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		}
 	}
 	return false, listErrs
+}
+
+// projectOf returns the id of the project in which the session of a file was. It looks only at where
+// that was, and returns "" for a file that does not say it, which has to wait.
+func (im *importer) projectOf(history agentlog.History, file *agentlog.File) string {
+	if id := im.projects[file.Source.Key]; id != "" {
+		return id
+	}
+	in, err := history.Where(file)
+	if err != nil || in == "" {
+		return ""
+	}
+	project, _ := im.db.folders.projectOf(repositoryFolder(in))
+	if project == "" {
+		return ""
+	}
+	im.projects[file.Source.Key] = repositoryID(project)
+	return im.projects[file.Source.Key]
+}
+
+// store is DB.Import for a file that the user still lets Continua read: they can take that back
+// while the file is read, also in another process.
+func (im *importer) store(ctx context.Context, history agentlog.History, file *agentlog.File, fn func(*Update) error) error {
+	return im.db.Import(ctx, &file.Source, func(u *Update) error {
+		if im.ask {
+			may, err := u.q.MayRead(ctx, codingsqlite.MayReadParams{Agent: string(history.Agent()), Project: im.projects[file.Source.Key]})
+			if err != nil {
+				return fmt.Errorf("read the consent: %w", err)
+			}
+			if may == 0 {
+				return ErrNoConsent
+			}
+		}
+		return fn(u)
+	})
+}
+
+// waitForOther is how long ReadAllowed waits for another process that reads the same file.
+const waitForOther = 200 * time.Millisecond
+
+// ReadAllowed reads what is new in these histories, as far as the user lets Continua read them, for
+// about this long. It reports whether there is more: the next call goes on. A server that reads at
+// the same time does no harm. What cannot be listed is left out, because it can be of any project,
+// and so no error names a file. It fails with ErrNoConsent when the user allows nothing any more.
+func (db *DB) ReadAllowed(ctx context.Context, atMost time.Duration, histories ...agentlog.History) (progress Progress, more bool, err error) {
+	im, deadline := newImporter(db, histories), time.Now().Add(atMost)
+	im.ask, im.guest = true, true
+	for full := true; ; full = false {
+		more, err = im.once(ctx, full, deadline)
+		if err != nil && err == im.listErr { //nolint:errorlint // It is that value, or another error.
+			slog.Warn("coding_list_failed", "err", withoutPath(err))
+			err = nil
+		}
+		if err != nil {
+			return im.state(), more, withoutPath(err)
+		}
+		if im.waiting > 0 && !more {
+			more = true
+			select {
+			case <-ctx.Done():
+				return im.state(), more, ctx.Err()
+			case <-time.After(waitForOther):
+			}
+		}
+		if !more || time.Now().After(deadline) {
+			return im.state(), more, nil
+		}
+	}
 }
 
 // ReadOnce reads what these histories have now, whether or not the user lets Continua read
@@ -459,14 +581,14 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 			}
 			// This can wait for a slow disk, and the transaction that asks again must not.
 			db.folders.projectOf(repositoryFolder(part.batch.Folder))
-			if err := db.Import(ctx, &file.Source, part.apply); err != nil {
+			if err := im.store(ctx, history, file, part.apply); err != nil {
 				return err
 			}
 			im.noteCommands(key, part.batch)
 		}
 		return nil
 	}
-	return db.Import(ctx, &file.Source, func(u *Update) error {
+	return im.store(ctx, history, file, func(u *Update) error {
 		if !goesOn {
 			if err := u.Reset(); err != nil {
 				return err

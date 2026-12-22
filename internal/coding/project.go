@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"io"
 	"os"
 	"path"
@@ -59,12 +60,14 @@ type look struct {
 // as one that is not there.
 func (f *folders) projectOf(folder string) (project string, there bool) {
 	project, there = f.look(folder)
+	return f.named(project), there
+}
+
+// named returns the name that a project goes by.
+func (f *folders) named(project string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if name := f.names[project]; name != "" {
-		return name, there
-	}
-	return project, there
+	return cmp.Or(f.names[project], project)
 }
 
 func (f *folders) look(folder string) (project string, there bool) {
@@ -102,6 +105,13 @@ func (l *look) finished() bool {
 	default:
 		return false
 	}
+}
+
+// ProjectFolder returns the folder of the project that a folder of this machine is in, or "" for a
+// home folder, which is in none.
+func ProjectFolder(folder string) string {
+	project, _ := projectFolder(repositoryFolder(folder))
+	return project
 }
 
 // projectFolder returns the folder that stands for the project of a folder: the main copy of

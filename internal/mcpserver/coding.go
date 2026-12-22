@@ -12,16 +12,20 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/tools"
 )
 
 // Coding is what the tools about the sessions of coding agents read.
 type Coding struct {
-	// Open opens coding.db for one call, for reads only.
-	Open func(ctx context.Context) (*coding.DB, error)
+	// Path is where coding.db is, or where the first check-up creates it. Each call opens it, and
+	// only a check-up for writes.
+	Path string
 	// Folder is where the agent works. The tools answer about its project.
 	Folder string
+	// Histories are what a check-up reads, as far as the user allows it.
+	Histories []agentlog.History
 }
 
 // codingTool is a tool about the sessions of coding agents. These tools are written by hand and
@@ -98,25 +102,45 @@ var codingTools = []codingTool{
 func (s *server) addCodingTools(m *mcp.Server) {
 	for i := range codingTools {
 		tool := &codingTools[i]
-		schema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":` + tool.schema + `}`)
-		var small bytes.Buffer
-		if err := json.Compact(&small, schema); err != nil {
-			panic(fmt.Sprintf("the schema of %s: %v", tool.name, err)) // A test lists the tools.
-		}
 		m.AddTool(&mcp.Tool{
-			Name: tool.name, Description: tool.description, InputSchema: json.RawMessage(small.Bytes()),
+			Name: tool.name, Description: tool.description, InputSchema: codingSchema(tool.name, tool.schema),
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			result := &mcp.CallToolResult{}
-			text, err := s.answerCoding(ctx, tool, req.Params.Arguments)
-			if err != nil {
-				result.SetError(err)
-				return result, nil
-			}
-			result.Content = []mcp.Content{&mcp.TextContent{Text: string(text)}}
-			return result, nil
+			result, limit, err := s.answerCoding(ctx, tool, req.Params.Arguments)
+			return codingResult(result, limit, err), nil
 		})
 	}
+	s.addCheckup(m)
+}
+
+// codingSchema makes the input schema of a tool from its properties.
+func codingSchema(name, properties string) json.RawMessage {
+	var small bytes.Buffer
+	if err := json.Compact(&small, []byte(`{"type":"object","additionalProperties":false,"properties":`+properties+`}`)); err != nil {
+		panic(fmt.Sprintf("the schema of %s: %v", name, err)) // A test lists the tools.
+	}
+	return small.Bytes()
+}
+
+// codingResult gives the client an answer, or the error, which the model can read.
+func codingResult(a answer, limit int, err error) *mcp.CallToolResult {
+	result := &mcp.CallToolResult{}
+	var text []byte
+	if err == nil {
+		text, err = fit(a, limit)
+	}
+	switch {
+	case errors.Is(err, coding.ErrOutdated):
+		err = errors.New("an older Continua stored the sessions: ask the user to start continua serve one time, which brings the file up to date, and then ask again")
+	case errors.Is(err, coding.ErrTooNew):
+		err = errors.New("a newer Continua stored the sessions: ask the user to update the continua program that this MCP server runs")
+	}
+	if err != nil {
+		result.SetError(err)
+		return result
+	}
+	result.Content = []mcp.Content{&mcp.TextContent{Text: string(text)}}
+	return result
 }
 
 // says is an answer without numbers.
@@ -130,46 +154,39 @@ type says struct {
 
 func (*says) shorten() bool { return false }
 
-func (s *server) answerCoding(ctx context.Context, tool *codingTool, args json.RawMessage) (text []byte, err error) {
-	q := &question{agents: s.ConsoleURL + "/agents", now: time.Now(), limit: tool.limit}
-	db, err := s.Coding.Open(ctx)
+func (s *server) answerCoding(ctx context.Context, tool *codingTool, args json.RawMessage) (result answer, limit int, err error) {
+	q := &question{agents: s.agentsURL(), now: time.Now(), limit: tool.limit}
+	db, err := coding.OpenReadOnly(ctx, s.Coding.Path)
 	switch {
 	case errors.Is(err, coding.ErrNoConsent):
-		return fit(&says{
-			FirstUse: true, URL: q.agents,
-			Says: "Continua has read no sessions, because the user has not allowed it yet.",
-			Next: "Ask the user whether Continua may read the past sessions of their coding agents. They allow it on the page in url, with continua serve running.",
-		}, tool.limit)
+		return &says{
+			FirstUse: true,
+			Says:     "Continua has read no sessions, because the user has not allowed it yet.",
+			Next:     firstUseNext,
+		}, tool.limit, nil
 	case err != nil:
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	q.db = db
 	q.project, err = db.ProjectAt(ctx, s.Coding.Folder)
 	switch {
 	case errors.Is(err, coding.ErrNoProject):
-		return fit(&says{
-			Says: "The agent works in the home folder, which is no project.",
-			Next: "Start the agent in the folder of a project, and ask again.",
-		}, tool.limit)
+		return noProject(), tool.limit, nil
 	case errors.Is(err, coding.ErrNotFound):
-		return fit(&says{
-			FirstUse: true, URL: q.agents,
-			Says: "Continua knows no session in this folder.",
-			Next: "Go on without it. New sessions are read while continua serve runs.",
-		}, tool.limit)
+		return &says{FirstUse: true, Says: "Continua knows no session in this folder.", Next: firstUseNext}, tool.limit, nil
 	case err != nil:
-		return nil, err
+		return nil, 0, err
 	}
-	result, err := tool.run(ctx, q, args)
+	result, err = tool.run(ctx, q, args)
 	if errors.Is(err, coding.ErrNotFound) {
-		return nil, errors.New("this project has nothing with this id: take one from the answer of another coding tool")
+		return nil, 0, errors.New("this project has nothing with this id: take one from the answer of another coding tool")
 	}
-	if err != nil {
-		return nil, err
-	}
-	return fit(result, q.limit)
+	return result, q.limit, err
 }
+
+// firstUseNext leads to the tool that asks the user, and does not make an agent leave its task.
+const firstUseNext = "Go on with your task without it. When it fits, offer the user a check-up of this project: coding_checkup asks them for permission first."
 
 // fit returns the answer in JSON, and leaves out parts until it is not longer than limit.
 func fit(result answer, limit int) ([]byte, error) {

@@ -10,6 +10,21 @@ import (
 	"strings"
 )
 
+const addCheckup = `-- name: AddCheckup :exec
+INSERT INTO checkups (project, at, claims) VALUES (?, ?, ?)
+`
+
+type AddCheckupParams struct {
+	Project string
+	At      int64
+	Claims  string
+}
+
+func (q *Queries) AddCheckup(ctx context.Context, arg AddCheckupParams) error {
+	_, err := q.exec(ctx, q.addCheckupStmt, addCheckup, arg.Project, arg.At, arg.Claims)
+	return err
+}
+
 const hasSharedSessions = `-- name: HasSharedSessions :one
 SELECT CAST(count(DISTINCT coalesce(repositories.project, repositories.id, '')) > 1 AS INTEGER)
 FROM sessions
@@ -26,14 +41,15 @@ func (q *Queries) HasSharedSessions(ctx context.Context) (int64, error) {
 }
 
 const hasTextBefore = `-- name: HasTextBefore :one
-SELECT EXISTS (SELECT 1 FROM texts WHERE state = 'stored' AND at < CAST(?1 AS INTEGER))
+SELECT CAST(EXISTS (SELECT 1 FROM texts WHERE texts.state = 'stored' AND texts.at < CAST(?1 AS INTEGER))
+    OR EXISTS (SELECT 1 FROM checkups WHERE checkups.summary IS NOT NULL AND checkups.at < CAST(?1 AS INTEGER)) AS INTEGER) AS has
 `
 
 func (q *Queries) HasTextBefore(ctx context.Context, before int64) (int64, error) {
 	row := q.queryRow(ctx, q.hasTextBeforeStmt, hasTextBefore, before)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
+	var has int64
+	err := row.Scan(&has)
+	return has, err
 }
 
 const listFailedExtensionCalls = `-- name: ListFailedExtensionCalls :many
@@ -178,6 +194,39 @@ func (q *Queries) ListLargeOutputs(ctx context.Context, leastBytes int64) ([]Lis
 			&i.Command,
 			&i.Normalized,
 			&i.Title,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLastCheckups = `-- name: ListLastCheckups :many
+SELECT id, project, at, claims, summary FROM checkups WHERE project = ? ORDER BY at DESC, id DESC LIMIT 2
+`
+
+func (q *Queries) ListLastCheckups(ctx context.Context, project string) ([]Checkup, error) {
+	rows, err := q.query(ctx, q.listLastCheckupsStmt, listLastCheckups, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Checkup{}
+	for rows.Next() {
+		var i Checkup
+		if err := rows.Scan(
+			&i.ID,
+			&i.Project,
+			&i.At,
+			&i.Claims,
+			&i.Summary,
 		); err != nil {
 			return nil, err
 		}
@@ -415,6 +464,20 @@ func (q *Queries) ListUsedExtensions(ctx context.Context) ([]ListUsedExtensionsR
 	return items, nil
 }
 
+const repeatCheckup = `-- name: RepeatCheckup :exec
+UPDATE checkups SET claims = ? WHERE id = ?
+`
+
+type RepeatCheckupParams struct {
+	Claims string
+	ID     int64
+}
+
+func (q *Queries) RepeatCheckup(ctx context.Context, arg RepeatCheckupParams) error {
+	_, err := q.exec(ctx, q.repeatCheckupStmt, repeatCheckup, arg.Claims, arg.ID)
+	return err
+}
+
 const searchWords = `-- name: SearchWords :many
 SELECT sources.session, hits.source, hits.role, hits.n, hits.at,
        coalesce(steps.name, '') AS name, coalesce(steps.kind, '') AS kind, sources.subagent_id, CAST(hits.has AS INTEGER) AS has
@@ -545,6 +608,23 @@ func (q *Queries) SessionOfSource(ctx context.Context, id int64) (SessionOfSourc
 	var i SessionOfSourceRow
 	err := row.Scan(&i.PublicID, &i.SubagentID)
 	return i, err
+}
+
+const setSummary = `-- name: SetSummary :execrows
+UPDATE checkups SET summary = ? WHERE id = (SELECT newest.id FROM checkups AS newest WHERE newest.project = ?2 ORDER BY newest.at DESC, newest.id DESC LIMIT 1)
+`
+
+type SetSummaryParams struct {
+	Summary *string
+	Project string
+}
+
+func (q *Queries) SetSummary(ctx context.Context, arg SetSummaryParams) (int64, error) {
+	result, err := q.exec(ctx, q.setSummaryStmt, setSummary, arg.Summary, arg.Project)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const sumActivity = `-- name: SumActivity :many

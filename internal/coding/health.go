@@ -102,6 +102,8 @@ func compareVersions(a, b string) int {
 type Overview struct {
 	Settings Settings
 	Consents []agentlog.Agent
+	// Projects are those that the user allowed one by one.
+	Projects []Repository
 	Sessions int
 	// Bytes is the size of the file with its WAL.
 	Bytes int64
@@ -121,7 +123,14 @@ func (db *DB) Overview(ctx context.Context) (*Overview, error) {
 	if err != nil {
 		return nil, fmt.Errorf("count the sessions: %w", err)
 	}
+	projects, err := db.q.ListAllowedProjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the allowed projects: %w", err)
+	}
 	overview := &Overview{Settings: settings, Consents: consents, Sessions: int(sessions)}
+	for _, row := range projects {
+		overview.Projects = append(overview.Projects, repositoryNamed(row.Project, deref(row.Name), deref(row.Path)))
+	}
 	for _, suffix := range []string{"", "-wal"} {
 		if info, err := os.Stat(db.path + suffix); err == nil {
 			overview.Bytes += info.Size()

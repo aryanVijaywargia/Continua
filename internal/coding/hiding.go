@@ -72,6 +72,9 @@ func (db *DB) hiding(ctx context.Context, now time.Time) ([]string, error) {
 				AND `+isOld("s.started_at")+`) AS old, EXISTS (SELECT 1 FROM main.steps AS s WHERE s.source = c.source AND s.seq = c.seq
 				AND `+isShared("s.message")+`) AS shared FROM main.commands AS c)`,
 		none("command", "program", "subcommand", "normalized", "evidence"))
+	if isOld("at") != "0" {
+		view("checkups", "main.checkups", map[string]string{"summary": "iif(" + isOld("at") + ", NULL, summary)"})
+	}
 	if shared != 0 {
 		// These names can come from the setup of the other project, when this one does not have them.
 		foreign := func(kind, isIt string) string {

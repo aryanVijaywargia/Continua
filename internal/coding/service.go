@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"slices"
 	"sync"
 	"time"
 
@@ -19,6 +18,15 @@ import (
 // ErrNoConsent reports that the user has not let Continua read the histories, so the file
 // does not exist.
 var ErrNoConsent = errors.New("coding: the user has not let Continua read the session histories")
+
+// ErrInUse reports that another process has the file open, so it cannot be deleted, and
+// ErrOutdated that an older Continua wrote it, and that no server of this one has opened it yet.
+// ErrTooNew reports that a newer Continua wrote it.
+var (
+	ErrInUse    = sqlite.ErrInUse
+	ErrOutdated = sqlite.ErrSchemaTooOld
+	ErrTooNew   = sqlite.ErrSchemaTooNew
+)
 
 // Service is the coding agents section of a running server: the file while there is one,
 // and the user's decisions about it.
@@ -33,8 +41,9 @@ type Service struct {
 	// db is nil before the consent, after DeleteAll, and when the file cannot open.
 	db      *DB
 	openErr error
-	// importer runs while the user lets Continua read an agent. stopImporter ends it and
-	// waits for that.
+	// started is true from Start to Close.
+	started bool
+	// importer runs while the file is open. stopImporter ends it and waits for that.
 	importer     *importer
 	stopImporter func()
 }
@@ -50,6 +59,7 @@ func NewService(path string, histories ...agentlog.History) *Service {
 func (s *Service) Start(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.started = true
 	if _, err := os.Stat(s.path); errors.Is(err, fs.ErrNotExist) {
 		return
 	}
@@ -64,31 +74,20 @@ func (s *Service) open(ctx context.Context) {
 	}
 }
 
-// read starts the importer for the agents that the user lets Continua read. It goes on after
-// the last one, or nil.
+// read starts the importer, which asks in each round what the user lets Continua read. It goes on
+// after the last one, or nil.
 func (s *Service) read(ctx context.Context, last *importer) {
 	if s.db == nil {
-		return
-	}
-	agents, err := s.db.Consents(ctx)
-	if err != nil {
-		slog.Error("coding_import_failed", "err", err)
-		return
-	}
-	var histories []agentlog.History
-	for _, history := range s.histories {
-		if slices.Contains(agents, history.Agent()) {
-			histories = append(histories, history)
-		}
-	}
-	if len(histories) == 0 {
 		return
 	}
 	// The importer outlives the request that started it.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	ended := make(chan struct{})
-	s.importer = newImporter(s.db, histories)
-	s.importer.round = s.round
+	s.importer = newImporter(s.db, s.histories)
+	s.importer.ask, s.importer.round = true, s.round
+	if allowed, err := s.db.Permission(ctx); err == nil {
+		s.importer.idle = allowed.none()
+	}
 	if last != nil {
 		s.importer.running = last.running
 	}
@@ -119,6 +118,7 @@ func (s *Service) missing() error { return cmp.Or(s.openErr, ErrNoConsent) }
 // View runs fn on the open file, which stays open and keeps its settings until fn returns. It
 // fails with ErrNoConsent while there is no file. fn must not call the Service.
 func (s *Service) View(fn func(*DB) error) error {
+	s.adopt()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.db == nil {
@@ -127,24 +127,46 @@ func (s *Service) View(fn func(*DB) error) error {
 	return fn(s.db)
 }
 
+// adopt opens the file when another process created it since Start: the first check-up that an agent
+// starts does that.
+func (s *Service) adopt() {
+	s.mu.RLock()
+	wait := !s.started || s.db != nil || s.openErr != nil
+	s.mu.RUnlock()
+	if wait {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := os.Stat(s.path); err != nil || !s.started || s.db != nil {
+		return
+	}
+	ctx := context.Background() // The file stays open after the request that found it.
+	s.open(ctx)
+	s.read(ctx, nil)
+}
+
 // Histories returns the histories that the section can read, whether or not the user allows
 // it.
 func (s *Service) Histories() []agentlog.History { return s.histories }
 
-// Progress says how far the importer is, or reports false when none runs.
+// Progress says how far the importer is, or reports false when it has nothing to read.
 func (s *Service) Progress() (Progress, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.importer == nil {
 		return Progress{}, false
 	}
-	return s.importer.state(), true
+	s.importer.mu.Lock()
+	defer s.importer.mu.Unlock()
+	return s.importer.progress, !s.importer.idle
 }
 
 // Close stops reading and closes the file.
 func (s *Service) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.started = false
 	return s.close()
 }
 
@@ -182,6 +204,43 @@ func (s *Service) Consent(ctx context.Context, agents []agentlog.Agent, change S
 	return s.db.setConsents(ctx, agents, change, time.Now().UnixMicro())
 }
 
+// AllowProject records that the user lets Continua read the sessions of all agents in a project,
+// which ProjectFolder returned, creates the file and starts to read. It takes nothing back.
+func (s *Service) AllowProject(ctx context.Context, project string) error {
+	ctx = context.WithoutCancel(ctx) // A new file without a consent must not stay.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		s.open(ctx)
+		if s.openErr != nil {
+			return s.openErr
+		}
+	}
+	agents := make([]agentlog.Agent, len(s.histories))
+	for i, history := range s.histories {
+		agents[i] = history.Agent()
+	}
+	defer s.read(ctx, s.pause())
+	return s.db.allowProject(ctx, agents, project, time.Now().UnixMicro())
+}
+
+// AllowProject is Service.AllowProject for a program that is no server.
+func AllowProject(ctx context.Context, path, project string, histories ...agentlog.History) error {
+	s := NewService(path, histories...)
+	return errors.Join(s.AllowProject(ctx, project), s.Close())
+}
+
+// ForbidProject takes back what AllowProject did for the project with this id. What was read stays.
+func (s *Service) ForbidProject(ctx context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return s.missing()
+	}
+	defer s.read(context.WithoutCancel(ctx), s.pause())
+	return s.db.forbidProject(ctx, id)
+}
+
 // ChangeSettings changes the settings, as DB.ChangeSettings does.
 func (s *Service) ChangeSettings(ctx context.Context, change SettingsChange) error {
 	s.mu.Lock()
@@ -193,16 +252,31 @@ func (s *Service) ChangeSettings(ctx context.Context, change SettingsChange) err
 	return s.db.ChangeSettings(ctx, change)
 }
 
+// waitForReader is how long DeleteAll waits for another process, whose reading ends when the consent
+// is gone.
+const waitForReader = 3 * time.Second
+
 // DeleteAll deletes the file with its side files, and the consent, which is in it. The
-// histories of the agents stay. It also deletes a file that cannot open.
+// histories of the agents stay. It also deletes a file that cannot open. While another process has
+// it open, it fails with ErrInUse, and nothing more is read.
 func (s *Service) DeleteAll(ctx context.Context) error {
 	ctx = context.WithoutCancel(ctx) // A half-deleted file must not stay closed.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.pause()
+	if s.db != nil {
+		if err := s.db.setConsents(ctx, nil, SettingsChange{}, 0); err != nil {
+			slog.Warn("coding_consent_stays", "err", err) // The file can be damaged, and goes anyway.
+		}
+	}
 	if err := s.close(); err != nil {
 		return fmt.Errorf("close %s: %w", s.path, err)
 	}
-	if err := sqlite.Delete(ctx, s.path); err != nil {
+	err := sqlite.Delete(ctx, s.path)
+	for end := time.Now().Add(waitForReader); errors.Is(err, ErrInUse) && time.Now().Before(end); err = sqlite.Delete(ctx, s.path) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil {
 		s.open(ctx) // Another process has it open.
 		s.read(ctx, nil)
 		return fmt.Errorf("delete %s: %w", s.path, err)

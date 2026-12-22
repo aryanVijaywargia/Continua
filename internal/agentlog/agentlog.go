@@ -336,6 +336,9 @@ type History interface {
 	// Count returns how many files Files would list, and their size. It opens none of them, so
 	// it can be called before the user lets Continua read them.
 	Count() (files int, bytes int64)
+	// Where returns the folder in which the session of a file started, or "" when the file does not
+	// say it yet. It reads only the start of the file.
+	Where(file *File) (folder string, err error)
 	// Checked reports whether the reader was compared with real files of this version of the
 	// agent.
 	Checked(version string) bool

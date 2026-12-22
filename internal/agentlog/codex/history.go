@@ -74,6 +74,12 @@ func (h *History) Folder() string { return filepath.Join(h.folder, "sessions") }
 // checkedVersions are the versions whose real files the reader was compared with.
 var checkedVersions = []string{"0.115.0", "0.135.0", "0.146.0", "0.179.0"}
 
+// Where implements agentlog.History.
+func (h *History) Where(file *agentlog.File) (string, error) {
+	about, err := readHeader(file.Path)
+	return about.Cwd, err
+}
+
 // Checked implements agentlog.History.
 func (h *History) Checked(version string) bool { return slices.Contains(checkedVersions, version) }
 
@@ -212,6 +218,7 @@ type header struct {
 	Nickname string `json:"agent_nickname"`
 	Role     string `json:"agent_role"`
 	Path     string `json:"agent_path"`
+	Cwd      string `json:"cwd"`
 	// ThreadSource is user, subagent or guardian_review.
 	ThreadSource string `json:"thread_source"`
 	// Source is a name such as cli, or an object for a subagent.

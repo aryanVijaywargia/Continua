@@ -1,10 +1,14 @@
 package claudecode
 
 import (
+	"bufio"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,6 +69,44 @@ func (h *History) Folder() string { return h.folder }
 
 // checkedVersions are the versions whose real files the reader was compared with.
 var checkedVersions []string
+
+// maxWhere is how much of a file Where reads. The first records can be without a folder, such as
+// the title.
+const maxWhere = 4 << 20
+
+// Where implements agentlog.History.
+func (h *History) Where(file *agentlog.File) (string, error) {
+	f, err := os.Open(file.Path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	lines := bufio.NewReader(io.LimitReader(f, maxWhere))
+	copied, size := "", 0
+	for {
+		line, err := lines.ReadBytes('\n')
+		var record struct {
+			Cwd        string    `json:"cwd"`
+			ForkedFrom *struct{} `json:"forkedFrom"`
+		}
+		size += len(line)
+		switch known := json.Unmarshal(line, &record) == nil && record.Cwd != ""; {
+		case known && record.ForkedFrom == nil:
+			return record.Cwd, nil
+		case known:
+			copied = cmp.Or(copied, record.Cwd)
+		}
+		if errors.Is(err, io.EOF) {
+			if size == maxWhere {
+				return "", nil // Its own records come later, and can have another folder.
+			}
+			return copied, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+}
 
 // Checked implements agentlog.History.
 func (h *History) Checked(version string) bool { return slices.Contains(checkedVersions, version) }

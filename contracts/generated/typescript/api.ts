@@ -2208,11 +2208,35 @@ export interface paths {
          * Let Continua read the session histories
          * @description Records the consent of the user for the agents in the body, creates the section's
          *     file, and starts the import. A second call replaces the list: Continua stops reading
-         *     an agent that the new list leaves out, and keeps what it has stored of it.
+         *     an agent that the new list leaves out, and keeps what it has stored of it. The same goes
+         *     for the `projects` of the status.
          *
          */
         post: operations["giveCodingConsent"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/permissions/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop reading one project
+         * @description Takes back what the user allowed for one of the `projects` of the status, for all agents.
+         *     Continua stops reading it at once, also in a check-up that runs, and keeps what it has
+         *     stored. An agent whose sessions Continua may all read stays allowed.
+         *
+         */
+        delete: operations["takeBackCodingPermission"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2256,7 +2280,9 @@ export interface paths {
         /**
          * Delete everything that the section has stored
          * @description Stops the reader, deletes the section's file with its side files, and withdraws the
-         *     consent. The agents' own history files stay as they are.
+         *     consent. The agents' own history files stay as they are. While another program has the
+         *     file open, it answers `409` with the code `coding_file_in_use`: nothing is deleted, and
+         *     the consent is gone.
          *
          */
         delete: operations["deleteCodingData"];
@@ -5508,6 +5534,11 @@ export interface components {
             state: "unavailable" | "consent_needed" | "importing" | "ready" | "failed";
             message?: string;
             agents: components["schemas"]["CodingAgentSource"][];
+            /** @description The projects whose sessions the user let Continua read in a check-up, when it may not
+             *     read all sessions of an agent. A new consent for agents replaces them. Absent
+             *     without one.
+             *      */
+            projects?: components["schemas"]["CodingRepository"][];
             import?: components["schemas"]["CodingImport"];
             settings: components["schemas"]["CodingSettings"];
             /**
@@ -6695,6 +6726,16 @@ export interface components {
         };
         /** @description Continua has no such session, step, request or finding */
         CodingNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Another program has the file of the section open. Code: `coding_file_in_use`.
+         *      */
+        CodingInUse: {
             headers: {
                 [name: string]: unknown;
             };
@@ -10767,6 +10808,33 @@ export interface operations {
             501: components["responses"]["CodingNotImplemented"];
         };
     };
+    takeBackCodingPermission: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the project, from the status */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state of the section after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
     updateCodingSettings: {
         parameters: {
             query?: never;
@@ -10812,6 +10880,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingInUse"];
             501: components["responses"]["CodingNotImplemented"];
         };
     };

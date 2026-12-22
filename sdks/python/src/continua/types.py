@@ -4145,6 +4145,10 @@ class CodingStatus(BaseModel):
     )
     message: str | None = None
     agents: list[CodingAgentSource]
+    projects: list[CodingRepository] | None = Field(
+        None,
+        description="The projects whose sessions the user let Continua read in a check-up, when it may not\nread all sessions of an agent. A new consent for agents replaces them. Absent\nwithout one.\n",
+    )
     import_: CodingImport | None = Field(None, alias="import")
     settings: CodingSettings
     stored_bytes: int | None = Field(
