@@ -8,7 +8,8 @@ import { formatBytes, formatDuration, formatTokens } from '../../../utils/format
 import { CheckResult } from '../parts';
 import { useCodingFindings, useCodingSteps, useCodingStepText } from '../queries';
 import { findingPath, markText, plural, sessionPath } from '../words';
-import { findPlace, FoundText } from './FoundText';
+import { findPlace } from './findPlace';
+import { FoundText } from './FoundText';
 import type { StepSelection } from './selection';
 
 export interface ProblemPosition {

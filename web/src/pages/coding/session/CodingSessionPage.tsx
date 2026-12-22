@@ -19,7 +19,8 @@ import { useCodingRequestText, useCodingSession, useDeleteCodingSession } from '
 import { LiveMark } from '../SessionsTable';
 import { AGENT_NAMES, plural, uncheckedText, UNTITLED_SESSION } from '../words';
 import { SearchBox } from '../SearchBox';
-import { findPlace, FoundText } from './FoundText';
+import { findPlace } from './findPlace';
+import { FoundText } from './FoundText';
 import { MatchList } from './MatchList';
 import { ProblemList } from './ProblemList';
 import { RequestList } from './RequestList';
