@@ -258,16 +258,20 @@ func TestSessions_Cost(t *testing.T) {
 	store(t, db, source, &newHistory("/home/dev/shop", start.Add(time.Minute)).answerOf("claude-haiku-4-5", agentlog.Tokens{Input: million}).Batch)
 	cheap := newHistory("/home/dev/shop", start.Add(2*time.Hour)).prompt("Say hello").answerOf("gpt-6.2-sol", agentlog.Tokens{Output: 10_000})
 	store(t, db, mainFile("cheap"), &cheap.Batch)
+	damaged := newHistory("/home/dev/shop", start.Add(-time.Hour)).prompt("Say hello").
+		answerOf("gpt-6.2-sol", agentlog.Tokens{Output: 1000}).answerOf("gpt-6.2-sol", agentlog.Tokens{Input: -5})
+	store(t, db, mainFile("damaged"), &damaged.Batch)
 	unknown := newHistory("/home/dev/shop", start.Add(3*time.Hour)).prompt("Say hello").answer(9000)
 	store(t, db, mainFile("unknown"), &unknown.Batch)
 
 	check := func() {
 		page, err := db.Sessions(ctx, &SessionQuery{Sort: ByCost, Limit: 10})
 		require.NoError(t, err)
-		require.Equal(t, []string{"dear", "cheap", "unknown"}, idsOf(page.Sessions))
+		require.Equal(t, []string{"dear", "cheap", "damaged", "unknown"}, idsOf(page.Sessions))
 		assert.Equal(t, &Cost{Dollars: 17, Partial: true}, page.Sessions[0].Cost)
 		assert.Equal(t, &Cost{Dollars: 0.1}, page.Sessions[1].Cost)
-		assert.Nil(t, page.Sessions[2].Cost, "not a cost of 0")
+		assert.Equal(t, &Cost{Dollars: 0.01, Partial: true}, page.Sessions[2].Cost)
+		assert.Nil(t, page.Sessions[3].Cost, "not a cost of 0")
 
 		steps, err := db.Steps(ctx, &StepQuery{SessionID: "dear", Limit: 10})
 		require.NoError(t, err)

@@ -295,14 +295,16 @@ func (h *header) source(file string, threads map[string]header) agentlog.Source 
 		return source
 	}
 	// A subagent can start others. All belong to the session that started the first one.
-	root := h.ParentID
+	root, parents := h.ParentID, []string(nil)
 	for range len(threads) {
 		parent, ok := threads[root]
 		if !ok || parent.ParentID == "" {
 			break
 		}
+		parents = append(parents, keyOf(root))
 		root = parent.ParentID
 	}
+	source.Parents = parents
 	source.SessionID, source.MainKey = root, keyOf(root)
 	source.Subagent = &agentlog.Subagent{
 		ID: h.ID, Name: cmp.Or(h.Role, reviewer(h.ThreadSource)), Task: strings.ReplaceAll(path.Base("/"+h.Path), "_", " "),

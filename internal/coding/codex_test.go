@@ -403,6 +403,11 @@ func TestImporter_ADeletedSubagentStaysDeleted(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, detail.Subagents, 1)
 	assert.Equal(t, "b", detail.Subagents[0].ID, "c was deleted, and d is its subagent, but b was not there")
+	write("e", `,"parent_thread_id":"c"`)
+	importOnce(t, newImporter(db, []agentlog.History{codex.NewHistory(folder)}))
+	detail, err = db.Session(ctx, "a")
+	require.NoError(t, err)
+	assert.Len(t, detail.Subagents, 1, "c can start more subagents after its deletion")
 	require.NoError(t, db.DeleteSession(ctx, "a"), "with the file that is in the list already")
 }
 

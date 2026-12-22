@@ -73,7 +73,7 @@ func (db *DB) Deleted(ctx context.Context) (Deleted, error) {
 // Has reports whether a file belongs to what the user deleted.
 func (d Deleted) Has(source *agentlog.Source) bool {
 	_, isOfDeleted := d[source.MainKey]
-	return isOfDeleted || d[source.Key]
+	return isOfDeleted || d[source.Key] || slices.ContainsFunc(source.Parents, func(parent string) bool { return d[parent] })
 }
 
 // rememberDeleted adds the files that are left out because of their session. Later the history

@@ -248,6 +248,15 @@ func TestReader_Tokens(t *testing.T) {
 	steps, tokens := sum(readLines(t, mainFile, meta(""), user(0, "go"), calls(1, "x", "{}"), count(1, 100, 30), returns(2, 1, "x"), count(2, 100, 30), calls(3, "x", "{}"), count(3, 200, 40)))
 	assert.Equal(t, 2, steps)
 	assert.Equal(t, agentlog.Tokens{Input: 50, Output: 10}, tokens)
+	// A late copy of a turn of the source has a total of that one.
+	const fork, old, own = "019a0000-0000-7000-8000-000000000000", "01990000-0000-7000-8000-000000000000", "019b0000-0000-7000-8000-000000000000"
+	turn := func(id string) string {
+		return line(1, "event_msg", `{"type":"task_started","turn_id":"`+id+`"}`)
+	}
+	steps, tokens = sum(readLines(t, mainFile, line(0, "session_meta", `{"id":"`+fork+`","forked_from_id":"x"}`), turn(old), count(0, 90, 90),
+		turn(own), user(1, "go"), calls(1, "x", "{}"), count(1, 90, 90), count(1, 120, 30), turn(old), count(1, 70, 70), turn(own), count(1, 120, 30)))
+	assert.Equal(t, 1, steps)
+	assert.Equal(t, agentlog.Tokens{Input: 20, Output: 5}, tokens)
 	// With a record for each answer, the counts say nothing new.
 	batch := readLines(t, mainFile, meta(""), user(0, "go"), calls(1, "x", "{}"), record(1, "r1"), count(1, 100, 30), record(2, "r2"), count(2, 200, 40))
 	require.Len(t, batch.Steps, 3)

@@ -33,6 +33,8 @@ type Source struct {
 	GoesOnFrom string
 	// Subagent is nil for a main file.
 	Subagent *Subagent
+	// Parents has the Keys of the subagents that this one was started by, directly or not.
+	Parents []string
 }
 
 // Subagent says which subagent wrote a file.

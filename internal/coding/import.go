@@ -96,12 +96,14 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 		if err != nil {
 			return fmt.Errorf("read the settings: %w", err)
 		}
-		deleted, err := q.IsDeleted(ctx, codingsqlite.IsDeletedParams{MainKey: source.MainKey, FileKey: source.Key})
-		if err != nil {
-			return fmt.Errorf("look for a deleted session: %w", err)
-		}
-		if deleted != 0 {
-			return ErrDeleted
+		for _, key := range append([]string{source.Key}, source.Parents...) {
+			deleted, err := q.IsDeleted(ctx, codingsqlite.IsDeletedParams{MainKey: source.MainKey, FileKey: key})
+			if err != nil {
+				return fmt.Errorf("look for a deleted session: %w", err)
+			}
+			if deleted != 0 {
+				return ErrDeleted
+			}
 		}
 		u := &Update{
 			ctx: ctx, q: q, hide: settings.HideText == 1, expired: expiry(settings.KeepTextDays, time.Now()),
