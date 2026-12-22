@@ -272,6 +272,51 @@ func TestReader_ForksHaveCopies(t *testing.T) {
 	assert.Equal(t, []string{"new"}, textsWith(batch, agentlog.Prompt))
 }
 
+// A subagent can have a mark that is behind all its records. Then the ids of the turns decide,
+// and a late record of an old turn is still a copy.
+func TestReader_SubagentWithALateMark(t *testing.T) {
+	t.Parallel()
+	const own, old, new = "019a0000-0000-7000-8000-000000000000", "01990000-0000-7000-8000-000000000000", "019b0000-0000-7000-8000-000000000000"
+	var lines []string
+	add := func(n int, kind, payload string) {
+		lines = append(lines, fmt.Sprintf(`{"ordinal":%d,%s`, len(lines), line(n, kind, payload)[1:]))
+	}
+	turn := func(n int, id string) { add(n, "event_msg", `{"type":"task_started","turn_id":"`+id+`"}`) }
+	command := func(n int, turn, id string) {
+		add(n, "event_msg", `{"type":"item_completed","turn_id":"`+turn+`","item":{"type":"CommandExecution","id":"`+id+`","command":["bash","-lc","ls"],"status":"completed","exit_code":0,"aggregated_output":"a"}}`)
+	}
+	call := func(n int, id string) {
+		add(n, "response_item", `{"type":"function_call","call_id":"`+id+`","name":"look","arguments":"{}"}`)
+	}
+	add(1, "session_meta", `{"id":"`+own+`","timestamp":"2026-03-14T09:01:00Z","forked_from_id":"x","parent_thread_id":"x","subagent_history_start_ordinal":10}`)
+	turn(1, old)
+	call(1, "copied")
+	command(1, old, "exec-1")
+	// Copying took long, so the time says nothing.
+	call(2, "copied-late")
+	turn(3, new)
+	call(3, "own")
+	command(3, old, "exec-2")
+	command(3, new, "exec-3")
+	call(3, "own-too")
+
+	source := &agentlog.Source{Agent: agentlog.Codex, Key: "k2", MainKey: "k", SessionID: "s", Subagent: &agentlog.Subagent{ID: own}}
+	batch := readLines(t, source, lines...)
+	ids := make([]string, len(batch.Steps))
+	for i := range batch.Steps {
+		ids[i] = batch.Steps[i].SourceID
+	}
+	assert.Equal(t, []string{"answer:own", "own", "exec-3", "own-too"}, ids)
+}
+
+func TestReader_PromptOfAProgram(t *testing.T) {
+	t.Parallel()
+	const prompt = "<task>\nLook at the lexer.\n</task>"
+	assert.Equal(t, []string{prompt}, textsWith(readLines(t, mainFile, meta(""), user(1, prompt)), agentlog.Prompt))
+	subagent := &agentlog.Source{Agent: agentlog.Codex, Key: "k2", MainKey: "k", SessionID: "s", Subagent: &agentlog.Subagent{ID: "t1"}}
+	assert.Empty(t, textsWith(readLines(t, subagent, meta(""), user(1, prompt)), agentlog.Prompt))
+}
+
 func TestReader_Skills(t *testing.T) {
 	t.Parallel()
 	batch := readLines(t, mainFile, meta(""),

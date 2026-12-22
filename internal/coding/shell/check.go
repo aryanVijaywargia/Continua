@@ -290,12 +290,26 @@ func (l *Line) Check(result Result) *Check {
 		}
 	}
 	if failed != nil {
+		if l.wantsFailure() && !result.Marked {
+			failed.Verdict, failed.Evidence = Unknown, ""
+		}
 		return failed
 	}
 	if last != nil && l.failedAlone(result) {
 		last.Verdict = Failed
 	}
 	return last
+}
+
+// wantsFailure is true when the result of the line is good only if an earlier command failed,
+// as in a proof that a test finds a bug.
+func (l *Line) wantsFailure() bool {
+	if len(l.Commands) < 2 {
+		return false
+	}
+	c := &l.Commands[len(l.Commands)-1]
+	return c.decides && (c.Program == "test" || c.Program == "[") && len(c.Args) >= 3 && exitCode.MatchString(c.Args[0]) &&
+		slices.Contains([]string{"-ne", "-gt", "!="}, c.Args[1]) && c.Args[2] == "0"
 }
 
 // toolOf returns the check that a command is, and the output without the prefixes of a script.

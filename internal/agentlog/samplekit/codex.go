@@ -518,7 +518,7 @@ func (b *builder) codexSubagents() {
 	s.Title, s.Facts = "Look for dead code with two agents.", []string{"subagent_output"}
 	t.prompt(s.Title)
 	copies := len(t.lines)
-	first := b.codexThread("a Codex subagent with a name", parserFolder, newCodex, programModel, 50*time.Hour, record{
+	first := b.codexThread("a Codex subagent with a name", parserFolder, newCodex, programModel, 50*time.Hour-time.Second, record{
 		"parent_thread_id": t.id, "source": record{"subagent": record{"thread_spawn": record{"parent_thread_id": t.id, "agent_path": "/root/look_around"}}},
 		"forked_from_id": t.id, "subagent_history_start_ordinal": copies + 1, "thread_source": "subagent",
 	})
