@@ -291,7 +291,7 @@ func (l *Line) Check(result Result) *Check {
 		}
 	}
 	if failed != nil {
-		if !result.Marked && l.wantsFailure(failedBy) {
+		if !result.Marked && failedBy.hasToFail {
 			failed.Verdict, failed.Evidence = Unknown, ""
 		}
 		return failed
@@ -300,17 +300,6 @@ func (l *Line) Check(result Result) *Check {
 		last.Verdict = Failed
 	}
 	return last
-}
-
-// failureCode is what follows an exit code in a test that is true for a failure.
-var failureCode = regexp.MustCompile(`^(-ne|-gt|!=) 0\b|^(-eq|=|==) [1-9]`)
-
-// wantsFailure is true when the line ends well only if the check, or a command before the last
-// one, failed, as in a proof that a test finds a bug.
-func (l *Line) wantsFailure(check *Command) bool {
-	c := &l.Commands[len(l.Commands)-1]
-	return check.hasToFail || c.decides && (c.Program == "test" || c.Program == "[") && len(c.Args) >= 3 &&
-		exitCode.MatchString(c.Args[0]) && failureCode.MatchString(strings.Join(c.Args[1:], " "))
 }
 
 // toolOf returns the check that a command is, and the output without the prefixes of a script.

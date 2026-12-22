@@ -191,7 +191,8 @@ func (r *reader) Line(line []byte) {
 		return
 	}
 	if r.state.Forked && r.isCopy(&rec, &p, at) {
-		if p.Type == "token_count" && p.Info != nil && p.Info.Total != nil {
+		// A copied total between two own ones says nothing about the next own one.
+		if p.Type == "token_count" && p.Info != nil && p.Info.Total != nil && r.state.Answer == "" {
 			r.state.Total = p.Info.Total.Total
 		}
 		return

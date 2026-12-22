@@ -429,9 +429,9 @@ SELECT count(*) AS steps,
        CAST(coalesce(sum(steps.cache_read_tokens), 0) AS INTEGER) AS cache_read_tokens,
        CAST(coalesce(sum(steps.output_tokens), 0) AS INTEGER) AS output_tokens,
        CAST(coalesce(sum(CASE WHEN sources.subagent_id <> '' THEN steps.output_tokens END), 0) AS INTEGER) AS subagent_output_tokens,
-       CAST(coalesce(sum(steps.cost_nanos), 0) AS INTEGER) AS cost_nanos,
-       CAST(coalesce(sum(steps.cost_nanos IS NULL AND steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens
-           + steps.output_tokens > 0), 0) AS INTEGER) AS unpriced_answers,
+       CAST(total(steps.cost_nanos) AS INTEGER) AS cost_nanos,
+       CAST(coalesce(sum(steps.cost_nanos IS NULL AND (steps.input_tokens <> 0 OR steps.cache_write_tokens <> 0
+           OR steps.cache_read_tokens <> 0 OR steps.output_tokens <> 0)), 0) AS INTEGER) AS unpriced_answers,
        CAST(coalesce(sum(steps.kind = 'COMPACTION'), 0) AS INTEGER) AS compactions,
        CAST(coalesce(sum(steps.mark IN ('denied', 'hook_blocked')), 0) AS INTEGER) AS blocked_calls
 FROM sources
