@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"context"
 	"log/slog"
 
 	"go.uber.org/fx"
@@ -30,6 +31,8 @@ func LocalHistories() (histories []agentlog.History) {
 	return histories
 }
 
+// newModuleService opens the file at once and not in the start hook, as the platform's store does:
+// Fx gives all start hooks 15 s, and a migration of a large file takes longer.
 func newModuleService(lc fx.Lifecycle, cfg *config.Config) *Service {
 	s := NewService(cfg.Database.CodingFile(), LocalHistories()...)
 	if places, err := agentsetup.DefaultPlaces(); err != nil {
@@ -37,6 +40,7 @@ func newModuleService(lc fx.Lifecycle, cfg *config.Config) *Service {
 	} else {
 		s.SetPlaces(&places)
 	}
+	s.Open(context.Background())
 	lc.Append(fx.StartStopHook(s.Start, s.Close))
 	return s
 }

@@ -135,7 +135,7 @@ func codingResult(a answer, limit int, err error) *mcp.CallToolResult {
 	}
 	switch {
 	case errors.Is(err, coding.ErrOutdated):
-		err = errors.New("an older Continua stored the sessions: ask the user to start continua serve one time, which brings the file up to date, and then ask again")
+		err = errors.New("an older Continua stored the sessions: ask the user to start continua serve one time, which brings the file up to date, or to wait when it is starting now. A large file takes some minutes. Then ask again")
 	case errors.Is(err, coding.ErrTooNew):
 		err = errors.New("a newer Continua stored the sessions: ask the user to update the continua program that this MCP server runs")
 	}

@@ -59,7 +59,7 @@ name from a history.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if report {
-				return runCodingReport(cmd.Context(), cmd.OutOrStdout())
+				return runCodingReport(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 			}
 			return runDoctor(cmd.Context(), cmd.OutOrStdout())
 		},
@@ -70,7 +70,7 @@ name from a history.`,
 
 // runCodingReport prints the report of the coding agents section. It opens the section's file
 // as the server does, and creates none.
-func runCodingReport(ctx context.Context, out io.Writer) error {
+func runCodingReport(ctx context.Context, out, notes io.Writer) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -79,6 +79,7 @@ func runCodingReport(ctx context.Context, out io.Writer) error {
 	if _, err := os.Stat(path); path == "" || errors.Is(err, fs.ErrNotExist) {
 		return errors.New("there are no session histories of coding agents yet: start continua and open Coding agents")
 	}
+	announceMigration(ctx, notes, path, codingFile)
 	db, err := coding.Open(ctx, path)
 	if err != nil {
 		return err
