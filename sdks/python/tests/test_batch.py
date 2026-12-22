@@ -136,8 +136,67 @@ def test_a_full_queue_drops_and_counts_new_items(server, caplog):
     assert queue.stats() == DeliveryStats(queued=11, dropped=15)
     assert len(caplog.records) == 1
     server.gate.set()
-    assert queue.flush(timeout=5) == FlushResult(sent=11)
+    result = queue.flush(timeout=5)
+    assert result == FlushResult(sent=11, dropped=15)
+    assert not result.ok
+    assert queue.flush(timeout=5) == FlushResult(), "each drop is reported once"
     assert queue.stats() == DeliveryStats(sent=11, dropped=15)
+
+
+def test_adding_with_wait_loses_nothing():
+    sent: list[dict[str, object]] = []
+
+    def send(traces: list, spans: list, events: list) -> int:
+        sent.extend(spans)
+        return len(spans)
+
+    for start in (True, False):
+        sent.clear()
+        queue = BatchQueue(flush_callback=send, batch_size=5, flush_interval=60, max_queue_size=10)
+        if start:
+            queue.start()
+        for n in range(1000):
+            queue.add_span({"n": n}, wait=True)
+        assert queue.flush(timeout=5).ok
+        assert [span["n"] for span in sent] == list(range(1000))
+
+
+def test_a_log_handler_can_add_items_while_another_thread_drops_one(server):
+    """Thread A holds the handler's lock and adds; thread B drops an item, which logs."""
+    queue = BatchQueue(flush_callback=server, batch_size=1, flush_interval=60, max_queue_size=1)
+    in_handler, about_to_drop = threading.Event(), threading.Event()
+
+    class ToContinua(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if record.name == "app":
+                in_handler.set()
+                about_to_drop.wait(5)
+                time.sleep(0.1)
+            queue.add_event({"log": record.getMessage()})
+
+    def drop() -> None:
+        in_handler.wait(5)
+        about_to_drop.set()
+        queue.add_span({})
+
+    queue.add_trace({})
+    handler = ToContinua()
+    loggers = [logging.getLogger("app"), logging.getLogger("continua")]
+    for logger in loggers:
+        logger.addHandler(handler)
+    try:
+        threads = [
+            threading.Thread(target=loggers[0].error, args=("from the app",), daemon=True),
+            threading.Thread(target=drop, daemon=True),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5)
+        assert not any(thread.is_alive() for thread in threads)
+    finally:
+        for logger in loggers:
+            logger.removeHandler(handler)
 
 
 def test_flush_and_shutdown_keep_their_timeout(server):
@@ -155,6 +214,7 @@ def test_flush_and_shutdown_keep_their_timeout(server):
     assert queue.shutdown(timeout=5).pending == 0
     queue.add_trace({})
     assert queue.stats() == DeliveryStats(sent=2, dropped=1)
+    assert queue.flush(timeout=float("inf")) == FlushResult(dropped=1)
 
 
 def test_flush_waits_for_a_request_that_the_thread_sends(server):
@@ -200,7 +260,8 @@ def test_a_forked_child_sends_its_own_items_only(server):
         server.gate.set()
         queue.add_trace({"of": "child"})
         result = queue.flush(timeout=5)
-        os._exit(0 if result.sent == 1 and server.calls == [[{"of": "child"}]] else 1)
+        alone = result == FlushResult(sent=1) and queue.stats() == DeliveryStats(sent=1)
+        os._exit(0 if alone and server.calls == [[{"of": "child"}]] else 1)
     assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
     server.gate.set()
     assert queue.flush(timeout=5) == FlushResult(sent=2)

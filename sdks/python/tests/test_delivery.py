@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import email.utils
 import json
+import os
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +25,7 @@ class FakeServer(ThreadingHTTPServer):
     def __init__(self) -> None:
         self.answers: list[tuple[int, str | None] | str] = []
         self.bodies: list[dict[str, Any]] = []
+        self.peers: set[Any] = set()
         super().__init__(("127.0.0.1", 0), _Handler)
 
     @property
@@ -33,8 +35,10 @@ class FakeServer(ThreadingHTTPServer):
 
 class _Handler(BaseHTTPRequestHandler):
     server: FakeServer
+    protocol_version = "HTTP/1.1"  # keeps the connection open
 
     def do_POST(self) -> None:
+        self.server.peers.add(self.client_address)
         body = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.bodies.append(json.loads(body))
         answer = self.server.answers.pop(0) if self.server.answers else (200, None)
@@ -115,6 +119,43 @@ def test_refused_and_exhausted_batches_count_as_failed(
     stats = client.stats()
     assert (stats.queued, stats.sent, stats.failed, stats.dropped) == (0, 1, 3, 0)
     assert "dropped 1 traces, 1 spans" in caplog.text
+    client.shutdown()
+
+
+def test_a_refused_request_loses_batch_size_items_at_most(server: FakeServer) -> None:
+    client = Continua(server.endpoint, batch_size=10, flush_interval=60)
+    server.answers = [(200, None), (400, None)]
+    client.ingest(spans=[{"trace_id": "t", "span_id": str(n)} for n in range(95)])
+    assert client.flush(timeout=10) == FlushResult(sent=85, failed=10)
+    assert max(len(body["spans"]) for body in server.bodies) == 10
+    client.shutdown()
+
+
+def test_a_long_queue_does_not_retry_each_request(server: FakeServer, sleeps: list[float]) -> None:
+    client = Continua(server.endpoint, batch_size=1000, max_retries=2)
+    client._max_request_items = 1
+    server.answers = [(503, None)] * 3 + [(503, None), (200, None), (503, None)]
+    client.ingest(spans=[{"trace_id": "t", "span_id": str(n)} for n in range(5)])
+    # The first request has two retries, the second none. The third succeeds, so the fourth
+    # has its retries again.
+    assert client.flush() == FlushResult(sent=3, failed=2)
+    assert sleeps == [1.0, 2.0, 1.0]
+    client.shutdown()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+@pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
+def test_a_forked_child_opens_its_own_connection(server: FakeServer) -> None:
+    client = Continua(server.endpoint)
+    client.add_trace({"trace_id": "parent"})
+    assert client.flush().ok  # leaves a connection open
+    if (child := os.fork()) == 0:
+        client.add_trace({"trace_id": "child"})
+        os._exit(0 if client.flush(timeout=10).ok else 1)
+    assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+    client.add_trace({"trace_id": "parent"})
+    assert client.flush(timeout=10).ok
+    assert len(server.peers) == 2, "the parent and the child have a connection each"
     client.shutdown()
 
 

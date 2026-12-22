@@ -5,13 +5,16 @@
 - A slow server no longer makes your code wait: one background thread sends all batches.
   Before, the call that filled a batch sent it (#245).
 - New `max_queue_size=` argument (10,000 items). When the queue is full, new items are
-  dropped and counted. Before, the queue grew without a limit.
+  dropped and counted. Before, the queue grew without a limit. `ingest()` waits for space
+  and drops nothing.
 - `flush()` and `shutdown()` take a `timeout` and return a `FlushResult` with the items that
-  were sent, failed, and are pending. `shutdown()` waits at most 30 seconds unless you pass
+  were sent, failed, are pending, and were dropped. `shutdown()` waits at most 30 seconds unless you pass
   another timeout. New `client.stats()` counts all items.
 - `408`, `429`, and a broken connection are retried, after the time of a `Retry-After`
   header if there is one. Before, such a batch was dropped at once.
-- Items added after `shutdown()` are dropped. A forked child starts with an empty queue.
+- Items added after `shutdown()` are dropped. A forked child starts with an empty queue and
+  its own connection. A `multiprocessing` child must call `flush()` before it ends: Python
+  does not run exit handlers there, and full batches are no longer sent inside your calls.
 - New `continua.run(name, key)` and `@continua.tool`: a program that died and runs again
   with the same key gets the recorded results of its tool calls, and a write that may have
   run waits for a decision of the user. See

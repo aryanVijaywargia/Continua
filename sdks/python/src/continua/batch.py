@@ -28,16 +28,19 @@ class FlushResult:
             could not be encoded. The log has the reason.
         pending: Items that were still not sent when the timeout ended. After a flush()
             the SDK goes on sending them.
+        dropped: Items that found the queue full or the client shut down, since the last
+            flush().
     """
 
     sent: int = 0
     failed: int = 0
     pending: int = 0
+    dropped: int = 0
 
     @property
     def ok(self) -> bool:
-        """True when the server stored every item."""
-        return self.failed == 0 and self.pending == 0
+        """True when nothing failed, is pending, or was dropped."""
+        return self.failed == 0 and self.pending == 0 and self.dropped == 0
 
 
 @dataclass(frozen=True)
@@ -82,19 +85,19 @@ class BatchQueue:
                 many of them the server stored
             batch_size: Queued items that start a flush before the interval ends
             flush_interval: Seconds between flushes
-            max_queue_size: Most items that wait in the queue. More are dropped
+            max_queue_size: Most items that wait in the queue, without those that are being
+                sent. More are dropped
         """
         self._flush_callback = flush_callback
         self._batch_size = batch_size
         self._flush_interval = flush_interval
         self._max_queue_size = max_queue_size
         self._shutdown = False
-        self._sent = self._failed = self._dropped = 0
         self._reset()
 
         # A forked child has no copy of the background thread, and a lock that a thread of
-        # the parent held stays locked there. Its queue starts empty: the parent sends what
-        # it had queued.
+        # the parent held stays locked there. Its queue and counts start empty: the parent
+        # sends what it had queued.
         if hasattr(os, "register_at_fork"):
             this = weakref.ref(self)
             os.register_at_fork(after_in_child=lambda: _reset_in_child(this))
@@ -106,7 +109,8 @@ class BatchQueue:
         self._spans: list[dict[str, Any]] = []
         self._events: list[dict[str, Any]] = []
         # Counts of items since the start. An item is finished when it was sent or failed.
-        self._added = self._finished = 0
+        self._added = self._finished = self._sent = self._failed = 0
+        self._dropped = self._dropped_before_flush = 0
         self._flush_asked = False
         self._dropping = False
         self._started = False
@@ -118,23 +122,23 @@ class BatchQueue:
             self._started = True
             self._ensure_thread()
 
-    def add_trace(self, trace: dict[str, Any]) -> None:
-        """Add a trace to the queue."""
-        with self._changed:
-            self._add(self._traces, trace)
+    def add_trace(self, trace: dict[str, Any], *, wait: bool = False) -> None:
+        """Add a trace to the queue. When the queue is full, wait for space or drop it."""
+        self._add("_traces", trace, wait)
 
-    def add_span(self, span: dict[str, Any]) -> None:
-        """Add a span to the queue."""
-        with self._changed:
-            self._add(self._spans, span)
+    def add_span(self, span: dict[str, Any], *, wait: bool = False) -> None:
+        """Add a span to the queue, as add_trace does."""
+        self._add("_spans", span, wait)
 
-    def add_event(self, event: dict[str, Any]) -> None:
-        """Add an event to the queue."""
-        with self._changed:
-            self._add(self._events, event)
+    def add_event(self, event: dict[str, Any], *, wait: bool = False) -> None:
+        """Add an event to the queue, as add_trace does."""
+        self._add("_events", event, wait)
 
     def flush(self, timeout: float | None = None) -> FlushResult:
         """Send what is queued now and wait until that is done.
+
+        Pass a timeout when you call it from a log handler: the thread that sends can wait
+        for the lock of that handler.
 
         Args:
             timeout: Most seconds to wait. None waits until all retries are done
@@ -147,22 +151,17 @@ class BatchQueue:
             while self._finished < goal:
                 if self._thread is threading.current_thread():
                     break  # a log handler that flushes would wait for itself
-                if self._size() and (self._thread is None or not self._thread.is_alive()):
-                    # Python starts no thread while the interpreter exits.
-                    self._changed.release()
-                    try:
-                        self._send_queued()
-                    finally:
-                        self._changed.acquire()
-                    continue
-                left = None if deadline is None else deadline - time.monotonic()
-                if left is not None and left <= 0:
+                left = 1.0 if deadline is None else deadline - time.monotonic()
+                if left <= 0:
                     break
-                self._changed.wait(left)
+                self._wait_for_thread(left)
+            dropped = self._dropped - self._dropped_before_flush
+            self._dropped_before_flush = self._dropped
             return FlushResult(
                 sent=self._sent - sent,
                 failed=self._failed - failed,
                 pending=max(goal - self._finished, 0),
+                dropped=dropped,
             )
 
     def shutdown(self, timeout: float | None = None) -> FlushResult:
@@ -173,6 +172,7 @@ class BatchQueue:
         """
         with self._changed:
             self._shutdown = True
+            self._dropping = False
         result = self.flush(timeout)
         with self._changed:
             self._changed.notify_all()
@@ -194,27 +194,48 @@ class BatchQueue:
 
     # The methods below that say "locked" run with self._changed held.
 
-    def _add(self, items: list[dict[str, Any]], item: dict[str, Any]) -> None:
-        """Queue one item, or drop it. Locked."""
-        size = self._size()
-        if self._shutdown or size >= self._max_queue_size:
+    def _add(self, queue: str, item: dict[str, Any], wait: bool) -> None:
+        """Queue one item, or drop it. Not locked."""
+        with self._changed:
+            while wait and not self._shutdown and self._size() >= self._max_queue_size:
+                self._ask_flush()
+                self._wait_for_thread(1.0)
+            size = self._size()
+            if not self._shutdown and size < self._max_queue_size:
+                getattr(self, queue).append(item)
+                self._added += 1
+                if size + 1 >= self._batch_size:
+                    self._ask_flush()
+                else:
+                    self._ensure_thread()
+                return
             self._dropped += 1
-            if not self._dropping:
-                # One record for each time that the queue fills, not one for each item.
-                self._dropping = True
-                reason = (
-                    "the client is shut down"
-                    if self._shutdown
-                    else f"the queue is full ({size} items). Is the server slow or down?"
-                )
-                logger.warning("Continua: new items are dropped, because %s", reason)
-            return
-        items.append(item)
-        self._added += 1
-        if size + 1 >= self._batch_size:
-            self._ask_flush()
+            if self._dropping:
+                return  # one record for each time that the queue fills, not for each item
+            self._dropping = True
+            reason = (
+                "the client is shut down"
+                if self._shutdown
+                else f"the queue is full ({size} items). Is the server slow or down?"
+            )
+        # Without the lock: a log handler can have its own lock and add items too.
+        logger.warning("Continua: new items are dropped, because %s", reason)
+
+    def _wait_for_thread(self, seconds: float) -> None:
+        """Wait until the thread finished something, a second at most. Locked.
+
+        Without a thread, which Python does not start while the interpreter exits, it sends
+        what is queued.
+        """
+        if self._size() and (self._thread is None or not self._thread.is_alive()):
+            self._changed.release()
+            try:
+                self._send_queued()
+            finally:
+                self._changed.acquire()
         else:
-            self._ensure_thread()
+            # In short waits: a signal handler that flushes can take the notification.
+            self._changed.wait(min(seconds, 1.0))
 
     def _size(self) -> int:
         return len(self._traces) + len(self._spans) + len(self._events)
