@@ -18,9 +18,8 @@ import (
 // six times its size as JSON.
 const maxAIBody = 256 << 10
 
-// aiMiddleware answers 404 for every /api/ai route on a server without AI: one that
-// runs without CONTINUA_AI_PREVIEW or with CONTINUA_AI_DISABLED. Without
-// CONTINUA_AUTH_TOKEN, it lets only this machine change the AI setup, use the stored key
+// aiMiddleware answers 404 for every /api/ai route on a server that runs with
+// CONTINUA_AI_DISABLED. Without CONTINUA_AUTH_TOKEN, it lets only this machine change the AI setup, use the stored key
 // or start a run: a client that could set the base URL and then run a test would get the
 // key. It bounds the body of each request.
 func aiMiddleware(server *Server) func(http.Handler) http.Handler {

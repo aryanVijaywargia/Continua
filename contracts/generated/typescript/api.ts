@@ -1842,9 +1842,7 @@ export interface paths {
          *     flag of the selected project, and whether the user must agree before data goes to
          *     the provider's host.
          *
-         *     The `/api/ai` routes exist only when the server runs with `CONTINUA_AI_PREVIEW=1`,
-         *     and `CONTINUA_AI_DISABLED=1` removes them always. Without them, the server answers
-         *     404.
+         *     `CONTINUA_AI_DISABLED=1` removes the `/api/ai` routes: the server then answers 404.
          *
          */
         get: operations["getAISettings"];

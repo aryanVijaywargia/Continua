@@ -1,18 +1,29 @@
 ---
-title: "Connect a model provider (preview)"
-description: "The model providers that the AI preview can use, their API keys, the sign-in with a ChatGPT plan, and custom endpoints."
-hidden: true
+title: "Connect a model provider"
+description: "The model providers that the AI features can use, their API keys, the sign-in with a ChatGPT plan, and custom endpoints."
 ---
 
-<Warning>
-This is an unreleased preview. It can change or go away, and it is off unless you set
-`CONTINUA_AI_PREVIEW=1`.
-</Warning>
+<Note>
+In Continua 0.2.0, this is a preview that is off unless you set `CONTINUA_AI_PREVIEW=1`. Later
+versions do not read that variable.
+</Note>
 
-The AI preview uses a model that you connect: a hosted provider with your API key or your ChatGPT
+The AI features use a model that you connect: a hosted provider with your API key or your ChatGPT
 plan, or a model server of your own. Continua hosts no model. Choose the provider in **Settings**, or set these
 variables where the server starts. A variable wins over the setting. A base URL in **Settings**
 counts only for the provider that it was saved for.
+
+With a model connected:
+
+- The **Copilot** panel of a trace and of a session answers questions about it.
+- The page **Investigate** answers questions about all the traces of a project.
+- Semantic search finds traces and spans by meaning. It has a model of its own, and is off until
+  you turn it on in **Settings**.
+
+Each answer cites the spans that it used, and Continua checks each citation. The model reads your
+data with read-only tools. Until you connect a model, Continua sends nothing. Before the first
+request to a hosted provider, it asks you to agree to that host. To remove all the AI features,
+also the MCP server, set `CONTINUA_AI_DISABLED=1` where the server starts.
 
 | Variable | Value |
 | --- | --- |
@@ -52,7 +63,7 @@ Azure OpenAI and Amazon Bedrock have no default base URL, so set yours:
 
 ## Sign in with a ChatGPT plan
 
-You can use the AI preview with a ChatGPT plan and no API key. The provider is **ChatGPT plan**
+You can use the AI features with a ChatGPT plan and no API key. The provider is **ChatGPT plan**
 (`chatgpt`). It is separate from OpenAI (`openai`), which uses an API key. You can have both: the
 provider that you select is the one that pays. Eligible requests use your ChatGPT plan or your
 credits balance.

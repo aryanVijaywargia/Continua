@@ -62,13 +62,11 @@ func (c *mcpClient) result(t *testing.T, tool string, args map[string]any, out a
 	return text
 }
 
-// setMCPTestEnv loads the sample traces into a new home with the AI preview on, and
-// returns the home.
+// setMCPTestEnv loads the sample traces into a new home and returns the home.
 func setMCPTestEnv(t *testing.T) string {
 	t.Helper()
 	home := setSQLiteServeTestEnv(t)
 	t.Setenv("LOG_LEVEL", "")
-	t.Setenv("CONTINUA_AI_PREVIEW", "1")
 	t.Setenv("CONTINUA_AI_DISABLED", "")
 	runDemoCommand(t)
 	return home
@@ -308,12 +306,8 @@ func TestMCPServeRefusals(t *testing.T) {
 	for _, consoleURL := range []string{"localhost:8080", "http://localhost:8080/?a=b", "http://localhost:8080#traces", "http://localhost:8080?"} {
 		refuses(`--console-url "`+consoleURL+`" must be`, "--project", "demo", "--console-url", consoleURL)
 	}
-	for _, flags := range [][2]string{{"", ""}, {"1", "1"}} {
-		t.Setenv("CONTINUA_AI_PREVIEW", flags[0])
-		t.Setenv("CONTINUA_AI_DISABLED", flags[1])
-		refuses("set CONTINUA_AI_PREVIEW=1", "--project", "demo")
-	}
-	t.Setenv("CONTINUA_AI_PREVIEW", "1")
+	t.Setenv("CONTINUA_AI_DISABLED", "1")
+	refuses("CONTINUA_AI_DISABLED turns continua mcp serve off", "--project", "demo")
 	t.Setenv("CONTINUA_AI_DISABLED", "")
 
 	for _, tc := range []struct {
@@ -334,10 +328,9 @@ func TestMCPServeRefusals(t *testing.T) {
 	assert.Empty(t, testutil.DirNames(t, empty))
 }
 
-// Help does not list continua mcp serve until the release gate (#625).
-func TestMCPServeIsHiddenFromHelp(t *testing.T) {
+func TestHelpListsMCPServe(t *testing.T) {
 	out, err := runCommand(t, strings.NewReader(""), "mcp", "--help")
 	require.NoError(t, err)
 	assert.Contains(t, out, "help for mcp")
-	assert.NotRegexp(t, `(?m)^ +serve\b`, out)
+	assert.Regexp(t, `(?m)^ +serve\b`, out)
 }

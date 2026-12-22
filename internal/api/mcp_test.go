@@ -20,7 +20,7 @@ import (
 
 const mcpToken = "mcp-token"
 
-// newMCPServer starts a server that cmd/continua would wire with the AI preview on or off
+// newMCPServer starts a server that cmd/continua would wire with the AI features on or off
 // and mcpToken set, and returns its URL.
 func newMCPServer(t *testing.T, s store.Store, preview bool) string {
 	t.Helper()

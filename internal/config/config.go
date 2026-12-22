@@ -69,9 +69,8 @@ type EngineConfig struct {
 // the one that Settings stores. The API keys stay out of it: internal/ai reads them when
 // it needs them.
 type AIConfig struct {
-	// Enabled reports that the /api/ai routes, /v1/mcp and `continua mcp serve` exist:
-	// CONTINUA_AI_PREVIEW is true and CONTINUA_AI_DISABLED is not (#625 removes the
-	// preview flag).
+	// Enabled reports that the /api/ai routes, /v1/mcp and `continua mcp serve` exist. It is
+	// true unless CONTINUA_AI_DISABLED is.
 	Enabled bool
 	// Provider, BaseURL, Model and FastModel come from CONTINUA_AI_PROVIDER,
 	// CONTINUA_AI_BASE_URL, CONTINUA_AI_MODEL and CONTINUA_AI_FAST_MODEL.
@@ -247,15 +246,11 @@ func loadAllowedHosts() ([]string, error) {
 // loadAIConfig reads the AI settings. With the routes off it reads nothing else, so a
 // bad AI value cannot stop a server that does not use AI.
 func loadAIConfig() (AIConfig, error) {
-	preview, err := loadBool("CONTINUA_AI_PREVIEW")
-	if err != nil {
-		return AIConfig{}, err
-	}
 	disabled, err := loadBool("CONTINUA_AI_DISABLED")
 	if err != nil {
 		return AIConfig{}, err
 	}
-	if !preview || disabled {
+	if disabled {
 		return AIConfig{}, nil
 	}
 

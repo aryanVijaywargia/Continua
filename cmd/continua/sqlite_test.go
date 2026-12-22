@@ -131,7 +131,7 @@ func TestHealthReportsBuildVersion(t *testing.T) {
 
 	var health api.HealthResponse
 	getJSON(t, handler, "/api/health", &health)
-	assert.Equal(t, api.HealthResponse{Status: "ok", Version: "1.2.3-test"}, health)
+	assert.Equal(t, api.HealthResponse{Status: "ok", Version: "1.2.3-test", AI: true}, health)
 }
 
 // continua demo writes the sample traces to the SQLite file in CONTINUA_HOME, where

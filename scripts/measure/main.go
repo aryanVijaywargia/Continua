@@ -150,7 +150,7 @@ func run(ctx context.Context) error {
 	spans := batches * spansPerBatch
 	fmt.Printf("Commit %s, %s/%s, %s, %s\n\n", commit, runtime.GOOS, runtime.GOARCH, runtime.Version(), db.name())
 	if aiMode {
-		fmt.Printf("MEASURE_AI=1: the AI preview is on, with a local embedding stub. The first rows are before the first AI request.\n\n")
+		fmt.Printf("MEASURE_AI=1: the AI features are in use, with a local embedding stub. The first rows are before the first AI request.\n\n")
 	}
 	fmt.Println("| Metric | Value |")
 	fmt.Println("|---|---|")

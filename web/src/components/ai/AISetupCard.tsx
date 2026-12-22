@@ -89,8 +89,7 @@ export function AISetupCard({
       <section className="flex flex-col gap-1 border-t border-line pt-3">
         <h3 className="m-0 text-xs font-semibold text-fg">Or use your coding agent</h3>
         <p className="m-0">
-          Add this command to Claude Code, Codex or Cursor as an MCP server, with{' '}
-          <code className="text-[11px]">CONTINUA_AI_PREVIEW=1</code> in its environment.
+          Add this command to Claude Code, Codex or Cursor as an MCP server.
         </p>
         <div className="flex items-start gap-2 rounded-[3px] border border-line bg-code p-2">
           <code className="min-w-0 flex-1 text-[11px] text-fg [overflow-wrap:anywhere]">{command}</code>

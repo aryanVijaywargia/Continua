@@ -17,7 +17,6 @@ const env = {
   HOME,
   PORT,
   CONTINUA_HOME: CONTINUA_HOME ?? mkdtempSync(join(tmpdir(), 'continua-e2e-')),
-  CONTINUA_AI_PREVIEW: '1',
 };
 execFileSync(bin, ['demo'], { env, stdio: 'inherit' });
 

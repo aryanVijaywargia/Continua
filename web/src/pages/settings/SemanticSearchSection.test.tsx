@@ -132,7 +132,7 @@ afterEach(() => {
 });
 
 describe('SemanticSearchSection', () => {
-  it('does not show on a server without the AI preview', async () => {
+  it('does not show on a server without the AI features', async () => {
     fakeServer(null);
     renderTraceRoutes([`/settings?project_id=${PROJECT_ID}`]);
     await screen.findByRole('heading', { name: 'Operations' });

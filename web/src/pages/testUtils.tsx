@@ -307,7 +307,7 @@ export function buildFetchHandler({
       return jsonResponse({ status: 'ok', version: 'test', ai: Boolean(ai) });
     }
 
-    // A server without CONTINUA_AI_PREVIEW has no AI routes.
+    // A server with CONTINUA_AI_DISABLED has no AI routes.
     if (url.pathname.startsWith('/api/ai/')) {
       return ai?.(url, init) ?? jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
     }

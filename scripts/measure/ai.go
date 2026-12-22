@@ -53,7 +53,7 @@ func newEmbedServer() *embedServer {
 
 func (s *embedServer) env() []string {
 	return []string{
-		"CONTINUA_AI_PREVIEW=1", "CONTINUA_AI_DISABLED=", "CONTINUA_AI_PROVIDER=openai",
+		"CONTINUA_AI_DISABLED=", "CONTINUA_AI_PROVIDER=openai",
 		"CONTINUA_AI_BASE_URL=" + s.URL + "/v1", "CONTINUA_AI_MODEL=stub", "CONTINUA_AI_FAST_MODEL=",
 		"CONTINUA_AI_API_KEY=not-a-real-key", "OPENAI_API_KEY=not-a-real-key",
 	}

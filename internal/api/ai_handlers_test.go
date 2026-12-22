@@ -78,24 +78,20 @@ func serveAI(t *testing.T, router http.Handler, method, target, body string, edi
 	return rec
 }
 
-// The /api/ai routes exist only with CONTINUA_AI_PREVIEW=1, and CONTINUA_AI_DISABLED=1
-// removes them always. The health answer tells the console which one it is.
-func TestAIRoutesFollowTheTwoFlags(t *testing.T) {
+// CONTINUA_AI_DISABLED=1 removes the /api/ai routes. The health answer tells the console.
+func TestAIRoutesFollowTheFlag(t *testing.T) {
 	s := testutil.NewStore(t)
 	tests := []struct {
-		name, preview, disabled string
-		want                    int
+		name, disabled string
+		want           int
 	}{
-		{name: "neither flag", want: http.StatusNotFound},
-		{name: "preview", preview: "1", want: http.StatusOK},
-		{name: "preview and disabled", preview: "1", disabled: "1", want: http.StatusNotFound},
+		{name: "by default", want: http.StatusOK},
 		{name: "disabled", disabled: "1", want: http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("CONTINUA_HOME", t.TempDir())
 			t.Setenv("DATABASE_URL", "")
-			t.Setenv("CONTINUA_AI_PREVIEW", tt.preview)
 			t.Setenv("CONTINUA_AI_DISABLED", tt.disabled)
 			cfg, err := config.Load()
 			require.NoError(t, err)
