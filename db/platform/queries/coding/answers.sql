@@ -60,9 +60,5 @@ WHERE sources.subagent_id = '' AND messages.counted_in IS NULL
   AND requests.ended_at > CAST(sqlc.arg(since) AS INTEGER) AND requests.started_at < CAST(sqlc.arg(before) AS INTEGER)
 ORDER BY requests.started_at, requests.source;
 
--- name: ReadLimits :one
--- A time of 0 stands for none.
-SELECT CAST(coalesce(min(sessions.started_at), 0) AS INTEGER) AS first_at,
-       CAST(coalesce(max(sessions.last_activity_at), 0) AS INTEGER) AS last_at,
-       CAST(coalesce((SELECT sum(sources.skipped_lines) FROM sources), 0) AS INTEGER) AS skipped_lines
-FROM sessions;
+-- name: ListSkippedLines :many
+SELECT session, CAST(sum(skipped_lines) AS INTEGER) AS lines FROM sources WHERE skipped_lines > 0 GROUP BY session;

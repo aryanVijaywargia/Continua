@@ -228,12 +228,19 @@ type skillUse struct {
 	at      time.Time
 }
 
+// project is what the groups of one repository share.
+type project struct {
+	// refused has the commands that any agent was not allowed to run.
+	refused []*shell.Line
+}
+
 // group is what one agent did in one repository.
 type group struct {
 	agent      agentlog.Agent
 	repository Repository
 	// folders has the ids of the other folders that are or were a part of it.
 	folders  []string
+	project  *project
 	sessions []*Session
 	// lanes has the commands of each history file in their order.
 	lanes    [][]*run
@@ -439,6 +446,7 @@ func (db *DB) groups(ctx context.Context, all []Session, answers map[string]answ
 	}
 	var groups []*group
 	byKey, bySession := map[[2]string]*group{}, map[int64]*group{}
+	projects := map[string]*project{}
 	sessions := make(map[int64]*Session, len(all))
 	for i := range all {
 		session := &all[i]
@@ -448,8 +456,11 @@ func (db *DB) groups(ctx context.Context, all []Session, answers map[string]answ
 		key := [2]string{session.Repository.ID, string(session.Agent)}
 		g := byKey[key]
 		if g == nil {
+			if projects[key[0]] == nil {
+				projects[key[0]] = &project{}
+			}
 			g = &group{
-				agent: session.Agent, repository: session.Repository, folders: folders[session.Repository.ID],
+				agent: session.Agent, repository: session.Repository, folders: folders[session.Repository.ID], project: projects[key[0]],
 				answers: answers, now: time.Now(),
 			}
 			byKey[key] = g
@@ -573,8 +584,11 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 					afterBlock: after, nearBlock: near,
 				})
 			}
-			for i := range lane {
-				lane[i].next = lane[i+1:]
+			for i, r := range lane {
+				r.next = lane[i+1:]
+				if r.blocked() && r.text != "" {
+					g.project.refused = append(g.project.refused, shell.Parse(r.text))
+				}
 			}
 			g.lanes = append(g.lanes, lane)
 		}

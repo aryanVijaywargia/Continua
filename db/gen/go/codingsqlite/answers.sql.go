@@ -210,25 +210,36 @@ func (q *Queries) ListRequestSpans(ctx context.Context, arg ListRequestSpansPara
 	return items, nil
 }
 
-const readLimits = `-- name: ReadLimits :one
-SELECT CAST(coalesce(min(sessions.started_at), 0) AS INTEGER) AS first_at,
-       CAST(coalesce(max(sessions.last_activity_at), 0) AS INTEGER) AS last_at,
-       CAST(coalesce((SELECT sum(sources.skipped_lines) FROM sources), 0) AS INTEGER) AS skipped_lines
-FROM sessions
+const listSkippedLines = `-- name: ListSkippedLines :many
+SELECT session, CAST(sum(skipped_lines) AS INTEGER) AS lines FROM sources WHERE skipped_lines > 0 GROUP BY session
 `
 
-type ReadLimitsRow struct {
-	FirstAt      int64
-	LastAt       int64
-	SkippedLines int64
+type ListSkippedLinesRow struct {
+	Session int64
+	Lines   int64
 }
 
-// A time of 0 stands for none.
-func (q *Queries) ReadLimits(ctx context.Context) (ReadLimitsRow, error) {
-	row := q.queryRow(ctx, q.readLimitsStmt, readLimits)
-	var i ReadLimitsRow
-	err := row.Scan(&i.FirstAt, &i.LastAt, &i.SkippedLines)
-	return i, err
+func (q *Queries) ListSkippedLines(ctx context.Context) ([]ListSkippedLinesRow, error) {
+	rows, err := q.query(ctx, q.listSkippedLinesStmt, listSkippedLines)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSkippedLinesRow{}
+	for rows.Next() {
+		var i ListSkippedLinesRow
+		if err := rows.Scan(&i.Session, &i.Lines); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sumActivity = `-- name: SumActivity :many

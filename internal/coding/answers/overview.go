@@ -104,7 +104,7 @@ func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Over
 		return nil, err
 	}
 	overview.Claims, overview.ClaimTotal = claims[:min(topClaims, len(claims))], len(claims)
-	if err := overview.addLimits(ctx, db, activity, now); err != nil {
+	if err := overview.addLimits(ctx, db, filter, activity, now); err != nil {
 		return nil, err
 	}
 	return overview, nil
@@ -171,7 +171,7 @@ func (o *Overview) addParts(activity *coding.Activity) {
 	}
 	for i := range activity.Slots {
 		slot := &activity.Slots[i]
-		all := []*Part{agents.of(slot.Session.Agent, slot.Session), projects.of(slot.Session.Repository, slot.Session), days.of(startOfDay(slot.At), slot.Session)}
+		all := []*Part{agents.of(slot.Session.Agent, slot.Session), projects.of(slot.Session.Repository, slot.Session), days.of(startOfDay(slot.At.Local()), slot.Session)}
 		if slot.Model != "" {
 			all = append(all, models.of(slot.Model, slot.Session))
 		}
@@ -183,7 +183,7 @@ func (o *Overview) addParts(activity *coding.Activity) {
 		took := span.To.Sub(span.From)
 		agents.of(span.Session.Agent, span.Session).Active += took
 		projects.of(span.Session.Repository, span.Session).Active += took
-		eachDay(span.From, span.To, func(day time.Time, took time.Duration) { days.of(day, span.Session).Active += took })
+		eachDay(span.From.Local(), span.To, func(day time.Time, took time.Duration) { days.of(day, span.Session).Active += took })
 	}
 	bySessions := func(a, b *Part) int {
 		return cmp.Or(cmp.Compare(b.Sessions, a.Sessions), cmp.Compare(a.Agent, b.Agent),
@@ -195,19 +195,29 @@ func (o *Overview) addParts(activity *coding.Activity) {
 	o.ByDay = days.list(func(key time.Time, part *Part) { part.Day = key }, func(a, b *Part) int { return a.Day.Compare(b.Day) })
 }
 
-// eachDay cuts a time at each midnight.
+// eachDay cuts a time at each midnight of the zone of from.
 func eachDay(from, to time.Time, add func(day time.Time, took time.Duration)) {
 	for from.Before(to) {
-		today := startOfDay(from)
-		end := earlier(today.AddDate(0, 0, 1), to)
-		add(today, end.Sub(from))
+		year, month, day := from.Date()
+		end := earlier(midnight(year, month, day+1, from.Location()), to)
+		add(startOfDay(from), end.Sub(from))
 		from = end
 	}
 }
 
 func startOfDay(at time.Time) time.Time {
-	year, month, day := at.Local().Date()
-	return time.Date(year, month, day, 0, 0, 0, 0, time.Local)
+	year, month, day := at.Date()
+	return midnight(year, month, day, at.Location())
+}
+
+// midnight returns the first moment of a day. In a zone where the clock skips midnight,
+// time.Date can return 23:00 of the day before.
+func midnight(year int, month time.Month, day int, zone *time.Location) time.Time {
+	at := time.Date(year, month, day, 0, 0, 0, 0, zone)
+	if at.Day() != time.Date(year, month, day, 12, 0, 0, 0, zone).Day() {
+		at = at.Add(time.Hour)
+	}
+	return at
 }
 
 func earlier(a, b time.Time) time.Time {
@@ -251,17 +261,17 @@ func (o *Overview) addPast(ctx context.Context, db *coding.DB, filter *coding.Fi
 }
 
 // addLimits says what the numbers do not have.
-func (o *Overview) addLimits(ctx context.Context, db *coding.DB, activity *coding.Activity, now time.Time) error {
+func (o *Overview) addLimits(ctx context.Context, db *coding.DB, filter *coding.Filter, activity *coding.Activity, now time.Time) error {
 	live := 0
 	for _, s := range activity.Sessions {
-		if s.Tokens == (agentlog.Tokens{}) {
+		if s.Tokens == (agentlog.Tokens{}) && !s.OnlyInherited() {
 			o.WithoutTokens++
 		}
 		if s.Live {
 			live++
 		}
 	}
-	limits, err := db.Limits(ctx)
+	limits, err := db.Limits(ctx, filter)
 	if err != nil {
 		return err
 	}

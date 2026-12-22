@@ -486,6 +486,31 @@ func (l *Line) Changes(file string) bool {
 	})
 }
 
+// SharesWork reports whether the line has a command that does the work of the other line, alone or
+// beside other commands. The work of a line is each command that changes something, or for a line
+// that changes nothing, what it reads.
+func (l *Line) SharesWork(other *Line) bool {
+	reads := other.ReadsOnly()
+	return slices.ContainsFunc(other.Commands, func(work Command) bool {
+		if work.prepares() || work.shortens() || !reads && work.readsOnly() {
+			return false
+		}
+		return slices.ContainsFunc(l.Commands, func(c Command) bool { return c.sameWork(&work) })
+	})
+}
+
+// sameWork reports whether two commands are the same but for paths and numbers, or for the options
+// of the same subcommand. Two files are not the same thing to read.
+func (c *Command) sameWork(other *Command) bool {
+	if c.Program != other.Program {
+		return false
+	}
+	if c.readsOnly() {
+		return slices.Equal(c.Args, other.Args)
+	}
+	return c.Subcommand != "" && c.Subcommand == other.Subcommand || c.normalized() == other.normalized()
+}
+
 // ReadsOnly is true when no command of the line changes anything.
 func (l *Line) ReadsOnly() bool {
 	return !slices.ContainsFunc(l.Commands, func(c Command) bool {

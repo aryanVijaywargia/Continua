@@ -115,3 +115,22 @@ func TestShort(t *testing.T) {
 	assert.Equal(t, "`a b`", command("a\n  b"))
 	assert.Equal(t, 1+maxQuote+1, len([]rune(command(strings.Repeat("é", 200)))))
 }
+
+// In some zones the clock skips midnight, or has it twice.
+func TestEachDay_ClockChanges(t *testing.T) {
+	for _, name := range []string{"Atlantic/Azores", "America/Havana", "America/Santiago", "Africa/Cairo", "Europe/Berlin", "Asia/Beirut", "UTC"} {
+		zone, err := time.LoadLocation(name)
+		require.NoError(t, err)
+		start := time.Date(2026, time.January, 1, 12, 7, 0, 0, zone)
+		var last time.Time
+		var sum time.Duration
+		days := 0
+		eachDay(start, start.Add(400*24*time.Hour), func(day time.Time, took time.Duration) {
+			require.True(t, day.After(last), "%s: %s after %s", name, day, last)
+			require.LessOrEqual(t, took, 25*time.Hour, "%s: %s", name, day)
+			last, sum, days = day, sum+took, days+1
+		})
+		assert.Equal(t, 400*24*time.Hour, sum, name)
+		assert.Equal(t, 401, days, name)
+	}
+}
