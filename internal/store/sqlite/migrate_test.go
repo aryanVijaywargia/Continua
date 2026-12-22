@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -173,4 +174,21 @@ func TestMigrateDiscardsTheConnectionWhenRollbackFails(t *testing.T) {
 	assert.ErrorContains(t, err, "no transaction is active")
 	assert.NotErrorIs(t, err, sql.ErrConnDone)
 	assert.Zero(t, db.Stats().OpenConnections, "the pool keeps no connection")
+}
+
+// A caller that stops waiting does not undo a change that has begun: the next one would begin again,
+// and on a large file it could never end.
+func TestMigrateFinishesAfterItsCallerIsGone(t *testing.T) {
+	t.Parallel()
+	db := openFile(t, filepath.Join(t.TempDir(), "continua.db"))
+	first := fstest.MapFS{"0001_a.sql": {Data: []byte("CREATE TABLE a (n INTEGER) STRICT;")}}
+	require.NoError(t, sqlite.Migrate(context.Background(), db, "test", first))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	slow := fstest.MapFS{"0001_a.sql": first["0001_a.sql"], "0002_b.sql": {Data: []byte(`
+		INSERT INTO a WITH RECURSIVE count(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM count WHERE n < 3000000) SELECT max(n) FROM count;`)}}
+	require.NoError(t, sqlite.Migrate(ctx, db, "test", slow))
+	require.Error(t, ctx.Err(), "the migration took longer than its caller waited")
+	assert.Equal(t, 2, versionOf(t, db, "test"))
 }

@@ -100,6 +100,8 @@ func migrateConn(ctx context.Context, conn *sql.Conn, component string, fsys fs.
 		// A migration can read every row: fts_meta takes 8 s for 1,000,000 spans.
 		slog.Info("sqlite_migrating", "component", component, "from_version", version, "to_version", len(names))
 	}
+	// From here the end of ctx does not stop it: minutes of work would be undone, and the next start would begin again.
+	ctx = context.WithoutCancel(ctx)
 	for _, name := range names[version:] {
 		body, err := fs.ReadFile(fsys, name)
 		if err != nil {
