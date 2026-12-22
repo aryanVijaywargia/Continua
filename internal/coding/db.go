@@ -43,7 +43,7 @@ type DB struct {
 	// q runs the reads on the read pool, and writeQ holds each query prepared on the write
 	// connection.
 	q, writeQ *codingsqlite.Queries
-	found     *foundCache
+	found     foundCache
 	// only is the project whose findings and habits are looked for, or "" for all.
 	only    string
 	folders folders
@@ -52,7 +52,7 @@ type DB struct {
 // Open opens the file at path, and creates it when it does not exist. It finishes a removal
 // of text that a crash interrupted.
 func Open(ctx context.Context, path string) (*DB, error) {
-	db := &DB{path: path, found: newFoundCache(maxFoundAge)}
+	db := &DB{path: path}
 	file, err := sqlite.OpenFile(ctx, path, sqlite.Component{
 		Name:       SchemaComponent,
 		Migrations: codingschema.Migrations,
@@ -124,7 +124,7 @@ func openReadOnly(ctx context.Context, path string, setup ...string) (*DB, error
 	if err != nil {
 		return nil, err
 	}
-	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB()), found: newFoundCache(maxFoundAge)}, nil
+	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB())}, nil
 }
 
 // nameMachine gives the machine that Continua runs on the name of its host.
@@ -142,6 +142,10 @@ func (db *DB) nameMachine(ctx context.Context) error {
 	}
 	return db.write(ctx, func(q *codingsqlite.Queries) error { return q.NameMachine(ctx, strings.TrimSuffix(host, ".local")) })
 }
+
+// Only makes the findings and the habits those of one project, and those of the whole setup. It is
+// for a DB that answers about no other project: looking for all of them takes longer.
+func (db *DB) Only(project string) { db.only = project }
 
 // Close closes the file.
 func (db *DB) Close() error { return db.file.Close() }

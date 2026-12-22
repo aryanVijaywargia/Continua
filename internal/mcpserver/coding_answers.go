@@ -206,7 +206,8 @@ func checkCommand(ctx context.Context, q *question, args json.RawMessage) (answe
 		return err
 	})
 	reads.Go(func() (err error) {
-		refused, err = q.db.WasRefused(ctx, q.project.ID, line)
+		// A line keeps what it compares, so this one is not that of the others.
+		refused, err = q.db.WasRefused(ctx, q.project.ID, coding.ParseCommand(in.Command))
 		return err
 	})
 	if err := reads.Wait(); err != nil {

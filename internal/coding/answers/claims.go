@@ -78,11 +78,16 @@ func InstructionFile(agent agentlog.Agent) string {
 // empty returns all kinds. The numbers of a claim are those of all its cases, also of the ones
 // outside the period. What the user rejected is no claim, and Decided has it.
 func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...string) ([]Claim, error) {
-	findings, err := db.FindingsOf(ctx, filter)
-	if err != nil {
-		return nil, err
+	var findings []coding.Finding
+	var habits []coding.Habit
+	var err error
+	if len(kinds) > 0 && !slices.ContainsFunc(kinds, func(kind string) bool {
+		return kind != string(coding.HabitUnused) && kind != string(coding.HabitFailingExtension)
+	}) {
+		habits, err = db.ExtensionHabits(ctx, filter)
+	} else if findings, err = db.FindingsOf(ctx, filter); err == nil {
+		habits, err = db.Habits(ctx, filter)
 	}
-	habits, err := db.Habits(ctx, filter)
 	if err != nil {
 		return nil, err
 	}

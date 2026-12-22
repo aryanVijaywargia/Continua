@@ -104,6 +104,21 @@ func (db *DB) Habits(ctx context.Context, filter *Filter) ([]Habit, error) {
 	return slices.DeleteFunc(slices.Clone(found.habits), func(h Habit) bool { return !filter.picksOne(h.cases) }), err
 }
 
+// ExtensionHabits returns those of Habits that are about skills and MCP servers. It does not read the
+// commands, so it takes much less time.
+func (db *DB) ExtensionHabits(ctx context.Context, filter *Filter) ([]Habit, error) {
+	said, _, err := db.answers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	habits, err := db.extensionHabits(ctx, all, said)
+	return slices.DeleteFunc(habits, func(h Habit) bool { return !filter.picksOne(h.cases) }), err
+}
+
 // HabitCases reads one page of the cases of a habit, the newest first, and counts all.
 func (db *DB) HabitCases(ctx context.Context, h *Habit, limit, offset int) (cases []Case, total int, err error) {
 	return db.casesOf(ctx, h.cases, limit, offset)

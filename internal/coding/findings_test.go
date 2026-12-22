@@ -824,62 +824,24 @@ func TestFindings_AreKept(t *testing.T) {
 	assert.False(t, kept, "a search that began before a write must not be kept")
 }
 
-// A program that opens the file for each question does not search each time, and sees at once what
-// the user changed. Only looks at one project, and what it says is the same as without it.
+// What a DB says about its only project is the same as what one for all projects says.
 func TestOnly(t *testing.T) {
-	ctx := context.Background()
 	db := openTestDB(t)
-	require.NoError(t, db.setConsents(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{}, 1))
 	for i, folder := range []string{"/home/dev/a", "/home/dev/b"} {
 		for n := range 3 {
-			b := day(9-3*i-n, fmt.Sprintf("%d-%d", i, n)).sh("go test ./... | tail", failOutput, agentlog.OK)
-			b.Folder = folder
-			store(t, db, mainFile(fmt.Sprintf("%d-%d", i, n)), &b.Batch)
+			h := day(9-3*i-n, fmt.Sprintf("%d-%d", i, n)).sh("go test ./... | tail", failOutput, agentlog.OK)
+			h.Folder = folder
+			store(t, db, mainFile(fmt.Sprintf("%d-%d", i, n)), &h.Batch)
 		}
 	}
 	all := findingsOf(t, db, FindingUnmarked)
 	require.Len(t, all, 2)
-	project := all[0].Repository.ID
-	var kept Kept
-	// again asks as the next question does, and says whether it had to search.
-	again := func(project string) (findings []Finding, searched bool) {
-		before := kept.found
-		reader, err := OpenReadOnly(ctx, db.path)
-		require.NoError(t, err)
-		defer func() { require.NoError(t, reader.Close()) }()
-		require.NoError(t, reader.Only(ctx, project, &kept))
-		findings, err = reader.Findings(ctx)
-		require.NoError(t, err)
-		return findings, kept.found != before
-	}
-	findings, searched := again(project)
-	assert.True(t, searched)
-	require.Len(t, findings, 1)
-	assert.Equal(t, all[0].Unmarked, findings[0].Unmarked)
-	assert.Equal(t, all[0].ID, findings[0].ID)
-	_, searched = again(project)
-	assert.False(t, searched)
-	other, searched := again(all[1].Repository.ID)
-	assert.True(t, searched)
-	assert.Equal(t, all[1].ID, other[0].ID)
-
-	again(project)
-	require.NoError(t, db.Decide(ctx, []string{all[0].ID}, &Decision{State: DecisionRejected}))
-	findings, searched = again(project)
-	assert.True(t, searched)
-	assert.Equal(t, DecisionRejected, findings[0].Decision.State)
-
-	require.NoError(t, db.DeleteSession(ctx, findings[0].cases[0].session.ID))
-	findings, searched = again(project)
-	assert.True(t, searched)
-	assert.Empty(t, findings, "two cases are too few")
-
-	id := all[1].Repository.ID
-	again(id)
-	hide := true
-	require.NoError(t, db.ChangeSettings(ctx, SettingsChange{HideText: &hide}))
-	_, searched = again(id)
-	assert.True(t, searched)
+	db.found.drop()
+	db.Only(all[1].Repository.ID)
+	one := theFinding(t, db, FindingUnmarked)
+	assert.Equal(t, all[1].ID, one.ID)
+	assert.Equal(t, all[1].Unmarked, one.Unmarked)
+	assert.Equal(t, all[1].Proof(5), one.Proof(5))
 }
 
 // A refusal days later says that neither command is to run without the user.

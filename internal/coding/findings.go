@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -285,8 +284,6 @@ func (a *answers) find(repository string, key ...string) (id, answeredAs string,
 // foundCache keeps the findings until the next write, because a page asks for them again and
 // again and finding them reads every command.
 type foundCache struct {
-	// maxAge bounds how old the findings can be.
-	maxAge time.Duration
 	// finding is held while one caller finds them, and the others wait for its result.
 	finding sync.Mutex
 	// deciding is held while a decision goes into the file and then into found, so that two of
@@ -312,52 +309,9 @@ type foundAll struct {
 	habits   []Habit
 }
 
-const (
-	// maxFoundAge is short, because time changes the findings too, and so can another process that
-	// has the file open.
-	maxFoundAge = time.Minute
-	// maxKeptAge is longer, because Kept looks for changes, and an agent asks about past work.
-	maxKeptAge = 10 * time.Minute
-)
-
-func newFoundCache(maxAge time.Duration) *foundCache { return &foundCache{maxAge: maxAge} }
-
-// Kept keeps the findings of a project for a program that opens the file for each question. The
-// zero value is ready to use.
-type Kept struct {
-	mu    sync.Mutex
-	state string
-	found *foundCache
-}
-
-// Only makes the findings and the habits those of one project, and those of the whole setup, for a
-// DB that answers about no other project: looking for all of them takes longer. It takes them from
-// kept, unless the user changed something since then or a session came or went.
-func (db *DB) Only(ctx context.Context, project string, kept *Kept) error {
-	settings, err := db.q.GetSettings(ctx)
-	if err != nil {
-		return fmt.Errorf("read the settings: %w", err)
-	}
-	said, err := db.q.ListAnswers(ctx)
-	if err != nil {
-		return fmt.Errorf("read the answers: %w", err)
-	}
-	sessions, err := db.q.GetSessionsState(ctx)
-	if err != nil {
-		return fmt.Errorf("read the number of sessions: %w", err)
-	}
-	state, err := json.Marshal([]any{db.path, project, settings, said, sessions})
-	if err != nil {
-		return err
-	}
-	kept.mu.Lock()
-	defer kept.mu.Unlock()
-	if kept.found == nil || kept.state != string(state) {
-		kept.state, kept.found = string(state), newFoundCache(maxKeptAge)
-	}
-	db.only, db.found = project, kept.found
-	return nil
-}
+// maxFoundAge bounds how old the findings can be: time changes them too, and so can another
+// process that has the file open.
+const maxFoundAge = time.Minute
 
 func (c *foundCache) drop() {
 	c.mu.Lock()
@@ -378,7 +332,7 @@ func (c *foundCache) forget() {
 func (c *foundCache) get(settings Settings) (found foundAll, ok bool, writes int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.found, c.settings == settings && time.Since(c.at) < c.maxAge, c.writes
+	return c.found, c.settings == settings && time.Since(c.at) < maxFoundAge, c.writes
 }
 
 // put keeps what was found, unless something was written since get returned writes.

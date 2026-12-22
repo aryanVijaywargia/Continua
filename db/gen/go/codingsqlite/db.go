@@ -183,9 +183,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getSessionByPublicIDStmt, err = db.PrepareContext(ctx, getSessionByPublicID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSessionByPublicID: %w", err)
 	}
-	if q.getSessionsStateStmt, err = db.PrepareContext(ctx, getSessionsState); err != nil {
-		return nil, fmt.Errorf("error preparing query GetSessionsState: %w", err)
-	}
 	if q.getSettingsStmt, err = db.PrepareContext(ctx, getSettings); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSettings: %w", err)
 	}
@@ -808,11 +805,6 @@ func (q *Queries) Close() error {
 	if q.getSessionByPublicIDStmt != nil {
 		if cerr := q.getSessionByPublicIDStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getSessionByPublicIDStmt: %w", cerr)
-		}
-	}
-	if q.getSessionsStateStmt != nil {
-		if cerr := q.getSessionsStateStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing getSessionsStateStmt: %w", cerr)
 		}
 	}
 	if q.getSettingsStmt != nil {
@@ -1497,7 +1489,6 @@ type Queries struct {
 	getSessionStmt               *sql.Stmt
 	getSessionByMainKeyStmt      *sql.Stmt
 	getSessionByPublicIDStmt     *sql.Stmt
-	getSessionsStateStmt         *sql.Stmt
 	getSettingsStmt              *sql.Stmt
 	getSourceStmt                *sql.Stmt
 	getSourceIDStmt              *sql.Stmt
@@ -1675,7 +1666,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getSessionStmt:               q.getSessionStmt,
 		getSessionByMainKeyStmt:      q.getSessionByMainKeyStmt,
 		getSessionByPublicIDStmt:     q.getSessionByPublicIDStmt,
-		getSessionsStateStmt:         q.getSessionsStateStmt,
 		getSettingsStmt:              q.getSettingsStmt,
 		getSourceStmt:                q.getSourceStmt,
 		getSourceIDStmt:              q.getSourceIDStmt,

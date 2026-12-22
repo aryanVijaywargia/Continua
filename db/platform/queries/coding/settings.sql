@@ -1,11 +1,6 @@
 -- name: GetSettings :one
 SELECT * FROM settings;
 
--- name: GetSessionsState :one
--- It is another one after a session came or went.
-SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM deleted_sessions) AS deleted,
-       CAST((SELECT coalesce(max(deleted_at), 0) FROM deleted_sessions) AS INTEGER) AS last_deleted_at;
-
 -- name: SetHideText :exec
 UPDATE settings SET hide_text = sqlc.arg(hide_text);
 
