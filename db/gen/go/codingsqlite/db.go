@@ -237,8 +237,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listExtensionUsesStmt, err = db.PrepareContext(ctx, listExtensionUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListExtensionUses: %w", err)
 	}
+	if q.listFailedExtensionCallsStmt, err = db.PrepareContext(ctx, listFailedExtensionCalls); err != nil {
+		return nil, fmt.Errorf("error preparing query ListFailedExtensionCalls: %w", err)
+	}
 	if q.listFailedOftenStmt, err = db.PrepareContext(ctx, listFailedOften); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFailedOften: %w", err)
+	}
+	if q.listFirstModelUsesStmt, err = db.PrepareContext(ctx, listFirstModelUses); err != nil {
+		return nil, fmt.Errorf("error preparing query ListFirstModelUses: %w", err)
 	}
 	if q.listFoldersStmt, err = db.PrepareContext(ctx, listFolders); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFolders: %w", err)
@@ -249,6 +255,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listInvokedSkillsStmt, err = db.PrepareContext(ctx, listInvokedSkills); err != nil {
 		return nil, fmt.Errorf("error preparing query ListInvokedSkills: %w", err)
 	}
+	if q.listLargeOutputsStmt, err = db.PrepareContext(ctx, listLargeOutputs); err != nil {
+		return nil, fmt.Errorf("error preparing query ListLargeOutputs: %w", err)
+	}
 	if q.listListedStmt, err = db.PrepareContext(ctx, listListed); err != nil {
 		return nil, fmt.Errorf("error preparing query ListListed: %w", err)
 	}
@@ -257,6 +266,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listNotableStepsStmt, err = db.PrepareContext(ctx, listNotableSteps); err != nil {
 		return nil, fmt.Errorf("error preparing query ListNotableSteps: %w", err)
+	}
+	if q.listRequestSpansStmt, err = db.PrepareContext(ctx, listRequestSpans); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRequestSpans: %w", err)
 	}
 	if q.listRequestStartsStmt, err = db.PrepareContext(ctx, listRequestStarts); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRequestStarts: %w", err)
@@ -320,6 +332,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.readAllAgainStmt, err = db.PrepareContext(ctx, readAllAgain); err != nil {
 		return nil, fmt.Errorf("error preparing query ReadAllAgain: %w", err)
+	}
+	if q.readLimitsStmt, err = db.PrepareContext(ctx, readLimits); err != nil {
+		return nil, fmt.Errorf("error preparing query ReadLimits: %w", err)
 	}
 	if q.rememberDeletedStmt, err = db.PrepareContext(ctx, rememberDeleted); err != nil {
 		return nil, fmt.Errorf("error preparing query RememberDeleted: %w", err)
@@ -407,6 +422,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.stepTotalsStmt, err = db.PrepareContext(ctx, stepTotals); err != nil {
 		return nil, fmt.Errorf("error preparing query StepTotals: %w", err)
+	}
+	if q.sumActivityStmt, err = db.PrepareContext(ctx, sumActivity); err != nil {
+		return nil, fmt.Errorf("error preparing query SumActivity: %w", err)
 	}
 	if q.sumRecordsStmt, err = db.PrepareContext(ctx, sumRecords); err != nil {
 		return nil, fmt.Errorf("error preparing query SumRecords: %w", err)
@@ -795,9 +813,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listExtensionUsesStmt: %w", cerr)
 		}
 	}
+	if q.listFailedExtensionCallsStmt != nil {
+		if cerr := q.listFailedExtensionCallsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listFailedExtensionCallsStmt: %w", cerr)
+		}
+	}
 	if q.listFailedOftenStmt != nil {
 		if cerr := q.listFailedOftenStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listFailedOftenStmt: %w", cerr)
+		}
+	}
+	if q.listFirstModelUsesStmt != nil {
+		if cerr := q.listFirstModelUsesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listFirstModelUsesStmt: %w", cerr)
 		}
 	}
 	if q.listFoldersStmt != nil {
@@ -815,6 +843,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listInvokedSkillsStmt: %w", cerr)
 		}
 	}
+	if q.listLargeOutputsStmt != nil {
+		if cerr := q.listLargeOutputsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listLargeOutputsStmt: %w", cerr)
+		}
+	}
 	if q.listListedStmt != nil {
 		if cerr := q.listListedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listListedStmt: %w", cerr)
@@ -828,6 +861,11 @@ func (q *Queries) Close() error {
 	if q.listNotableStepsStmt != nil {
 		if cerr := q.listNotableStepsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listNotableStepsStmt: %w", cerr)
+		}
+	}
+	if q.listRequestSpansStmt != nil {
+		if cerr := q.listRequestSpansStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRequestSpansStmt: %w", cerr)
 		}
 	}
 	if q.listRequestStartsStmt != nil {
@@ -933,6 +971,11 @@ func (q *Queries) Close() error {
 	if q.readAllAgainStmt != nil {
 		if cerr := q.readAllAgainStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing readAllAgainStmt: %w", cerr)
+		}
+	}
+	if q.readLimitsStmt != nil {
+		if cerr := q.readLimitsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing readLimitsStmt: %w", cerr)
 		}
 	}
 	if q.rememberDeletedStmt != nil {
@@ -1078,6 +1121,11 @@ func (q *Queries) Close() error {
 	if q.stepTotalsStmt != nil {
 		if cerr := q.stepTotalsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing stepTotalsStmt: %w", cerr)
+		}
+	}
+	if q.sumActivityStmt != nil {
+		if cerr := q.sumActivityStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing sumActivityStmt: %w", cerr)
 		}
 	}
 	if q.sumRecordsStmt != nil {
@@ -1235,13 +1283,17 @@ type Queries struct {
 	listConsentsStmt             *sql.Stmt
 	listDeletedStmt              *sql.Stmt
 	listExtensionUsesStmt        *sql.Stmt
+	listFailedExtensionCallsStmt *sql.Stmt
 	listFailedOftenStmt          *sql.Stmt
+	listFirstModelUsesStmt       *sql.Stmt
 	listFoldersStmt              *sql.Stmt
 	listFormerFoldersStmt        *sql.Stmt
 	listInvokedSkillsStmt        *sql.Stmt
+	listLargeOutputsStmt         *sql.Stmt
 	listListedStmt               *sql.Stmt
 	listModelsStmt               *sql.Stmt
 	listNotableStepsStmt         *sql.Stmt
+	listRequestSpansStmt         *sql.Stmt
 	listRequestStartsStmt        *sql.Stmt
 	listRequestsStmt             *sql.Stmt
 	listRunsOfCommandStmt        *sql.Stmt
@@ -1263,6 +1315,7 @@ type Queries struct {
 	projectOfStmt                *sql.Stmt
 	publicIDTakenStmt            *sql.Stmt
 	readAllAgainStmt             *sql.Stmt
+	readLimitsStmt               *sql.Stmt
 	rememberDeletedStmt          *sql.Stmt
 	rememberDeletedFileStmt      *sql.Stmt
 	rememberDeletedFilesStmt     *sql.Stmt
@@ -1292,6 +1345,7 @@ type Queries struct {
 	sharingSessionsStmt          *sql.Stmt
 	stepExistsStmt               *sql.Stmt
 	stepTotalsStmt               *sql.Stmt
+	sumActivityStmt              *sql.Stmt
 	sumRecordsStmt               *sql.Stmt
 	sumStepsStmt                 *sql.Stmt
 	sumUnknownsStmt              *sql.Stmt
@@ -1378,13 +1432,17 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listConsentsStmt:             q.listConsentsStmt,
 		listDeletedStmt:              q.listDeletedStmt,
 		listExtensionUsesStmt:        q.listExtensionUsesStmt,
+		listFailedExtensionCallsStmt: q.listFailedExtensionCallsStmt,
 		listFailedOftenStmt:          q.listFailedOftenStmt,
+		listFirstModelUsesStmt:       q.listFirstModelUsesStmt,
 		listFoldersStmt:              q.listFoldersStmt,
 		listFormerFoldersStmt:        q.listFormerFoldersStmt,
 		listInvokedSkillsStmt:        q.listInvokedSkillsStmt,
+		listLargeOutputsStmt:         q.listLargeOutputsStmt,
 		listListedStmt:               q.listListedStmt,
 		listModelsStmt:               q.listModelsStmt,
 		listNotableStepsStmt:         q.listNotableStepsStmt,
+		listRequestSpansStmt:         q.listRequestSpansStmt,
 		listRequestStartsStmt:        q.listRequestStartsStmt,
 		listRequestsStmt:             q.listRequestsStmt,
 		listRunsOfCommandStmt:        q.listRunsOfCommandStmt,
@@ -1406,6 +1464,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		projectOfStmt:                q.projectOfStmt,
 		publicIDTakenStmt:            q.publicIDTakenStmt,
 		readAllAgainStmt:             q.readAllAgainStmt,
+		readLimitsStmt:               q.readLimitsStmt,
 		rememberDeletedStmt:          q.rememberDeletedStmt,
 		rememberDeletedFileStmt:      q.rememberDeletedFileStmt,
 		rememberDeletedFilesStmt:     q.rememberDeletedFilesStmt,
@@ -1435,6 +1494,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		sharingSessionsStmt:          q.sharingSessionsStmt,
 		stepExistsStmt:               q.stepExistsStmt,
 		stepTotalsStmt:               q.stepTotalsStmt,
+		sumActivityStmt:              q.sumActivityStmt,
 		sumRecordsStmt:               q.sumRecordsStmt,
 		sumStepsStmt:                 q.sumStepsStmt,
 		sumUnknownsStmt:              q.sumUnknownsStmt,

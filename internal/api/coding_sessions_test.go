@@ -317,7 +317,7 @@ func TestCodingFilters(t *testing.T) {
 		assert.Equal(t, want, getCoding[CodingExtensionList](t, router, "/api/coding/extensions?"+query).SessionCount, query)
 	}
 	assert.Len(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions?problem=true").Sessions, 1)
-	for _, path := range []string{"extensions", "findings"} {
+	for _, path := range []string{"extensions", "findings", "overview", "claims"} {
 		rec := codingRequestTo(router, http.MethodGet, "/api/coding/"+path+"?problem=true", "")
 		assert.Equal(t, http.StatusBadRequest, rec.Code, path)
 	}

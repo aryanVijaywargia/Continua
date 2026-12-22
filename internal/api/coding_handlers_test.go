@@ -34,6 +34,9 @@ func TestCodingRoutes_WithoutTheSection(t *testing.T) {
 		{http.MethodPut, "/api/coding/findings/f1/decision", `{"state":"applied"}`},
 		{http.MethodPut, "/api/coding/findings/f1/review", `{"verdict":"right"}`},
 		{http.MethodGet, "/api/coding/findings/f1/drafts/skill", ""},
+		{http.MethodGet, "/api/coding/overview", ""},
+		{http.MethodGet, "/api/coding/claims", ""},
+		{http.MethodGet, "/api/coding/claims/claim_1", ""},
 		{http.MethodGet, "/api/coding/extensions", ""},
 		{http.MethodGet, "/api/coding/health", ""},
 	}

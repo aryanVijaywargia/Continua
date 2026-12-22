@@ -1,0 +1,162 @@
+package answers
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/agentlog/samplekit"
+	"github.com/continua-ai/continua/internal/coding"
+)
+
+// openFacts reads the made-up history with the planted facts into a new file.
+func openFacts(t *testing.T) (*coding.DB, *samplekit.Facts) {
+	t.Helper()
+	ctx, dir := context.Background(), t.TempDir()
+	facts, err := samplekit.WriteFacts(dir, samplekit.Options{End: time.Now()})
+	require.NoError(t, err)
+	db, err := coding.Open(ctx, filepath.Join(dir, "coding.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+	progress, err := db.ReadOnce(ctx, claudecode.NewHistory(filepath.Join(dir, "claude", "projects")))
+	require.NoError(t, err)
+	require.Zero(t, progress.FilesFailed)
+	return db, facts
+}
+
+// projectID returns the id of the project with this name.
+func projectID(t *testing.T, db *coding.DB, name string) string {
+	t.Helper()
+	page, err := db.Sessions(context.Background(), &coding.SessionQuery{})
+	require.NoError(t, err)
+	i := slices.IndexFunc(page.Repositories, func(v coding.FacetValue) bool { return v.Label == name })
+	require.GreaterOrEqual(t, i, 0, name)
+	return page.Repositories[i].Value
+}
+
+// The claims are the planted facts and nothing else, and their proof opens the steps.
+func TestFacts(t *testing.T) {
+	ctx := context.Background()
+	db, facts := openFacts(t)
+	claims, err := Claims(ctx, db, &coding.Filter{Projects: []string{projectID(t, db, facts.Name)}})
+	require.NoError(t, err)
+
+	left := slices.Clone(claims)
+	for _, fact := range facts.Facts {
+		i := slices.IndexFunc(left, func(c Claim) bool { return c.Kind == fact.Kind && strings.Contains(c.Says, fact.About) })
+		if !assert.GreaterOrEqual(t, i, 0, "no claim says %s about %q", fact.Kind, fact.About) {
+			continue
+		}
+		claim := left[i]
+		left = slices.Delete(left, i, i+1)
+		t.Log(claim.Says)
+		assert.Equal(t, []int{fact.Sessions, fact.OfSessions}, []int{claim.Sessions, claim.OfSessions}, claim.Says)
+		assert.Equal(t, fact.StillTrue, string(claim.StillTrue), claim.Says)
+		assert.Equal(t, fact.Setup, claim.Setup, claim.Says)
+		assert.NotEmpty(t, claim.Next, claim.Says)
+		require.Len(t, claim.Proof, maxProof, claim.Says)
+		for _, proof := range claim.Proof {
+			assertProof(t, db, &claim, proof, fact.Proof)
+		}
+		again, err := FindClaim(ctx, db, claim.ID)
+		require.NoError(t, err)
+		assert.Equal(t, claim.Says, again.Says)
+		cases, total, err := again.Cases(ctx, db, 2, 0)
+		require.NoError(t, err)
+		assert.Len(t, cases, 2)
+		assert.GreaterOrEqual(t, total, fact.Sessions)
+	}
+	for _, claim := range left {
+		t.Errorf("a claim that is no planted fact: %s", claim.Says)
+	}
+
+	said, err := json.Marshal(claims)
+	require.NoError(t, err)
+	for _, trap := range slices.Concat(facts.NoClaimAbout, facts.Secrets, []string{facts.ForeignWord}) {
+		assert.NotContains(t, string(said), trap)
+	}
+}
+
+func assertProof(t *testing.T, db *coding.DB, claim *Claim, proof coding.Proof, text string) {
+	t.Helper()
+	ctx := context.Background()
+	detail, err := db.Session(ctx, proof.Step.SessionID)
+	require.NoError(t, err)
+	if !claim.Setup {
+		assert.Equal(t, claim.Repository.ID, detail.Session.Repository.ID)
+	}
+	if text == "" {
+		return
+	}
+	input, output, err := db.StepText(ctx, proof.Step.ID)
+	require.NoError(t, err, claim.Says)
+	assert.Contains(t, input.Text+output.Text, text, claim.Says)
+}
+
+// What is over comes last, and the first ones are those that an agent can use at once.
+func TestClaims_Order(t *testing.T) {
+	db, facts := openFacts(t)
+	claims, err := Claims(context.Background(), db, &coding.Filter{Projects: []string{projectID(t, db, facts.Name)}})
+	require.NoError(t, err)
+	require.NotEmpty(t, claims)
+	assert.Equal(t, string(coding.FindingWorkedInstead), claims[0].Kind)
+	assert.Equal(t, coding.NoLonger, claims[len(claims)-1].StillTrue)
+
+	few, err := Claims(context.Background(), db, &coding.Filter{}, string(coding.HabitRefused), string(coding.FindingRepeated))
+	require.NoError(t, err)
+	assert.Len(t, few, 2)
+	none, err := Claims(context.Background(), db, &coding.Filter{Machines: []string{"another"}})
+	require.NoError(t, err)
+	assert.Empty(t, none)
+	_, err = FindClaim(context.Background(), db, "claim_x")
+	assert.ErrorIs(t, err, coding.ErrNotFound)
+}
+
+func TestClaims_Decided(t *testing.T) {
+	ctx := context.Background()
+	db, _ := openFacts(t)
+	claim := func(kind coding.FindingKind) *Claim {
+		claims, err := Claims(ctx, db, &coding.Filter{}, string(kind))
+		require.NoError(t, err)
+		if len(claims) == 0 {
+			return nil
+		}
+		require.Len(t, claims, 1)
+		return &claims[0]
+	}
+	_, err := db.Decide(ctx, claim(coding.FindingUnmarked).FindingID, &coding.Decision{State: coding.DecisionApplied})
+	require.NoError(t, err)
+	assert.Equal(t, coding.NotKnown, claim(coding.FindingUnmarked).StillTrue)
+	_, err = db.Decide(ctx, claim(coding.FindingUnmarked).FindingID, &coding.Decision{State: coding.DecisionRejected, Reason: "no"})
+	require.NoError(t, err)
+	assert.Nil(t, claim(coding.FindingUnmarked))
+}
+
+// Hidden text is in no sentence, and what has no text is still said.
+func TestClaims_HiddenText(t *testing.T) {
+	ctx := context.Background()
+	db, facts := openFacts(t)
+	hide := true
+	require.NoError(t, db.ChangeSettings(ctx, coding.SettingsChange{HideText: &hide}))
+	claims, err := Claims(ctx, db, &coding.Filter{})
+	require.NoError(t, err)
+	require.NotEmpty(t, claims)
+	said, err := json.Marshal(claims)
+	require.NoError(t, err)
+	for _, fact := range facts.Facts {
+		if fact.Proof != "" && fact.Kind != string(coding.HabitFailingExtension) && fact.Kind != string(coding.FindingUnmarked) {
+			assert.NotContains(t, string(said), fact.About)
+		}
+	}
+	overview, err := Summarize(ctx, db, &coding.Filter{})
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(overview.NotCovered, " "), "The text is hidden")
+}

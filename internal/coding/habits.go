@@ -1,0 +1,441 @@
+package coding
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding/shell"
+)
+
+const (
+	// largeOutput is from how many bytes a result is large. It stays in the context of the
+	// agent, which reads it again with each later answer.
+	largeOutput = 20_000
+	// A session with this many compactions filled its context again and again.
+	manyCompactions = 2
+	// An extension is unused when so many sessions, over so long, had it and none used it.
+	unusedSessions = 20
+	unusedFor      = 30 * 24 * time.Hour
+	// Calls of an extension fail when there are this many, in this many sessions, and when they
+	// are at least one in failingShare.
+	failingCalls    = 3
+	failingSessions = 2
+	failingShare    = 4
+	// Something can still be so when it came back in the last lateSessions sessions, and it is
+	// over when the last quietUses sessions that could have had it did not.
+	lateSessions = 5
+	quietUses    = 3
+)
+
+// Truth says whether something that came back in the past is still so, as in the contract.
+type Truth string
+
+// The answers. NotKnown is the honest one when the sessions of late do not say it.
+const (
+	StillTrue Truth = "yes"
+	NoLonger  Truth = "no"
+	NotKnown  Truth = "unknown"
+)
+
+// HabitKind is a kind of Habit, as in the contract.
+type HabitKind string
+
+// The kinds.
+const (
+	HabitFailing          HabitKind = "failing_command"
+	HabitRefused          HabitKind = "refused_command"
+	HabitLargeOutput      HabitKind = "large_output"
+	HabitCompactions      HabitKind = "repeated_compactions"
+	HabitUnused           HabitKind = "unused_extension"
+	HabitFailingExtension HabitKind = "failing_extension"
+)
+
+// Habit is something that came back and for which the histories have no better way, unlike a
+// Finding. The user does not decide about it.
+type Habit struct {
+	ID    string
+	Kind  HabitKind
+	Agent agentlog.Agent
+	// Repository is zero when the habit is one of the whole setup of the user.
+	Repository Repository
+	// Name is the command, the call or the extension. It is "" for HabitCompactions.
+	Name string
+	// Extension is "" for a habit without one.
+	Extension agentlog.ExtensionKind
+	// Class is why a command failed.
+	Class shell.ErrorClass
+	// Times is how often it came back, of so many times that it could have.
+	Times, OfTimes int
+	// Sessions is in how many it came back, of so many that could have had it.
+	Sessions, OfSessions int
+	// Bytes is the size of a large result, on average.
+	Bytes               int64
+	FirstSeen, LastSeen time.Time
+	StillTrue           Truth
+
+	// cases has the newest first.
+	cases []*run
+}
+
+// Habits returns the habits with a case that the filter picks, the last seen first. The
+// numbers are those of all cases, as with FindingsOf.
+func (db *DB) Habits(ctx context.Context, filter *Filter) ([]Habit, error) {
+	found, err := db.findAll(ctx)
+	return slices.DeleteFunc(slices.Clone(found.habits), func(h Habit) bool { return !filter.picksOne(h.cases) }), err
+}
+
+// HabitCases reads one page of the cases of a habit, the newest first, and counts all.
+func (db *DB) HabitCases(ctx context.Context, h *Habit, limit, offset int) (cases []Case, total int, err error) {
+	return db.casesOf(ctx, h.cases, limit, offset)
+}
+
+// Proof is where to see a case. The ID of its Step is "" when the whole session is the case.
+type Proof struct {
+	Step StepRef
+	At   time.Time
+}
+
+// Proof returns the newest case of each of the last sessions.
+func (f *Finding) Proof(limit int) []Proof { return proofOf(f.cases, limit) }
+
+// Proof returns the newest case of each of the last sessions.
+func (h *Habit) Proof(limit int) []Proof { return proofOf(h.cases, limit) }
+
+func proofOf(cases []*run, limit int) (proof []Proof) {
+	seen := map[*Session]bool{}
+	for _, r := range cases {
+		if len(proof) < limit && !seen[r.session] {
+			seen[r.session] = true
+			proof = append(proof, Proof{Step: r.ref, At: r.at})
+		}
+	}
+	return proof
+}
+
+func (h *Habit) setCases(cases []*run) {
+	h.cases = slices.Clone(cases)
+	slices.SortStableFunc(h.cases, func(a, b *run) int { return b.at.Compare(a.at) })
+	h.Times, h.Sessions = len(cases), len(sessionsOf(cases))
+	h.FirstSeen, h.LastSeen = h.cases[len(cases)-1].at, h.cases[0].at
+}
+
+func (g *group) habit(kind HabitKind, key string, cases []*run) Habit {
+	h := Habit{
+		ID: idOf(g.repository.ID, string(g.agent), string(kind), key), Kind: kind, Agent: g.agent, Repository: g.repository,
+		OfSessions: len(g.sessions),
+	}
+	h.setCases(cases)
+	return h
+}
+
+// since counts the sessions that started after a time.
+func since(sessions []*Session, at time.Time) (count int) {
+	for _, s := range sessions {
+		count += int(flag(s.StartedAt.After(at)))
+	}
+	return count
+}
+
+// lately says whether something came back in the last sessions. That it did not is no proof
+// that it is over: nothing says that these sessions could have had it.
+func (g *group) lately(cases []*run) Truth { return lately(g.sessions, cases) }
+
+func lately(sessions []*Session, cases []*run) Truth {
+	last := slices.MaxFunc(cases, func(a, b *run) int { return a.at.Compare(b.at) })
+	if since(sessions, last.at) < lateSessions {
+		return StillTrue
+	}
+	return NotKnown
+}
+
+// truth compares the cases with all runs that could have been one.
+func (g *group) truth(cases, uses []*run) Truth { return truth(g.sessions, cases, uses) }
+
+func truth(sessions []*Session, cases, uses []*run) Truth {
+	bad, last := sessionsOf(cases), map[*Session]time.Time{}
+	for _, r := range uses {
+		if r.at.After(last[r.session]) {
+			last[r.session] = r.at
+		}
+	}
+	using := make([]*Session, 0, len(last))
+	for s := range last {
+		using = append(using, s)
+	}
+	slices.SortFunc(using, func(a, b *Session) int { return cmp.Or(last[b].Compare(last[a]), cmp.Compare(a.ID, b.ID)) })
+	switch {
+	case len(using) == 0:
+		return NotKnown
+	case bad[using[0]]:
+		return lately(sessions, cases)
+	case len(using) >= quietUses && !slices.ContainsFunc(using[:quietUses], func(s *Session) bool { return bad[s] }):
+		return NoLonger
+	default:
+		return NotKnown
+	}
+}
+
+// addOutputs reads the calls with a large result. One whose text is hidden or deleted has no
+// name, so it cannot come back.
+func (db *DB) addOutputs(ctx context.Context, sessions map[int64]*Session, groups map[int64]*group) error {
+	rows, err := db.q.ListLargeOutputs(ctx, largeOutput)
+	if err != nil {
+		return fmt.Errorf("read the large results: %w", err)
+	}
+	for i := range rows {
+		row := &rows[i]
+		g := groups[row.Session]
+		if g == nil {
+			continue
+		}
+		key, text := deref(row.Normalized), deref(row.Command)
+		switch {
+		case strings.HasPrefix(row.Name, "mcp__"):
+			key, text = row.Name, row.Name
+		case row.Command == nil && row.Title != nil:
+			text = row.Name + " " + *row.Title
+			key = text
+		}
+		if key == "" {
+			continue
+		}
+		session := sessions[row.Session]
+		if g.outputs == nil {
+			g.outputs = map[string][]*run{}
+		}
+		g.outputs[key] = append(g.outputs[key], &run{
+			session: session, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), bytes: row.OriginalBytes,
+			ref:  StepRef{ID: publicID(row.Source, row.Seq), SessionID: session.ID, SubagentID: row.SubagentID, Seq: row.Seq},
+			text: text, normalized: key,
+		})
+	}
+	return nil
+}
+
+// habits finds what came back in one project with one agent. failures has the findings about
+// commands that failed, which say more than a habit.
+func (g *group) habits(failures []Finding) []Habit {
+	habits := g.failingCommands(failures)
+	habits = append(habits, g.refusedCommands()...)
+	for _, key := range sortedKeys(g.outputs) {
+		cases := g.outputs[key]
+		if !cameBack(cases) {
+			continue
+		}
+		h := g.habit(HabitLargeOutput, key, cases)
+		h.Name, h.StillTrue = shown(cases), g.lately(cases)
+		for _, r := range cases {
+			h.Bytes += r.bytes / int64(len(cases))
+		}
+		habits = append(habits, h)
+	}
+	var full []*run
+	for _, s := range g.sessions {
+		if s.row.Compactions >= manyCompactions {
+			full = append(full, &run{session: s, at: s.LastActivity, ref: StepRef{SessionID: s.ID}})
+		}
+	}
+	if len(full) >= findingSessions {
+		h := g.habit(HabitCompactions, "", full)
+		h.StillTrue = g.lately(full)
+		habits = append(habits, h)
+	}
+	return habits
+}
+
+// failingCommands finds the commands that fail in many of the sessions that use them. One that
+// only looks around fails all the time, and that is no problem.
+func (g *group) failingCommands(failures []Finding) (habits []Habit) {
+	explained := map[*run]bool{}
+	for i := range failures {
+		for _, r := range failures[i].cases {
+			explained[r] = true
+		}
+	}
+	failed, used := map[string][]*run{}, map[string][]*run{}
+	for _, lane := range g.lanes {
+		for _, r := range lane {
+			if r.program == "" || r.readsOnly || slices.Contains(chores, r.program) || r.mark != agentlog.OK && r.mark != agentlog.Failed {
+				continue
+			}
+			used[r.what()] = append(used[r.what()], r)
+			if key := r.failure(); key != "" && r.class != shell.NoMatch && !explained[r] {
+				failed[key] = append(failed[key], r)
+			}
+		}
+	}
+	for _, key := range sortedKeys(failed) {
+		cases := failed[key]
+		uses := used[cases[0].what()]
+		h := g.habit(HabitFailing, key, cases)
+		h.Name, h.Class = cases[0].what(), cases[0].class
+		h.OfTimes, h.OfSessions = len(uses), len(sessionsOf(uses))
+		h.StillTrue = g.truth(cases, uses)
+		if cameBack(cases) && h.Sessions*failingShare >= h.OfSessions {
+			habits = append(habits, h)
+		}
+	}
+	return habits
+}
+
+// refusedCommands finds the commands that the user, a rule or a hook refused.
+func (g *group) refusedCommands() (habits []Habit) {
+	refused, tried := map[string][]*run{}, map[string][]*run{}
+	for _, lane := range g.lanes {
+		for _, r := range lane {
+			if r.program == "" {
+				continue
+			}
+			tried[r.what()] = append(tried[r.what()], r)
+			if r.mark == agentlog.Denied || r.mark == agentlog.HookBlocked {
+				refused[r.what()] = append(refused[r.what()], r)
+			}
+		}
+	}
+	for _, what := range sortedKeys(refused) {
+		cases := refused[what]
+		if !cameBack(cases) {
+			continue
+		}
+		h := g.habit(HabitRefused, what, cases)
+		h.Name, h.OfTimes, h.OfSessions = what, len(tried[what]), len(sessionsOf(tried[what]))
+		h.StillTrue = g.truth(cases, tried[what])
+		habits = append(habits, h)
+	}
+	return habits
+}
+
+// extensionOf is a skill or an MCP server that one agent has.
+type extensionOf struct {
+	agent agentlog.Agent
+	extensionKey
+}
+
+// extensionHabits finds the skills and the MCP servers that nobody uses, or that fail.
+func (db *DB) extensionHabits(ctx context.Context, all []Session) ([]Habit, error) {
+	byRow := make(map[int64]*Session, len(all))
+	byAgent := map[agentlog.Agent][]*Session{}
+	for i := range all {
+		s := &all[i]
+		byRow[s.row.ID] = s
+		byAgent[s.Agent] = append(byAgent[s.Agent], s)
+	}
+	used, failing, err := db.extensionUses(ctx, byRow)
+	if err != nil {
+		return nil, err
+	}
+	listed, err := db.q.ListListed(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the listed extensions: %w", err)
+	}
+	unused := map[extensionOf][]*run{}
+	for _, row := range listed {
+		s := byRow[row.Session]
+		if s == nil {
+			continue // It is newer than the list of sessions.
+		}
+		key := extensionOf{s.Agent, extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}}
+		if !used[key] {
+			unused[key] = append(unused[key], &run{session: s, at: s.StartedAt, ref: StepRef{SessionID: s.ID}})
+		}
+	}
+	habits := failing
+	for key, cases := range unused {
+		h := Habit{Kind: HabitUnused, Agent: key.agent, Name: key.name, Extension: key.kind, Repository: cases[0].session.Repository}
+		h.setCases(cases)
+		if h.Sessions < unusedSessions || h.LastSeen.Sub(h.FirstSeen) < unusedFor {
+			continue
+		}
+		if slices.ContainsFunc(cases, func(r *run) bool { return r.session.Repository.ID != h.Repository.ID }) {
+			h.Repository = Repository{}
+		}
+		h.ID = idOf(cmp.Or(h.Repository.ID, "setup"), string(key.agent), string(h.Kind), string(key.kind), key.name)
+		h.OfSessions, h.StillTrue = h.Sessions, lately(byAgent[key.agent], cases)
+		habits = append(habits, h)
+	}
+	return habits, nil
+}
+
+// extensionUses says which extensions each agent used, and which of them fail in a project.
+func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session) (used map[extensionOf]bool, failing []Habit, err error) {
+	uses, err := db.q.ListExtensionUses(ctx, codingsqlite.ListExtensionUsesParams{Since: math.MinInt64, Before: math.MaxInt64})
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the uses of extensions: %w", err)
+	}
+	invoked, err := db.q.ListInvokedSkills(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the skills in use: %w", err)
+	}
+	failed, err := db.q.ListFailedExtensionCalls(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the failed calls of extensions: %w", err)
+	}
+
+	type place struct {
+		extensionOf
+		repository string
+	}
+	placeOf := func(s *Session, key extensionKey) place { return place{extensionOf{s.Agent, key}, s.Repository.ID} }
+	used = map[extensionOf]bool{}
+	calls, times, cases := map[place][]*run{}, map[place]int{}, map[place][]*run{}
+	for i := range uses {
+		s := sessions[uses[i].Session]
+		if s == nil {
+			continue
+		}
+		key, _ := usedExtension(uses[i].Name, uses[i].Skill)
+		at := placeOf(s, key)
+		used[at.extensionOf] = true
+		times[at] += int(uses[i].Uses)
+		calls[at] = append(calls[at], &run{session: s, at: timeOf(uses[i].LastAt)})
+	}
+	for _, row := range invoked {
+		if s := sessions[row.Session]; s != nil {
+			used[extensionOf{s.Agent, extensionKey{agentlog.Skill, row.Name}}] = true
+		}
+	}
+	for i := range failed {
+		row := &failed[i]
+		s := sessions[row.Session]
+		if s == nil {
+			continue
+		}
+		key, _ := usedExtension(row.Name, row.Skill)
+		at := placeOf(s, key)
+		cases[at] = append(cases[at], &run{
+			session: s, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), mark: agentlog.Failed,
+			ref:  StepRef{ID: publicID(row.Source, row.Seq), SessionID: s.ID, SubagentID: row.SubagentID, Seq: row.Seq},
+			text: row.Name, extension: key.name,
+		})
+	}
+	for at, runs := range cases {
+		h := Habit{
+			ID:   idOf(at.repository, string(at.agent), string(HabitFailingExtension), string(at.kind), at.name),
+			Kind: HabitFailingExtension, Agent: at.agent, Repository: runs[0].session.Repository, Name: at.name, Extension: at.kind,
+		}
+		h.setCases(runs)
+		h.OfTimes, h.OfSessions = times[at], len(sessionsOf(calls[at]))
+		if at.repository == "" || h.Times < failingCalls || h.Sessions < failingSessions || h.Times*failingShare < h.OfTimes {
+			continue
+		}
+		h.StillTrue = truth(sessionsIn(sessions, at.agent, at.repository), runs, calls[at])
+		failing = append(failing, h)
+	}
+	return used, failing, nil
+}
+
+func sessionsIn(all map[int64]*Session, agent agentlog.Agent, repository string) (sessions []*Session) {
+	for _, s := range all {
+		if s.Agent == agent && s.Repository.ID == repository {
+			sessions = append(sessions, s)
+		}
+	}
+	return sessions
+}

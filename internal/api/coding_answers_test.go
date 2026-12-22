@@ -1,0 +1,70 @@
+package api
+
+import (
+	"net/http"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCodingAnswers(t *testing.T) {
+	router, section := newCodingRouter(t)
+	for _, id := range []string{"s1", "s2", "s3"} {
+		storeCodingSession(t, section, id)
+	}
+	at := time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -7)
+	overview := getCoding[CodingOverview](t, router, "/api/coding/overview")
+	require.NotNil(t, overview.Done.Total.EstimatedCost)
+	total := CodingTotals{
+		Sessions: 3, WithProblems: 3, ActiveMs: 9000, Tokens: CodingTokens{Output: 21}, EstimatedCost: overview.Done.Total.EstimatedCost,
+	}
+	assert.InDelta(t, 3*0.00014, total.EstimatedCost.Usd, 1e-9)
+	assert.Equal(t, total, overview.Done.Total)
+	assert.Equal(t, []CodingAgentPart{{Agent: ClaudeCode, Totals: total}}, overview.Done.ByAgent)
+	require.Len(t, overview.Done.ByProject, 1)
+	assert.Equal(t, "shop", overview.Done.ByProject[0].Repository.Name)
+	require.Len(t, overview.Done.ByModel, 1)
+	assert.Equal(t, "claude-opus-5-6", overview.Done.ByModel[0].Model)
+	assert.True(t, at.Equal(overview.Done.ByModel[0].FirstSeenAt))
+	require.Len(t, overview.Done.ByDay, 1)
+	assert.Equal(t, at.Local().Format(time.DateOnly), overview.Done.ByDay[0].Day.String())
+	assert.Equal(t, 3, overview.Wrong.Sessions)
+	assert.Equal(t, []CodingProblemCount{
+		{Kind: CodingFactKindEndedFailing, Sessions: 3, Times: 3}, {Kind: CodingFactKindUnmarkedFailures, Sessions: 3, Times: 3},
+	}, overview.Wrong.Kinds)
+	assert.Equal(t, total.Tokens, overview.Spent.Tokens)
+	assert.Nil(t, overview.Previous)
+	assert.Len(t, overview.Weeks, 4)
+	assert.Empty(t, overview.NotCovered)
+	assert.NotNil(t, overview.ReadUpTo)
+
+	list := getCoding[CodingClaimList](t, router, "/api/coding/claims")
+	assert.Equal(t, 1, list.Total)
+	require.Equal(t, overview.Claims, list.Claims)
+	claim := list.Claims[0]
+	assert.Equal(t, CodingClaimKindUnmarkedFailures, claim.Kind)
+	assert.Equal(t, "`go test` failed 3 times, and the shell reported no error for 3 of them.", claim.Says)
+	assert.Equal(t, CodingClaimScopeProject, claim.Scope)
+	assert.Equal(t, "CLAUDE.md", *claim.Where)
+	require.Len(t, claim.Proof, 3)
+	assert.Equal(t, claim.Proof[0].SessionId, claim.Proof[0].Step.SessionId)
+	getCoding[CodingFindingDetail](t, router, "/api/coding/findings/"+*claim.FindingId)
+
+	detail := getCoding[CodingClaimDetail](t, router, "/api/coding/claims/"+claim.Id+"?limit=2&offset=2")
+	assert.Equal(t, claim, detail.Claim)
+	assert.Equal(t, 3, detail.CaseTotal)
+	require.Len(t, detail.Cases, 1)
+	assert.Equal(t, "go test ./...", *detail.Cases[0].Command)
+	assert.Equal(t, "--- FAIL: TestCart", *detail.Cases[0].Evidence)
+
+	assert.Empty(t, getCoding[CodingClaimList](t, router, "/api/coding/claims?kind=repeated&kind=large_output").Claims)
+	later := url.Values{"from": {at.Add(time.Hour).Format(time.RFC3339)}}.Encode()
+	assert.Empty(t, getCoding[CodingClaimList](t, router, "/api/coding/claims?"+later).Claims)
+	empty := getCoding[CodingOverview](t, router, "/api/coding/overview?"+later)
+	assert.Zero(t, empty.Done.Total)
+	assert.Equal(t, 3, empty.Previous.Sessions)
+	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, "/api/coding/claims/claim_gone", "").Code)
+}

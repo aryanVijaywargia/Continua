@@ -31,7 +31,11 @@ func (db *DB) WriteReport(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	groups, err := db.groups(ctx, nil)
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return err
+	}
+	groups, err := db.groups(ctx, all, nil)
 	if err != nil {
 		return err
 	}

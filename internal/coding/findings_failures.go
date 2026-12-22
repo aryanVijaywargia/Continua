@@ -55,6 +55,7 @@ func (g *group) notSeenAgain(key string, failed, uses []*run) (Finding, bool) {
 	f := g.finding(FindingNotSeenAgain, key)
 	f.setCases(failed)
 	f.NotSeenAgain = &NotSeenAgain{Command: failed[0].what(), Failed: len(failed), SessionsSince: len(later)}
+	f.OfSessions, f.StillTrue = len(sessionsOf(uses)), NoLonger
 	f.hint = "The command that failed before: " + f.NotSeenAgain.Command
 	bySession := map[*Session]*SessionUse{}
 	for _, r := range uses {
@@ -137,6 +138,7 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	}
 	f.Change = "Run `" + f.WorkedInstead.Worked + "`, not `" + f.WorkedInstead.Failed + "`."
 	f.hint = "The command that worked: " + f.WorkedInstead.Worked
+	f.OfSessions, f.StillTrue = len(sessionsOf(uses)), g.truth(failed, uses)
 
 	chances := map[*Session]bool{}
 	for _, r := range uses {

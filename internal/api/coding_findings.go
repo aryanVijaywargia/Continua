@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/answers"
 )
 
 const (
@@ -18,11 +18,6 @@ const (
 )
 
 var codingSkillName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-
-// codingInstructionFiles are the files in which each agent looks for instructions.
-var codingInstructionFiles = map[agentlog.Agent]string{
-	agentlog.ClaudeCode: "CLAUDE.md", "codex": "AGENTS.md", "gemini_cli": "GEMINI.md",
-}
 
 // ListCodingFindings handles GET /api/coding/findings.
 func (s *Server) ListCodingFindings(w http.ResponseWriter, r *http.Request, params ListCodingFindingsParams) {
@@ -150,7 +145,7 @@ func codingFinding(f *coding.Finding) CodingFinding {
 		mapped.Review = &CodingReview{Verdict: CodingReviewVerdict(f.Review.Verdict), Reason: present(f.Review.Reason)}
 	}
 	if f.Change != "" {
-		mapped.Change = &CodingChange{Text: f.Change, PutIn: codingInstructionFiles[f.Agent]}
+		mapped.Change = &CodingChange{Text: f.Change, PutIn: answers.InstructionFile(f.Agent)}
 	}
 	if c := f.Comparison; c != nil {
 		mapped.Comparison = &CodingComparison{

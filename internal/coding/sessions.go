@@ -134,6 +134,19 @@ type Cost struct {
 	Partial bool
 }
 
+// Spent is a sum of costs, in billionths of a dollar, and how many answers have no price.
+type Spent struct {
+	Nanos, Unpriced int64
+}
+
+// Add returns the sum of both.
+func (s Spent) Add(other Spent) Spent {
+	return Spent{Nanos: s.Nanos + other.Nanos, Unpriced: s.Unpriced + other.Unpriced}
+}
+
+// Cost returns nil without an answer that has a known price.
+func (s Spent) Cost() *Cost { return costOf(s.Nanos, s.Unpriced) }
+
 // costOf returns nil without an answer that has a known price.
 func costOf(nanos, unpriced int64) *Cost {
 	if nanos == 0 {
