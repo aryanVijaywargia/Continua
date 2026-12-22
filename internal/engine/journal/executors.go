@@ -144,15 +144,6 @@ func (r reader) PassExecutor(ctx context.Context, projectID uuid.UUID, passID st
 	return executorFromRow(&row)
 }
 
-// PassRuns returns the runs of the project that the last MCP sessions of the pass joined.
-func (r reader) PassRuns(ctx context.Context, projectID uuid.UUID, passID string) ([]uuid.UUID, error) {
-	runs, err := r.q.ListPassRuns(ctx, enginesqlite.ListPassRunsParams{ProjectID: projectID, PassID: &passID})
-	if err != nil {
-		return nil, fmt.Errorf("list the runs of pass %q: %w", passID, err)
-	}
-	return runs, nil
-}
-
 // Executor returns the executor with this id.
 func (s *Store) Executor(ctx context.Context, id string) (Executor, error) {
 	return read(ctx, s, fmt.Errorf("executor %q: %w", id, ErrNotFound), func(r reader) (Executor, error) {

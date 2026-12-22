@@ -1271,7 +1271,7 @@ func TestWrapACancelledReplayAndAnotherOpenSession(t *testing.T) {
 			one.send(`{"jsonrpc":"2.0","id":9,"method":"ping"}`)
 			one.next()
 			answer := proxy.release
-			held, release := proxy.hold(":complete")
+			held, release := proxy.holdComplete()
 			close(answer)
 			<-held
 			write()
@@ -1388,7 +1388,7 @@ func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
 		t.Run(fmt.Sprintf("the result waits for continua, which has it %t", recorded), func(t *testing.T) {
 			t.Parallel()
 			proxy, one, two, args, path, release := sessions(t)
-			held, goOn := proxy.hold(":complete")
+			held, goOn := proxy.holdComplete()
 			proxy.mu.Lock()
 			proxy.after = recorded
 			proxy.mu.Unlock()
@@ -1408,7 +1408,7 @@ func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
 	t.Run("the result waits for continua, one session", func(t *testing.T) {
 		t.Parallel()
 		proxy, one, _, args, path, release := sessions(t)
-		held, goOn := proxy.hold(":complete")
+		held, goOn := proxy.holdComplete()
 		release()
 		<-held
 		one.send(cancelled)
@@ -1440,6 +1440,20 @@ func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
 			newWrite(t, next, 3, args, path)
 		})
 	}
+	// Continua does not get the result in time, so the agent gets it first, and cancels the call then.
+	t.Run("the cancel comes before continua has the result, one session", func(t *testing.T) {
+		t.Parallel()
+		proxy, one, _, args, path, release := sessions(t)
+		_, goOn := proxy.holdComplete()
+		release()
+		assert.Equal(t, "appended one", one.nextResult(1, false))
+		one.send(cancelled)
+		one.call(2, "append_line", args)
+		time.Sleep(300 * time.Millisecond)
+		close(goOn)
+		assert.Equal(t, "appended one", one.nextRecorded(2))
+		newWrite(t, one, 3, args, path)
+	})
 	t.Run("the agent wants two writes", func(t *testing.T) {
 		t.Parallel()
 		_, one, two, args, path, release := sessions(t)
@@ -1533,11 +1547,11 @@ func newContinuaProxy(t *testing.T, server string) *continuaProxy {
 	return p
 }
 
-// hold holds the next request whose path ends with suffix, before the server gets it.
-func (p *continuaProxy) hold(suffix string) (held <-chan struct{}, release chan<- struct{}) {
+// holdComplete holds the next record of the end of a call, before the server gets it.
+func (p *continuaProxy) holdComplete() (held <-chan struct{}, release chan<- struct{}) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.stop, p.after, p.held, p.release = suffix, false, make(chan struct{}), make(chan struct{})
+	p.stop, p.after, p.held, p.release = ":complete", false, make(chan struct{}), make(chan struct{})
 	return p.held, p.release
 }
 

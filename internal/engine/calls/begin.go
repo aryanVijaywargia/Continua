@@ -29,8 +29,11 @@ type beginning struct {
 	// lost is true after the wait for a session that is gone, and did not say whether the agent
 	// got its answer (unread).
 	lost bool
-	// arrived is when the server got the begin.
-	arrived time.Time
+	// arrived is when the server got the begin, and heldSince when it first waited for the word of a
+	// session whose equal call just ended (justEnded), or zero.
+	arrived, heldSince time.Time
+	// moved is the run that has the outcome for the call, or nil. The call belongs there.
+	moved *uuid.UUID
 	// again is true when the caller sent the begin before (repeated).
 	again bool
 	// diverged is true when the call missed the replay set of its run and runs anyway.
@@ -148,7 +151,7 @@ func (b *beginning) answerHolder(ctx context.Context, st *journal.Step) (Answer,
 		return Answer{}, b.reused()
 	}
 	a, err := b.answerFor(ctx, st)
-	if err != nil || a.Action != ActionReplay || !st.Resumed {
+	if err != nil || a.Action != ActionReplay && !a.Recorded || !st.Resumed {
 		return a, err
 	}
 	// The pass was owed the outcome when it was denied for the step: the answer says so again.
@@ -157,7 +160,7 @@ func (b *beginning) answerHolder(ctx context.Context, st *journal.Step) (Answer,
 		return Answer{}, err
 	}
 	if slices.ContainsFunc(denied, func(d journal.Step) bool { return d.Seq == st.Seq }) {
-		a.Reason = recorded
+		b.repeats(&a)
 	}
 	return a, nil
 }
@@ -331,7 +334,21 @@ func (b *beginning) leaving() error {
 }
 
 // recorded tells the agent that its call did not run: it can have wanted a new one.
-const recorded = "This call did not run. This is the recorded result of an earlier equal call."
+const (
+	recorded      = "This call did not run. This is the recorded result of an earlier equal call."
+	recordedError = "This call did not run. This is the recorded error of an earlier equal call: "
+)
+
+// repeats says in the answer that its outcome is the one of an earlier call. An SDK program gets a
+// recorded error as it is.
+func (b *beginning) repeats(a *Answer) {
+	switch {
+	case a.Action == ActionReplay:
+		a.Reason = recorded
+	case a.Recorded && b.call.Kind == journal.StepKindMCP:
+		a.Reason = recordedError + a.Reason
+	}
+}
 
 // owed gives the call the outcome of a step for which the pass was denied, or whose answer
 // it did not get: the agent makes the call again, and counts it as another occurrence. The
@@ -345,9 +362,7 @@ func (b *beginning) owed(ctx context.Context) (a Answer, found bool, err error) 
 	for i := range steps {
 		if st := &steps[i]; b.sameCall(st) && b.sameArgs(st) && leavesOutcome(st) {
 			a, err := b.resume(ctx, st)
-			if a.Action == ActionReplay {
-				a.Reason = recorded
-			}
+			b.repeats(&a)
 			return a, true, err
 		}
 	}
@@ -486,9 +501,6 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 	if err != nil {
 		return Answer{}, false, err
 	}
-	if err := b.openInOtherRuns(ctx); err != nil {
-		return Answer{}, false, err
-	}
 	for i := range open {
 		st := &open[i]
 		switch {
@@ -510,6 +522,9 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 	if b.call.StepName == nil {
 		if a, found, err := b.unread(ctx); found || err != nil {
 			return a, found, err
+		}
+		if err := b.inOtherRuns(ctx); b.moved != nil || err != nil {
+			return Answer{}, true, err
 		}
 		if err := b.justEnded(ctx, b.lookup); err != nil {
 			return Answer{}, false, err
@@ -552,7 +567,7 @@ func (b *beginning) cancelled(ctx context.Context, st *journal.Step) (bool, erro
 // run, or in another run of the pass.
 func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) error {
 	now := b.tx.Now()
-	if now.Sub(b.arrived) >= unreadWait {
+	if !b.heldSince.IsZero() && now.Sub(b.heldSince) >= unreadWait {
 		return nil
 	}
 	last, err := b.tx.LastOutcomes(ctx, lookup, now.Add(-leaveWait))
@@ -572,22 +587,43 @@ func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) err
 	return nil
 }
 
-// openInOtherRuns looks for equal writes of the sessions of the pass that are in another run:
-// each session can have its own, for the trace of its first call. Once the agent cancelled such a
-// write, the call joins its run (resolveRun rule 3). But the word of that can be on its way, so the
-// call waits as it does for a write of its own run: for one that runs (live), that just ended, or
-// whose recorded outcome is on its way to the agent.
-func (b *beginning) openInOtherRuns(ctx context.Context) error {
-	if b.call.StepName != nil {
-		return nil
+// inOtherRuns looks for equal writes of the other sessions of the pass in other runs: each session
+// can have its own, for the trace of its first call. Once the agent cancelled such a write, the
+// call joins its run (resolveRun rule 3). But the word of that can be on its way, so the call waits
+// as it does for a write of its own run: for one that runs (live), that just ended, or whose
+// recorded outcome is on its way to the agent. It moves to the run of an outcome that is lost
+// (moved).
+func (b *beginning) inOtherRuns(ctx context.Context) error {
+	if b.call.named {
+		return nil // the caller says which run the call belongs to
 	}
-	runs, err := b.tx.PassRuns(ctx, b.run.ProjectID, b.call.PassID)
+	unread, err := b.tx.UnreadStepsOfOtherRuns(ctx, b.run.ProjectID, b.run.ID, b.call.PassID)
+	if err != nil {
+		return err
+	}
+	for i := range unread {
+		st := &unread[i]
+		if waits, lost, err := b.unreadStep(st); err != nil {
+			return err
+		} else if waits {
+			return unreadError{executorID: *st.ExecutorID}
+		} else if lost {
+			b.moved = &st.RunID
+			if err := b.tx.DenyCall(ctx, st, *st.ClientCallID, *st.PassID); err != nil {
+				return err
+			}
+			return b.tx.DropUnreadAnswer(ctx, st, *st.ClientCallID)
+		}
+	}
+	runs, err := b.tx.OtherRunsOfCall(ctx, b.lookup)
 	if err != nil {
 		return err
 	}
 	for _, runID := range runs {
-		if runID == b.run.ID {
+		if _, err := projectRun(ctx, b.tx, b.run.ProjectID, runID); errors.Is(err, journal.ErrNotFound) {
 			continue
+		} else if err != nil {
+			return err
 		}
 		lookup := *b.lookup
 		lookup.RunID = runID
@@ -597,24 +633,11 @@ func (b *beginning) openInOtherRuns(ctx context.Context) error {
 		}
 		for i := range open {
 			st := &open[i]
-			if b.sameCall(st) && st.Status == journal.StepStatusRunning && equal(st.PassID, &b.call.PassID) &&
-				st.ExecutorID != nil && *st.ExecutorID != b.call.ExecutorID {
-				b.live = append(b.live, *st.ExecutorID)
-			}
-		}
-		unread, err := b.tx.UnreadSteps(ctx, runID, b.call.PassID)
-		if err != nil {
-			return err
-		}
-		for i := range unread {
-			st := &unread[i]
-			if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) {
+			if !b.sameCall(st) || st.Status != journal.StepStatusRunning || !equal(st.PassID, &b.call.PassID) || st.ExecutorID == nil {
 				continue
 			}
-			if gone, err := b.gone(*st.ExecutorID); err != nil {
+			if _, err := b.gone(*st.ExecutorID); err != nil {
 				return err
-			} else if !gone || !b.lost {
-				return unreadError{executorID: *st.ExecutorID}
 			}
 		}
 		if err := b.justEnded(ctx, &lookup); err != nil {
@@ -642,22 +665,32 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 	}
 	for i := range steps {
 		st := &steps[i]
-		// A session answers its calls itself, so it knows what became of an equal one.
-		if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) {
-			continue
-		}
-		if gone, err := b.gone(*st.ExecutorID); err != nil {
+		waits, lost, err := b.unreadStep(st)
+		switch {
+		case err != nil:
 			return Answer{}, false, err
-		} else if !gone || !b.lost {
+		case waits:
 			return Answer{}, false, unreadError{executorID: *st.ExecutorID}
+		case lost:
+			a, err := b.resume(ctx, st)
+			b.repeats(&a)
+			return a, true, err
 		}
-		a, err := b.resume(ctx, st)
-		if a.Action == ActionReplay {
-			a.Reason = recorded
-		}
-		return a, true, err
 	}
 	return Answer{}, false, nil
+}
+
+// unreadStep reports whether the call waits for the session that has the recorded outcome of the
+// step, or gets the outcome because that session is lost. Neither is true for another call, and for
+// one of the own session: a session answers its calls itself, so it knows what became of an equal
+// one.
+func (b *beginning) unreadStep(st *journal.Step) (waits, lost bool, err error) {
+	if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) {
+		return false, false, nil
+	}
+	gone, err := b.gone(*st.ExecutorID)
+	lost = gone && b.lost
+	return err == nil && !lost, lost, err
 }
 
 // deniedForName returns a step with the name of the call for which the pass was denied, while

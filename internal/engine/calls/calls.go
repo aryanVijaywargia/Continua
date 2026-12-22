@@ -193,6 +193,8 @@ type newCall struct {
 	span     journal.SpanPayload
 	// unsettled is true when resolveRun found the run by an unsettled equal call.
 	unsettled bool
+	// named is true when the caller named the run of the call: it is no other one.
+	named bool
 	// unbound is true when nothing named the run of the call: resolveRun found it by the
 	// trace or the connection, or made it. An armed replay holds its writes (armed).
 	unbound bool
@@ -233,7 +235,8 @@ func (c *newCall) inRun(ctx context.Context, tx *journal.Tx, run *journal.Run) (
 func Begin(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, c *Call,
 ) (Answer, error) {
-	return begin(ctx, engine, c, func(ctx context.Context, tx *journal.Tx, _ *newCall) (journal.Run, error) {
+	return begin(ctx, engine, c, func(ctx context.Context, tx *journal.Tx, c *newCall) (journal.Run, error) {
+		c.named = true
 		return projectRun(ctx, tx, projectID, runID)
 	})
 }
@@ -329,6 +332,7 @@ func begin(
 	var unreadSince time.Time
 	lost := false
 	var justEnded endedError
+	var heldSince time.Time
 	arrived := time.Now()
 	for {
 		// Not in the transaction, which the marking of a dead executor's steps waits for.
@@ -371,8 +375,12 @@ func begin(
 				return err
 			}
 			b := newBeginning(tx, engine, &run, keyed, waited)
-			b.lost, b.arrived = lost, arrived
+			b.lost, b.arrived, b.heldSince = lost, arrived, heldSince
 			answer, err = b.answer(ctx)
+			if err == nil && b.moved != nil {
+				changed = &RunChangedError{RunID: *b.moved}
+				return nil
+			}
 			// A begin that comes again, maybe late, tells nothing new about what the agent has.
 			if err != nil || b.again || !b.tellsRead(&answer) {
 				return err
@@ -394,6 +402,9 @@ func begin(
 			continue
 		}
 		if errors.As(err, &justEnded) {
+			if heldSince.IsZero() {
+				heldSince = time.Now()
+			}
 			if err := sleep(ctx, time.Until(justEnded.until)); err != nil {
 				return Answer{}, err
 			}

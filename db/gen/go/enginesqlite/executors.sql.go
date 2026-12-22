@@ -108,45 +108,6 @@ func (q *Queries) GetRunHolder(ctx context.Context, runID *uuid.UUID) (EngineExe
 	return i, err
 }
 
-const listPassRuns = `-- name: ListPassRuns :many
-SELECT engine_runs.id FROM engine_runs
-WHERE engine_runs.project_id = ?1
-  AND engine_runs.id IN (
-      SELECT engine_executors.run_id FROM engine_executors
-      WHERE engine_executors.pass_id = ?2
-      ORDER BY engine_executors.updated_at DESC
-      LIMIT 200)
-`
-
-type ListPassRunsParams struct {
-	ProjectID uuid.UUID
-	PassID    *string
-}
-
-// The runs of the project that the last 200 MCP sessions of the pass joined.
-func (q *Queries) ListPassRuns(ctx context.Context, arg ListPassRunsParams) ([]uuid.UUID, error) {
-	rows, err := q.query(ctx, q.listPassRunsStmt, listPassRuns, arg.ProjectID, arg.PassID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const registerExecutor = `-- name: RegisterExecutor :one
 INSERT INTO engine_executors (
     executor_id, kind, server, upstream_argv, upstream_url, upstream_sha256, cwd, pid_chain,

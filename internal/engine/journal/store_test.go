@@ -502,7 +502,8 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		{"ListLastOutcomes :many", []string{
 			"SEARCH last USING INDEX idx_engine_steps_outcome (run_id=? AND pass_id=? AND args_hash=? AND tool=? AND step_name=?)",
 		}},
-		{"GetPassCall :one", []string{passCalls + " AND args_hash=?)"}},
+		{"GetPassCall :one", []string{"SEARCH engine_pass_calls USING COVERING INDEX idx_engine_pass_calls_pass (pass_id=? AND called=? AND args_hash=? AND run_id=? AND began=?)"}},
+		{"ListOtherRunsOfCall :many", []string{"idx_engine_pass_calls_pass (pass_id=? AND called=? AND args_hash=?)"}},
 		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
 		{"ListStepsOfCall :many", []string{steps + "idx_engine_steps_call (client_call_id=? AND executor_id=?)"}},
 	} {

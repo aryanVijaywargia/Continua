@@ -413,8 +413,8 @@ func (s *shim) fromAgent(line []byte) {
 	case methodCancelled:
 		if c := s.openCall(m.cancelledKey()); c != nil {
 			sent, late := c.cancelSent()
-			if st := c.outcomeGiven(); late && st != nil {
-				s.crossed(c, st)
+			if given := c.takenBack(); late && given != nil {
+				s.crossed(c, given)
 			}
 			if !sent {
 				return // the upstream does not know the request

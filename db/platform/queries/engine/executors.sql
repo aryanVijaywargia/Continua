@@ -45,13 +45,3 @@ WHERE engine_executors.pass_id = sqlc.arg(pass_id) AND engine_runs.project_id = 
   AND engine_executors.run_binding IN ('context', 'connection')
 ORDER BY engine_executors.updated_at DESC
 LIMIT 1;
-
--- name: ListPassRuns :many
--- The runs of the project that the last 200 MCP sessions of the pass joined.
-SELECT engine_runs.id FROM engine_runs
-WHERE engine_runs.project_id = sqlc.arg(project_id)
-  AND engine_runs.id IN (
-      SELECT engine_executors.run_id FROM engine_executors
-      WHERE engine_executors.pass_id = sqlc.arg(pass_id)
-      ORDER BY engine_executors.updated_at DESC
-      LIMIT 200);

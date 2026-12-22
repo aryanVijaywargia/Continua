@@ -17,6 +17,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/supervisor"
 )
 
 // life is one agent process, which can open many MCP sessions in the fixed run of f, or
@@ -597,7 +598,7 @@ func TestTheWaitAfterEqualWrites(t *testing.T) {
 			start := time.Now()
 			_, answer := two.call(`{}`, nil)
 			assert.Equal(t, calls.ActionExecute, answer.Action)
-			assert.Less(t, time.Since(start), 1300*time.Millisecond)
+			assert.Less(t, time.Since(start), 1550*time.Millisecond)
 			time.Sleep(10 * time.Second)
 		})
 	})
@@ -618,6 +619,102 @@ func TestTheWaitAfterEqualWrites(t *testing.T) {
 			assert.Equal(t, calls.ActionReplay, again.Action)
 			assert.JSONEq(t, `"slow"`, string(again.Value))
 		})
+	})
+}
+
+// One session gets a recorded result, and is killed before continua knows whether the agent has it.
+// The agent makes the call again in a session with another run, and gets the result. After that
+// nothing waits any more.
+func TestALostAnswerInAnotherRun(t *testing.T) {
+	t.Parallel()
+	for _, failed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("an error %t", failed), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				time.Sleep(time.Second)
+				agent := f.agentLife("agent")
+				agent.unfixed = true
+				zero, one, two := agent.connect(t), agent.connect(t), agent.connect(t)
+				two.call(`{"other":1}`, traced(2))
+				call, answer := zero.call(`{}`, traced(1))
+				yes, refused := true, "refused"
+				end := calls.Completion{Result: json.RawMessage(`"once"`), Undelivered: &yes}
+				if failed {
+					end = calls.Completion{Error: &refused, Undelivered: &yes}
+				}
+				zero.end(call, &answer, end)
+				time.Sleep(5 * time.Second)
+				_, answer = one.call(`{}`, traced(1))
+				one.die()
+				call, again := two.call(`{}`, traced(2))
+				assert.Equal(t, answer.Step.Seq, again.Step.Seq)
+				if failed {
+					assert.True(t, again.Recorded)
+					assert.Equal(t, "This call did not run. This is the recorded error of an earlier equal call: refused", again.Reason)
+				} else {
+					assert.Equal(t, calls.ActionReplay, again.Action)
+					assert.NotEmpty(t, again.Reason)
+				}
+				two.got(call, &again)
+				time.Sleep(time.Second)
+				start := time.Now()
+				_, answer = two.call(`{}`, traced(2))
+				assert.Equal(t, calls.ActionExecute, answer.Action)
+				assert.Zero(t, time.Since(start))
+			})
+		})
+	}
+}
+
+// The connection of a session moves to the run of a trace while its write runs in the first run.
+// The agent cancels that write, and makes it again in another session before continua knows.
+func TestACancelledWriteInARunThatItsSessionLeft(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		time.Sleep(time.Second)
+		agent := f.agentLife("agent")
+		agent.unfixed = true
+		one, two := agent.connect(t), agent.connect(t)
+		call, answer := one.call(`{}`, nil)
+		_, moved := one.call(`{"other":1}`, traced(1))
+		require.NotEqual(t, answer.Step.RunID, moved.Step.RunID)
+		time.Sleep(time.Second)
+		yes := true
+		time.AfterFunc(50*time.Millisecond, func() { one.end(call, &answer, calls.Completion{Undelivered: &yes}) })
+		time.AfterFunc(400*time.Millisecond, func() {
+			one.end(call, &answer, calls.Completion{Result: json.RawMessage(`"once"`), Undelivered: &yes})
+		})
+		_, again := two.call(`{}`, nil)
+		assert.Equal(t, calls.ActionReplay, again.Action)
+		time.Sleep(time.Second)
+	})
+}
+
+// After a restart of the server nobody knows whether the session of a write in another run still
+// lives. An equal write waits for that without a busy loop, in which the time of this test would
+// stand still.
+func TestAWriteInAnotherRunAfterARestart(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		time.Sleep(time.Second)
+		agent := f.agentLife("agent")
+		agent.unfixed = true
+		one, two := agent.connect(t), agent.connect(t)
+		one.call(`{}`, traced(1))
+		two.call(`{"other":1}`, traced(2))
+		f.engine.Close()
+		f.engine = supervisor.New(f.db, 3*time.Second)
+		t.Cleanup(f.engine.Close)
+		detach, err := f.engine.Attach(context.Background(), two.id)
+		require.NoError(t, err)
+		t.Cleanup(detach)
+		start := time.Now()
+		_, again := two.call(`{}`, traced(2))
+		assert.Equal(t, calls.ActionWait, again.Action, "the first session is gone, and its write is in doubt")
+		assert.InDelta(t, 3*time.Second, time.Since(start), float64(100*time.Millisecond))
 	})
 }
 
@@ -955,7 +1052,7 @@ type sessionMode struct {
 	unfixed, lost bool
 	// cancel lets the agent cancel a write that runs, and make it again in any session.
 	cancel bool
-	// runs gives each session a run of its own, by a trace on all its calls.
+	// runs gives each session a trace of its own on its first call, and on some later ones.
 	runs bool
 }
 
@@ -997,8 +1094,9 @@ type session struct {
 	// held is when the server has the ends of the cancelled calls: until then the shim makes no
 	// other call.
 	held time.Time
-	// trace is nil, or on each call of the session.
-	trace *calls.TraceContext
+	// trace is nil, or on some calls of the session.
+	trace  *calls.TraceContext
+	called bool
 }
 
 // flyingCall is a call without an answer for its agent.
@@ -1190,7 +1288,11 @@ func (m *sessionModel) call(a *sessionAgent) {
 		key = "1"
 	}
 	s := m.session(a)
-	tc := s.trace
+	var tc *calls.TraceContext
+	if s.trace != nil && (!s.called || m.chance(2)) {
+		tc = s.trace
+	}
+	s.called = true
 	if m.mode.traces && (!a.called || m.chance(3)) {
 		tc = a.trace
 	}

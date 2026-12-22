@@ -243,6 +243,15 @@ INSERT INTO engine_pass_calls (run_id, pass_id, called, began, args_hash, seq)
 VALUES (sqlc.arg(run_id), sqlc.arg(pass_id), sqlc.arg(called), sqlc.arg(began), sqlc.arg(args_hash), sqlc.arg(seq))
 ON CONFLICT DO NOTHING;
 
+-- name: ListOtherRunsOfCall :many
+-- The newest other runs in which the pass began an equal call.
+SELECT engine_pass_calls.run_id FROM engine_pass_calls
+WHERE engine_pass_calls.pass_id = sqlc.arg(pass_id) AND engine_pass_calls.called = sqlc.arg(called)
+  AND engine_pass_calls.args_hash = sqlc.arg(args_hash) AND engine_pass_calls.began = 1
+  AND engine_pass_calls.run_id <> sqlc.arg(run_id)
+ORDER BY engine_pass_calls.run_id DESC
+LIMIT 20;
+
 -- name: DeletePassCall :exec
 DELETE FROM engine_pass_calls
 WHERE run_id = sqlc.arg(run_id) AND pass_id = sqlc.arg(pass_id) AND called = sqlc.arg(called)
@@ -383,3 +392,14 @@ JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engi
 WHERE engine_unread_answers.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
   AND engine_steps.client_call_id = engine_unread_answers.client_call_id
 ORDER BY engine_steps.seq;
+
+-- name: ListUnreadStepsOfOtherRuns :many
+-- ListUnreadSteps in the other runs of the project. The table has few rows: one for each recorded
+-- result that is on its way to an agent.
+SELECT engine_steps.* FROM engine_unread_answers
+JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+JOIN engine_runs ON engine_runs.id = engine_unread_answers.run_id
+WHERE engine_runs.project_id = sqlc.arg(project_id) AND engine_runs.id <> sqlc.arg(run_id)
+  AND engine_steps.pass_id = sqlc.arg(pass_id)
+  AND engine_steps.client_call_id = engine_unread_answers.client_call_id
+ORDER BY engine_steps.run_id, engine_steps.seq;

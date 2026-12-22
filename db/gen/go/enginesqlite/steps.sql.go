@@ -1141,6 +1141,51 @@ func (q *Queries) ListOpenWrites(ctx context.Context, arg ListOpenWritesParams) 
 	return items, nil
 }
 
+const listOtherRunsOfCall = `-- name: ListOtherRunsOfCall :many
+SELECT engine_pass_calls.run_id FROM engine_pass_calls
+WHERE engine_pass_calls.pass_id = ?1 AND engine_pass_calls.called = ?2
+  AND engine_pass_calls.args_hash = ?3 AND engine_pass_calls.began = 1
+  AND engine_pass_calls.run_id <> ?4
+ORDER BY engine_pass_calls.run_id DESC
+LIMIT 20
+`
+
+type ListOtherRunsOfCallParams struct {
+	PassID   string
+	Called   string
+	ArgsHash string
+	RunID    uuid.UUID
+}
+
+// The newest other runs in which the pass began an equal call.
+func (q *Queries) ListOtherRunsOfCall(ctx context.Context, arg ListOtherRunsOfCallParams) ([]uuid.UUID, error) {
+	rows, err := q.query(ctx, q.listOtherRunsOfCallStmt, listOtherRunsOfCall,
+		arg.PassID,
+		arg.Called,
+		arg.ArgsHash,
+		arg.RunID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var run_id uuid.UUID
+		if err := rows.Scan(&run_id); err != nil {
+			return nil, err
+		}
+		items = append(items, run_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReplayCandidates = `-- name: ListReplayCandidates :many
 SELECT engine_steps.seq FROM engine_steps
 WHERE engine_steps.run_id = ?1 AND engine_steps.seq <= ?2
@@ -1640,6 +1685,83 @@ type ListUnreadStepsParams struct {
 // The steps whose recorded result a call of the pass got, when its agent may not have it yet.
 func (q *Queries) ListUnreadSteps(ctx context.Context, arg ListUnreadStepsParams) ([]EngineStep, error) {
 	rows, err := q.query(ctx, q.listUnreadStepsStmt, listUnreadSteps, arg.RunID, arg.PassID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineStep{}
+	for rows.Next() {
+		var i EngineStep
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Seq,
+			&i.StepKey,
+			&i.PassID,
+			&i.Occurrence,
+			&i.Kind,
+			&i.Server,
+			&i.Tool,
+			&i.StepName,
+			&i.ArgsHash,
+			&i.Effect,
+			&i.Status,
+			&i.InputRef,
+			&i.EffectiveInputRef,
+			&i.OutputRef,
+			&i.IsError,
+			&i.Error,
+			&i.Attempt,
+			&i.ClientCallID,
+			&i.JsonrpcID,
+			&i.ExecutorID,
+			&i.SourceRunID,
+			&i.SourceSeq,
+			&i.Resumed,
+			&i.Diverged,
+			&i.GateID,
+			&i.CompensatesSeq,
+			&i.CompletionOrder,
+			&i.UndoState,
+			&i.UndoSpec,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.SpanID,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnreadStepsOfOtherRuns = `-- name: ListUnreadStepsOfOtherRuns :many
+SELECT engine_steps.run_id, engine_steps.seq, engine_steps.step_key, engine_steps.pass_id, engine_steps.occurrence, engine_steps.kind, engine_steps.server, engine_steps.tool, engine_steps.step_name, engine_steps.args_hash, engine_steps.effect, engine_steps.status, engine_steps.input_ref, engine_steps.effective_input_ref, engine_steps.output_ref, engine_steps.is_error, engine_steps.error, engine_steps.attempt, engine_steps.client_call_id, engine_steps.jsonrpc_id, engine_steps.executor_id, engine_steps.source_run_id, engine_steps.source_seq, engine_steps.resumed, engine_steps.diverged, engine_steps.gate_id, engine_steps.compensates_seq, engine_steps.completion_order, engine_steps.undo_state, engine_steps.undo_spec, engine_steps.policy_version, engine_steps.policy_rule, engine_steps.span_id, engine_steps.started_at, engine_steps.ended_at FROM engine_unread_answers
+JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+JOIN engine_runs ON engine_runs.id = engine_unread_answers.run_id
+WHERE engine_runs.project_id = ?1 AND engine_runs.id <> ?2
+  AND engine_steps.pass_id = ?3
+  AND engine_steps.client_call_id = engine_unread_answers.client_call_id
+ORDER BY engine_steps.run_id, engine_steps.seq
+`
+
+type ListUnreadStepsOfOtherRunsParams struct {
+	ProjectID uuid.UUID
+	RunID     uuid.UUID
+	PassID    *string
+}
+
+// ListUnreadSteps in the other runs of the project. The table has few rows: one for each recorded
+// result that is on its way to an agent.
+func (q *Queries) ListUnreadStepsOfOtherRuns(ctx context.Context, arg ListUnreadStepsOfOtherRunsParams) ([]EngineStep, error) {
+	rows, err := q.query(ctx, q.listUnreadStepsOfOtherRunsStmt, listUnreadStepsOfOtherRuns, arg.ProjectID, arg.RunID, arg.PassID)
 	if err != nil {
 		return nil, err
 	}

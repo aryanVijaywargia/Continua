@@ -250,12 +250,15 @@ Some clients give an MCP server only a few variables of their environment, so se
   a write that runs, and makes it again in another session, that call waits too. It gets the
   result, or after about a second the answer that the write may have run.
   An equal write that the agent did not cancel runs, after a wait of about 250 milliseconds, or
-  up to about a second when several equal writes end one after another. A cancellation that comes
-  up to 2 seconds after the answer counts as well, because the two can cross: the next equal call
-  gets the result again, with a note that it did not run. So does the next equal call after a
-  session with a recorded result is killed before Continua knows that the agent has it. The `/mcp/`
-  front, and `continua mcp wrap` on Windows, do not know which sessions belong to one agent, so
-  there an equal write of another session does not wait.
+  up to about a second when several equal writes end one after another.
+  A cancellation can cross the answer. One that comes up to 2 seconds after the answer still
+  counts: the next equal call gets the result again, with a note that it did not run. In another
+  session this is sure only in the first 250 milliseconds after the end of the write, or once
+  Continua has the cancellation.
+  When a session with a recorded result is killed before Continua knows that the agent has it, the
+  next equal call gets that result too, with the note.
+  The `/mcp/` front, and `continua mcp wrap` on Windows, do not know which sessions belong to one
+  agent, so there an equal write of another session does not wait.
 - **The end of the agent.** The calls that run are `in_doubt` at once, so the next agent on the
   same run does not repeat them. The command waits up to 30 seconds for their results and
   records them. It also withdraws the calls that have no answer from Continua yet. So when

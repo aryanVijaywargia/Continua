@@ -409,6 +409,22 @@ func (t *Tx) KeepPassCall(ctx context.Context, c *PassCall, st *Step, began bool
 	return nil
 }
 
+// OtherRunsOfCall returns the newest runs, of any project and without the run of the call, in which
+// the pass began an equal call.
+func (r reader) OtherRunsOfCall(ctx context.Context, c *PassCall) ([]uuid.UUID, error) {
+	called, err := c.called()
+	if err != nil {
+		return nil, err
+	}
+	runs, err := r.q.ListOtherRunsOfCall(ctx, enginesqlite.ListOtherRunsOfCallParams{
+		RunID: c.RunID, PassID: c.PassID, Called: called, ArgsHash: c.ArgsHash,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the other runs of %q of pass %q: %w", c.Key, c.PassID, err)
+	}
+	return runs, nil
+}
+
 // DropPassCall takes back what KeepPassCall recorded for the pass: for began, of a step that it
 // began and then abandoned, and otherwise of a step whose own call came after all. It changes
 // nothing when there is no such record.
@@ -654,6 +670,17 @@ func (r reader) UnreadSteps(ctx context.Context, runID uuid.UUID, passID string)
 	rows, err := r.q.ListUnreadSteps(ctx, enginesqlite.ListUnreadStepsParams{RunID: runID, PassID: &passID})
 	if err != nil {
 		return nil, fmt.Errorf("list the unread answers of pass %q in run %s: %w", passID, runID, err)
+	}
+	return stepsFromRows(rows)
+}
+
+// UnreadStepsOfOtherRuns is UnreadSteps for the other runs of the project.
+func (r reader) UnreadStepsOfOtherRuns(ctx context.Context, projectID, runID uuid.UUID, passID string) ([]Step, error) {
+	rows, err := r.q.ListUnreadStepsOfOtherRuns(ctx, enginesqlite.ListUnreadStepsOfOtherRunsParams{
+		ProjectID: projectID, RunID: runID, PassID: &passID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the unread answers of pass %q outside of run %s: %w", passID, runID, err)
 	}
 	return stepsFromRows(rows)
 }

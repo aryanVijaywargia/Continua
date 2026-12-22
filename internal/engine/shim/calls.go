@@ -50,9 +50,10 @@ type call struct {
 	sent, cancelled bool
 	// delivered is true once an outcome that continua has goes to the agent.
 	delivered bool
-	// step is nil for a call that the journal does not have. given is the step whose outcome the
-	// agent gets.
-	step, given *step
+	// step is nil for a call that the journal does not have. given records again that the call has
+	// the outcome that the agent gets, and that the agent does not get it after all.
+	step  *step
+	given func(ctx context.Context) error
 	// answer is the answer that the agent gets, once it is known, and source where it is from.
 	// repeated is true when an equal call was denied before the answer (awaitEqual).
 	answer   []byte
@@ -86,17 +87,18 @@ func (c *call) cancelSent() (sent, late bool) {
 	return c.sent, false
 }
 
-// deliver reports whether the outcome of the step still goes to the agent as the end of the call:
-// the agent did not cancel the call, and is not gone.
-func (c *call) deliver(attached context.Context, st *step) bool {
+// deliver reports whether the outcome of the call still goes to the agent: the agent did not cancel
+// the call, and is not gone. given records later that the agent did not get it.
+func (c *call) deliver(attached context.Context, given func(ctx context.Context) error) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.delivered, c.given = !c.cancelled && attached.Err() == nil, st
+	c.delivered, c.given = !c.cancelled && attached.Err() == nil, given
 	return c.delivered
 }
 
-// outcomeGiven returns the step whose outcome goes to the agent as the end of the call, or nil.
-func (c *call) outcomeGiven() *step {
+// takenBack returns how to record that the agent did not get the outcome that went to it, or nil
+// for a call without one.
+func (c *call) takenBack() func(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.delivered {
@@ -360,7 +362,7 @@ func (s *shim) finish(c *call) {
 			delete(s.ending, id)
 		}
 	}
-	if c.outcomeGiven() == nil {
+	if c.takenBack() == nil {
 		forget()
 		return
 	}
@@ -601,7 +603,8 @@ func (s *shim) drop(c *call) {
 // the one of this pass that the agent did not get: a result, or the error of a call that failed.
 func (s *shim) replay(c *call, answer *beginAnswer) {
 	recorded := &step{run: answer.RunId, seq: answer.Seq}
-	if !c.deliver(s.attached, recorded) {
+	given := func(ctx context.Context) error { return s.client.giveBack(ctx, recorded, c.begun.id) }
+	if !c.deliver(s.attached, given) {
 		s.passes.keep(c.begun, recorded)
 		s.giveBack(c.begun, recorded)
 		s.drop(c)
@@ -744,7 +747,7 @@ func (s *shim) answered(c *call, m *message) {
 		}
 		end.Error, end.OutcomeUnknown = &text, &malformed
 	}
-	s.settle(c, st, s.completion(c, st, end), m.line)
+	s.settle(c, s.completion(c, st, end), m.line)
 }
 
 // errorText is the JSON-RPC error of a response as text.
@@ -790,7 +793,7 @@ func (s *shim) failed(m *message, sent bool, cause error) {
 		return
 	}
 	unknown := true
-	s.settle(c, st, s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown}), answer)
+	s.settle(c, s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown}), answer)
 }
 
 // cutOff handles a request that the agent cancelled, and whose request to the upstream ended
@@ -821,13 +824,14 @@ func (s *shim) cutOff(m *message, sent bool) {
 func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) func(ctx context.Context, undelivered bool) error {
 	end.ClientCallId = c.request.ClientCallId
 	return func(ctx context.Context, undelivered bool) error {
+		end := *end // two attempts can be on their way
 		end.Undelivered = &undelivered
-		err := s.client.complete(ctx, st, end)
+		err := s.client.complete(ctx, st, &end)
 		var answered *apiError
 		if errors.As(err, &answered) && answered.status == http.StatusRequestEntityTooLarge {
 			text := "The call ran, and its result was too large to record."
 			end.Result, end.IsError, end.Error = nil, nil, &text
-			err = s.client.complete(ctx, st, end)
+			err = s.client.complete(ctx, st, &end)
 		}
 		return err
 	}
@@ -839,7 +843,7 @@ func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) 
 // answer or lost it, since a lost answer is recorded again. When the agent cancelled the call,
 // also while continua got its end, or after the denial of an equal call that came before this
 // end (awaitEqual), the next one gets this end from continua: it waits until continua has it.
-func (s *shim) settle(c *call, st *step, record func(ctx context.Context, undelivered bool) error, answer []byte) {
+func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool) error, answer []byte) {
 	release := s.passes.hold(c.key)
 	c.ends(answer, fromServer)
 	repeated := c.wasRepeated()
@@ -850,7 +854,8 @@ func (s *shim) settle(c *call, st *step, record func(ctx context.Context, undeli
 		undelivered := repeated || s.undelivered(c)
 		err := record(ctx, undelivered)
 		cancel()
-		changed := !c.deliver(s.attached, st) && !undelivered
+		given := func(ctx context.Context) error { return record(ctx, true) }
+		changed := !c.deliver(s.attached, given) && !undelivered
 		undelivered = undelivered || changed
 		if undelivered {
 			// The next equal call gets this end from continua.
@@ -950,12 +955,11 @@ func (s *shim) lost(c *call, record func(ctx context.Context, undelivered bool) 
 }
 
 // crossed handles a call that the agent cancelled while its answer was on the way to it. The agent
-// takes no answer to a call that it cancelled, so the next equal call gets the outcome of the step
-// from continua: it waits until continua knows.
-func (s *shim) crossed(c *call, st *step) {
-	s.lost(c, func(ctx context.Context, _ bool) error {
-		return s.client.cancelled(ctx, st, c.request.ClientCallId)
-	})
+// takes no answer to a call that it cancelled, so the next equal call gets the outcome from
+// continua. That call waits until continua has the outcome too: given sends it again, because the
+// first record of it can still be on its way.
+func (s *shim) crossed(c *call, given func(ctx context.Context) error) {
+	s.lost(c, func(ctx context.Context, _ bool) error { return given(ctx) })
 }
 
 // abandon records in the background that the call did not go upstream. A nil step has

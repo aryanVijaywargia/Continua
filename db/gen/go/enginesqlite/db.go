@@ -180,8 +180,8 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listOpenWritesStmt, err = db.PrepareContext(ctx, listOpenWrites); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOpenWrites: %w", err)
 	}
-	if q.listPassRunsStmt, err = db.PrepareContext(ctx, listPassRuns); err != nil {
-		return nil, fmt.Errorf("error preparing query ListPassRuns: %w", err)
+	if q.listOtherRunsOfCallStmt, err = db.PrepareContext(ctx, listOtherRunsOfCall); err != nil {
+		return nil, fmt.Errorf("error preparing query ListOtherRunsOfCall: %w", err)
 	}
 	if q.listReplayCandidatesStmt, err = db.PrepareContext(ctx, listReplayCandidates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListReplayCandidates: %w", err)
@@ -212,6 +212,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listUnreadStepsStmt, err = db.PrepareContext(ctx, listUnreadSteps); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUnreadSteps: %w", err)
+	}
+	if q.listUnreadStepsOfOtherRunsStmt, err = db.PrepareContext(ctx, listUnreadStepsOfOtherRuns); err != nil {
+		return nil, fmt.Errorf("error preparing query ListUnreadStepsOfOtherRuns: %w", err)
 	}
 	if q.listUnsettledCallsStmt, err = db.PrepareContext(ctx, listUnsettledCalls); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUnsettledCalls: %w", err)
@@ -529,9 +532,9 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listOpenWritesStmt: %w", cerr)
 		}
 	}
-	if q.listPassRunsStmt != nil {
-		if cerr := q.listPassRunsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listPassRunsStmt: %w", cerr)
+	if q.listOtherRunsOfCallStmt != nil {
+		if cerr := q.listOtherRunsOfCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listOtherRunsOfCallStmt: %w", cerr)
 		}
 	}
 	if q.listReplayCandidatesStmt != nil {
@@ -582,6 +585,11 @@ func (q *Queries) Close() error {
 	if q.listUnreadStepsStmt != nil {
 		if cerr := q.listUnreadStepsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listUnreadStepsStmt: %w", cerr)
+		}
+	}
+	if q.listUnreadStepsOfOtherRunsStmt != nil {
+		if cerr := q.listUnreadStepsOfOtherRunsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listUnreadStepsOfOtherRunsStmt: %w", cerr)
 		}
 	}
 	if q.listUnsettledCallsStmt != nil {
@@ -760,7 +768,7 @@ type Queries struct {
 	listGatesStmt                  *sql.Stmt
 	listLastOutcomesStmt           *sql.Stmt
 	listOpenWritesStmt             *sql.Stmt
-	listPassRunsStmt               *sql.Stmt
+	listOtherRunsOfCallStmt        *sql.Stmt
 	listReplayCandidatesStmt       *sql.Stmt
 	listRunGatesStmt               *sql.Stmt
 	listRunStepsStmt               *sql.Stmt
@@ -771,6 +779,7 @@ type Queries struct {
 	listStepsOfCallStmt            *sql.Stmt
 	listStepsOwedStmt              *sql.Stmt
 	listUnreadStepsStmt            *sql.Stmt
+	listUnreadStepsOfOtherRunsStmt *sql.Stmt
 	listUnsettledCallsStmt         *sql.Stmt
 	markStepsInDoubtStmt           *sql.Stmt
 	nextCompletionOrderStmt        *sql.Stmt
@@ -846,7 +855,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listGatesStmt:                  q.listGatesStmt,
 		listLastOutcomesStmt:           q.listLastOutcomesStmt,
 		listOpenWritesStmt:             q.listOpenWritesStmt,
-		listPassRunsStmt:               q.listPassRunsStmt,
+		listOtherRunsOfCallStmt:        q.listOtherRunsOfCallStmt,
 		listReplayCandidatesStmt:       q.listReplayCandidatesStmt,
 		listRunGatesStmt:               q.listRunGatesStmt,
 		listRunStepsStmt:               q.listRunStepsStmt,
@@ -857,6 +866,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listStepsOfCallStmt:            q.listStepsOfCallStmt,
 		listStepsOwedStmt:              q.listStepsOwedStmt,
 		listUnreadStepsStmt:            q.listUnreadStepsStmt,
+		listUnreadStepsOfOtherRunsStmt: q.listUnreadStepsOfOtherRunsStmt,
 		listUnsettledCallsStmt:         q.listUnsettledCallsStmt,
 		markStepsInDoubtStmt:           q.markStepsInDoubtStmt,
 		nextCompletionOrderStmt:        q.nextCompletionOrderStmt,
