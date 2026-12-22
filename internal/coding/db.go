@@ -226,11 +226,16 @@ func (db *DB) Permission(ctx context.Context) (*Permission, error) {
 // MayRead reports whether the user lets Continua read the sessions of any agent in a project, which
 // ProjectFolder returned.
 func (db *DB) MayRead(ctx context.Context, project string) (bool, error) {
+	return db.MayTell(ctx, repositoryID(db.folders.named(project)))
+}
+
+// MayTell is MayRead for the id of a project. What was read stays stored after the user took the
+// permission back, but an agent gets nothing of it.
+func (db *DB) MayTell(ctx context.Context, id string) (bool, error) {
 	permission, err := db.Permission(ctx)
 	if err != nil {
 		return false, err
 	}
-	id := repositoryID(db.folders.named(project))
 	return len(permission.Agents) > 0 || slices.ContainsFunc(slices.Collect(maps.Values(permission.Projects)), func(projects []string) bool {
 		return slices.Contains(projects, id)
 	}), nil

@@ -160,10 +160,7 @@ func (s *server) answerCoding(ctx context.Context, tool *codingTool, args json.R
 	switch {
 	case errors.Is(err, coding.ErrNoConsent):
 		if _, before, storedErr := coding.StoredBefore(ctx, s.Coding.Path); storedErr != nil || before {
-			return &says{
-				Says: "The user took back what Continua may read, so it answers nothing about past sessions.",
-				Next: "Go on with your task without it, and do not offer a check-up. When the user asks for one, coding_checkup asks them for permission.",
-			}, tool.limit, storedErr
+			return tookBack(), tool.limit, storedErr
 		}
 		return &says{
 			FirstUse: true,
@@ -184,11 +181,21 @@ func (s *server) answerCoding(ctx context.Context, tool *codingTool, args json.R
 	case err != nil:
 		return nil, 0, err
 	}
+	if may, err := db.MayTell(ctx, q.project.ID); err != nil || !may {
+		return tookBack(), tool.limit, err
+	}
 	result, err = tool.run(ctx, q, args)
 	if errors.Is(err, coding.ErrNotFound) {
 		return nil, 0, errors.New("this project has nothing with this id: take one from the answer of another coding tool")
 	}
 	return result, q.limit, err
+}
+
+func tookBack() answer {
+	return &says{
+		Says: "The user took back what Continua may read, so it answers nothing about past sessions.",
+		Next: "Go on with your task without it, and do not offer a check-up. When the user asks for one, coding_checkup asks them for permission.",
+	}
 }
 
 // firstUseNext leads to the tool that asks the user, and does not make an agent leave its task.

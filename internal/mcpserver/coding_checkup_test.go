@@ -161,10 +161,19 @@ func TestCheckup_TakenBack(t *testing.T) {
 		return err
 	}))
 	require.Len(t, overview.Projects, 1)
+	require.NoError(t, section.AllowProject(ctx, t.TempDir()))
 	require.NoError(t, section.ForbidProject(ctx, overview.Projects[0].ID))
+	answer := c.ask(t, "coding_overview", nil)
+	assert.Contains(t, answer["says"], "took back", "also while another project is allowed")
+	var allowed *coding.Permission
+	require.NoError(t, section.View(func(db *coding.DB) (err error) {
+		allowed, err = db.Permission(ctx)
+		return err
+	}))
+	require.NoError(t, section.ForbidProject(ctx, allowed.Projects[agentlog.ClaudeCode][0]))
 	require.NoError(t, section.Close())
 
-	answer := c.ask(t, "coding_overview", nil)
+	answer = c.ask(t, "coding_overview", nil)
 	assert.Contains(t, answer["says"], "took back")
 	assert.Contains(t, answer["next"], "do not offer a check-up")
 	assert.Contains(t, c.ask(t, "coding_checkup", nil)["says"], "did not allow it")

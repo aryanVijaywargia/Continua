@@ -159,7 +159,8 @@ function Agents({ status }: { status: CodingStatus }) {
           title={`Only the project ${name}`}
           help={
             <>
-              You allowed this in a check-up. What Continua has read stays until you delete it.{' '}
+              You allowed this in a check-up. When you take it back, your agents get no answers about
+              this project. What Continua has read stays until you delete it.{' '}
               {path ? <span className="break-all font-mono">{path}</span> : null}
             </>
           }
