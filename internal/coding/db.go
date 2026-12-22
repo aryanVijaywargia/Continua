@@ -6,8 +6,8 @@
 // the user lets Continua read the histories: Service.Consent creates it and Service.DeleteAll
 // deletes it, and the consent with it.
 //
-// Private text is masked and cut before it is stored (text.go), and is in two tables only,
-// texts and repositories. With the setting hide_text on, none is stored.
+// Private text is masked and cut before it is stored (text.go), and is in three tables only,
+// texts, commands and repositories. With the setting hide_text on, none is stored.
 //
 // A session that continues another one starts with a copy of its messages. Each message
 // counts in one session (owner.go), and the totals of a session are computed from its steps
@@ -157,12 +157,14 @@ func changeSettings(ctx context.Context, q *codingsqlite.Queries, change Setting
 		return q.ReadAllAgain(ctx)
 	}
 	// The rebuild cannot be part of this transaction. The flag makes Open do it after a crash.
-	return errors.Join(q.HideTexts(ctx), q.HideRepositories(ctx), q.SetRebuildNeeded(ctx, 1))
+	return errors.Join(q.HideTexts(ctx), q.HideCommands(ctx), q.HideRepositories(ctx), q.SetRebuildNeeded(ctx, 1))
 }
 
 // finishRemoval rebuilds the file when text was removed from its tables, whose bytes are
-// still in the file.
+// still in the file. A request that ends does not stop it. After a failure the next change of
+// the settings and the next Open try again.
 func (db *DB) finishRemoval(ctx context.Context) error {
+	ctx = context.WithoutCancel(ctx)
 	settings, err := db.q.GetSettings(ctx)
 	if err != nil {
 		return fmt.Errorf("read the settings: %w", err)

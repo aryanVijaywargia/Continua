@@ -11,7 +11,7 @@ import (
 // finish gives each message that several files have one owner, and computes the totals of
 // each session that this changes.
 //
-// The query SetOwners has the order that picks the owner. The order depends on the stored
+// The query ListWrongOwners has the order that picks the owner. The order depends on the stored
 // messages only, and finish applies it to every session that the change can reach, so the
 // order in which the files are read does not matter.
 func (u *Update) finish() error {
@@ -25,10 +25,11 @@ func (u *Update) finish() error {
 		}
 		return u.totals(u.session.ID)
 	}
-	// Most changes are new messages at the end of a session that went on by itself before:
-	// they move no owner.
-	first := u.session.FirstUnsharedAt
-	if !shared && !u.removed && (len(u.added) == 0 || first != nil && u.addedFrom >= *first) {
+	moves, err := u.canMoveOwners()
+	if err != nil {
+		return err
+	}
+	if !shared && !moves {
 		if err := u.q.SetLastMessage(u.ctx, u.session.ID); err != nil {
 			return err
 		}
@@ -40,6 +41,23 @@ func (u *Update) finish() error {
 		return err
 	}
 	return u.setOwners(unique(append(append(sharing, u.session.ID), u.affected...)))
+}
+
+// canMoveOwners reports whether the change can move the owner of a message that was shared
+// before. Most changes are new messages at the end of a session that went on by itself
+// before, and those cannot.
+func (u *Update) canMoveOwners() (bool, error) {
+	if u.removed {
+		return true, nil
+	}
+	if len(u.added) == 0 {
+		return false, nil
+	}
+	if first := u.session.FirstUnsharedAt; first == nil || u.addedFrom < *first {
+		return true, nil
+	}
+	same, err := u.q.SameFirstMessage(u.ctx, u.session.ID)
+	return same != 0, err
 }
 
 // addedShared reports whether another file has one of the messages that this Update added.
@@ -63,16 +81,20 @@ func (u *Update) setOwners(sessions []int64) error {
 			return err
 		}
 	}
-	reached := sessions
-	for _, session := range sessions {
-		if err := u.q.SetOwners(u.ctx, session); err != nil {
+	wrong, err := u.q.ListWrongOwners(u.ctx, sessions)
+	if err != nil {
+		return err
+	}
+	reached := append(slices.Clone(u.affected), u.session.ID)
+	for _, message := range wrong {
+		row := codingsqlite.SetOwnerParams{ID: message.ID}
+		if message.Owner != message.Source {
+			row.Owner = &message.Owner
+		}
+		if err := u.q.SetOwner(u.ctx, row); err != nil {
 			return err
 		}
-		sharing, err := u.q.SharingSessions(u.ctx, session)
-		if err != nil {
-			return err
-		}
-		reached = append(reached, sharing...)
+		reached = append(reached, message.Session)
 	}
 	for _, session := range unique(reached) {
 		if err := u.totals(session); err != nil {

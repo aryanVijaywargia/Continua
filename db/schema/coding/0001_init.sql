@@ -6,8 +6,9 @@
 -- Types follow db/schema/0001_init.sql: times are INTEGER microseconds since the Unix epoch
 -- and booleans are INTEGER 0 or 1. Ids that only this file uses are INTEGER rowids.
 --
--- Private text (prompts, answers, commands, paths, results, titles, branches) is in texts
--- and repositories and nowhere else, so it can go while the numbers stay.
+-- Private text (prompts, answers, commands, paths, results, titles, branches) is in texts,
+-- in the first columns of commands and in repositories, and nowhere else, so it can go while
+-- the numbers stay.
 
 CREATE TABLE settings (
     id             INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
@@ -43,8 +44,10 @@ CREATE TABLE sessions (
     public_id          TEXT    NOT NULL UNIQUE,
     -- A hash of the place of the main history file, whether or not the file is there.
     main_key           TEXT    NOT NULL UNIQUE,
+    -- The name of the main history file without a suffix.
+    file_name          TEXT    NOT NULL,
+    -- From the main file, or from the first subagent when there is none.
     repository         TEXT    REFERENCES repositories (id),
-    -- The agent's version in the last record that has one.
     agent_version      TEXT,
 
     -- What decides which session owns a message that several have (internal/coding/owner.go).
@@ -83,6 +86,9 @@ CREATE TABLE sources (
     -- The type of the subagent, and the id of the tool call that started it.
     subagent_name  TEXT,
     started_by     TEXT,
+    -- The first folder that the file names, and the agent's version in its last record.
+    repository     TEXT    REFERENCES repositories (id),
+    agent_version  TEXT,
 
     -- How far the reader is. A batch of rows and these columns commit together.
     read_offset    INTEGER NOT NULL DEFAULT 0,
@@ -130,6 +136,8 @@ CREATE TABLE requests (
     record_id  TEXT    NOT NULL,
     -- Several prompts can have the same one.
     prompt_id  TEXT,
+    -- 1 for a prompt that a person typed; 0 for one of a program, a schedule or a parent agent.
+    typed      INTEGER NOT NULL CHECK (typed IN (0, 1)),
     -- The first answer, whose owner the request follows; the prompt itself before that.
     message    INTEGER NOT NULL,
     started_at INTEGER NOT NULL,
@@ -164,6 +172,8 @@ CREATE TABLE steps (
     output_tokens      INTEGER NOT NULL,
     -- The subagent that the call started, when its result names it.
     started_subagent   TEXT,
+    -- The skill that the call started.
+    skill              TEXT,
     PRIMARY KEY (source, seq)
 ) STRICT, WITHOUT ROWID;
 
@@ -185,6 +195,46 @@ CREATE TABLE texts (
     PRIMARY KEY (source, role, n),
     CHECK ((state = 'stored') = (text IS NOT NULL))
 ) STRICT;
+
+-- One shell command. Its order, times and mark are those of its step.
+CREATE TABLE commands (
+    source      INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    seq         INTEGER NOT NULL,
+    -- Private text, NULL when it is hidden or too old: the masked command, and what
+    -- internal/coding/shell makes of it. A command that is no valid shell has only the
+    -- first one.
+    command     TEXT,
+    -- The program that does the work and its subcommand, such as go and test.
+    program     TEXT,
+    subcommand  TEXT,
+    -- The command with equal words for paths, numbers and hashes, to compare it.
+    normalized  TEXT,
+    -- The line of the output that shows that the check failed.
+    evidence    TEXT,
+
+    exit_code   INTEGER,
+    -- Why the command failed, or NULL when the output does not say.
+    error_class TEXT    CHECK (error_class IN (
+                    'not_found', 'unknown_flag', 'no_such_file', 'no_match', 'timeout', 'permission')),
+    -- For a test, build, lint or type check, what the output shows, as in the contract.
+    check_tool    TEXT,
+    check_verdict TEXT  CHECK (check_verdict IN ('passed', 'failed', 'unknown')),
+    -- 1 when the shell returned the result of the next command in the pipe.
+    feeds_pipe    INTEGER NOT NULL CHECK (feeds_pipe IN (0, 1)),
+    PRIMARY KEY (source, seq),
+    CHECK ((check_tool IS NULL) = (check_verdict IS NULL))
+) STRICT;
+
+CREATE INDEX idx_commands_program ON commands (program, subcommand);
+
+-- The skills and MCP servers that the agent could use. The uses are in steps: skill, and a
+-- name mcp__<server>__<tool>.
+CREATE TABLE listed_extensions (
+    source INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    kind   TEXT    NOT NULL CHECK (kind IN ('skill', 'mcp_server')),
+    name   TEXT    NOT NULL,
+    PRIMARY KEY (source, kind, name)
+) STRICT, WITHOUT ROWID;
 
 -- What the reader did not know.
 CREATE TABLE unknowns (

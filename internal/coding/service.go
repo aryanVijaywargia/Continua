@@ -102,6 +102,7 @@ func (s *Service) ChangeSettings(ctx context.Context, change SettingsChange) err
 // DeleteAll deletes the file with its side files, and the consent, which is in it. The
 // histories of the agents stay. It also deletes a file that cannot open.
 func (s *Service) DeleteAll(ctx context.Context) error {
+	ctx = context.WithoutCancel(ctx) // A half-deleted file must not stay closed.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.close(); err != nil {

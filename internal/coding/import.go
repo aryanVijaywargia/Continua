@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"time"
 
@@ -114,8 +115,9 @@ func (u *Update) open() error {
 }
 
 // newSession adds the session. Its id is the name of its file. The same name can be in two
-// history folders, when the user moved a repository: the second one gets a suffix, so both
-// stay in the list, and the messages that they share count once.
+// history folders, when the user moved a repository: the second one that is read gets a
+// suffix, so both stay in the list. The messages that they share count once, in the session
+// that the names of the files pick.
 func (u *Update) newSession() error {
 	id := u.from.SessionID
 	taken, err := u.q.PublicIDTaken(u.ctx, id)
@@ -126,7 +128,7 @@ func (u *Update) newSession() error {
 		id += "-" + u.from.MainKey[:min(8, len(u.from.MainKey))]
 	}
 	u.session, err = u.q.InsertSession(u.ctx, codingsqlite.InsertSessionParams{
-		Agent: string(u.from.Agent), PublicID: id, MainKey: u.from.MainKey,
+		Agent: string(u.from.Agent), PublicID: id, MainKey: u.from.MainKey, FileName: u.from.SessionID,
 	})
 	return err
 }
@@ -134,22 +136,31 @@ func (u *Update) newSession() error {
 // Reset removes everything that is stored of the file, before Apply stores the file from its
 // start again.
 func (u *Update) Reset() error {
-	if u.session.SharesMessages == 1 {
-		var err error
-		if u.affected, err = u.q.SharingSessions(u.ctx, u.session.ID); err != nil {
-			return fmt.Errorf("find the sessions with the same messages: %w", err)
-		}
+	if err := u.removing(); err != nil {
+		return err
 	}
-	u.removed = true
-	u.source.ReadOffset = 0
+	clear(u.messages)
+	u.source.ReadOffset, u.source.Repository, u.source.AgentVersion = 0, nil, nil
 	for _, remove := range []func(context.Context, int64) error{
-		u.q.DeleteSourceTexts, u.q.DeleteSourceSteps, u.q.DeleteSourceRequests, u.q.DeleteSourceMessages,
-		u.q.DeleteSourceUnknowns, u.q.DeleteSourceVersions, u.q.ClearSource,
+		u.q.DeleteSourceTexts, u.q.DeleteSourceCommands, u.q.DeleteSourceListed, u.q.DeleteSourceSteps, u.q.DeleteSourceRequests,
+		u.q.DeleteSourceMessages, u.q.DeleteSourceUnknowns, u.q.DeleteSourceVersions, u.q.ClearSource,
 	} {
 		if err := remove(u.ctx, u.source.ID); err != nil {
 			return fmt.Errorf("remove the old rows of a history file: %w", err)
 		}
 	}
+	return nil
+}
+
+// removing notes the sessions that share messages with this one, before some of its messages
+// go: the owners of the others can change.
+func (u *Update) removing() error {
+	u.removed = true
+	sharing, err := u.q.SharingSessions(u.ctx, u.session.ID)
+	if err != nil {
+		return fmt.Errorf("find the sessions with the same messages: %w", err)
+	}
+	u.affected = append(u.affected, sharing...)
 	return nil
 }
 
@@ -185,6 +196,18 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 			return err
 		}
 	}
+	for i := range batch.Commands {
+		if err := u.command(&batch.Commands[i]); err != nil {
+			return err
+		}
+	}
+	for _, listed := range batch.Listed {
+		if err := u.q.AddListed(u.ctx, codingsqlite.AddListedParams{
+			Source: u.source.ID, Kind: string(listed.Kind), Name: listed.Name,
+		}); err != nil {
+			return err
+		}
+	}
 	for i := range batch.Texts {
 		if err := u.text(&batch.Texts[i]); err != nil {
 			return err
@@ -211,11 +234,9 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 	})
 }
 
-// describe stores what the batch says about the whole session. The main file wins over the
-// files of the subagents.
+// describe stores what the batch says about the whole file, and through it about the session.
 func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
-	subagent := u.from.Subagent
-	if batch.Folder != "" && (subagent == nil || u.session.Repository == nil) {
+	if batch.Folder != "" && u.source.Repository == nil {
 		sum := sha256.Sum256([]byte(batch.Folder))
 		repository := codingsqlite.UpsertRepositoryParams{ID: hex.EncodeToString(sum[:8])}
 		if !u.hide {
@@ -226,17 +247,20 @@ func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
 		if err := u.q.UpsertRepository(u.ctx, repository); err != nil {
 			return err
 		}
-		u.session.Repository = &repository.ID
-		if err := u.q.SetRepository(u.ctx, codingsqlite.SetRepositoryParams{Repository: &repository.ID, ID: u.session.ID}); err != nil {
-			return err
-		}
+		u.source.Repository = &repository.ID
 	}
-	if batch.Version != "" && (subagent == nil || u.session.AgentVersion == nil) {
-		u.session.AgentVersion = &batch.Version
-		if err := u.q.SetAgentVersion(u.ctx, codingsqlite.SetAgentVersionParams{Version: &batch.Version, ID: u.session.ID}); err != nil {
-			return err
-		}
+	if batch.Version != "" {
+		u.source.AgentVersion = &batch.Version
 	}
+	if err := errors.Join(
+		u.q.DescribeSource(u.ctx, codingsqlite.DescribeSourceParams{
+			Repository: u.source.Repository, AgentVersion: u.source.AgentVersion, ID: u.source.ID,
+		}),
+		u.q.DescribeSession(u.ctx, u.session.ID),
+	); err != nil {
+		return err
+	}
+	subagent := u.from.Subagent
 	if subagent == nil {
 		return nil
 	}
@@ -264,8 +288,24 @@ func (u *Update) step(step *agentlog.Step) error {
 		StartedAt: step.Start.UnixMicro(), EndedAt: ended, Mark: orNull(string(step.Mark)), IsCommand: flag(step.Command),
 		InputTokens: step.Tokens.Input, CacheWriteTokens: step.Tokens.CacheWrite,
 		CacheReadTokens: step.Tokens.CacheRead, OutputTokens: step.Tokens.Output,
-		StartedSubagent: orNull(step.StartedSubagent),
+		StartedSubagent: orNull(step.StartedSubagent), Skill: orNull(step.Skill),
 	})
+}
+
+func (u *Update) command(command *agentlog.Command) error {
+	row := codingsqlite.UpsertCommandParams{
+		Source: u.source.ID, Seq: command.Seq, ExitCode: command.ExitCode, ErrorClass: orNull(command.ErrorClass),
+		CheckTool: orNull(command.CheckTool), CheckVerdict: orNull(command.CheckVerdict), FeedsPipe: flag(command.FeedsPipe),
+	}
+	if !u.hide {
+		private := func(role agentlog.Role, text string) *string { return orNull(clean(role, text).text) }
+		row.Command = private(agentlog.Input, command.Text)
+		row.Program = private(agentlog.StepTitle, command.Program)
+		row.Subcommand = private(agentlog.StepTitle, command.Subcommand)
+		row.Normalized = private(agentlog.Input, command.Normalized)
+		row.Evidence = private(agentlog.StepTitle, command.Evidence)
+	}
+	return u.q.UpsertCommand(u.ctx, row)
 }
 
 func (u *Update) request(request *agentlog.Request) error {
@@ -284,12 +324,15 @@ func (u *Update) request(request *agentlog.Request) error {
 	}
 	return u.q.UpsertRequest(u.ctx, codingsqlite.UpsertRequestParams{
 		Source: u.source.ID, Number: int64(request.Number), RecordID: request.RecordID, PromptID: orNull(request.PromptID),
-		Message: message, StartedAt: request.Start.UnixMicro(), EndedAt: request.End.UnixMicro(), FirstSeq: firstSeq,
+		Typed: flag(request.Typed), Message: message, StartedAt: request.Start.UnixMicro(), EndedAt: request.End.UnixMicro(), FirstSeq: firstSeq,
 	})
 }
 
 // dropRequest removes a request without steps, with its prompt.
 func (u *Update) dropRequest(number int64) error {
+	if err := u.removing(); err != nil {
+		return err
+	}
 	message, err := u.q.DeleteRequest(u.ctx, codingsqlite.DeleteRequestParams{Source: u.source.ID, Number: number})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -297,12 +340,7 @@ func (u *Update) dropRequest(number int64) error {
 	if err != nil {
 		return err
 	}
-	if u.session.SharesMessages == 1 {
-		if u.affected, err = u.q.SharingSessions(u.ctx, u.session.ID); err != nil {
-			return err
-		}
-	}
-	u.removed = true
+	maps.DeleteFunc(u.messages, func(_ string, id int64) bool { return id == message })
 	return errors.Join(u.q.DeleteMessage(u.ctx, message), u.q.DeleteText(u.ctx, codingsqlite.DeleteTextParams{
 		Source: u.source.ID, Role: string(agentlog.Prompt), N: number,
 	}))

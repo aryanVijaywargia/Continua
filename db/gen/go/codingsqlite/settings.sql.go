@@ -48,6 +48,15 @@ func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
 	return i, err
 }
 
+const hideCommands = `-- name: HideCommands :exec
+UPDATE commands SET command = NULL, program = NULL, subcommand = NULL, normalized = NULL, evidence = NULL
+`
+
+func (q *Queries) HideCommands(ctx context.Context) error {
+	_, err := q.exec(ctx, q.hideCommandsStmt, hideCommands)
+	return err
+}
+
 const hideRepositories = `-- name: HideRepositories :exec
 UPDATE repositories SET name = NULL, path = NULL
 `

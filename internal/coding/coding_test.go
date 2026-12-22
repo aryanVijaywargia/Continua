@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
@@ -43,7 +44,7 @@ func batchOf(first int, turns ...turn) *agentlog.Batch {
 		batch.Records += 4
 		batch.KnownRecords += 4
 		batch.Requests = append(batch.Requests, agentlog.Request{
-			Number: number, RecordID: "prompt-" + turn.name, CopyKey: "prompt-" + turn.name, Answer: "answer-" + turn.name,
+			Number: number, RecordID: "prompt-" + turn.name, CopyKey: "prompt-" + turn.name, Answer: "answer-" + turn.name, Typed: true,
 			Start: at, End: at.Add(3 * time.Second), FirstSeq: seq,
 		})
 		batch.Steps = append(batch.Steps,
@@ -55,6 +56,10 @@ func batchOf(first int, turns ...turn) *agentlog.Batch {
 				Seq: seq + 1, Request: number, SourceID: "call-" + turn.name, Kind: agentlog.Tool, Name: "Bash", Command: true,
 				Message: "answer-" + turn.name, Start: at.Add(time.Second), End: at.Add(3 * time.Second), Mark: agentlog.OK,
 			})
+		batch.Commands = append(batch.Commands, agentlog.Command{
+			Seq: seq + 1, Text: "go test ./" + turn.name, Program: "go", Subcommand: "test", Normalized: "go test PATH",
+			CheckTool: "go test", CheckVerdict: "passed",
+		})
 		batch.Texts = append(batch.Texts,
 			agentlog.Text{Role: agentlog.Prompt, N: int64(number), At: at, Text: "do " + turn.name},
 			agentlog.Text{Role: agentlog.Output, N: seq, At: at, Text: "done " + turn.name, Append: true})
@@ -103,15 +108,19 @@ func dump(t *testing.T, db *DB) []string {
 			s.cache_read_tokens, s.output_tokens, s.request_count, s.step_count, c.public_id, s.inherited_steps
 			FROM sessions s LEFT JOIN sessions c ON c.id = s.continued_from ORDER BY 2`,
 		`SELECT 'source', s.public_id, f.subagent_id, f.subagent_name, f.started_by, f.read_offset, f.fingerprint, f.file_size,
-			f.modified_at, f.reader_version, f.reader_state, f.records, f.known_records, f.skipped_lines
+			f.modified_at, f.reader_version, f.reader_state, f.repository, f.agent_version, f.records, f.known_records, f.skipped_lines
 			FROM sources f JOIN sessions s ON s.id = f.session ORDER BY 2, 3`,
 		`SELECT 'message', f.file_key, m.key, m.at, o.file_key FROM messages m JOIN sources f ON f.id = m.source
 			LEFT JOIN sources o ON o.id = m.counted_in ORDER BY 2, 3`,
-		`SELECT 'request', f.file_key, r.number, r.record_id, r.prompt_id, m.key, r.started_at, r.ended_at, r.first_seq
+		`SELECT 'request', f.file_key, r.number, r.record_id, r.prompt_id, r.typed, m.key, r.started_at, r.ended_at, r.first_seq
 			FROM requests r JOIN sources f ON f.id = r.source LEFT JOIN messages m ON m.id = r.message ORDER BY 2, 3`,
 		`SELECT 'step', f.file_key, p.seq, p.request, p.source_id, p.kind, p.name, m.key, p.started_at, p.ended_at, p.mark,
-			p.is_command, p.input_tokens, p.cache_write_tokens, p.cache_read_tokens, p.output_tokens, p.started_subagent
+			p.is_command, p.input_tokens, p.cache_write_tokens, p.cache_read_tokens, p.output_tokens, p.started_subagent, p.skill
 			FROM steps p JOIN sources f ON f.id = p.source LEFT JOIN messages m ON m.id = p.message ORDER BY 2, 3`,
+		`SELECT 'command', f.file_key, c.seq, c.command, c.program, c.subcommand, c.normalized, c.evidence, c.exit_code,
+			c.error_class, c.check_tool, c.check_verdict, c.feeds_pipe
+			FROM commands c JOIN sources f ON f.id = c.source ORDER BY 2, 3`,
+		`SELECT 'listed', f.file_key, l.kind, l.name FROM listed_extensions l JOIN sources f ON f.id = l.source ORDER BY 2, 3, 4`,
 		`SELECT 'text', f.file_key, t.role, t.n, t.at, t.state, t.text, t.original_bytes, t.cut, t.masked
 			FROM texts t JOIN sources f ON f.id = t.source ORDER BY 2, 3, 4`,
 		`SELECT 'unknown', f.file_key, n.level, n.name, n.count, n.first_version FROM unknowns n
@@ -338,6 +347,73 @@ func TestImport_AFileThatLosesItsCopies(t *testing.T) {
 	assert.Equal(t, dump(t, want), dump(t, got))
 }
 
+// One Update can remove messages twice. The sessions that shared any of them get new owners.
+func TestImport_RemovesTwice(t *testing.T) {
+	t.Parallel()
+	want, got := openTestDB(t), openTestDB(t)
+	next := batchOf(1, turn{"t3", 30})
+	for _, db := range []*DB{want, got} {
+		store(t, db, mainFile("b"), batchOf(1, turn{"t1", 0}, turn{"t2", 60}))
+	}
+	store(t, want, mainFile("a"), next)
+
+	command := batchOf(1, turn{"t1", 0})
+	command.Steps, command.Commands, command.Texts, command.Requests[0].Answer = nil, nil, command.Texts[:1], ""
+	command.Records, command.KnownRecords = 0, 0
+	store(t, got, mainFile("a"), batchOf(1, turn{"t1", 0}))
+	next.DroppedRequest = 1
+	require.NoError(t, got.Import(context.Background(), mainFile("a"), func(u *Update) error {
+		if err := u.Reset(); err != nil {
+			return err
+		}
+		if err := u.Apply(command, 0, &Position{Offset: 50}); err != nil {
+			return err
+		}
+		return u.Apply(next, 50, &Position{Offset: 100, Size: 100, ModTime: start, ReaderVersion: 1})
+	}))
+	assert.Equal(t, dump(t, want), dump(t, got))
+}
+
+// The folder and the version of a session without a main file are those of its first
+// subagent, in whatever order the files are read.
+func TestImport_DescribesASessionWithoutAMainFile(t *testing.T) {
+	t.Parallel()
+	first, second := subagentFile("a"), subagentFile("a")
+	second.Key, second.Subagent.ID = "key-a-sub2", "sub2"
+	other := batchOf(1, turn{"t2", 1})
+	other.Folder, other.Version = "/home/dev/other", "2.0.0"
+	forward, backward := openTestDB(t), openTestDB(t)
+	store(t, forward, first, batchOf(1, turn{"t1", 0}))
+	store(t, forward, second, other)
+	store(t, backward, second, other)
+	store(t, backward, first, batchOf(1, turn{"t1", 0}))
+	assert.Equal(t, dump(t, forward), dump(t, backward))
+	var version string
+	require.NoError(t, forward.file.ReadDB().QueryRow("SELECT agent_version FROM sessions").Scan(&version))
+	assert.Equal(t, "1.0.0", version)
+}
+
+// Two sessions that went on at the same moment: the one that ended first owns the start,
+// also when the other one is read later line by line.
+func TestOwner_TheSameFirstMessage(t *testing.T) {
+	t.Parallel()
+	// a ends first when both are read whole, and last after its third turn.
+	a, b := []turn{{"t1", 0}, {"t2", 10}, {"t4", 90}}, []turn{{"t1", 0}, {"t3", 10}, {"t5", 60}}
+	whole, parts := openTestDB(t), openTestDB(t)
+	store(t, whole, mainFile("a"), batchOf(1, a...))
+	store(t, whole, mainFile("b"), batchOf(1, b...))
+	for i := range 3 {
+		for id, turns := range map[string][]turn{"a": a, "b": b} {
+			require.NoError(t, parts.Import(context.Background(), mainFile(id), func(u *Update) error {
+				to := &Position{Offset: int64(100 * (i + 1) / 3), Size: 100, ModTime: start, ReaderVersion: 1}
+				return u.Apply(batchOf(i+1, turns[i]), int64(100*i/3), to)
+			}))
+		}
+	}
+	assert.Contains(t, sessionLine(t, whole, "b"), "3 requests")
+	assert.Equal(t, dump(t, whole), dump(t, parts))
+}
+
 // Two servers can read one file. The second one to store a part finds that the position
 // moved, and stores nothing.
 func TestApply_FailsAtAnotherPosition(t *testing.T) {
@@ -359,7 +435,8 @@ func TestApply_DropsARequest(t *testing.T) {
 	store(t, want, mainFile("a"), next)
 
 	command := batchOf(1, turn{"t1", 0})
-	command.Steps, command.Texts, command.Requests[0].Answer, command.Records, command.KnownRecords = nil, command.Texts[:1], "", 0, 0
+	command.Steps, command.Commands, command.Texts = nil, nil, command.Texts[:1]
+	command.Requests[0].Answer, command.Records, command.KnownRecords = "", 0, 0
 	ctx := context.Background()
 	require.NoError(t, got.Import(ctx, mainFile("a"), func(u *Update) error {
 		return u.Apply(command, 0, &Position{Offset: 50})
@@ -384,6 +461,22 @@ func TestImport_TheSameNameInTwoFolders(t *testing.T) {
 	assert.Contains(t, sessionLine(t, db, "a-01234567"), "turns 100,")
 }
 
+// The names of the files pick the owner of equal files, not the order in which they are read.
+func TestOwner_EqualFilesInTwoFolders(t *testing.T) {
+	t.Parallel()
+	for _, keys := range [][]string{{"key-1", "key-2"}, {"key-2", "key-1"}} {
+		db := openTestDB(t)
+		for _, key := range keys {
+			source := mainFile("a")
+			source.Key, source.MainKey = key, key
+			store(t, db, source, batchOf(1, turn{"t1", 0}))
+		}
+		var owner string
+		require.NoError(t, db.file.ReadDB().QueryRow("SELECT main_key FROM sessions WHERE request_count = 1").Scan(&owner))
+		assert.Equal(t, "key-1", owner, "%v", keys)
+	}
+}
+
 // filesWith returns which of the files of the database hold text.
 func filesWith(t *testing.T, path, text string) []string {
 	t.Helper()
@@ -405,6 +498,9 @@ func ptr[T any](v T) *T { return &v }
 // privateBatch has a canary in each kind of private text.
 func privateBatch() *agentlog.Batch {
 	batch := batchOf(1, turn{"t1", 0})
+	batch.Commands = []agentlog.Command{{
+		Seq: 2, Text: "a canary", Program: "canary", Subcommand: "canary", Normalized: "a canary", Evidence: "a canary",
+	}}
 	batch.Folder = "/home/dev/canary-folder"
 	for _, role := range []agentlog.Role{
 		agentlog.Title, agentlog.Branch, agentlog.Prompt, agentlog.StepTitle, agentlog.Input, agentlog.Output,
@@ -452,6 +548,23 @@ func TestService_HidingTheTextRemovesIt(t *testing.T) {
 	require.NoError(t, s.Close())
 }
 
+// A request that ends while the text is removed does not stop the removal.
+func TestFinishRemoval_GoesOnWithoutTheRequest(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "coding.db")
+	db, err := Open(context.Background(), path)
+	require.NoError(t, err)
+	store(t, db, mainFile("a"), privateBatch())
+	require.NoError(t, db.write(context.Background(), func(q *codingsqlite.Queries) error {
+		return changeSettings(context.Background(), q, SettingsChange{HideText: ptr(true)})
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.NoError(t, db.finishRemoval(ctx))
+	assert.Empty(t, filesWith(t, path, "canary"))
+	require.NoError(t, db.Close())
+}
+
 // A crash after the text left the tables and before the file was rebuilt leaves the bytes
 // in the file. The next start removes them.
 func TestOpen_FinishesTheRemovalOfText(t *testing.T) {
@@ -483,6 +596,7 @@ func TestStore_MasksSecrets(t *testing.T) {
 	key := "sk" + "_live_" + strings.Repeat("a1b2", 6)
 	batch := batchOf(1, turn{"t1", 0})
 	batch.Folder = "/home/dev/" + key
+	batch.Commands = []agentlog.Command{{Seq: 2, Text: "K=" + key, Program: key, Subcommand: key, Normalized: key, Evidence: key}}
 	for _, role := range []agentlog.Role{
 		agentlog.Title, agentlog.Branch, agentlog.Prompt, agentlog.StepTitle, agentlog.Input, agentlog.Output,
 	} {

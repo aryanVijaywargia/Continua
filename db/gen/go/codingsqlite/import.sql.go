@@ -9,6 +9,21 @@ import (
 	"context"
 )
 
+const addListed = `-- name: AddListed :exec
+INSERT INTO listed_extensions (source, kind, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING
+`
+
+type AddListedParams struct {
+	Source int64
+	Kind   string
+	Name   string
+}
+
+func (q *Queries) AddListed(ctx context.Context, arg AddListedParams) error {
+	_, err := q.exec(ctx, q.addListedStmt, addListed, arg.Source, arg.Kind, arg.Name)
+	return err
+}
+
 const addUnknown = `-- name: AddUnknown :exec
 INSERT INTO unknowns (source, level, name, count, first_version) VALUES (?, ?, ?, ?, ?)
 ON CONFLICT (source, level, name) DO UPDATE SET count = unknowns.count + excluded.count
@@ -48,7 +63,9 @@ func (q *Queries) AddVersion(ctx context.Context, arg AddVersionParams) error {
 }
 
 const clearSource = `-- name: ClearSource :exec
-UPDATE sources SET records = 0, known_records = 0, skipped_lines = 0 WHERE id = ?
+UPDATE sources
+SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_version = NULL
+WHERE id = ?
 `
 
 func (q *Queries) ClearSource(ctx context.Context, id int64) error {
@@ -70,6 +87,24 @@ func (q *Queries) DeleteRequest(ctx context.Context, arg DeleteRequestParams) (i
 	var message int64
 	err := row.Scan(&message)
 	return message, err
+}
+
+const deleteSourceCommands = `-- name: DeleteSourceCommands :exec
+DELETE FROM commands WHERE source = ?
+`
+
+func (q *Queries) DeleteSourceCommands(ctx context.Context, source int64) error {
+	_, err := q.exec(ctx, q.deleteSourceCommandsStmt, deleteSourceCommands, source)
+	return err
+}
+
+const deleteSourceListed = `-- name: DeleteSourceListed :exec
+DELETE FROM listed_extensions WHERE source = ?
+`
+
+func (q *Queries) DeleteSourceListed(ctx context.Context, source int64) error {
+	_, err := q.exec(ctx, q.deleteSourceListedStmt, deleteSourceListed, source)
+	return err
 }
 
 const deleteSourceMessages = `-- name: DeleteSourceMessages :exec
@@ -141,8 +176,40 @@ func (q *Queries) DeleteText(ctx context.Context, arg DeleteTextParams) error {
 	return err
 }
 
+const describeSession = `-- name: DescribeSession :exec
+UPDATE sessions
+SET repository = (
+        SELECT sources.repository FROM sources WHERE sources.session = sessions.id AND sources.repository IS NOT NULL
+        ORDER BY sources.subagent_id, sources.file_key LIMIT 1),
+    agent_version = (
+        SELECT sources.agent_version FROM sources WHERE sources.session = sessions.id AND sources.agent_version IS NOT NULL
+        ORDER BY sources.subagent_id, sources.file_key LIMIT 1)
+WHERE sessions.id = ?
+`
+
+// The main file has the subagent_id ”, which is before all others.
+func (q *Queries) DescribeSession(ctx context.Context, id int64) error {
+	_, err := q.exec(ctx, q.describeSessionStmt, describeSession, id)
+	return err
+}
+
+const describeSource = `-- name: DescribeSource :exec
+UPDATE sources SET repository = ?, agent_version = ? WHERE id = ?
+`
+
+type DescribeSourceParams struct {
+	Repository   *string
+	AgentVersion *string
+	ID           int64
+}
+
+func (q *Queries) DescribeSource(ctx context.Context, arg DescribeSourceParams) error {
+	_, err := q.exec(ctx, q.describeSourceStmt, describeSource, arg.Repository, arg.AgentVersion, arg.ID)
+	return err
+}
+
 const getSessionByMainKey = `-- name: GetSessionByMainKey :one
-SELECT id, agent, public_id, main_key, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, continued_from, inherited_steps FROM sessions WHERE main_key = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, continued_from, inherited_steps FROM sessions WHERE main_key = ?
 `
 
 func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Session, error) {
@@ -153,6 +220,7 @@ func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Sess
 		&i.Agent,
 		&i.PublicID,
 		&i.MainKey,
+		&i.FileName,
 		&i.Repository,
 		&i.AgentVersion,
 		&i.FirstUnsharedAt,
@@ -175,7 +243,7 @@ func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Sess
 }
 
 const getSource = `-- name: GetSource :one
-SELECT id, session, file_key, subagent_id, subagent_name, started_by, read_offset, fingerprint, file_size, modified_at, reader_version, missing, reader_state, records, known_records, skipped_lines FROM sources WHERE file_key = ?
+SELECT id, session, file_key, subagent_id, subagent_name, started_by, repository, agent_version, read_offset, fingerprint, file_size, modified_at, reader_version, missing, reader_state, records, known_records, skipped_lines FROM sources WHERE file_key = ?
 `
 
 func (q *Queries) GetSource(ctx context.Context, fileKey string) (Source, error) {
@@ -188,6 +256,8 @@ func (q *Queries) GetSource(ctx context.Context, fileKey string) (Source, error)
 		&i.SubagentID,
 		&i.SubagentName,
 		&i.StartedBy,
+		&i.Repository,
+		&i.AgentVersion,
 		&i.ReadOffset,
 		&i.Fingerprint,
 		&i.FileSize,
@@ -203,7 +273,7 @@ func (q *Queries) GetSource(ctx context.Context, fileKey string) (Source, error)
 }
 
 const getStep = `-- name: GetStep :one
-SELECT steps.source, steps.seq, steps.request, steps.source_id, steps.kind, steps.name, steps.message, steps.started_at, steps.ended_at, steps.mark, steps.is_command, steps.input_tokens, steps.cache_write_tokens, steps.cache_read_tokens, steps.output_tokens, steps.started_subagent, messages.key AS message_key FROM steps
+SELECT steps.source, steps.seq, steps.request, steps.source_id, steps.kind, steps.name, steps.message, steps.started_at, steps.ended_at, steps.mark, steps.is_command, steps.input_tokens, steps.cache_write_tokens, steps.cache_read_tokens, steps.output_tokens, steps.started_subagent, steps.skill, messages.key AS message_key FROM steps
 JOIN messages ON messages.id = steps.message
 WHERE steps.source_id = ?1 AND steps.source = ?2
 `
@@ -230,6 +300,7 @@ type GetStepRow struct {
 	CacheReadTokens  int64
 	OutputTokens     int64
 	StartedSubagent  *string
+	Skill            *string
 	MessageKey       string
 }
 
@@ -253,6 +324,7 @@ func (q *Queries) GetStep(ctx context.Context, arg GetStepParams) (GetStepRow, e
 		&i.CacheReadTokens,
 		&i.OutputTokens,
 		&i.StartedSubagent,
+		&i.Skill,
 		&i.MessageKey,
 	)
 	return i, err
@@ -286,23 +358,30 @@ func (q *Queries) GetText(ctx context.Context, arg GetTextParams) (Text, error) 
 }
 
 const insertSession = `-- name: InsertSession :one
-INSERT INTO sessions (agent, public_id, main_key) VALUES (?, ?, ?) RETURNING id, agent, public_id, main_key, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, continued_from, inherited_steps
+INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, continued_from, inherited_steps
 `
 
 type InsertSessionParams struct {
 	Agent    string
 	PublicID string
 	MainKey  string
+	FileName string
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (Session, error) {
-	row := q.queryRow(ctx, q.insertSessionStmt, insertSession, arg.Agent, arg.PublicID, arg.MainKey)
+	row := q.queryRow(ctx, q.insertSessionStmt, insertSession,
+		arg.Agent,
+		arg.PublicID,
+		arg.MainKey,
+		arg.FileName,
+	)
 	var i Session
 	err := row.Scan(
 		&i.ID,
 		&i.Agent,
 		&i.PublicID,
 		&i.MainKey,
+		&i.FileName,
 		&i.Repository,
 		&i.AgentVersion,
 		&i.FirstUnsharedAt,
@@ -325,7 +404,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 }
 
 const insertSource = `-- name: InsertSource :one
-INSERT INTO sources (session, file_key, subagent_id) VALUES (?, ?, ?) RETURNING id, session, file_key, subagent_id, subagent_name, started_by, read_offset, fingerprint, file_size, modified_at, reader_version, missing, reader_state, records, known_records, skipped_lines
+INSERT INTO sources (session, file_key, subagent_id) VALUES (?, ?, ?) RETURNING id, session, file_key, subagent_id, subagent_name, started_by, repository, agent_version, read_offset, fingerprint, file_size, modified_at, reader_version, missing, reader_state, records, known_records, skipped_lines
 `
 
 type InsertSourceParams struct {
@@ -344,6 +423,8 @@ func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) (Sou
 		&i.SubagentID,
 		&i.SubagentName,
 		&i.StartedBy,
+		&i.Repository,
+		&i.AgentVersion,
 		&i.ReadOffset,
 		&i.Fingerprint,
 		&i.FileSize,
@@ -367,34 +448,6 @@ func (q *Queries) PublicIDTaken(ctx context.Context, publicID string) (int64, er
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
-}
-
-const setAgentVersion = `-- name: SetAgentVersion :exec
-UPDATE sessions SET agent_version = ?1 WHERE id = ?2
-`
-
-type SetAgentVersionParams struct {
-	Version *string
-	ID      int64
-}
-
-func (q *Queries) SetAgentVersion(ctx context.Context, arg SetAgentVersionParams) error {
-	_, err := q.exec(ctx, q.setAgentVersionStmt, setAgentVersion, arg.Version, arg.ID)
-	return err
-}
-
-const setRepository = `-- name: SetRepository :exec
-UPDATE sessions SET repository = ?1 WHERE id = ?2
-`
-
-type SetRepositoryParams struct {
-	Repository *string
-	ID         int64
-}
-
-func (q *Queries) SetRepository(ctx context.Context, arg SetRepositoryParams) error {
-	_, err := q.exec(ctx, q.setRepositoryStmt, setRepository, arg.Repository, arg.ID)
-	return err
 }
 
 const setSubagent = `-- name: SetSubagent :exec
@@ -456,6 +509,53 @@ func (q *Queries) UpdateSource(ctx context.Context, arg UpdateSourceParams) erro
 	return err
 }
 
+const upsertCommand = `-- name: UpsertCommand :exec
+INSERT INTO commands (
+    source, seq, command, program, subcommand, normalized, evidence, exit_code, error_class,
+    check_tool, check_verdict, feeds_pipe
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (source, seq) DO UPDATE
+SET evidence = excluded.evidence,
+    exit_code = excluded.exit_code,
+    error_class = excluded.error_class,
+    check_tool = excluded.check_tool,
+    check_verdict = excluded.check_verdict,
+    feeds_pipe = excluded.feeds_pipe
+`
+
+type UpsertCommandParams struct {
+	Source       int64
+	Seq          int64
+	Command      *string
+	Program      *string
+	Subcommand   *string
+	Normalized   *string
+	Evidence     *string
+	ExitCode     *int64
+	ErrorClass   *string
+	CheckTool    *string
+	CheckVerdict *string
+	FeedsPipe    int64
+}
+
+func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) error {
+	_, err := q.exec(ctx, q.upsertCommandStmt, upsertCommand,
+		arg.Source,
+		arg.Seq,
+		arg.Command,
+		arg.Program,
+		arg.Subcommand,
+		arg.Normalized,
+		arg.Evidence,
+		arg.ExitCode,
+		arg.ErrorClass,
+		arg.CheckTool,
+		arg.CheckVerdict,
+		arg.FeedsPipe,
+	)
+	return err
+}
+
 const upsertRepository = `-- name: UpsertRepository :exec
 INSERT INTO repositories (id, name, path) VALUES (?, ?, ?)
 ON CONFLICT (id) DO UPDATE
@@ -474,11 +574,12 @@ func (q *Queries) UpsertRepository(ctx context.Context, arg UpsertRepositoryPara
 }
 
 const upsertRequest = `-- name: UpsertRequest :exec
-INSERT INTO requests (source, number, record_id, prompt_id, message, started_at, ended_at, first_seq)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO requests (source, number, record_id, prompt_id, typed, message, started_at, ended_at, first_seq)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, number) DO UPDATE
 SET record_id = excluded.record_id,
     prompt_id = excluded.prompt_id,
+    typed = excluded.typed,
     message = excluded.message,
     started_at = excluded.started_at,
     ended_at = excluded.ended_at,
@@ -490,6 +591,7 @@ type UpsertRequestParams struct {
 	Number    int64
 	RecordID  string
 	PromptID  *string
+	Typed     int64
 	Message   int64
 	StartedAt int64
 	EndedAt   int64
@@ -502,6 +604,7 @@ func (q *Queries) UpsertRequest(ctx context.Context, arg UpsertRequestParams) er
 		arg.Number,
 		arg.RecordID,
 		arg.PromptID,
+		arg.Typed,
 		arg.Message,
 		arg.StartedAt,
 		arg.EndedAt,
@@ -513,8 +616,8 @@ func (q *Queries) UpsertRequest(ctx context.Context, arg UpsertRequestParams) er
 const upsertStep = `-- name: UpsertStep :exec
 INSERT INTO steps (
     source, seq, request, source_id, kind, name, message, started_at, ended_at, mark, is_command,
-    input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, started_subagent
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, started_subagent, skill
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET name = excluded.name,
     ended_at = excluded.ended_at,
@@ -543,6 +646,7 @@ type UpsertStepParams struct {
 	CacheReadTokens  int64
 	OutputTokens     int64
 	StartedSubagent  *string
+	Skill            *string
 }
 
 func (q *Queries) UpsertStep(ctx context.Context, arg UpsertStepParams) error {
@@ -563,6 +667,7 @@ func (q *Queries) UpsertStep(ctx context.Context, arg UpsertStepParams) error {
 		arg.CacheReadTokens,
 		arg.OutputTokens,
 		arg.StartedSubagent,
+		arg.Skill,
 	)
 	return err
 }

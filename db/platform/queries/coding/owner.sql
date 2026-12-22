@@ -41,21 +41,35 @@ SET first_unshared_at = (
         WHERE mine.session = sessions.id)
 WHERE sessions.id = ?;
 
--- name: SetOwners :exec
--- Gives each message of the session its owner, in every source that has it. The order says
--- who owns a message: a session whose messages are all in others too, because it is what the
--- others continued; else the one that went on first; else the one that ended first; else
--- the smaller id. In one session the main file goes before its subagents.
-UPDATE messages
-SET counted_in = nullif((
-        SELECT holder.source FROM messages AS holder
-        JOIN sessions ON sessions.id = holder.session
-        JOIN sources ON sources.id = holder.source
-        WHERE holder.key = messages.key
-        ORDER BY sessions.first_unshared_at IS NOT NULL, sessions.first_unshared_at,
-                 sessions.last_message_at, sessions.public_id, sources.subagent_id
-        LIMIT 1), messages.source)
-WHERE messages.key IN (SELECT mine.key FROM messages AS mine WHERE mine.session = sqlc.arg(session));
+-- name: ListWrongOwners :many
+-- The messages in the files of these sessions, and the copies of them in others, whose
+-- owner is another one than the row says. The order says who owns a message: a session whose
+-- messages are all in others too, because it is what the others continued; else the one that
+-- went on first; else the one that ended first; else the smaller id. In one session the main
+-- file goes before its subagents.
+SELECT ranked.id, ranked.session, ranked.source, CAST(ranked.owner AS INTEGER) AS owner
+FROM (
+    SELECT holder.id, holder.session, holder.source, holder.counted_in,
+           first_value(holder.source) OVER (
+               PARTITION BY holder.key
+               ORDER BY sessions.first_unshared_at IS NOT NULL, sessions.first_unshared_at,
+                        sessions.last_message_at, sessions.file_name, sessions.main_key,
+                        sources.subagent_id, sources.file_key) AS owner
+    FROM messages AS holder
+    JOIN sessions ON sessions.id = holder.session
+    JOIN sources ON sources.id = holder.source
+    WHERE holder.key IN (SELECT mine.key FROM messages AS mine WHERE mine.session IN (sqlc.slice(sessions)))
+) AS ranked
+WHERE ranked.owner <> coalesce(ranked.counted_in, ranked.source);
+
+-- name: SetOwner :exec
+UPDATE messages SET counted_in = sqlc.narg(owner) WHERE id = sqlc.arg(id);
+
+-- name: SameFirstMessage :one
+-- Whether another session went on at the same moment, so that its last message decides.
+SELECT EXISTS (
+    SELECT 1 FROM sessions AS other JOIN sessions AS mine ON mine.first_unshared_at = other.first_unshared_at
+    WHERE mine.id = ? AND other.id <> mine.id AND other.shares_messages = 1);
 
 -- name: StepTotals :one
 -- The steps of a session and its subagents that count in it. A time of 0 stands for none.

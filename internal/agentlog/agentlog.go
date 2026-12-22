@@ -43,7 +43,10 @@ type Batch struct {
 	// request takes the number.
 	DroppedRequest int
 	Steps          []Step
+	Commands       []Command
 	Texts          []Text
+	// Listed has the skills and MCP servers that the agent could use.
+	Listed []Extension
 
 	// Folder is where the agent worked, and Version the agent's version in the last record
 	// that has one. Both are "" when the part does not say.
@@ -66,6 +69,9 @@ type Request struct {
 	RecordID string
 	// PromptID is the agent's own id of the prompt, or "". Several prompts can have one.
 	PromptID string
+	// Typed is true for a prompt that a person typed, and false for one that a program, a
+	// schedule or a parent agent sent.
+	Typed bool
 	// CopyKey is the same in every copy of the prompt's record.
 	CopyKey string
 	// Answer is the Message of the first answer, or "" without one.
@@ -120,11 +126,49 @@ type Step struct {
 	End time.Time
 	// Mark is "" for a step that is no tool call.
 	Mark Mark
-	// Command is true for a shell command.
+	// Command is true for a shell command, which has a Command in the batch too.
 	Command bool
 	Tokens  Tokens
 	// StartedSubagent is the id of the subagent that the call started, when its result has it.
 	StartedSubagent string
+	// Skill is the skill that the call started, or "".
+	Skill string
+}
+
+// Command says what a shell command did. The first four texts and Evidence are private.
+type Command struct {
+	// Seq is that of its step.
+	Seq  int64
+	Text string
+	// Program does the work, such as go, and Subcommand is what it was told to do, such as
+	// test. Normalized is the text with equal words for paths, numbers and hashes. All three
+	// are "" for a text that is no valid shell.
+	Program, Subcommand, Normalized string
+	// ExitCode is nil when the log does not say.
+	ExitCode *int64
+	// ErrorClass says why the command failed, or is "".
+	ErrorClass string
+	// CheckTool is the test runner, compiler, linter or type checker that ran, or "", and
+	// CheckVerdict is what the output shows, as in the contract. Evidence is the line that
+	// shows a failure. With FeedsPipe the shell returned the result of the next command in
+	// the pipe.
+	CheckTool, CheckVerdict, Evidence string
+	FeedsPipe                         bool
+}
+
+// ExtensionKind is the kind of an Extension, as in the contract.
+type ExtensionKind string
+
+// The kinds of an extension.
+const (
+	Skill     ExtensionKind = "skill"
+	MCPServer ExtensionKind = "mcp_server"
+)
+
+// Extension is a skill or an MCP server.
+type Extension struct {
+	Kind ExtensionKind
+	Name string
 }
 
 // Tokens has the counts that the contract keeps apart.

@@ -22,6 +22,9 @@ INSERT INTO consents (agent, given_at) VALUES (?, ?);
 -- name: HideTexts :exec
 UPDATE texts SET state = 'hidden', text = NULL, cut = 0, masked = 0 WHERE state = 'stored';
 
+-- name: HideCommands :exec
+UPDATE commands SET command = NULL, program = NULL, subcommand = NULL, normalized = NULL, evidence = NULL;
+
 -- name: HideRepositories :exec
 UPDATE repositories SET name = NULL, path = NULL;
 

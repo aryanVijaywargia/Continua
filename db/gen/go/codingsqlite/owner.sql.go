@@ -7,6 +7,7 @@ package codingsqlite
 
 import (
 	"context"
+	"strings"
 )
 
 const continuedFrom = `-- name: ContinuedFrom :one
@@ -103,6 +104,73 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 	return id, err
 }
 
+const listWrongOwners = `-- name: ListWrongOwners :many
+SELECT ranked.id, ranked.session, ranked.source, CAST(ranked.owner AS INTEGER) AS owner
+FROM (
+    SELECT holder.id, holder.session, holder.source, holder.counted_in,
+           first_value(holder.source) OVER (
+               PARTITION BY holder.key
+               ORDER BY sessions.first_unshared_at IS NOT NULL, sessions.first_unshared_at,
+                        sessions.last_message_at, sessions.file_name, sessions.main_key,
+                        sources.subagent_id, sources.file_key) AS owner
+    FROM messages AS holder
+    JOIN sessions ON sessions.id = holder.session
+    JOIN sources ON sources.id = holder.source
+    WHERE holder.key IN (SELECT mine.key FROM messages AS mine WHERE mine.session IN (/*SLICE:sessions*/?))
+) AS ranked
+WHERE ranked.owner <> coalesce(ranked.counted_in, ranked.source)
+`
+
+type ListWrongOwnersRow struct {
+	ID      int64
+	Session int64
+	Source  int64
+	Owner   int64
+}
+
+// The messages in the files of these sessions, and the copies of them in others, whose
+// owner is another one than the row says. The order says who owns a message: a session whose
+// messages are all in others too, because it is what the others continued; else the one that
+// went on first; else the one that ended first; else the smaller id. In one session the main
+// file goes before its subagents.
+func (q *Queries) ListWrongOwners(ctx context.Context, sessions []int64) ([]ListWrongOwnersRow, error) {
+	query := listWrongOwners
+	var queryParams []interface{}
+	if len(sessions) > 0 {
+		for _, v := range sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWrongOwnersRow{}
+	for rows.Next() {
+		var i ListWrongOwnersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Session,
+			&i.Source,
+			&i.Owner,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const longestCommand = `-- name: LongestCommand :one
 SELECT CAST(coalesce(max(steps.ended_at - steps.started_at), -1) AS INTEGER) AS length_us
 FROM sources
@@ -151,6 +219,20 @@ func (q *Queries) RequestTotals(ctx context.Context, session int64) (RequestTota
 	return i, err
 }
 
+const sameFirstMessage = `-- name: SameFirstMessage :one
+SELECT EXISTS (
+    SELECT 1 FROM sessions AS other JOIN sessions AS mine ON mine.first_unshared_at = other.first_unshared_at
+    WHERE mine.id = ? AND other.id <> mine.id AND other.shares_messages = 1)
+`
+
+// Whether another session went on at the same moment, so that its last message decides.
+func (q *Queries) SameFirstMessage(ctx context.Context, id int64) (int64, error) {
+	row := q.queryRow(ctx, q.sameFirstMessageStmt, sameFirstMessage, id)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const setLastMessage = `-- name: SetLastMessage :exec
 UPDATE sessions
 SET last_message_at = (SELECT max(at) FROM messages WHERE messages.session = sessions.id)
@@ -176,25 +258,17 @@ func (q *Queries) SetMessageRange(ctx context.Context, id int64) error {
 	return err
 }
 
-const setOwners = `-- name: SetOwners :exec
-UPDATE messages
-SET counted_in = nullif((
-        SELECT holder.source FROM messages AS holder
-        JOIN sessions ON sessions.id = holder.session
-        JOIN sources ON sources.id = holder.source
-        WHERE holder.key = messages.key
-        ORDER BY sessions.first_unshared_at IS NOT NULL, sessions.first_unshared_at,
-                 sessions.last_message_at, sessions.public_id, sources.subagent_id
-        LIMIT 1), messages.source)
-WHERE messages.key IN (SELECT mine.key FROM messages AS mine WHERE mine.session = ?1)
+const setOwner = `-- name: SetOwner :exec
+UPDATE messages SET counted_in = ?1 WHERE id = ?2
 `
 
-// Gives each message of the session its owner, in every source that has it. The order says
-// who owns a message: a session whose messages are all in others too, because it is what the
-// others continued; else the one that went on first; else the one that ended first; else
-// the smaller id. In one session the main file goes before its subagents.
-func (q *Queries) SetOwners(ctx context.Context, session int64) error {
-	_, err := q.exec(ctx, q.setOwnersStmt, setOwners, session)
+type SetOwnerParams struct {
+	Owner *int64
+	ID    int64
+}
+
+func (q *Queries) SetOwner(ctx context.Context, arg SetOwnerParams) error {
+	_, err := q.exec(ctx, q.setOwnerStmt, setOwner, arg.Owner, arg.ID)
 	return err
 }
 

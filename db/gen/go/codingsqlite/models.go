@@ -14,6 +14,7 @@ type Session struct {
 	Agent            string
 	PublicID         string
 	MainKey          string
+	FileName         string
 	Repository       *string
 	AgentVersion     *string
 	FirstUnsharedAt  *int64
@@ -47,6 +48,8 @@ type Source struct {
 	SubagentID    string
 	SubagentName  *string
 	StartedBy     *string
+	Repository    *string
+	AgentVersion  *string
 	ReadOffset    int64
 	Fingerprint   string
 	FileSize      int64
