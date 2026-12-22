@@ -427,8 +427,8 @@ func (db *DB) extensionUses(
 		key, _ := servers.usedExtension(s.Agent, uses[i].Name, uses[i].Skill)
 		at := placeOf(s, key)
 		used[at.extensionOf] = true
-		if at.kind == agentlog.MCPServer {
-			for _, server := range servers.maybeUsed(s.Agent, uses[i].Name) {
+		if at.kind == agentlog.MCPServer && s.Agent == agentlog.Codex {
+			for _, server := range servers.maybeUsed(uses[i].Name) {
 				used[extensionOf{s.Agent, extensionKey{agentlog.MCPServer, server}}] = true
 			}
 		}

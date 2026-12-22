@@ -510,9 +510,6 @@ func (r *reader) item(p *payload, at time.Time) {
 		}
 	case "McpToolCall":
 		done.name, done.input = toolName("mcp__"+i.Server, i.Tool), string(i.Arguments)
-		if i.Server == appServer {
-			done.appTool = i.Tool
-		}
 		var result toolResult
 		_ = json.Unmarshal(i.Result, &result)
 		done.output = textOf(result.Content)
@@ -559,8 +556,6 @@ func firstKey(object json.RawMessage) string {
 type itemStep struct {
 	ending
 	id, name, input, title string
-	// appTool is the tool of an app of the user, without or with the name of the app.
-	appTool string
 	// line is that of a shell command.
 	line string
 	// started is false when start is only the end, or less.
@@ -569,27 +564,29 @@ type itemStep struct {
 }
 
 // appServer is the MCP server that has all apps of the user. A program calls the tool of an app
-// mcp__codex_apps__boards__add, and its item can have the server codex_apps with the tool
-// boards_add or add.
-const appServer = "codex_apps"
+// mcp__codex_apps__boards__add, and its item has the tool boards_add.
+const appServer = "mcp__codex_apps__"
 
-// isOf reports whether the item can be from a call with this name in a program, which can only
-// have letters, digits and underscores.
+// isOf reports whether the item can be from a call with this name in a program. There a server
+// has an underscore for each character that code cannot have in a name.
 func (i *itemStep) isOf(name string) bool {
 	if name == i.name {
 		return true
 	}
-	if !strings.HasPrefix(name, "mcp__") {
+	if !strings.HasPrefix(i.name, "mcp__") {
 		return false
 	}
-	called := codeName(name)
-	return called == codeName(i.name) ||
-		i.appTool != "" && strings.HasPrefix(called, "mcp_"+appServer+"_") && strings.HasSuffix(called, "_"+codeName(i.appTool))
+	of := notInCode.ReplaceAllString(i.name, "_")
+	if of == name {
+		return true
+	}
+	of, isApp := strings.CutPrefix(of, appServer)
+	called, ok := strings.CutPrefix(name, appServer)
+	app, tool, _ := strings.Cut(called, "__")
+	return isApp && ok && of == app+"_"+tool
 }
 
-var noCodeName = regexp.MustCompile(`[^A-Za-z0-9]+`)
-
-func codeName(name string) string { return strings.Trim(noCodeName.ReplaceAllString(name, "_"), "_") }
+var notInCode = regexp.MustCompile(`[^A-Za-z0-9_]`)
 
 // done ends the call that the item belongs to, or adds a step for a call of a program that
 // makes several.

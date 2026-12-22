@@ -456,11 +456,15 @@ func TestExtensions_AppsOfCodex(t *testing.T) {
 		key, got := listedServers{agentlog.Codex: listed}.usedExtension(agentlog.Codex, call, nil)
 		assert.Equal(t, []string{server, name}, []string{key.name, got}, call)
 	}
+	key, tool := listedServers{agentlog.ClaudeCode: {"foo_bar", "foo__bar"}}.usedExtension(agentlog.ClaudeCode, "mcp__foo__bar__look", nil)
+	assert.Equal(t, []string{"foo", "bar__look"}, []string{key.name, tool}, "the reader of Claude Code cuts there too")
+
 	one.call("mcp__codex_apps__boards__list_cards", agentlog.OK)
 	// It lists nothing, so the other sessions of the agent say it.
 	two := day(1, "b").call("mcp__codex_apps__boards__list_cards", agentlog.OK)
 	one.Listed = []agentlog.Extension{{Kind: agentlog.MCPServer, Name: "codex_apps__boards"}}
-	storeAll(t, db, one, two)
+	store(t, db, codexFile("one"), &one.Batch)
+	store(t, db, codexFile("two"), &two.Batch)
 
 	extensions, _, err := db.Extensions(context.Background(), &Filter{})
 	require.NoError(t, err)

@@ -108,8 +108,9 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 }
 
 // listedServers has the names of the MCP servers that the histories of each agent list. The name
-// of a call has the server and the tool in one, and only these say where the server ends: Codex
-// calls the apps of the user codex_apps__github and the like.
+// of a call has the server and the tool in one, and for Codex only these say where the server
+// ends: it calls the apps of the user codex_apps__github and the like. The reader of Claude Code
+// takes its list from names of tools, and cuts them at the first two underscores.
 type listedServers map[agentlog.Agent][]string
 
 func serversOf(all []Session, listed []codingsqlite.ListListedRow) listedServers {
@@ -134,28 +135,37 @@ func (l listedServers) usedExtension(agent agentlog.Agent, name string, skill *s
 		return extensionKey{agentlog.Skill, *skill}, ""
 	}
 	name = strings.TrimPrefix(name, "mcp__")
-	server, tool := longest(name, l[agent], splitTool)
-	if !isApp(server) {
-		if app, toolOfApp := longest(name, l[agent], splitAppTool); app != "" {
-			server, tool = app, toolOfApp
+	server, tool, _ := strings.Cut(name, "__")
+	if agent == agentlog.Codex {
+		if listed, toolOfListed := l.listedServer(name); listed != "" {
+			server, tool = listed, toolOfListed
 		}
 	}
-	if server == "" {
-		server, tool, _ = strings.Cut(name, "__")
-	}
 	return extensionKey{agentlog.MCPServer, server}, tool
+}
+
+// listedServer returns the server that Codex lists for a call, or "".
+func (l listedServers) listedServer(name string) (server, tool string) {
+	listed := l[agentlog.Codex]
+	server, tool = longest(name, listed, splitTool)
+	if !isApp(server) {
+		if app, toolOfApp := longest(name, listed, splitAppTool); app != "" {
+			return app, toolOfApp
+		}
+	}
+	return server, tool
 }
 
 // isApp reports whether a server is an app of the user in Codex, or named like one.
 func isApp(server string) bool { return strings.Contains(server, "__") }
 
-// maybeUsed returns each listed server that a call can be from. For the count one of them is
+// maybeUsed returns each listed server that a call of Codex can be from. For the count one of them is
 // enough, but nobody should switch off another one that the agent needs for the call: the server
 // of all apps, or an app that the call does not name.
-func (l listedServers) maybeUsed(agent agentlog.Agent, name string) (servers []string) {
+func (l listedServers) maybeUsed(name string) (servers []string) {
 	name = strings.TrimPrefix(name, "mcp__")
 	named := false
-	for _, server := range l[agent] {
+	for _, server := range l[agentlog.Codex] {
 		_, isTool := splitTool(name, server)
 		_, isAppTool := splitAppTool(name, server)
 		if isTool || isAppTool {
@@ -167,7 +177,7 @@ func (l listedServers) maybeUsed(agent agentlog.Agent, name string) (servers []s
 		return servers
 	}
 	of, _, _ := strings.Cut(name, "__")
-	for _, server := range l[agent] {
+	for _, server := range l[agentlog.Codex] {
 		if strings.HasPrefix(server, of+"__") {
 			servers = append(servers, server)
 		}
