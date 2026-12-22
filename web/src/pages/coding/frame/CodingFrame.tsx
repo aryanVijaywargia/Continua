@@ -1,0 +1,167 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link, Outlet, useLocation, useNavigationType } from 'react-router-dom';
+import { Menu, X } from 'lucide-react';
+import type { CodingStatus } from '../../../api/coding';
+import { BrandMark } from '../../../components/BrandMark';
+import { ThemeMenu } from '../../../components/ThemeMenu';
+import { PageErrorBoundary } from '../../../components/ui/PageErrorBoundary';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { ConsentPage } from '../ConsentPage';
+import { LoadError, PAGE, PageTitle } from '../kit';
+import { useCodingStatus, useRefreshCoding } from '../queries';
+import { CodingViewContext, useCodingViewState } from '../view';
+import { plural } from '../words';
+import { SideMenu } from './SideMenu';
+import { TopBar } from './TopBar';
+
+const WIDE = '(min-width: 920px)';
+
+/**
+ * The frame of the coding agents section: the side menu, the filters, and one page. Nothing is
+ * read or shown before the consent.
+ */
+export function CodingFrame() {
+  const statusQuery = useCodingStatus();
+  const status = statusQuery.data;
+  const refresh = useRefreshCoding();
+  const importing = status?.state === 'importing';
+  const wasImporting = useRef(importing);
+  useEffect(() => {
+    if (wasImporting.current && !importing) refresh();
+    wasImporting.current = importing;
+  }, [importing, refresh]);
+  useTopOfNewPage();
+
+  if (status?.state === 'ready' || status?.state === 'importing') {
+    return <Section status={status} />;
+  }
+  return (
+    <div className="logbook min-h-screen">
+      <header className="flex items-center gap-3 border-b border-line bg-rail px-4 py-3 md:px-8">
+        <Brand />
+        <span className="flex-1" />
+        <Link to="/traces" className="text-[13px] font-semibold text-fg-2 hover:text-fg">
+          Traces and engine
+        </Link>
+        <ThemeMenu />
+      </header>
+      <main>
+        {status?.state === 'consent_needed' ? (
+          <ConsentPage status={status} />
+        ) : status ? (
+          <div className={PAGE}>
+            <PageTitle lead={status.message}>
+              {status.state === 'failed' ? 'Coding agents could not open' : 'Not available here'}
+            </PageTitle>
+          </div>
+        ) : statusQuery.isError ? (
+          <div className={PAGE}>
+            <LoadError
+              title="Could not load the coding agents."
+              error={statusQuery.error}
+              onRetry={() => void statusQuery.refetch()}
+              retrying={statusQuery.isFetching}
+            />
+          </div>
+        ) : null}
+      </main>
+    </div>
+  );
+}
+
+/** A link opens a page at its top. Back and Forward keep the place that the browser restores. */
+function useTopOfNewPage() {
+  const { pathname } = useLocation();
+  const type = useNavigationType();
+  const shown = useRef(pathname);
+  useLayoutEffect(() => {
+    if (shown.current === pathname) return;
+    shown.current = pathname;
+    if (type === 'PUSH') window.scrollTo(0, 0);
+  }, [pathname, type]);
+}
+
+function Section({ status }: { status: CodingStatus }) {
+  const view = useCodingViewState();
+  const location = useLocation();
+  const isWide = useMediaQuery(WIDE);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Also when the page that shows is chosen again.
+  useEffect(() => setMenuOpen(false), [location.key]);
+
+  return (
+    <CodingViewContext.Provider value={view}>
+      <div className={`logbook min-h-screen ${isWide ? 'flex items-start' : ''}`}>
+        <aside
+          className={
+            isWide
+              ? 'sticky top-0 flex h-screen w-[250px] shrink-0 flex-col gap-[18px] overflow-y-auto border-r border-line bg-rail px-3 pb-3.5 pt-4'
+              : 'border-b border-line bg-rail px-3 py-3'
+          }
+        >
+          <div className="flex items-center gap-1 pl-2">
+            <Brand />
+            <span className="flex-1" />
+            <ThemeMenu />
+            {isWide ? null : (
+              <button
+                type="button"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((open) => !open)}
+                className="ml-1 inline-flex min-h-[40px] items-center gap-2 rounded-[7px] border border-line-strong bg-raised px-3 font-semibold text-fg"
+              >
+                {menuOpen ? (
+                  <X aria-hidden="true" className="h-4 w-4" />
+                ) : (
+                  <Menu aria-hidden="true" className="h-4 w-4" />
+                )}
+                {menuOpen ? 'Close' : 'Menu'}
+              </button>
+            )}
+          </div>
+          {isWide || menuOpen ? <SideMenu /> : null}
+        </aside>
+        <div className="min-w-0 flex-1 [--top:0px] min-[920px]:[--top:61px]">
+          <TopBar />
+          {status.state === 'importing' && status.import ? (
+            <ImportStrip progress={status.import} />
+          ) : null}
+          <main>
+            <PageErrorBoundary key={location.pathname} resetKey={location.pathname}>
+              <Outlet context={status} />
+            </PageErrorBoundary>
+          </main>
+        </div>
+      </div>
+    </CodingViewContext.Provider>
+  );
+}
+
+function Brand() {
+  return (
+    <Link to="/agents" className="flex items-center gap-2.5 rounded-[5px] text-fg">
+      <BrandMark />
+      <span className="leading-[1.15]">
+        <span className="block text-base font-extrabold tracking-[-0.01em]">Continua</span>
+        <span className="block text-[12.5px] text-fg-3">Coding agents</span>
+      </span>
+    </Link>
+  );
+}
+
+function ImportStrip({ progress }: { progress: NonNullable<CodingStatus['import']> }) {
+  const share = progress.files_total === 0 ? 0 : progress.files_done / progress.files_total;
+  return (
+    <div className="relative border-b border-line px-4 py-2 text-[13px] text-fg-2 md:px-8">
+      <span role="status">
+        Reading your sessions: {progress.files_done} of {plural(progress.files_total, 'file')}. You
+        can use the pages while this runs.
+      </span>
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 bottom-[-1px] h-0.5 origin-left bg-accent transition-transform duration-300"
+        style={{ transform: `scaleX(${share})` }}
+      />
+    </div>
+  );
+}

@@ -1,63 +1,57 @@
-import { Fragment, useEffect, useRef, type MouseEvent } from 'react';
+import { useEffect, useRef, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import type { CodingSession, CodingSessionSort } from '../../api/coding';
-import { DateTime } from '../../components/ui/DateTime';
-import { formatDuration, formatTokens } from '../../utils/format';
+import type { CodingSession } from '../../api/coding';
 import { isTypingTarget } from '../traces/keyboard';
-import { AgentName, FactLine, MatchText } from './parts';
+import { NUMBER, TD, TH } from './kit';
+import { MatchText } from './parts';
 import {
+  AGENT_MARKS,
+  AGENT_NAMES,
+  costText,
+  factText,
+  longDuration,
   matchName,
   matchPath,
+  modelName,
+  NO_COST,
   plural,
+  problemOf,
+  PROBLEM_WORDS,
   sessionPath,
   uncheckedText,
   UNTITLED_SESSION,
+  whenText,
+  type ProblemFact,
 } from './words';
 
 const ROW_STEPS: Record<string, number> = { j: 1, k: -1 };
-const TH =
-  'whitespace-nowrap border-b border-line px-2.5 py-[7px] text-[11px] font-medium text-fg-3 first:pl-5 last:pr-5';
-const TD = 'overflow-hidden border-b border-line px-2.5 py-[7px] align-middle first:pl-5 last:pr-5';
-const NUMBER = 'text-right font-mono text-xs tabular-nums';
-/** On a phone the row keeps the task, the fact and the time; the numbers are on the session's page. */
-const WIDE_ONLY = 'hidden lg:table-cell';
-const FROM_TABLET = 'hidden md:table-cell';
-const FROM_LARGE_PHONE = 'hidden sm:table-cell';
-/** When each column after the task shows. */
-const OTHER_COLUMNS = [FROM_TABLET, '', WIDE_ONLY, WIDE_ONLY, WIDE_ONLY, FROM_LARGE_PHONE];
-
-const DAY = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
-
-function dayName(time: string): string {
-  const date = new Date(time);
-  const today = new Date();
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return 'Today';
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return DAY.format(date);
-}
+/** On a phone the row keeps the request, the outcome, the project and the length. */
+const WIDE = 'hidden md:table-cell';
+const WIDER = 'hidden lg:table-cell';
 
 /**
- * The sessions. The whole row opens the session, and J, K and Enter work as in the traces
- * table. The duration column follows the order: the longest wait when the list is sorted by it.
+ * Sessions, one in a row. The whole row opens the session. With `keys`, J, K and Enter work as
+ * in the traces table.
  */
 export function SessionsTable({
-  q,
+  byWait = false,
+  keys = false,
+  label,
+  q = '',
   sessions,
-  sort,
 }: {
+  /** Shows the longest wait in place of the length. */
+  byWait?: boolean;
+  keys?: boolean;
+  label: string;
   /** The text that the person searches for, or ''. */
-  q: string;
-  sessions: CodingSession[];
-  sort: CodingSessionSort;
+  q?: string;
+  sessions: readonly CodingSession[];
 }) {
   const bodyRef = useRef<HTMLTableSectionElement>(null);
-  const byWait = sort === 'longest_wait';
-  const duration = (session: CodingSession) =>
-    byWait ? (session.longest_wait_ms ?? 0) : session.length_ms;
-  const longest = Math.max(1, ...sessions.map(duration));
 
   useEffect(() => {
+    if (!keys) return;
     const moveFocus = (event: KeyboardEvent) => {
       const step = ROW_STEPS[event.key];
       if (!step || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) {
@@ -73,101 +67,58 @@ export function SessionsTable({
     };
     window.addEventListener('keydown', moveFocus);
     return () => window.removeEventListener('keydown', moveFocus);
-  }, []);
+  }, [keys]);
 
   return (
-    <table className="w-full table-fixed border-separate border-spacing-0 text-[13px]">
-      <colgroup>
-        <col />
-        <col className="hidden w-[25%] md:table-column" />
-        <col className="w-[104px] lg:w-[116px]" />
-        <col className="hidden w-[86px] lg:table-column" />
-        <col className="hidden w-[90px] lg:table-column" />
-        <col className="hidden w-[78px] lg:table-column" />
-        <col className="hidden w-[104px] sm:table-column" />
-      </colgroup>
-      <thead>
+    <table aria-label={label} className="w-full border-separate border-spacing-0">
+      <thead className="max-md:sr-only">
         <tr>
-          <th scope="col" className={`${TH} text-left`}>
-            Task
+          <th scope="col" className={`${TH} w-[132px] ${WIDE}`}>
+            When
           </th>
-          <th scope="col" className={`${TH} ${FROM_TABLET} text-left`}>
-            Worth a look
+          <th scope="col" className={TH}>
+            You asked
           </th>
-          <th scope="col" className={`${TH} text-right`}>
-            {byWait ? 'Longest wait' : 'Length'}
+          <th scope="col" className={`${TH} ${WIDE}`}>
+            What went wrong
           </th>
-          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>
-            New input
+          <th scope="col" className={`${TH} ${WIDE}`}>
+            Project
           </th>
-          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>
-            Cache read
+          <th scope="col" className={`${TH} ${WIDER}`}>
+            Agent and model
           </th>
-          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>
-            Output
+          <th scope="col" className={`${TH} ${NUMBER} ${WIDE}`}>
+            {byWait ? 'Longest wait' : 'Worked for'}
           </th>
-          <th scope="col" className={`${TH} ${FROM_LARGE_PHONE} text-right`}>
-            Last activity
+          <th scope="col" className={`${TH} ${NUMBER} ${WIDER}`}>
+            Est. cost
           </th>
         </tr>
       </thead>
       <tbody ref={bodyRef}>
-        {sessions.map((session, index) => {
-          const day = dayName(session.last_activity_at);
-          const isNewDay =
-            sort === 'last_activity' &&
-            (index === 0 || dayName(sessions[index - 1].last_activity_at) !== day);
-          return (
-            <Fragment key={session.id}>
-              {isNewDay ? (
-                <tr>
-                  <th
-                    scope="rowgroup"
-                    className="border-b border-line-strong pb-1.5 pl-5 pt-5 text-left text-xs font-semibold text-fg"
-                  >
-                    {day}
-                  </th>
-                  {/* One cell per column, because a colSpan would bring the hidden columns back. */}
-                  {OTHER_COLUMNS.map((visibility, column) => (
-                    <td key={column} className={`border-b border-line-strong ${visibility}`} />
-                  ))}
-                </tr>
-              ) : null}
-              <SessionRow
-                durationMs={duration(session)}
-                longestMs={longest}
-                q={q}
-                session={session}
-              />
-            </Fragment>
-          );
-        })}
+        {sessions.map((session) => (
+          <SessionRow
+            key={session.id}
+            ms={byWait ? (session.longest_wait_ms ?? 0) : session.length_ms}
+            q={q}
+            session={session}
+          />
+        ))}
       </tbody>
     </table>
   );
 }
 
-function SessionRow({
-  durationMs,
-  longestMs,
-  q,
-  session,
-}: {
-  durationMs: number;
-  longestMs: number;
-  q: string;
-  session: CodingSession;
-}) {
+function SessionRow({ ms, q, session }: { ms: number; q: string; session: CodingSession }) {
   const navigate = useNavigate();
   const { found } = session;
   const path = found && q ? matchPath(session.id, found.best, q) : sessionPath(session.id);
-  const fact = session.facts[0];
   const openRow = (event: MouseEvent<HTMLTableRowElement>) => {
     const onLink = (event.target as Element).closest('a, button') !== null;
     if (!onLink && !window.getSelection()?.toString()) navigate(path);
   };
-  // A square root keeps the short sessions visible beside one very long one.
-  const width = Math.max(2, Math.sqrt(durationMs / longestMs) * 100);
+  const cost = costText(session.estimated_cost);
 
   return (
     <tr
@@ -177,81 +128,93 @@ function SessionRow({
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target === event.currentTarget) navigate(path);
       }}
-      className="group cursor-pointer outline-none hover:bg-hover focus-visible:bg-sel"
+      className="group cursor-pointer hover:bg-soft focus-visible:bg-sel focus-visible:!outline-offset-[-2px]"
     >
-      <th
-        scope="row"
-        className={`${TD} text-left font-normal group-focus-visible:shadow-[inset_3px_0_0_var(--mark)]`}
-      >
-        <Link
-          to={path}
-          className="block truncate text-[13.5px] font-medium text-fg group-hover:text-accent"
-        >
+      <td className={`${TD} ${WIDE} whitespace-nowrap text-fg-2`}>
+        {whenText(session.last_activity_at)}
+      </td>
+      <th scope="row" className={`${TD} text-left font-normal`}>
+        <Link to={path} className="line-clamp-2 font-semibold text-fg group-hover:underline">
           {session.title ?? UNTITLED_SESSION}
         </Link>
-        <div className="mt-px flex min-w-0 items-center gap-x-2 text-xs text-fg-3">
-          {session.live ? <LiveMark /> : null}
-          <span className="shrink-0 text-fg-2">{session.repository.name}</span>
-          <AgentName agent={session.agent} />
-          {session.branch ? (
-            <span className="truncate font-mono text-[11px]">{session.branch}</span>
-          ) : null}
-          {session.numbers_checked ? null : (
-            <span className="shrink-0 text-warn" title={uncheckedText(session)}>
-              not checked
-            </span>
-          )}
-        </div>
+        {session.live ? <LiveMark /> : null}
+        {session.numbers_checked ? null : (
+          <span className="block text-[12.5px] text-warn" title={uncheckedText(session)}>
+            numbers not checked
+          </span>
+        )}
         {found ? (
-          <p className="m-0 mt-1 flex min-w-0 gap-x-2 text-xs text-fg-2">
-            <span className="max-w-[45%] shrink-0 truncate text-fg-3">
+          <p className="m-0 mt-1 line-clamp-2 text-[12.5px] text-fg-2">
+            <span className="text-fg-3">
               {found.total > 1 ? `${plural(found.total, 'place')}, ` : ''}
-              {matchName(found.best)}
+              {matchName(found.best)}:{' '}
             </span>
-            <span className="truncate">
-              <MatchText match={found.best} />
-            </span>
+            <MatchText match={found.best} />
           </p>
         ) : null}
-        {fact ? (
-          <div className="mt-1 md:hidden">
-            <FactLine fact={fact} />
-          </div>
-        ) : null}
+        <div className="mt-1 text-[13px] md:hidden">
+          <Outcome session={session} />
+          <span className="mt-0.5 block text-fg-3">
+            {session.repository.name}, {longDuration(ms)}, {whenText(session.last_activity_at)}
+          </span>
+        </div>
       </th>
-      <td className={`${TD} ${FROM_TABLET}`}>{fact ? <FactLine fact={fact} /> : null}</td>
-      <td className={`${TD} ${NUMBER} text-fg`}>
-        <span className="inline-flex w-[84px] flex-col items-end gap-[3px]">
-          {formatDuration(durationMs)}
-          <span
-            aria-hidden="true"
-            className={`h-[3px] rounded-sm ${session.live ? 'bg-accent' : 'bg-bar'}`}
-            style={{ width: `${width}%` }}
-          />
+      <td className={`${TD} ${WIDE} xl:whitespace-nowrap`}>
+        <Outcome session={session} />
+      </td>
+      <td className={`${TD} ${WIDE} text-fg-2`}>
+        <span className="block max-w-[150px] truncate" title={session.repository.name}>
+          {session.repository.name}
         </span>
       </td>
-      <td className={`${TD} ${WIDE_ONLY} ${NUMBER} text-fg-2`}>
-        {formatTokens(session.tokens.input + session.tokens.cache_write)}
+      <td className={`${TD} ${WIDER} whitespace-nowrap text-fg-2`}>
+        <span aria-hidden="true" className="text-fg-3">
+          {AGENT_MARKS[session.agent]}
+        </span>{' '}
+        <span className="sr-only">{AGENT_NAMES[session.agent]}, </span>
+        {session.models.length > 0 ? session.models.map(modelName).join(', ') : 'not recorded'}
       </td>
-      <td className={`${TD} ${WIDE_ONLY} ${NUMBER} text-fg-3`}>
-        {formatTokens(session.tokens.cache_read)}
-      </td>
-      <td className={`${TD} ${WIDE_ONLY} ${NUMBER} text-fg`}>
-        {formatTokens(session.tokens.output)}
-      </td>
-      <td className={`${TD} ${NUMBER} ${FROM_LARGE_PHONE} text-fg-2`}>
-        <DateTime relative value={session.last_activity_at} />
-      </td>
+      <td className={`${TD} ${NUMBER} ${WIDE}`}>{longDuration(ms)}</td>
+      <td className={`${TD} ${NUMBER} ${WIDER} ${cost === NO_COST ? 'text-fg-3' : ''}`}>{cost}</td>
     </tr>
+  );
+}
+
+/** What went wrong in a session, or that nothing was seen. Red is only for a problem. */
+export function Outcome({ session }: { session: CodingSession }) {
+  const problem = problemOf(session);
+  return (
+    <span className="inline-flex items-baseline gap-2" title={problem && factText(problem)}>
+      <OutcomeMark bad={problem !== undefined} />
+      {problem ? (
+        <span className="font-semibold text-err">
+          {upperFirst(PROBLEM_WORDS[problem.kind as ProblemFact].short)}
+        </span>
+      ) : (
+        <span className="text-fg-3">Nothing seen</span>
+      )}
+    </span>
+  );
+}
+
+const upperFirst = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+/** The block of the charts, for a legend or a row. */
+export function OutcomeMark({ bad }: { bad: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-block h-3.5 w-[9px] shrink-0 translate-y-0.5 rounded-[2px] ${bad ? 'bg-alarm' : 'bg-block'}`}
+    />
   );
 }
 
 export function LiveMark() {
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-accent">
+    <span className="inline-flex shrink-0 items-center gap-2 pl-1 text-[12.5px] font-semibold text-accent">
       <span aria-hidden="true" className="relative h-[7px] w-[7px] rounded-full bg-accent">
         <span
-          className="absolute -inset-1 rounded-full bg-accent opacity-25 motion-reduce:hidden"
+          className="absolute -inset-0.5 rounded-full bg-accent opacity-25 motion-reduce:hidden"
           style={{ animation: 'continua-pulse 1.6s ease-out infinite' }}
         />
       </span>

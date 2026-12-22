@@ -5544,7 +5544,10 @@ export interface components {
             output: number;
         };
         /**
-         * @description `unmarked_failures`: checks whose output shows a failure while the log has no error
+         * @description `ended_failing`: the last run of a check in the session failed, and no later run of it
+         *     passed. `failed_again`: one command failed 3 or more times, and the agent changed no file and
+         *     got no success of it between them.
+         *     `unmarked_failures`: checks whose output shows a failure while the log has no error
          *     mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
          *     that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
          *     that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
@@ -5552,10 +5555,12 @@ export interface components {
          *
          * @enum {string}
          */
-        CodingFactKind: "unmarked_failures" | "long_wait" | "blocked_calls" | "subagent_output" | "compacted";
+        CodingFactKind: "ended_failing" | "failed_again" | "unmarked_failures" | "blocked_calls" | "long_wait" | "subagent_output" | "compacted";
         CodingFact: {
             kind: components["schemas"]["CodingFactKind"];
-            /** @description How many checks, blocked calls or compactions. Absent for the other kinds. */
+            /** @description How many checks, failed runs of the command, blocked calls or compactions. Absent for
+             *     the other kinds.
+             *      */
             count?: number;
             /**
              * Format: int64
@@ -5564,7 +5569,9 @@ export interface components {
             duration_ms?: number;
             /** @description For `subagent_output`, the subagents' part of the output tokens, from 0 to 1 */
             share?: number;
-            /** @description For `long_wait`, the command. Private text. */
+            /** @description For `long_wait` and `failed_again`, the command, which is private text. For
+             *     `ended_failing`, the name of the check.
+             *      */
             label?: string;
             step?: components["schemas"]["CodingStepRef"];
         };

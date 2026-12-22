@@ -6,6 +6,8 @@
 @import '@fontsource/ibm-plex-sans-condensed/600.css';
 @import '@fontsource/ibm-plex-mono/400.css';
 @import '@fontsource/ibm-plex-mono/500.css';
+@import '@fontsource-variable/atkinson-hyperlegible-next/wght.css';
+@import '@fontsource-variable/atkinson-hyperlegible-mono/wght.css';
 
 @tailwind base;
 @tailwind components;
@@ -91,10 +93,85 @@
   }
 
   /*
+   * The coding agents section has a look of its own: a white page with thin lines, and red
+   * only for problems. It sets the same tokens, so shared components follow it.
+   */
+  .logbook {
+    --font-sans: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+    --font-condensed: var(--font-sans);
+    --font-mono: 'Atkinson Hyperlegible Mono Variable', ui-monospace, monospace;
+
+    --ground: #ffffff;
+    --rail: #f3f5f9;
+    --panel: #ffffff;
+    --raised: #ffffff;
+    --soft: #f6f8fb;
+    --code: #f6f8fb;
+    --line: #e3e7ee;
+    --line-strong: #cbd2de;
+    --fg: #111a2e;
+    --fg-2: #3d475c;
+    --fg-3: #5f6980;
+    --accent: #2143d6;
+    --on-accent: #ffffff;
+    --accent-bg: #e8edff;
+    --ok: #0c6b35;
+    --good: #e4f5ea;
+    --err: #c7301b;
+    --alarm: #d8412b;
+    --err-bg: #fdece8;
+    --err-line: rgba(199, 48, 27, 0.35);
+    --warn: #8a5300;
+    --warn-bg: #fff4da;
+    --warn-line: rgba(138, 83, 0, 0.3);
+    --hover: #eaeef5;
+    --sel: #e8edff;
+    --mark: #2143d6;
+    --bar: #cbd2de;
+    --block: #2a3550;
+    --tip: #111a2e;
+    --on-tip: #ffffff;
+  }
+
+  html.dark .logbook {
+    --ground: #0f131b;
+    --rail: #0a0d13;
+    --panel: #0f131b;
+    --raised: #171c27;
+    --soft: #141922;
+    --code: #0a0d13;
+    --line: #242c3a;
+    --line-strong: #364154;
+    --fg: #e9edf5;
+    --fg-2: #b6bfce;
+    --fg-3: #8d97aa;
+    --accent: #93a9ff;
+    --on-accent: #0b1020;
+    --accent-bg: #1b2547;
+    --ok: #6bd493;
+    --good: #12301f;
+    --err: #ff8573;
+    --alarm: #f0553f;
+    --err-bg: #3a1a16;
+    --err-line: rgba(255, 133, 115, 0.35);
+    --warn: #f2bc55;
+    --warn-bg: #33270e;
+    --warn-line: rgba(242, 188, 85, 0.3);
+    --hover: #1a202c;
+    --sel: #1b2547;
+    --mark: #93a9ff;
+    --bar: #364154;
+    --block: #c5cedf;
+    --tip: #e9edf5;
+    --on-tip: #0f131b;
+  }
+
+  /*
    * Older names that existing pages still use. They resolve to the design
    * tokens above, so they follow the theme. New code uses the tokens.
    */
-  :root {
+  :root,
+  .logbook {
     --continua-font-sans: var(--font-sans);
     --continua-font-mono: var(--font-mono);
     --continua-app-bg: var(--ground);
@@ -232,6 +309,11 @@
     transform: scale(2);
   }
 }
+@keyframes continua-late {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes continua-overlay-enter {
   from {
     opacity: 0;
@@ -358,6 +440,22 @@
     border-color: var(--c-amber-border);
     color: var(--c-amber-text);
     @apply rounded-xl border px-4 py-3 text-sm;
+  }
+  /* A quick answer needs no sign that something loads. */
+  .shown-late {
+    animation: continua-late 1ms linear 400ms backwards;
+  }
+  .logbook {
+    background: var(--ground);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: break-word;
+  }
+  .logbook :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .console-theme
     :is(a, button, input, select, textarea, [tabindex]):focus-visible {

@@ -3,6 +3,7 @@
 import type {
   CodingAgentId,
   CodingComparison,
+  CodingCost,
   CodingFact,
   CodingFactKind,
   CodingDraftKind,
@@ -22,6 +23,25 @@ export const AGENT_NAMES: Record<CodingAgentId, string> = {
   gemini_cli: 'Gemini CLI',
 };
 
+/** A mark for each agent, so a chart or a list does not need its color. */
+export const AGENT_MARKS: Record<CodingAgentId, string> = {
+  claude_code: '●',
+  codex: '■',
+  gemini_cli: '▲',
+};
+
+/** The pages of the section. */
+export const PATHS = {
+  home: '/agents',
+  sessions: '/agents/sessions',
+  skills: '/agents/skills',
+  tools: '/agents/tools',
+  evals: '/agents/evals',
+  suggestions: '/agents/suggestions',
+  connect: '/agents/connect',
+  settings: '/agents/settings',
+} as const;
+
 export const UNTITLED_SESSION = 'Untitled session';
 
 export function uncheckedText({ agent, agent_version }: CodingSession): string {
@@ -33,7 +53,48 @@ export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
 }
 
+/** The facts that make a session one with a problem. The others are only worth a look. */
+export const PROBLEM_FACTS = [
+  'ended_failing',
+  'failed_again',
+  'unmarked_failures',
+  'blocked_calls',
+] as const satisfies readonly CodingFactKind[];
+export type ProblemFact = (typeof PROBLEM_FACTS)[number];
+
+export const isProblemFact = (kind: CodingFactKind): kind is ProblemFact =>
+  (PROBLEM_FACTS as readonly CodingFactKind[]).includes(kind);
+
+export const problemOf = ({ facts }: Pick<CodingSession, 'facts'>) =>
+  facts.find(({ kind }) => isProblemFact(kind));
+
+/** What a problem is, for a person who has never seen a log. */
+export const PROBLEM_WORDS: Record<ProblemFact, { title: string; short: string; why: string }> = {
+  ended_failing: {
+    title: 'The last run of a check still failed',
+    short: 'ended on a failed check',
+    why: 'The agent ran a check, such as the tests, and it failed. No later run in the session passed, so you may find out only afterwards.',
+  },
+  failed_again: {
+    title: 'Kept running a command that failed',
+    short: 'kept running a command that failed',
+    why: 'One command failed three times or more, and the agent changed no file between the tries. Each try costs time and tokens.',
+  },
+  unmarked_failures: {
+    title: 'A check failed, and the log did not say so',
+    short: 'a check failed without a mark',
+    why: 'The output shows a failure, but the agent got no error with it. It can miss such a failure and go on.',
+  },
+  blocked_calls: {
+    title: 'Was stopped again and again',
+    short: 'was stopped again and again',
+    why: 'Three or more calls were denied, or stopped by a hook. The agent spent its time on ways that are closed.',
+  },
+};
+
 export const FACT_FILTERS: Record<CodingFactKind, string> = {
+  ended_failing: 'Ended on a failed check',
+  failed_again: 'Failed again and again',
   unmarked_failures: 'Failed without a mark',
   long_wait: 'Long wait',
   blocked_calls: 'Blocked calls',
@@ -44,6 +105,10 @@ export const FACT_FILTERS: Record<CodingFactKind, string> = {
 export function factText(fact: CodingFact): string {
   const count = fact.count ?? 0;
   switch (fact.kind) {
+    case 'ended_failing':
+      return `The last run of ${fact.label ?? 'a check'} failed`;
+    case 'failed_again':
+      return `${fact.label ?? 'One command'} failed ${count} times`;
     case 'unmarked_failures':
       return `${plural(count, 'check')} failed without a mark`;
     case 'long_wait':
@@ -79,9 +144,15 @@ export function markText(step: CodingStep): string {
 }
 
 /** The kinds of findings in the order of the pages. */
-export const FINDING_KINDS: ReadonlyArray<{ kind: CodingFindingKind; title: string }> = [
+export const FINDING_KINDS: ReadonlyArray<{
+  kind: CodingFindingKind;
+  title: string;
+}> = [
   { kind: 'unmarked_failures', title: 'Failed, but the log does not show it' },
-  { kind: 'worked_instead', title: 'Failed, and another command worked soon after' },
+  {
+    kind: 'worked_instead',
+    title: 'Failed, and another command worked soon after',
+  },
   { kind: 'repeated', title: 'You repeat this' },
   { kind: 'not_seen_again', title: 'Not seen again' },
 ];
@@ -148,7 +219,7 @@ export const isOpen = ({ decision, review }: CodingFinding) =>
 /** The page of a session, open at one step. */
 export function stepPath(ref: CodingStepRef): string {
   const agent = ref.subagent_id ? `&subagent=${encodeURIComponent(ref.subagent_id)}` : '';
-  return `/agents/sessions/${encodeURIComponent(ref.session_id)}?step=${ref.seq}${agent}`;
+  return `${sessionPath(ref.session_id)}?step=${ref.seq}${agent}`;
 }
 
 /** The page of a session, open at the place of a found text, with the search. */
@@ -165,6 +236,69 @@ export function matchName({ in: place, name }: CodingMatch): string {
   return place === 'output' ? `${name}, output` : (name ?? 'Tool');
 }
 
-export const sessionPath = (id: string) => `/agents/sessions/${encodeURIComponent(id)}`;
-export const findingPath = (id: string) => `/agents/findings/${encodeURIComponent(id)}`;
+export const sessionPath = (id: string) => `${PATHS.sessions}/${encodeURIComponent(id)}`;
+export const skillPath = (name: string) => `${PATHS.skills}/${encodeURIComponent(name)}`;
+export const findingPath = (id: string) => `${PATHS.suggestions}/${encodeURIComponent(id)}`;
 export const draftPath = (id: string, kind: CodingDraftKind) => `${findingPath(id)}/${kind}`;
+
+/** A length in words, as in "3 h 16 min". */
+export function longDuration(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 1) return `${Math.max(0, Math.round(ms / 1000))} s`;
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60).toLocaleString('en-US')} h${rest > 0 ? ` ${rest} min` : ''}`;
+}
+
+const clock = new Intl.DateTimeFormat('en-US', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** "Tue 15 Dec", and the year when it is another one. */
+export function dayText(date: Date, now = new Date()): string {
+  const weekday = date.toLocaleDateString('en-US', { weekday: 'short' });
+  const month = date.toLocaleDateString('en-US', { month: 'short' });
+  const year = date.getFullYear() === now.getFullYear() ? '' : ` ${date.getFullYear()}`;
+  return `${weekday} ${date.getDate()} ${month}${year}`;
+}
+
+/** "Today, 09:12", "Yesterday, 18:13" or "Tue 15 Dec, 17:03". */
+export function whenText(time: string, now = new Date()): string {
+  const date = new Date(time);
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const day =
+    date.toDateString() === now.toDateString()
+      ? 'Today'
+      : date.toDateString() === yesterday.toDateString()
+        ? 'Yesterday'
+        : dayText(date, now);
+  return `${day}, ${clock.format(date)}`;
+}
+
+/** The same time inside a sentence: "today, 09:12". */
+export const whenInSentence = (time: string) =>
+  whenText(time).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase());
+
+/** "Opus 5.6" for claude-opus-5-6. Other names stay as the log has them. */
+export function modelName(model: string | undefined): string {
+  if (!model) return 'Model not recorded';
+  const [, family, major, minor] =
+    /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(model) ?? [];
+  if (!family) return model;
+  return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ''}`;
+}
+
+export const NO_COST = 'not recorded';
+
+/** A cost from list prices. Without a known price it says so, and never 0. */
+export function costText(cost: CodingCost | null | undefined): string {
+  if (!cost) return NO_COST;
+  const { partial, usd } = cost;
+  const amount =
+    usd > 0 && usd < 0.01
+      ? 'under $0.01'
+      : `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return partial ? `${amount} or more` : amount;
+}

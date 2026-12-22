@@ -4,12 +4,28 @@ import { createSampleApi } from './sampleApi';
 const NOW = Date.parse('2026-03-10T15:00:00Z');
 
 describe('the made-up coding sessions', () => {
-  it('has 44 sessions of three agents, with each fact on the row of at least one', async () => {
-    const { facets, sessions, total } = await createSampleApi({ now: NOW }).listSessions({ limit: 100 });
+  it('has 44 sessions of three agents, with each fact on at least one', async () => {
+    const { facets, sessions, total } = await createSampleApi({
+      now: NOW,
+    }).listSessions({ limit: 100 });
     expect(total).toBe(44);
-    expect(facets.agents.map((agent) => agent.value).sort()).toEqual(['claude_code', 'codex', 'gemini_cli']);
-    expect(new Set(sessions.flatMap((session) => session.facts.slice(0, 1).map((fact) => fact.kind)))).toEqual(
-      new Set(['unmarked_failures', 'long_wait', 'blocked_calls', 'subagent_output', 'compacted'])
+    expect(facets.agents.map((agent) => agent.value).sort()).toEqual([
+      'claude_code',
+      'codex',
+      'gemini_cli',
+    ]);
+    expect(
+      new Set(sessions.flatMap((session) => session.facts.map((fact) => fact.kind)))
+    ).toEqual(
+      new Set([
+        'ended_failing',
+        'failed_again',
+        'unmarked_failures',
+        'long_wait',
+        'blocked_calls',
+        'subagent_output',
+        'compacted',
+      ])
     );
     expect(sessions.filter((session) => session.live)).toHaveLength(1);
     expect(sessions.filter((session) => !session.numbers_checked)).toHaveLength(1);
@@ -32,29 +48,31 @@ describe('the made-up coding sessions', () => {
       );
       const own = lists.flatMap((list) => list.steps).filter((step) => !step.inherited);
       expect(own).toHaveLength(session.step_count);
-      expect(own.reduce((sum, step) => sum + (step.tokens?.output ?? 0), 0)).toBe(session.tokens.output);
+      expect(own.reduce((sum, step) => sum + (step.tokens?.output ?? 0), 0)).toBe(
+        session.tokens.output
+      );
       expect(requests.filter((request) => !request.inherited)).toHaveLength(session.request_count);
       const unmarked = own.filter((step) => step.check?.unmarked).length;
-      expect(session.facts.find((fact) => fact.kind === 'unmarked_failures')?.count ?? 0).toBe(unmarked);
+      expect(session.facts.find((fact) => fact.kind === 'unmarked_failures')?.count ?? 0).toBe(
+        unmarked
+      );
       expect(problem_total).toBeGreaterThanOrEqual(unmarked);
     }
   });
 
   it('has findings before a change and with each result after one', async () => {
-    const { findings } = await createSampleApi({ now: NOW }).listFindings();
+    const { findings } = await createSampleApi({ now: NOW }).listFindings({});
     const checks = findings.filter((finding) => finding.kind === 'unmarked_failures');
-    expect(checks.map((finding) => finding.comparison?.result ?? finding.decision.state).sort()).toEqual([
-      'not_seen',
-      'open',
-      'open',
-      'seen_again',
-      'still_measuring',
-    ]);
+    expect(
+      checks.map((finding) => finding.comparison?.result ?? finding.decision.state).sort()
+    ).toEqual(['not_seen', 'open', 'open', 'seen_again', 'still_measuring']);
   });
 
   it('has one finding of each other kind', async () => {
-    const { findings } = await createSampleApi({ now: NOW }).listFindings();
-    const kinds = findings.map((finding) => finding.kind).filter((kind) => kind !== 'unmarked_failures');
+    const { findings } = await createSampleApi({ now: NOW }).listFindings({});
+    const kinds = findings
+      .map((finding) => finding.kind)
+      .filter((kind) => kind !== 'unmarked_failures');
     expect(kinds.sort()).toEqual(['not_seen_again', 'repeated', 'worked_instead']);
   });
 
@@ -66,10 +84,14 @@ describe('the made-up coding sessions', () => {
     const steps = await api.listSteps(sessions[0].id, {});
     const text = await api.getStepText(steps.steps[1].id);
     expect(text.input.state).toBe('hidden');
-    expect(JSON.stringify([sessions, details, steps, text])).not.toMatch(/quill|tidepool|nested tables|go test \.\/|~\/projects/);
+    expect(JSON.stringify([sessions, details, steps, text])).not.toMatch(
+      /quill|tidepool|nested tables|go test \.\/|~\/projects/
+    );
   });
 
   it('refuses the sessions before the first consent', async () => {
-    await expect(createSampleApi({ firstVisit: true }).listSessions({})).rejects.toMatchObject({ status: 409 });
+    await expect(createSampleApi({ firstVisit: true }).listSessions({})).rejects.toMatchObject({
+      status: 409,
+    });
   });
 });

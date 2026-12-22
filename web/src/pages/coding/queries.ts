@@ -10,12 +10,12 @@ import {
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 import type {
-  CodingAgentId,
   CodingApi,
   CodingDecisionRequest,
   CodingDraft,
   CodingDraftKind,
   CodingReviewRequest,
+  CodingFilter,
   CodingSessionList,
   CodingSessionsQuery,
   CodingStatus,
@@ -31,7 +31,7 @@ const SESSION_PAGE_SIZE = 50;
 const STEP_PAGE_SIZE = 200;
 const FINDING_CASES = 200;
 /** The most that the contract allows. */
-const MAX_MATCHES = 200;
+export const MAX_LIMIT = 200;
 /** Every query of the section starts with this key, so one call can refresh them all. */
 const CODING_KEY = ['coding'] as const;
 
@@ -70,12 +70,57 @@ export function useCodingSessions(query: CodingSessionsQuery, sessionsRead?: num
   });
 }
 
-/** Every agent and repository that has a session, for the filters of another page. */
+/** Every agent and project that has a session, of any time. */
 export function useCodingFacets() {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'facets'],
     queryFn: async () => (await api.listSessions({ limit: 1 })).facets,
+    refetchInterval: LIST_POLL_MS,
+  });
+}
+
+/** How many sessions each project has in the chosen time, also the projects that are not chosen. */
+export function useProjectCounts({ agent, from }: CodingFilter) {
+  const api = useCodingApi();
+  const query = { ...(agent ? { agent } : {}), ...(from ? { from } : {}) };
+  const { data } = useQuery({
+    queryKey: [...CODING_KEY, 'facets', query],
+    queryFn: async () => (await api.listSessions({ ...query, limit: 1 })).facets,
+    placeholderData: keepPreviousData,
+    refetchInterval: LIST_POLL_MS,
+  });
+  return data && new Map(data.repositories.map(({ count, value }) => [value, count]));
+}
+
+export function useCodingOverview(query: CodingFilter) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'overview', query],
+    queryFn: () => api.getOverview(query),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIST_POLL_MS,
+  });
+}
+
+/** The first sessions of a filter in one answer, for a picture or a short table. */
+export function useSomeCodingSessions(query: CodingSessionsQuery, enabled = true) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'some-sessions', query],
+    queryFn: () => api.listSessions(query),
+    enabled,
+    placeholderData: keepPreviousData,
+    refetchInterval: LIST_POLL_MS,
+  });
+}
+
+export function useCodingClaims(query: CodingFilter) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'claims', query],
+    queryFn: () => api.listClaims(query),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -96,11 +141,13 @@ export function useCodingMatches(sessionId: string, q: string, state: string) {
   useEffect(() => {
     if (shownState.current === state) return;
     shownState.current = state;
-    void client.invalidateQueries({ queryKey: [...CODING_KEY, 'matches', sessionId] });
+    void client.invalidateQueries({
+      queryKey: [...CODING_KEY, 'matches', sessionId],
+    });
   }, [client, sessionId, state]);
   return useQuery({
     queryKey: [...CODING_KEY, 'matches', sessionId, q],
-    queryFn: ({ signal }) => api.listMatches(sessionId, { q, limit: MAX_MATCHES }, signal),
+    queryFn: ({ signal }) => api.listMatches(sessionId, { q, limit: MAX_LIMIT }, signal),
   });
 }
 
@@ -120,12 +167,18 @@ export function useCodingSteps(
   useEffect(() => {
     if (shownState.current === state) return;
     shownState.current = state;
-    void client.invalidateQueries({ queryKey: [...CODING_KEY, 'steps', sessionId, lane] });
+    void client.invalidateQueries({
+      queryKey: [...CODING_KEY, 'steps', sessionId, lane],
+    });
   }, [client, lane, sessionId, state]);
   return useInfiniteQuery({
     queryKey,
     queryFn: ({ pageParam }) =>
-      api.listSteps(sessionId, { ...lane, after: pageParam, limit: STEP_PAGE_SIZE }),
+      api.listSteps(sessionId, {
+        ...lane,
+        after: pageParam,
+        limit: STEP_PAGE_SIZE,
+      }),
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_after,
   });
@@ -151,11 +204,12 @@ export function useCodingRequestText(requestId: string, enabled: boolean) {
   });
 }
 
-export function useCodingFindings() {
+export function useCodingFindings(query: CodingFilter = {}) {
   const api = useCodingApi();
   return useQuery({
-    queryKey: [...CODING_KEY, 'findings'],
-    queryFn: () => api.listFindings(),
+    queryKey: [...CODING_KEY, 'findings', query],
+    queryFn: () => api.listFindings(query),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -192,7 +246,7 @@ export function useDraftEdit(findingId: string, kind: CodingDraftKind) {
   return [data, (files: CodingDraft['files']) => client.setQueryData(queryKey, files)] as const;
 }
 
-export function useCodingExtensions(query: { agent?: CodingAgentId; repository?: string }) {
+export function useCodingExtensions(query: CodingFilter) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'extensions', query],
@@ -263,7 +317,17 @@ export const useDeleteCodingSession = () =>
   useCodingMutation(
     (api, id: string) => api.deleteSession(id),
     (client, id) => {
-      const withText = ['step-text', 'request-text', 'findings', 'finding', 'draft', 'draft-edit'];
+      const withText = [
+        'step-text',
+        'some-sessions',
+        'overview',
+        'claims',
+        'request-text',
+        'findings',
+        'finding',
+        'draft',
+        'draft-edit',
+      ];
       for (const key of [
         ['session', id],
         ['steps', id],

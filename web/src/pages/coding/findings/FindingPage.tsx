@@ -8,17 +8,17 @@ import type {
   CodingFindingKind,
 } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
-import { Btn } from '../../../components/DebuggerKit';
 import { DateTime } from '../../../components/ui/DateTime';
-import { PageHeader } from '../../../components/ui/PageHeader';
-import { LoadErrorState, NotFoundState } from '../../../components/ui/PageState';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
-import { FailedRuns, FailedRunsLegend, SectionTitle } from '../parts';
+import { Action, BackLink, LoadError, PAGE, PageTitle, SectionTitle, Waiting } from '../kit';
+import { NotHere } from '../NotHere';
+import { FailedRuns, FailedRunsLegend } from '../parts';
 import { useCodingFinding } from '../queries';
 import {
   AGENT_NAMES,
   comparisonText,
   findingTitle,
+  PATHS,
   plural,
   sinceChangeText,
   stepPath,
@@ -37,41 +37,46 @@ export function FindingPage() {
 
   if (findingQuery.error instanceof ApiError && findingQuery.error.status === 404) {
     return (
-      <NotFoundState
-        title="Finding not found"
-        description="Its sessions may have been deleted, or Continua no longer keeps their text."
-        linkLabel="All findings"
-        linkTo="/agents/findings"
-      />
+      <NotHere title="Suggestion not found" linkLabel="All suggestions" linkTo={PATHS.suggestions}>
+        Its sessions may have been deleted, or Continua no longer keeps their text.
+      </NotHere>
     );
   }
   if (detail) return <FindingContent key={id} detail={detail} />;
-  return findingQuery.isError ? (
-    <LoadErrorState onRetry={() => void findingQuery.refetch()}>
-      Could not load the finding: {findingQuery.error.message}
-    </LoadErrorState>
-  ) : null;
+  return (
+    <div className={PAGE}>
+      {findingQuery.isError ? (
+        <LoadError
+          title="Could not load the suggestion."
+          error={findingQuery.error}
+          onRetry={() => void findingQuery.refetch()}
+        />
+      ) : (
+        <Waiting className="h-[320px]" />
+      )}
+    </div>
+  );
 }
 
 function FindingContent({ detail }: { detail: CodingFindingDetail }) {
   const { cases, finding } = detail;
   return (
-    <>
-      <PageHeader
-        breadcrumbs={[
-          { label: 'Findings', to: '/agents/findings' },
-          { label: finding.repository.name },
-        ]}
-        title={findingTitle(finding)}
-        description={
-          <>
-            {finding.repository.name}, {AGENT_NAMES[finding.agent]},{' '}
-            {plural(finding.session_count, 'session')}, last seen{' '}
-            <DateTime relative value={finding.last_seen_at} />
-          </>
-        }
-      />
-      <div className="grid gap-x-12 gap-y-9 px-5 pb-16 pt-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,460px)]">
+    <div className={PAGE}>
+      <BackLink to={PATHS.suggestions}>All suggestions</BackLink>
+      <div className="mt-5">
+        <PageTitle
+          lead={
+            <>
+              {finding.repository.name}, {AGENT_NAMES[finding.agent]},{' '}
+              {plural(finding.session_count, 'session')}, last seen{' '}
+              <DateTime relative value={finding.last_seen_at} />
+            </>
+          }
+        >
+          {findingTitle(finding)}
+        </PageTitle>
+      </div>
+      <div className="mt-7 grid gap-x-12 gap-y-9 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
         <div className="min-w-0 space-y-9">
           {finding.comparison ? (
             <BeforeAfter comparison={finding.comparison} decidedAt={finding.decision.decided_at} />
@@ -87,7 +92,7 @@ function FindingContent({ detail }: { detail: CodingFindingDetail }) {
         </div>
         <WhatToDo finding={finding} />
       </div>
-    </>
+    </div>
   );
 }
 
@@ -187,9 +192,9 @@ function Cases({
         ))}
       </ul>
       {cases.length > shown.length ? (
-        <Btn className="mt-3" kind="secondary" size="sm" onClick={() => setShowAll(true)}>
+        <Action className="mt-3" onClick={() => setShowAll(true)}>
           Show all {cases.length}
-        </Btn>
+        </Action>
       ) : null}
       {total > cases.length && shown.length === cases.length ? (
         <p className="m-0 mt-3 text-xs text-fg-3">The newest {cases.length}.</p>

@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { CodingStep, CodingSubagent } from '../../../api/coding';
-import { Btn } from '../../../components/DebuggerKit';
 import { LoadErrorState } from '../../../components/ui/PageState';
 import { formatDuration, formatTokens } from '../../../utils/format';
 import { CheckResult } from '../parts';
 import { useCodingSteps } from '../queries';
 import { markText, plural } from '../words';
 import { foldSteps, isSilent } from './foldSteps';
+import { Action } from '../kit';
 import { MAIN_AGENT, type SessionView } from './selection';
 
 interface LaneProps {
@@ -111,14 +111,9 @@ export function StepLane(props: LaneProps) {
       </ol>
       {hasNextPage ? (
         <div className="flex items-center gap-3 px-5 py-3 text-[13px]">
-          <Btn
-            busy={isFetchingNextPage}
-            kind="secondary"
-            size="sm"
-            onClick={() => void fetchNextPage()}
-          >
+          <Action busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>
             Show more steps
-          </Btn>
+          </Action>
           {isFetchNextPageError ? (
             <span role="alert" className="text-err">
               {stepsQuery.error?.message}
@@ -319,7 +314,10 @@ function StepTime({
       >
         <span
           className={`absolute inset-y-0 min-w-[2px] ${tone}`}
-          style={{ left: `min(${left}%, calc(100% - 2px))`, width: `${width}%` }}
+          style={{
+            left: `min(${left}%, calc(100% - 2px))`,
+            width: `${width}%`,
+          }}
         />
       </span>
     </>

@@ -5,6 +5,14 @@
 
 import { fetchAPI, requestAPI } from './client';
 import type { components } from '@continua/contracts/generated/typescript/api';
+import type {
+  CodingClaimList,
+  CodingCost,
+  CodingOverview,
+  CodingFilter,
+} from './codingOverview';
+
+export type * from './codingOverview';
 
 type Schemas = components['schemas'];
 
@@ -35,9 +43,13 @@ export type CodingProblemKind = Schemas['CodingProblemKind'];
 export type CodingRequest = Schemas['CodingRequest'];
 export type CodingReview = Schemas['CodingReview'];
 export type CodingReviewRequest = Schemas['CodingReviewRequest'];
-export type CodingSession = Schemas['CodingSession'];
-export type CodingSessionDetail = Schemas['CodingSessionDetail'];
-export type CodingSessionList = Schemas['CodingSessionList'];
+export type CodingSession = Schemas['CodingSession'] & {
+  estimated_cost?: CodingCost | null;
+};
+export type CodingSessionDetail = Schemas['CodingSessionDetail'] & { session: CodingSession };
+export type CodingSessionList = Omit<Schemas['CodingSessionList'], 'sessions'> & {
+  sessions: CodingSession[];
+};
 export type CodingSettingsUpdate = Schemas['CodingSettingsUpdate'];
 export type CodingSinceChange = Schemas['CodingSinceChange'];
 export type CodingStatus = Schemas['CodingStatus'];
@@ -49,13 +61,12 @@ export type CodingSubagent = Schemas['CodingSubagent'];
 export type CodingText = Schemas['CodingText'];
 export type CodingTokens = Schemas['CodingTokens'];
 
-export type CodingSessionSort = 'last_activity' | 'length' | 'output_tokens' | 'longest_wait';
+export type CodingSessionSort = 'last_activity' | 'length' | 'output_tokens' | 'longest_wait' | 'estimated_cost';
 
-export interface CodingSessionsQuery {
-  agent?: CodingAgentId;
-  repository?: string;
+export interface CodingSessionsQuery extends CodingFilter {
   fact?: CodingFactKind;
-  since?: string;
+  /** Only the sessions with a problem, as Home counts them. */
+  problem?: boolean;
   q?: string;
   sort?: CodingSessionSort;
   limit?: number;
@@ -88,22 +99,21 @@ export interface CodingApi {
   listSteps(sessionId: string, query: CodingStepsQuery): Promise<CodingStepList>;
   getStepText(id: string): Promise<CodingStepText>;
   getRequestText(id: string): Promise<CodingText>;
-  listFindings(): Promise<CodingFindingList>;
+  getOverview(query: CodingFilter): Promise<CodingOverview>;
+  listClaims(query: CodingFilter): Promise<CodingClaimList>;
+  listFindings(query: CodingFilter): Promise<CodingFindingList>;
   getFinding(id: string, query?: { limit?: number }): Promise<CodingFindingDetail>;
   decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding>;
   reviewFinding(id: string, body: CodingReviewRequest): Promise<CodingFinding>;
   getDraft(findingId: string, kind: CodingDraftKind): Promise<CodingDraft>;
-  listExtensions(query: {
-    agent?: CodingAgentId;
-    repository?: string;
-  }): Promise<CodingExtensionList>;
+  listExtensions(query: CodingFilter): Promise<CodingExtensionList>;
   getHealth(): Promise<CodingHealth>;
 }
 
 const get = <T>(path: string, query: object = {}, signal?: AbortSignal) => {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
-    if (value !== undefined) search.set(name, String(value));
+    for (const each of [value ?? []].flat()) search.append(name, String(each));
   }
   return fetchAPI<T>(`/api/coding/${path}${search.size > 0 ? `?${search}` : ''}`, { signal });
 };
@@ -130,7 +140,9 @@ export const codingServerApi: CodingApi = {
   listSteps: (session, query) => get(`sessions/${id(session)}/steps`, query),
   getStepText: (step) => get(`steps/${id(step)}/text`),
   getRequestText: (request) => get(`requests/${id(request)}/text`),
-  listFindings: () => get('findings'),
+  getOverview: (query) => get('overview', query),
+  listClaims: (query) => get('claims', query),
+  listFindings: (query) => get('findings', query),
   getFinding: (finding, query) => get(`findings/${id(finding)}`, query),
   decideFinding: (finding, body) => send('PUT', `findings/${id(finding)}/decision`, body),
   reviewFinding: (finding, body) => send('PUT', `findings/${id(finding)}/review`, body),

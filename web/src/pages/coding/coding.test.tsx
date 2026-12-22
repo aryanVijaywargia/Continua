@@ -7,17 +7,31 @@ import {
   Route,
   RouterProvider,
 } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodingApi, CodingFindingKind } from '../../api/coding';
+import { ThemeProvider } from '../../hooks/ThemeProvider';
 import { CodingApiContext } from './CodingApiContext';
 import { codingRoutes } from './codingRoutes';
 import { CHANGE_TEXT } from './fixture/findings';
 import { createSampleApi } from './fixture/sampleApi';
 import { StartPage } from './StartPage';
+import type { Period } from './view';
+import { PATHS } from './words';
 
 // jsdom has no layout, so no way to scroll.
 const scrollIntoView = vi.fn();
 Element.prototype.scrollIntoView = scrollIntoView;
+window.scrollTo = vi.fn();
+
+/** The scope and the view that the browser keeps. The tests start with all there is to see. */
+function keepView({
+  advanced = true,
+  ...scope
+}: Partial<{ advanced: boolean; period: Period }> = {}) {
+  localStorage.setItem('continua_coding_advanced', advanced ? '1' : '0');
+  sessionStorage.setItem('continua_coding_scope', JSON.stringify({ period: 'all', ...scope }));
+}
+beforeEach(() => keepView());
 
 function open(path: string, api: CodingApi = createSampleApi()) {
   const router = createMemoryRouter(
@@ -32,11 +46,13 @@ function open(path: string, api: CodingApi = createSampleApi()) {
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <CodingApiContext.Provider value={api}>
-        <RouterProvider router={router} />
-      </CodingApiContext.Provider>
-    </QueryClientProvider>
+    <ThemeProvider>
+      <QueryClientProvider client={client}>
+        <CodingApiContext.Provider value={api}>
+          <RouterProvider router={router} />
+        </CodingApiContext.Provider>
+      </QueryClientProvider>
+    </ThemeProvider>
   );
   return { api, client, router, user: userEvent.setup() };
 }
@@ -58,7 +74,7 @@ async function findingOf(
   repository: string,
   kind: CodingFindingKind = 'unmarked_failures'
 ) {
-  const { findings } = await api.listFindings();
+  const { findings } = await api.listFindings({});
   return findings.find(
     (finding) => finding.repository.name === repository && finding.kind === kind
   )!;
@@ -76,11 +92,8 @@ describe('the first visit', () => {
     await user.click(screen.getByRole('checkbox', { name: /Gemini CLI/ }));
     await user.click(screen.getByRole('button', { name: 'Read my sessions' }));
 
-    expect(await screen.findByText('28 sessions')).toBeInTheDocument();
-    expect(
-      await screen.findByRole('region', { name: 'Found in your sessions' })
-    ).toBeInTheDocument();
-    expect(within(screen.getByLabelText('Agent')).queryByText(/Codex/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/your agents worked in 28 sessions/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Codex/ })).not.toBeInTheDocument();
   });
 
   it('needs at least one agent', async () => {
@@ -99,16 +112,7 @@ describe('the first visit', () => {
   });
 });
 
-describe('the session list', () => {
-  it('finds the session with the longest wait', async () => {
-    const { router, user } = open('/agents');
-    await screen.findByText('44 sessions');
-    await user.selectOptions(screen.getByLabelText('Order'), 'Longest wait first');
-    await waitFor(() => expect(rowTitles()[0]).toBe('Build the radar view for the kiosk'));
-    expect(screen.getByRole('columnheader', { name: 'Longest wait' })).toBeInTheDocument();
-    expect(router.state.location.search).toBe('?sort=longest_wait');
-  });
-
+describe('Home', () => {
   it('says when Continua can read another agent that the person has', async () => {
     const api = createSampleApi();
     const getStatus = api.getStatus.bind(api);
@@ -125,26 +129,138 @@ describe('the session list', () => {
     };
     const { router, user } = open('/agents', api);
     await user.click(await screen.findByRole('link', { name: 'Continua can read Codex too' }));
-    expect(router.state.location.pathname).toBe('/agents/reader');
+    expect(router.state.location.pathname).toBe('/agents/settings');
     expect(screen.queryByText(/Gemini CLI too/)).not.toBeInTheDocument();
   });
 
-  it('keeps its filters in the URL and says when nothing matches', async () => {
-    const { router, user } = open('/agents?agent=codex');
-    expect(await screen.findByText('10 sessions found')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Blocked calls/ }));
-    expect(await screen.findByText('1 session found')).toBeInTheDocument();
-    expect(router.state.location.search).toBe('?agent=codex&fact=blocked_calls');
+  it('counts the chosen time and compares it with the time before', async () => {
+    keepView({ advanced: false, period: '7d' });
+    const { user } = open('/agents');
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
+      'All projects, last 7 days'
+    );
+    expect(await screen.findByText(/your agents worked in 29 sessions/)).toHaveTextContent(
+      /12 of them had a problem, up from 7 in the 7 days before\./
+    );
+    await user.click(screen.getByRole('button', { name: 'Today' }));
+    expect(await screen.findByText(/^Today your agents worked in 6 sessions/)).toBeInTheDocument();
+  });
 
-    await user.type(screen.getByLabelText('Search sessions'), 'nothing like this');
-    expect(await screen.findByText('No session matches these filters.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Clear the filters' }));
-    expect(await screen.findByText('44 sessions')).toBeInTheDocument();
+  it('shows only the projects that are ticked, on each page', async () => {
+    keepView();
+    const { user } = open('/agents');
+    await user.click(await screen.findByRole('button', { name: /^harbor-api/ }));
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(/^harbor-api,/);
+    await user.click(screen.getByRole('checkbox', { name: /ferry-maps/ }));
+    await user.click(screen.getByRole('link', { name: 'Sessions' }));
+    expect(await screen.findByText('15 sessions')).toBeInTheDocument();
+  });
+
+  it('answers what went wrong with groups that lead to a proof', async () => {
+    const { router, user } = open('/agents');
+    await user.click(await screen.findByRole('button', { name: /What went wrong/ }));
+    expect(router.state.location.search).toBe('?look=wrong');
+    const titles = await screen.findAllByRole('heading', { level: 3 });
+    expect(titles.map((title) => title.textContent)).toEqual([
+      'A check failed, and the log did not say so',
+      'Was stopped again and again',
+      'The last run of a check still failed',
+      'Kept running a command that failed',
+    ]);
+  });
+
+  it('never shows a cost of 0 for a model without a price', async () => {
+    const { user } = open('/agents?look=cost');
+    const models = await screen.findByRole('region', { name: 'By model' });
+    const row = within(models).getByRole('rowheader', { name: 'gemini-3-pro' }).closest('tr')!;
+    expect(row).toHaveTextContent('not recorded');
+    expect(row).not.toHaveTextContent('%');
+    await user.click(screen.getByRole('button', { name: /Gemini CLI/ }));
+    expect(await screen.findByText(/knows no list price/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('$0');
+  });
+
+  it('leads to the open suggestions', async () => {
+    const { router, user } = open('/agents');
+    const next = await screen.findByRole('region', { name: /Do next/ });
+    expect(
+      within(next).getByText('11 of 18 failed runs of go test have no error mark')
+    ).toBeVisible();
+    await user.click(within(next).getByRole('link', { name: 'All 5 suggestions' }));
+    expect(router.state.location.pathname).toBe(PATHS.suggestions);
+  });
+
+  it('says so when the numbers do not come', async () => {
+    const api = createSampleApi();
+    const getOverview = vi.spyOn(api, 'getOverview').mockRejectedValueOnce(new Error('Busy.'));
+    const { user } = open('/agents', api);
+    expect(await screen.findByText('Could not count your sessions.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/your agents worked in 44 sessions/)).toBeInTheDocument();
+    expect(getOverview).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the simple view', () => {
+  beforeEach(() => keepView({ advanced: false }));
+
+  it('has no list of sessions, and shows the steps of one only from a proof', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'nested tables');
+    const { router, user } = open(`/agents/sessions/${id}`, api);
+    expect(await screen.findByText('A check failed, and the log did not say so.')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Sessions' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Requests' })).not.toBeInTheDocument();
+
+    await user.click(screen.getAllByRole('link', { name: /go test/ })[0]);
+    expect(router.state.location.search).toMatch(/^\?step=\d+$/);
+    expect(await screen.findByRole('region', { name: 'Open step' })).toBeInTheDocument();
+  });
+
+  it('turns into the advanced view, and stays so', async () => {
+    const api = createSampleApi();
+    const { user } = open(`/agents/sessions/${await idOf(api, 'radar view')}`, api);
+    await user.click(await screen.findByRole('button', { name: 'Turn on the advanced view' }));
+    expect(await screen.findByRole('navigation', { name: 'Requests' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Advanced view' })).toBeChecked();
+    expect(localStorage.getItem('continua_coding_advanced')).toBe('1');
+  });
+
+  it('leaves the list of sessions when the advanced view goes off', async () => {
+    keepView();
+    const { router, user } = open(PATHS.sessions);
+    await user.click(await screen.findByRole('switch', { name: 'Advanced view' }));
+    expect(router.state.location.pathname).toBe('/agents');
+  });
+});
+
+describe('the session list', () => {
+  it('finds the session with the longest wait', async () => {
+    const { router, user } = open(PATHS.sessions);
+    await screen.findByText('44 sessions');
+    await user.selectOptions(screen.getByLabelText('Order'), 'Longest wait first');
+    await waitFor(() => expect(rowTitles()[0]).toBe('Build the radar view for the kiosk'));
+    expect(screen.getByRole('columnheader', { name: 'Longest wait' })).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?sort=longest_wait');
+  });
+
+  it('keeps its filters in the URL and says when nothing matches', async () => {
+    const { router, user } = open(PATHS.sessions);
+    await user.click(await screen.findByRole('button', { name: /Codex/ }));
+    expect(await screen.findByText('10 sessions')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Show'), 'blocked_calls');
+    expect(await screen.findByText('1 session found')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?fact=blocked_calls');
+
+    await user.type(screen.getByLabelText('Search inside sessions'), 'nothing like this');
+    expect(await screen.findByText(/^No session matches/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear the search' }));
+    expect(await screen.findByText('10 sessions')).toBeInTheDocument();
   });
 
   it('finds text inside the sessions and opens the place', async () => {
-    const { router, user } = open('/agents');
-    await user.type(await screen.findByLabelText('Search sessions'), 'explain the ROUNDING');
+    const { router, user } = open(PATHS.sessions);
+    await user.type(await screen.findByLabelText('Search inside sessions'), 'explain the ROUNDING');
     expect(await screen.findByText('1 session found')).toBeInTheDocument();
     const row = screen.getAllByRole('row').at(-1)!;
     expect(row).toHaveTextContent('Prompt');
@@ -162,8 +278,8 @@ describe('the session list', () => {
   it('shows no old answer while a search runs', async () => {
     const api = createSampleApi();
     const listSessions = api.listSessions.bind(api);
-    const { user } = open('/agents?q=nothing%20like%20this', api);
-    expect(await screen.findByText('No session matches these filters.')).toBeInTheDocument();
+    const { user } = open('/agents/sessions?q=nothing%20like%20this', api);
+    expect(await screen.findByText(/^No session matches/)).toBeInTheDocument();
     let answer = () => {};
     const signals: Array<AbortSignal | undefined> = [];
     api.listSessions = async (query, signal) => {
@@ -171,10 +287,10 @@ describe('the session list', () => {
       if (query.q === 'rounding') await new Promise<void>((resolve) => (answer = resolve));
       return listSessions(query);
     };
-    await user.clear(screen.getByLabelText('Search sessions'));
-    await user.type(screen.getByLabelText('Search sessions'), 'rounding');
+    await user.clear(screen.getByLabelText('Search inside sessions'));
+    await user.type(screen.getByLabelText('Search inside sessions'), 'rounding');
     expect(await screen.findByText('Searching')).toBeInTheDocument();
-    expect(screen.queryByText('No session matches these filters.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^No session matches/)).not.toBeInTheDocument();
     expect(signals.at(-1)).toBeInstanceOf(AbortSignal);
     act(() => answer());
     expect(await screen.findByText(/sessions? found/)).toBeInTheDocument();
@@ -193,7 +309,7 @@ describe('the session list', () => {
       const page = many.slice(offset, offset + (query.limit ?? 50));
       return { ...(await listSessions(query)), sessions: page, total: many.length };
     };
-    const { user } = open('/agents', api);
+    const { user } = open(PATHS.sessions, api);
     await screen.findByText('260 sessions');
     for (const shown of [100, 150, 200, 250, 260]) {
       await user.click(screen.getByRole('button', { name: 'Show more' }));
@@ -203,33 +319,13 @@ describe('the session list', () => {
     }
     expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
   });
-
-  it('shows open findings only, and one fact on a row', async () => {
-    open('/agents');
-    const found = await screen.findByRole('region', { name: 'Found in your sessions' });
-    expect(
-      within(found)
-        .getAllByRole('link')
-        .map((link) => link.textContent)
-    ).toEqual([
-      expect.stringContaining('go test failed 18 times in quill-parser.'),
-      expect.stringContaining('tsc failed 8 times in ferry-maps.'),
-      expect.stringContaining('npm run db:seed failed in 5 sessions of tidepool-shop.'),
-      'All 4 findings',
-    ]);
-    const row = (
-      await screen.findByRole('link', { name: 'Keep map tiles for offline use' })
-    ).closest('tr')!;
-    expect(within(row).getAllByText('1 check failed without a mark')).not.toHaveLength(0);
-    expect(within(row).queryByText(/took/)).not.toBeInTheDocument();
-  });
 });
 
 describe('a session', () => {
   it('goes to a check that failed without a mark with one key', async () => {
     const api = createSampleApi();
     const { router, user } = open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);
-    await screen.findByRole('heading', { level: 1, name: 'Accept nested tables in the parser' });
+    await screen.findByRole('heading', { level: 1, name: /Accept nested tables in the parser/ });
     await user.keyboard('n');
     const step = await screen.findByRole('region', { name: 'Open step' });
     expect(
@@ -369,7 +465,7 @@ describe('a session', () => {
     expect(dialog).toHaveTextContent('The file of Claude Code stays as it is.');
     await user.click(within(dialog).getByRole('button', { name: 'Delete session' }));
     expect(await screen.findByText('43 sessions')).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/agents');
+    expect(router.state.location.pathname).toBe(PATHS.sessions);
   });
 
   it('does not come back from memory once it is deleted', async () => {
@@ -521,10 +617,24 @@ describe('a session', () => {
   });
 });
 
+describe('the suggestions', () => {
+  it('shows what is open first, and what was decided below it', async () => {
+    const { user } = open(PATHS.suggestions);
+    const open_ = await screen.findAllByRole('article');
+    expect(open_).toHaveLength(5);
+    await user.click(within(open_[0]).getByRole('button', { name: 'Dismiss' }));
+    await user.type(screen.getByLabelText('Why is this not useful?'), 'I read the output myself');
+    await user.click(screen.getByRole('button', { name: 'Save the reason' }));
+    const decided = await screen.findByRole('region', { name: 'Not useful for you' });
+    expect(decided).toHaveTextContent('Your reason: I read the output myself');
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(4));
+  });
+});
+
 describe('a finding', () => {
   it('copies the exact change', async () => {
     const api = createSampleApi();
-    const { user } = open(`/agents/findings/${(await findingOf(api, 'quill-parser')).id}`, api);
+    const { user } = open(`/agents/suggestions/${(await findingOf(api, 'quill-parser')).id}`, api);
     const writeText = vi.spyOn(navigator.clipboard, 'writeText');
     await user.click(await screen.findByRole('button', { name: 'Copy the change' }));
     expect(writeText).toHaveBeenCalledWith(CHANGE_TEXT);
@@ -534,7 +644,7 @@ describe('a finding', () => {
   it('needs a reason for “Not useful”', async () => {
     const api = createSampleApi();
     const decide = vi.spyOn(api, 'decideFinding');
-    const { user } = open(`/agents/findings/${(await findingOf(api, 'quill-parser')).id}`, api);
+    const { user } = open(`/agents/suggestions/${(await findingOf(api, 'quill-parser')).id}`, api);
     await user.click(await screen.findByRole('button', { name: 'Not useful' }));
     await user.type(screen.getByLabelText('Why is this not useful?'), '   ');
     await user.click(screen.getByRole('button', { name: 'Save the reason' }));
@@ -552,7 +662,7 @@ describe('a finding', () => {
 
   it('measures from the moment that the change was applied', async () => {
     const api = createSampleApi();
-    const { user } = open(`/agents/findings/${(await findingOf(api, 'quill-parser')).id}`, api);
+    const { user } = open(`/agents/suggestions/${(await findingOf(api, 'quill-parser')).id}`, api);
     await user.click(await screen.findByRole('button', { name: 'I applied this' }));
     expect(
       await screen.findByText('Still measuring: 0 of the 20 failed checks that a comparison needs.')
@@ -567,7 +677,7 @@ describe('a finding', () => {
     ['weather-kiosk', 'Not seen in 21 failed checks since the change.'],
   ])('tells the result for %s and never says that it is fixed', async (repository, sentence) => {
     const api = createSampleApi();
-    open(`/agents/findings/${(await findingOf(api, repository)).id}`, api);
+    open(`/agents/suggestions/${(await findingOf(api, repository)).id}`, api);
     expect(await screen.findByText(sentence)).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/fixed|solved/i);
   });
@@ -577,7 +687,7 @@ describe('the other kinds of findings', () => {
   it('counts the sessions where another command worked, and does not call it a fix', async () => {
     const api = createSampleApi();
     const { id } = await findingOf(api, 'tidepool-shop', 'worked_instead');
-    open(`/agents/findings/${id}`, api);
+    open(`/agents/suggestions/${id}`, api);
     expect(
       await screen.findByText(/In 4 of 5 sessions, another command worked within the next 3/)
     ).toBeInTheDocument();
@@ -587,7 +697,7 @@ describe('the other kinds of findings', () => {
   it('gives no advice for a problem that was not seen again', async () => {
     const api = createSampleApi();
     const { id } = await findingOf(api, 'weather-kiosk', 'not_seen_again');
-    open(`/agents/findings/${id}`, api);
+    open(`/agents/suggestions/${id}`, api);
     expect(
       await screen.findByText(/Not seen in the last 8 sessions that used/)
     ).toBeInTheDocument();
@@ -601,7 +711,7 @@ describe('the other kinds of findings', () => {
     const api = createSampleApi();
     const review = vi.spyOn(api, 'reviewFinding');
     const { id } = await findingOf(api, 'harbor-api', 'repeated');
-    const { user } = open(`/agents/findings/${id}`, api);
+    const { user } = open(`/agents/suggestions/${id}`, api);
     await user.click(await screen.findByRole('button', { name: 'Wrong' }));
     await user.click(screen.getByRole('button', { name: 'Save the reason' }));
     expect(review).not.toHaveBeenCalled();
@@ -621,7 +731,7 @@ describe('the other kinds of findings', () => {
     const api = createSampleApi();
     const decide = vi.spyOn(api, 'decideFinding');
     const { id } = await findingOf(api, 'harbor-api', 'repeated');
-    const { user } = open(`/agents/findings/${id}`, api);
+    const { user } = open(`/agents/suggestions/${id}`, api);
     await user.click(await screen.findByRole('button', { name: 'I made the skill' }));
     await waitFor(() =>
       expect(screen.getByLabelText('Name of the skill')).toHaveValue('start-work')
@@ -638,12 +748,12 @@ describe('a draft', () => {
   it('keeps the changes of the user when text is only kept for longer', async () => {
     const api = createSampleApi();
     const { id } = await findingOf(api, 'harbor-api', 'repeated');
-    const { router, user } = open(`/agents/findings/${id}/skill`, api);
+    const { router, user } = open(`/agents/suggestions/${id}/skill`, api);
     const file = await screen.findByLabelText('.agents/skills/start-work/SKILL.md');
     fireEvent.change(file, { target: { value: '---\nname: begin\n---\n' } });
-    await act(() => router.navigate('/agents/reader'));
+    await act(() => router.navigate('/agents/settings'));
     await user.click(await screen.findByRole('button', { name: 'For ever' }));
-    await act(() => router.navigate(`/agents/findings/${id}/skill`));
+    await act(() => router.navigate(`/agents/suggestions/${id}/skill`));
     expect(await screen.findByLabelText('.agents/skills/begin/SKILL.md')).toBeInTheDocument();
   });
 
@@ -652,14 +762,14 @@ describe('a draft', () => {
     const { id } = await findingOf(api, 'quill-parser');
     const { cases } = await api.getFinding(id);
     const { files } = await api.getDraft(id, 'eval');
-    const { router, user } = open(`/agents/findings/${id}/eval`, api);
+    const { router, user } = open(`/agents/suggestions/${id}/eval`, api);
     const prompt = files[0].text;
     expect(await screen.findByLabelText(/instruction\.md/)).toHaveValue(prompt);
     await router.navigate(`/agents/sessions/${cases[0].step.session_id}`);
     await user.click(await screen.findByRole('button', { name: 'Delete from Continua' }));
     await user.click(screen.getByRole('button', { name: 'Delete session' }));
     await screen.findByText('43 sessions');
-    await router.navigate(`/agents/findings/${id}/eval`);
+    await router.navigate(`/agents/suggestions/${id}/eval`);
     expect(await screen.findByLabelText(/instruction\.md/)).not.toHaveValue(prompt);
   });
 
@@ -668,7 +778,7 @@ describe('a draft', () => {
   it('makes a skill that the user can change, in the folder of its name', async () => {
     const api = createSampleApi();
     const { id } = await findingOf(api, 'harbor-api', 'repeated');
-    const { user } = open(`/agents/findings/${id}`, api);
+    const { user } = open(`/agents/suggestions/${id}`, api);
     const writeText = copied();
     await user.click(await screen.findByRole('link', { name: 'Create a skill' }));
     const file = await screen.findByLabelText('.agents/skills/start-work/SKILL.md');
@@ -693,7 +803,7 @@ describe('a draft', () => {
   it('makes a Harbor task as an eval, and says what the user has to fill in', async () => {
     const api = createSampleApi();
     const { id } = await findingOf(api, 'quill-parser');
-    const { user } = open(`/agents/findings/${id}/eval`, api);
+    const { user } = open(`/agents/suggestions/${id}/eval`, api);
     const writeText = copied();
     expect(
       await screen.findByText(/Look for “FILL IN” in environment\/Dockerfile/)
@@ -712,54 +822,79 @@ describe('a draft', () => {
     const api = createSampleApi();
     const { id } = await findingOf(api, 'quill-parser');
     await api.updateSettings({ hide_text: true });
-    open(`/agents/findings/${id}`, api);
+    open(`/agents/suggestions/${id}`, api);
     expect(await screen.findByText(/Continua keeps no text of your sessions/)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Create/ })).not.toBeInTheDocument();
   });
 });
 
 describe('the other pages', () => {
-  it('lists what no session used, without advice to remove it', async () => {
-    const { user } = open('/agents/extensions');
-    const row = (await screen.findByRole('rowheader', { name: 'pdf-forms' })).closest('tr')!;
-    expect(row).toHaveTextContent('No use seen in 28 sessions');
-    expect(document.body).not.toHaveTextContent(/remove/i);
-    await user.selectOptions(await screen.findByLabelText('Agent'), 'Codex');
-    await waitFor(() =>
-      expect(screen.queryByRole('rowheader', { name: 'pdf-forms' })).not.toBeInTheDocument()
+  it('lists which skills were used, and does not judge the others', async () => {
+    const { router, user } = open(PATHS.skills);
+    const row = (await screen.findByRole('rowheader', { name: /pdf-forms/ })).closest('tr')!;
+    expect(row).toHaveTextContent('0 of 28 sessions');
+    expect(document.body).not.toHaveTextContent(/remove|useless/i);
+    await user.click(screen.getByRole('link', { name: 'release-notes' }));
+    expect(router.state.location.pathname).toBe('/agents/skills/release-notes');
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('release-notes');
+    await user.click(screen.getByRole('button', { name: /Codex/ }));
+    expect(
+      await screen.findByText(/^No session that you are looking at names this skill/)
+    ).toBeInTheDocument();
+  });
+
+  it('counts the calls to each tool of a server', async () => {
+    const { user } = open(PATHS.tools);
+    await user.click(await screen.findByRole('button', { name: 'tracker' }));
+    expect(screen.getByRole('region', { name: 'The server tracker' })).toHaveTextContent(
+      /Loaded in \d+ sessions/
     );
   });
 
+  it('marks what is not built yet, with nothing to click', async () => {
+    open(PATHS.connect);
+    expect(await screen.findByText('This is not built yet.')).toBeInTheDocument();
+    expect(within(screen.getByRole('main')).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says what no page has', async () => {
+    open('/agents/findings');
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+  });
+
   it('warns about an agent version that was not checked', async () => {
-    open('/agents/reader');
-    const gemini = await screen.findByRole('region', { name: 'Gemini CLI' });
+    open('/agents/settings');
+    const agents = await screen.findByRole('region', { name: 'Agents' });
+    const name = await within(agents).findByRole('heading', { name: /Gemini CLI/ });
+    const gemini = name.parentElement!.parentElement!.parentElement!;
     expect(gemini).toHaveTextContent('0.31.0 not checked yet');
     expect(gemini).toHaveTextContent('plan_update ×41');
   });
 
   it('deletes the text only after a second question, and then shows none', async () => {
     const api = createSampleApi();
-    const { router, user } = open('/agents/reader', api);
+    const { router, user } = open('/agents/settings', api);
     await user.click(
       await screen.findByRole('button', { name: 'Delete the text and store no more' })
     );
     await user.click(screen.getByRole('button', { name: 'Delete the text' }));
     expect(await screen.findByRole('button', { name: 'Store text again' })).toBeInTheDocument();
-    await router.navigate('/agents');
-    expect(await screen.findAllByText('Untitled session')).toHaveLength(44);
+    await router.navigate(PATHS.sessions);
+    expect(await screen.findAllByRole('link', { name: 'Untitled session' })).toHaveLength(44);
     expect(document.body).not.toHaveTextContent(/quill|tidepool/);
   });
 
   it('asks before it deletes older text, and not before it keeps text for longer', async () => {
     const api = createSampleApi();
     const update = vi.spyOn(api, 'updateSettings');
-    const { user } = open('/agents/reader', api);
-    await user.click(await screen.findByRole('button', { name: '30 days' }));
+    const { user } = open('/agents/settings', api);
+    const choices = within(await screen.findByRole('group', { name: 'Keep text for' }));
+    await user.click(choices.getByRole('button', { name: '30 days' }));
     expect(update).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Delete the older text' }));
     expect(update).toHaveBeenLastCalledWith({ keep_text_days: 30 });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'For ever' }));
+    await user.click(choices.getByRole('button', { name: 'For ever' }));
     expect(update).toHaveBeenLastCalledWith({ keep_text_days: 0 });
   });
 
@@ -767,13 +902,13 @@ describe('the other pages', () => {
     const api = createSampleApi({ firstVisit: true, importTickMs: 0 });
     await api.giveConsent({ agents: ['claude_code', 'codex'] });
     const consent = vi.spyOn(api, 'giveConsent');
-    const { user } = open('/agents/reader', api);
+    const { user } = open('/agents/settings', api);
     await user.click(await screen.findByRole('button', { name: 'Read these too' }));
     expect(consent).toHaveBeenCalledWith({ agents: ['claude_code', 'codex', 'gemini_cli'] });
   });
 
   it('deletes everything and is back at the first visit', async () => {
-    const { user } = open('/agents/reader');
+    const { user } = open('/agents/settings');
     await user.click(await screen.findByRole('button', { name: 'Delete all sessions' }));
     await user.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete all sessions' })
@@ -812,13 +947,12 @@ describe('while an agent works', () => {
 
   it('keeps what it shows when a later request fails', async () => {
     const api = createSampleApi();
-    const { client } = open('/agents/findings', api);
-    await screen.findByRole('heading', { name: 'Findings' });
-    await screen.findAllByRole('link', { name: /sessions/ });
+    const { client } = open(PATHS.suggestions, api);
+    await screen.findAllByRole('link', { name: 'Show the proof' });
     vi.spyOn(api, 'getStatus').mockRejectedValue(new Error('gone'));
     vi.spyOn(api, 'listFindings').mockRejectedValue(new Error('gone'));
     await act(() => client.refetchQueries({ queryKey: ['coding'] }));
-    expect(screen.getAllByRole('link', { name: /sessions/ })).not.toHaveLength(0);
+    expect(screen.getAllByRole('link', { name: 'Show the proof' })).not.toHaveLength(0);
     expect(screen.queryByText(/Could not load/)).not.toBeInTheDocument();
   });
 

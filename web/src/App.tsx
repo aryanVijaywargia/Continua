@@ -37,8 +37,8 @@ export function App() {
           <AccessTokenGate>
             <Routes>
               <Route path="/" element={<StartPage />} />
+              {codingRoutes}
               <Route element={<AppShell />}>
-                {codingRoutes}
                 <Route path="/dashboard" element={<OverviewPage />} />
                 <Route path="/traces" element={<TracesPage />} />
                 <Route path="/engine/runs" element={<EngineRunsPage />} />

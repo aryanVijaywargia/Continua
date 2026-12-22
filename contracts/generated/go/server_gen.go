@@ -192,6 +192,8 @@ const (
 const (
 	CodingFactKindBlockedCalls     CodingFactKind = "blocked_calls"
 	CodingFactKindCompacted        CodingFactKind = "compacted"
+	CodingFactKindEndedFailing     CodingFactKind = "ended_failing"
+	CodingFactKindFailedAgain      CodingFactKind = "failed_again"
 	CodingFactKindLongWait         CodingFactKind = "long_wait"
 	CodingFactKindSubagentOutput   CodingFactKind = "subagent_output"
 	CodingFactKindUnmarkedFailures CodingFactKind = "unmarked_failures"
@@ -1857,20 +1859,25 @@ type CodingFacetValue struct {
 
 // CodingFact defines model for CodingFact.
 type CodingFact struct {
-	// Count How many checks, blocked calls or compactions. Absent for the other kinds.
+	// Count How many checks, failed runs of the command, blocked calls or compactions. Absent for
+	// the other kinds.
 	Count *int `json:"count,omitempty"`
 
 	// DurationMs For `long_wait`, the length of the longest one
 	DurationMs *int64 `json:"duration_ms,omitempty"`
 
-	// Kind `unmarked_failures`: checks whose output shows a failure while the log has no error
+	// Kind `ended_failing`: the last run of a check in the session failed, and no later run of it
+	// passed. `failed_again`: one command failed 3 or more times, and the agent changed no file and
+	// got no success of it between them.
+	// `unmarked_failures`: checks whose output shows a failure while the log has no error
 	// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
 	// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
 	// that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
 	// `compacted`: the agent shortened its context.
 	Kind CodingFactKind `json:"kind"`
 
-	// Label For `long_wait`, the command. Private text.
+	// Label For `long_wait` and `failed_again`, the command, which is private text. For
+	// `ended_failing`, the name of the check.
 	Label *string `json:"label,omitempty"`
 
 	// Share For `subagent_output`, the subagents' part of the output tokens, from 0 to 1
@@ -1880,7 +1887,10 @@ type CodingFact struct {
 	Step *CodingStepRef `json:"step,omitempty"`
 }
 
-// CodingFactKind `unmarked_failures`: checks whose output shows a failure while the log has no error
+// CodingFactKind `ended_failing`: the last run of a check in the session failed, and no later run of it
+// passed. `failed_again`: one command failed 3 or more times, and the agent changed no file and
+// got no success of it between them.
+// `unmarked_failures`: checks whose output shows a failure while the log has no error
 // mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
 // that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
 // that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
