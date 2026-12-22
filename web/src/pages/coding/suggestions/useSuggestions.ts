@@ -102,6 +102,8 @@ export function useSuggestions() {
       )
     ),
     openFindings: findings.filter(asksForSomething),
+    /** The agents did something since the last search, and the next answer comes soon. */
+    outdated: Boolean(findingsQuery.data?.outdated || claimsQuery.data?.outdated),
     /** What came back, and has no change that Continua can name. */
     noted: claims.filter(
       ({ change, finding_id, still_true }) => !change && !finding_id && still_true !== 'no'

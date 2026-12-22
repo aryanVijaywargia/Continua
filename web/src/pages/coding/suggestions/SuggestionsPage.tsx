@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { CodingDecisionRequest } from '../../../api/coding';
@@ -9,7 +9,7 @@ import { BESIDE, ROOMY } from '../findings/look';
 import { useDecideCoding } from '../queries';
 import { plainSentence } from '../words';
 import { Decided, Noted } from './Decided';
-import { TypeAndPlace } from './parts';
+import { TypeAndPlace, Updating } from './parts';
 import { SavedContext } from './saved';
 import { SuggestionDetail } from './SuggestionDetail';
 import { useSuggestions, type Suggestion } from './useSuggestions';
@@ -24,8 +24,9 @@ const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
 /** What the person can change or make, each with what Continua saw, and what they decided before. */
 export function SuggestionsPage() {
   useDocumentTitle('Suggestions');
-  const { claimsQuery, findings, findingsQuery, noted, open } = useSuggestions();
+  const { claimsQuery, findings, findingsQuery, noted, open, outdated } = useSuggestions();
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
+  const note = outdated ? <Updating /> : null;
   const [saved, setSaved] = useState<CodingDecisionRequest>();
 
   return (
@@ -46,14 +47,15 @@ export function SuggestionsPage() {
             <Waiting className="h-[360px]" />
           </div>
         ) : open.length === 0 ? (
-          <Card label="To decide">
+          <Card labelledBy="to-decide">
+            <CardHead id="to-decide" title="To decide" note={note} />
             <p className="m-0 text-fg-2">
               Nothing to change right now. A suggestion shows up here when something comes back in
               several sessions of a project.
             </p>
           </Card>
         ) : (
-          <ToDecide suggestions={open} />
+          <ToDecide note={note} suggestions={open} />
         )}
         <Noted claims={noted} />
         <Decided findings={findings} />
@@ -73,7 +75,7 @@ export function SuggestionsPage() {
 const NONE = '';
 
 /** The list, and the open one: beside it, or below its title when there is no room. */
-function ToDecide({ suggestions }: { suggestions: readonly Suggestion[] }) {
+function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonly Suggestion[] }) {
   const isWide = useMediaQuery(WIDE);
   const { hash, search, state } = useLocation();
   const navigate = useNavigate();
@@ -127,7 +129,7 @@ function ToDecide({ suggestions }: { suggestions: readonly Suggestion[] }) {
   return (
     <div className={LIST_AND_ONE}>
       <Card labelledBy="to-decide">
-        <CardHead id="to-decide" title="To decide" />
+        <CardHead id="to-decide" title="To decide" note={note} />
         <ul className="-mx-2 my-0 list-none p-0">
           {suggestions.map((suggestion) => {
             const { id, title } = suggestion;

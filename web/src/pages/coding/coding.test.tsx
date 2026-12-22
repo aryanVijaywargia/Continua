@@ -366,8 +366,10 @@ describe('Home', () => {
     keepView({ advanced: false, period: 'all' });
     open('/agents', api);
     expect(await screen.findByText(/Nothing to change right now/)).toBeInTheDocument();
+    expect(screen.getByText('Updating')).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(4);
+    expect(screen.queryByText('Updating')).not.toBeInTheDocument();
     const asked = listClaims.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(listClaims.mock.calls.length).toBe(asked);

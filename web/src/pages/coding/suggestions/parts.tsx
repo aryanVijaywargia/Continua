@@ -4,6 +4,15 @@ import { Label, MAIN_ACTION } from '../kit';
 import { PATHS } from '../words';
 import { projectOf, WHOLE_SETUP, type Suggestion } from './useSuggestions';
 
+/** Beside a title, where it moves nothing. It stays for as long as an agent works. */
+export function Updating() {
+  return (
+    <span title="An agent did something since the last search. The list follows by itself.">
+      Updating
+    </span>
+  );
+}
+
 export function Part({ children, title }: { children: ReactNode; title: string }) {
   return (
     <div className="mt-5">
