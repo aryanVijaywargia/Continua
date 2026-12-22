@@ -5,12 +5,7 @@
 
 import { fetchAPI, requestAPI } from './client';
 import type { components } from '@continua/contracts/generated/typescript/api';
-import type {
-  CodingClaimList,
-  CodingCost,
-  CodingOverview,
-  CodingFilter,
-} from './codingOverview';
+import type { CodingClaimList, CodingFilter, CodingOverview } from './codingOverview';
 
 export type * from './codingOverview';
 
@@ -43,13 +38,9 @@ export type CodingProblemKind = Schemas['CodingProblemKind'];
 export type CodingRequest = Schemas['CodingRequest'];
 export type CodingReview = Schemas['CodingReview'];
 export type CodingReviewRequest = Schemas['CodingReviewRequest'];
-export type CodingSession = Schemas['CodingSession'] & {
-  estimated_cost?: CodingCost | null;
-};
-export type CodingSessionDetail = Schemas['CodingSessionDetail'] & { session: CodingSession };
-export type CodingSessionList = Omit<Schemas['CodingSessionList'], 'sessions'> & {
-  sessions: CodingSession[];
-};
+export type CodingSession = Schemas['CodingSession'];
+export type CodingSessionDetail = Schemas['CodingSessionDetail'];
+export type CodingSessionList = Schemas['CodingSessionList'];
 export type CodingSettingsUpdate = Schemas['CodingSettingsUpdate'];
 export type CodingSinceChange = Schemas['CodingSinceChange'];
 export type CodingStatus = Schemas['CodingStatus'];
@@ -61,7 +52,12 @@ export type CodingSubagent = Schemas['CodingSubagent'];
 export type CodingText = Schemas['CodingText'];
 export type CodingTokens = Schemas['CodingTokens'];
 
-export type CodingSessionSort = 'last_activity' | 'length' | 'output_tokens' | 'longest_wait' | 'estimated_cost';
+export type CodingSessionSort =
+  | 'last_activity'
+  | 'length'
+  | 'output_tokens'
+  | 'longest_wait'
+  | 'estimated_cost';
 
 export interface CodingSessionsQuery extends CodingFilter {
   fact?: CodingFactKind;

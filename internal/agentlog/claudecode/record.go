@@ -63,6 +63,12 @@ type usage struct {
 	CacheWrite int64 `json:"cache_creation_input_tokens"`
 	CacheRead  int64 `json:"cache_read_input_tokens"`
 	Output     int64 `json:"output_tokens"`
+	// CacheCreation says for how long the cache keeps what was written.
+	CacheCreation struct {
+		Long int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+	// Speed is "fast" in the fast mode, which costs more.
+	Speed string `json:"speed"`
 }
 
 type block struct {

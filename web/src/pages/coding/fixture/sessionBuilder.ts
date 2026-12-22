@@ -604,6 +604,7 @@ class SessionBuilder {
       has_input: false,
       has_output: true,
     });
+    Object.assign(step, costOf([step]));
     this.texts.set(step.id, {
       input: { state: 'none' },
       output: stored(title),
@@ -885,7 +886,7 @@ class SessionBuilder {
           request_id: `${this.short}-c-${step.request_id}`,
           inherited: true,
           counted_in: source.session.id,
-          ...(step.tokens ? { tokens: NO_TOKENS } : {}),
+          ...(step.tokens ? { tokens: NO_TOKENS, estimated_cost: undefined } : {}),
         };
       });
     const requests = source.requests.map((request): CodingRequest => {

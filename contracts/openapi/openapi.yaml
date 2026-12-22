@@ -4550,7 +4550,7 @@ paths:
             first. Equal values are in the order of `last_activity`, then of `id`.
           schema:
             type: string
-            enum: [last_activity, length, output_tokens, longest_wait]
+            enum: [last_activity, length, output_tokens, longest_wait, estimated_cost]
             default: last_activity
         - name: limit
           in: query
@@ -10398,6 +10398,26 @@ components:
           type: integer
           format: int64
 
+    CodingCost:
+      type: object
+      description: |
+        What the tokens would cost at the list prices of the provider's API. It is an estimate:
+        the agent does not write a bill, and a subscription does not charge per token. It leaves
+        out what costs more or less for other reasons, such as a faster service of Codex, a region,
+        the fee of a web search, or a discount.
+      required: [usd, partial, prices_from]
+      properties:
+        usd:
+          type: number
+          format: double
+        partial:
+          type: boolean
+          description: True when the model of some answers has no known price, so `usd` is too low
+        prices_from:
+          type: string
+          format: date
+          description: The day of the prices. Older work has the same prices.
+
     CodingFactKind:
       type: string
       enum:
@@ -10523,6 +10543,10 @@ components:
           description: The longest time that one command took until it returned. Absent without a command.
         tokens:
           $ref: '#/components/schemas/CodingTokens'
+        estimated_cost:
+          description: Absent when no model of the session has a known price
+          allOf:
+            - $ref: '#/components/schemas/CodingCost'
         request_count:
           type: integer
           description: The prompts of the user
@@ -10848,6 +10872,10 @@ components:
           type: string
         tokens:
           $ref: '#/components/schemas/CodingTokens'
+        estimated_cost:
+          description: Of an answer. Absent when its model has no known price, or when it is inherited.
+          allOf:
+            - $ref: '#/components/schemas/CodingCost'
         started_subagent_id:
           type: string
           description: The subagent that this call started

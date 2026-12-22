@@ -861,10 +861,11 @@ const (
 
 // Defines values for ListCodingSessionsParamsSort.
 const (
-	ListCodingSessionsParamsSortLastActivity ListCodingSessionsParamsSort = "last_activity"
-	ListCodingSessionsParamsSortLength       ListCodingSessionsParamsSort = "length"
-	ListCodingSessionsParamsSortLongestWait  ListCodingSessionsParamsSort = "longest_wait"
-	ListCodingSessionsParamsSortOutputTokens ListCodingSessionsParamsSort = "output_tokens"
+	ListCodingSessionsParamsSortEstimatedCost ListCodingSessionsParamsSort = "estimated_cost"
+	ListCodingSessionsParamsSortLastActivity  ListCodingSessionsParamsSort = "last_activity"
+	ListCodingSessionsParamsSortLength        ListCodingSessionsParamsSort = "length"
+	ListCodingSessionsParamsSortLongestWait   ListCodingSessionsParamsSort = "longest_wait"
+	ListCodingSessionsParamsSortOutputTokens  ListCodingSessionsParamsSort = "output_tokens"
 )
 
 // Defines values for ListSessionsParamsSortBy.
@@ -1757,6 +1758,19 @@ type CodingConsentRequest struct {
 // CodingConsentRequestKeepTextDays As in `CodingSettings`. Left out, the setting stays as it is.
 type CodingConsentRequestKeepTextDays int
 
+// CodingCost What the tokens would cost at the list prices of the provider's API. It is an estimate:
+// the agent does not write a bill, and a subscription does not charge per token. It leaves
+// out what costs more or less for other reasons, such as a faster service of Codex, a region,
+// the fee of a web search, or a discount.
+type CodingCost struct {
+	// Partial True when the model of some answers has no known price, so `usd` is too low
+	Partial bool `json:"partial"`
+
+	// PricesFrom The day of the prices. Older work has the same prices.
+	PricesFrom openapi_types.Date `json:"prices_from"`
+	Usd        float64            `json:"usd"`
+}
+
 // CodingDecision defines model for CodingDecision.
 type CodingDecision struct {
 	DecidedAt *time.Time `json:"decided_at,omitempty"`
@@ -2194,6 +2208,9 @@ type CodingSession struct {
 	Branch        *string            `json:"branch,omitempty"`
 	ContinuedFrom *CodingSessionLink `json:"continued_from,omitempty"`
 
+	// EstimatedCost Absent when no model of the session has a known price
+	EstimatedCost *CodingCost `json:"estimated_cost,omitempty"`
+
 	// Facts What is worth a look, the most important first. A list shows the first one.
 	Facts []CodingFact `json:"facts"`
 
@@ -2383,9 +2400,12 @@ type CodingStep struct {
 	// `tokens` is zero here.
 	CountedIn *string    `json:"counted_in,omitempty"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
-	HasInput  bool       `json:"has_input"`
-	HasOutput bool       `json:"has_output"`
-	Id        string     `json:"id"`
+
+	// EstimatedCost Of an answer. Absent when its model has no known price, or when it is inherited.
+	EstimatedCost *CodingCost `json:"estimated_cost,omitempty"`
+	HasInput      bool        `json:"has_input"`
+	HasOutput     bool        `json:"has_output"`
+	Id            string      `json:"id"`
 
 	// Inherited True when the step is a copy from the session that this one continues
 	Inherited bool           `json:"inherited"`

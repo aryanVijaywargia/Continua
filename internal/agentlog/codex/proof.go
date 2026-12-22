@@ -108,8 +108,9 @@ func callEnd(code string, from int, texts []text) int {
 // proofOf says what the end of a program proves about its call, which is from start to end.
 func proofOf(code string, start, end int) proof {
 	before, after := code[:start], code[end:]
+	otherPath := branch.MatchString(code) || catches.MatchString(code)
 	return proof{
-		Prints:  prints(before, after) && (!branch.MatchString(code) || len(printing.FindAllStringIndex(code, 2)) == 1),
+		Prints:  prints(before, after) && (!otherPath || len(printing.FindAllStringIndex(code, 2)) == 1),
 		Returns: awaited.MatchString(endOf(before)) && !catches.MatchString(code) && !branch.MatchString(before),
 		Fails:   !throws.MatchString(code),
 	}

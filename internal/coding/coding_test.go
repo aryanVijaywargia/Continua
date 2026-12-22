@@ -41,6 +41,9 @@ func tokensOfTurn(name string) agentlog.Tokens {
 	return agentlog.Tokens{Input: n, CacheWrite: 10 * n, CacheRead: 100 * n, Output: 1000 * n}
 }
 
+// costOfFirstTurn is in billionths of a dollar. That of the turn n is 2^n times as much.
+const costOfFirstTurn = 1*2000 + 10*2500 + 100*100 + 1000*10_000
+
 // batchOf returns turns as a reader finds them, the first with this number.
 func batchOf(first int, turns ...turn) *agentlog.Batch {
 	batch := &agentlog.Batch{Folder: "/home/dev/shop", Version: "1.0.0", Versions: []string{"1.0.0"}}
@@ -55,7 +58,7 @@ func batchOf(first int, turns ...turn) *agentlog.Batch {
 		})
 		batch.Steps = append(batch.Steps,
 			agentlog.Step{
-				Seq: seq, Request: number, SourceID: "answer-" + turn.name, Kind: agentlog.Answer, Name: "model",
+				Seq: seq, Request: number, SourceID: "answer-" + turn.name, Kind: agentlog.Answer, Name: "claude-sonnet-5-6",
 				Message: "answer-" + turn.name, Start: at.Add(time.Second), End: at.Add(time.Second), Tokens: tokensOfTurn(turn.name),
 			},
 			agentlog.Step{
@@ -111,7 +114,7 @@ func dump(t *testing.T, db *DB) []string {
 	for _, query := range []string{
 		`SELECT 'session', s.public_id, s.repository, s.agent_version, s.first_unshared_at, s.last_message_at, s.shares_messages,
 			s.started_at, s.last_activity_at, s.length_us, s.longest_command_us, s.input_tokens, s.cache_write_tokens,
-			s.cache_read_tokens, s.output_tokens, s.request_count, s.step_count, c.public_id, s.inherited_steps
+			s.cache_read_tokens, s.output_tokens, s.cost_nanos, s.request_count, s.step_count, c.public_id, s.inherited_steps
 			FROM sessions s LEFT JOIN sessions c ON c.id = s.continued_from ORDER BY 2`,
 		`SELECT 'source', s.public_id, f.subagent_id, f.subagent_name, f.started_by, f.read_offset, f.fingerprint, f.file_size,
 			f.modified_at, f.reader_version, f.reader_state, f.repository, f.agent_version, f.records, f.known_records, f.skipped_lines
@@ -163,12 +166,13 @@ func dump(t *testing.T, db *DB) []string {
 // steps, and the session that it continues.
 func sessionLine(t *testing.T, db *DB, id string) string {
 	t.Helper()
-	var output, requests, steps, inherited, minutes int64
+	var output, turns, requests, steps, inherited, minutes int64
 	var continued sql.NullString
 	require.NoError(t, db.file.ReadDB().QueryRow(`
-		SELECT s.output_tokens / 1000, s.request_count, s.step_count, s.inherited_steps, c.public_id, s.started_at / 60000000
-		FROM sessions s LEFT JOIN sessions c ON c.id = s.continued_from WHERE s.public_id = ?`, id).
-		Scan(&output, &requests, &steps, &inherited, &continued, &minutes))
+		SELECT s.output_tokens / 1000, s.cost_nanos / ?, s.request_count, s.step_count, s.inherited_steps, c.public_id, s.started_at / 60000000
+		FROM sessions s LEFT JOIN sessions c ON c.id = s.continued_from WHERE s.public_id = ?`, costOfFirstTurn, id).
+		Scan(&output, &turns, &requests, &steps, &inherited, &continued, &minutes))
+	assert.Equal(t, output, turns, "the cost is that of the same turns")
 	return fmt.Sprintf("turns %b, %d requests, %d steps, %d inherited from %q, starts at %d",
 		output, requests, steps, inherited, continued.String, minutes-start.Unix()/60)
 }

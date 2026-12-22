@@ -378,6 +378,34 @@ func TestImporter_ASubagentBeforeTheOthers(t *testing.T) {
 	}
 }
 
+// A subagent that the user deleted stays deleted, also when the history says only later which
+// session it belongs to.
+func TestImporter_ADeletedSubagentStaysDeleted(t *testing.T) {
+	t.Parallel()
+	folder, db, ctx := t.TempDir(), openTestDB(t), context.Background()
+	im := newImporter(db, []agentlog.History{codex.NewHistory(folder)})
+	write := func(id, about string) {
+		writeThread(t, folder, id, codexLines(`{"id":"`+id+`","cwd":"/home/dev/shop"`+about+`}`, `{"type":"user_message","message":"do `+id+`"}`)...)
+	}
+	write("c", `,"parent_thread_id":"b"`)
+	importOnce(t, im)
+	page, err := db.Sessions(ctx, &SessionQuery{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	require.NoError(t, db.DeleteSession(ctx, page.Sessions[0].ID))
+
+	write("d", `,"parent_thread_id":"c"`)
+	importOnce(t, newImporter(db, []agentlog.History{codex.NewHistory(folder)}))
+	write("b", `,"parent_thread_id":"a"`)
+	write("a", "")
+	importOnce(t, newImporter(db, []agentlog.History{codex.NewHistory(folder)}))
+	detail, err := db.Session(ctx, "a")
+	require.NoError(t, err)
+	require.Len(t, detail.Subagents, 1)
+	assert.Equal(t, "b", detail.Subagents[0].ID, "c was deleted, and d is its subagent, but b was not there")
+	require.NoError(t, db.DeleteSession(ctx, "a"), "with the file that is in the list already")
+}
+
 // The first look can find a file with only its first line, and it also removes old text. The
 // line of an old file is old too.
 func TestImporter_TheRepositoryOfANewFile(t *testing.T) {

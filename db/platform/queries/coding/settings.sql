@@ -32,3 +32,20 @@ UPDATE repositories SET name = NULL, path = NULL;
 -- No reader has version 0, so the reader starts again at every file that is still there. A
 -- part of a file that a reader found before this no longer fits the offset.
 UPDATE sources SET reader_version = 0, read_offset = 0;
+
+-- name: SetPriceVersion :exec
+UPDATE settings SET price_version = ? WHERE id = 1;
+
+-- name: AnswersToPrice :many
+-- The answers after this one, for a new price.
+SELECT source, seq, name, input_tokens, cache_write_tokens, cache_write_long_tokens, cache_read_tokens, output_tokens, fast
+FROM steps
+WHERE kind = 'LLM' AND (source, seq) > (sqlc.arg(source), sqlc.arg(seq))
+ORDER BY source, seq
+LIMIT sqlc.arg(max_rows);
+
+-- name: SetCost :exec
+UPDATE steps SET cost_nanos = ? WHERE source = ? AND seq = ?;
+
+-- name: ListSessionIDs :many
+SELECT id FROM sessions ORDER BY id;

@@ -144,6 +144,7 @@ func (u *Update) totals(session int64) error {
 		RequestCount: requests.Requests, StepCount: steps.Steps, InheritedSteps: inherited, ID: session,
 		UnmarkedFailures: unmarked, BlockedCalls: steps.BlockedCalls, Compactions: steps.Compactions,
 		SubagentOutputTokens: steps.SubagentOutputTokens,
+		CostNanos:            steps.CostNanos, UnpricedAnswers: steps.UnpricedAnswers,
 	}
 	if longest >= 0 {
 		row.LongestCommandUs = &longest

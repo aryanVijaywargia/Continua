@@ -243,7 +243,7 @@ func IsCheckScript(program, subcommand string) bool {
 
 // readers only show something. The value has the options that make them write.
 var readers = map[string][]string{
-	"awk": {"-i"}, "cat": nil, "cut": nil, "date": nil, "df": nil, "diff": nil, "du": nil,
+	"awk": {"-i"}, "bat": nil, "cat": nil, "cut": nil, "date": nil, "df": nil, "diff": nil, "du": nil,
 	"echo": nil, "egrep": nil, "fd": {"-x", "-X", "--exec", "--exec-batch"}, "fgrep": nil,
 	"file": nil, "find": {"-delete", "-exec", "-execdir", "-ok"}, "grep": nil, "head": nil,
 	"jq": nil, "less": nil, "ls": nil, "nl": nil, "printenv": nil, "printf": nil, "ps": nil,

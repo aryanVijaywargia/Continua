@@ -334,9 +334,11 @@ SET started_at = coalesce(?1, (SELECT min(at) FROM messages WHERE messages.sessi
     blocked_calls = ?12,
     compactions = ?13,
     subagent_output_tokens = ?14,
-    continued_from = ?15,
-    inherited_steps = ?16
-WHERE sessions.id = ?17
+    cost_nanos = ?15,
+    unpriced_answers = ?16,
+    continued_from = ?17,
+    inherited_steps = ?18
+WHERE sessions.id = ?19
 `
 
 type SetTotalsParams struct {
@@ -354,6 +356,8 @@ type SetTotalsParams struct {
 	BlockedCalls         int64
 	Compactions          int64
 	SubagentOutputTokens int64
+	CostNanos            int64
+	UnpricedAnswers      int64
 	ContinuedFrom        *int64
 	InheritedSteps       int64
 	ID                   int64
@@ -377,6 +381,8 @@ func (q *Queries) SetTotals(ctx context.Context, arg SetTotalsParams) error {
 		arg.BlockedCalls,
 		arg.Compactions,
 		arg.SubagentOutputTokens,
+		arg.CostNanos,
+		arg.UnpricedAnswers,
 		arg.ContinuedFrom,
 		arg.InheritedSteps,
 		arg.ID,
@@ -423,6 +429,9 @@ SELECT count(*) AS steps,
        CAST(coalesce(sum(steps.cache_read_tokens), 0) AS INTEGER) AS cache_read_tokens,
        CAST(coalesce(sum(steps.output_tokens), 0) AS INTEGER) AS output_tokens,
        CAST(coalesce(sum(CASE WHEN sources.subagent_id <> '' THEN steps.output_tokens END), 0) AS INTEGER) AS subagent_output_tokens,
+       CAST(coalesce(sum(steps.cost_nanos), 0) AS INTEGER) AS cost_nanos,
+       CAST(coalesce(sum(steps.cost_nanos IS NULL AND steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens
+           + steps.output_tokens > 0), 0) AS INTEGER) AS unpriced_answers,
        CAST(coalesce(sum(steps.kind = 'COMPACTION'), 0) AS INTEGER) AS compactions,
        CAST(coalesce(sum(steps.mark IN ('denied', 'hook_blocked')), 0) AS INTEGER) AS blocked_calls
 FROM sources
@@ -440,6 +449,8 @@ type StepTotalsRow struct {
 	CacheReadTokens      int64
 	OutputTokens         int64
 	SubagentOutputTokens int64
+	CostNanos            int64
+	UnpricedAnswers      int64
 	Compactions          int64
 	BlockedCalls         int64
 }
@@ -457,6 +468,8 @@ func (q *Queries) StepTotals(ctx context.Context, session int64) (StepTotalsRow,
 		&i.CacheReadTokens,
 		&i.OutputTokens,
 		&i.SubagentOutputTokens,
+		&i.CostNanos,
+		&i.UnpricedAnswers,
 		&i.Compactions,
 		&i.BlockedCalls,
 	)

@@ -2,7 +2,9 @@ package coding
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -229,6 +231,79 @@ func TestSession(t *testing.T) {
 
 	_, err = db.Session(context.Background(), "gone")
 	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func (h *history) answerOf(model string, tokens agentlog.Tokens) *history {
+	return h.step(agentlog.Answer, model, time.Second, func(step *agentlog.Step) { step.Tokens = tokens })
+}
+
+// The cost of a session has that of its subagents, and says when a model has no price. The
+// costs follow the price list, also when the agent has deleted its files.
+func TestSessions_Cost(t *testing.T) {
+	path, ctx := filepath.Join(t.TempDir(), "coding.db"), context.Background()
+	db, err := Open(ctx, path)
+	require.NoError(t, err)
+	const million = 1_000_000
+	dear := newHistory("/home/dev/shop", start).prompt("Fix the cart").
+		answerOf("claude-opus-5-6", agentlog.Tokens{CacheWrite: million}).
+		answerOf("model", agentlog.Tokens{CacheRead: 1}).
+		answerOf("<synthetic>", agentlog.Tokens{}).
+		step(agentlog.Tool, "claude-opus-5-6", time.Second, nil)
+	dear.Steps[0].Fast, dear.Steps[0].CacheWriteLong = true, million
+	store(t, db, mainFile("dear"), &dear.Batch)
+	source := subagentFile("dear")
+	source.Subagent = &agentlog.Subagent{ID: "child", Name: "Explore"}
+	store(t, db, source, &newHistory("/home/dev/shop", start.Add(time.Minute)).answerOf("claude-haiku-4-5", agentlog.Tokens{Input: million}).Batch)
+	cheap := newHistory("/home/dev/shop", start.Add(2*time.Hour)).prompt("Say hello").answerOf("gpt-6.2-sol", agentlog.Tokens{Output: 10_000})
+	store(t, db, mainFile("cheap"), &cheap.Batch)
+	unknown := newHistory("/home/dev/shop", start.Add(3*time.Hour)).prompt("Say hello").answer(9000)
+	store(t, db, mainFile("unknown"), &unknown.Batch)
+
+	check := func() {
+		page, err := db.Sessions(ctx, &SessionQuery{Sort: ByCost, Limit: 10})
+		require.NoError(t, err)
+		require.Equal(t, []string{"dear", "cheap", "unknown"}, idsOf(page.Sessions))
+		assert.Equal(t, &Cost{Dollars: 17, Partial: true}, page.Sessions[0].Cost)
+		assert.Equal(t, &Cost{Dollars: 0.1}, page.Sessions[1].Cost)
+		assert.Nil(t, page.Sessions[2].Cost, "not a cost of 0")
+
+		steps, err := db.Steps(ctx, &StepQuery{SessionID: "dear", Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, steps.Steps, 4)
+		assert.Equal(t, &Cost{Dollars: 16}, steps.Steps[0].Cost)
+		for _, step := range steps.Steps[1:] {
+			assert.Nil(t, step.Cost, step.Name)
+		}
+	}
+	check()
+
+	// The costs of another price list, as after an update of Continua.
+	require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE settings SET price_version = 0; UPDATE steps SET cost_nanos = 1 WHERE kind = 'LLM';
+			UPDATE sessions SET cost_nanos = 1, unpriced_answers = 0;`)
+		return err
+	}))
+	require.NoError(t, db.Close())
+	db, err = Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	check()
+}
+
+// An answer that a session has from an earlier one costs nothing there.
+func TestSteps_CostOfACopy(t *testing.T) {
+	db := openTestDB(t)
+	first := newHistory("/home/dev/shop", start).prompt("Fix the cart").answerOf("claude-opus-5-6", agentlog.Tokens{Output: 50_000})
+	store(t, db, mainFile("first"), &first.Batch)
+	first.prompt("And the tests").answerOf("claude-opus-5-6", agentlog.Tokens{Output: 100_000})
+	store(t, db, mainFile("second"), &first.Batch)
+
+	steps, err := db.Steps(context.Background(), &StepQuery{SessionID: "second", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, steps.Steps, 2)
+	assert.True(t, steps.Steps[0].Inherited)
+	assert.Nil(t, steps.Steps[0].Cost)
+	assert.Equal(t, &Cost{Dollars: 2}, steps.Steps[1].Cost)
 }
 
 func TestSteps(t *testing.T) {

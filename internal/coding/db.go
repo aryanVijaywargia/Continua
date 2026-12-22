@@ -42,7 +42,8 @@ type DB struct {
 }
 
 // Open opens the file at path, and creates it when it does not exist. It finishes a removal
-// of text that a crash interrupted.
+// of text that a crash interrupted, and prices the stored answers again after a change of the
+// price list.
 func Open(ctx context.Context, path string) (*DB, error) {
 	db := &DB{path: path}
 	file, err := sqlite.OpenFile(ctx, path, sqlite.Component{
@@ -58,7 +59,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		return nil, err
 	}
 	db.file, db.q = file, codingsqlite.New(file.ReadDB())
-	if err := db.finishRemoval(ctx); err != nil {
+	if err := errors.Join(db.finishRemoval(ctx), db.updatePrices(ctx)); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
 	return db, nil

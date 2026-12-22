@@ -48,6 +48,8 @@ type Session struct {
 	ContinuedFrom        *int64
 	InheritedSteps       int64
 	FollowsKey           *string
+	CostNanos            int64
+	UnpricedAnswers      int64
 }
 
 type Setting struct {
@@ -56,6 +58,7 @@ type Setting struct {
 	KeepTextDays  int64
 	RebuildNeeded int64
 	LastSource    int64
+	PriceVersion  int64
 }
 
 type Source struct {

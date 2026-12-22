@@ -47,9 +47,12 @@ type state struct {
 	// Next is the lowest ordinal that the next record can have.
 	Next int64 `json:"next,omitempty"`
 
-	// Copied is true at the start of a fork, where the records are copies of those of its
-	// source. They end at the ordinal OwnStart, or with the first turn after ForkedAt.
+	// Forked is true when the file can have copies of the records of its source, and Copied
+	// while the turn that the file is in is one of them. From the ordinal OwnStart on, only
+	// a record with the id of an old turn is a copy. HasTurns is true when the records so far had ids of turns.
+	Forked   bool      `json:"forked,omitempty"`
 	Copied   bool      `json:"copied,omitempty"`
+	HasTurns bool      `json:"has_turns,omitempty"`
 	OwnStart int64     `json:"own_start,omitempty"`
 	ForkedAt time.Time `json:"forked_at"`
 
@@ -187,13 +190,13 @@ func (r *reader) Line(line []byte) {
 		r.session(&rec, &p, at)
 		return
 	}
-	if r.state.Copied && r.isCopy(&rec, &p, at) {
+	if r.state.Forked && r.isCopy(&rec, &p, at) {
 		if p.Type == "token_count" && p.Info != nil && p.Info.Total != nil {
 			r.state.Total = p.Info.Total.Total
 		}
 		return
 	}
-	r.state.Copied, r.state.Last = false, at
+	r.state.Last = at
 	r.record(rec.Type, &p, at)
 }
 
@@ -251,31 +254,42 @@ func (r *reader) session(rec *record, p *payload, at time.Time) {
 	if forkedAt, err := time.Parse(time.RFC3339, p.Timestamp); err == nil {
 		r.state.ForkedAt = forkedAt.UTC()
 	}
-	switch {
-	case p.OwnStart != nil:
-		r.state.Copied, r.state.OwnStart = true, *p.OwnStart
-	case about.ForkedOf != "" && about.HistoryBase == nil:
-		r.state.Copied = true
+	if p.OwnStart != nil {
+		r.state.OwnStart = *p.OwnStart
 	}
+	r.state.Forked = p.OwnStart != nil || about.ForkedOf != "" && about.HistoryBase == nil
+	r.state.Copied = r.state.Forked
 }
 
 // turnID is the form of the ids of turns and threads, which start with their time.
 var turnID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// isCopy reports whether a record at the start of a fork is still a copy. A copy has a new
-// time, but the ids of its source.
+// turnTime is how much of such an id is its time.
+const turnTime = len("019a0000-0000")
+
+// isCopy reports whether a record of a fork is a copy. A copy has a new time, but the ids of
+// its source. Records without an id belong to the turn that started before them.
 func (r *reader) isCopy(rec *record, p *payload, at time.Time) bool {
-	if r.state.OwnStart != 0 {
-		return rec.Ordinal != nil && *rec.Ordinal < r.state.OwnStart
-	}
+	starts, turn := p.Type == "task_started", cmp.Or(p.TurnID, p.Metadata.TurnID)
 	switch {
-	case turnID.MatchString(p.TurnID) && turnID.MatchString(r.state.Thread):
-		return p.TurnID < r.state.Thread
-	case p.Type == "task_started" && p.StartedAt != 0:
-		return p.StartedAt < r.state.ForkedAt.Unix()
-	default:
-		return at.Before(r.state.ForkedAt.Add(2 * time.Second))
+	case turnID.MatchString(turn) && turnID.MatchString(r.state.Thread):
+		older := turn[:turnTime] < r.state.Thread[:turnTime]
+		if starts || !older {
+			r.state.Copied = older
+		}
+		r.state.HasTurns = true
+		return older
+	case r.state.OwnStart != 0 && rec.Ordinal != nil && *rec.Ordinal >= r.state.OwnStart:
+		r.state.Copied = false
+	case starts && p.StartedAt != 0 && r.state.OwnStart == 0:
+		r.state.Copied = p.StartedAt < r.state.ForkedAt.Unix()
+	case r.state.OwnStart != 0 || r.state.HasTurns:
+		// Codex can put a too high OwnStart in the file of a subagent, so records before it can
+		// be its own. Only the id of their turn says so.
+	case !at.Before(r.state.ForkedAt.Add(2 * time.Second)):
+		r.state.Copied = false // The copies are written at once.
 	}
+	return r.state.Copied
 }
 
 // unique makes an id of this file one that no other file has: some model providers count
@@ -415,7 +429,7 @@ func (r *reader) usage(u *tokenUsage, model, response string, at time.Time) {
 // notPrompts are the starts of the texts that Codex writes in the name of the user.
 var notPrompts = []string{
 	"<environment_context>", "# AGENTS.md instructions", "<user_instructions>", "<recommended_plugins>", "<skill>", "<turn_aborted>",
-	"<subagent_notification>", "<codex_internal_context", "<guardian_tool_descriptions>", "<in-app-browser-context", "<task>",
+	"<subagent_notification>", "<codex_internal_context", "<guardian_tool_descriptions>", "<in-app-browser-context",
 	"<realtime_delegation>", "<user_action>", "<user_shell_command>", "<hook_prompt",
 }
 
@@ -425,6 +439,10 @@ func (r *reader) user(form promptForm, id, text string, at time.Time) {
 		if strings.HasPrefix(strings.TrimSpace(text), start) {
 			return
 		}
+	}
+	// A program that starts Codex can write its prompt in this form too.
+	if r.subagent != nil && strings.HasPrefix(strings.TrimSpace(text), "<task>") {
+		return
 	}
 	if strings.HasPrefix(text, "# ") { // An editor puts what is open in it before the prompt.
 		if i := strings.LastIndex(text, "\n## My request for Codex:"); i >= 0 {

@@ -81,6 +81,9 @@ SELECT count(*) AS steps,
        CAST(coalesce(sum(steps.cache_read_tokens), 0) AS INTEGER) AS cache_read_tokens,
        CAST(coalesce(sum(steps.output_tokens), 0) AS INTEGER) AS output_tokens,
        CAST(coalesce(sum(CASE WHEN sources.subagent_id <> '' THEN steps.output_tokens END), 0) AS INTEGER) AS subagent_output_tokens,
+       CAST(coalesce(sum(steps.cost_nanos), 0) AS INTEGER) AS cost_nanos,
+       CAST(coalesce(sum(steps.cost_nanos IS NULL AND steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens
+           + steps.output_tokens > 0), 0) AS INTEGER) AS unpriced_answers,
        CAST(coalesce(sum(steps.kind = 'COMPACTION'), 0) AS INTEGER) AS compactions,
        CAST(coalesce(sum(steps.mark IN ('denied', 'hook_blocked')), 0) AS INTEGER) AS blocked_calls
 FROM sources
@@ -154,6 +157,8 @@ SET started_at = coalesce(sqlc.narg(started_at), (SELECT min(at) FROM messages W
     blocked_calls = sqlc.arg(blocked_calls),
     compactions = sqlc.arg(compactions),
     subagent_output_tokens = sqlc.arg(subagent_output_tokens),
+    cost_nanos = sqlc.arg(cost_nanos),
+    unpriced_answers = sqlc.arg(unpriced_answers),
     continued_from = sqlc.narg(continued_from),
     inherited_steps = sqlc.arg(inherited_steps)
 WHERE sessions.id = sqlc.arg(id);

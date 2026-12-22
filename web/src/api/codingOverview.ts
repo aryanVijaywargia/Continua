@@ -7,6 +7,7 @@ import type { components } from '@continua/contracts/generated/typescript/api';
 
 type Schemas = components['schemas'];
 type AgentId = Schemas['CodingAgentId'];
+export type CodingCost = Schemas['CodingCost'];
 
 /** What the person looks at: some projects and agents, in a time. Without a list, all of them. */
 export interface CodingFilter {
@@ -16,14 +17,6 @@ export interface CodingFilter {
   /** The first moment, and the moment after the last one. */
   from?: string;
   to?: string;
-}
-
-/** From public list prices. `partial` when some of it has no known price. */
-export interface CodingCost {
-  usd: number;
-  partial: boolean;
-  /** The date of the prices. */
-  prices_from: string;
 }
 
 export interface CodingTotals {

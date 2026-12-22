@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
+	"github.com/continua-ai/continua/internal/agentlog"
 )
 
 // DeleteSession deletes what is stored of a session and its subagents, also from the free
@@ -24,6 +25,10 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 			return err
 		}
 		u.affected = slices.DeleteFunc(u.affected, func(other int64) bool { return other == session.ID })
+		now := time.Now().UnixMicro()
+		if err := q.RememberDeletedFiles(ctx, codingsqlite.RememberDeletedFilesParams{DeletedAt: now, Session: session.ID}); err != nil {
+			return err
+		}
 		if err := q.DeleteSession(ctx, session.ID); err != nil {
 			return err
 		}
@@ -36,7 +41,7 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 			return err
 		}
 		if err := q.RememberDeleted(ctx, codingsqlite.RememberDeletedParams{
-			MainKey: session.MainKey, DeletedAt: time.Now().UnixMicro(),
+			MainKey: session.MainKey, DeletedAt: now,
 		}); err != nil {
 			return err
 		}
@@ -48,18 +53,48 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 	return db.finishRemoval(ctx)
 }
 
-// DeletedSessions returns the MainKey of each session that the user deleted, so the reader
-// can leave out their files.
-func (db *DB) DeletedSessions(ctx context.Context) (map[string]bool, error) {
-	keys, err := db.q.ListDeleted(ctx)
+// Deleted has the MainKey of each session that the user deleted, and the Key of each of its
+// files. The value is false for a main file that was not there: only its subagents are deleted.
+type Deleted map[string]bool
+
+// Deleted returns what the user deleted, so the reader can leave it out.
+func (db *DB) Deleted(ctx context.Context) (Deleted, error) {
+	rows, err := db.q.ListDeleted(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the deleted sessions: %w", err)
 	}
-	deleted := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		deleted[key] = true
+	deleted := make(Deleted, len(rows))
+	for _, row := range rows {
+		deleted[row.MainKey] = row.OnlySubagents == 0
 	}
 	return deleted, nil
+}
+
+// Has reports whether a file belongs to what the user deleted.
+func (d Deleted) Has(source *agentlog.Source) bool {
+	_, isOfDeleted := d[source.MainKey]
+	return isOfDeleted || d[source.Key]
+}
+
+// rememberDeleted adds the files that are left out because of their session. Later the history
+// can say that they belong to another one.
+func (db *DB) rememberDeleted(ctx context.Context, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	err := db.write(ctx, func(q *codingsqlite.Queries) error {
+		now := time.Now().UnixMicro()
+		for _, key := range keys {
+			if err := q.RememberDeletedFile(ctx, codingsqlite.RememberDeletedFileParams{MainKey: key, DeletedAt: now}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("remember the files of deleted sessions: %w", err)
+	}
+	return nil
 }
 
 // expiry returns the time before which text is too old, or zero to keep all of it.

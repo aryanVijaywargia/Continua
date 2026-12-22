@@ -18,6 +18,7 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/price"
 	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/coding/shell"
 )
@@ -95,7 +96,7 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 		if err != nil {
 			return fmt.Errorf("read the settings: %w", err)
 		}
-		deleted, err := q.IsDeleted(ctx, source.MainKey)
+		deleted, err := q.IsDeleted(ctx, codingsqlite.IsDeletedParams{MainKey: source.MainKey, FileKey: source.Key})
 		if err != nil {
 			return fmt.Errorf("look for a deleted session: %w", err)
 		}
@@ -429,6 +430,10 @@ func (u *Update) step(step *agentlog.Step) error {
 		us := step.End.UnixMicro()
 		ended = &us
 	}
+	var cost *int64
+	if step.Kind == agentlog.Answer {
+		cost = price.Of(step)
+	}
 	return u.q.UpsertStep(u.ctx, codingsqlite.UpsertStepParams{
 		Source: u.source.ID, Seq: step.Seq, Request: int64(step.Request), SourceID: step.SourceID,
 		Kind: string(step.Kind), Name: step.Name, Message: message,
@@ -436,6 +441,7 @@ func (u *Update) step(step *agentlog.Step) error {
 		InputTokens: step.Tokens.Input, CacheWriteTokens: step.Tokens.CacheWrite,
 		CacheReadTokens: step.Tokens.CacheRead, OutputTokens: step.Tokens.Output,
 		StartedSubagent: orNull(step.StartedSubagent), Skill: orNull(maskName(step.Skill)),
+		CacheWriteLongTokens: step.CacheWriteLong, Fast: flag(step.Fast), CostNanos: cost,
 	})
 }
 
