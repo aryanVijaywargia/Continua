@@ -151,8 +151,11 @@ export function AppShell() {
   const shownPathname = useRef(location.pathname);
   const { setMode } = useTheme();
   const isWide = useMediaQuery(WIDE_MEDIA_QUERY);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const closeMobile = useCallback(() => setMobileOpen(false), []);
+  // The page that the drawer was opened on. Another page shows without it from its first
+  // render, so a field with autoFocus there gets the focus and not the drawer.
+  const page = `${location.pathname}${location.search}`;
+  const [drawerPage, setDrawerPage] = useState<string | null>(null);
+  const closeMobile = useCallback(() => setDrawerPage(null), []);
   const [lastProjectId, setLastProjectId] = useState<string | undefined>();
   const currentProjectId = getProjectIdFromSearchParams(
     new URLSearchParams(location.search)
@@ -182,9 +185,7 @@ export function AppShell() {
     }
   }, [location.pathname, navigationType]);
 
-  useEffect(() => {
-    setMobileOpen(false);
-  }, [location.pathname, location.search]);
+  useEffect(closeMobile, [closeMobile, page]);
 
   useEffect(() => {
     if (selectedProjectId) {
@@ -385,7 +386,7 @@ export function AppShell() {
             type="button"
             className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] border border-line-strong text-fg-2"
             aria-label="Open navigation"
-            onClick={() => setMobileOpen(true)}
+            onClick={() => setDrawerPage(page)}
           >
             <Menu className="h-4 w-4" />
           </button>
@@ -405,7 +406,7 @@ export function AppShell() {
         </main>
       </div>
 
-      {!isWide && mobileOpen ? (
+      {!isWide && drawerPage === page ? (
         <Dialog
           label="Navigation"
           closeOnBackdrop

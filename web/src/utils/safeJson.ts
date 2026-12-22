@@ -3,13 +3,30 @@
  * thousands of levels deep, and an error while rendering takes the whole page down.
  */
 
-/** Indented; on one line when the value nests too deep to indent. */
+const MAX_INDENTED_DEPTH = 200;
+
+/**
+ * Indented; on one line when the value nests too deep to indent. The indent of a line grows
+ * with its depth, so a small payload with thousands of levels becomes megabytes of spaces.
+ */
 export function indentedJson(value: unknown): string {
-  try {
-    return JSON.stringify(value, null, 2) ?? 'null';
-  } catch {
+  if (isDeeperThan(value, MAX_INDENTED_DEPTH)) {
     return compactJson(value);
   }
+  return JSON.stringify(value, null, 2) ?? 'null';
+}
+
+function isDeeperThan(root: unknown, limit: number): boolean {
+  let level: unknown[] = [root];
+  for (let depth = 0; level.length > 0; depth += 1) {
+    if (depth > limit) {
+      return true;
+    }
+    level = level.flatMap((value) =>
+      value !== null && typeof value === 'object' ? Object.values(value) : []
+    );
+  }
+  return false;
 }
 
 /** On one line. */
@@ -38,7 +55,8 @@ function deepJson(root: unknown): string {
     const isArray = Array.isArray(value);
     parts.push(isArray ? '[' : '{');
     next.push({ text: isArray ? ']' : '}' });
-    const entries = Object.entries(value);
+    // JSON leaves out a property without a value.
+    const entries = Object.entries(value).filter(([, child]) => isArray || child !== undefined);
     for (let index = entries.length - 1; index >= 0; index -= 1) {
       const [key, child] = entries[index]!;
       const comma = index > 0 ? ',' : '';

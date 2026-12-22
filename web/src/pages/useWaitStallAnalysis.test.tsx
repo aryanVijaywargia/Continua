@@ -51,6 +51,22 @@ describe('useWaitStallAnalysis', () => {
     expect(result.current).toBeNull();
   });
 
+  it('reads an event whose payload is nested thousands of levels deep', () => {
+    const { result } = renderHook(() =>
+      useWaitStallAnalysis({
+        traceStatus: 'RUNNING',
+        traceStartedAt: TRACE_STARTED_AT,
+        spans: [],
+        events: [
+          createTimelineEvent({ event_type: 'wait', payload: { detail: JSON.parse(`${'['.repeat(20_000)}${']'.repeat(20_000)}`) } }),
+        ],
+        hasTimelineSnapshot: true,
+      })
+    );
+
+    expect(result.current).not.toBeNull();
+  });
+
   it('keeps classification stable when only time advances and stale does not flip', () => {
     const completedSpan = createSpan({
       span_id: 'completed-work',

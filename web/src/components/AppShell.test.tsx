@@ -106,6 +106,7 @@ function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}
               <Route path="/investigate/bad" element={<BrokenPage />} />
               <Route path="/investigate/:threadId?" element={<Page label="Investigate content" />} />
               <Route path="/broken" element={<BrokenPage />} />
+              <Route path="/tools/engine-health" element={<textarea aria-label="Question" autoFocus />} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -509,6 +510,18 @@ describe('AppShell', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
+  });
+
+  it('leaves the focus to the page that a link in the drawer opens', async () => {
+    const user = userEvent.setup();
+    setMatchMediaMatches(false);
+    renderShell();
+
+    await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
+    await user.click(await screen.findByTitle('Open engine health'));
+
+    expect(await screen.findByLabelText('Question')).toHaveFocus();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('switches the theme mode from the command palette', async () => {
