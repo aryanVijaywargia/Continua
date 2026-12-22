@@ -36,8 +36,7 @@ _MAX_EVENT_SEQUENCE = 2_147_483_647
 _MAX_TOKEN_COUNT = 1_000_000_000_000
 
 
-# The same holds for a cost outside 0..999999.999999, the range of the server's
-# NUMERIC(12,6) span cost.
+# The same holds for a cost outside 0..999999.999999.
 _MAX_COST = 999_999.999999
 
 

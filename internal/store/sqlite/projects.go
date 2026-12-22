@@ -131,16 +131,21 @@ func (t *Tx) deleteProjectRows(ctx context.Context, id uuid.UUID) error {
 // the spans and events of a project, so with foreign_keys=ON it reads every one of the file
 // for this delete (#770). It runs without them. Each span and event has a trace of its
 // project, and no trace is left.
+//
+// It ignores the cancel of ctx. database/sql rolls a cancelled transaction back in the
+// background, so the pragma that turns the foreign keys on again could run inside it, where
+// it has no effect and gives no error.
 func (s *Store) deleteEmptyProject(ctx context.Context, conn *sql.Conn, id uuid.UUID) (empty bool, err error) {
+	ctx = context.WithoutCancel(ctx)
 	// The pragma has no effect inside a transaction.
 	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
 		return false, fmt.Errorf("turn foreign keys off: %w", err)
 	}
 	defer func() {
-		if _, onErr := conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA foreign_keys = ON"); onErr != nil {
+		if onErr := turnForeignKeysOn(ctx, conn); onErr != nil {
 			// Discard the connection: the next one opens with foreign_keys=ON.
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-			err = errors.Join(err, fmt.Errorf("turn foreign keys on: %w", onErr))
+			err = errors.Join(err, onErr)
 		}
 	}()
 	err = inWriteTx(ctx, conn, s.writeQ, func(tx *Tx) error {
@@ -168,6 +173,22 @@ func (s *Store) deleteEmptyProject(ctx context.Context, conn *sql.Conn, id uuid.
 		return nil
 	})
 	return empty, err
+}
+
+// turnForeignKeysOn fails when they stay off, as the pragma does without an error inside a
+// transaction.
+func turnForeignKeysOn(ctx context.Context, conn *sql.Conn) error {
+	var on bool
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		return fmt.Errorf("turn foreign keys on: %w", err)
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&on); err != nil {
+		return fmt.Errorf("read foreign_keys: %w", err)
+	}
+	if !on {
+		return errors.New("foreign keys stay off")
+	}
+	return nil
 }
 
 // projectTables returns the tables with a foreign key to projects, those of the engine

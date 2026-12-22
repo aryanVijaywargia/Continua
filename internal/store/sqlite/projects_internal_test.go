@@ -135,7 +135,7 @@ func TestDeleteProjectInBatches(t *testing.T) {
 
 // The last step of a project delete runs without foreign keys, so it must not leave a row
 // behind, and the write connection must have them again afterwards, also when the delete
-// fails.
+// fails or its request is cancelled.
 func TestDeleteProjectKeepsForeignKeys(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -163,6 +163,17 @@ func TestDeleteProjectKeepsForeignKeys(t *testing.T) {
 	assert.True(t, foreignKeys())
 	require.ErrorIs(t, s.DeleteProject(ctx, project.ID), store.ErrNotFound)
 	assert.True(t, foreignKeys())
+
+	for i := range 500 {
+		cancelled, cancel := context.WithCancel(ctx)
+		time.AfterFunc(time.Duration(i)*time.Microsecond, cancel)
+		_ = s.withWriteConn(ctx, func(conn *sql.Conn) error {
+			_, err := s.deleteEmptyProject(cancelled, conn, project.ID)
+			return err
+		})
+		cancel()
+		require.True(t, foreignKeys(), "cancelled after %d µs", i)
+	}
 	counts := rowCounts(t, s)
 	for _, table := range []string{"projects", "sessions", "traces", "spans", "span_events", "ingest_batches", "fts_meta"} {
 		assert.Zero(t, counts[table], table)

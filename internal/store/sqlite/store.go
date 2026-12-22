@@ -42,8 +42,8 @@
 //
 // Differences from the Postgres store (internal/store/pg):
 //   - Times are microseconds since the Unix epoch, and read back as UTC.
-//   - A span's cost is stored unrounded, so a cost below 0.0000005 is kept (#373). A
-//     trace's total cost is the sum rounded to 6 decimals.
+//   - A trace's total cost is the sum of its spans rounded to 10 decimals, where Postgres
+//     keeps the exact sum (#373).
 //   - The span triggers of the schema keep a trace's span totals, so RollupTrace reads
 //     the trace row only (#522).
 //   - Search finds words with the FTS5 table fts_meta, which folds case and diacritics
@@ -354,7 +354,7 @@ func gatherStatistics(ctx context.Context, conn interface {
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return err
 	}
-	// Makes the open connections read the statistics again.
+	// Makes this connection, which runs the deletes of FTS5, read the statistics again.
 	if _, err := conn.ExecContext(ctx, "ANALYZE sqlite_schema"); err != nil {
 		return fmt.Errorf("reload the planner statistics: %w", err)
 	}
