@@ -14,12 +14,14 @@ export function DoNext({ overview }: { overview: CodingOverview }) {
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const since = Date.now() - NEW_MODEL_MS;
   const [oldest] = overview.weeks.filter(({ sessions }) => sessions > 0);
-  const isNew = overview.done.by_model.find(
-    ({ first_seen_at }) =>
-      Date.parse(first_seen_at) > since &&
-      oldest !== undefined &&
-      Date.parse(first_seen_at) >= Date.parse(oldest.to)
+  const [newest] = [...overview.done.by_model].sort((a, b) =>
+    b.first_seen_at.localeCompare(a.first_seen_at)
   );
+  const isNew =
+    newest !== undefined &&
+    Date.parse(newest.first_seen_at) > since &&
+    oldest !== undefined &&
+    Date.parse(newest.first_seen_at) >= Date.parse(oldest.to);
 
   return (
     <section aria-labelledby="do-next" className="min-w-0">
@@ -77,7 +79,7 @@ export function DoNext({ overview }: { overview: CodingOverview }) {
                 ◆
               </span>
               <span className="min-w-0 flex-1 leading-[1.45] text-fg-2">
-                <strong className="block text-fg">{modelName(isNew.model)} is new here</strong>
+                <strong className="block text-fg">{modelName(newest.model)} is new here</strong>
                 A skill that helped an older model may do nothing for this one. Testing your skills
                 again: <Planned />
               </span>
