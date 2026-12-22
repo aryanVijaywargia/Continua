@@ -9,29 +9,44 @@ type Consent struct {
 	GivenAt int64
 }
 
+type FindingAnswer struct {
+	Finding      string
+	Kind         string
+	State        string
+	Reason       *string
+	Skill        *string
+	DecidedAt    *int64
+	Verdict      *string
+	ReviewReason *string
+}
+
 type Session struct {
-	ID               int64
-	Agent            string
-	PublicID         string
-	MainKey          string
-	FileName         string
-	Repository       *string
-	AgentVersion     *string
-	FirstUnsharedAt  *int64
-	LastMessageAt    *int64
-	SharesMessages   int64
-	StartedAt        *int64
-	LastActivityAt   *int64
-	LengthUs         int64
-	LongestCommandUs *int64
-	InputTokens      int64
-	CacheWriteTokens int64
-	CacheReadTokens  int64
-	OutputTokens     int64
-	RequestCount     int64
-	StepCount        int64
-	ContinuedFrom    *int64
-	InheritedSteps   int64
+	ID                   int64
+	Agent                string
+	PublicID             string
+	MainKey              string
+	FileName             string
+	Repository           *string
+	AgentVersion         *string
+	FirstUnsharedAt      *int64
+	LastMessageAt        *int64
+	SharesMessages       int64
+	StartedAt            *int64
+	LastActivityAt       *int64
+	LengthUs             int64
+	LongestCommandUs     *int64
+	InputTokens          int64
+	CacheWriteTokens     int64
+	CacheReadTokens      int64
+	OutputTokens         int64
+	RequestCount         int64
+	StepCount            int64
+	UnmarkedFailures     int64
+	BlockedCalls         int64
+	Compactions          int64
+	SubagentOutputTokens int64
+	ContinuedFrom        *int64
+	InheritedSteps       int64
 }
 
 type Setting struct {
@@ -60,6 +75,33 @@ type Source struct {
 	Records       int64
 	KnownRecords  int64
 	SkippedLines  int64
+}
+
+type StepDetail struct {
+	Source           int64
+	Seq              int64
+	Request          int64
+	SourceID         string
+	Kind             string
+	Name             string
+	Message          int64
+	StartedAt        int64
+	EndedAt          *int64
+	Mark             *string
+	IsCommand        int64
+	InputTokens      int64
+	CacheWriteTokens int64
+	CacheReadTokens  int64
+	OutputTokens     int64
+	StartedSubagent  *string
+	Skill            *string
+	Problem          string
+	CountedIn        *int64
+	CheckTool        *string
+	CheckVerdict     *string
+	Evidence         *string
+	FeedsPipe        *int64
+	Title            *string
 }
 
 type Text struct {

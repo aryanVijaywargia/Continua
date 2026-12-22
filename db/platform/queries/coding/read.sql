@@ -1,0 +1,172 @@
+-- name: ListSessionRows :many
+-- Every session, because the filters count the values of all of them. The title is the one
+-- that the agent or the user gave, else the first prompt that no other session has.
+SELECT sqlc.embed(sessions),
+       main.missing AS main_missing,
+       CAST(coalesce((SELECT max(sources.modified_at) FROM sources WHERE sources.session = sessions.id), 0) AS INTEGER) AS modified_at,
+       (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
+       repositories.name AS repository_name,
+       repositories.path AS repository_path,
+       CAST(coalesce(title.text, (
+           SELECT substr(texts.text, 1, 500) FROM requests
+           JOIN messages ON messages.id = requests.message
+           JOIN texts ON texts.source = requests.source AND texts.role = 'prompt' AND texts.n = requests.number
+           WHERE requests.source = main.id
+           ORDER BY messages.counted_in IS NOT NULL, requests.number LIMIT 1), '') AS TEXT) AS title,
+       branch.text AS branch
+FROM sessions
+LEFT JOIN sources AS main ON main.session = sessions.id AND main.subagent_id = ''
+LEFT JOIN repositories ON repositories.id = sessions.repository
+LEFT JOIN texts AS title ON title.source = main.id AND title.role = 'title' AND title.n = 0
+LEFT JOIN texts AS branch ON branch.source = main.id AND branch.role = 'branch' AND branch.n = 0
+WHERE sessions.last_activity_at IS NOT NULL
+ORDER BY sessions.last_activity_at DESC, sessions.public_id;
+
+-- name: ListModels :many
+SELECT DISTINCT sources.session, steps.name FROM sources
+JOIN steps ON steps.source = sources.id
+WHERE sources.session IN (sqlc.slice(sessions)) AND steps.kind = 'LLM'
+ORDER BY sources.session, sources.subagent_id <> '', steps.name;
+
+-- name: ListNotableSteps :many
+-- The steps that a fact or a problem of these sessions can be made of.
+SELECT sources.session, sources.subagent_id, step_details.source, step_details.seq, step_details.request,
+       step_details.kind, step_details.is_command, step_details.started_at, step_details.ended_at,
+       step_details.problem, step_details.title, step_details.counted_in
+FROM sources
+JOIN step_details ON step_details.source = sources.id
+WHERE sources.session IN (sqlc.slice(sessions))
+  AND (step_details.problem <> '' OR step_details.kind = 'COMPACTION')
+ORDER BY step_details.started_at, step_details.source, step_details.seq;
+
+-- name: ListRequests :many
+SELECT requests.number, requests.started_at, requests.ended_at, requests.first_seq, messages.counted_in,
+       texts.text AS prompt, texts.original_bytes AS prompt_bytes
+FROM requests
+JOIN messages ON messages.id = requests.message
+LEFT JOIN texts ON texts.source = requests.source AND texts.role = 'prompt' AND texts.n = requests.number
+WHERE requests.source = ?
+ORDER BY requests.number;
+
+-- name: ListSubagentRows :many
+SELECT sources.id, sources.subagent_id, sources.subagent_name, texts.text AS task,
+       CAST(coalesce((SELECT steps.name FROM steps WHERE steps.source = sources.id AND steps.kind = 'LLM' ORDER BY steps.seq LIMIT 1), '') AS TEXT) AS model
+FROM sources
+LEFT JOIN texts ON texts.source = sources.id AND texts.role = 'task' AND texts.n = 0
+WHERE sources.session = ? AND sources.subagent_id <> ''
+ORDER BY sources.id;
+
+-- name: ListSubagentStarts :many
+-- The step that started each subagent. In old versions only the result of the call names the
+-- subagent.
+SELECT sources.id, steps.source AS parent_source, steps.seq AS parent_seq, steps.request AS parent_request
+FROM sources
+JOIN sources AS parent ON parent.session = sources.session AND parent.id <> sources.id
+JOIN steps ON steps.source = parent.id AND (
+    steps.source_id = sources.started_by
+    OR (sources.started_by IS NULL AND steps.started_subagent = sources.subagent_id))
+WHERE sources.session = ? AND sources.subagent_id <> '';
+
+-- name: SumSteps :many
+-- The steps of each request and of each subagent, with those that are copies.
+SELECT steps.source, steps.request, count(*) AS steps,
+       CAST(min(steps.started_at) AS INTEGER) AS first_at,
+       CAST(max(max(steps.started_at, coalesce(steps.ended_at, 0))) AS INTEGER) AS last_at,
+       CAST(sum(steps.input_tokens) AS INTEGER) AS input_tokens,
+       CAST(sum(steps.cache_write_tokens) AS INTEGER) AS cache_write_tokens,
+       CAST(sum(steps.cache_read_tokens) AS INTEGER) AS cache_read_tokens,
+       CAST(sum(steps.output_tokens) AS INTEGER) AS output_tokens
+FROM sources
+JOIN steps ON steps.source = sources.id
+WHERE sources.session = ?
+GROUP BY steps.source, steps.request;
+
+-- name: GetSourceID :one
+SELECT sources.id FROM sources
+JOIN sessions ON sessions.id = sources.session
+WHERE sessions.public_id = sqlc.arg(session) AND sources.subagent_id = sqlc.arg(subagent);
+
+-- name: ListVersions :many
+SELECT DISTINCT sources.session, source_versions.version
+FROM source_versions
+JOIN sources ON sources.id = source_versions.source
+WHERE sources.session IN (sqlc.slice(sessions));
+
+-- name: ListSteps :many
+SELECT sqlc.embed(step_details),
+       owner_session.public_id AS owner,
+       started.subagent_id AS starts,
+       CAST(EXISTS (SELECT 1 FROM texts WHERE texts.source = step_details.source AND texts.role = 'input' AND texts.n = step_details.seq) AS INTEGER) AS has_input,
+       CAST(EXISTS (SELECT 1 FROM texts WHERE texts.source = step_details.source AND texts.role = 'output' AND texts.n = step_details.seq) AS INTEGER) AS has_output
+FROM step_details
+JOIN sources ON sources.id = step_details.source
+LEFT JOIN sources AS owner ON owner.id = step_details.counted_in
+LEFT JOIN sessions AS owner_session ON owner_session.id = owner.session
+LEFT JOIN sources AS started ON started.session = sources.session AND started.id <> sources.id AND started.started_by = step_details.source_id
+WHERE step_details.source = sqlc.arg(source) AND step_details.seq > sqlc.arg(after)
+  AND step_details.request = coalesce(sqlc.narg(request), step_details.request)
+  AND step_details.problem = coalesce(sqlc.narg(problem), step_details.problem)
+ORDER BY step_details.seq
+LIMIT sqlc.arg(max_rows);
+
+-- name: CountSteps :one
+SELECT count(*) FROM step_details
+WHERE step_details.source = sqlc.arg(source)
+  AND step_details.request = coalesce(sqlc.narg(request), step_details.request)
+  AND step_details.problem = coalesce(sqlc.narg(problem), step_details.problem);
+
+-- name: StepExists :one
+SELECT EXISTS (SELECT 1 FROM steps WHERE source = ? AND seq = ?);
+
+-- name: RequestExists :one
+SELECT EXISTS (SELECT 1 FROM requests WHERE source = ? AND number = ?);
+
+-- name: ListListed :many
+SELECT DISTINCT sources.session, listed_extensions.kind, listed_extensions.name
+FROM listed_extensions
+JOIN sources ON sources.id = listed_extensions.source;
+
+-- name: ListExtensionUses :many
+-- The calls of skills and MCP servers, with the model of the answer that made them.
+SELECT sources.session, steps.name, steps.skill, count(*) AS uses,
+       CAST(max(steps.started_at) AS INTEGER) AS last_at,
+       CAST(coalesce((
+           SELECT answer.name FROM steps AS answer
+           WHERE answer.source = steps.source AND answer.message = steps.message AND answer.kind = 'LLM'
+           LIMIT 1), '') AS TEXT) AS model
+FROM steps
+JOIN sources ON sources.id = steps.source
+JOIN messages ON messages.id = steps.message
+WHERE messages.counted_in IS NULL AND (steps.skill IS NOT NULL OR substr(steps.name, 1, 5) = 'mcp__')
+GROUP BY sources.session, steps.name, steps.skill, model;
+
+-- name: SumRecords :many
+SELECT sessions.agent, count(*) AS files,
+       CAST(sum(sources.records) AS INTEGER) AS records,
+       CAST(sum(sources.known_records) AS INTEGER) AS known_records,
+       CAST(sum(sources.skipped_lines) AS INTEGER) AS skipped_lines
+FROM sources
+JOIN sessions ON sessions.id = sources.session
+GROUP BY sessions.agent
+ORDER BY sessions.agent;
+
+-- name: SumUnknowns :many
+SELECT sessions.agent, unknowns.level, unknowns.name,
+       CAST(sum(unknowns.count) AS INTEGER) AS total,
+       CAST(min(unknowns.first_version) AS TEXT) AS first_version
+FROM unknowns
+JOIN sources ON sources.id = unknowns.source
+JOIN sessions ON sessions.id = sources.session
+GROUP BY sessions.agent, unknowns.level, unknowns.name
+ORDER BY total DESC, unknowns.name;
+
+-- name: CountVersions :many
+SELECT sessions.agent, source_versions.version, count(DISTINCT sessions.id) AS sessions
+FROM source_versions
+JOIN sources ON sources.id = source_versions.source
+JOIN sessions ON sessions.id = sources.session
+GROUP BY sessions.agent, source_versions.version
+ORDER BY sessions DESC, source_versions.version DESC;
+
+-- name: CountSessions :one
+SELECT count(*) FROM sessions;

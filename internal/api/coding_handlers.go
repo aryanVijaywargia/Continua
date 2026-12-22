@@ -33,46 +33,6 @@ func writeCodingNotImplemented(w http.ResponseWriter, operationID string) {
 		"The coding agents section does not implement "+operationID+" yet.")
 }
 
-func (*Server) GetCodingStatus(w http.ResponseWriter, _ *http.Request) {
-	writeCodingNotImplemented(w, "getCodingStatus")
-}
-
-func (*Server) GiveCodingConsent(w http.ResponseWriter, _ *http.Request) {
-	writeCodingNotImplemented(w, "giveCodingConsent")
-}
-
-func (*Server) UpdateCodingSettings(w http.ResponseWriter, _ *http.Request) {
-	writeCodingNotImplemented(w, "updateCodingSettings")
-}
-
-func (*Server) DeleteCodingData(w http.ResponseWriter, _ *http.Request) {
-	writeCodingNotImplemented(w, "deleteCodingData")
-}
-
-func (*Server) ListCodingSessions(w http.ResponseWriter, _ *http.Request, _ ListCodingSessionsParams) {
-	writeCodingNotImplemented(w, "listCodingSessions")
-}
-
-func (*Server) GetCodingSession(w http.ResponseWriter, _ *http.Request, _ CodingSessionId) {
-	writeCodingNotImplemented(w, "getCodingSession")
-}
-
-func (*Server) DeleteCodingSession(w http.ResponseWriter, _ *http.Request, _ CodingSessionId) {
-	writeCodingNotImplemented(w, "deleteCodingSession")
-}
-
-func (*Server) ListCodingSteps(w http.ResponseWriter, _ *http.Request, _ CodingSessionId, _ ListCodingStepsParams) {
-	writeCodingNotImplemented(w, "listCodingSteps")
-}
-
-func (*Server) GetCodingStepText(w http.ResponseWriter, _ *http.Request, _ string) {
-	writeCodingNotImplemented(w, "getCodingStepText")
-}
-
-func (*Server) GetCodingRequestText(w http.ResponseWriter, _ *http.Request, _ string) {
-	writeCodingNotImplemented(w, "getCodingRequestText")
-}
-
 func (*Server) ListCodingFindings(w http.ResponseWriter, _ *http.Request) {
 	writeCodingNotImplemented(w, "listCodingFindings")
 }
@@ -91,12 +51,4 @@ func (*Server) ReviewCodingFinding(w http.ResponseWriter, _ *http.Request, _ Cod
 
 func (*Server) GetCodingDraft(w http.ResponseWriter, _ *http.Request, _ CodingFindingId, _ CodingDraftKind) {
 	writeCodingNotImplemented(w, "getCodingDraft")
-}
-
-func (*Server) ListCodingExtensions(w http.ResponseWriter, _ *http.Request, _ ListCodingExtensionsParams) {
-	writeCodingNotImplemented(w, "listCodingExtensions")
-}
-
-func (*Server) GetCodingHealth(w http.ResponseWriter, _ *http.Request) {
-	writeCodingNotImplemented(w, "getCodingHealth")
 }

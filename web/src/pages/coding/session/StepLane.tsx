@@ -16,6 +16,7 @@ interface LaneProps {
   /** The time that the lane covers, for the bars at the right. */
   startedAt: string;
   lengthMs: number;
+  stepCount: number;
   showAll: boolean;
   subagents: readonly CodingSubagent[];
   view: SessionView;
@@ -29,8 +30,8 @@ const clock = (ms: number) => {
 
 /** The steps of one request, or of one subagent under the step that started it. */
 export function StepLane(props: LaneProps) {
-  const { lane, sessionId, showAll, view } = props;
-  const stepsQuery = useCodingSteps(sessionId, lane);
+  const { lane, lengthMs, sessionId, showAll, stepCount, view } = props;
+  const stepsQuery = useCodingSteps(sessionId, lane, `${stepCount} ${lengthMs}`);
   const steps = stepsQuery.data?.pages.flatMap((page) => page.steps) ?? [];
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(new Set());
   const laneId = 'subagent_id' in lane ? lane.subagent_id : undefined;
@@ -121,6 +122,9 @@ export function StepLane(props: LaneProps) {
 const ROW =
   'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-[5px] text-left hover:bg-hover sm:grid-cols-[38px_minmax(0,1fr)_auto] sm:px-5';
 
+/** The browser lays out and paints such a row only near the screen, so a long lane stays fast. */
+const OFFSCREEN_ROW = '[content-visibility:auto] [contain-intrinsic-block-size:auto_28px]';
+
 /** Where a row is, for the J and K keys of the page. A folded line has two ends. */
 const stepPlace = (first: CodingStep, last = first) => ({
   'data-step-row': true,
@@ -149,7 +153,7 @@ function StepRow({
   }, [isSelected]);
 
   return (
-    <li>
+    <li className={subagent ? undefined : OFFSCREEN_ROW}>
       <button
         ref={rowRef}
         type="button"
@@ -183,7 +187,9 @@ function StepRow({
 export function SubagentSteps({
   subagent,
   ...lane
-}: Omit<LaneProps, 'lane' | 'lengthMs' | 'startedAt'> & { subagent: CodingSubagent }) {
+}: Omit<LaneProps, 'lane' | 'lengthMs' | 'startedAt' | 'stepCount'> & {
+  subagent: CodingSubagent;
+}) {
   const onPath = lane.view.path.has(subagent.id);
   const [open, setOpen] = useState(onPath);
   useEffect(() => {
@@ -211,6 +217,7 @@ export function SubagentSteps({
           lane={{ subagent_id: subagent.id }}
           startedAt={subagent.started_at}
           lengthMs={subagent.length_ms}
+          stepCount={subagent.step_count}
         />
       ) : null}
     </>

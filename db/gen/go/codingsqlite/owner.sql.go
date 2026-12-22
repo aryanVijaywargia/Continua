@@ -40,6 +40,21 @@ func (q *Queries) CountInheritedSteps(ctx context.Context, session int64) (int64
 	return count, err
 }
 
+const countUnmarkedFailures = `-- name: CountUnmarkedFailures :one
+SELECT count(*) FROM sources
+JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_verdict = 'failed' AND steps.mark = 'ok'
+`
+
+func (q *Queries) CountUnmarkedFailures(ctx context.Context, session int64) (int64, error) {
+	row := q.queryRow(ctx, q.countUnmarkedFailuresStmt, countUnmarkedFailures, session)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteMessage = `-- name: DeleteMessage :exec
 DELETE FROM messages WHERE id = ?
 `
@@ -302,25 +317,33 @@ SET started_at = coalesce(?1, (SELECT min(at) FROM messages WHERE messages.sessi
     output_tokens = ?8,
     request_count = ?9,
     step_count = ?10,
-    continued_from = ?11,
-    inherited_steps = ?12
-WHERE sessions.id = ?13
+    unmarked_failures = ?11,
+    blocked_calls = ?12,
+    compactions = ?13,
+    subagent_output_tokens = ?14,
+    continued_from = ?15,
+    inherited_steps = ?16
+WHERE sessions.id = ?17
 `
 
 type SetTotalsParams struct {
-	StartedAt        *int64
-	LastActivityAt   *int64
-	LengthUs         int64
-	LongestCommandUs *int64
-	InputTokens      int64
-	CacheWriteTokens int64
-	CacheReadTokens  int64
-	OutputTokens     int64
-	RequestCount     int64
-	StepCount        int64
-	ContinuedFrom    *int64
-	InheritedSteps   int64
-	ID               int64
+	StartedAt            *int64
+	LastActivityAt       *int64
+	LengthUs             int64
+	LongestCommandUs     *int64
+	InputTokens          int64
+	CacheWriteTokens     int64
+	CacheReadTokens      int64
+	OutputTokens         int64
+	RequestCount         int64
+	StepCount            int64
+	UnmarkedFailures     int64
+	BlockedCalls         int64
+	Compactions          int64
+	SubagentOutputTokens int64
+	ContinuedFrom        *int64
+	InheritedSteps       int64
+	ID                   int64
 }
 
 // A session that inherited everything has the times of its messages, so it still has a place
@@ -337,6 +360,10 @@ func (q *Queries) SetTotals(ctx context.Context, arg SetTotalsParams) error {
 		arg.OutputTokens,
 		arg.RequestCount,
 		arg.StepCount,
+		arg.UnmarkedFailures,
+		arg.BlockedCalls,
+		arg.Compactions,
+		arg.SubagentOutputTokens,
 		arg.ContinuedFrom,
 		arg.InheritedSteps,
 		arg.ID,
@@ -381,7 +408,10 @@ SELECT count(*) AS steps,
        CAST(coalesce(sum(steps.input_tokens), 0) AS INTEGER) AS input_tokens,
        CAST(coalesce(sum(steps.cache_write_tokens), 0) AS INTEGER) AS cache_write_tokens,
        CAST(coalesce(sum(steps.cache_read_tokens), 0) AS INTEGER) AS cache_read_tokens,
-       CAST(coalesce(sum(steps.output_tokens), 0) AS INTEGER) AS output_tokens
+       CAST(coalesce(sum(steps.output_tokens), 0) AS INTEGER) AS output_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id <> '' THEN steps.output_tokens END), 0) AS INTEGER) AS subagent_output_tokens,
+       CAST(coalesce(sum(steps.kind = 'COMPACTION'), 0) AS INTEGER) AS compactions,
+       CAST(coalesce(sum(steps.mark IN ('denied', 'hook_blocked')), 0) AS INTEGER) AS blocked_calls
 FROM sources
 JOIN steps ON steps.source = sources.id
 JOIN messages ON messages.id = steps.message
@@ -389,13 +419,16 @@ WHERE sources.session = ? AND messages.counted_in IS NULL
 `
 
 type StepTotalsRow struct {
-	Steps            int64
-	FirstAt          int64
-	LastAt           int64
-	InputTokens      int64
-	CacheWriteTokens int64
-	CacheReadTokens  int64
-	OutputTokens     int64
+	Steps                int64
+	FirstAt              int64
+	LastAt               int64
+	InputTokens          int64
+	CacheWriteTokens     int64
+	CacheReadTokens      int64
+	OutputTokens         int64
+	SubagentOutputTokens int64
+	Compactions          int64
+	BlockedCalls         int64
 }
 
 // The steps of a session and its subagents that count in it. A time of 0 stands for none.
@@ -410,6 +443,9 @@ func (q *Queries) StepTotals(ctx context.Context, session int64) (StepTotalsRow,
 		&i.CacheWriteTokens,
 		&i.CacheReadTokens,
 		&i.OutputTokens,
+		&i.SubagentOutputTokens,
+		&i.Compactions,
+		&i.BlockedCalls,
 	)
 	return i, err
 }

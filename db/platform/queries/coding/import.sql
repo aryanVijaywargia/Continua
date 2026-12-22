@@ -102,8 +102,8 @@ SET name = excluded.name,
 -- name: UpsertCommand :exec
 INSERT INTO commands (
     source, seq, command, program, subcommand, normalized, evidence, exit_code, error_class,
-    check_tool, check_verdict, feeds_pipe
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    check_tool, check_verdict, feeds_pipe, reads_only, check_version
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET evidence = excluded.evidence,
     exit_code = excluded.exit_code,

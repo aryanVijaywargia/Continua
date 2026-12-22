@@ -74,6 +74,19 @@ func (s *Service) Err() error {
 	return s.openErr
 }
 
+// View runs fn, which only reads, on the file. The file stays open until fn returns.
+func (s *Service) View(fn func(*DB) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.openErr != nil {
+		return s.openErr
+	}
+	if s.db == nil {
+		return ErrNoConsent
+	}
+	return fn(s.db)
+}
+
 // Consent records that the user lets Continua read the histories of these agents and of no
 // others, and creates the file. The settings change before anything is read, so a user who
 // hides the text first never has it stored.
@@ -114,4 +127,9 @@ func (s *Service) DeleteAll(ctx context.Context) error {
 	}
 	s.openErr = nil
 	return nil
+}
+
+// DeleteSession deletes one session, as DB.DeleteSession does.
+func (s *Service) DeleteSession(ctx context.Context, id string) error {
+	return s.View(func(db *DB) error { return db.DeleteSession(context.WithoutCancel(ctx), id) })
 }

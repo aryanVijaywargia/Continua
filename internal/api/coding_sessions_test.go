@@ -1,0 +1,163 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/testutil"
+)
+
+// newCodingRouter returns a router with the section, whose file is in a new folder.
+func newCodingRouter(t *testing.T) (http.Handler, *coding.Service) {
+	t.Helper()
+	platformStore := testutil.NewStore(t)
+	server := NewServer(platformStore, nil)
+	server.coding = coding.NewService(filepath.Join(t.TempDir(), "coding.db"))
+	t.Cleanup(func() { assert.NoError(t, server.coding.Close()) })
+	return newProjectRouter(server, platformStore), server.coding
+}
+
+// storeCodingSession stores a session with a prompt, an answer and a test run that failed
+// without an error mark.
+func storeCodingSession(t *testing.T, section *coding.Service, id string) {
+	t.Helper()
+	at := time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -7) // Old text is not stored.
+	ctx := context.Background()
+	require.NoError(t, section.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, coding.SettingsChange{}))
+	source := &agentlog.Source{Agent: agentlog.ClaudeCode, Key: "key-" + id, SessionID: id, MainKey: "key-" + id}
+	batch := &agentlog.Batch{
+		Folder: "/home/dev/shop", Version: "1.0.0", Versions: []string{"1.0.0"}, Records: 4, KnownRecords: 4,
+		Requests: []agentlog.Request{{Number: 1, RecordID: "p" + id, CopyKey: "p" + id, Typed: true, Start: at, End: at.Add(3 * time.Second), FirstSeq: 1}},
+		Steps: []agentlog.Step{
+			{Seq: 1, Request: 1, SourceID: "a" + id, Kind: agentlog.Answer, Name: "model", Message: "a" + id, Start: at, End: at.Add(time.Second), Tokens: agentlog.Tokens{Output: 7}},
+			{Seq: 2, Request: 1, SourceID: "c" + id, Kind: agentlog.Tool, Name: "Bash", Message: "a" + id, Command: true, Mark: agentlog.OK, Start: at.Add(time.Second), End: at.Add(3 * time.Second)},
+		},
+		Commands: []agentlog.Command{{Seq: 2, Text: "go test ./...", Program: "go", Subcommand: "test", CheckTool: "go test", CheckVerdict: "failed", Evidence: "--- FAIL: TestCart"}},
+		Texts: []agentlog.Text{
+			{Role: agentlog.Prompt, N: 1, At: at, Text: "Fix the <cart>"},
+			{Role: agentlog.Input, N: 2, At: at, Text: "go test ./..."},
+		},
+		Listed: []agentlog.Extension{{Kind: agentlog.Skill, Name: "deploy"}},
+	}
+	require.NoError(t, section.View(func(db *coding.DB) error {
+		return db.Import(ctx, source, func(update *coding.Update) error {
+			return update.Apply(batch, 0, &coding.Position{Offset: 1, Size: 1, ModTime: at, ReaderVersion: 1})
+		})
+	}))
+}
+
+func getCoding[T any](t *testing.T, router http.Handler, target string) T {
+	t.Helper()
+	rec := codingRequestTo(router, http.MethodGet, target, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	return decodeJSONBody[T](t, rec)
+}
+
+func TestCodingSessions(t *testing.T) {
+	router, section := newCodingRouter(t)
+	storeCodingSession(t, section, "s1")
+
+	list := getCoding[CodingSessionList](t, router, "/api/coding/sessions")
+	require.Len(t, list.Sessions, 1)
+	assert.Equal(t, 1, list.Total)
+	session := list.Sessions[0]
+	assert.Equal(t, "Fix the <cart>", *session.Title)
+	assert.Equal(t, CodingRepository{Id: session.Repository.Id, Name: "shop", Path: present("/home/dev/shop")}, session.Repository)
+	assert.Equal(t, int64(2000), *session.LongestWaitMs)
+	assert.False(t, session.NumbersChecked, "the reader was not checked with this version")
+	require.Len(t, session.Facts, 1)
+	assert.Equal(t, CodingFactKindUnmarkedFailures, session.Facts[0].Kind)
+	assert.Empty(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions?q=other").Sessions)
+
+	detail := getCoding[CodingSessionDetail](t, router, "/api/coding/sessions/s1")
+	require.Len(t, detail.Requests, 1)
+	require.Len(t, detail.Problems, 1)
+	assert.Empty(t, detail.Subagents)
+	assert.Equal(t, int64(3000), detail.Requests[0].LengthMs)
+
+	steps := getCoding[CodingStepList](t, router, "/api/coding/sessions/s1/steps?limit=1")
+	require.Len(t, steps.Steps, 1)
+	assert.Equal(t, int64(7), steps.Steps[0].Tokens.Output)
+	assert.Equal(t, int64(1), *steps.NextAfter)
+	steps = getCoding[CodingStepList](t, router, "/api/coding/sessions/s1/steps?only=unmarked_failure")
+	require.Len(t, steps.Steps, 1)
+	assert.Nil(t, steps.NextAfter)
+	step := steps.Steps[0]
+	assert.Equal(t, detail.Problems[0].Step.StepId, step.Id)
+	assert.True(t, step.Check.Unmarked)
+	assert.Equal(t, "--- FAIL: TestCart", *step.Check.Evidence)
+
+	text := getCoding[CodingStepText](t, router, "/api/coding/steps/"+step.Id+"/text")
+	assert.Equal(t, "go test ./...", *text.Input.Text)
+	assert.Equal(t, None, text.Output.State)
+	prompt := getCoding[CodingText](t, router, "/api/coding/requests/"+detail.Requests[0].Id+"/text")
+	assert.Equal(t, "Fix the <cart>", *prompt.Text)
+
+	extensions := getCoding[CodingExtensionList](t, router, "/api/coding/extensions")
+	assert.Equal(t, 1, extensions.SessionCount)
+	require.Len(t, extensions.Extensions, 1)
+	assert.Empty(t, extensions.Extensions[0].UsedBy)
+
+	health := getCoding[CodingHealth](t, router, "/api/coding/health")
+	require.Len(t, health.Agents, 1)
+	assert.Equal(t, int64(4), health.Agents[0].KnownRecords)
+
+	for _, target := range []string{
+		"/api/coding/sessions/gone", "/api/coding/sessions/gone/steps", "/api/coding/steps/9-9/text", "/api/coding/requests/x/text",
+	} {
+		assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, target, "").Code, target)
+	}
+}
+
+// Before the consent nothing can be read, and after a deletion of all data again nothing.
+func TestCodingStatus(t *testing.T) {
+	router, section := newCodingRouter(t)
+	before := func() {
+		status := getCoding[CodingStatus](t, router, "/api/coding/status")
+		assert.Equal(t, CodingStatusStateConsentNeeded, status.State)
+		assert.Equal(t, CodingSettings{KeepTextDays: 90}, status.Settings)
+		assert.Nil(t, status.StoredBytes)
+		for method, target := range map[string]string{http.MethodGet: "/api/coding/sessions", http.MethodPut: "/api/coding/settings"} {
+			rec := codingRequestTo(router, method, target, `{}`)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			assert.Equal(t, "coding_consent_needed", decodeJSONBody[Error](t, rec).Code)
+		}
+	}
+	before()
+
+	storeCodingSession(t, section, "s1")
+	status := getCoding[CodingStatus](t, router, "/api/coding/status")
+	assert.Equal(t, CodingStatusStateReady, status.State)
+	assert.Positive(t, *status.StoredBytes)
+
+	rec := codingRequestTo(router, http.MethodPut, "/api/coding/settings", `{"hide_text":true,"keep_text_days":30}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, CodingSettings{HideText: true, KeepTextDays: 30}, decodeJSONBody[CodingStatus](t, rec).Settings)
+	assert.Nil(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions").Sessions[0].Title)
+
+	for target, body := range map[string]string{
+		"/api/coding/settings": `{"keep_text_days":31}`, "/api/coding/consent": `{"agents":[]}`,
+	} {
+		method := http.MethodPut
+		if target == "/api/coding/consent" {
+			method = http.MethodPost
+		}
+		assert.Equal(t, http.StatusBadRequest, codingRequestTo(router, method, target, body).Code, body)
+	}
+	assert.Equal(t, http.StatusBadRequest, codingRequestTo(router, http.MethodPost, "/api/coding/consent", `{"agents":["other"]}`).Code)
+
+	assert.Equal(t, http.StatusNoContent, codingRequestTo(router, http.MethodDelete, "/api/coding/sessions/s1", "").Code)
+	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodDelete, "/api/coding/sessions/s1", "").Code)
+	assert.Empty(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions").Sessions)
+
+	assert.Equal(t, http.StatusNoContent, codingRequestTo(router, http.MethodDelete, "/api/coding/data", "").Code)
+	before()
+}

@@ -1,8 +1,9 @@
 /**
- * The data of the coding agents section. The pages read it through CodingApi, so the
- * made-up fixture can stand in until the server answers `/api/coding`.
+ * The data of the coding agents section. The pages read it through CodingApi, so the tests
+ * and the clickable design can show made-up data.
  */
 
+import { fetchAPI, requestAPI } from './client';
 import type { components } from '@continua/contracts/generated/typescript/api';
 
 type Schemas = components['schemas'];
@@ -90,3 +91,41 @@ export interface CodingApi {
   }): Promise<CodingExtensionList>;
   getHealth(): Promise<CodingHealth>;
 }
+
+const get = <T>(path: string, query: object = {}) => {
+  const search = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined) search.set(name, String(value));
+  }
+  return fetchAPI<T>(`/api/coding/${path}${search.size > 0 ? `?${search}` : ''}`);
+};
+
+const send = <T>(method: 'POST' | 'PUT', path: string, body: object) =>
+  fetchAPI<T>(`/api/coding/${path}`, { method, body: JSON.stringify(body) });
+
+const remove = async (path: string) => {
+  await requestAPI(`/api/coding/${path}`, { method: 'DELETE' });
+};
+
+const id = encodeURIComponent;
+
+/** CodingApi on the Continua server. */
+export const codingServerApi: CodingApi = {
+  getStatus: () => get('status'),
+  giveConsent: (body) => send('POST', 'consent', body),
+  updateSettings: (body) => send('PUT', 'settings', body),
+  deleteData: () => remove('data'),
+  listSessions: (query) => get('sessions', query),
+  getSession: (session) => get(`sessions/${id(session)}`),
+  deleteSession: (session) => remove(`sessions/${id(session)}`),
+  listSteps: (session, query) => get(`sessions/${id(session)}/steps`, query),
+  getStepText: (step) => get(`steps/${id(step)}/text`),
+  getRequestText: (request) => get(`requests/${id(request)}/text`),
+  listFindings: () => get('findings'),
+  getFinding: (finding, query) => get(`findings/${id(finding)}`, query),
+  decideFinding: (finding, body) => send('PUT', `findings/${id(finding)}/decision`, body),
+  reviewFinding: (finding, body) => send('PUT', `findings/${id(finding)}/review`, body),
+  getDraft: (finding, kind) => get(`findings/${id(finding)}/drafts/${kind}`),
+  listExtensions: (query) => get('extensions', query),
+  getHealth: () => get('health'),
+};

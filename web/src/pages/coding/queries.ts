@@ -7,7 +7,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type {
   CodingAgentId,
   CodingApi,
@@ -19,7 +19,10 @@ import type {
 } from '../../api/coding';
 import { useCodingApi } from './CodingApiContext';
 
-const IMPORT_POLL_MS = 300;
+const IMPORT_POLL_MS = 1000;
+/** How often an open page looks for what the agents did meanwhile. */
+const LIVE_POLL_MS = 5000;
+const LIST_POLL_MS = 15_000;
 const SESSION_PAGE_SIZE = 50;
 const STEP_PAGE_SIZE = 200;
 const FINDING_CASES = 200;
@@ -48,6 +51,8 @@ export function useCodingSessions(query: CodingSessionsQuery, sessionsRead?: num
       return page.sessions.length > 0 && loaded < page.total ? loaded : undefined;
     },
     placeholderData: keepPreviousData,
+    // The first page is enough to see a new session. A longer list stays as the user reads it.
+    refetchInterval: ({ state }) => (state.data?.pages.length === 1 ? LIST_POLL_MS : false),
   });
 }
 
@@ -65,17 +70,30 @@ export function useCodingSession(id: string) {
   return useQuery({
     queryKey: [...CODING_KEY, 'session', id],
     queryFn: () => api.getSession(id),
+    refetchInterval: ({ state }) => (state.data?.session.live ? LIVE_POLL_MS : LIST_POLL_MS),
   });
 }
 
-/** The steps of one request, or of one subagent, page by page. */
+/**
+ * The steps of one request, or of one subagent, page by page. They are read again when `state`
+ * changes, which the list of the steps makes from what the session says about the lane.
+ */
 export function useCodingSteps(
   sessionId: string,
-  lane: { request_id: string } | { subagent_id: string }
+  lane: { request_id: string } | { subagent_id: string },
+  state?: string
 ) {
   const api = useCodingApi();
+  const client = useQueryClient();
+  const queryKey = [...CODING_KEY, 'steps', sessionId, lane];
+  const shownState = useRef(state);
+  useEffect(() => {
+    if (shownState.current === state) return;
+    shownState.current = state;
+    void client.invalidateQueries({ queryKey: [...CODING_KEY, 'steps', sessionId, lane] });
+  }, [client, lane, sessionId, state]);
   return useInfiniteQuery({
-    queryKey: [...CODING_KEY, 'steps', sessionId, lane],
+    queryKey,
     queryFn: ({ pageParam }) =>
       api.listSteps(sessionId, { ...lane, after: pageParam, limit: STEP_PAGE_SIZE }),
     initialPageParam: 0,

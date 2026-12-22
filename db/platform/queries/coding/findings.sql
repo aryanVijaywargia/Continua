@@ -1,0 +1,43 @@
+-- name: ListCommandRuns :many
+-- The shell commands without inherited ones, in the order in which each agent ran them.
+SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.request, steps.started_at,
+       CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
+       commands.command, commands.program, commands.subcommand, commands.normalized, commands.evidence,
+       commands.error_class, commands.check_tool, commands.check_verdict, commands.feeds_pipe,
+       commands.reads_only, commands.check_version
+FROM commands
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+JOIN sources ON sources.id = commands.source
+WHERE messages.counted_in IS NULL
+ORDER BY steps.source, steps.seq;
+
+-- name: ListTypedRequests :many
+-- The prompts that a person typed, without inherited ones and without those whose text is gone.
+SELECT sources.session, requests.source, requests.number, requests.started_at, requests.first_seq,
+       CAST(texts.text AS TEXT) AS prompt
+FROM requests
+JOIN messages ON messages.id = requests.message
+JOIN sources ON sources.id = requests.source
+JOIN texts ON texts.source = requests.source AND texts.role = 'prompt' AND texts.n = requests.number
+WHERE requests.typed = 1 AND messages.counted_in IS NULL AND sources.subagent_id = '' AND texts.state = 'stored'
+  AND requests.first_seq IS NOT NULL
+ORDER BY requests.started_at;
+
+-- name: ListSkillUses :many
+SELECT sources.session, steps.skill, steps.started_at FROM steps
+JOIN messages ON messages.id = steps.message
+JOIN sources ON sources.id = steps.source
+WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL;
+
+-- name: ListAnswers :many
+SELECT * FROM finding_answers;
+
+-- name: SetDecision :exec
+INSERT INTO finding_answers (finding, kind, state, reason, skill, decided_at) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (finding) DO UPDATE
+SET state = excluded.state, reason = excluded.reason, skill = excluded.skill, decided_at = excluded.decided_at;
+
+-- name: SetReview :exec
+INSERT INTO finding_answers (finding, kind, verdict, review_reason) VALUES (?, ?, ?, ?)
+ON CONFLICT (finding) DO UPDATE SET verdict = excluded.verdict, review_reason = excluded.review_reason;

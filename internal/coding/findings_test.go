@@ -1,0 +1,475 @@
+package coding
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding/shell"
+)
+
+// sh is what a reader makes of a command and its output.
+func sh(text, output string, mark agentlog.Mark) *agentlog.Command {
+	line := shell.Parse(text)
+	command := &agentlog.Command{Text: text, Normalized: line.Normalized(), ReadsOnly: line.ReadsOnly(), CheckVersion: shell.CheckVersion}
+	if program := line.Main(); program != nil {
+		command.Program, command.Subcommand = program.Program, program.Subcommand
+	}
+	result := shell.Result{Output: output, Marked: mark == agentlog.Failed}
+	command.ErrorClass = string(line.ErrorClass(result))
+	if check := line.Check(result); check != nil {
+		command.CheckTool, command.CheckVerdict, command.Evidence, command.FeedsPipe = check.Tool, string(check.Verdict), check.Evidence, check.FeedsPipe
+	}
+	return command
+}
+
+// sh runs a command in the history.
+func (h *history) sh(text, output string, mark agentlog.Mark) *history {
+	h.command(sh(text, output, mark), mark, time.Second)
+	h.Texts[len(h.Texts)-1].Text = output
+	return h
+}
+
+// day returns a session on the day so long ago, with a first prompt and answer.
+func day(daysAgo int, prompt string) *history {
+	at := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -daysAgo).Add(time.Hour)
+	return newHistory("/home/dev/shop", at).prompt(prompt).answer(1)
+}
+
+// storeAll stores each history as a session s0, s1 and so on.
+func storeAll(t *testing.T, db *DB, histories ...*history) {
+	t.Helper()
+	for i, h := range histories {
+		store(t, db, mainFile(fmt.Sprintf("s%d", i)), &h.Batch)
+	}
+}
+
+func findingsOf(t *testing.T, db *DB, kind FindingKind) (found []Finding) {
+	t.Helper()
+	findings, err := db.Findings(context.Background())
+	require.NoError(t, err)
+	for i := range findings {
+		if findings[i].Kind == kind {
+			found = append(found, findings[i])
+		}
+	}
+	return found
+}
+
+func theFinding(t *testing.T, db *DB, kind FindingKind) *Finding {
+	t.Helper()
+	found := findingsOf(t, db, kind)
+	require.Len(t, found, 1)
+	return &found[0]
+}
+
+const (
+	failOutput = "--- FAIL: TestCart (0.00s)\nFAIL\tshop/cart\t0.1s\nFAIL"
+	passOutput = "ok  \tshop/cart\t0.1s"
+)
+
+func TestFindings_Unmarked(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db,
+		day(9, "a").sh("go test ./cart | tail", failOutput, agentlog.OK).sh("go test ./cart", failOutput, agentlog.Failed),
+		day(8, "b").sh("go test ./cart | tail", failOutput, agentlog.OK).sh("go test ./cart | tail", passOutput, agentlog.OK),
+		day(7, "c").sh("go test ./cart > out.txt; tail out.txt", failOutput, agentlog.OK).
+			// None of these shows a failed check.
+			sh("grep -r 'FAIL: TestCart' .", failOutput, agentlog.OK).
+			sh("cat <<'EOF'\ngo test ./...\nEOF", failOutput, agentlog.OK),
+	)
+	f := theFinding(t, db, FindingUnmarked)
+	assert.Equal(t, &Unmarked{Check: "go test", Failed: 4, Unmarked: 3, FeedsPipe: 2}, f.Unmarked)
+	assert.Equal(t, 3, f.Sessions)
+	assert.True(t, f.Trial)
+	assert.Contains(t, f.Change, "set -o pipefail")
+	assert.Nil(t, f.Comparison)
+
+	cases, total, err := db.Cases(context.Background(), f, 2, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 3, total)
+	require.Len(t, cases, 2)
+	assert.Equal(t, "s2", cases[0].Step.SessionID, "the newest first")
+	assert.Equal(t, "--- FAIL: TestCart (0.00s)", cases[0].Evidence)
+	assert.False(t, *cases[0].FeedsPipe)
+	assert.True(t, *cases[1].FeedsPipe)
+	cases, _, err = db.Cases(context.Background(), f, 2, 9)
+	require.NoError(t, err)
+	assert.Empty(t, cases)
+}
+
+// Two cases, or all of them in one session, can be chance.
+func TestFindings_TooFewUnmarked(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, day(9, "a").
+		sh("go test ./cart | tail", failOutput, agentlog.OK).
+		sh("go test ./cart | tail", failOutput, agentlog.OK).
+		sh("go test ./cart | tail", failOutput, agentlog.OK))
+	assert.Empty(t, findingsOf(t, db, FindingUnmarked))
+}
+
+func TestCompare(t *testing.T) {
+	runs := func(verdict string, mark agentlog.Mark, count int, version int64) (runs []*run) {
+		for range count {
+			runs = append(runs, &run{tool: "go test", verdict: verdict, mark: mark, checkVersion: version})
+		}
+		return runs
+	}
+	join := func(parts ...[]*run) (all []*run) {
+		for _, part := range parts {
+			all = append(all, part...)
+		}
+		return all
+	}
+	before := join(runs("failed", agentlog.OK, 40, 1), runs("failed", agentlog.Failed, 5, 1), runs("passed", agentlog.OK, 55, 1))
+	for name, tt := range map[string]struct {
+		after []*run
+		want  string
+	}{
+		"nothing yet":              {nil, "still_measuring"},
+		"19 failed checks":         {runs("failed", agentlog.Failed, 19, 1), "still_measuring"},
+		"20 with a mark":           {runs("failed", agentlog.Failed, 20, 1), "not_seen"},
+		"one of 20 without a mark": {join(runs("failed", agentlog.Failed, 19, 1), runs("failed", agentlog.OK, 1, 1)), "seen_again"},
+		"5 in 100 not understood":  {join(runs("failed", agentlog.Failed, 95, 1), runs("unknown", agentlog.OK, 5, 1)), "not_seen"},
+		"6 in 100 not understood":  {join(runs("failed", agentlog.Failed, 94, 1), runs("unknown", agentlog.OK, 6, 1)), "cannot_compare"},
+		"other rules counted":      {runs("failed", agentlog.Failed, 20, 2), "cannot_compare"},
+	} {
+		t.Run(name, func(t *testing.T) { assert.Equal(t, tt.want, compare(before, tt.after).Result) })
+	}
+	assert.Equal(t, CheckCount{Failed: 45, Unmarked: 40, Understood: 100}, compare(before, nil).Before)
+}
+
+// failThen is a session in which a command fails, and what the agent then runs.
+func failThen(daysAgo int, output string, mark agentlog.Mark, then ...string) *history {
+	h := day(daysAgo, "x").sh("pnpm run test:web", output, mark)
+	for _, command := range then {
+		h.sh(command, "done", agentlog.OK)
+	}
+	return h
+}
+
+const missingScript = "ERR_PNPM_NO_SCRIPT  Missing script: test:web"
+
+func TestFindings_WorkedInstead(t *testing.T) {
+	const worked = "pnpm --filter web check"
+	db := openTestDB(t)
+	storeAll(t, db, append(quietDays(8),
+		failThen(9, missingScript, agentlog.Failed, "ls", worked),
+		failThen(8, missingScript, agentlog.Failed, worked),
+		failThen(7, missingScript, agentlog.Failed, "ls", "pwd", worked),
+		failThen(6, missingScript, agentlog.Failed, "ls", "pwd", "ls src", worked), // Too late.
+	)...)
+	f := theFinding(t, db, FindingWorkedInstead)
+	assert.Equal(t, &WorkedInstead{Failed: "pnpm run test:web", Worked: worked, FailedSessions: 4, WorkedSessions: 3, Within: 3}, f.WorkedInstead)
+	assert.Equal(t, 4, f.Sessions)
+	cases, _, err := db.Cases(context.Background(), f, 1, 0)
+	require.NoError(t, err)
+	assert.Equal(t, missingScript, cases[0].Evidence)
+	assert.Nil(t, cases[0].FeedsPipe)
+}
+
+// quietDays returns sessions that only look around.
+func quietDays(count int) (histories []*history) {
+	for i := range count {
+		histories = append(histories, day(10+i, "y").sh("ls", "", agentlog.OK))
+	}
+	return histories
+}
+
+// Advice to do something else after a refusal would be a way around a safety rule, and a
+// command that follows everything has nothing to do with the failure.
+func TestFindings_NoWorkedInstead(t *testing.T) {
+	three := func(output string, mark agentlog.Mark, then string) []*history {
+		return append(quietDays(8), failThen(9, output, mark, then), failThen(8, output, mark, then), failThen(7, output, mark, then))
+	}
+	for name, histories := range map[string][]*history{
+		"a hook block":          three(missingScript, agentlog.HookBlocked, "bash test.sh"),
+		"a denied call":         three(missingScript, agentlog.Denied, "bash test.sh"),
+		"permission denied":     three("bash: ./test: Permission denied", agentlog.Failed, "sudo ./test"),
+		"an unknown error":      three("something else", agentlog.Failed, "bash test.sh"),
+		"the same command":      three(missingScript, agentlog.Failed, "pnpm run test:web"),
+		"a command of everyone": three(missingScript, agentlog.Failed, "ls"),
+		"two sessions": append(quietDays(8), failThen(9, missingScript, agentlog.Failed, "bash test.sh"),
+			failThen(8, missingScript, agentlog.Failed, "bash test.sh")),
+		"in under half of them": append(quietDays(8),
+			failThen(46, missingScript, agentlog.Failed), failThen(45, missingScript, agentlog.Failed),
+			failThen(44, missingScript, agentlog.Failed), failThen(43, missingScript, agentlog.Failed),
+			failThen(9, missingScript, agentlog.Failed, "bash test.sh"), failThen(8, missingScript, agentlog.Failed, "bash test.sh"),
+			failThen(7, missingScript, agentlog.Failed, "bash test.sh")),
+		"a failed check": append(quietDays(8),
+			day(9, "x").sh("go test ./cart", failOutput, agentlog.Failed).sh("bash test.sh", "", agentlog.OK),
+			day(8, "x").sh("go test ./cart", failOutput, agentlog.Failed).sh("bash test.sh", "", agentlog.OK),
+			day(7, "x").sh("go test ./cart", failOutput, agentlog.Failed).sh("bash test.sh", "", agentlog.OK)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openTestDB(t)
+			storeAll(t, db, histories...)
+			assert.Empty(t, findingsOf(t, db, FindingWorkedInstead))
+		})
+	}
+}
+
+func TestFindings_OneDayIsNoFinding(t *testing.T) {
+	db := openTestDB(t)
+	histories := []*history{}
+	for i := range 3 {
+		h := failThen(9, missingScript, agentlog.Failed, "bash test.sh")
+		h.Batch.Requests[0].CopyKey += fmt.Sprint(i) // Not a copy of the others.
+		histories = append(histories, h)
+	}
+	storeAll(t, db, append(histories, day(5, "y"), day(4, "y"), day(3, "y"))...)
+	assert.Empty(t, findingsOf(t, db, FindingWorkedInstead))
+}
+
+func work(daysAgo int, prompt string, commands ...string) *history {
+	h := day(daysAgo, prompt)
+	for _, command := range commands {
+		h.sh(command, "done", agentlog.OK)
+	}
+	return h
+}
+
+func TestFindings_RepeatedChain(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db,
+		work(9, "a", "docker compose up -d", "ls", "make migrate", "make migrate", "make seed", "make serve", "touch a.txt"),
+		work(8, "b", "docker compose up -d", "cat README.md", "make migrate", "git status", "make seed", "make serve", "mkdir b"),
+		work(7, "c", "docker compose up -d", "make migrate", "make seed", "make serve"),
+	)
+	f := theFinding(t, db, FindingRepeated)
+	assert.Equal(t, &Repeated{
+		Commands: []string{"docker compose up -d", "make migrate", "make seed", "make serve"}, Times: 3,
+	}, f.Repeated, "chains that overlap are one, and reading does not count")
+	assert.Equal(t, 3, f.Sessions)
+	assert.Empty(t, f.Change)
+}
+
+func TestFindings_RepeatedLongCommand(t *testing.T) {
+	db := openTestDB(t)
+	long := func(tag int) string {
+		return fmt.Sprintf("docker build --build-arg VERSION=%d --platform linux/amd64 --tag shop:latest --push .", tag)
+	}
+	storeAll(t, db, work(9, "a", long(1)), work(8, "b", long(2)), work(7, "c", long(3)))
+	f := theFinding(t, db, FindingRepeated)
+	require.Len(t, f.Repeated.Commands, 1)
+	assert.Contains(t, f.Repeated.Commands[0], "docker build")
+	assert.Contains(t, f.Repeated.Commands[0], "VERSION=N", "the commands differ, so the finding shows what is equal")
+}
+
+func TestFindings_RepeatedRequest(t *testing.T) {
+	const request = "Write the release notes for the last week"
+	db := openTestDB(t)
+	storeAll(t, db, day(9, request), day(8, request+"."), day(7, strings.ToUpper(request)), day(6, "go on"), day(5, "go on"), day(4, "go on"))
+	f := theFinding(t, db, FindingRepeated)
+	assert.Equal(t, 3, f.Repeated.Times)
+	assert.Equal(t, 3, f.Sessions)
+
+	db = openTestDB(t)
+	bySDK := []*history{day(9, request), day(8, request), day(7, request)}
+	for _, h := range bySDK {
+		h.Requests[0].Typed = false
+	}
+	storeAll(t, db, bySDK...)
+	assert.Empty(t, findingsOf(t, db, FindingRepeated), "a program sent them")
+}
+
+func TestFindings_NotSeenAgain(t *testing.T) {
+	failures := []*history{
+		failThen(40, missingScript, agentlog.Failed), failThen(39, missingScript, agentlog.Failed), failThen(38, missingScript, agentlog.Failed),
+	}
+	later := func(count int) (histories []*history) {
+		for i := range count {
+			histories = append(histories, work(30-i, "y", "pnpm run test:web"))
+		}
+		return histories
+	}
+	db := openTestDB(t)
+	storeAll(t, db, append(later(8), failures...)...)
+	f := theFinding(t, db, FindingNotSeenAgain)
+	assert.Equal(t, 3, f.NotSeenAgain.Failed)
+	assert.Equal(t, 8, f.NotSeenAgain.SessionsSince)
+	require.Len(t, f.NotSeenAgain.Sessions, 11)
+	assert.Equal(t, 1, f.NotSeenAgain.Sessions[0].Failed)
+	assert.Equal(t, 0, f.NotSeenAgain.Sessions[10].Failed)
+	assert.Empty(t, f.Change, "no advice")
+	assert.Equal(t, []DraftKind{EvalDraft}, f.Drafts())
+
+	for name, histories := range map[string][]*history{
+		"not used any more":    failures,
+		"used in 7 sessions":   append(later(7), failures...),
+		"seen 13 days ago":     append(append(later(8), failures...), failThen(13, missingScript, agentlog.Failed)),
+		"the uses were denied": append(denied(8), failures...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openTestDB(t)
+			storeAll(t, db, histories...)
+			assert.Empty(t, findingsOf(t, db, FindingNotSeenAgain))
+		})
+	}
+}
+
+func denied(count int) (histories []*history) {
+	for i := range count {
+		histories = append(histories, day(30-i, "y").sh("pnpm run test:web", "", agentlog.Denied))
+	}
+	return histories
+}
+
+// A subagent belongs to its session, and a copy of a session counts nothing twice.
+func TestFindings_CountSessionsOnce(t *testing.T) {
+	const worked = "pnpm --filter web check"
+	db := openTestDB(t)
+	first := failThen(9, missingScript, agentlog.Failed, worked)
+	storeAll(t, db, append(quietDays(8), first, failThen(8, missingScript, agentlog.Failed, worked))...)
+	store(t, db, mainFile("copy"), &first.Batch)
+	store(t, db, subagentFile("s9"), &failThen(7, missingScript, agentlog.Failed, worked).Batch)
+	assert.Empty(t, findingsOf(t, db, FindingWorkedInstead), "it failed in 2 sessions")
+	store(t, db, mainFile("third"), &failThen(6, missingScript, agentlog.Failed, worked).Batch)
+	assert.Equal(t, 3, theFinding(t, db, FindingWorkedInstead).WorkedInstead.FailedSessions)
+}
+
+func TestFindings_Answers(t *testing.T) {
+	const worked = "pnpm --filter web check"
+	ctx := context.Background()
+	db := openTestDB(t)
+	storeAll(t, db,
+		failThen(9, missingScript, agentlog.Failed, worked), failThen(8, missingScript, agentlog.Failed, worked),
+		failThen(7, missingScript, agentlog.Failed, worked), day(12, "y"), day(11, "y"), day(10, "y"))
+	id := theFinding(t, db, FindingWorkedInstead).ID
+
+	f, err := db.Decide(ctx, id, &Decision{State: DecisionApplied, Skill: "web-check"})
+	require.NoError(t, err)
+	assert.Equal(t, DecisionApplied, f.Decision.State)
+	assert.Equal(t, 0, *f.Since.WithSkill)
+	assert.Equal(t, 0, f.Since.Sessions)
+
+	// What comes after the change is not in the finding's own numbers.
+	at := time.Now().UTC().Add(time.Second)
+	later := newHistory("/home/dev/shop", at).prompt("z").answer(1).
+		step(agentlog.Tool, "Skill", time.Second, func(step *agentlog.Step) { step.Skill = "web-check" }).sh(worked, "", agentlog.OK)
+	again := newHistory("/home/dev/shop", at.Add(time.Minute)).prompt("z").answer(1).sh("pnpm run test:web", missingScript, agentlog.Failed)
+	store(t, db, mainFile("later"), &later.Batch)
+	store(t, db, mainFile("again"), &again.Batch)
+	f = theFinding(t, db, FindingWorkedInstead)
+	assert.Equal(t, 3, f.WorkedInstead.FailedSessions)
+	assert.Equal(t, SinceChange{Sessions: 2, Again: 1, WithSkill: ptr(1)}, *f.Since)
+	cases, total, err := db.Cases(ctx, f, 10, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 4, total)
+	assert.True(t, cases[0].AfterChange)
+	assert.False(t, cases[1].AfterChange)
+
+	f, err = db.Decide(ctx, id, &Decision{State: DecisionOpen, Skill: "x"})
+	require.NoError(t, err)
+	assert.Equal(t, Decision{State: DecisionOpen}, f.Decision)
+	assert.Empty(t, findingsOf(t, db, FindingWorkedInstead), "the other command is now as common in all sessions")
+	store(t, db, mainFile("quiet"), &day(20, "y").Batch)
+	for i, h := range quietDays(8) {
+		store(t, db, mainFile(fmt.Sprintf("quiet%d", i)), &h.Batch)
+	}
+	assert.Equal(t, 4, theFinding(t, db, FindingWorkedInstead).WorkedInstead.FailedSessions)
+
+	f, err = db.Review(ctx, id, Review{Verdict: "wrong", Reason: "it is another package"})
+	require.NoError(t, err)
+	assert.Equal(t, Review{Verdict: "wrong", Reason: "it is another package"}, f.Review)
+	f, err = db.Review(ctx, id, Review{})
+	require.NoError(t, err)
+	assert.Equal(t, Review{}, f.Review)
+
+	_, err = db.Decide(ctx, "gone", &Decision{State: DecisionOpen})
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = db.Review(ctx, "gone", Review{})
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+// A kind stops being a trial at 7 right ones of 10 reviews, not before.
+func TestFindings_Trial(t *testing.T) {
+	db := openTestDB(t)
+	for i := range 10 {
+		verdict := "right"
+		if i < 3 {
+			verdict = "wrong"
+		}
+		_, trial, err := db.answers(context.Background())
+		require.NoError(t, err)
+		assert.True(t, trial[FindingRepeated], "%d reviews", i)
+		require.NoError(t, db.write(context.Background(), func(q *codingsqlite.Queries) error {
+			return q.SetReview(context.Background(), codingsqlite.SetReviewParams{
+				Finding: fmt.Sprint(i), Kind: string(FindingRepeated), Verdict: &verdict,
+			})
+		}))
+	}
+	_, trial, err := db.answers(context.Background())
+	require.NoError(t, err)
+	assert.False(t, trial[FindingRepeated])
+	assert.True(t, trial[FindingUnmarked])
+}
+
+func TestDraft(t *testing.T) {
+	ctx := context.Background()
+	const key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-AA"
+	db := openTestDB(t)
+	storeAll(t, db,
+		work(9, "Deploy with "+key, "export KEY="+key+" && make migrate", "make seed", "curl -H 'x-api-key: "+key+"' localhost"),
+		work(8, "Deploy with "+key, "export KEY="+key+" && make migrate", "make seed", "curl -H 'x-api-key: "+key+"' localhost"),
+		work(7, "Deploy with "+key+"\nand look at it", "export KEY="+key+" && make migrate", "make seed", "curl -H 'x-api-key: "+key+"' localhost"))
+	f := theFinding(t, db, FindingRepeated)
+
+	skill, err := db.Draft(ctx, f.ID, SkillDraft)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(skill.Folder, ".claude/skills/"))
+	require.Len(t, skill.Files, 1)
+	assert.Contains(t, skill.Files[0].Text, "2. Run `make seed`.")
+	eval, err := db.Draft(ctx, f.ID, EvalDraft)
+	require.NoError(t, err)
+	assert.Len(t, eval.Files, 4)
+	assert.Contains(t, eval.Files[0].Text, "and look at it", "the whole request of the newest session")
+	assert.Contains(t, eval.Files[2].Text, "git checkout FILL IN")
+	for _, file := range append(skill.Files, eval.Files...) {
+		assert.NotContains(t, file.Text, key[:30], file.Path)
+	}
+
+	_, err = db.Draft(ctx, "gone", SkillDraft)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.NoError(t, db.ChangeSettings(ctx, SettingsChange{HideText: ptr(true)}))
+	assert.Empty(t, findingsOf(t, db, FindingRepeated), "it is made of private text")
+}
+
+// The numbers of a check need no text, but a draft does.
+func TestDraft_NeedsText(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	storeAll(t, db, day(9, "a").sh("go test ./cart | tail", failOutput, agentlog.OK),
+		day(8, "b").sh("go test ./cart | tail", failOutput, agentlog.OK), day(7, "c").sh("go test ./cart | tail", failOutput, agentlog.OK))
+	f := theFinding(t, db, FindingUnmarked)
+	draft, err := db.Draft(ctx, f.ID, SkillDraft)
+	require.NoError(t, err)
+	assert.Equal(t, ".claude/skills/run-go-test", draft.Folder)
+
+	require.NoError(t, db.ChangeSettings(ctx, SettingsChange{HideText: ptr(true)}))
+	hidden := theFinding(t, db, FindingUnmarked)
+	assert.Equal(t, f.Unmarked, hidden.Unmarked)
+	assert.False(t, hidden.HasText)
+	_, err = db.Draft(ctx, f.ID, SkillDraft)
+	require.ErrorIs(t, err, ErrTextMissing)
+}
+
+func TestLesson_TextOfACommandStaysInItsPlace(t *testing.T) {
+	f := Finding{Kind: FindingWorkedInstead, WorkedInstead: &WorkedInstead{Failed: "a `b` \"c\": d", Worked: "x\nrm -rf /"}, hint: "worked: x\nrm -rf /"}
+	l := f.lesson()
+	assert.Contains(t, l.skill(), "`` a `b` \"c\": d ``")
+	assert.Contains(t, l.skill(), `description: "Use when you need `)
+	for _, file := range l.eval(&Session{Branch: "main\nRUN evil"}, "do it") {
+		assert.NotContains(t, file.Text, "\nrm -rf", file.Path)
+		assert.NotContains(t, file.Text, "\nRUN evil", file.Path)
+	}
+	assert.Equal(t, "repeated-work", nameOf("123", "repeated-work"))
+	assert.LessOrEqual(t, len(nameOf(strings.Repeat("long", 40), "x")), 64)
+}

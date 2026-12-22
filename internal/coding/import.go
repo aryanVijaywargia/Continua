@@ -18,6 +18,9 @@ import (
 // ErrMoved reports that another process has read the history file further meanwhile.
 var ErrMoved = errors.New("coding: another process reads this history file")
 
+// ErrDeleted reports that the user deleted the session of this history file.
+var ErrDeleted = errors.New("coding: the user deleted this session")
+
 // Position is how far the reader is in a history file.
 type Position struct {
 	// Offset is the end of the last line that was read.
@@ -51,9 +54,11 @@ func (db *DB) Position(ctx context.Context, key string) (Position, error) {
 
 // Update is a write transaction that changes what is stored of one history file.
 type Update struct {
-	ctx     context.Context
-	q       *codingsqlite.Queries
-	hide    bool
+	ctx  context.Context
+	q    *codingsqlite.Queries
+	hide bool
+	// expired is the time before which text is too old to store. It is zero to store all.
+	expired time.Time
 	from    *agentlog.Source
 	source  codingsqlite.Source
 	session codingsqlite.Session
@@ -68,7 +73,8 @@ type Update struct {
 	removed  bool
 }
 
-// Import runs fn in one transaction that changes what is stored of source, and then computes
+// Import fails with ErrDeleted for a file of a session that the user deleted. Otherwise it
+// runs fn in one transaction that changes what is stored of source, and then computes
 // the owners and the totals of the sessions that this touches.
 func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Update) error) error {
 	return db.write(ctx, func(q *codingsqlite.Queries) error {
@@ -76,7 +82,17 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 		if err != nil {
 			return fmt.Errorf("read the settings: %w", err)
 		}
-		u := &Update{ctx: ctx, q: q, hide: settings.HideText == 1, from: source, messages: map[string]int64{}}
+		deleted, err := q.IsDeleted(ctx, source.MainKey)
+		if err != nil {
+			return fmt.Errorf("look for a deleted session: %w", err)
+		}
+		if deleted != 0 {
+			return ErrDeleted
+		}
+		u := &Update{
+			ctx: ctx, q: q, hide: settings.HideText == 1, expired: expiry(settings.KeepTextDays, time.Now()),
+			from: source, messages: map[string]int64{},
+		}
 		if err := u.open(); err != nil {
 			return fmt.Errorf("open a history file: %w", err)
 		}
@@ -196,8 +212,14 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 			return err
 		}
 	}
+	starts := make(map[int64]time.Time, len(batch.Commands))
+	for i := range batch.Steps {
+		if step := &batch.Steps[i]; step.Command {
+			starts[step.Seq] = step.Start
+		}
+	}
 	for i := range batch.Commands {
-		if err := u.command(&batch.Commands[i]); err != nil {
+		if err := u.command(&batch.Commands[i], starts[batch.Commands[i].Seq]); err != nil {
 			return err
 		}
 	}
@@ -292,12 +314,13 @@ func (u *Update) step(step *agentlog.Step) error {
 	})
 }
 
-func (u *Update) command(command *agentlog.Command) error {
+func (u *Update) command(command *agentlog.Command, start time.Time) error {
 	row := codingsqlite.UpsertCommandParams{
 		Source: u.source.ID, Seq: command.Seq, ExitCode: command.ExitCode, ErrorClass: orNull(command.ErrorClass),
 		CheckTool: orNull(command.CheckTool), CheckVerdict: orNull(command.CheckVerdict), FeedsPipe: flag(command.FeedsPipe),
+		ReadsOnly: flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
 	}
-	if !u.hide {
+	if !u.hide && (start.IsZero() || !start.Before(u.expired)) {
 		private := func(role agentlog.Role, text string) *string { return orNull(clean(role, text).text) }
 		row.Command = private(agentlog.Input, command.Text)
 		row.Program = private(agentlog.StepTitle, command.Program)
@@ -382,7 +405,10 @@ func (u *Update) text(text *agentlog.Text) error {
 			return err
 		}
 	}
-	if u.hide {
+	if u.hide || text.At.Before(u.expired) {
+		if !u.hide {
+			row.State = "expired"
+		}
 		row.OriginalBytes += old.OriginalBytes
 		return u.q.UpsertText(u.ctx, row)
 	}

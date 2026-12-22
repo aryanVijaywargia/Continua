@@ -398,6 +398,7 @@ function RequestSteps({
           lane={{ request_id: request.id }}
           startedAt={request.started_at}
           lengthMs={request.length_ms}
+          stepCount={request.step_count}
           showAll={showAll}
           subagents={detail.subagents}
           view={view}

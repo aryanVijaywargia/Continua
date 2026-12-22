@@ -154,6 +154,10 @@ type Command struct {
 	// the pipe.
 	CheckTool, CheckVerdict, Evidence string
 	FeedsPipe                         bool
+	// ReadsOnly is true for a command that changes nothing.
+	ReadsOnly bool
+	// CheckVersion is the version of the rules that found the check.
+	CheckVersion int
 }
 
 // ExtensionKind is the kind of an Extension, as in the contract.

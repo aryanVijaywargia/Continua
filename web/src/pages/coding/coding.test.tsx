@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   createMemoryRouter,
@@ -26,16 +26,15 @@ function open(path: string, api: CodingApi = createSampleApi()) {
     ),
     { initialEntries: [path] }
   );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <CodingApiContext.Provider value={api}>
         <RouterProvider router={router} />
       </CodingApiContext.Provider>
     </QueryClientProvider>
   );
-  return { api, router, user: userEvent.setup() };
+  return { api, client, router, user: userEvent.setup() };
 }
 
 const rowTitles = () =>
@@ -559,5 +558,26 @@ describe('the other pages', () => {
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete all sessions' })
     );
     expect(await screen.findByRole('button', { name: 'Read my sessions' })).toBeInTheDocument();
+  });
+});
+
+describe('while an agent works', () => {
+  it('shows a new step of the open request', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, '');
+    const { client } = open(`/agents/sessions/${id}`, api);
+    await screen.findAllByRole('listitem');
+
+    const detail = await api.getSession(id);
+    const listSteps = vi.spyOn(api, 'listSteps');
+    const last = detail.requests.find((request) => !request.inherited)!;
+    vi.spyOn(api, 'getSession').mockResolvedValue({
+      ...detail,
+      requests: detail.requests.map((request) =>
+        request === last ? { ...request, step_count: request.step_count + 1 } : request
+      ),
+    });
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'session'] }));
+    await waitFor(() => expect(listSteps).toHaveBeenCalled());
   });
 });

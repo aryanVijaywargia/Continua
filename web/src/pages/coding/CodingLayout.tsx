@@ -20,10 +20,6 @@ export function CodingLayout() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <p className="m-0 border-b border-line bg-code px-5 py-1.5 text-xs text-fg-2">
-        <strong className="font-semibold text-fg">Made-up data.</strong> These sessions,
-        repositories and numbers are invented to show the design.
-      </p>
       {statusQuery.isError ? (
         <LoadErrorState onRetry={() => void statusQuery.refetch()}>
           Could not load the coding agents: {statusQuery.error.message}

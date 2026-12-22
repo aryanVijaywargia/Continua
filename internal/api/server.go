@@ -10,6 +10,7 @@ import (
 	"github.com/continua-ai/continua/internal/ai/agent"
 	"github.com/continua-ai/continua/internal/ai/semantic"
 	"github.com/continua-ai/continua/internal/api/middleware"
+	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
@@ -64,6 +65,9 @@ type Server struct {
 	// semanticIndex builds the index of the semantic search on first use. It is nil with
 	// aiService, and on a store without vectors.
 	semanticIndex func() *semantic.Index
+	// coding is the coding agents section. It is nil on a server that stores its data in
+	// Postgres, and in a process that only reads the store.
+	coding *coding.Service
 	// aiPing is how often an AI event stream sends a comment line.
 	aiPing time.Duration
 }
@@ -109,14 +113,16 @@ type serverParams struct {
 	Engine        *supervisor.Supervisor `optional:"true"`
 	EngineControl *engineControlService  `optional:"true"`
 	EngineShared  *enginecontrol.Service `optional:"true"`
+	Coding        *coding.Service        `optional:"true"`
 }
 
-func newConfiguredServer(p serverParams) *Server {
+func newConfiguredServer(p serverParams) *Server { //nolint:gocritic // fx passes its parameters by value
 	server := NewServer(p.Store, p.Ingest)
 	server.allowedHosts = append([]string{p.Config.Server.Host}, p.Config.Server.AllowedHosts...)
 	server.authToken = p.Config.Server.AuthToken
 	server.version = p.Version
 	server.engine = p.Engine
+	server.coding = p.Coding
 	server.mcpServersFile = p.Config.Database.MCPServersFile()
 	if p.Config.AI.Enabled {
 		server.aiService = sync.OnceValue(func() *ai.Service { return ai.NewService(p.Store, &p.Config.AI) })

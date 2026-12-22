@@ -133,11 +133,17 @@ func (u *Update) totals(session int64) error {
 	if err != nil {
 		return err
 	}
+	unmarked, err := u.q.CountUnmarkedFailures(u.ctx, session)
+	if err != nil {
+		return err
+	}
 	row := codingsqlite.SetTotalsParams{
 		LengthUs:    requests.LengthUs,
 		InputTokens: steps.InputTokens, CacheWriteTokens: steps.CacheWriteTokens,
 		CacheReadTokens: steps.CacheReadTokens, OutputTokens: steps.OutputTokens,
 		RequestCount: requests.Requests, StepCount: steps.Steps, InheritedSteps: inherited, ID: session,
+		UnmarkedFailures: unmarked, BlockedCalls: steps.BlockedCalls, Compactions: steps.Compactions,
+		SubagentOutputTokens: steps.SubagentOutputTokens,
 	}
 	if longest >= 0 {
 		row.LongestCommandUs = &longest

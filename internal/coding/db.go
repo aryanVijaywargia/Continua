@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	codingschema "github.com/continua-ai/continua/db/schema/coding"
@@ -32,6 +33,7 @@ const SchemaComponent = "coding"
 
 // DB is the open file.
 type DB struct {
+	path string
 	file *sqlite.File
 	// q runs the reads on the read pool, and writeQ holds each query prepared on the write
 	// connection.
@@ -41,7 +43,7 @@ type DB struct {
 // Open opens the file at path, and creates it when it does not exist. It finishes a removal
 // of text that a crash interrupted.
 func Open(ctx context.Context, path string) (*DB, error) {
-	db := &DB{}
+	db := &DB{path: path}
 	file, err := sqlite.OpenFile(ctx, path, sqlite.Component{
 		Name:       SchemaComponent,
 		Migrations: codingschema.Migrations,
@@ -75,6 +77,9 @@ type Settings struct {
 	// KeepTextDays is 0 to keep the text for ever.
 	KeepTextDays int
 }
+
+// DefaultSettings are the settings of a new file.
+var DefaultSettings = Settings{KeepTextDays: 90}
 
 // SettingsChange has the settings to change; a nil field stays as it is.
 type SettingsChange struct {
@@ -125,7 +130,8 @@ func (db *DB) setConsents(ctx context.Context, agents []agentlog.Agent, change S
 }
 
 // ChangeSettings changes the settings. Turning HideText on removes the stored text, also from
-// the free pages of the file and from its WAL, and that cannot be undone. Turning it off makes
+// the free pages of the file and from its WAL, and that cannot be undone. So does a shorter
+// KeepTextDays for the older text. Turning it off makes
 // the reader read again every file that is still there. No import may run meanwhile.
 func (db *DB) ChangeSettings(ctx context.Context, change SettingsChange) error {
 	if err := db.write(ctx, func(q *codingsqlite.Queries) error { return changeSettings(ctx, q, change) }); err != nil {
@@ -137,6 +143,9 @@ func (db *DB) ChangeSettings(ctx context.Context, change SettingsChange) error {
 func changeSettings(ctx context.Context, q *codingsqlite.Queries, change SettingsChange) error {
 	if change.KeepTextDays != nil {
 		if err := q.SetKeepTextDays(ctx, int64(*change.KeepTextDays)); err != nil {
+			return err
+		}
+		if err := expireText(ctx, q, time.Now()); err != nil {
 			return err
 		}
 	}

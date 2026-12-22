@@ -221,7 +221,7 @@ func (q *Queries) DescribeSource(ctx context.Context, arg DescribeSourceParams) 
 }
 
 const getSessionByMainKey = `-- name: GetSessionByMainKey :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, continued_from, inherited_steps FROM sessions WHERE main_key = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps FROM sessions WHERE main_key = ?
 `
 
 func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Session, error) {
@@ -248,6 +248,10 @@ func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Sess
 		&i.OutputTokens,
 		&i.RequestCount,
 		&i.StepCount,
+		&i.UnmarkedFailures,
+		&i.BlockedCalls,
+		&i.Compactions,
+		&i.SubagentOutputTokens,
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 	)
@@ -370,7 +374,7 @@ func (q *Queries) GetText(ctx context.Context, arg GetTextParams) (Text, error) 
 }
 
 const insertSession = `-- name: InsertSession :one
-INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, continued_from, inherited_steps
+INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps
 `
 
 type InsertSessionParams struct {
@@ -409,6 +413,10 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 		&i.OutputTokens,
 		&i.RequestCount,
 		&i.StepCount,
+		&i.UnmarkedFailures,
+		&i.BlockedCalls,
+		&i.Compactions,
+		&i.SubagentOutputTokens,
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 	)
@@ -524,8 +532,8 @@ func (q *Queries) UpdateSource(ctx context.Context, arg UpdateSourceParams) erro
 const upsertCommand = `-- name: UpsertCommand :exec
 INSERT INTO commands (
     source, seq, command, program, subcommand, normalized, evidence, exit_code, error_class,
-    check_tool, check_verdict, feeds_pipe
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    check_tool, check_verdict, feeds_pipe, reads_only, check_version
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET evidence = excluded.evidence,
     exit_code = excluded.exit_code,
@@ -548,6 +556,8 @@ type UpsertCommandParams struct {
 	CheckTool    *string
 	CheckVerdict *string
 	FeedsPipe    int64
+	ReadsOnly    int64
+	CheckVersion int64
 }
 
 func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) error {
@@ -564,6 +574,8 @@ func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) er
 		arg.CheckTool,
 		arg.CheckVerdict,
 		arg.FeedsPipe,
+		arg.ReadsOnly,
+		arg.CheckVersion,
 	)
 	return err
 }
