@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
 	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
@@ -17,6 +18,7 @@ import (
 	enginestore "github.com/continua-ai/continua/engine/internal/store"
 	enginetest "github.com/continua-ai/continua/engine/internal/testutil"
 	publicnotify "github.com/continua-ai/continua/engine/pkg/notify"
+	"github.com/continua-ai/continua/engine/pkg/projection"
 	engineruntime "github.com/continua-ai/continua/engine/pkg/runtime"
 	"github.com/continua-ai/continua/engine/pkg/workflow"
 )
@@ -269,6 +271,9 @@ func notifyLatencyActivities() map[string]engineruntime.ActivityHandler {
 	}
 }
 
+// seedNotifyLatencyRun adds a run in one transaction, as StartRun does. A runtime
+// that already polls could otherwise claim the run before its trace exists, and
+// the run would then wait for its lease to end.
 func seedNotifyLatencyRun(
 	t *testing.T,
 	store *enginestore.Store,
@@ -279,7 +284,12 @@ func seedNotifyLatencyRun(
 	t.Helper()
 
 	ctx := context.Background()
-	instance, err := store.CreateInstance(ctx, enginedb.CreateInstanceParams{
+	tx, err := store.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		t.Fatalf("BeginTx() error = %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	instance, err := tx.CreateInstance(ctx, enginedb.CreateInstanceParams{
 		ProjectID:      projectID,
 		InstanceKey:    instanceKey,
 		DefinitionName: definition.Name,
@@ -287,7 +297,7 @@ func seedNotifyLatencyRun(
 	if err != nil {
 		t.Fatalf("CreateInstance() error = %v", err)
 	}
-	run, err := store.CreateRun(ctx, enginedb.CreateRunParams{
+	run, err := tx.CreateRun(ctx, enginedb.CreateRunParams{
 		ProjectID:         projectID,
 		InstanceID:        instance.ID,
 		RunNumber:         1,
@@ -307,7 +317,7 @@ func seedNotifyLatencyRun(
 	if err != nil {
 		t.Fatalf("MarshalPayload(workflow started) error = %v", err)
 	}
-	started, err := store.AppendHistory(ctx, enginedb.AppendHistoryParams{
+	started, err := tx.AppendHistory(ctx, enginedb.AppendHistoryParams{
 		ProjectID:  projectID,
 		InstanceID: instance.ID,
 		RunID:      run.ID,
@@ -318,7 +328,12 @@ func seedNotifyLatencyRun(
 	if err != nil {
 		t.Fatalf("AppendHistory(workflow started) error = %v", err)
 	}
-	enginetest.SeedProjectionShell(t, store.Pool(), &instance, &run, definition.Name, definition.Version, input, started.ID)
+	if err := projection.NewWriter(tx.Tx()).EnsureStartShell(ctx, &instance, &run, definition.Name, definition.Version, input, started.ID); err != nil {
+		t.Fatalf("EnsureStartShell() error = %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("Commit() error = %v", err)
+	}
 	return run
 }
 
