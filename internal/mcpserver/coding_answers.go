@@ -460,6 +460,8 @@ type overviewAnswer struct {
 	Weeks      []weekCount `json:"weeks,omitempty"`
 	Claims     []claim     `json:"claims"`
 	ClaimTotal int         `json:"claims_total"`
+	// RepeatedWork says that there is none, only with the focus skills.
+	RepeatedWork string `json:"repeated_work,omitempty"`
 	// Checkup is the last check-up, only with the focus all.
 	Checkup    *checkupSeen `json:"last_checkup,omitempty"`
 	NotCovered []string     `json:"not_covered,omitempty"`
@@ -535,10 +537,16 @@ func overview(ctx context.Context, q *question, args json.RawMessage) (answer, e
 	if err != nil {
 		return nil, err
 	}
+	repeated := ""
+	if in.Focus == "skills" {
+		if repeated, err = answers.NoRepeatedWork(ctx, q.db, q.project.ID); err != nil {
+			return nil, err
+		}
+	}
 	claims = answers.Grouped(slices.DeleteFunc(claims, changed))
 	result := &overviewAnswer{
 		Project: q.project.Name, Scope: in.Scope, From: date(filter.From), Done: totalsOf(&o.Total), Claims: []claim{},
-		ClaimTotal: len(claims), NotCovered: o.NotCovered, ReadUpTo: moment(o.ReadUpTo), URL: q.agents, Trust: trust,
+		ClaimTotal: len(claims), RepeatedWork: repeated, NotCovered: o.NotCovered, ReadUpTo: moment(o.ReadUpTo), URL: q.agents, Trust: trust,
 	}
 	if in.Scope == "setup" {
 		result.OtherProjects = len(slices.DeleteFunc(slices.Clone(o.ByProject), func(p answers.Part) bool {
@@ -647,7 +655,7 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 	}
 	kinds := []string{
 		string(coding.FindingWorkedInstead), string(coding.HabitSaidPassed), string(coding.FindingUnmarked), string(coding.HabitLongSessions),
-		string(coding.HabitLargeOutput), string(coding.FindingRepeated), string(coding.HabitUnused),
+		string(coding.HabitLargeOutput), string(coding.FindingRepeated), string(coding.HabitUnused), string(coding.HabitRefused),
 	}
 	if in.Kind != "" {
 		if err := oneOf("kind", &in.Kind, kinds...); err != nil {
@@ -661,6 +669,12 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 	claims, err := q.claims(ctx, time.Time{}, kinds...)
 	if err != nil {
 		return nil, err
+	}
+	repeated := ""
+	if in.Kind == string(coding.FindingRepeated) {
+		if repeated, err = answers.NoRepeatedWork(ctx, q.db, q.project.ID); err != nil {
+			return nil, err
+		}
 	}
 	claims = answers.Grouped(slices.DeleteFunc(claims, changed))
 	result := &suggestionsAnswer{
@@ -691,7 +705,7 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 	}
 	result.page(len(result.Suggestions), result.Total)
 	if result.Total == 0 {
-		result.Next = "Nothing came back often enough to change something. Say so, and do not make up a suggestion."
+		result.Next = cmp.Or(repeated, "Nothing that is still open came back often enough to change something.") + " Say so, and do not make up a suggestion."
 	}
 	return result, nil
 }
@@ -845,10 +859,17 @@ func extensions(ctx context.Context, q *question, args json.RawMessage) (answer,
 type searchAnswer struct {
 	Sessions []foundSession `json:"sessions"`
 	Total    int            `json:"total"`
+	// WithWord says for each word how many sessions have it, when one search for several words could
+	// save the next ones.
+	WithWord map[string]int `json:"sessions_with_word,omitempty"`
 	Next     string         `json:"next"`
 	More     bool           `json:"more,omitempty"`
 	Trust    string         `json:"content_trust"`
+	// whenMore is Next when there is more than the answer has.
+	whenMore string
 }
+
+const hiddenText = " Text that is hidden, or older than the user keeps it, is not found."
 
 type foundSession struct {
 	ID      string       `json:"id"`
@@ -867,12 +888,12 @@ type foundMatch struct {
 }
 
 func (a *searchAnswer) shorten() bool {
-	a.More = true
 	for i := range slices.Backward(a.Sessions) {
 		if len(a.Sessions[i].Matches) > 1 {
 			return drop(&a.Sessions[i].Matches)
 		}
 	}
+	a.More, a.Next = true, a.whenMore
 	return drop(&a.Sessions)
 }
 
@@ -883,13 +904,16 @@ const (
 
 func search(ctx context.Context, q *question, args json.RawMessage) (answer, error) {
 	var in struct {
-		Query, Agent string
-		Days         *int
+		Query, Agent, Match string
+		Days                *int
 	}
 	if err := decodeCoding(args, &in); err != nil {
 		return nil, err
 	}
 	if err := oneOf("agent", &in.Agent, "", string(agentlog.ClaudeCode), string(agentlog.Codex)); err != nil {
+		return nil, err
+	}
+	if err := oneOf("match", &in.Match, "all", "any"); err != nil {
 		return nil, err
 	}
 	filter := &coding.Filter{Projects: []string{q.project.ID}}
@@ -911,25 +935,55 @@ func search(ctx context.Context, q *question, args json.RawMessage) (answer, err
 	if len(words) == 0 || len(words) > coding.MaxWords || len(in.Query) > 200 {
 		return nil, fmt.Errorf("%w: query needs one to %d words", tools.ErrInvalidArguments, coding.MaxWords)
 	}
-	found, total, err := q.db.SearchWords(ctx, filter, words, maxFoundSessions, maxFoundMatches)
+	anyWord := in.Match == "any"
+	page, err := q.db.SearchWords(ctx, &coding.WordQuery{
+		Filter: filter, Words: words, Any: anyWord, Limit: maxFoundSessions, Matches: maxFoundMatches,
+	})
 	if err != nil {
 		return nil, err
 	}
-	result := &searchAnswer{Sessions: []foundSession{}, Total: total, More: total > len(found), Trust: trust}
-	for i := range found {
-		s := &found[i].Session
+	result := &searchAnswer{Sessions: []foundSession{}, Total: page.Total, More: page.Total > len(page.Sessions), Trust: trust}
+	for i := range page.Sessions {
+		found := &page.Sessions[i]
+		s := &found.Session
 		session := foundSession{
 			ID: "session_" + s.ID, Title: cut(s.Title, 120), Agent: string(s.Agent), Date: date(s.LastActivity),
-			Places: found[i].Total, Matches: []foundMatch{},
+			Places: found.Total, Matches: []foundMatch{},
 		}
-		for j := range found[i].Best {
-			session.Matches = append(session.Matches, matchOf(&found[i].Best[j]))
+		for j := range found.Best {
+			session.Matches = append(session.Matches, matchOf(&found.Best[j]))
 		}
 		result.Sessions = append(result.Sessions, session)
 	}
-	result.Next = "Open a session or a step with coding_open."
-	if total == 0 {
-		result.Next = "Try fewer or other words. A text that is hidden, or older than the user keeps it, is not found."
+	if len(words) > 1 && (page.Total == 0 || anyWord) {
+		result.WithWord = make(map[string]int, len(words))
+		for i, word := range words {
+			result.WithWord[word] = page.Each[i]
+		}
+	}
+	settings, err := q.db.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	again := ""
+	if in.Days != nil || in.Agent != "" {
+		again = " This search had only a part of the sessions: before you say that something is not known, search without days and agent."
+	}
+	const notShown = "say that the past sessions do not show it."
+	result.whenMore = "Open a session or a step with coding_open. There are more sessions than this answer has: if none of these answers the question, search again with the words that tell the most." + again
+	switch {
+	case settings.HideText:
+		result.Next = "The user's settings store no text, so a search finds little or nothing. Say that Continua cannot know it."
+	case page.Total > 0 && result.More:
+		result.Next = result.whenMore
+	case page.Total > 0 && anyWord:
+		result.Next = "Open a session or a step with coding_open. If no place answers the question, " + notShown + again
+	case page.Total > 0:
+		result.Next = "Open a session or a step with coding_open."
+	case anyWord:
+		result.Next = "No session has one of these words. If they are all the names that fit, " + notShown + again + hiddenText
+	default:
+		result.Next = `No session has all of this. Search one more time with match "any" and up to six words for the same thing. If that does not answer the question, ` + notShown + again + hiddenText
 	}
 	return result, nil
 }

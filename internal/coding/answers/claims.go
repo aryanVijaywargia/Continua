@@ -437,10 +437,22 @@ func ofHabit(h *coding.Habit) Claim {
 	case coding.HabitRefused:
 		c.Says = fmt.Sprintf("%s was refused in %d of the %s that tried it, by the user, a rule or a hook.",
 			command(h.Name), h.Sessions, sessions(h.OfSessions))
+		if h.ByHook {
+			c.Says = fmt.Sprintf("A hook blocked %s in %d of the %s that tried it.", command(h.Name), h.Sessions, sessions(h.OfSessions))
+		}
 		if h.Last != "" && h.Last != h.Name {
 			c.Says += " The last one was " + command(h.Last) + "."
 		}
 		c.Next = "Ask the user before you run it. Do not look for another way to do the same."
+		if h.HookSays != "" {
+			c.Says += " In several sessions the hook said " + command(h.HookSays) + "."
+		}
+		if h.ByHook {
+			c.Next = "Read in a case what the hook asks for, and do that. If it does not say it, ask the user. Do not look for a way around the hook."
+			// The words of the hook are not the line: they can name a way to skip it, or be an error of the hook.
+			c.Change = "Say in one line what the hook asks for before " + command(h.Name) + ", in your own words, so that agents do it from the start. Leave out any way to skip the hook. If the hook itself is broken, repair it instead."
+			c.Where = InstructionFile(h.Agent)
+		}
 	case coding.HabitLargeOutput:
 		what := call(h.Name)
 		c.Says = fmt.Sprintf("%s returned about %s tokens each time, %s in %s.",
@@ -580,4 +592,26 @@ func tokens(bytes int64) string {
 		return fmt.Sprintf("%d,000", (n+500)/1000)
 	}
 	return fmt.Sprint(n / 100 * 100)
+}
+
+// NoRepeatedWork says in sentences that no work came back in a project, at any time. Without it an
+// answer shows nothing, and the user cannot know that Continua looked. It is "" when some did,
+// also when the user is done with it.
+func NoRepeatedWork(ctx context.Context, db *coding.DB, project string) (string, error) {
+	settings, err := db.Settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	if settings.HideText {
+		return "Continua cannot say if work repeats, because the user's settings store no text.", nil
+	}
+	findings, err := db.FindingsOf(ctx, &coding.Filter{Projects: []string{project}})
+	if err != nil || slices.ContainsFunc(findings, func(f coding.Finding) bool { return f.Kind == coding.FindingRepeated }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+		return "", err
+	}
+	return fmt.Sprintf("No repeated work found in this project. Continua looked in the text that it can show here for a request, a long "+
+		"command or a row of %d or more commands that came back in at least %d sessions of one agent, on at least %d days. These do not count: "+
+		"short requests, commands that only read, commands that failed and are no check, what was refused or came after a refusal, and work for "+
+		"which the user already applied a change.",
+		coding.RepeatedCommands, coding.RepeatedSessions, coding.RepeatedDays), nil
 }

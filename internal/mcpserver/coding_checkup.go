@@ -42,6 +42,8 @@ type checkupAnswer struct {
 	Sessions  int     `json:"sessions,omitempty"`
 	Claims    []claim `json:"claims,omitempty"`
 	Total     int     `json:"claims_total,omitempty"`
+	// RepeatedWork says that there is none.
+	RepeatedWork string `json:"repeated_work,omitempty"`
 	// Before is when the last check-up was. New counts the claims that it did not have, which come
 	// first, and Gone those that it had and that are not there now.
 	Before      string   `json:"last_checkup,omitempty"`
@@ -243,6 +245,10 @@ func (q *question) checkup(ctx context.Context, file *coding.DB, unread int) (an
 	if err != nil {
 		return nil, err
 	}
+	repeated, err := answers.NoRepeatedWork(ctx, q.db, q.project.ID)
+	if err != nil {
+		return nil, err
+	}
 	claims = slices.DeleteFunc(claims, func(c answers.Claim) bool { return c.StillTrue == coding.NoLonger || c.Changed() })
 	ids := make([]string, len(claims))
 	for i := range claims {
@@ -254,7 +260,7 @@ func (q *question) checkup(ctx context.Context, file *coding.DB, unread int) (an
 	}
 	groups := answers.Grouped(claims)
 	result := &checkupAnswer{
-		Project: q.project.Name, State: "done", Unread: unread, Sessions: len(activity.Sessions), Total: len(groups),
+		Project: q.project.Name, State: "done", Unread: unread, Sessions: len(activity.Sessions), Total: len(groups), RepeatedWork: repeated,
 		CanAsk: questions(groups), URL: q.agents, Trust: trust,
 		Next: "Tell the user in at most 5 short sentences what you found, with the numbers, and then what they can ask. " +
 			"Change nothing before they agree. Then call coding_checkup with your summary. Continua cannot test skills yet, so do not say that it did.",
@@ -294,7 +300,7 @@ func (q *question) checkup(ctx context.Context, file *coding.DB, unread int) (an
 		result.Next = "Say that some history files could not be read. " + result.Next
 	}
 	if len(claims) == 0 {
-		result.Next = "Tell the user that nothing came back often enough to say something about it. Do not make up a problem."
+		result.Next = "Tell the user that Continua found nothing that came back often enough to say something about it, and what it cannot know. Do not make up a problem."
 	}
 	return result, nil
 }

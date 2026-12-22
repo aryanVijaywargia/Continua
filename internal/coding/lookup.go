@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"math/bits"
 	"slices"
 	"strings"
@@ -235,6 +236,24 @@ func (db *DB) errorOf(ctx context.Context, r *run) (string, error) {
 // MaxWords is how many words SearchWords takes.
 const MaxWords = 6
 
+// WordQuery picks what SearchWords finds.
+type WordQuery struct {
+	Filter *Filter
+	Words  []string
+	// Any finds the sessions with at least one of the words, those with the most and rarest ones first.
+	Any bool
+	// Limit is how many sessions come back, and Matches how many texts of each.
+	Limit, Matches int
+}
+
+// WordsPage is what SearchWords found.
+type WordsPage struct {
+	Sessions []WordsFound
+	Total    int
+	// Each says for each word in how many sessions it is.
+	Each []int
+}
+
 // WordsFound is a session with the words of a search. They can be in different texts of it.
 type WordsFound struct {
 	Session Session
@@ -247,18 +266,19 @@ type WordsFound struct {
 
 // SearchWords finds the sessions that have each of the words, in any order, those with the most
 // words in one text first and then the newest. It leaves out the sessions that still run: one of
-// them is asking. It returns the first ones, and how many there are.
-func (db *DB) SearchWords(ctx context.Context, filter *Filter, words []string, limit, matches int) ([]WordsFound, int, error) {
+// them is asking.
+func (db *DB) SearchWords(ctx context.Context, query *WordQuery) (*WordsPage, error) {
+	words := query.Words
 	if len(words) == 0 || len(words) > MaxWords {
-		return nil, 0, fmt.Errorf("search for %d words", len(words))
+		return nil, fmt.Errorf("search for %d words", len(words))
 	}
 	all, err := db.allSessions(ctx)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	picked, err := db.pick(ctx, all, filter)
+	picked, err := db.pick(ctx, all, query.Filter)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	var ids []int64
 	for id, s := range picked {
@@ -282,58 +302,80 @@ func (db *DB) SearchWords(ctx context.Context, filter *Filter, words []string, l
 		return db.q.SearchWords(ctx, params)
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	for i := range texts {
 		hits[texts[i].Session] = append(hits[texts[i].Session], texts[i])
 	}
 	type found struct {
 		session *Session
+		has     int64
 		most    int
 		rows    []codingsqlite.SearchWordsRow
 	}
+	page := &WordsPage{Each: make([]int, len(words))}
 	var sessions []found
 	for id, rows := range hits {
-		has, f := int64(0), found{session: picked[id], rows: rows}
+		f := found{session: picked[id], rows: rows}
 		for i := range rows {
-			has |= rows[i].Has
+			f.has |= rows[i].Has
 			f.most = max(f.most, bits.OnesCount64(uint64(rows[i].Has)))
 		}
-		if has == 1<<len(words)-1 {
+		for i := range words {
+			page.Each[i] += int(f.has >> i & 1)
+		}
+		if query.Any || f.has == 1<<len(words)-1 {
 			sessions = append(sessions, f)
 		}
 	}
+	page.Total = len(sessions)
+	// telling is how much a text with these words tells. A word that is in all sessions tells nothing.
+	telling := func(has int64) (sum float64) {
+		for i, each := range page.Each {
+			if query.Any && has&(1<<i) != 0 {
+				sum += math.Log(float64(len(ids)+1) / float64(each+1))
+			}
+		}
+		return sum
+	}
 	slices.SortFunc(sessions, func(a, b found) int {
-		return cmp.Or(cmp.Compare(b.most, a.most), b.session.LastActivity.Compare(a.session.LastActivity), cmp.Compare(a.session.ID, b.session.ID))
+		return cmp.Or(cmp.Compare(telling(b.has), telling(a.has)), cmp.Compare(b.most, a.most),
+			b.session.LastActivity.Compare(a.session.LastActivity), cmp.Compare(a.session.ID, b.session.ID))
 	})
-	var result []WordsFound
-	for _, f := range sessions[:min(limit, len(sessions))] {
+	for _, f := range sessions[:min(query.Limit, len(sessions))] {
 		rows := slices.DeleteFunc(f.rows, func(row codingsqlite.SearchWordsRow) bool { return row.Role == string(agentlog.Title) })
 		slices.SortStableFunc(rows, func(a, b codingsqlite.SearchWordsRow) int {
-			return cmp.Compare(bits.OnesCount64(uint64(b.Has)), bits.OnesCount64(uint64(a.Has)))
+			return cmp.Or(cmp.Compare(telling(b.Has), telling(a.Has)), cmp.Compare(bits.OnesCount64(uint64(b.Has)), bits.OnesCount64(uint64(a.Has))))
 		})
 		one := WordsFound{Session: *f.session, Total: len(rows)}
-		for i := range rows[:min(matches, len(rows))] {
+		for i := range rows[:min(query.Matches, len(rows))] {
 			row := &rows[i]
-			match, err := db.match(ctx, f.session.ID, needleOf(longestOf(words, row.Has)), &codingsqlite.SearchSessionRow{
+			least := math.MaxInt // The rarest word of a text says why it is here.
+			for i, each := range page.Each {
+				if row.Has&(1<<i) != 0 {
+					least = min(least, each)
+				}
+			}
+			shown := longestOf(words, row.Has, func(i int) bool { return !query.Any || page.Each[i] == least })
+			match, err := db.match(ctx, f.session.ID, needleOf(shown), &codingsqlite.SearchSessionRow{
 				Source: row.Source, Role: row.Role, N: row.N, Name: row.Name, Kind: row.Kind, SubagentID: row.SubagentID,
 			})
 			if err != nil {
-				return nil, 0, err
+				return nil, err
 			}
 			if match.Text != "" {
 				one.Best = append(one.Best, match)
 			}
 		}
-		result = append(result, one)
+		page.Sessions = append(page.Sessions, one)
 	}
-	return result, len(sessions), nil
+	return page, nil
 }
 
-// longestOf returns the longest of the words that has says, which is the one that says the most.
-func longestOf(words []string, has int64) (longest string) {
+// longestOf returns the longest of the words that has and may say, which is the one that says the most.
+func longestOf(words []string, has int64, may func(int) bool) (longest string) {
 	for i, word := range words {
-		if has&(1<<i) != 0 && len(word) > len(longest) {
+		if has&(1<<i) != 0 && may(i) && len(word) > len(longest) {
 			longest = word
 		}
 	}

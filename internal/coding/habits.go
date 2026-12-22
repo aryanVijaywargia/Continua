@@ -75,6 +75,10 @@ type Habit struct {
 	Extension agentlog.ExtensionKind
 	// Last is the newest line that was refused, for HabitRefused, or "" when its text is gone.
 	Last string
+	// HookSays is what a hook said in at least two of the sessions of HabitRefused, or "". ByHook is
+	// true when nothing but a hook refused the command.
+	HookSays string
+	ByHook   bool
 	// Class is why a command failed.
 	Class shell.ErrorClass
 	// Refused is true for a failing command when the same work, or what worked instead, was

@@ -71,7 +71,7 @@ var codingTools = []codingTool{
 	{
 		name: "coding_suggestions", limit: 6144, run: suggestions,
 		description: "Changes that would make this project's setup better, such as a line for CLAUDE.md or AGENTS.md, a skill, or a server to switch off, each with its proof. Show them to the user, and apply one only after they agree. One with applied_on is made already, and the problem came back after that day.",
-		schema: `{"kind":{"enum":["worked_instead","said_passed","unmarked_failures","long_sessions","large_output","repeated","unused_extension"]},
+		schema: `{"kind":{"enum":["worked_instead","said_passed","unmarked_failures","long_sessions","large_output","repeated","unused_extension","refused_command"]},
 			"limit":{"type":"integer","minimum":1,"maximum":20,"default":5},
 			"offset":{"type":"integer","minimum":0,"default":0,"description":"next_offset of the last answer"}}`,
 	},
@@ -85,8 +85,9 @@ var codingTools = []codingTool{
 	},
 	{
 		name: "coding_search", limit: 5120, run: search,
-		description: "Finds past sessions of this project by words in their prompts, answers, commands and outputs. Each session has all the words, in any order.",
+		description: "Finds past sessions of this project by words in their prompts, answers, commands and outputs. Each session has all the words, in any order. To look for one thing under several names, put them in one search with match any.",
 		schema: `{"query":{"type":"string","description":"One to six words, such as an error or a file name"},
+			"match":{"enum":["all","any"],"default":"all"},
 			"days":{"type":"integer","minimum":1,"maximum":365,"description":"Only the last days"},
 			"agent":{"enum":["claude_code","codex"]}},"required":["query"]`,
 	},

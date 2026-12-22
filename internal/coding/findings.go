@@ -25,6 +25,12 @@ const (
 	// The other kinds need this many sessions, on this many days.
 	findingSessions = 3
 	findingDays     = 2
+	// RepeatedSessions is in how many sessions work has to come back to be a finding.
+	RepeatedSessions = findingSessions
+	// RepeatedDays is on how many days.
+	RepeatedDays = findingDays
+	// RepeatedCommands is how many commands in a row are work, when none of them is long.
+	RepeatedCommands = chainLength
 	// soon is how many shell calls after a failure can have worked instead.
 	soon = 3
 	// moreCommon is how much more common a command has to be soon after the failure than soon
@@ -402,7 +408,13 @@ func (db *DB) find(ctx context.Context, settings Settings) (foundAll, error) {
 		failures := g.failures()
 		findings = append(findings, failures...)
 		findings = append(findings, g.repeated()...)
-		habits = append(habits, g.habits(failures)...)
+		found := g.habits(failures)
+		for i := range found {
+			if err := db.setHook(ctx, &found[i]); err != nil {
+				return foundAll{}, err
+			}
+		}
+		habits = append(habits, found...)
 		// The findings keep their cases, and without this each case keeps all commands after it.
 		for _, lane := range g.lanes {
 			for _, r := range lane {
