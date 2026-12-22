@@ -1,0 +1,115 @@
+package coding
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/ai/redact"
+)
+
+const (
+	// proseLimit is the most bytes that are stored of a prompt or an answer, and dataLimit
+	// of the arguments or the result of a tool call.
+	proseLimit = 64 << 10
+	dataLimit  = 16 << 10
+	// titleLimit is the most characters of a title.
+	titleLimit = 200
+	// cutMargin is more than the length of a secret. A long text is cut before it is
+	// masked, and a part of a secret matches no pattern, so this much text next to that
+	// first cut is masked too and then dropped.
+	cutMargin = 8 << 10
+)
+
+// cleanText is a text as it is stored.
+type cleanText struct {
+	text          string
+	originalBytes int64
+	cut           bool
+	// masked is how many different secrets were replaced.
+	masked int
+}
+
+// clean masks the secrets of a text and cuts it.
+func clean(role agentlog.Role, text string) cleanText {
+	text = strings.ToValidUTF8(text, "\uFFFD")
+	switch role {
+	case agentlog.Title, agentlog.StepTitle:
+		// The first line with something in it; the rest is no part of a title.
+		line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+		c := maskAndCut(line, dataLimit)
+		c.text = shorten(strings.Join(strings.Fields(c.text), " "), titleLimit)
+		return c
+	case agentlog.Prompt:
+		return maskAndCut(text, proseLimit)
+	default:
+		return maskAndCut(text, dataLimit)
+	}
+}
+
+// cleanAnswer is clean for the output of an answer, which is prose.
+func cleanAnswer(text string) cleanText {
+	return maskAndCut(strings.ToValidUTF8(text, "\uFFFD"), proseLimit)
+}
+
+// maskAndCut masks the secrets of text and keeps the first three quarters of limit and the
+// last quarter.
+func maskAndCut(text string, limit int) cleanText {
+	c := cleanText{originalBytes: int64(len(text))}
+	redactor := redact.NewSecrets()
+	head, tail := limit-limit/4, limit/4
+	if len(text) <= limit+2*cutMargin {
+		c.text = redactor.Redact(text)
+		c.masked = redactor.Count()
+		if len(c.text) > limit {
+			c.text, c.cut = join(c.text[:head], c.text[len(c.text)-tail:], len(c.text)), true
+		}
+		return c
+	}
+	first := redactor.Redact(text[:head+cutMargin])
+	first = first[:max(0, min(head, len(first)-cutMargin))]
+	last := redactor.Redact(text[len(text)-tail-cutMargin:])
+	last = last[max(min(cutMargin, len(last)), len(last)-tail):]
+	c.text, c.cut, c.masked = join(first, last, len(text)), true, redactor.Count()
+	return c
+}
+
+// add puts a later text of the same step after c.
+func (c cleanText) add(next cleanText, limit int) cleanText {
+	sum := cleanText{
+		text: c.text + "\n\n" + next.text, originalBytes: c.originalBytes + next.originalBytes,
+		cut: c.cut || next.cut, masked: c.masked + next.masked,
+	}
+	if len(sum.text) > limit {
+		sum.text, sum.cut = join(sum.text[:limit-limit/4], sum.text[len(sum.text)-limit/4:], len(sum.text)), true
+	}
+	return sum
+}
+
+// join puts a line between the two ends of a text of size bytes that says how much is not
+// there. An end can start or stop inside a character.
+func join(first, last string, size int) string {
+	for first != "" {
+		if r, n := utf8.DecodeLastRuneInString(first); r != utf8.RuneError || n != 1 {
+			break
+		}
+		first = first[:len(first)-1]
+	}
+	for last != "" && !utf8.RuneStart(last[0]) {
+		last = last[1:]
+	}
+	return fmt.Sprintf("%s\n[... %d bytes left out ...]\n%s", first, size-len(first)-len(last), last)
+}
+
+// shorten returns the first limit characters of a line.
+func shorten(line string, limit int) string {
+	count := 0
+	for i := range line {
+		if count == limit-1 && utf8.RuneCountInString(line[i:]) > 1 {
+			return line[:i] + "…"
+		}
+		count++
+	}
+	return line
+}

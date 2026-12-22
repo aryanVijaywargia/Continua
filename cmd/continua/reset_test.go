@@ -7,12 +7,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -135,4 +138,34 @@ func readFiles(t *testing.T, paths ...string) map[string][]byte {
 		files[path] = content
 	}
 	return files
+}
+
+// reset also deletes the file of the coding agents section, and none of the two files while
+// one of them is open. doctor reports it.
+func TestReset_DeletesTheCodingFile(t *testing.T) {
+	home := setSQLiteServeTestEnv(t)
+	t.Setenv("LOG_LEVEL", "")
+	runDemoCommand(t)
+	ctx := context.Background()
+	platform, path := filepath.Join(home, "continua.db"), filepath.Join(home, "coding.db")
+	out, err := runCommand(t, nil, "doctor")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "Coding:")
+
+	section := coding.NewService(path)
+	require.NoError(t, section.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, coding.SettingsChange{}))
+	_, err = runCommand(t, strings.NewReader(""), "reset", "--yes")
+	require.EqualError(t, err, "a server or another program has "+path+" open: stop it, then run continua reset again")
+	assert.FileExists(t, platform)
+
+	require.NoError(t, section.Close())
+	out, err = runCommand(t, nil, "doctor")
+	require.NoError(t, err)
+	assert.Regexp(t, `Coding:   `+regexp.QuoteMeta(path)+`, [\d.]+ KB, coding schema 1\n`, out)
+	var asked bytes.Buffer
+	require.NoError(t, runReset(ctx, strings.NewReader("y\n"), true, &asked, false))
+	assert.Contains(t, asked.String(), ") and every trace in it, and "+path+" (")
+	assert.Contains(t, asked.String(), ") and every session of your coding agents in it? This cannot be undone. [y/N] ")
+	assert.Contains(t, asked.String(), "Deleted "+path+".\n")
+	assert.ElementsMatch(t, []string{"continua.db.write.lock", "coding.db.write.lock"}, testutil.DirNames(t, home))
 }

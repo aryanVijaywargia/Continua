@@ -39,11 +39,12 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 ## What Exists Today
 
 ### Active platform areas
-- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request other than the health poll; `--open` opens the console; without `PORT` it takes the next free port when 8080 is in use), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), `doctor` (version, data file, schema versions, port and engine status), `reset` (deletes the SQLite file and its WAL and shared-memory files; SQLite only), `export <trace>` (one trace into its own SQLite file; SQLite only), `tools` (`list` and `call` the read tools of `internal/tools` on a read-only store, with no server), `mcp wrap` (the MCP shim: runs or connects to an MCP server for an agent and journals each `tools/call` over HTTP, #150), `mcp add|list|remove` (the HTTP MCP servers that agents reach through the server at `/mcp/{server}`, in `mcp-servers.json` in `CONTINUA_HOME`; #585), `run -- <cmd>` (runs an agent as one run that the shims under it join, by `CONTINUA_RUN_ID` or by their process chain; passes the terminal, signals and exit code through, #584), hidden `migrate` and `repair-totals`, `version`
+- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request other than the health poll; `--open` opens the console; without `PORT` it takes the next free port when 8080 is in use), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), `doctor` (version, data file, schema versions, port and engine status), `reset` (deletes the SQLite file, `coding.db` when there is one, and their WAL and shared-memory files; SQLite only), `export <trace>` (one trace into its own SQLite file; SQLite only), `tools` (`list` and `call` the read tools of `internal/tools` on a read-only store, with no server), `mcp wrap` (the MCP shim: runs or connects to an MCP server for an agent and journals each `tools/call` over HTTP, #150), `mcp add|list|remove` (the HTTP MCP servers that agents reach through the server at `/mcp/{server}`, in `mcp-servers.json` in `CONTINUA_HOME`; #585), `run -- <cmd>` (runs an agent as one run that the shims under it join, by `CONTINUA_RUN_ID` or by their process chain; passes the terminal, signals and exit code through, #584), hidden `migrate` and `repair-totals`, `version`
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
 - `internal/ingest`: synchronous ingest orchestration and shared write path
 - `internal/maintenance`: the engine retention timer (at start, then every 24 h), only when engine retention is configured
 - `internal/store`: the `store.Store` interface and the domain structs (`domain.go`) it returns, plus session comparison and narrative; `internal/store/pg` implements it on Postgres, trace and session search included; `internal/store/sqlite` implements it on one SQLite file (#451), the store when `DATABASE_URL` is not set (#453)
+- `internal/coding` and `internal/agentlog` (branch `coding-agents`): the store of the coding agents section, in a file of its own (`$CONTINUA_HOME/coding.db`), and the shape that session histories are read into; see `AGENTS.md`
 - `web/src`: traces list, sessions list/detail, trace detail, payload inspector, failure-first UI
 - `sdks/python`: real SDK with batching, retries, trace/span/session helpers
 - `engine/`: durable execution runtime (preview) — workflow/activity workers, event-sourced history, replay, projector; `continua-engine` CLI (`serve`, `start`, `signal`, `cancel`, `inspect`)
@@ -100,7 +101,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 
 ### Sources of truth
 - REST: `contracts/openapi/openapi.yaml`
-- SQLC inputs: `db/platform/queries/*.sql` (Postgres), `db/platform/queries/sqlite/*.sql` (SQLite, #450) and `db/platform/queries/engine/*.sql` (the engine v2 journal, #457)
+- SQLC inputs: `db/platform/queries/*.sql` (Postgres), `db/platform/queries/sqlite/*.sql` (SQLite, #450), `db/platform/queries/engine/*.sql` (the engine v2 journal, #457) and `db/platform/queries/coding/*.sql` (the coding agents section)
 
 ### Required generation step
 Run `make generate` after changing:
@@ -117,6 +118,7 @@ Never hand-edit:
 - `db/gen/go/platform/*`
 - `db/gen/go/platformsqlite/*`
 - `db/gen/go/enginesqlite/*`
+- `db/gen/go/codingsqlite/*`
 - `internal/tools/registry_gen.go`
 
 Note: `make generate` copies the generated Go server code into `internal/api/server_gen.go`, and `tools/toolgen` writes `internal/tools/registry_gen.go` from the operations that `openapi.yaml` marks with `x-continua-tool`.

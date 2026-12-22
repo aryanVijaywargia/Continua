@@ -1,0 +1,223 @@
+// Package agentlog has the one shape that the session histories of all coding agents are
+// read into: requests, their steps, and the texts of both. A package per agent, such as
+// claudecode, turns that agent's files into it, and internal/coding stores it.
+package agentlog
+
+import "time"
+
+// Agent names a coding agent, as in the contract.
+type Agent string
+
+// ClaudeCode is the agent whose histories package claudecode reads.
+const ClaudeCode Agent = "claude_code"
+
+// Source is one history file: the main file of a session, or the file of a subagent.
+type Source struct {
+	Agent Agent
+	// Key names the file on this machine. It is a hash, because a path is private text.
+	Key string
+	// SessionID is the name of the session's main file, and MainKey the Key of that file,
+	// also when only the files of its subagents are left.
+	SessionID string
+	MainKey   string
+	// Subagent is nil for a main file.
+	Subagent *Subagent
+}
+
+// Subagent says which subagent wrote a file.
+type Subagent struct {
+	ID string
+	// Name is the type of the subagent, such as "Explore".
+	Name string
+	// Task is the short description that the parent agent gave. It is private text.
+	Task string
+	// StartedBy is the id of the tool call that started it, or "" when nothing says so.
+	StartedBy string
+}
+
+// Batch is what a reader found in one part of a file. A request or a step that a later
+// batch changes comes again, whole, with the same number.
+type Batch struct {
+	Requests []Request
+	// DroppedRequest is the number of a request that was none after all, or 0. The next
+	// request takes the number.
+	DroppedRequest int
+	Steps          []Step
+	Commands       []Command
+	Texts          []Text
+	// Listed has the skills and MCP servers that the agent could use.
+	Listed []Extension
+
+	// Folder is where the agent worked, and Version the agent's version in the last record
+	// that has one. Both are "" when the part does not say.
+	Folder  string
+	Version string
+	// Versions has every version in the part.
+	Versions []string
+
+	// Records counts the lines that are valid JSON, KnownRecords those of a type that the
+	// reader knows, and SkippedLines the others.
+	Records, KnownRecords, SkippedLines int64
+	Unknowns                            []Unknown
+}
+
+// Request is one prompt of the user, or the task that a subagent got, and what the agent did
+// until the next one.
+type Request struct {
+	// Number counts from 1 in the file.
+	Number   int
+	RecordID string
+	// PromptID is the agent's own id of the prompt, or "". Several prompts can have one.
+	PromptID string
+	// Typed is true for a prompt that a person typed, and false for one that a program, a
+	// schedule or a parent agent sent.
+	Typed bool
+	// CopyKey is the same in every copy of the prompt's record.
+	CopyKey string
+	// Answer is the Message of the first answer, or "" without one.
+	Answer string
+	Start  time.Time
+	// End is the end of the last step, or Start without one.
+	End time.Time
+	// FirstSeq is the Seq of the first step, or 0.
+	FirstSeq int64
+}
+
+// Kind is the kind of a step, as in the contract.
+type Kind string
+
+// The kinds of a step.
+const (
+	Answer     Kind = "LLM"
+	Tool       Kind = "TOOL"
+	Compaction Kind = "COMPACTION"
+)
+
+// Mark is what the log says about a tool call, as in the contract.
+type Mark string
+
+// The marks of a tool call.
+const (
+	OK          Mark = "ok"
+	Failed      Mark = "error"
+	Denied      Mark = "denied"
+	HookBlocked Mark = "hook_blocked"
+	Interrupted Mark = "interrupted"
+	NoResult    Mark = "no_result"
+)
+
+// Step is one answer of the model, one tool call with its result, or one compaction. It has
+// no private text.
+type Step struct {
+	// Seq counts from 1 in the file.
+	Seq int64
+	// Request is the Number of its request, or 0 before the first one.
+	Request int
+	// SourceID is the agent's id of the answer, of the call or of the compaction.
+	SourceID string
+	Kind     Kind
+	// Name is the tool, or the model of an answer.
+	Name string
+	// Message is the same in every copy of the answer that the step belongs to. The session
+	// that owns the answer owns the step.
+	Message string
+	Start   time.Time
+	// End is zero for a call without a result.
+	End time.Time
+	// Mark is "" for a step that is no tool call.
+	Mark Mark
+	// Command is true for a shell command, which has a Command in the batch too.
+	Command bool
+	Tokens  Tokens
+	// StartedSubagent is the id of the subagent that the call started, when its result has it.
+	StartedSubagent string
+	// Skill is the skill that the call started, or "".
+	Skill string
+}
+
+// Command says what a shell command did. The first four texts and Evidence are private.
+type Command struct {
+	// Seq is that of its step.
+	Seq  int64
+	Text string
+	// Program does the work, such as go, and Subcommand is what it was told to do, such as
+	// test. Normalized is the text with equal words for paths, numbers and hashes. All three
+	// are "" for a text that is no valid shell.
+	Program, Subcommand, Normalized string
+	// ExitCode is nil when the log does not say.
+	ExitCode *int64
+	// ErrorClass says why the command failed, or is "".
+	ErrorClass string
+	// CheckTool is the test runner, compiler, linter or type checker that ran, or "", and
+	// CheckVerdict is what the output shows, as in the contract. Evidence is the line that
+	// shows a failure. With FeedsPipe the shell returned the result of the next command in
+	// the pipe.
+	CheckTool, CheckVerdict, Evidence string
+	FeedsPipe                         bool
+}
+
+// ExtensionKind is the kind of an Extension, as in the contract.
+type ExtensionKind string
+
+// The kinds of an extension.
+const (
+	Skill     ExtensionKind = "skill"
+	MCPServer ExtensionKind = "mcp_server"
+)
+
+// Extension is a skill or an MCP server.
+type Extension struct {
+	Kind ExtensionKind
+	Name string
+}
+
+// Tokens has the counts that the contract keeps apart.
+type Tokens struct {
+	Input, CacheWrite, CacheRead, Output int64
+}
+
+// Role says what a text is.
+type Role string
+
+// The roles of a text. The first three belong to the file, so their N is 0; a prompt has the
+// number of its request, and the others the seq of their step.
+const (
+	Title     Role = "title"
+	Branch    Role = "branch"
+	Task      Role = "task"
+	Prompt    Role = "prompt"
+	StepTitle Role = "step_title"
+	Input     Role = "input"
+	Output    Role = "output"
+)
+
+// Text is private text as the history has it. The store masks its secrets and cuts it.
+type Text struct {
+	Role Role
+	N    int64
+	At   time.Time
+	Text string
+	// Append adds the text to the one that is there. Otherwise it takes its place.
+	Append bool
+}
+
+// Level says what a reader did not know, as in the contract.
+type Level string
+
+// The levels of an Unknown.
+const (
+	RecordType   Level = "record_type"
+	Subtype      Level = "subtype"
+	BlockType    Level = "block_type"
+	MissingField Level = "missing_field"
+)
+
+// Unknown is one kind of record that the reader does not know, or one field that a record
+// lacks. A new version of the agent brings them.
+type Unknown struct {
+	Level Level
+	Name  string
+	// Version is the agent's version that had it first.
+	Version string
+	Count   int64
+}
