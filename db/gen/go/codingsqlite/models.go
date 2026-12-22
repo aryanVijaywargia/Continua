@@ -4,6 +4,19 @@
 
 package codingsqlite
 
+type Activity struct {
+	Session          int64
+	Quarter          int64
+	Model            string
+	FirstAt          int64
+	InputTokens      int64
+	CacheWriteTokens int64
+	CacheReadTokens  int64
+	OutputTokens     int64
+	CostNanos        int64
+	UnpricedAnswers  int64
+}
+
 type Checkup struct {
 	ID      int64
 	Project string

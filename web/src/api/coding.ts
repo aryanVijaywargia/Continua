@@ -8,6 +8,11 @@ import type { components } from '@continua/contracts/generated/typescript/api';
 
 type Schemas = components['schemas'];
 
+export type CodingActivity = Schemas['CodingActivity'];
+export type CodingActivitySeries = Schemas['CodingActivitySeries'];
+export type CodingActivitySplit = Schemas['CodingActivitySplit'];
+export type CodingActivityStep = Schemas['CodingActivityStep'];
+export type CodingActivityValues = Schemas['CodingActivityValues'];
 export type CodingAgentId = Schemas['CodingAgentId'];
 export type CodingAgentHealth = Schemas['CodingAgentHealth'];
 export type CodingAgentSource = Schemas['CodingAgentSource'];
@@ -33,6 +38,8 @@ export type CodingFindingDetail = Schemas['CodingFindingDetail'];
 export type CodingFindingKind = Schemas['CodingFindingKind'];
 export type CodingFindingList = Schemas['CodingFindingList'];
 export type CodingHealth = Schemas['CodingHealth'];
+export type CodingHours = Schemas['CodingHours'];
+export type CodingLatestSessions = Schemas['CodingLatestSessions'];
 export type CodingMatch = Schemas['CodingMatch'];
 export type CodingMatchList = Schemas['CodingMatchList'];
 export type CodingOverview = Schemas['CodingOverview'];
@@ -69,6 +76,13 @@ export interface CodingFilter {
   to?: string;
 }
 
+/** A chart. Hours and days start as they do in the time zone. */
+export interface CodingActivityQuery extends CodingFilter {
+  time_zone: string;
+  step: CodingActivityStep;
+  split?: CodingActivitySplit;
+}
+
 export type CodingSessionSort =
   | 'last_activity'
   | 'length'
@@ -88,6 +102,7 @@ export interface CodingSessionsQuery extends CodingFilter {
   fact?: CodingFactKind;
   /** Only the sessions with a problem, as Home counts them. */
   problem?: boolean;
+  model?: string;
   q?: string;
   sort?: CodingSessionSort;
   limit?: number;
@@ -112,6 +127,11 @@ export interface CodingApi {
   deleteData(): Promise<void>;
   /** A search reads all stored text, so the page aborts one that it no longer needs. */
   listSessions(query: CodingSessionsQuery, signal?: AbortSignal): Promise<CodingSessionList>;
+  /** The last sessions of each project, the project of the newest one first. */
+  listLatestSessions(
+    query: CodingFilter & { per_project?: number },
+    signal?: AbortSignal
+  ): Promise<CodingLatestSessions>;
   getSession(id: string): Promise<CodingSessionDetail>;
   deleteSession(id: string): Promise<void>;
   listMatches(
@@ -124,6 +144,10 @@ export interface CodingApi {
   getRequestText(id: string): Promise<CodingText>;
   /** The numbers without the claims. `listClaims` has those, because they can take much longer. */
   getOverview(query: CodingFilter): Promise<CodingOverview>;
+  /** What the agents did in each slot of time, for a chart. */
+  getActivity(query: CodingActivityQuery, signal?: AbortSignal): Promise<CodingActivity>;
+  /** In which hours of the week the agents worked. */
+  getHours(query: CodingFilter & { time_zone: string }, signal?: AbortSignal): Promise<CodingHours>;
   listClaims(query: CodingClaimsQuery): Promise<CodingClaimList>;
   listFindings(query: CodingFilter): Promise<CodingFindingList>;
   getFinding(id: string, query?: { limit?: number }): Promise<CodingFindingDetail>;
@@ -161,6 +185,7 @@ export const codingServerApi: CodingApi = {
   updateSettings: (body) => send('PUT', 'settings', body),
   deleteData: () => remove('data'),
   listSessions: (query, signal) => get('sessions', query, signal),
+  listLatestSessions: (query, signal) => get('sessions/latest', query, signal),
   getSession: (session) => get(`sessions/${id(session)}`),
   deleteSession: (session) => remove(`sessions/${id(session)}`),
   listMatches: (session, query, signal) => get(`sessions/${id(session)}/matches`, query, signal),
@@ -168,6 +193,8 @@ export const codingServerApi: CodingApi = {
   getStepText: (step) => get(`steps/${id(step)}/text`),
   getRequestText: (request) => get(`requests/${id(request)}/text`),
   getOverview: (query) => get('overview', { ...query, claims: false }),
+  getActivity: (query, signal) => get('activity', query, signal),
+  getHours: (query, signal) => get('activity/hours', query, signal),
   listClaims: (query) => get('claims', query),
   listFindings: (query) => get('findings', query),
   getFinding: (finding, query) => get(`findings/${id(finding)}`, query),

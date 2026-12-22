@@ -354,7 +354,7 @@ func (o *Overview) addWeeks(filters []coding.Filter, counts []coding.Count, firs
 				w.NewModels = append(w.NewModels, ModelUse{model, at})
 			}
 		}
-		slices.SortFunc(w.NewModels, func(a, b ModelUse) int { return cmp.Or(a.FirstAt.Compare(b.FirstAt), cmp.Compare(a.Model, b.Model)) })
+		sortUses(w.NewModels)
 		o.Weeks = append(o.Weeks, w)
 	}
 }

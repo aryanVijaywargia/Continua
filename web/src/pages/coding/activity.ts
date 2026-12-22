@@ -1,0 +1,47 @@
+/** The data of the charts. */
+
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import type { CodingActivitySplit, CodingActivityStep, CodingFilter } from '../../api/coding';
+import { useCodingApi } from './CodingApiContext';
+import { CODING_KEY, LIST_POLL_MS } from './queries';
+
+/** The days and hours of a chart are those of the person. */
+const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** What the agents did in each hour, day or week. */
+export function useCodingActivity(
+  filter: CodingFilter,
+  step: CodingActivityStep,
+  split?: CodingActivitySplit
+) {
+  const api = useCodingApi();
+  const query = { ...filter, step, time_zone: TIME_ZONE, ...(split ? { split } : {}) };
+  return useQuery({
+    queryKey: [...CODING_KEY, 'activity', query],
+    queryFn: ({ signal }) => api.getActivity(query, signal),
+    refetchInterval: LIST_POLL_MS,
+  });
+}
+
+/** In which hours of the week the agents worked. */
+export function useCodingHours(filter: CodingFilter) {
+  const api = useCodingApi();
+  const query = { ...filter, time_zone: TIME_ZONE };
+  return useQuery({
+    queryKey: [...CODING_KEY, 'hours', query],
+    queryFn: ({ signal }) => api.getHours(query, signal),
+    refetchInterval: LIST_POLL_MS,
+  });
+}
+
+/** Every project with its last sessions. More of them take the place of fewer when they come. */
+export function useLatestSessions(filter: CodingFilter, perProject: number) {
+  const api = useCodingApi();
+  const query = { ...filter, per_project: perProject };
+  return useQuery({
+    queryKey: [...CODING_KEY, 'latest', query],
+    queryFn: ({ signal }) => api.listLatestSessions(query, signal),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIST_POLL_MS,
+  });
+}

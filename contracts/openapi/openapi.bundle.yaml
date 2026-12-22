@@ -4445,6 +4445,14 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: model
+          in: query
+          description: |
+            Only the sessions with an answer of this model in the period. The period counts in
+            quarters of an hour here, as in `/api/coding/activity`.
+          schema:
+            type: string
+            maxLength: 200
         - name: q
           in: query
           description: |
@@ -4489,6 +4497,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CodingSessionList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/sessions/latest:
+    get:
+      operationId: listLatestCodingSessions
+      summary: List every project with its last sessions
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
+        - name: per_project
+          in: query
+          description: How many sessions of each project the answer has at most
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10
+            default: 3
+      responses:
+        '200':
+          description: The projects, the one that was used last first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingLatestSessions'
         '400':
           $ref: '#/components/responses/InvalidRequest'
         '401':
@@ -4751,6 +4794,85 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CodingOverview'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/activity:
+    get:
+      operationId: getCodingActivity
+      summary: Read what the coding agents did per hour, day or week
+      description: |
+        The numbers of a chart: for each slot of time the sessions, those with a problem, the
+        tokens and the estimated cost. With `split` it has the same for each project, model,
+        agent or kind of problem.
+
+        A session is in each slot in which it did something, so the slots can add up to more
+        sessions than there are. A session did something where it started and where a step
+        started, so `by_day` of the overview, which counts the days on which it worked, can differ
+        by a session that went on over midnight. The times of the filters count in quarters of an
+        hour.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
+        - $ref: '#/components/parameters/CodingTimeZone'
+        - name: step
+          in: query
+          description: |
+            How long a slot is. A week has seven days, and the last one ends with the day of `to`,
+            or with today. An answer has at most 1,000 slots: a longer period is an error, and
+            without `from` it begins with the first session or 1,000 slots ago.
+          schema:
+            $ref: '#/components/schemas/CodingActivityStep'
+        - name: split
+          in: query
+          description: What `series` has one of each for. Without it, `series` is empty.
+          schema:
+            $ref: '#/components/schemas/CodingActivitySplit'
+      responses:
+        '200':
+          description: The numbers, the oldest slot first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingActivity'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/activity/hours:
+    get:
+      operationId: getCodingHours
+      summary: Read in which hours of the week the coding agents work
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
+        - $ref: '#/components/parameters/CodingTimeZone'
+      responses:
+        '200':
+          description: The hours of the seven days, Monday first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingHours'
         '400':
           $ref: '#/components/responses/InvalidRequest'
         '401':
@@ -5351,6 +5473,15 @@ components:
       schema:
         type: string
         format: date-time
+    CodingTimeZone:
+      name: time_zone
+      in: query
+      description: |
+        The IANA name of the time zone in which hours and days start, such as `Europe/Berlin`.
+        Without it, that of the server.
+      schema:
+        type: string
+        maxLength: 100
     CodingTo:
       name: to
       in: query
@@ -11402,6 +11533,32 @@ components:
           description: The text to show, when it is not the value
         count:
           type: integer
+    CodingLatestSessions:
+      type: object
+      required:
+        - projects
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingProjectSessions'
+    CodingProjectSessions:
+      type: object
+      required:
+        - repository
+        - total
+        - sessions
+      properties:
+        repository:
+          $ref: '#/components/schemas/CodingRepository'
+        total:
+          type: integer
+          description: How many of its sessions match the filters
+        sessions:
+          type: array
+          description: The last ones, the newest first
+          items:
+            $ref: '#/components/schemas/CodingSession'
     CodingSessionList:
       type: object
       required:
@@ -12381,6 +12538,187 @@ components:
         first_seen_at:
           type: string
           format: date-time
+    CodingActivityStep:
+      type: string
+      enum:
+        - hour
+        - day
+        - week
+      default: day
+    CodingActivitySplit:
+      type: string
+      enum:
+        - project
+        - model
+        - agent
+        - problem
+    CodingActivity:
+      type: object
+      required:
+        - step
+        - time_zone
+        - cost_is_partial
+        - slots
+        - values
+        - series
+        - new_models
+      properties:
+        step:
+          $ref: '#/components/schemas/CodingActivityStep'
+        split:
+          $ref: '#/components/schemas/CodingActivitySplit'
+        time_zone:
+          type: string
+          description: As in the request. `Local` is the time zone of the server.
+        cost_is_partial:
+          type: boolean
+          description: True when the model of some answers has no known price, so the costs are too low
+        slots:
+          type: array
+          description: Also those in which nothing happened. The first and the last one end where the filters do.
+          items:
+            type: object
+            required:
+              - from
+              - to
+            properties:
+              from:
+                type: string
+                format: date-time
+              to:
+                type: string
+                format: date-time
+        values:
+          $ref: '#/components/schemas/CodingActivityValues'
+        series:
+          type: array
+          description: One for each value of `split`, the one with the most sessions first
+          items:
+            $ref: '#/components/schemas/CodingActivitySeries'
+        new_models:
+          type: array
+          description: |
+            The models that answered for the first time in these slots, in the projects and with the
+            agents and machines of the filters. When the slots begin with the first session that
+            Continua knows, that is every model.
+          items:
+            $ref: '#/components/schemas/CodingModelUse'
+    CodingActivityValues:
+      type: object
+      description: One number for each slot
+      required:
+        - sessions
+        - with_problems
+        - tokens
+        - estimated_cost_usd
+      properties:
+        sessions:
+          type: array
+          items:
+            type: integer
+        with_problems:
+          type: array
+          items:
+            type: integer
+        tokens:
+          type: array
+          description: All kinds of tokens together
+          items:
+            type: integer
+            format: int64
+        estimated_cost_usd:
+          type: array
+          description: At the list prices, as in `CodingCost`
+          items:
+            type: number
+            format: double
+    CodingActivitySeries:
+      type: object
+      description: |
+        The part of one project, model, agent or kind of problem; the field of that kind is set. For
+        a model, the tokens and the cost are those of its own answers. For a kind of problem they are
+        those of the whole sessions that have it, and sessions without a problem are in no series.
+      required:
+        - total
+        - values
+        - stacked_sessions
+        - stacked_with_problems
+      properties:
+        repository:
+          $ref: '#/components/schemas/CodingRepository'
+        model:
+          type: string
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        problem:
+          $ref: '#/components/schemas/CodingFactKind'
+        total:
+          type: object
+          description: Over all slots, with each session once
+          required:
+            - sessions
+            - with_problems
+            - tokens
+            - estimated_cost_usd
+          properties:
+            sessions:
+              type: integer
+            with_problems:
+              type: integer
+            tokens:
+              type: integer
+              format: int64
+            estimated_cost_usd:
+              type: number
+              format: double
+        values:
+          $ref: '#/components/schemas/CodingActivityValues'
+        stacked_sessions:
+          type: array
+          description: |
+            As `values.sessions`, but with each session in at most one series of a slot, for bars on
+            top of each other: that of the model that wrote the most in the slot, or of its first
+            problem in the order of `CodingFactKind`. A session without an answer in the slot is in
+            no model.
+          items:
+            type: integer
+        stacked_with_problems:
+          type: array
+          items:
+            type: integer
+    CodingHours:
+      type: object
+      required:
+        - time_zone
+        - days
+      properties:
+        time_zone:
+          type: string
+        days:
+          type: array
+          items:
+            type: object
+            required:
+              - weekday
+              - sessions
+              - with_problems
+            properties:
+              weekday:
+                type: integer
+                minimum: 1
+                maximum: 7
+                description: 1 is Monday
+              sessions:
+                type: array
+                description: |
+                  How many sessions did something in each of the 24 hours. One that did so in the same
+                  hour of two weeks counts once.
+                items:
+                  type: integer
+              with_problems:
+                type: array
+                items:
+                  type: integer
     CodingWeek:
       type: object
       required:

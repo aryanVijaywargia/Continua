@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -149,6 +150,9 @@ func (s Spent) Add(other Spent) Spent {
 	return Spent{Nanos: s.Nanos + other.Nanos, Unpriced: s.Unpriced + other.Unpriced}
 }
 
+// Dollars returns the sum of the known costs.
+func (s Spent) Dollars() float64 { return float64(s.Nanos) / 1e9 }
+
 // Cost returns nil without an answer that has a known price.
 func (s Spent) Cost() *Cost { return costOf(s.Nanos, s.Unpriced) }
 
@@ -157,7 +161,7 @@ func costOf(nanos, unpriced int64) *Cost {
 	if nanos == 0 {
 		return nil
 	}
-	return &Cost{Dollars: float64(nanos) / 1e9, Partial: unpriced > 0}
+	return &Cost{Dollars: Spent{Nanos: nanos}.Dollars(), Partial: unpriced > 0}
 }
 
 // Sort is an order of the session list, as in the contract.
@@ -178,6 +182,8 @@ type SessionQuery struct {
 	Fact FactKind
 	// Problem picks the sessions with a problem, as HasProblem says.
 	Problem bool
+	// Model picks the sessions with an answer of it in the period.
+	Model string
 	// Text is in the title, the project, the branch or the ID, or in a stored text.
 	Text string
 	Sort Sort
@@ -207,6 +213,14 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 	inPeriod, err := db.inPeriod(ctx, all, &query.Filter)
 	if err != nil {
 		return nil, err
+	}
+	if query.Model != "" {
+		since, before := query.quarters()
+		ofModel, err := db.q.ListSessionsOfModel(ctx, codingsqlite.ListSessionsOfModelParams{Model: query.Model, Since: since, Before: before})
+		if err != nil {
+			return nil, fmt.Errorf("look for the sessions of a model: %w", err)
+		}
+		maps.DeleteFunc(inPeriod, func(id int64, _ bool) bool { return !slices.Contains(ofModel, id) })
 	}
 	var inTexts map[int64]*codingsqlite.SearchSessionsRow
 	if query.Text != "" {
@@ -260,10 +274,11 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 	return page, db.addDetails(ctx, page.Sessions)
 }
 
-func repositoryOf(row *codingsqlite.ListSessionRowsRow) Repository {
-	id, name, path := deref(row.ProjectID), deref(row.ProjectName), deref(row.ProjectPath)
+// repositoryOf returns the project, and with its name gone the folder of the session.
+func repositoryOf(projectID, projectName, projectPath, folderName, folderPath *string) Repository {
+	id, name, path := deref(projectID), deref(projectName), deref(projectPath)
 	if id != "" && name == "" { // The name of the folder came back, and the project is gone.
-		name, path = deref(row.FolderName), deref(row.FolderPath)
+		name, path = deref(folderName), deref(folderPath)
 	}
 	return repositoryNamed(id, name, path)
 }
@@ -338,7 +353,7 @@ func (db *DB) readSessions(ctx context.Context) ([]Session, error) {
 		*session = Session{
 			ID: row.PublicID, Agent: agentlog.Agent(row.Agent), AgentVersion: deref(row.AgentVersion),
 			Title: oneLine(rows[i].Title), Branch: deref(rows[i].Branch),
-			Repository: repositoryOf(&rows[i]),
+			Repository: repositoryOf(rows[i].ProjectID, rows[i].ProjectName, rows[i].ProjectPath, rows[i].FolderName, rows[i].FolderPath),
 			Machine:    Machine{ID: deref(row.Machine), Name: deref(rows[i].MachineName)},
 			StartedAt:  timeOf(deref(row.StartedAt)), LastActivity: timeOf(deref(row.LastActivityAt)),
 			Live:   isLive(row.LastActivityAt, now),

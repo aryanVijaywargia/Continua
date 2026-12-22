@@ -3361,6 +3361,83 @@ class CodingModelUse(BaseModel):
     first_seen_at: AwareDatetime
 
 
+class CodingActivityStep(Enum):
+    hour = "hour"
+    day = "day"
+    week = "week"
+
+
+class CodingActivitySplit(Enum):
+    project = "project"
+    model = "model"
+    agent = "agent"
+    problem = "problem"
+
+
+class Slot(BaseModel):
+    from_: AwareDatetime = Field(..., alias="from")
+    to: AwareDatetime
+
+
+class CodingActivityValues(BaseModel):
+    """
+    One number for each slot
+    """
+
+    sessions: list[int]
+    with_problems: list[int]
+    tokens: list[int] = Field(..., description="All kinds of tokens together")
+    estimated_cost_usd: list[float] = Field(
+        ..., description="At the list prices, as in `CodingCost`"
+    )
+
+
+class Total(BaseModel):
+    """
+    Over all slots, with each session once
+    """
+
+    sessions: int
+    with_problems: int
+    tokens: int
+    estimated_cost_usd: float
+
+
+class CodingActivitySeries(BaseModel):
+    """
+    The part of one project, model, agent or kind of problem; the field of that kind is set. For
+    a model, the tokens and the cost are those of its own answers. For a kind of problem they are
+    those of the whole sessions that have it, and sessions without a problem are in no series.
+
+    """
+
+    repository: CodingRepository | None = None
+    model: str | None = None
+    agent: CodingAgentId | None = None
+    problem: CodingFactKind | None = None
+    total: Total = Field(..., description="Over all slots, with each session once")
+    values: CodingActivityValues
+    stacked_sessions: list[int] = Field(
+        ...,
+        description="As `values.sessions`, but with each session in at most one series of a slot, for bars on\ntop of each other: that of the model that wrote the most in the slot, or of its first\nproblem in the order of `CodingFactKind`. A session without an answer in the slot is in\nno model.\n",
+    )
+    stacked_with_problems: list[int]
+
+
+class Day(BaseModel):
+    weekday: int = Field(..., description="1 is Monday", ge=1, le=7)
+    sessions: list[int] = Field(
+        ...,
+        description="How many sessions did something in each of the 24 hours. One that did so in the same\nhour of two weeks counts once.\n",
+    )
+    with_problems: list[int]
+
+
+class CodingHours(BaseModel):
+    time_zone: str
+    days: list[Day]
+
+
 class CodingWeek(BaseModel):
     from_: AwareDatetime = Field(..., alias="from")
     to: AwareDatetime
@@ -4418,6 +4495,31 @@ class CodingDone(BaseModel):
     )
 
 
+class CodingActivity(BaseModel):
+    step: CodingActivityStep
+    split: CodingActivitySplit | None = None
+    time_zone: str = Field(
+        ..., description="As in the request. `Local` is the time zone of the server."
+    )
+    cost_is_partial: bool = Field(
+        ...,
+        description="True when the model of some answers has no known price, so the costs are too low",
+    )
+    slots: list[Slot] = Field(
+        ...,
+        description="Also those in which nothing happened. The first and the last one end where the filters do.",
+    )
+    values: CodingActivityValues
+    series: list[CodingActivitySeries] = Field(
+        ...,
+        description="One for each value of `split`, the one with the most sessions first",
+    )
+    new_models: list[CodingModelUse] = Field(
+        ...,
+        description="The models that answered for the first time in these slots, in the projects and with the\nagents and machines of the filters. When the slots begin with the first session that\nContinua knows, that is every model.\n",
+    )
+
+
 class CodingClaim(BaseModel):
     id: str = Field(
         ..., description="Stays the same while the claim is about the same thing"
@@ -4731,6 +4833,14 @@ class CodingSession(BaseModel):
     found: CodingFound | None = None
 
 
+class CodingProjectSessions(BaseModel):
+    repository: CodingRepository
+    total: int = Field(..., description="How many of its sessions match the filters")
+    sessions: list[CodingSession] = Field(
+        ..., description="The last ones, the newest first"
+    )
+
+
 class CodingSessionList(BaseModel):
     sessions: list[CodingSession]
     total: int = Field(..., description="How many sessions match the filters")
@@ -4874,3 +4984,7 @@ class RunDigest(BaseModel):
     calls_omitted: int = Field(
         ..., description="Number of calls left out of `calls` after the second one"
     )
+
+
+class CodingLatestSessions(BaseModel):
+    projects: list[CodingProjectSessions]

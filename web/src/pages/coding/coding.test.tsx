@@ -9,7 +9,6 @@ import {
 } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodingApi, CodingFindingKind } from '../../api/coding';
-import { setMatchMediaMatches } from '../../test/matchMedia';
 import { ThemeProvider } from '../../hooks/ThemeProvider';
 import { setMatchMediaMatches } from '../../test/matchMedia';
 import { CodingApiContext } from './CodingApiContext';

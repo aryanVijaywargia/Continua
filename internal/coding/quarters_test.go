@@ -1,0 +1,122 @@
+package coding
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"io/fs"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	codingschema "github.com/continua-ai/continua/db/schema/coding"
+	"github.com/continua-ai/continua/internal/agentlog"
+)
+
+// activityRows returns the table activity, a line for each row.
+func activityRows(t *testing.T, db *DB) (lines []string) {
+	t.Helper()
+	rows, err := db.file.ReadDB().Query(`SELECT session, quarter, model, first_at, input_tokens, cache_write_tokens,
+		cache_read_tokens, output_tokens, cost_nanos, unpriced_answers FROM activity ORDER BY 1, 2, 3`)
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var model string
+		var n [9]int64
+		require.NoError(t, rows.Scan(&n[0], &n[1], &model, &n[2], &n[3], &n[4], &n[5], &n[6], &n[7], &n[8]))
+		lines = append(lines, fmt.Sprint(model, n))
+	}
+	require.NoError(t, rows.Err())
+	return lines
+}
+
+// assertActivity checks that the rows add up to the totals of each session, and that a file from
+// before the table gets the same ones.
+func assertActivity(t *testing.T, db *DB) {
+	t.Helper()
+	var wrong int
+	require.NoError(t, db.file.ReadDB().QueryRow(`SELECT count(*) FROM sessions LEFT JOIN (
+			SELECT session, sum(input_tokens) AS input, sum(cache_write_tokens) AS written, sum(cache_read_tokens) AS read,
+				sum(output_tokens) AS output, sum(cost_nanos) AS cost, sum(unpriced_answers) AS unpriced
+			FROM activity GROUP BY session) AS sums ON sums.session = sessions.id
+		WHERE (coalesce(input, 0), coalesce(written, 0), coalesce(read, 0), coalesce(output, 0), coalesce(cost, 0), coalesce(unpriced, 0))
+			IS NOT (sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens,
+				coalesce(sessions.cost_nanos, 0), sessions.unpriced_answers)`).Scan(&wrong))
+	assert.Zero(t, wrong, "sessions whose rows are not their totals")
+
+	kept := activityRows(t, db)
+	migration, err := fs.ReadFile(codingschema.Migrations, "0011_activity.sql")
+	require.NoError(t, err)
+	require.NoError(t, db.file.WithSQLTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec("DROP TABLE activity;\n" + string(migration))
+		return err
+	}))
+	assert.Equal(t, kept, activityRows(t, db), "the same as after an update")
+}
+
+func TestQuarters(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	at := start.Add(10 * time.Minute)
+	h := newHistory("/home/dev/shop", at).prompt("a").
+		step(agentlog.Answer, "claude-opus-5-6", 10*time.Minute, func(step *agentlog.Step) { step.Tokens.Output = 100 }).
+		step(agentlog.Tool, "Read", 20*time.Minute, nil).
+		answer(7).answer(8)
+	store(t, db, mainFile("busy"), &h.Batch)
+	store(t, db, mainFile("asked"), &newHistory("/home/dev/blog", at).prompt("b").Batch)
+
+	quarters, err := db.Quarters(ctx, &Filter{})
+	require.NoError(t, err)
+	type row struct {
+		session, model string
+		at             time.Time
+		output         int64
+	}
+	rows := func(quarters []Quarter) (rows []row) {
+		for _, q := range quarters {
+			rows = append(rows, row{q.Session.ID, q.Model, q.At, q.Tokens.Output})
+		}
+		return rows
+	}
+	assert.ElementsMatch(t, []row{
+		{"busy", "claude-opus-5-6", start, 100},
+		{"busy", "", start.Add(15 * time.Minute), 0},
+		{"busy", "", start, 0},
+		{"busy", "model", start.Add(30 * time.Minute), 15},
+		{"asked", "", start, 0},
+	}, rows(quarters), "also a session with only a prompt")
+
+	late, err := db.Quarters(ctx, &Filter{From: start.Add(31 * time.Minute)})
+	require.NoError(t, err)
+	assert.Equal(t, []row{{"busy", "model", start.Add(30 * time.Minute), 15}}, rows(late), "the quarter in which the period starts is in it")
+	assert.Equal(t, int64(2), late[0].Spent.Unpriced)
+	early, err := db.Quarters(ctx, &Filter{To: start.Add(30 * time.Minute)})
+	require.NoError(t, err)
+	assert.Len(t, early, 4, "the one in which it ends is not")
+
+	for _, filter := range []Filter{{Agents: []agentlog.Agent{agentlog.Codex}}, {Machines: []string{"other"}}, {Projects: []string{NoProject}}} {
+		none, err := db.Quarters(ctx, &filter)
+		require.NoError(t, err)
+		assert.Empty(t, none, filter)
+	}
+
+	uses, err := db.FirstUses(ctx, &Filter{From: time.Now()})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]time.Time{"claude-opus-5-6": at, "model": at.Add(30 * time.Minute)}, uses, "whatever the period is")
+
+	for name, query := range map[string]*SessionQuery{
+		"used":            {Model: "model"},
+		"not in this day": {Model: "model", Filter: Filter{From: start.AddDate(0, 0, 1)}},
+		"nowhere":         {Model: "claude-haiku-5-5"},
+	} {
+		query.Limit = 10
+		page, err := db.Sessions(ctx, query)
+		require.NoError(t, err)
+		assert.Equal(t, name == "used", len(page.Sessions) == 1, name)
+	}
+
+	assertActivity(t, db)
+	require.NoError(t, db.DeleteSession(ctx, "busy"))
+	assert.Len(t, activityRows(t, db), 1)
+}
