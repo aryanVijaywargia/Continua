@@ -145,6 +145,7 @@ func TestSummarize(t *testing.T) {
 		"an unverified citation, citations required": {report{Require: "citations", Results: results(30, 30, "trace:b")}, false},
 		"an unfinished run, citations required":      {report{Require: "citations", Results: unfinished(results(10, 30))}, false},
 		"nothing required":                           {report{Require: "none", Results: results(0, 30, "trace:b")}, true},
+		"no answer at all, nothing required":         {report{Require: "none", Results: []result{{answer: answer{Status: "error"}}}}, false},
 		"a smoke run":                                {report{Smoke: true, Results: results(0, 30)}, true},
 		"a smoke run, unverified":                    {report{Smoke: true, Results: results(0, 30, "trace:b")}, false},
 	} {

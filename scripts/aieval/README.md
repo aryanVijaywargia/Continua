@@ -94,7 +94,7 @@ a server and does not change the status.
 |---|---|---|
 | Hosted model | `hosted/report.md`, `report.json` | 80 % of the answers correct, and zero unverified citations shown as evidence |
 | Ollama, only with `AI_GATE_OLLAMA_MODEL` | `ollama/report.md` | Zero unverified citations shown as evidence, and no unfinished run. A run that ends at a limit shows no citation, so it would pass the citation check untested: it counts as not answered, and fails the step. The score is a record, with no mark |
-| Claude Code over MCP | `claude-code/report.md` | Nothing: a record of how a client agent does with the MCP tools |
+| Claude Code over MCP | `claude-code/report.md` | One finished answer or more. The rest is a record of how a client agent does with the MCP tools. No answer at all, as when `claude` is not signed in, fails the step |
 | Resources | `resources-sqlite.md`, `resources-postgres.md` | Each row of the "AI release gate" table: idle memory at most 45 MB, no idle AI SQL, ingest at least 10,000 spans/s, also with semantic search on |
 
 The pass marks are constants in `score.go` and `scripts/measure/ai.go`. They were

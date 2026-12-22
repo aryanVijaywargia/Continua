@@ -107,7 +107,8 @@ func (cl *claudeClient) ask(ctx context.Context, q *question) (answer, error) {
 
 	a, err := cl.demo.readStream(stdout)
 	if err = errors.Join(err, cmd.Wait()); err != nil {
-		return answer{}, fmt.Errorf("claude: %w: %s", err, stderr.String())
+		// Claude Code writes the reason, such as a failed sign-in, as its result.
+		return answer{}, fmt.Errorf("claude: %w: %s %s", err, a.Text, stderr.String())
 	}
 	return a, nil
 }
