@@ -4736,6 +4736,14 @@ paths:
         - $ref: '#/components/parameters/CodingMachines'
         - $ref: '#/components/parameters/CodingFrom'
         - $ref: '#/components/parameters/CodingTo'
+        - name: claims
+          in: query
+          description: |
+            With false, the answer has no `claims` and no `claim_total`, and does not wait for
+            them. The first time they can take many times longer than all the numbers.
+          schema:
+            type: boolean
+            default: true
       responses:
         '200':
           description: The overview
@@ -12158,7 +12166,10 @@ components:
       type: object
       required:
         - findings
+        - outdated
       properties:
+        outdated:
+          $ref: '#/components/schemas/CodingOutdated'
         findings:
           type: array
           items:
@@ -12257,8 +12268,6 @@ components:
         - wrong
         - spent
         - weeks
-        - claims
-        - claim_total
         - not_covered
       properties:
         done:
@@ -12623,12 +12632,20 @@ components:
         at:
           type: string
           format: date-time
+    CodingOutdated:
+      type: boolean
+      description: |
+        True when the agents did something since Continua last searched all sessions. The list is
+        from before that, and the server searches again on its own, so ask again after some seconds.
     CodingClaimList:
       type: object
       required:
         - claims
         - total
+        - outdated
       properties:
+        outdated:
+          $ref: '#/components/schemas/CodingOutdated'
         claims:
           type: array
           items:

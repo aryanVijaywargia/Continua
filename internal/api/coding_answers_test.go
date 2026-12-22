@@ -46,7 +46,8 @@ func TestCodingAnswers(t *testing.T) {
 
 	list := getCoding[CodingClaimList](t, router, "/api/coding/claims")
 	assert.Equal(t, 1, list.Total)
-	require.Equal(t, overview.Claims, list.Claims)
+	assert.Equal(t, 1, *overview.ClaimTotal)
+	require.Equal(t, *overview.Claims, list.Claims)
 	claim := list.Claims[0]
 	assert.Equal(t, CodingClaimKindUnmarkedFailures, claim.Kind)
 	assert.Equal(t, "`go test` failed 3 times, and the shell reported no error for 3 of them, in 3 of the 3 sessions that ran it.", claim.Says)
@@ -75,6 +76,32 @@ func TestCodingAnswers(t *testing.T) {
 	})
 	assert.False(t, empty.Previous.To.After(at.Add(time.Hour)))
 	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, "/api/coding/claims/claim_gone", "").Code)
+}
+
+// A page gets the numbers at once, and what the search found before while the search goes on.
+func TestCodingAnswers_WaitForNoSearch(t *testing.T) {
+	router, section := newCodingRouter(t)
+	for _, id := range []string{"s1", "s2", "s3"} {
+		storeCodingSession(t, section, id)
+	}
+	numbers := getCoding[CodingOverview](t, router, "/api/coding/overview?claims=false")
+	assert.Nil(t, numbers.Claims)
+	assert.Nil(t, numbers.ClaimTotal)
+	whole := getCoding[CodingOverview](t, router, "/api/coding/overview?claims=true")
+	assert.NotNil(t, whole.Claims)
+	assert.Equal(t, numbers.Done, whole.Done)
+	assert.Equal(t, numbers.Wrong, whole.Wrong)
+
+	before := getCoding[CodingClaimList](t, router, "/api/coding/claims")
+	assert.False(t, before.Outdated)
+	assert.False(t, getCoding[CodingFindingList](t, router, "/api/coding/findings").Outdated)
+
+	importCodingSession(t, section, "s4")
+	after := getCoding[CodingClaimList](t, router, "/api/coding/claims")
+	assert.True(t, after.Outdated)
+	assert.Equal(t, before.Claims, after.Claims)
+	assert.True(t, getCoding[CodingFindingList](t, router, "/api/coding/findings").Outdated)
+	assert.Equal(t, 4, getCoding[CodingOverview](t, router, "/api/coding/overview?claims=false").Done.Total.Sessions)
 }
 
 func TestCodingClaim_SameChange(t *testing.T) {

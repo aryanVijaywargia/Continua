@@ -17,9 +17,6 @@ type Activity struct {
 	Sessions []*Session
 	Slots    []Slot
 	Spans    []Span
-	// FirstUse says when each model first answered in the projects of the filter, with its agents
-	// and on its machines. The period does not count, so a model of last year is not new.
-	FirstUse map[string]time.Time
 }
 
 // Slot is what a session did in a minute, from the first step in it. Model is "" for what is no
@@ -49,14 +46,9 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 	if err != nil {
 		return nil, err
 	}
-	activity := &Activity{FirstUse: map[string]time.Time{}}
-	var anyTime []int64
+	activity := &Activity{}
 	for i := range all {
-		s := &all[i]
-		if filter.hasProject(s) && filter.hasAgent(s) && filter.hasMachine(s) {
-			anyTime = append(anyTime, s.row.ID)
-		}
-		if picked[s.row.ID] != nil {
+		if s := &all[i]; picked[s.row.ID] != nil {
 			activity.Sessions = append(activity.Sessions, s)
 		}
 	}
@@ -107,16 +99,33 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 			}
 		}
 	}
-	models, err := inParts(ctx, "first uses of the models", anyTime, db.q.ListFirstModelUses)
+	return activity, nil
+}
+
+// FirstUses says when each model first answered in the projects of the filter, with its agents and
+// on its machines. The period does not count, so a model of last year is not new.
+func (db *DB) FirstUses(ctx context.Context, filter *Filter) (map[string]time.Time, error) {
+	all, err := db.allSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range models {
-		if first, ok := activity.FirstUse[row.Name]; !ok || timeOf(row.FirstAt).Before(first) {
-			activity.FirstUse[row.Name] = timeOf(row.FirstAt)
+	var sessions []int64
+	for i := range all {
+		if s := &all[i]; filter.hasProject(s) && filter.hasAgent(s) && filter.hasMachine(s) {
+			sessions = append(sessions, s.row.ID)
 		}
 	}
-	return activity, nil
+	models, err := inParts(ctx, "first uses of the models", sessions, db.q.ListFirstModelUses)
+	if err != nil {
+		return nil, err
+	}
+	first := map[string]time.Time{}
+	for _, row := range models {
+		if at, ok := first[row.Name]; !ok || timeOf(row.FirstAt).Before(at) {
+			first[row.Name] = timeOf(row.FirstAt)
+		}
+	}
+	return first, nil
 }
 
 // Count is how many sessions a filter picks, and how many of them have a problem.

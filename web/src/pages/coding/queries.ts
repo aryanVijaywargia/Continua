@@ -30,6 +30,10 @@ const IMPORT_POLL_MS = 1000;
 /** How often an open page looks for what the agents did meanwhile. */
 const LIVE_POLL_MS = 5000;
 export const LIST_POLL_MS = 15_000;
+/** How soon to ask again while the server still searches what the agents did last. */
+const SEARCH_POLL_MS = 4000;
+/** A page that opens this soon after another one takes the same answers. */
+const FRESH_MS = 5000;
 const SESSION_PAGE_SIZE = 50;
 const STEP_PAGE_SIZE = 200;
 const FINDING_CASES = 200;
@@ -79,6 +83,7 @@ export function useCodingFacets() {
   return useQuery({
     queryKey: [...CODING_KEY, 'facets'],
     queryFn: async () => (await api.listSessions({ limit: 1 })).facets,
+    staleTime: FRESH_MS,
     refetchInterval: LIST_POLL_MS,
   });
 }
@@ -100,6 +105,7 @@ export function useCodingOverview(query: CodingFilter) {
   return useQuery({
     queryKey: [...CODING_KEY, 'overview', query],
     queryFn: () => api.getOverview(query),
+    staleTime: FRESH_MS,
     refetchInterval: LIST_POLL_MS,
   });
 }
@@ -115,6 +121,10 @@ export function useSomeCodingSessions(query: CodingSessionsQuery, enabled = true
   });
 }
 
+/** The list is from before the last things that the agents did until the server says otherwise. */
+const whileOutdated = ({ state }: { state: { data?: { outdated: boolean } } }) =>
+  state.data?.outdated ? SEARCH_POLL_MS : false;
+
 /** The most that the server gives. */
 const CLAIMS = 200;
 
@@ -127,6 +137,8 @@ export function useCodingClaims(query: CodingFilter, decided = false) {
   return useQuery({
     queryKey: [...CODING_KEY, 'claims', query, decided],
     queryFn: () => api.listClaims({ ...query, grouped: true, decided, limit: CLAIMS }),
+    staleTime: FRESH_MS,
+    refetchInterval: whileOutdated,
   });
 }
 
@@ -215,6 +227,8 @@ export function useCodingFindings(query: CodingFilter = {}) {
   return useQuery({
     queryKey: [...CODING_KEY, 'findings', query],
     queryFn: () => api.listFindings(query),
+    staleTime: FRESH_MS,
+    refetchInterval: whileOutdated,
   });
 }
 
@@ -256,6 +270,7 @@ export function useCodingExtensions(query: CodingFilter) {
   return useQuery({
     queryKey: [...CODING_KEY, 'extensions', query],
     queryFn: () => api.listExtensions(query),
+    staleTime: FRESH_MS,
   });
 }
 
@@ -365,7 +380,9 @@ export const useDeleteCodingSession = () =>
 function showDecision(client: QueryClient, { ids, reason, skill, state }: CodingDecisionRequest) {
   const decided_at = state === 'open' ? undefined : new Date().toISOString();
   const decided = (finding: CodingFinding): CodingFinding =>
-    ids.includes(finding.id) ? { ...finding, decision: { state, reason, skill, decided_at } } : finding;
+    ids.includes(finding.id)
+      ? { ...finding, decision: { state, reason, skill, decided_at } }
+      : finding;
   client.setQueriesData<CodingFindingList>(
     { queryKey: [...CODING_KEY, 'findings'] },
     (list) => list && { ...list, findings: list.findings.map(decided) }

@@ -43,7 +43,7 @@ func TestProjectAt(t *testing.T) {
 	assert.Equal(t, root+"/shop", project.Path)
 	// The folder that sessions were in is gone, and its project is still known.
 	require.NoError(t, os.RemoveAll(root+"/shop"))
-	db.folders = folders{}
+	db.folders = &folders{}
 	project, err = db.ProjectAt(ctx, root+"/shop/web")
 	require.NoError(t, err)
 	assert.Equal(t, "shop", project.Name)
@@ -163,12 +163,12 @@ func TestProjectAt_AnotherRepository(t *testing.T) {
 	writeTree(t, root, map[string]string{"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix"})
 	storeIn(t, db, "fix", root+"/shop-fix", start)
 	require.NoError(t, os.RemoveAll(root+"/shop-fix"))
-	db.folders = folders{}
+	db.folders = &folders{}
 	project, err := db.ProjectAt(ctx, root+"/shop-fix")
 	require.NoError(t, err)
 	assert.Equal(t, "shop", project.Name)
 	writeTree(t, root, map[string]string{"shop-fix/.git/": ""})
-	db.folders = folders{}
+	db.folders = &folders{}
 	_, err = db.ProjectAt(ctx, root+"/shop-fix")
 	require.ErrorIs(t, err, ErrNotFound)
 }

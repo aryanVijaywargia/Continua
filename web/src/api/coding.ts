@@ -122,6 +122,7 @@ export interface CodingApi {
   listSteps(sessionId: string, query: CodingStepsQuery): Promise<CodingStepList>;
   getStepText(id: string): Promise<CodingStepText>;
   getRequestText(id: string): Promise<CodingText>;
+  /** The numbers without the claims. `listClaims` has those, because they can take much longer. */
   getOverview(query: CodingFilter): Promise<CodingOverview>;
   listClaims(query: CodingClaimsQuery): Promise<CodingClaimList>;
   listFindings(query: CodingFilter): Promise<CodingFindingList>;
@@ -166,7 +167,7 @@ export const codingServerApi: CodingApi = {
   listSteps: (session, query) => get(`sessions/${id(session)}/steps`, query),
   getStepText: (step) => get(`steps/${id(step)}/text`),
   getRequestText: (request) => get(`requests/${id(request)}/text`),
-  getOverview: (query) => get('overview', query),
+  getOverview: (query) => get('overview', { ...query, claims: false }),
   listClaims: (query) => get('claims', query),
   listFindings: (query) => get('findings', query),
   getFinding: (finding, query) => get(`findings/${id(finding)}`, query),

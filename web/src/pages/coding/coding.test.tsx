@@ -39,7 +39,7 @@ function open(path: string, api: CodingApi = createSampleApi()) {
       <>
         <Route path="/" element={<StartPage />} />
         <Route path="/traces" element={<p>The traces</p>} />
-        {codingRoutes}
+        <Route path="/agents">{codingRoutes}</Route>
       </>
     ),
     { initialEntries: [path] }
@@ -113,6 +113,57 @@ describe('the first visit', () => {
 });
 
 describe('Home', () => {
+  const never = () => new Promise<never>(() => {});
+
+  it('shows the numbers while the search for suggestions still runs', async () => {
+    const api = createSampleApi();
+    api.listClaims = never;
+    api.listFindings = never;
+    open('/agents', api);
+    expect(await screen.findByText(/your agents worked in \d+ sessions/)).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Pick a question' })).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing to change right now/)).not.toBeInTheDocument();
+  });
+
+  it('shows what to do next while the numbers are still counted', async () => {
+    const api = createSampleApi();
+    api.getOverview = never;
+    open('/agents', api);
+    const next = await screen.findByRole('region', { name: 'Do next, to make your setup better' });
+    expect(await within(next).findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
+    expect(screen.queryByText(/your agents/)).not.toBeInTheDocument();
+  });
+
+  it('shows the frame before anything is known', () => {
+    const api = createSampleApi();
+    api.getStatus = never;
+    open('/agents', api);
+    expect(screen.getByRole('main')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('link', { name: /Continua Coding agents/ })).toBeInTheDocument();
+  });
+
+  it('asks again for suggestions that are from before the last work of an agent', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = createSampleApi();
+      const list = await api.listClaims({ grouped: true });
+      const listClaims = vi
+        .spyOn(api, 'listClaims')
+        .mockResolvedValueOnce({ claims: [], total: 0, outdated: true })
+        .mockResolvedValue(list);
+      keepView({ advanced: false, period: 'all' });
+      open('/agents', api);
+      expect(await screen.findByText(/Nothing to change right now/)).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
+      const asked = listClaims.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(listClaims.mock.calls.length).toBe(asked);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says when Continua can read another agent that the person has', async () => {
     const api = createSampleApi();
     const getStatus = api.getStatus.bind(api);
@@ -207,7 +258,9 @@ describe('Home', () => {
     const { router, user } = open('/agents');
     const next = await screen.findByRole('region', { name: /Do next/ });
     expect(
-      within(next).getByText('go test failed 18 times, and the agent got no error for 11 of them')
+      await within(next).findByText(
+        'go test failed 18 times, and the agent got no error for 11 of them'
+      )
     ).toBeVisible();
     await user.click(within(next).getByRole('link', { name: 'All 7 suggestions' }));
     expect(router.state.location.pathname).toBe(PATHS.suggestions);
@@ -884,7 +937,7 @@ describe('the suggestions', () => {
       'The MCP server `tracker` failed 6 of 8 times, in 3 of the 5 sessions that used it.';
     vi.spyOn(api, 'listClaims').mockImplementation(async ({ decided }) =>
       decided
-        ? { claims: [], total: 0 }
+        ? { claims: [], total: 0, outdated: false }
         : {
             claims: [
               ...claims,
@@ -898,6 +951,7 @@ describe('the suggestions', () => {
               },
             ],
             total: total + 1,
+            outdated: false,
           }
     );
     open(PATHS.suggestions, api);
@@ -944,6 +998,7 @@ describe('the suggestions', () => {
           },
         ],
         total: 1,
+        outdated: false,
       });
       return {
         api,

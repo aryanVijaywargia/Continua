@@ -89,7 +89,8 @@ type Update struct {
 // runs fn in one transaction that changes what is stored of source, and then computes
 // the owners and the totals of the sessions that this touches.
 func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Update) error) error {
-	return db.write(ctx, func(q *codingsqlite.Queries) error {
+	var moved bool
+	err := db.add(ctx, func(q *codingsqlite.Queries) error {
 		settings, err := q.GetSettings(ctx)
 		if err != nil {
 			return fmt.Errorf("read the settings: %w", err)
@@ -105,7 +106,7 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 		}
 		u := &Update{
 			ctx: ctx, q: q, hide: settings.HideText == 1, expired: expiry(settings.KeepTextDays, time.Now()),
-			from: source, folders: &db.folders, messages: map[string]int64{},
+			from: source, folders: db.folders, messages: map[string]int64{},
 		}
 		if err := u.open(); err != nil {
 			return fmt.Errorf("open a history file: %w", err)
@@ -116,8 +117,13 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 		if err := u.finish(); err != nil {
 			return fmt.Errorf("compute the totals: %w", err)
 		}
+		moved = u.moved
 		return nil
 	})
+	if moved {
+		db.found.drop() // A step can get the id of one that is gone.
+	}
+	return err
 }
 
 // open finds the rows of the file and of its session, and creates them for a new one.

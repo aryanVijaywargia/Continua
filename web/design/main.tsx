@@ -23,7 +23,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             projects and numbers are invented to show the design.
           </p>
           <Routes>
-            {codingRoutes}
+            <Route path="/agents">{codingRoutes}</Route>
             <Route
               path="*"
               element={

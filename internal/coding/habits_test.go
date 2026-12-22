@@ -176,7 +176,7 @@ func TestHabits_OfAFolderThatGetsAProject(t *testing.T) {
 	before := theHabit(t, db, HabitFailing)
 	rejected(t, db, before.ID)
 	writeTree(t, root, map[string]string{"shop/.git/": ""})
-	db.folders = folders{}
+	db.folders = &folders{}
 	require.NoError(t, db.FindProjects(ctx))
 	after := theHabit(t, db, HabitFailing)
 	assert.NotEqual(t, before.ID, after.ID)

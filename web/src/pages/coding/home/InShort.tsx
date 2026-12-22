@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingOverview } from '../../../api/coding';
 import { Label, Planned, Sentence } from '../kit';
-import { useSomeCodingSessions } from '../queries';
+import { useCodingClaims, useSomeCodingSessions } from '../queries';
 import { useCodingView, type Period } from '../view';
 import {
   longDuration,
@@ -24,11 +24,15 @@ const OPENINGS: Record<Period, string> = {
 
 /** The numbers of the period as a few sentences, each with a way to what shows it. */
 export function InShort({ overview }: { overview: CodingOverview }) {
-  const { period } = useCodingView();
-  const { claims, done, previous, wrong } = overview;
+  const { period, query } = useCodingView();
+  // Its sentence comes last, so the numbers do not wait for it.
+  const { data: seen } = useCodingClaims(query);
+  const { done, previous, wrong } = overview;
   const { active_ms, sessions } = done.total;
   const kind = problemsByCount(wrong.kinds)[0]?.kind;
-  const claim = claims.find(({ proof, still_true }) => proof.length > 0 && still_true !== 'no');
+  const claim = seen?.claims.find(
+    ({ proof, still_true }) => proof.length > 0 && still_true !== 'no'
+  );
   const before = BEFORE[period];
 
   return (

@@ -36,6 +36,9 @@ import (
 // SchemaComponent names the tables of this package in schema_versions.
 const SchemaComponent = "coding"
 
+// idleSearch is how long the connections of the search stay open without one: they hold memory.
+const idleSearch = time.Minute
+
 // DB is the open file.
 type DB struct {
 	path string
@@ -43,19 +46,28 @@ type DB struct {
 	// q runs the reads on the read pool, and writeQ holds each query prepared on the write
 	// connection.
 	q, writeQ *codingsqlite.Queries
-	found     foundCache
+	// search is the pool for the search of findings and habits. It takes all connections of a pool
+	// for a while, and no page should wait for that. It is nil for a file that is open for reads only.
+	search   *sql.DB
+	found    *foundCache
+	sessions *sessionsCache
 	// only is the project whose findings and habits are looked for, or "" for all.
 	only    string
-	folders folders
+	folders *folders
+	// quick is true for what Quick returned.
+	quick bool
+	// background is nil for a file that is open for reads only.
+	background *background
 }
 
 // Open opens the file at path, and creates it when it does not exist. It finishes a removal
 // of text that a crash interrupted.
 func Open(ctx context.Context, path string) (*DB, error) {
-	db := &DB{path: path}
+	db := &DB{path: path, found: &foundCache{}, sessions: &sessionsCache{}, folders: &folders{}, background: newBackground()}
 	file, err := sqlite.OpenFile(ctx, path, sqlite.Component{
 		Name:       SchemaComponent,
 		Migrations: codingschema.Migrations,
+		MapReads:   true,
 		Prepare: func(ctx context.Context, write *sql.DB) (io.Closer, error) {
 			var err error
 			db.writeQ, err = codingsqlite.Prepare(ctx, write)
@@ -66,6 +78,10 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		return nil, err
 	}
 	db.file, db.q = file, codingsqlite.New(file.ReadDB())
+	if db.search, err = file.MoreReads(); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	db.search.SetConnMaxIdleTime(idleSearch)
 	if err := errors.Join(db.nameMachine(ctx), db.finishRemoval(ctx)); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
@@ -117,14 +133,14 @@ func StoredBefore(ctx context.Context, path string) (settings Settings, sessions
 }
 
 func openReadOnly(ctx context.Context, path string, setup ...string) (*DB, error) {
-	file, err := sqlite.OpenFileReadOnly(ctx, path, sqlite.Component{Name: SchemaComponent, Migrations: codingschema.Migrations}, setup...)
+	file, err := sqlite.OpenFileReadOnly(ctx, path, sqlite.Component{Name: SchemaComponent, Migrations: codingschema.Migrations, MapReads: true}, setup...)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNoConsent
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB())}, nil
+	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB()), found: &foundCache{}, folders: &folders{}}, nil
 }
 
 // nameMachine gives the machine that Continua runs on the name of its host.
@@ -148,14 +164,33 @@ func (db *DB) nameMachine(ctx context.Context) error {
 func (db *DB) Only(project string) { db.only = project }
 
 // Close closes the file.
-func (db *DB) Close() error { return db.file.Close() }
+func (db *DB) Close() error {
+	if db.background != nil {
+		db.background.close()
+	}
+	var err error
+	if db.search != nil {
+		err = db.search.Close()
+	}
+	return errors.Join(err, db.file.Close())
+}
 
-// write runs fn in one write transaction.
+// write runs fn in one write transaction. Nobody gets what was found before it.
 func (db *DB) write(ctx context.Context, fn func(*codingsqlite.Queries) error) error {
+	defer db.found.drop()
+	return db.inTx(ctx, fn)
+}
+
+// add is write for what an agent did: what was found before it stays good enough to look at.
+func (db *DB) add(ctx context.Context, fn func(*codingsqlite.Queries) error) error {
+	defer db.found.outdate()
+	return db.inTx(ctx, fn)
+}
+
+func (db *DB) inTx(ctx context.Context, fn func(*codingsqlite.Queries) error) error {
 	if db.writeQ == nil {
 		return sqlite.ErrReadOnly
 	}
-	defer db.found.drop()
 	return db.file.WithSQLTx(ctx, func(tx *sql.Tx) error { return fn(db.writeQ.WithTx(tx)) })
 }
 

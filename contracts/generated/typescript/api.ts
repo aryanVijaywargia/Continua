@@ -6244,6 +6244,7 @@ export interface components {
             unknown: number;
         };
         CodingFindingList: {
+            outdated: components["schemas"]["CodingOutdated"];
             findings: components["schemas"]["CodingFinding"][];
         };
         CodingFindingDetail: {
@@ -6312,9 +6313,9 @@ export interface components {
              *      */
             weeks: components["schemas"]["CodingWeek"][];
             /** @description The first claims, as `/api/coding/claims` returns them with `grouped` */
-            claims: components["schemas"]["CodingClaim"][];
+            claims?: components["schemas"]["CodingClaim"][];
             /** @description How many claims there are when they are `grouped` */
-            claim_total: number;
+            claim_total?: number;
             /** @description What the numbers leave out, in plain sentences */
             not_covered: string[];
             /**
@@ -6482,7 +6483,12 @@ export interface components {
             /** Format: date-time */
             at: string;
         };
+        /** @description True when the agents did something since Continua last searched all sessions. The list is
+         *     from before that, and the server searches again on its own, so ask again after some seconds.
+         *      */
+        CodingOutdated: boolean;
         CodingClaimList: {
+            outdated: components["schemas"]["CodingOutdated"];
             claims: components["schemas"]["CodingClaim"][];
             /** @description How many claims match, also those after `limit` */
             total: number;
@@ -11156,6 +11162,10 @@ export interface operations {
                  *     `from` in the time between them
                  *      */
                 to?: components["parameters"]["CodingTo"];
+                /** @description With false, the answer has no `claims` and no `claim_total`, and does not wait for
+                 *     them. The first time they can take many times longer than all the numbers.
+                 *      */
+                claims?: boolean;
             };
             header?: never;
             path?: never;

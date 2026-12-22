@@ -130,7 +130,7 @@ func (db *DB) Decide(ctx context.Context, ids []string, decision *Decision) erro
 		db.found.drop() // The commit can be done all the same.
 		return fmt.Errorf("store the decision: %w", err)
 	}
-	db.found.decided(ids, made)
+	db.found.change(func(found foundAll) (foundAll, bool) { return found.decided(ids, made) })
 	return nil
 }
 
@@ -144,11 +144,21 @@ func (db *DB) Review(ctx context.Context, id string, review Review) (*Finding, e
 	row := codingsqlite.SetReviewParams{
 		Finding: id, Kind: string(f.Kind), Verdict: orNull(review.Verdict), ReviewReason: orNull(cleanReason(review.Reason)),
 	}
-	err = db.write(ctx, func(q *codingsqlite.Queries) error {
+	db.found.deciding.Lock()
+	defer db.found.deciding.Unlock()
+	err = db.inTx(ctx, func(q *codingsqlite.Queries) error {
 		return errors.Join(moveAnswer(ctx, q, id, f.answeredAs), q.SetReview(ctx, row))
 	})
+	var trial map[FindingKind]bool
+	if err == nil {
+		_, trial, err = db.answers(ctx)
+	}
 	if err != nil {
+		db.found.drop() // The commit can be done all the same.
 		return nil, fmt.Errorf("store the review: %w", err)
 	}
+	db.found.change(func(found foundAll) (foundAll, bool) {
+		return found.reviewed(id, Review{Verdict: deref(row.Verdict), Reason: deref(row.ReviewReason)}, trial), true
+	})
 	return db.Finding(ctx, id)
 }

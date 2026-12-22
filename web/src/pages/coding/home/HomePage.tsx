@@ -41,40 +41,51 @@ export function HomePage() {
             </Link>
           </p>
         ))}
-      {overview ? (
-        <HomeContent overview={overview} />
-      ) : overviewQuery.isError ? (
+      {overviewQuery.isError && !overview ? (
         <LoadError
           title="Could not count your sessions."
           error={overviewQuery.error}
           onRetry={() => void overviewQuery.refetch()}
           retrying={overviewQuery.isFetching}
         />
-      ) : (
-        <div className="mt-6 space-y-6" aria-hidden="true">
-          <Waiting className="h-[220px]" />
-          <Waiting className="h-[150px]" />
-          <Waiting className="h-[240px]" />
+      ) : null}
+      {/* What to do next has its own requests, and no part waits for another. */}
+      <div className="mt-5 grid gap-x-[52px] gap-y-7 border-b border-line pb-7 lg:grid-cols-2">
+        <div className="min-w-0">
+          {overview ? (
+            <>
+              <InShort overview={overview} />
+              <Weeks overview={overview} />
+            </>
+          ) : overviewQuery.isPending ? (
+            <>
+              <Waiting className="h-[132px]" />
+              <Waiting className="mt-6 h-[128px]" />
+            </>
+          ) : null}
         </div>
-      )}
+        <DoNext weeks={overview?.weeks} />
+      </div>
+      {overview ? (
+        <LookCloser overview={overview} />
+      ) : overviewQuery.isPending ? (
+        <>
+          <Waiting className="mt-6 h-[176px]" />
+          <Waiting className="mt-7 h-[240px]" />
+        </>
+      ) : null}
       <ConnectCard />
     </div>
   );
 }
 
-function HomeContent({ overview }: { overview: CodingOverview }) {
+/** The three questions, and the long answer to the picked one. */
+function LookCloser({ overview }: { overview: CodingOverview }) {
   const [search, setSearch] = useSearchParams();
   const question = readQuestion(search);
   const Answer = { done: Activity, wrong: Problems, cost: Cost }[question];
   return (
     <>
-      <div className="mt-5 grid gap-x-[52px] gap-y-7 border-b border-line pb-7 lg:grid-cols-2">
-        <div className="min-w-0">
-          <InShort overview={overview} />
-          <Weeks overview={overview} />
-        </div>
-        <DoNext overview={overview} />
-      </div>
       {overview.done.total.sessions === 0 ? (
         <p className="mt-7 text-fg-2">
           No sessions here. Choose a longer period at the top, or more projects.

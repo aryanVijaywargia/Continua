@@ -21,11 +21,20 @@ func (s *Server) GetCodingOverview(w http.ResponseWriter, r *http.Request, param
 	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
-		overview, err := answers.Summarize(r.Context(), db, &filter)
+		answer, withClaims := answers.Summarize, params.Claims == nil || *params.Claims
+		if !withClaims {
+			answer = answers.Count
+		}
+		overview, err := answer(r.Context(), db, &filter)
 		if err != nil {
 			return nil, err
 		}
-		return codingOverview(overview), nil
+		mapped := codingOverview(overview)
+		if withClaims {
+			claims := mapAll(overview.Claims, codingClaim)
+			mapped.Claims, mapped.ClaimTotal = &claims, &overview.ClaimTotal
+		}
+		return mapped, nil
 	})
 }
 
@@ -39,6 +48,7 @@ func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
 		kinds := mapAll(valueOf(params.Kind), func(kind *CodingClaimKind) string { return string(*kind) })
+		outdated := db.IsOutdated()
 		var claims []answers.Claim
 		var err error
 		if valueOf(params.Decided) {
@@ -53,7 +63,7 @@ func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params
 			claims = answers.Grouped(claims)
 		}
 		limit := int(normalizeLimit(params.Limit, defaultCodingClaims, maxCodingClaims))
-		return CodingClaimList{Claims: mapAll(claims[:min(limit, len(claims))], codingClaim), Total: len(claims)}, nil
+		return CodingClaimList{Claims: mapAll(claims[:min(limit, len(claims))], codingClaim), Total: len(claims), Outdated: outdated}, nil
 	})
 }
 
@@ -98,7 +108,6 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 				}),
 			}
 		}),
-		Claims: mapAll(overview.Claims, codingClaim), ClaimTotal: overview.ClaimTotal,
 		NotCovered: append([]string{}, overview.NotCovered...), ReadUpTo: present(overview.ReadUpTo),
 	}
 	mapped.Wrong.Sessions = overview.Total.WithProblems

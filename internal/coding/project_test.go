@@ -174,7 +174,7 @@ func TestSessions_OfAProject(t *testing.T) {
 	// A folder that is gone stays in the project that it had, and one that was never seen is
 	// its own.
 	require.NoError(t, os.RemoveAll(shop+"-fix"))
-	db.folders = folders{}
+	db.folders = &folders{}
 	storeIn(t, db, "later", shop+"-fix", start.Add(5*time.Minute))
 	storeIn(t, db, "never", shop+"-other", start.Add(6*time.Minute))
 	projects := projectsOf(t, db)
@@ -183,7 +183,7 @@ func TestSessions_OfAProject(t *testing.T) {
 
 	// Text that was hidden comes back from the histories, also without the folders.
 	require.NoError(t, os.RemoveAll(shop))
-	db.folders = folders{}
+	db.folders = &folders{}
 	require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error { return q.HideRepositories(ctx) }))
 	storeIn(t, db, "later", shop+"-fix", start.Add(5*time.Minute))
 	assert.Equal(t, shop+"-fix", projectsOf(t, db)["later"])
@@ -213,19 +213,19 @@ func TestSessions_AProjectThatMoves(t *testing.T) {
 	assert.Equal(t, map[string]string{"web": mono + "/shop/web"}, projectsOf(t, db))
 
 	writeTree(t, root, map[string]string{"mono/shop/.git/": ""})
-	db.folders = folders{}
+	db.folders = &folders{}
 	require.NoError(t, db.FindProjects(ctx))
 	assert.Equal(t, map[string]string{"web": mono + "/shop"}, projectsOf(t, db))
 
 	require.NoError(t, os.Rename(mono+"/shop/.git", mono+"/.git"))
-	db.folders = folders{}
+	db.folders = &folders{}
 	storeIn(t, db, "shop", mono+"/shop", start.Add(time.Minute))
 	assert.Equal(t, map[string]string{"web": mono, "shop": mono}, projectsOf(t, db))
 	require.NoError(t, db.DeleteSession(ctx, "shop"))
 	assert.Equal(t, map[string]string{"web": mono}, projectsOf(t, db))
 
 	t.Setenv("HOME", mono)
-	db.folders = folders{}
+	db.folders = &folders{}
 	require.NoError(t, db.FindProjects(ctx))
 	assert.Equal(t, map[string]string{"web": mono + "/shop/web"}, projectsOf(t, db), "what is in the home folder is no part of it")
 }
@@ -243,13 +243,13 @@ func TestSessions_AFolderThatIsSomethingElseNow(t *testing.T) {
 	require.Equal(t, want, projectsOf(t, db))
 
 	writeTree(t, root, map[string]string{"fix/.git": "gitdir: ../blog/.git/worktrees/fix", "shop/docs/.git/": ""})
-	db.folders = folders{}
+	db.folders = &folders{}
 	require.NoError(t, db.FindProjects(ctx))
 	assert.Equal(t, want, projectsOf(t, db))
 
 	// A repository that was made by mistake holds nothing back.
 	require.NoError(t, os.RemoveAll(root+"/shop/.git"))
-	db.folders = folders{}
+	db.folders = &folders{}
 	require.NoError(t, db.FindProjects(ctx))
 	assert.Equal(t, map[string]string{"fix": root + "/shop", "docs": root + "/shop/docs"}, projectsOf(t, db))
 }
@@ -259,7 +259,7 @@ func TestFindProjects_BringsNoOldPathBack(t *testing.T) {
 	writeTree(t, root, map[string]string{"shop/web/": ""})
 	storeIn(t, db, "web", root+"/shop/web", time.Now())
 	writeTree(t, root, map[string]string{"shop/.git/": ""})
-	db.folders = folders{}
+	db.folders = &folders{}
 	// The look at the folder ends only after the path is gone.
 	slow := &look{at: time.Now(), done: make(chan struct{}), project: root + "/shop", there: true}
 	db.folders.looks = map[string]*look{root + "/shop/web": slow}
@@ -304,7 +304,7 @@ func TestFindings_OfAFolderThatGetsAProject(t *testing.T) {
 	require.NoError(t, db.Decide(ctx, []string{before.ID}, &Decision{State: DecisionRejected, Reason: "I like to type"}))
 
 	writeTree(t, root, map[string]string{"shop/.git/": ""})
-	db.folders = folders{}
+	db.folders = &folders{}
 	require.NoError(t, db.FindProjects(ctx))
 	after := theFinding(t, db, FindingRepeated)
 	assert.NotEqual(t, before.ID, after.ID)
@@ -335,7 +335,7 @@ func TestFindings_OfAFolderThatIsEmptyNow(t *testing.T) {
 		}
 	}
 	writeTree(t, root, map[string]string{"shop/.git/": ""})
-	db.folders = folders{}
+	db.folders = &folders{}
 	require.NoError(t, db.FindProjects(ctx))
 	for _, id := range []string{"s0", "s1", "s2"} {
 		require.NoError(t, db.DeleteSession(ctx, id))
