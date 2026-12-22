@@ -54,6 +54,7 @@ type Setting struct {
 	HideText      int64
 	KeepTextDays  int64
 	RebuildNeeded int64
+	LastSource    int64
 }
 
 type Source struct {

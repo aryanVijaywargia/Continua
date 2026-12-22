@@ -38,10 +38,10 @@ var classes = []struct {
 	text  *regexp.Regexp
 }{
 	{Timeout, regexp.MustCompile(`(?i)\bcommand timed out\b|\boperation timed out\b|\bconnection timed out\b|\bETIMEDOUT\b`)},
-	{NotFound, regexp.MustCompile(`(?i)command not found|^\S*sh: (\d+: |line \d+: )?\S+: not found$|missing script:|ERR_PNPM_NO_SCRIPT|no rule to make target|unknown command\b|no such command|is not a \w+ command|command "[^"]+" not found|no module named`)},
+	{NotFound, regexp.MustCompile(`(?i)command not found|^\S*sh: (\d+: |line \d+: )?\S+: not found$|missing script:|ERR_PNPM_NO_SCRIPT|no rule to make target|unknown command\b|no such command|This is not the tsc command you are looking for|could not determine executable to run|is not a \w+ command|command "[^"]+" not found|no module named`)},
 	{UnknownFlag, regexp.MustCompile(`(?i)unknown (shorthand )?(flag|option|argument)|unrecognized (option|argument)|(illegal|invalid) option|no such option|flag provided but not defined|unexpected argument '-`)},
 	{NoMatch, regexp.MustCompile(`(?i)no matches found|did not match any file|no files matching|no tests? (found|matched)`)},
-	{NoSuchFile, regexp.MustCompile(`(?i)no such file or directory|\bENOENT\b|cannot access '|can't open file|cannot find the (file|path)`)},
+	{NoSuchFile, regexp.MustCompile(`(?i)no such file or directory|\bENOENT\b|cannot access '|can't open file|\bcd: .*: not a directory|cannot find the (file|path)`)},
 }
 
 // classLines is how many lines at each end of an output can have the error. What is between

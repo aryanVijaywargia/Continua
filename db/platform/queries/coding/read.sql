@@ -160,6 +160,24 @@ JOIN messages ON messages.id = steps.message
 WHERE messages.counted_in IS NULL AND (steps.skill IS NOT NULL OR substr(steps.name, 1, 5) = 'mcp__')
 GROUP BY sources.session, steps.name, steps.skill, model;
 
+-- name: ListInvokedSkills :many
+-- The skills that a session had in use, and that no step of it started, not even an inherited
+-- one. A session that goes on from another one has the same skills in use, and that is no
+-- second use.
+SELECT sources.session, listed_extensions.name, CAST(max(listed_extensions.invoked_at) AS INTEGER) AS last_at
+FROM listed_extensions
+JOIN sources ON sources.id = listed_extensions.source
+WHERE listed_extensions.kind = 'skill' AND listed_extensions.invoked_at IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM steps JOIN sources AS other ON other.id = steps.source
+      WHERE other.session = sources.session AND steps.skill = listed_extensions.name)
+  AND NOT EXISTS (
+      SELECT 1 FROM sessions
+      JOIN sources AS before ON before.session = sessions.continued_from
+      JOIN listed_extensions AS had ON had.source = before.id
+      WHERE sessions.id = sources.session AND had.kind = 'skill' AND had.name = listed_extensions.name AND had.invoked_at IS NOT NULL)
+GROUP BY sources.session, listed_extensions.name;
+
 -- name: SumRecords :many
 SELECT sessions.agent, count(*) AS files,
        CAST(sum(sources.records) AS INTEGER) AS records,

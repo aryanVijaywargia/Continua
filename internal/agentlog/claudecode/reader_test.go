@@ -168,7 +168,7 @@ func TestReader_CommandsOfThePrompt(t *testing.T) {
 		r.Line([]byte(l))
 		batch, saved, err = r.Batch()
 		require.NoError(t, err)
-		assert.NotContains(t, saved, "review", "the state has no private text")
+		assert.NotContains(t, saved, "the last change", "the state has no private text")
 		dropped = append(dropped, batch.Dropped...)
 		for i := range batch.Requests {
 			last = batch.Requests[i].Number
@@ -182,6 +182,63 @@ type nothingStored struct{}
 
 func (nothingStored) Step(string) (*agentlog.Step, string, error) { return nil, "", nil }
 func (nothingStored) HasRequest(string) (bool, error)             { return false, nil }
+func (nothingStored) HasListed(agentlog.Extension) (bool, error)  { return false, nil }
+
+// The user starts a skill with its name, and the model then gets it without a call. The agent's
+// own commands look the same, but it does not list them.
+func TestReader_SkillsWithoutACall(t *testing.T) {
+	t.Parallel()
+	typed := func(n int, name string) string {
+		return user(n, "<command-message>"+name+"</command-message>\n<command-name>/"+name+"</command-name>", "")
+	}
+	const listing = `{"type":"attachment","timestamp":"2026-12-01T10:00:00Z","attachment":{"type":"skill_listing","content":"- shop:notes: Write notes\n- forms: Fill in"}}`
+	const inUse = `{"type":"attachment","timestamp":"2026-12-01T10:09:00Z","attachment":{"type":"invoked_skills","skills":[{"name":"forms","content":"private"}]}}`
+	lines := []string{
+		typed(1, "shop:notes"), listing, says(2, "Done."), says(3, "And more."),
+		typed(4, "review"), says(5, "Good."), user(6, "Thanks.", ""), says(7, "Bye."), inUse,
+	}
+	batch := readLines(t, mainFile, lines...)
+	skills := map[string]string{}
+	for i := range batch.Steps {
+		skills[batch.Steps[i].SourceID] = batch.Steps[i].Skill
+	}
+	assert.Equal(t, map[string]string{"m2": "shop:notes", "m3": "", "m5": "", "m7": ""}, skills)
+	require.Len(t, batch.Invoked, 1)
+	assert.Equal(t, "forms", batch.Invoked[0].Skill)
+	assert.False(t, batch.Invoked[0].At.IsZero())
+
+	// The text of a skill after the prompt says more than a list. In a later batch, only its
+	// folder has the name.
+	expanded := []string{
+		typed(1, "tidy"), user(2, "Base directory for this skill: /home/dev/.claude/skills/tidy\n\nTidy up.", `"isMeta":true,`), says(3, "Done."),
+		user(4, "Go on.", ""), user(5, "Base directory for this skill: /home/dev/.claude/skills/other\n\nText.", `"isMeta":true,`), says(6, "Yes."),
+		typed(7, "sk_live_x"), user(8, "Thanks.", ""), says(9, "Bye."),
+	}
+	saved, skills := "", map[string]string{}
+	for _, all := range []bool{true, false} {
+		var r *reader
+		for i, l := range expanded {
+			if i == 0 || !all {
+				var err error
+				r, err = newReader(mainFile, saved, nothingStored{})
+				require.NoError(t, err)
+			}
+			r.Line([]byte(l))
+			if all && i < len(expanded)-1 {
+				continue
+			}
+			batch, state, err := r.Batch()
+			require.NoError(t, err)
+			assert.NotContains(t, state, "sk_live", "a name that is no skill can be anything")
+			for i := range batch.Steps {
+				skills[batch.Steps[i].SourceID] = batch.Steps[i].Skill
+			}
+			saved = state
+		}
+		assert.Equal(t, map[string]string{"m3": "tidy", "m6": "", "m9": ""}, skills)
+		saved, skills = "", map[string]string{}
+	}
+}
 
 func TestReader_Title(t *testing.T) {
 	t.Parallel()
@@ -258,7 +315,8 @@ func (s storedSteps) Step(id string) (step *agentlog.Step, command string, err e
 	}
 	return nil, "", nil
 }
-func (storedSteps) HasRequest(string) (bool, error) { return false, nil }
+func (storedSteps) HasRequest(string) (bool, error)            { return false, nil }
+func (storedSteps) HasListed(agentlog.Extension) (bool, error) { return false, nil }
 
 // After a crash the agent can write the last records again. They count once, also when the
 // first ones were in a batch before.

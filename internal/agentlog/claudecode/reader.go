@@ -7,6 +7,7 @@
 package claudecode
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,60 +18,39 @@ import (
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/build"
 	"github.com/continua-ai/continua/internal/coding/shell"
 )
 
 // reader turns the lines of one history file into batches.
 type reader struct {
+	*build.Builder
 	subagent bool
-	stored   agentlog.Stored
 	state    state
 
-	// steps has the steps of this pass by their SourceID.
-	steps map[string]*step
 	// seen has the ids of the records of this pass: a file can have a record twice.
 	seen map[string]bool
 
-	batch    *agentlog.Batch
-	changed  []*step
 	branch   string
 	branchAt time.Time
-	err      error
+	// typed is the command that the last prompt was, until the model answers.
+	typed string
 }
 
 // state is what the reader needs to go on after a batch. It is stored, so it must not have
 // private text.
 type state struct {
-	// Seq is that of the last step, and Request the last request, or nil before the first.
-	Seq     int64    `json:"seq"`
-	Request *request `json:"request,omitempty"`
-	// Last is the time of the last record that had one.
-	Last    time.Time `json:"last"`
-	Version string    `json:"version,omitempty"`
-	Title   titleRank `json:"title,omitempty"`
+	build.Progress
+	Title titleRank `json:"title,omitempty"`
 	// Recent has the ids of the last records: after a crash the agent can write them again.
 	Recent []string `json:"recent,omitempty"`
+	// Skill is the skill that the user started with the last prompt, until the model answers.
+	Skill string `json:"skill,omitempty"`
 }
 
 // recentRecords is how many ids the state keeps. When the agent writes more records again, and
 // a new reader reads them, the text of their answers doubles, but no step and no token.
 const recentRecords = 32
-
-type request struct {
-	agentlog.Request
-	// Command is true for a command of the agent's own prompt, such as /cost. Only some of
-	// them start a turn of the model; for the others, Before is the request to go back to.
-	Command bool     `json:"command,omitempty"`
-	Before  *request `json:"before,omitempty"`
-	changed bool
-}
-
-type step struct {
-	agentlog.Step
-	// command is the text of a shell command that has no result yet.
-	command string
-	changed bool
-}
 
 // titleRank says where a title comes from. A higher one wins.
 type titleRank int
@@ -84,10 +64,8 @@ const (
 
 // newReader returns a reader that goes on after the batch with this state.
 func newReader(source *agentlog.Source, saved string, stored agentlog.Stored) (*reader, error) {
-	r := &reader{
-		subagent: source.Subagent != nil, stored: stored,
-		steps: map[string]*step{}, seen: map[string]bool{},
-	}
+	r := &reader{subagent: source.Subagent != nil, seen: map[string]bool{}}
+	r.Builder = build.New(&r.state.Progress, stored)
 	if saved != "" {
 		if err := json.Unmarshal([]byte(saved), &r.state); err != nil {
 			return nil, fmt.Errorf("read the state of a reader: %w", err)
@@ -96,42 +74,22 @@ func newReader(source *agentlog.Source, saved string, stored agentlog.Stored) (*
 	for _, id := range r.state.Recent {
 		r.seen[id] = true
 	}
-	r.clear()
 	return r, nil
-}
-
-func (r *reader) clear() {
-	r.batch, r.changed, r.branch = &agentlog.Batch{}, nil, ""
 }
 
 // Batch returns what the lines since the last call say, and the state after them.
 func (r *reader) Batch() (batch *agentlog.Batch, saved string, err error) {
-	if r.err != nil {
-		return nil, "", r.err
+	if r.Err != nil {
+		return nil, "", r.Err
 	}
-	r.endRequest()
-	for _, s := range r.changed {
-		s.changed = false
-		r.batch.Steps = append(r.batch.Steps, s.Step)
-	}
-	if r.branch != "" {
-		r.text(agentlog.Branch, 0, r.branchAt, r.branch)
-	}
+	r.Text(agentlog.Branch, 0, r.branchAt, r.branch)
+	r.branch = ""
+	batch = r.Take()
 	data, err := json.Marshal(&r.state)
 	if err != nil {
 		return nil, "", fmt.Errorf("encode the state of a reader: %w", err)
 	}
-	batch = r.batch
-	r.clear()
 	return batch, string(data), nil
-}
-
-// endRequest puts the current request into the batch when it changed.
-func (r *reader) endRequest() {
-	if current := r.state.Request; current != nil && current.changed {
-		current.changed = false
-		r.batch.Requests = append(r.batch.Requests, current.Request)
-	}
 }
 
 // Line reads one complete line.
@@ -140,19 +98,19 @@ func (r *reader) Line(line []byte) {
 	if err := json.Unmarshal(line, &rec); err != nil {
 		var wrongType *json.UnmarshalTypeError
 		if !errors.As(err, &wrongType) || wrongType.Field == "" {
-			r.batch.SkippedLines++
+			r.Part.SkippedLines++
 			return
 		}
 		// The decoder has read all other fields.
-		r.unknown(agentlog.MissingField, wrongType.Field)
+		r.Unknown(agentlog.MissingField, wrongType.Field)
 	}
-	r.batch.Records++
+	r.Part.Records++
 	r.describe(&rec)
 	if !recordTypes[rec.Type] {
-		r.unknown(agentlog.RecordType, rec.Type)
+		r.Unknown(agentlog.RecordType, rec.Type)
 		return
 	}
-	r.batch.KnownRecords++
+	r.Part.KnownRecords++
 	if rec.UUID != "" {
 		if r.seen[rec.UUID] {
 			return
@@ -188,14 +146,9 @@ func (r *reader) message(rec *record, at time.Time) {
 
 // describe takes the fields that all kinds of records can have.
 func (r *reader) describe(rec *record) {
-	if rec.Version != "" {
-		r.state.Version, r.batch.Version = rec.Version, rec.Version
-		if !slices.Contains(r.batch.Versions, rec.Version) {
-			r.batch.Versions = append(r.batch.Versions, rec.Version)
-		}
-	}
-	if r.batch.Folder == "" {
-		r.batch.Folder = rec.Cwd
+	r.Version(rec.Version)
+	if r.Part.Folder == "" {
+		r.Part.Folder = rec.Cwd
 	}
 }
 
@@ -204,12 +157,12 @@ func (r *reader) time(rec *record) time.Time {
 	at, err := time.Parse(time.RFC3339, rec.Timestamp)
 	if err != nil {
 		if rec.Type == "user" || rec.Type == "assistant" || rec.Type == "system" {
-			r.unknown(agentlog.MissingField, "timestamp")
+			r.Unknown(agentlog.MissingField, "timestamp")
 		}
 	} else {
 		if r.state.Last.IsZero() {
-			for i := range r.batch.Texts { // The title can come before.
-				r.batch.Texts[i].At = at.UTC()
+			for i := range r.Part.Texts { // The title can come before.
+				r.Part.Texts[i].At = at.UTC()
 			}
 		}
 		r.state.Last = at.UTC()
@@ -220,21 +173,6 @@ func (r *reader) time(rec *record) time.Time {
 	return r.state.Last
 }
 
-func (r *reader) unknown(level agentlog.Level, name string) {
-	i := slices.IndexFunc(r.batch.Unknowns, func(u agentlog.Unknown) bool { return u.Level == level && u.Name == name })
-	if i < 0 {
-		i = len(r.batch.Unknowns)
-		r.batch.Unknowns = append(r.batch.Unknowns, agentlog.Unknown{Level: level, Name: name, Version: r.state.Version})
-	}
-	r.batch.Unknowns[i].Count++
-}
-
-func (r *reader) text(role agentlog.Role, n int64, at time.Time, text string) {
-	if text != "" {
-		r.batch.Texts = append(r.batch.Texts, agentlog.Text{Role: role, N: n, At: at, Text: text})
-	}
-}
-
 // title keeps the title that the user gave, else the last one of the model, else the first
 // prompt. A subagent has its task instead.
 func (r *reader) title(from titleRank, text string) {
@@ -242,75 +180,22 @@ func (r *reader) title(from titleRank, text string) {
 		return
 	}
 	r.state.Title = from
-	r.text(agentlog.Title, 0, r.state.Last, text)
+	r.Text(agentlog.Title, 0, r.state.Last, text)
 }
 
 // parts returns the parts of a message, and counts the types that the reader does not know.
 func (r *reader) parts(rec *record) []block {
 	if rec.Message == nil {
-		r.unknown(agentlog.MissingField, "message")
+		r.Unknown(agentlog.MissingField, "message")
 		return nil
 	}
 	parts := blocks(rec.Message.Content)
 	for i := range parts {
 		if !blockTypes[parts[i].Type] {
-			r.unknown(agentlog.BlockType, parts[i].Type)
+			r.Unknown(agentlog.BlockType, parts[i].Type)
 		}
 	}
 	return parts
-}
-
-// step returns the step with this id, from this pass or from the store, or nil.
-func (r *reader) step(id string) *step {
-	if s := r.steps[id]; s != nil || r.stored == nil || r.err != nil {
-		return s
-	}
-	found, command, err := r.stored.Step(id)
-	if err != nil {
-		r.err = err
-	}
-	if found == nil {
-		return nil
-	}
-	s := &step{Step: *found, command: command}
-	r.steps[id] = s
-	return s
-}
-
-// add gives a new step its place.
-func (r *reader) add(s *step) *step {
-	r.state.Seq++
-	s.Seq = r.state.Seq
-	if current := r.state.Request; current != nil {
-		s.Request = current.Number
-		if current.FirstSeq == 0 {
-			current.FirstSeq = s.Seq
-		}
-		if current.Answer == "" && s.Kind == agentlog.Answer {
-			current.Answer = s.Message
-		}
-	}
-	r.steps[s.SourceID] = s
-	r.change(s)
-	return s
-}
-
-// change puts a step into the batch, and moves the end of its request.
-func (r *reader) change(s *step) {
-	if !s.changed {
-		s.changed = true
-		r.changed = append(r.changed, s)
-	}
-	current := r.state.Request
-	if current == nil || s.Request != current.Number {
-		return
-	}
-	current.changed = true
-	for _, at := range []time.Time{s.Start, s.End} {
-		if at.After(current.End) {
-			current.End = at
-		}
-	}
 }
 
 func (r *reader) user(rec *record, at time.Time) {
@@ -322,10 +207,13 @@ func (r *reader) user(rec *record, at time.Time) {
 			r.result(rec, &parts[i], at)
 		}
 	}
+	text := plainText(parts)
+	if rec.IsMeta && strings.HasPrefix(text, expansion) {
+		r.expanded(text)
+	}
 	if isResult || !isPrompt(rec) || rec.IsSidechain && !r.subagent {
 		return
 	}
-	text := plainText(parts)
 	if strings.HasPrefix(text, "<local-command-std") {
 		r.dropCommand()
 		return
@@ -378,24 +266,22 @@ func isTyped(rec *record) bool {
 // prompt starts a request.
 func (r *reader) prompt(rec *record, at time.Time, text string) {
 	if rec.UUID == "" {
-		r.unknown(agentlog.MissingField, "uuid")
+		r.Unknown(agentlog.MissingField, "uuid")
 		return
 	}
-	if r.stored != nil {
-		again, err := r.stored.HasRequest(rec.UUID)
-		if err != nil {
-			r.err = err
-		}
-		if again || err != nil {
-			return
-		}
+	if r.HasRequest(rec.UUID) || r.Err != nil {
+		return
 	}
-	r.endRequest()
-	next := &request{changed: true}
+	r.EndRequest()
+	next := &build.Request{Changed: true}
+	r.typed, r.state.Skill = "", ""
 	name, isCommand := between(text, "<command-name>", "</command-name>")
 	if isCommand && strings.HasPrefix(text, "<command-") {
 		args, _ := between(text, "<command-args>", "</command-args>")
 		text, next.Command = strings.TrimSpace(name+" "+args), true
+		if r.typed = strings.TrimPrefix(strings.TrimSpace(name), "/"); r.IsListed(agentlog.Skill, r.typed) {
+			r.state.Skill = r.typed
+		}
 	}
 	next.Request = agentlog.Request{
 		Number: 1, RecordID: rec.UUID, PromptID: rec.PromptID, Typed: !r.subagent && isTyped(rec),
@@ -411,7 +297,7 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 		}
 	}
 	r.state.Request = next
-	r.text(agentlog.Prompt, int64(next.Number), at, text)
+	r.Text(agentlog.Prompt, int64(next.Number), at, text)
 	r.title(fromPrompt, text)
 }
 
@@ -441,16 +327,16 @@ func (r *reader) dropCommand() {
 	}
 	number := int64(current.Number)
 	isPromptOf := func(t agentlog.Text) bool { return t.Role == agentlog.Prompt && t.N == number }
-	if slices.ContainsFunc(r.batch.Texts, isPromptOf) {
-		r.batch.Texts = slices.DeleteFunc(r.batch.Texts, isPromptOf)
-		r.batch.Requests = slices.DeleteFunc(r.batch.Requests, func(q agentlog.Request) bool { return q.Number == current.Number })
+	if slices.ContainsFunc(r.Part.Texts, isPromptOf) {
+		r.Part.Texts = slices.DeleteFunc(r.Part.Texts, isPromptOf)
+		r.Part.Requests = slices.DeleteFunc(r.Part.Requests, func(q agentlog.Request) bool { return q.Number == current.Number })
 	} else {
-		r.batch.Dropped = append(r.batch.Dropped, current.Number)
+		r.Part.Dropped = append(r.Part.Dropped, current.Number)
 	}
 	if r.state.Title == fromPrompt && number == 1 {
 		r.state.Title = noTitle
 	}
-	r.state.Request = current.Before
+	r.state.Request, r.typed, r.state.Skill = current.Before, "", ""
 }
 
 func (r *reader) assistant(rec *record, at time.Time) {
@@ -460,15 +346,16 @@ func (r *reader) assistant(rec *record, at time.Time) {
 	}
 	id := rec.Message.ID
 	if id == "" {
-		r.unknown(agentlog.MissingField, "message.id")
+		r.Unknown(agentlog.MissingField, "message.id")
 		if id = rec.UUID; id == "" {
 			return
 		}
 	}
-	answer := r.step(id)
+	answer := r.Step(id)
 	if answer == nil {
-		answer = r.add(&step{Step: agentlog.Step{
+		answer = r.Add(&build.Step{Step: agentlog.Step{
 			SourceID: id, Kind: agentlog.Answer, Name: rec.Message.Model, Message: id, Start: at, End: at,
+			Skill: r.typedSkill(),
 		}})
 	}
 	if at.After(answer.End) {
@@ -476,22 +363,20 @@ func (r *reader) assistant(rec *record, at time.Time) {
 	}
 	// Each record of an answer has the usage of the whole answer, or of what was there so far.
 	if u := rec.Message.Usage; u == nil {
-		r.unknown(agentlog.MissingField, "message.usage")
+		r.Unknown(agentlog.MissingField, "message.usage")
 	} else {
 		answer.Tokens = agentlog.Tokens{
 			Input: max(answer.Tokens.Input, u.Input), CacheWrite: max(answer.Tokens.CacheWrite, u.CacheWrite),
 			CacheRead: max(answer.Tokens.CacheRead, u.CacheRead), Output: max(answer.Tokens.Output, u.Output),
 		}
 	}
-	r.change(answer)
+	r.Change(answer)
 	for i := range parts {
 		switch part := &parts[i]; part.Type {
 		case "text":
 			if strings.TrimSpace(part.Text) != "" {
-				r.text(agentlog.StepTitle, answer.Seq, at, part.Text)
-				r.batch.Texts = append(r.batch.Texts, agentlog.Text{
-					Role: agentlog.Output, N: answer.Seq, At: at, Text: part.Text, Append: true,
-				})
+				r.Text(agentlog.StepTitle, answer.Seq, at, part.Text)
+				r.AddText(agentlog.Output, answer.Seq, at, part.Text)
 			}
 		case "tool_use":
 			r.call(part, id, at)
@@ -499,39 +384,70 @@ func (r *reader) assistant(rec *record, at time.Time) {
 	}
 }
 
+// typedSkill returns the skill that the user started with the last prompt, as in "/name". The
+// model gets it without a call. Other commands look the same, but the agent does not list them.
+func (r *reader) typedSkill() string {
+	skill := r.state.Skill
+	if skill == "" && r.typed != "" && r.IsListed(agentlog.Skill, r.typed) {
+		skill = r.typed
+	}
+	r.typed, r.state.Skill = "", ""
+	return skill
+}
+
+// expansion is the start of the text of a skill, which the agent adds after the prompt or the
+// call that started it.
+const expansion = "Base directory for this skill: "
+
+// expanded notes the skill whose text comes after a prompt, also when the agent never listed
+// it. The name that the user typed is not saved before that, because it can be anything. When
+// it is in an earlier batch, the folder has the name, without that of a plugin.
+func (r *reader) expanded(text string) {
+	current := r.state.Request
+	if current == nil || !current.Command || current.Answer != "" || r.state.Skill != "" {
+		return
+	}
+	folder, _, _ := strings.Cut(strings.TrimPrefix(text, expansion), "\n")
+	folder = strings.TrimSpace(folder)
+	skill := cmp.Or(r.typed, folder[strings.LastIndexAny(folder, `/\\`)+1:])
+	if skillName.MatchString(skill) {
+		r.state.Skill = skill
+	}
+}
+
 // call adds a tool call. It has the mark no_result until its result comes.
 func (r *reader) call(part *block, message string, at time.Time) {
 	if part.ID == "" {
-		r.unknown(agentlog.MissingField, "message.content.id")
+		r.Unknown(agentlog.MissingField, "message.content.id")
 		return
 	}
-	if r.step(part.ID) != nil {
+	if r.Step(part.ID) != nil {
 		return
 	}
 	var input toolInput
 	_ = json.Unmarshal(part.Input, &input) // A field of another type stays empty.
-	s := &step{Step: agentlog.Step{
+	s := &build.Step{Step: agentlog.Step{
 		SourceID: part.ID, Kind: agentlog.Tool, Name: part.Name, Message: message, Start: at, Mark: agentlog.NoResult,
 	}}
 	switch part.Name {
 	case "Bash", "PowerShell":
-		s.Command, s.command = true, input.Command
+		s.Command, s.Line = true, input.Command
 	case "Skill":
 		if s.Skill = input.Skill; s.Skill == "" {
 			s.Skill = input.Command // Before the argument got its present name.
 		}
 	}
-	r.add(s)
-	r.text(agentlog.Input, s.Seq, at, string(part.Input))
-	r.text(agentlog.StepTitle, s.Seq, at, input.title())
+	r.Add(s)
+	r.Text(agentlog.Input, s.Seq, at, string(part.Input))
+	r.Text(agentlog.StepTitle, s.Seq, at, input.title())
 	if s.Command {
-		r.command(s, nil)
+		r.ran(s, nil)
 	}
 }
 
 // result ends a tool call.
 func (r *reader) result(rec *record, part *block, at time.Time) {
-	s := r.step(part.ToolUseID)
+	s := r.Step(part.ToolUseID)
 	if s == nil {
 		return
 	}
@@ -545,31 +461,24 @@ func (r *reader) result(rec *record, part *block, at time.Time) {
 	if details.AgentID != "" {
 		s.StartedSubagent = details.AgentID
 	}
-	r.change(s)
-	r.text(agentlog.Output, s.Seq, at, output)
+	r.Change(s)
+	r.Text(agentlog.Output, s.Seq, at, output)
 	if s.Command {
-		r.command(s, &output)
+		r.ran(s, &output)
 	}
 }
 
-// command says what a shell command does and, when it has an output, how it went.
-func (r *reader) command(s *step, output *string) {
-	line := shell.Parse(s.command)
-	c := agentlog.Command{
-		Seq: s.Seq, Text: s.command, ReadsOnly: len(line.Commands) > 0 && line.ReadsOnly(), CheckVersion: shell.CheckVersion,
+// ran says what a shell command does and, when it has an output, how it went.
+func (r *reader) ran(s *build.Step, output *string) {
+	if output == nil || s.Mark != agentlog.OK && s.Mark != agentlog.Failed {
+		r.Ran(s, nil)
+		return
 	}
-	if output != nil && (s.Mark == agentlog.OK || s.Mark == agentlog.Failed) {
-		result := shell.Result{Output: *output, Marked: s.Mark == agentlog.Failed}
-		if code, rest, ok := exitCode(*output); ok && result.Marked {
-			result.ExitCode, result.Output, c.ExitCode = &code, rest, &code
-		}
-		c.ErrorClass = string(line.ErrorClass(result))
-		if check := line.Check(result); check != nil {
-			c.CheckTool, c.CheckVerdict, c.Evidence = check.Tool, string(check.Verdict), check.Evidence
-			c.FeedsPipe = check.FeedsPipe
-		}
+	result := &shell.Result{Output: *output, Marked: s.Mark == agentlog.Failed}
+	if code, rest, ok := exitCode(*output); ok && result.Marked {
+		result.ExitCode, result.Output = &code, rest
 	}
-	r.batch.Commands = append(r.batch.Commands, c)
+	r.Ran(s, result)
 }
 
 // markOf says what the log says about a call with a result.
@@ -614,12 +523,12 @@ func exitCode(output string) (code int, rest string, ok bool) {
 
 func (r *reader) system(rec *record, at time.Time) {
 	if !systemSubtypes[rec.Subtype] {
-		r.unknown(agentlog.Subtype, rec.Subtype)
+		r.Unknown(agentlog.Subtype, rec.Subtype)
 	}
-	if rec.Subtype != "compact_boundary" || rec.UUID == "" || r.step(rec.UUID) != nil {
+	if rec.Subtype != "compact_boundary" || rec.UUID == "" || r.Step(rec.UUID) != nil {
 		return
 	}
-	r.add(&step{Step: agentlog.Step{
+	r.Add(&build.Step{Step: agentlog.Step{
 		SourceID: rec.UUID, Kind: agentlog.Compaction, Name: rec.CompactMetadata.Trigger, Message: rec.copyKey(), Start: at,
 	}})
 }
@@ -627,31 +536,38 @@ func (r *reader) system(rec *record, at time.Time) {
 func (r *reader) attachment(rec *record) {
 	a := rec.Attachment
 	if a == nil {
-		r.unknown(agentlog.MissingField, "attachment")
+		r.Unknown(agentlog.MissingField, "attachment")
 		return
 	}
 	if !attachmentTypes[a.Type] {
-		r.unknown(agentlog.Subtype, a.Type)
+		r.Unknown(agentlog.Subtype, a.Type)
 	}
 	switch a.Type {
 	case "hook_blocking_error":
 		if a.HookEvent != "PreToolUse" {
 			return
 		}
-		if s := r.step(a.ToolUseID); s != nil {
+		if s := r.Step(a.ToolUseID); s != nil {
 			s.Mark = agentlog.HookBlocked
-			r.change(s)
+			r.Change(s)
 		}
 	case "skill_listing":
 		for line := range strings.Lines(textOf(a.Content)) {
 			if name := skillLine.FindStringSubmatch(line); name != nil {
-				r.listed(agentlog.Skill, name[1])
+				r.Listed(agentlog.Skill, name[1])
+			}
+		}
+	case "invoked_skills":
+		for _, skill := range a.Skills {
+			if skillName.MatchString(skill.Name) && !r.state.Last.IsZero() {
+				r.Listed(agentlog.Skill, skill.Name)
+				r.Part.Invoked = append(r.Part.Invoked, agentlog.Invoked{Skill: skill.Name, At: r.state.Last})
 			}
 		}
 	case "deferred_tools_delta":
 		for _, tool := range a.AddedNames {
 			if server, _, ok := strings.Cut(strings.TrimPrefix(tool, "mcp__"), "__"); ok && strings.HasPrefix(tool, "mcp__") {
-				r.listed(agentlog.MCPServer, server)
+				r.Listed(agentlog.MCPServer, server)
 			}
 		}
 	}
@@ -661,9 +577,4 @@ func (r *reader) attachment(rec *record) {
 // items are private text and rarely one word.
 var skillLine = regexp.MustCompile(`^- ([\w.-]+(?::[\w.-]+)*)(?:: |\s*$)`)
 
-func (r *reader) listed(kind agentlog.ExtensionKind, name string) {
-	extension := agentlog.Extension{Kind: kind, Name: name}
-	if name != "" && !slices.Contains(r.batch.Listed, extension) {
-		r.batch.Listed = append(r.batch.Listed, extension)
-	}
-}
+var skillName = regexp.MustCompile(`^[\w.-]+(:[\w.-]+)*$`)

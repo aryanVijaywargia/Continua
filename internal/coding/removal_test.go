@@ -45,6 +45,20 @@ func TestDeleteSession(t *testing.T) {
 	require.NoError(t, db.Close())
 }
 
+// A link to a step has the id of its file. After a deletion it must not open another session.
+func TestDeleteSession_IDsDoNotComeBack(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	id := func() (id int64) {
+		require.NoError(t, db.file.ReadDB().QueryRow("SELECT max(id) FROM sources").Scan(&id))
+		return id
+	}
+	store(t, db, mainFile("first"), batchOf(1, turn{"t1", 1}))
+	first := id()
+	require.NoError(t, db.DeleteSession(ctx, "first"))
+	store(t, db, mainFile("second"), batchOf(1, turn{"t2", 1}))
+	assert.Greater(t, id(), first)
+}
+
 // A deletion leaves the same rows as if the session had never been there.
 func TestDeleteSession_LeavesTheOthersAsTheyWere(t *testing.T) {
 	batches := map[string]*agentlog.Batch{

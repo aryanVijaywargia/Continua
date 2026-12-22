@@ -16,9 +16,9 @@ var (
 	quietSubcommands = []string{"clean", "ci", "download", "fetch", "generate", "i", "install", "mod", "sync", "tidy"}
 	// filters print lines of what they read from a pipe. Those with false can read files instead.
 	filters = map[string]bool{
-		"awk": false, "cat": false, "cut": true, "egrep": false, "fgrep": false, "grep": false, "head": false,
-		"jq": true, "less": false, "nl": false, "perl": false, "rg": false, "sed": false, "sort": true, "tail": false, "tee": true,
-		"tr": true, "uniq": true, "wc": true,
+		"awk": false, "cat": false, "column": false, "cut": false, "egrep": false, "fgrep": false, "grep": false, "head": false,
+		"jq": false, "less": false, "nl": false, "perl": false, "rg": false, "sed": false, "sort": false, "tac": false, "tail": false, "tee": true,
+		"tr": true, "uniq": false, "wc": true,
 	}
 )
 
@@ -38,14 +38,21 @@ func (c *Command) isQuiet() bool {
 		runs := c.runs()
 		return runs != nil && directTool(runs) == nil && runs.isQuiet()
 	}
-	if always, isFilter := filters[c.Program]; c.readsPipe && isFilter && (always || len(c.files()) == 0) {
-		return c.Program != "perl" || slices.ContainsFunc(c.Args, perlFilter.MatchString)
+	if c.readsPipe && c.isFilter() {
+		return true
 	}
 	script := c.script()
 	return c.prepares() || slices.Contains(quietPrograms, c.Program) || directTool(c) != nil ||
 		slices.Contains(quietSubcommands, c.Subcommand) ||
 		script != "" && (checkScript.MatchString(script) || quietScript.MatchString(script)) ||
 		c.editsFiles() || c.showsSource() || c.onlySays()
+}
+
+// isFilter is true for a command that prints lines of what it reads from a pipe, and nothing
+// else.
+func (c *Command) isFilter() bool {
+	always, known := filters[c.Program]
+	return known && (always || len(c.files()) == 0) && (c.Program != "perl" || slices.ContainsFunc(c.Args, perlFilter.MatchString))
 }
 
 // runs returns the command that xargs runs.
@@ -111,6 +118,8 @@ var (
 	valueOptions = map[string]*regexp.Regexp{
 		"awk": regexp.MustCompile(`^-[Ffv]$`), "sed": regexp.MustCompile(`^(-[a-zA-Z]*[ef]|--expression|--file)$`),
 		"perl": regexp.MustCompile(`^-[a-zA-Z0-9]*e$`),
+		"cut":  regexp.MustCompile(`^(-[bcdf]|--(bytes|characters|delimiter|fields))$`), "sort": regexp.MustCompile(`^(-[kStT]|--(key|field-separator))$`),
+		"uniq": regexp.MustCompile(`^-[fsw]$`), "jq": regexp.MustCompile(`^--(indent|tab)$`), "column": regexp.MustCompile(`^-[csoN]$`),
 		"head": regexp.MustCompile(`^-[nc]$`), "tail": regexp.MustCompile(`^-[nc]$`),
 		"grep": regexp.MustCompile(`^(-[a-zA-Z]*[ABCmefgtT]|--(include|exclude|exclude-dir|type|glob|regexp|file))$`),
 	}
@@ -124,13 +133,13 @@ func (c *Command) files() []string {
 	if slices.Contains([]string{"egrep", "fgrep", "rg"}, program) {
 		program = "grep"
 	}
-	takesScript := slices.Contains([]string{"awk", "grep", "sed"}, program)
+	takesScript := slices.Contains([]string{"awk", "grep", "jq", "sed"}, program)
 	var words []string
 	for i, arg := range c.Args {
-		if takesScript && scriptOption.MatchString(arg) {
+		if takesScript && program != "jq" && scriptOption.MatchString(arg) {
 			takesScript = false
 		}
-		if strings.HasPrefix(arg, "-") {
+		if strings.HasPrefix(arg, "-") || arg == "/dev/stdin" || program == "tail" && strings.HasPrefix(arg, "+") {
 			continue
 		}
 		if options := valueOptions[program]; options == nil || i == 0 || !options.MatchString(c.Args[i-1]) {

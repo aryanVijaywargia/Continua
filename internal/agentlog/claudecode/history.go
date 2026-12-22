@@ -4,27 +4,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
-	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/folder"
 	"github.com/continua-ai/continua/internal/coding/shell"
 )
 
 // readerVersion is the version of the Reader. A change of what it finds in the same file
 // needs a new one, and then every file is read again. So does a new shell.CheckVersion.
-const readerVersion = 3
-
-// liveFor is how long after its last change a file is looked at in every round.
-const liveFor = 24 * time.Hour
+const readerVersion = 6
 
 // History is a history folder of Claude Code. It has a folder per working folder, with a file
 // <session>.jsonl per session, and next to it the files of the session's subagents,
@@ -33,17 +27,8 @@ type History struct {
 	folder string
 
 	mu sync.Mutex
-	// last is what the last look found in each folder, by its path.
-	last map[string]listing
-	// counted is the same for Count.
-	counted map[string]listing
-}
-
-// listing is what is in one folder.
-type listing struct {
-	modTime time.Time
-	folders []string
-	files   []agentlog.File
+	// last is what the last look of Files found, and counted that of Count.
+	last, counted folder.Seen
 }
 
 // meta is the content of a .meta.json. Old versions wrote none.
@@ -56,8 +41,8 @@ type meta struct {
 var _ agentlog.History = (*History)(nil)
 
 // NewHistory returns the history in this folder.
-func NewHistory(folder string) *History {
-	return &History{folder: folder}
+func NewHistory(root string) *History {
+	return &History{folder: root}
 }
 
 // DefaultFolder returns where Claude Code keeps its history on this machine.
@@ -96,42 +81,36 @@ func (h *History) NewReader(source *agentlog.Source, state string, stored agentl
 func (h *History) Files(all bool) ([]agentlog.File, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	look := &look{all: all, last: h.last}
-	h.last = look.files(h.folder)
-	return look.found, errors.Join(look.failed...)
+	look := &look{Look: folder.Look{Root: h.folder, All: all, Last: h.last}}
+	look.files()
+	h.last = look.Now
+	return look.Found, look.Err()
 }
 
 // Count implements agentlog.History.
 func (h *History) Count() (files int, bytes int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	look := &look{last: h.counted, onlyCount: true}
-	h.counted = look.files(h.folder)
-	for i := range look.found {
-		bytes += look.found[i].Size
+	look := &look{Look: folder.Look{Root: h.folder, Last: h.counted}, onlyCount: true}
+	look.files()
+	h.counted = look.Now
+	for i := range look.Found {
+		bytes += look.Found[i].Size
 	}
-	return len(look.found), bytes
+	return len(look.Found), bytes
 }
 
-// look is one look at the history. It takes over what the last one found where nothing can
-// have changed.
+// look is one look at the history.
 type look struct {
-	root      string
-	all       bool
-	last, now map[string]listing
+	folder.Look
 	// onlyCount leaves the files closed. The sources have no Subagent then.
 	onlyCount bool
-	found     []agentlog.File
-	// failed has what could not be read. The rest of the history does not depend on it.
-	failed []error
 }
 
-// files finds the files of all sessions in the history folder root, and returns what is in
-// each folder, for the next look.
-func (l *look) files(root string) map[string]listing {
-	l.root, l.now = root, make(map[string]listing, len(l.last))
-	for _, project := range l.folder(nil, noSource) {
-		sessions := l.folder([]string{project}, func(name string) (agentlog.Source, bool) {
+// files finds the files of all sessions.
+func (l *look) files() {
+	for _, project := range l.In(nil, noSource) {
+		sessions := l.In([]string{project}, func(name string) (agentlog.Source, bool) {
 			session, ok := strings.CutSuffix(name, ".jsonl")
 			key := keyOf(project, name)
 			return agentlog.Source{Agent: agentlog.ClaudeCode, SessionID: session, Key: key, MainKey: key}, ok
@@ -142,7 +121,6 @@ func (l *look) files(root string) map[string]listing {
 			})
 		}
 	}
-	return l.now
 }
 
 func noSource(string) (agentlog.Source, bool) { return agentlog.Source{}, false }
@@ -150,7 +128,7 @@ func noSource(string) (agentlog.Source, bool) { return agentlog.Source{}, false 
 // subagents finds the files of the subagents of a session in the folder at place, and in
 // those below it.
 func (l *look) subagents(place []string, session agentlog.Source) {
-	folders := l.folder(place, func(name string) (agentlog.Source, bool) {
+	folders := l.In(place, func(name string) (agentlog.Source, bool) {
 		id, isAgent := strings.CutPrefix(name, "agent-")
 		id, isFile := strings.CutSuffix(id, ".jsonl")
 		if !isAgent || !isFile {
@@ -170,87 +148,16 @@ func (l *look) subagents(place []string, session agentlog.Source) {
 	}
 }
 
-// folder finds the files in the folder at place that sourceOf knows by their name, and
-// returns the folders in it. A new file changes the time of its folder, so an unchanged
-// folder is not listed again, and only its live files are looked at.
-func (l *look) folder(place []string, sourceOf func(name string) (agentlog.Source, bool)) []string {
-	path := l.path(place)
-	info, err := os.Stat(path)
-	if err != nil {
-		l.fail(err)
-		return nil
-	}
-	if !info.IsDir() {
-		return nil
-	}
-	now, ok := l.last[path]
-	if !l.all && ok && now.modTime.Equal(info.ModTime()) {
-		now.files = slices.Clone(now.files)
-		for i := range now.files {
-			if file := &now.files[i]; time.Since(file.ModTime) < liveFor {
-				l.stat(file)
-			}
-		}
-	} else {
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			l.fail(err)
-			return nil
-		}
-		now = listing{modTime: info.ModTime()}
-		for _, entry := range entries {
-			source, ok := sourceOf(entry.Name())
-			if !ok {
-				if !entry.Type().IsRegular() {
-					now.folders = append(now.folders, entry.Name())
-				}
-				continue
-			}
-			file := agentlog.File{Source: source, Path: filepath.Join(path, entry.Name())}
-			if l.stat(&file) {
-				now.files = append(now.files, file)
-			}
-		}
-	}
-	l.now[path] = now
-	l.found = append(l.found, now.files...)
-	return now.folders
-}
-
-func (l *look) path(place []string) string {
-	return filepath.Join(append([]string{l.root}, place...)...)
-}
-
-// stat notes the size and the time of a file. It reports false when there is no such file.
-func (l *look) stat(file *agentlog.File) bool {
-	info, err := os.Stat(file.Path)
-	if err != nil {
-		l.fail(err)
-		return false
-	}
-	file.Size, file.ModTime = info.Size(), info.ModTime()
-	return info.Mode().IsRegular()
-}
-
 // meta reads a .meta.json. One that is not valid says nothing.
 func (l *look) meta(place []string) (about meta) {
-	data, err := os.ReadFile(l.path(place))
+	data, err := os.ReadFile(l.Path(place...))
 	if err != nil {
-		l.fail(err)
+		l.Fail(err)
 		return meta{}
 	}
 	_ = json.Unmarshal(data, &about)
 	return about
 }
-
-// fail notes an error, but not that of a file that is not there: the agent deletes old ones.
-func (l *look) fail(err error) {
-	if !isGone(err) {
-		l.failed = append(l.failed, err)
-	}
-}
-
-func isGone(err error) bool { return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) }
 
 // keyOf names a file by its place below the history folder, which holds private names.
 func keyOf(place ...string) string {

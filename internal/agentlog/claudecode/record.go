@@ -86,6 +86,10 @@ type attachment struct {
 	// Of a list of skills, and of a list of tools.
 	Content    json.RawMessage `json:"content"`
 	AddedNames []string        `json:"addedNames"`
+	// Skills has the skills in use.
+	Skills []struct {
+		Name string `json:"name"`
+	} `json:"skills"`
 }
 
 // toolInput has the arguments that say best what a call did.

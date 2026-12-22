@@ -188,7 +188,7 @@ func pythonModule(program string, args []string) (name string, rest []string) {
 	if !strings.HasPrefix(program, "python") {
 		return program, args
 	}
-	if i := slices.Index(args[:optionsEnd(args, []string{"-W", "-X"})], "-m"); i >= 0 {
+	if i := slices.Index(args[:optionsEnd(args, []string{"-W", "-X"})], "-m"); i >= 0 && i+1 < len(args) {
 		return args[i+1], args[i+2:]
 	}
 	return program, args
@@ -233,6 +233,12 @@ func (c *Command) script() string {
 		return ""
 	}
 	return strings.TrimPrefix(c.Subcommand, "run ")
+}
+
+// IsCheckScript reports whether a script of the repository with this name runs checks, such as
+// `make test`. Only the output says which ones.
+func IsCheckScript(program, subcommand string) bool {
+	return checkScript.MatchString((&Command{Program: program, Subcommand: subcommand}).script())
 }
 
 // readers only show something. The value has the options that make them write.

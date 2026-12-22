@@ -23,6 +23,7 @@ func sh(text, output string, mark agentlog.Mark) *agentlog.Command {
 	command.ErrorClass = string(line.ErrorClass(result))
 	if check := line.Check(result); check != nil {
 		command.CheckTool, command.CheckVerdict, command.Evidence, command.FeedsPipe = check.Tool, string(check.Verdict), check.Evidence, check.FeedsPipe
+		command.CheckByMain = check.ByMain
 	}
 	return command
 }
@@ -192,6 +193,140 @@ func quietDays() (histories []*history) {
 	return histories
 }
 
+// A command that also works in the sessions without the failure is no answer to it.
+func TestFindings_ACommandOfEachSession(t *testing.T) {
+	db := openTestDB(t)
+	around := []string{"make a", "make b", "make c", "make d", "make e", "make f"}
+	histories := make([]*history, 6)
+	for i := range histories {
+		if i < 3 {
+			histories[i] = failThen(9-i, missingScript, agentlog.Failed, append([]string{"make all"}, around...)...)
+			continue
+		}
+		histories[i] = day(9-i, "y").sh("make all", "", agentlog.OK)
+		for _, command := range around {
+			histories[i].sh(command, "", agentlog.OK)
+		}
+	}
+	storeAll(t, db, histories...)
+	assert.Empty(t, findingsOf(t, db, FindingWorkedInstead))
+}
+
+func TestReplaces(t *testing.T) {
+	made := func(text string) *run {
+		c := shell.Parse(text)
+		return &run{program: c.Main().Program, subcommand: c.Main().Subcommand, readsOnly: c.ReadsOnly()}
+	}
+	for _, tt := range []struct {
+		failed, next string
+		want         bool
+	}{
+		{"npm run test:web", "pnpm --filter web test", true},
+		{"git push origin", "git push -u origin main", true},
+		{"rg -P x", "rg x", true},
+		{"git add web/app.ts", "git status", false},
+		{"git switch feat", "git log --oneline", false},
+		{"git commit -m x --foo", "git add -A", false},
+		{"npm run test:web", "npm ls", false},
+		{"docker compose up", "docker ps", false},
+		{"npm run test:web", "sed -i s/a/b/ package.json", false},
+		{"npm run test:web", "cat > /tmp/x.txt", false},
+	} {
+		assert.Equal(t, tt.want, made(tt.next).replaces(made(tt.failed)), tt.next)
+	}
+}
+
+// busyDay is a session with many commands, one of them ls.
+func busyDay(daysAgo int) *history {
+	h := day(daysAgo, "y").sh("ls", "", agentlog.OK)
+	for i := range 12 {
+		h.sh(fmt.Sprintf("make step%c", 'a'+i), "", agentlog.OK)
+	}
+	return h
+}
+
+// A subagent tells its parent what was refused, and the other way around.
+func TestFindings_ARefusalInAnotherFile(t *testing.T) {
+	at := func(daysAgo, minute int) time.Time {
+		return time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -daysAgo).Add(time.Hour + time.Duration(minute)*time.Minute)
+	}
+	session := func(db *DB, daysAgo int, later bool) {
+		id := fmt.Sprintf("s%d", daysAgo)
+		main := newHistory("/home/dev/shop", at(daysAgo, 0)).prompt("x").answer(1).sh("pnpm run test:web", missingScript, agentlog.Failed)
+		main.at = at(daysAgo, 5)
+		if later {
+			main.prompt("go on").sh("pnpm run test:web", missingScript, agentlog.Failed)
+		}
+		main.prompt("a scheduled task").Requests[len(main.Requests)-1].Typed = false
+		main.sh("bash clean.sh", "", agentlog.OK)
+		store(t, db, mainFile(id), &main.Batch)
+		sub := newHistory("/home/dev/shop", at(daysAgo, 1)).prompt("clean").answer(1).sh("rm -rf cache", "", agentlog.Denied)
+		store(t, db, subagentFile(id), &sub.Batch)
+	}
+	for _, later := range []bool{false, true} {
+		db := openTestDB(t)
+		storeAll(t, db, quietDays()...)
+		for _, daysAgo := range []int{22, 21, 20} {
+			session(db, daysAgo, later)
+		}
+		found := findingsOf(t, db, FindingWorkedInstead)
+		if !later {
+			assert.Empty(t, found)
+			continue
+		}
+		require.Len(t, found, 1, "the user has said something new since the refusal")
+	}
+}
+
+// A script that shows no known check is a run that nobody understands, not one that is not there.
+func TestFindings_UnknownRunsOfAScript(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db,
+		day(9, "a").sh("make test | tail", failOutput, agentlog.OK).sh("make test", "strange", agentlog.OK).sh("make test", "", agentlog.Denied),
+		day(8, "b").sh("make test | tail", failOutput, agentlog.OK).sh("make lint", "strange", agentlog.OK).
+			sh("make build && go test ./... | tail", passOutput, agentlog.OK).sh("make build", "strange", agentlog.OK),
+		day(7, "c").sh("make test | tail", failOutput, agentlog.OK).sh("go test ./...", passOutput, agentlog.OK))
+	f := theFinding(t, db, FindingUnmarked)
+	_, err := db.Decide(context.Background(), f.ID, &Decision{State: DecisionApplied})
+	require.NoError(t, err)
+	later := newHistory("/home/dev/shop", time.Now().UTC().Add(time.Second)).prompt("d").answer(1)
+	for range 20 {
+		later.sh("make test", failOutput, agentlog.Failed)
+	}
+	for range 80 {
+		later.sh("make test", "strange", agentlog.OK)
+	}
+	store(t, db, mainFile("later"), &later.Batch)
+	c := theFinding(t, db, FindingUnmarked).Comparison
+	assert.Equal(t, CheckCount{Failed: 3, Unmarked: 3, Understood: 5, Unknown: 1}, c.Before)
+	assert.Equal(t, 80, c.After.Unknown)
+	assert.Equal(t, "cannot_compare", c.Result)
+}
+
+// The draft has the command of this repository, with its folder, and never one that ran after a
+// refusal.
+func TestLesson_CommandOfACheck(t *testing.T) {
+	for _, tt := range []struct {
+		newest *run
+		want   string
+	}{
+		{&run{text: "cd web && pnpm run lint 2>&1 | grep -v ok | tail"}, "cd web && pnpm run lint"},
+		{&run{text: "make -f /tmp/around.mk test", nearBlock: true}, "npm --prefix web run lint"},
+		{&run{text: "git push && npm run lint"}, "npm --prefix web run lint"},
+	} {
+		f := Finding{Kind: FindingUnmarked, Unmarked: &Unmarked{Check: "package script"}, cases: []*run{
+			tt.newest, {text: "npm --prefix web run lint | tail -5"},
+		}}
+		l := f.lesson()
+		assert.Contains(t, l.skill(), "`set -o pipefail; "+tt.want+" 2>&1 | tail -20`")
+		assert.Contains(t, l.skill(), "in this repository, such as "+tt.want+". Keeps")
+	}
+	f := Finding{Kind: FindingUnmarked, Unmarked: &Unmarked{Check: "package script"}, cases: []*run{{text: "git push && npm run lint"}}}
+	l := f.lesson()
+	assert.Contains(t, l.skill(), "in this repository. Keeps")
+	assert.Contains(t, l.skill(), "`set -o pipefail; FILL IN 2>&1 | tail -20`")
+}
+
 // around is a failure, then a refused call and a way around the refusal.
 func around(daysAgo int) *history {
 	return day(daysAgo, "x").sh("pnpm run test:web", missingScript, agentlog.Failed).
@@ -213,6 +348,11 @@ func TestFindings_NoWorkedInstead(t *testing.T) {
 		"an unknown error":      three("something else", agentlog.Failed, "bash test.sh"),
 		"the same command":      three(missingScript, agentlog.Failed, "pnpm run test:web"),
 		"a command of everyone": three(missingScript, agentlog.Failed, "ls"),
+		"a command that only reads": {
+			failThen(9, missingScript, agentlog.Failed, "ls"), failThen(8, missingScript, agentlog.Failed, "ls"),
+			failThen(7, missingScript, agentlog.Failed, "ls"), busyDay(6), busyDay(5), busyDay(4),
+		},
+		"a chore": three(missingScript, agentlog.Failed, "git add -A"),
 		"two sessions": append(quietDays(), failThen(9, missingScript, agentlog.Failed, "bash test.sh"),
 			failThen(8, missingScript, agentlog.Failed, "bash test.sh")),
 		"in under half of them": append(quietDays(),
@@ -317,6 +457,34 @@ func TestRepositoryFolder(t *testing.T) {
 		"":                                       "",
 	} {
 		assert.Equal(t, want, repositoryFolder(folder), folder)
+	}
+}
+
+// A refusal in a subagent does not end the work of the main agent. But what only ever came after
+// one can be the way around it.
+func TestFindings_RepeatedNearARefusal(t *testing.T) {
+	const long = "docker build --build-arg VERSION=1 --platform linux/amd64 --tag shop:latest --push ."
+	for _, chain := range []bool{false, true} {
+		for _, clear := range []bool{false, true} {
+			db := openTestDB(t)
+			for i := range 3 {
+				id := fmt.Sprintf("s%d", i)
+				main := day(9-i, "x")
+				sub := newHistory("/home/dev/shop", main.at).prompt("clean").answer(1)
+				if i > 0 || !clear {
+					sub.sh("rm -rf cache", "", agentlog.Denied)
+				}
+				main.at = main.at.Add(time.Minute)
+				if chain {
+					main.sh("make seed", "", agentlog.OK).sh("make migrate", "", agentlog.OK).sh("make index", "", agentlog.OK)
+				} else {
+					main.sh(long, "", agentlog.OK)
+				}
+				store(t, db, mainFile(id), &main.Batch)
+				store(t, db, subagentFile(id), &sub.Batch)
+			}
+			assert.Len(t, findingsOf(t, db, FindingRepeated), int(flag(clear)), "chain %t", chain)
+		}
 	}
 }
 
@@ -448,6 +616,14 @@ func TestFindings_Answers(t *testing.T) {
 	f, err = db.Review(ctx, id, Review{Verdict: "wrong", Reason: "it is another package"})
 	require.NoError(t, err)
 	assert.Equal(t, Review{Verdict: "wrong", Reason: "it is another package"}, f.Review)
+	const key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-AA"
+	f, err = db.Review(ctx, id, Review{Verdict: "wrong", Reason: "it has " + key})
+	require.NoError(t, err)
+	assert.NotContains(t, f.Review.Reason, key)
+	assert.Contains(t, f.Review.Reason, "it has ")
+	f, err = db.Decide(ctx, id, &Decision{State: DecisionRejected, Reason: "it has " + key})
+	require.NoError(t, err)
+	assert.NotContains(t, f.Decision.Reason, key)
 	f, err = db.Review(ctx, id, Review{})
 	require.NoError(t, err)
 	assert.Equal(t, Review{}, f.Review)
@@ -549,20 +725,26 @@ func TestFindings_AreKept(t *testing.T) {
 	storeAll(t, db, day(9, "a").sh("go test ./... | tail", failOutput, agentlog.OK),
 		day(8, "b").sh("go test ./... | tail", failOutput, agentlog.OK).sh("ls", "", agentlog.OK))
 	assert.Empty(t, findingsOf(t, db, FindingUnmarked))
-	_, kept, _ := db.found.get()
+	settings, err := db.Settings(context.Background())
+	require.NoError(t, err)
+	_, kept, _ := db.found.get(settings)
 	assert.True(t, kept)
+	hidden := settings
+	hidden.HideText = true
+	_, kept, _ = db.found.get(hidden)
+	assert.False(t, kept, "another process can have hidden the text")
 
 	store(t, db, mainFile("third"), &day(7, "c").sh("go test ./... | tail", failOutput, agentlog.OK).Batch)
-	_, kept, _ = db.found.get()
+	_, kept, _ = db.found.get(settings)
 	assert.False(t, kept)
 	f := theFinding(t, db, FindingUnmarked)
 	for _, r := range f.cases {
 		assert.Nil(t, r.next)
 	}
 
-	_, _, writes := db.found.get()
+	_, _, writes := db.found.get(settings)
 	db.found.drop()
-	db.found.put([]Finding{*f}, writes)
-	_, kept, _ = db.found.get()
+	db.found.put([]Finding{*f}, settings, writes)
+	_, kept, _ = db.found.get(settings)
 	assert.False(t, kept, "a search that began before a write must not be kept")
 }

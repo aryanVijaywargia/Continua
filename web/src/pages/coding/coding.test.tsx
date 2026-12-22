@@ -259,6 +259,30 @@ describe('a session', () => {
     );
   });
 
+  it('opens the line of a subagent again for its next step', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'one reader');
+    const { subagents } = await api.getSession(id);
+    const listSteps = api.listSteps.bind(api);
+    api.listSteps = (sessionId, query) => listSteps(sessionId, { ...query, limit: 3 });
+    const { router, user } = open(`/agents/sessions/${id}?step=2&subagent=${subagents[0].id}`, api);
+    const inspector = await screen.findByRole('region', { name: 'Open step' });
+    await waitFor(() => expect(inspector).toHaveTextContent('Started'));
+    const line = document
+      .querySelector(`[data-step-row][data-subagent="${subagents[0].id}"]`)!
+      .closest('ol')!
+      .parentElement!.querySelector<HTMLElement>('button[aria-expanded="true"]')!;
+    await user.click(line);
+    expect(line).toHaveAttribute('aria-expanded', 'false');
+    await act(() => router.navigate(`/agents/sessions/${id}?step=9&subagent=${subagents[0].id}`));
+    await waitFor(() => expect(inspector).toHaveTextContent('Started'));
+    expect(line).toHaveAttribute('aria-expanded', 'true');
+    expect(document.querySelector('[data-step-row][aria-current]')).toHaveAttribute(
+      'data-first',
+      '9'
+    );
+  });
+
   it('asks once more only when the next steps do not load', async () => {
     const api = createSampleApi();
     const id = await idOf(api, 'nested tables');

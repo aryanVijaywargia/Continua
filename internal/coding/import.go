@@ -11,6 +11,7 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -257,6 +258,24 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 			return err
 		}
 	}
+	for _, invoked := range batch.Invoked {
+		at := invoked.At.UnixMicro()
+		if err := u.q.AddListed(u.ctx, codingsqlite.AddListedParams{
+			Source: u.source.ID, Kind: string(agentlog.Skill), Name: invoked.Skill, InvokedAt: &at,
+		}); err != nil {
+			return err
+		}
+	}
+	for _, invoked := range batch.Invoked {
+		if i := strings.LastIndexByte(invoked.Skill, ':'); i > 0 {
+			folder := invoked.Skill[i+1:]
+			if err := u.q.NameSkillOfPlugin(u.ctx, codingsqlite.NameSkillOfPluginParams{
+				Source: u.source.ID, FullName: &invoked.Skill, FolderName: &folder,
+			}); err != nil {
+				return err
+			}
+		}
+	}
 	for i := range batch.Texts {
 		if batch.Texts[i].At.IsZero() {
 			batch.Texts[i].At = to.ModTime
@@ -371,7 +390,8 @@ func (u *Update) command(command *agentlog.Command, start time.Time) error {
 	row := codingsqlite.UpsertCommandParams{
 		Source: u.source.ID, Seq: command.Seq, ErrorClass: orNull(command.ErrorClass),
 		CheckTool: orNull(command.CheckTool), CheckVerdict: orNull(command.CheckVerdict), FeedsPipe: flag(command.FeedsPipe),
-		ReadsOnly: flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
+		CheckByMain: flag(command.CheckByMain),
+		ReadsOnly:   flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
 	}
 	if command.ExitCode != nil {
 		code := int64(*command.ExitCode)

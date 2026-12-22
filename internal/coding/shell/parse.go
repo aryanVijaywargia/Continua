@@ -39,6 +39,10 @@ type Command struct {
 	decides bool
 	// background is true when the shell does not wait for the command.
 	background bool
+	// after is the last condition under which the command runs, or nil.
+	after *condition
+	// repeats is true when the command can run more than once.
+	repeats bool
 	// pipeline is the same for the commands of one pipeline.
 	pipeline int
 	// writesTo is the file that gets the output.
@@ -49,6 +53,14 @@ type Command struct {
 	readsFrom string
 	// inline is the script of an interpreter that is in the line itself.
 	inline string
+}
+
+// condition is that the commands from first up to last, without last itself, have failed, or
+// have not.
+type condition struct {
+	first, last int
+	failed      bool
+	before      *condition
 }
 
 // Line is one command line, as an agent gives it to the shell.
@@ -62,7 +74,7 @@ type Line struct {
 func Parse(line string) *Line {
 	p := parser{printer: syntax.NewPrinter()}
 	if len(line) <= maxLine {
-		p.script(line, true, false)
+		p.script(line, place{decides: true}, false)
 	}
 	return &Line{Commands: p.commands}
 }
@@ -76,11 +88,11 @@ type parser struct {
 
 // place is where a statement is in its line.
 type place struct {
-	decides, background, feedsPipe, readsPipe bool
-	pipeline                                  int
+	decides, background, feedsPipe, readsPipe, repeats, hidesErrors bool
+	pipeline                                                        int
+	after                                                           *condition
 	// writesTo is the file that gets the output of a group.
-	writesTo    string
-	hidesErrors bool
+	writesTo string
 	// input is the here-document that the statement reads, and readsFrom the file.
 	input, readsFrom string
 }
@@ -90,12 +102,12 @@ type options struct {
 	pipefail, errexit bool
 }
 
-func (p *parser) script(text string, decides, pipefail bool) {
+func (p *parser) script(text string, at place, pipefail bool) {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
 	if err != nil {
 		return
 	}
-	p.statements(file.Stmts, place{decides: decides}, &options{pipefail: pipefail})
+	p.statements(file.Stmts, at, &options{pipefail: pipefail})
 }
 
 // statements reads a list, whose last statement decides the result.
@@ -146,9 +158,11 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 	case *syntax.IfClause:
 		p.branches(cmd, at, set)
 	case *syntax.WhileClause:
-		p.statements(cmd.Cond, place{readsPipe: at.readsPipe}, set)
+		at.repeats = true
+		p.statements(cmd.Cond, place{readsPipe: at.readsPipe, repeats: true}, set)
 		p.statements(cmd.Do, at, set)
 	case *syntax.ForClause:
+		at.repeats = true
 		p.statements(cmd.Do, at, set)
 	case *syntax.CaseClause:
 		for _, item := range cmd.Items {
@@ -160,18 +174,25 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 
 func (p *parser) binary(cmd *syntax.BinaryCmd, at place, set *options) {
 	left, right := at, at
-	switch cmd.Op {
-	case syntax.Pipe, syntax.PipeAll:
+	isPipe := cmd.Op == syntax.Pipe || cmd.Op == syntax.PipeAll
+	if isPipe {
 		left.feedsPipe, left.decides = true, at.decides && set.pipefail
 		right.readsPipe = true
-	case syntax.OrStmt:
-		left.decides = false
-		left.pipeline, right.pipeline = p.splitPipeline(at)
-	default:
+	} else {
+		left.decides = at.decides && cmd.Op != syntax.OrStmt
 		left.pipeline, right.pipeline = p.splitPipeline(at)
 	}
+	first := len(p.commands)
 	p.statement(cmd.X, left, set)
+	if !isPipe {
+		right.after = p.when(at, first, (cmd.Op == syntax.OrStmt) != cmd.X.Negated)
+	}
 	p.statement(cmd.Y, right, set)
+}
+
+// when adds to the conditions of a place that the commands since first have failed, or not.
+func (p *parser) when(at place, first int, failed bool) *condition {
+	return &condition{first, len(p.commands), failed, at.after}
 }
 
 // splitPipeline gives the two sides of `&&` and `||` their own pipelines, unless a pipe reads
@@ -185,8 +206,16 @@ func (p *parser) splitPipeline(at place) (left, right int) {
 
 func (p *parser) branches(cmd *syntax.IfClause, at place, set *options) {
 	for clause := cmd; clause != nil; clause = clause.Else {
-		p.statements(clause.Cond, place{}, set)
-		p.statements(clause.Then, at, set)
+		if len(clause.Cond) == 0 { // The last else.
+			p.statements(clause.Then, at, set)
+			return
+		}
+		first, negated := len(p.commands), clause.Cond[len(clause.Cond)-1].Negated
+		p.statements(clause.Cond, place{repeats: at.repeats}, set)
+		then := at
+		then.after = p.when(at, first, negated)
+		at.after = p.when(at, first, !negated)
+		p.statements(clause.Then, then, set)
 	}
 }
 
@@ -218,6 +247,8 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 		readsPipe:   at.readsPipe,
 		decides:     at.decides,
 		background:  at.background,
+		after:       at.after,
+		repeats:     at.repeats,
 		pipeline:    at.pipeline,
 		writesTo:    at.writesTo,
 		hidesErrors: at.hidesErrors,
@@ -229,7 +260,7 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 // nested reads the script of `bash -c`, whose commands stand where the shell stood.
 func (p *parser) nested(script string, pipefail bool, at place) {
 	first := len(p.commands)
-	p.script(script, at.decides, pipefail)
+	p.script(script, place{decides: at.decides, after: at.after, repeats: at.repeats}, pipefail)
 	for i := first; i < len(p.commands); i++ {
 		command := &p.commands[i]
 		command.background = command.background || at.background

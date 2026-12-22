@@ -172,6 +172,9 @@ func assertKit(t *testing.T, db *DB, answers *samplekit.Answers) {
 			func(e *samplekit.Extension, sessions, _ int) { e.ListedSessions = sessions }},
 		{`SELECT 'skill', skill, count(DISTINCT source), count(*) FROM steps WHERE skill IS NOT NULL GROUP BY 2`,
 			func(e *samplekit.Extension, sessions, uses int) { e.UsedSessions, e.Uses = sessions, uses }},
+		{`SELECT 'skill', l.name, count(DISTINCT l.source), count(DISTINCT l.source) FROM listed_extensions l
+			WHERE l.invoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steps WHERE source = l.source AND skill = l.name) GROUP BY 2`,
+			func(e *samplekit.Extension, sessions, uses int) { e.UsedSessions, e.Uses = sessions, uses }},
 		{`SELECT 'mcp_server', substr(name, 6, instr(substr(name, 6), '__') - 1), count(DISTINCT source), count(*)
 			FROM steps WHERE name LIKE 'mcp\_\_%' ESCAPE '\' GROUP BY 2`,
 			func(e *samplekit.Extension, sessions, uses int) { e.UsedSessions, e.Uses = sessions, uses }},

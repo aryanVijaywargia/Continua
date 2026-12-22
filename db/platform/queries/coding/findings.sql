@@ -4,7 +4,7 @@ SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.requ
        CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
        commands.command, commands.program, commands.subcommand, commands.normalized, commands.evidence,
        commands.error_class, commands.check_tool, commands.check_verdict, commands.feeds_pipe,
-       commands.reads_only, commands.check_version
+       commands.reads_only, commands.check_version, commands.check_by_main
 FROM commands
 JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
@@ -12,13 +12,22 @@ JOIN sources ON sources.id = commands.source
 WHERE messages.counted_in IS NULL
 ORDER BY steps.source, steps.seq;
 
--- name: ListFirstBlocks :many
--- The first call of each request that was refused, by the user, a rule, a hook or the system.
-SELECT steps.source, steps.request, CAST(min(steps.seq) AS INTEGER) AS seq
+-- name: ListBlocks :many
+-- The calls that were refused, by the user, a rule, a hook or the system.
+SELECT sources.session, steps.source, steps.request, steps.seq, steps.started_at
 FROM steps
+JOIN sources ON sources.id = steps.source
 LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
 WHERE steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission'
-GROUP BY steps.source, steps.request;
+ORDER BY steps.source, steps.seq;
+
+-- name: ListRequestStarts :many
+-- When a person typed each prompt of a session.
+SELECT sources.session, requests.started_at
+FROM requests
+JOIN sources ON sources.id = requests.source
+WHERE sources.subagent_id = '' AND requests.typed = 1
+ORDER BY sources.session, requests.started_at;
 
 -- name: ListTypedRequests :many
 -- The prompts that a person typed, without inherited ones and without those whose text is gone.

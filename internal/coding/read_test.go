@@ -340,6 +340,36 @@ func TestExtensions(t *testing.T) {
 	assert.True(t, review.LastUsed.IsZero())
 }
 
+// A skill that the agent says it has in use counts once, and only in a session that shows no
+// other use.
+func TestExtensions_SkillsInUse(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	inUse := []agentlog.Invoked{{Skill: "deploy", At: start}, {Skill: "deploy", At: start.Add(time.Hour)}}
+	one := newHistory("/home/dev/shop", start).prompt("a").answer(1)
+	one.Listed, one.Invoked = []agentlog.Extension{{Kind: agentlog.Skill, Name: "deploy"}}, inUse
+	two := newHistory("/home/dev/shop", start.Add(time.Minute)).prompt("b").answer(1).
+		step(agentlog.Tool, "Skill", time.Second, func(step *agentlog.Step) { step.Skill = "deploy" })
+	two.Invoked = inUse
+	store(t, db, mainFile("one"), &one.Batch)
+	store(t, db, mainFile("two"), &two.Batch)
+	extensions, _, err := db.Extensions(ctx, "", "")
+	require.NoError(t, err)
+	require.Len(t, extensions, 1)
+	assert.Equal(t, []any{2, 2, int64(2)}, []any{extensions[0].ListedSessions, extensions[0].UsedSessions, extensions[0].Uses})
+	assert.Equal(t, start.Add(time.Hour), extensions[0].LastUsed)
+
+	// A session that goes on from the first one has the same skill in use.
+	three := newHistory("/home/dev/shop", start).prompt("a").answer(1)
+	three.at = start.Add(2 * time.Hour)
+	three.prompt("go on").answer(1)
+	three.Invoked = inUse
+	store(t, db, mainFile("three"), &three.Batch)
+	require.NotContains(t, sessionLine(t, db, "three"), "0 inherited")
+	extensions, _, err = db.Extensions(ctx, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, []any{2, int64(2)}, []any{extensions[0].UsedSessions, extensions[0].Uses})
+}
+
 func TestHealth(t *testing.T) {
 	db := openTestDB(t)
 	batch := newHistory("/home/dev/shop", start).prompt("a").answer(1)

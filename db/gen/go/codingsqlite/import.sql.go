@@ -10,17 +10,24 @@ import (
 )
 
 const addListed = `-- name: AddListed :exec
-INSERT INTO listed_extensions (source, kind, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING
+INSERT INTO listed_extensions (source, kind, name, invoked_at) VALUES (?, ?, ?, ?)
+ON CONFLICT DO UPDATE SET invoked_at = coalesce(excluded.invoked_at, invoked_at)
 `
 
 type AddListedParams struct {
-	Source int64
-	Kind   string
-	Name   string
+	Source    int64
+	Kind      string
+	Name      string
+	InvokedAt *int64
 }
 
 func (q *Queries) AddListed(ctx context.Context, arg AddListedParams) error {
-	_, err := q.exec(ctx, q.addListedStmt, addListed, arg.Source, arg.Kind, arg.Name)
+	_, err := q.exec(ctx, q.addListedStmt, addListed,
+		arg.Source,
+		arg.Kind,
+		arg.Name,
+		arg.InvokedAt,
+	)
 	return err
 }
 
@@ -423,6 +430,23 @@ func (q *Queries) GetText(ctx context.Context, arg GetTextParams) (Text, error) 
 	return i, err
 }
 
+const hasListed = `-- name: HasListed :one
+SELECT EXISTS (SELECT 1 FROM listed_extensions WHERE source = ? AND kind = ? AND name = ?)
+`
+
+type HasListedParams struct {
+	Source int64
+	Kind   string
+	Name   string
+}
+
+func (q *Queries) HasListed(ctx context.Context, arg HasListedParams) (int64, error) {
+	row := q.queryRow(ctx, q.hasListedStmt, hasListed, arg.Source, arg.Kind, arg.Name)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const hasRequest = `-- name: HasRequest :one
 SELECT EXISTS (SELECT 1 FROM requests WHERE record_id = ? AND source = ?)
 `
@@ -490,7 +514,9 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 }
 
 const insertSource = `-- name: InsertSource :one
-INSERT INTO sources (session, file_key, subagent_id) VALUES (?, ?, ?) RETURNING id, session, file_key, subagent_id, subagent_name, started_by, repository, agent_version, read_offset, fingerprint, file_size, modified_at, reader_version, missing, reader_state, records, known_records, skipped_lines
+INSERT INTO sources (id, session, file_key, subagent_id)
+VALUES ((SELECT max(settings.last_source, coalesce((SELECT max(sources.id) FROM sources), 0)) + 1 FROM settings), ?, ?, ?)
+RETURNING id, session, file_key, subagent_id, subagent_name, started_by, repository, agent_version, read_offset, fingerprint, file_size, modified_at, reader_version, missing, reader_state, records, known_records, skipped_lines
 `
 
 type InsertSourceParams struct {
@@ -499,6 +525,7 @@ type InsertSourceParams struct {
 	SubagentID string
 }
 
+// SQLite would give the highest id again after its row is gone.
 func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) (Source, error) {
 	row := q.queryRow(ctx, q.insertSourceStmt, insertSource, arg.Session, arg.FileKey, arg.SubagentID)
 	var i Source
@@ -558,6 +585,26 @@ func (q *Queries) ListSources(ctx context.Context, agent string) ([]ListSourcesR
 		return nil, err
 	}
 	return items, nil
+}
+
+const nameSkillOfPlugin = `-- name: NameSkillOfPlugin :exec
+UPDATE steps SET skill = ?1
+WHERE steps.source = ?2 AND steps.skill = ?3 AND NOT EXISTS (
+    SELECT 1 FROM listed_extensions
+    WHERE listed_extensions.source = steps.source AND listed_extensions.kind = 'skill' AND listed_extensions.name = steps.skill)
+`
+
+type NameSkillOfPluginParams struct {
+	FullName   *string
+	Source     int64
+	FolderName *string
+}
+
+// Gives the steps of a skill the name with that of its plugin. A step can have only the name of
+// the folder of the skill, and that can be a skill of its own.
+func (q *Queries) NameSkillOfPlugin(ctx context.Context, arg NameSkillOfPluginParams) error {
+	_, err := q.exec(ctx, q.nameSkillOfPluginStmt, nameSkillOfPlugin, arg.FullName, arg.Source, arg.FolderName)
+	return err
 }
 
 const publicIDTaken = `-- name: PublicIDTaken :one
@@ -647,8 +694,8 @@ func (q *Queries) UpdateSource(ctx context.Context, arg UpdateSourceParams) erro
 const upsertCommand = `-- name: UpsertCommand :exec
 INSERT INTO commands (
     source, seq, command, program, subcommand, normalized, evidence, reads_only, exit_code, error_class,
-    check_tool, check_verdict, feeds_pipe, check_version
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    check_tool, check_verdict, feeds_pipe, check_version, check_by_main
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET evidence = excluded.evidence,
     exit_code = excluded.exit_code,
@@ -656,7 +703,8 @@ SET evidence = excluded.evidence,
     check_tool = excluded.check_tool,
     check_verdict = excluded.check_verdict,
     feeds_pipe = excluded.feeds_pipe,
-    check_version = excluded.check_version
+    check_version = excluded.check_version,
+    check_by_main = excluded.check_by_main
 `
 
 type UpsertCommandParams struct {
@@ -674,6 +722,7 @@ type UpsertCommandParams struct {
 	CheckVerdict *string
 	FeedsPipe    int64
 	CheckVersion int64
+	CheckByMain  int64
 }
 
 func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) error {
@@ -692,6 +741,7 @@ func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) er
 		arg.CheckVerdict,
 		arg.FeedsPipe,
 		arg.CheckVersion,
+		arg.CheckByMain,
 	)
 	return err
 }

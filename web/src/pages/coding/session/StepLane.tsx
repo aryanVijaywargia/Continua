@@ -43,14 +43,15 @@ export function StepLane(props: LaneProps) {
     view.step?.seq === step.seq && view.step.subagentId === laneId;
 
   // A link can open a step that is not on the first page.
-  const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } = stepsQuery;
+  const { fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError } =
+    stepsQuery;
   const target = view.path.get(laneId ?? MAIN_AGENT) ?? 0;
   const lastSeq = steps.at(-1)?.seq ?? 0;
   useEffect(() => {
-    if (target > lastSeq && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) {
-      void fetchNextPage();
+    if (target > lastSeq && hasNextPage && !isFetching && !isFetchNextPageError) {
+      void fetchNextPage({ cancelRefetch: false });
     }
-  }, [fetchNextPage, hasNextPage, isFetchNextPageError, isFetchingNextPage, lastSeq, target]);
+  }, [fetchNextPage, hasNextPage, isFetchNextPageError, isFetching, lastSeq, target]);
 
   if (stepsQuery.isError && steps.length === 0) {
     return (
@@ -205,11 +206,13 @@ export function SubagentSteps({
 }: Omit<LaneProps, 'lane' | 'lengthMs' | 'startedAt' | 'stepCount'> & {
   subagent: CodingSubagent;
 }) {
-  const onPath = lane.view.path.has(subagent.id);
-  const [open, setOpen] = useState(onPath);
+  // The user can close the line over the open step. The next step in it opens the line again.
+  const { path, step } = lane.view;
+  const openStep = path.has(subagent.id) && step ? `${step.subagentId} ${step.seq}` : undefined;
+  const [open, setOpen] = useState(openStep !== undefined);
   useEffect(() => {
-    if (onPath) setOpen(true);
-  }, [onPath]);
+    if (openStep !== undefined) setOpen(true);
+  }, [openStep]);
 
   return (
     <>

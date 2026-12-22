@@ -85,6 +85,17 @@ func (db *DB) Extensions(ctx context.Context, agent agentlog.Agent, repository s
 			rowOf(key).addUse(&uses[i], by, tool)
 		}
 	}
+	invoked, err := db.q.ListInvokedSkills(ctx)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read the skills in use: %w", err)
+	}
+	for _, row := range invoked {
+		if by := agents[row.Session]; by != "" {
+			// Nothing says which model got it, and how often.
+			use := codingsqlite.ListExtensionUsesRow{Session: row.Session, Skill: &row.Name, Uses: 1, LastAt: row.LastAt}
+			rowOf(extensionKey{agentlog.Skill, row.Name}).addUse(&use, by, "")
+		}
+	}
 	for _, row := range rows {
 		extensions = append(extensions, row.finish())
 	}

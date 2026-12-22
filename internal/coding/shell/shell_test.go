@@ -42,6 +42,23 @@ func TestMain_FindsTheProgramThatDoesTheWork(t *testing.T) {
 	}
 }
 
+func TestParse_CutOffLine(t *testing.T) {
+	for _, line := range []string{
+		"python -m", "python3 -W ignore -m", "python -m unittest", "bash -o", "bash -c", "xargs -n", "git -C", "docker compose -f", "env -u",
+		"timeout -s", "make -j", "npm -w", "yarn workspace", "npx -p", "node -e", "sed -e", "go test ./... | tail -n", "echo",
+	} {
+		words := strings.Fields(line)
+		for n := range words {
+			parsed := Parse(strings.Join(words[:n+1], " "))
+			parsed.Main()
+			parsed.ReadsOnly()
+			parsed.Normalized()
+			parsed.Check(Result{Output: goFailed, Marked: true})
+		}
+	}
+	assert.NotNil(t, Parse("python3 -m").Main())
+}
+
 func TestParse_LineThatIsNoShell(t *testing.T) {
 	for _, text := range []string{"", "   ", "echo 'half", "a && ", "# only a comment", strings.Repeat("a ", maxLine)} {
 		line := Parse(text)
@@ -63,47 +80,93 @@ func TestCheck_Structure(t *testing.T) {
 		result Result
 		want   *Check
 	}{
-		"plain and marked":    {"go test ./...", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
-		"passed":              {"go test ./...", Result{Output: goPassed}, &Check{Verdict: Passed}},
-		"into a pipe":         {"go test ./... 2>&1 | tail -5", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
-		"passed into tail":    {"go test ./... | tail -5", Result{Output: goPassed}, &Check{Verdict: Passed, FeedsPipe: true}},
-		"passed into head":    {"go test ./... | head -5", Result{Output: goPassed}, &Check{Verdict: Unknown, FeedsPipe: true}},
-		"passed into grep":    {"go test ./... | grep ok", Result{Output: goPassed}, &Check{Verdict: Unknown, FeedsPipe: true}},
-		"pipefail":            {"set -o pipefail; go test ./... | tail -5", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
-		"pipefail with more":  {"set -euo pipefail\ngo test ./... | tail", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
-		"pipefail turned off": {"set -o pipefail; set +o pipefail; go test ./... | tail", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
-		"in another shell":    {"bash -lc 'go test ./... | tail -5'", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
-		"shell with pipefail": {"bash -o pipefail -c 'go test ./... | tail -5'", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
-		"pipe after shell":    {"bash -c 'go test ./...' | tail -5", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
-		"tee":                 {"cd table && go test ./... 2>&1 | tee out.log", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
-		"group into a pipe":   {"(cd table && go test ./...) | tail", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
-		"command after it":    {"go test ./...; echo finished", Result{Output: goFailed + "\nfinished"}, &Check{Verdict: Failed}},
-		"with colors":         {"go test ./...", Result{Output: "\x1b[31m--- FAIL: TestA (0.00s)\x1b[0m\r\n"}, &Check{Verdict: Failed}},
-		"hidden output":       {"go test ./... > out.log 2>&1 || true", Result{}, &Check{Verdict: Unknown}},
-		"its file":            {"go test ./... > out.log 2>&1; tail -5 out.log", Result{Output: goFailed}, &Check{Verdict: Failed}},
-		"another file":        {"go test ./...; tail -5 old.log", Result{Output: goFailed}, &Check{Verdict: Unknown}},
-		"text of a commit":    {"git show HEAD && go test ./...", Result{Output: goFailed}, &Check{Verdict: Unknown}},
-		"in the background":   {"go test ./... &", Result{Output: goFailed}, &Check{Verdict: Unknown}},
-		"closed pipe":         {"set -o pipefail; go test ./... | head -1", Result{Output: "=== RUN   TestA", Marked: true, ExitCode: code(141)}, &Check{Verdict: Unknown}},
-		"mark alone":          {"cd api && go test ./...", Result{Output: "Exit code 1", Marked: true, ExitCode: code(1)}, &Check{Verdict: Failed}},
-		"mark of a neighbor":  {"go test ./... && ./deploy", Result{Output: "no", Marked: true, ExitCode: code(1)}, &Check{Verdict: Unknown}},
-		"no such tool":        {"go test ./...", Result{Output: "bash: go: command not found", Marked: true, ExitCode: code(127)}, &Check{Verdict: Unknown}},
-		"two checks":          {"go vet ./... && go test ./...", Result{Output: goFailed}, &Check{Verdict: Failed}},
-		"search":              {`grep -rn "FAIL" .`, Result{Output: "./table_test.go:12:// FAIL when the row is short"}, nil},
-		"quoted":              {`echo "run go test ./... and look for FAIL"`, Result{Output: "FAIL"}, nil},
-		"here-document":       {"cat > notes.md <<'EOF'\ngo test ./...\n--- FAIL: TestNestedTable (0.00s)\nEOF\ncat notes.md", Result{Output: goFailed}, nil},
-		"old output":          {"tail -5 out.log", Result{Output: goFailed}, nil},
-		"test before it":      {"[ -f go.mod ] && go test ./...", Result{Marked: true, ExitCode: code(1)}, &Check{Verdict: Unknown}},
-		"mark on a pass":      {"go test ./...", Result{Output: goPassed, Marked: true, ExitCode: code(1)}, &Check{Verdict: Failed}},
-		"log lines":           {"go build ./... && go test -v ./... | tail", Result{Output: "a.go:3: listening on :0\n" + goPassed}, &Check{Verdict: Passed, FeedsPipe: true}},
-		"output in a log":     {"go test -v ./...", Result{Output: "    a_test.go:20: the fixture:\n        --- FAIL: TestA (0.00s)\n        FAIL\n--- PASS: TestB (0.00s)\nPASS\n" + goPassed}, &Check{Verdict: Passed}},
-		"another program":     {"go test ./...; python3 -c 'print(open(\"old.log\").read())'", Result{Output: goPassed + "\n" + goFailed}, &Check{Verdict: Unknown}},
-		"summary of a diff":   {"go test ./... | tail -5 && git diff --stat", Result{Output: goFailed + "\n a.go | 2 +-"}, &Check{Verdict: Failed, FeedsPipe: true}},
-		"second of two":       {"go test ./a | tail -3; go test ./b; echo done", Result{Output: "ok  \ta\t0.1s\n" + goFailed}, &Check{Verdict: Failed}},
-		"build error in test": {"go build ./... && go test ./... 2>&1 | tail -5", Result{Output: "./a_test.go:10:5: undefined: foo\nFAIL\tquill [build failed]\nFAIL"}, &Check{Verdict: Failed, FeedsPipe: true}},
-		"part of its file":    {"go test ./... > out 2>&1; grep '^ok' out", Result{Output: goPassed}, &Check{Verdict: Unknown}},
-		"file of a group":     {"(cd api && go test ./...) > out 2>&1; tail -5 out", Result{Output: goFailed}, &Check{Verdict: Failed}},
-		"function":            {"check() { go test ./...; }", Result{Output: goFailed}, nil},
+		"plain and marked":     {"go test ./...", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
+		"passed":               {"go test ./...", Result{Output: goPassed}, &Check{Verdict: Passed}},
+		"into a pipe":          {"go test ./... 2>&1 | tail -5", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"passed into tail":     {"go test ./... | tail -5", Result{Output: goPassed}, &Check{Verdict: Passed, FeedsPipe: true}},
+		"passed into head":     {"go test ./... | head -5", Result{Output: goPassed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"passed into grep":     {"go test ./... | grep ok", Result{Output: goPassed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"pipefail":             {"set -o pipefail; go test ./... | tail -5", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
+		"pipefail with more":   {"set -euo pipefail\ngo test ./... | tail", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
+		"pipefail turned off":  {"set -o pipefail; set +o pipefail; go test ./... | tail", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"in another shell":     {"bash -lc 'go test ./... | tail -5'", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"shell with pipefail":  {"bash -o pipefail -c 'go test ./... | tail -5'", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
+		"pipe after shell":     {"bash -c 'go test ./...' | tail -5", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"tee":                  {"cd table && go test ./... 2>&1 | tee out.log", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"group into a pipe":    {"(cd table && go test ./...) | tail", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"command after it":     {"go test ./...; echo finished", Result{Output: goFailed + "\nfinished"}, &Check{Verdict: Failed}},
+		"with colors":          {"go test ./...", Result{Output: "\x1b[31m--- FAIL: TestA (0.00s)\x1b[0m\r\n"}, &Check{Verdict: Failed}},
+		"hidden output":        {"go test ./... > out.log 2>&1 || true", Result{}, &Check{Verdict: Unknown}},
+		"its file":             {"go test ./... > out.log 2>&1; tail -5 out.log", Result{Output: goFailed}, &Check{Verdict: Failed}},
+		"another file":         {"go test ./...; tail -5 old.log", Result{Output: goFailed}, &Check{Verdict: Unknown}},
+		"text of a commit":     {"git show HEAD && go test ./...", Result{Output: goFailed}, &Check{Verdict: Unknown}},
+		"in the background":    {"go test ./... &", Result{Output: goFailed}, &Check{Verdict: Unknown}},
+		"closed pipe":          {"set -o pipefail; go test ./... | head -1", Result{Output: "=== RUN   TestA", Marked: true, ExitCode: code(141)}, &Check{Verdict: Unknown}},
+		"mark alone":           {"cd api && go test ./...", Result{Output: "Exit code 1", Marked: true, ExitCode: code(1)}, &Check{Verdict: Failed}},
+		"mark of a neighbor":   {"go test ./... && ./deploy", Result{Output: "no", Marked: true, ExitCode: code(1)}, &Check{Verdict: Unknown}},
+		"no such tool":         {"go test ./...", Result{Output: "bash: go: command not found", Marked: true, ExitCode: code(127)}, &Check{Verdict: Unknown}},
+		"two checks":           {"go vet ./... && go test ./...", Result{Output: goFailed}, &Check{Verdict: Failed}},
+		"search":               {`grep -rn "FAIL" .`, Result{Output: "./table_test.go:12:// FAIL when the row is short"}, nil},
+		"quoted":               {`echo "run go test ./... and look for FAIL"`, Result{Output: "FAIL"}, nil},
+		"here-document":        {"cat > notes.md <<'EOF'\ngo test ./...\n--- FAIL: TestNestedTable (0.00s)\nEOF\ncat notes.md", Result{Output: goFailed}, nil},
+		"old output":           {"tail -5 out.log", Result{Output: goFailed}, nil},
+		"test before it":       {"[ -f go.mod ] && go test ./...", Result{Marked: true, ExitCode: code(1)}, &Check{Verdict: Unknown}},
+		"mark on a pass":       {"go test ./...", Result{Output: goPassed, Marked: true, ExitCode: code(1)}, &Check{Verdict: Failed}},
+		"log lines":            {"go build ./... && go test -v ./... | tail", Result{Output: "a.go:3: listening on :0\n" + goPassed}, &Check{Verdict: Passed, FeedsPipe: true}},
+		"output in a log":      {"go test -v ./...", Result{Output: "    a_test.go:20: the fixture:\n        --- FAIL: TestA (0.00s)\n        FAIL\n--- PASS: TestB (0.00s)\nPASS\n" + goPassed}, &Check{Verdict: Passed}},
+		"another program":      {"go test ./...; python3 -c 'print(open(\"old.log\").read())'", Result{Output: goPassed + "\n" + goFailed}, &Check{Verdict: Unknown}},
+		"summary of a diff":    {"go test ./... | tail -5 && git diff --stat", Result{Output: goFailed + "\n a.go | 2 +-"}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"second of two":        {"go test ./a | tail -3; go test ./b; echo done", Result{Output: "ok  \ta\t0.1s\n" + goFailed}, &Check{Verdict: Failed}},
+		"build error in test":  {"go build ./... && go test ./... 2>&1 | tail -5", Result{Output: "./a_test.go:10:5: undefined: foo\nFAIL\tquill [build failed]\nFAIL"}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"part of its file":     {"go test ./... > out 2>&1; grep '^ok' out", Result{Output: goPassed}, &Check{Verdict: Unknown}},
+		"file of a group":      {"(cd api && go test ./...) > out 2>&1; tail -5 out", Result{Output: goFailed}, &Check{Verdict: Failed}},
+		"printed by a test":    {"go test -v ./...", Result{Output: "FAIL\n--- PASS: TestA (0.00s)\nPASS\n" + goPassed}, &Check{Verdict: Passed}},
+		"only the last line":   {"go test ./... | tail -1", Result{Output: "FAIL"}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"end of two packages":  {"go test ./... | tail -2", Result{Output: "ok  \tb\t0.1s\nFAIL"}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"echo of a failure":    {"go test ./...; echo FAIL", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed}},
+		"printf of a failure":  {"go test ./...; printf 'FAIL\\n'", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed}},
+		"echo of a pass":       {"go test ./... | head -1; echo PASS", Result{Output: "=== RUN   TestA\nPASS"}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"echo after an error":  {"go test ./... > /dev/null || echo FAIL", Result{Output: "FAIL"}, &Check{Verdict: Failed}},
+		"echo after a pipe":    {"go test ./... | grep x && echo PASS", Result{Output: "x\nPASS"}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"echo and a failure":   {"go test ./...; echo FAIL", Result{Output: goFailed + "\nFAIL"}, &Check{Verdict: Failed}},
+		"echo of its options":  {"go test ./...; echo -e 'FAIL\\n'", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed}},
+		"echo on success":      {"go test ./... && echo FAIL", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed}},
+		"echo of another":      {"go test ./... | tail -3; test -z \"$x\" || echo FAIL", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed, FeedsPipe: true}},
+		"echo of two others":   {"go test ./... | tail -3; test -f x && echo PASS || echo FAIL", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed, FeedsPipe: true}},
+		"echo in a group":      {"(go test ./...; echo FAIL) | tail -3", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed, FeedsPipe: true}},
+		"echo of its code":     {"go test ./... > /dev/null; if [ $? -ne 0 ]; then echo FAIL; fi", Result{Output: "FAIL"}, &Check{Verdict: Failed}},
+		"echo of its else":     {"if go test ./... > /dev/null; then echo PASS; else echo FAIL; fi", Result{Output: "FAIL"}, &Check{Verdict: Failed}},
+		"echo of its not":      {"if ! go test ./... > /dev/null; then echo FAIL; fi", Result{Output: "FAIL"}, &Check{Verdict: Failed}},
+		"echo of its then":     {"if go test ./... > /dev/null; then echo FAIL; fi", Result{Output: "FAIL"}, &Check{Verdict: Unknown}},
+		"echo and its FAIL":    {"go test ./... | tail -1; echo FAIL", Result{Output: "FAIL\nFAIL"}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"echo in a loop":       {"for p in a b; do go test ./$p | tail -1; echo FAIL; done", Result{Output: goPassed + "\nFAIL\nok  \tb\t0.1s\nFAIL"}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"echo and one failure": {"for p in a b; do go test ./$p | tail -1; echo FAIL; done", Result{Output: "FAIL\nFAIL\nok  \tb\t0.1s\nFAIL"}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"another echo in it":   {"for p in a b; do go test ./$p | tail -1; echo done; done", Result{Output: "ok  \ta\t0.1s\ndone\nok  \tb\t0.1s\ndone"}, &Check{Verdict: Passed, FeedsPipe: true}},
+		"a FAIL, then ok":      {"go test ./a | tail -1; go test ./b | tail -1", Result{Output: "FAIL\nok  \tb\t0.1s"}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"a FAIL in a loop":     {"for p in a b; do go test ./$p; done", Result{Output: "FAIL\nok  \tb\t0.1s"}, &Check{Verdict: Unknown}},
+		"a FAIL of a script":   {"make test", Result{Output: "PASS\nFAIL\nPASS"}, &Check{Verdict: Unknown}},
+		"a mark, then a pass":  {"timeout 60 go test ./...", Result{Output: goPassed, Marked: true, ExitCode: code(124)}, &Check{Verdict: Unknown}},
+		"mark of a hidden one": {"go test ./a && go test ./b > b.log 2>&1", Result{Output: goPassed, Marked: true, ExitCode: code(3)}, &Check{Verdict: Unknown}},
+		"mark of the next":     {"go test ./... && git push", Result{Output: goPassed + "\nrejected", Marked: true, ExitCode: code(1)}, &Check{Verdict: Passed}},
+		"a cut output":         {"go test ./...", Result{Output: goPassed, Cut: true}, &Check{Verdict: Unknown}},
+		"a preview":            {"go test ./...", Result{Output: "<persisted-output>\nOutput too large (45.3KB).\n\nPreview (first 2KB):\n" + goPassed}, &Check{Verdict: Unknown}},
+		"a failure in a cut":   {"go test ./...", Result{Output: goFailed + "\n... [120 lines truncated] ...", Cut: true}, &Check{Verdict: Failed}},
+		"cat of its input":     {"go test ./... | cat /dev/stdin", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"sort of a file":       {"go test ./... | sort old.log", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"sort of its output":   {"go test ./... | sort -k 2 -u", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"cut of a file":        {"go test ./... | cut -c 1-100 old.log", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"cut of its output":    {"go test ./... | cut -c 1-100", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"a file in its group":  {"(go test ./...; cat old.log) 2>&1 | tail -5", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"a diff in its group":  {"{ go test ./...; git diff; } | head -50", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"a script reads it":    {"go test ./... | python3 show.py", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"xargs reads it":       {"go test ./... | xargs grep FAIL", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"cat of an old file":   {"go test ./... | cat old.log", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"tail of an old file":  {"go test ./... | tail -5 old.log", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"grep in an old file":  {"go test ./... | grep FAIL old.log", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"tail from a line":     {"go test ./... | tail -n +3", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"old form of tail":     {"go test ./... | tail +3", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"grep with options":    {"go test ./... | grep -E -A 3 'FAIL|ok'", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"function":             {"check() { go test ./...; }", Result{Output: goFailed}, nil},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -270,6 +333,8 @@ func TestCheck_Tools(t *testing.T) {
 		{"pnpm -r test", "vitest", "web test:  FAIL  src/a.test.ts > adds", "FAIL  src/a.test.ts > adds", "web test:  Test Files  1 passed (1)"},
 		{"npx turbo run test", "vitest", "web:test:  Test Files  1 failed (1)", "Test Files  1 failed (1)", "web:test:  Test Files  1 passed (1)"},
 		{"npx vitest@latest run", "vitest", "Vitest caught 1 unhandled error during the test run.\n Test Files  3 passed (3)", "Vitest caught 1 unhandled error during the test run.", ""},
+		{"npx vitest run | tail -8", "vitest", " Test Files  1 passed (1)\n     Errors  1 error", "Errors  1 error", ""},
+		{"yarn test | tail -5", "package script", "Test Suites: 1 passed, 1 total\nerror Command failed with exit code 1.", "error Command failed with exit code 1.", "Test Suites: 1 passed, 1 total"},
 		{"yarn workspace web test", "jest", "Test Suites: 1 failed, 1 total", "Test Suites: 1 failed, 1 total", ""},
 		{"make -j test", "go test", goFailed, "--- FAIL: TestNestedTable (0.00s)", goPassed},
 		{"pnpm --filter web run test", "vitest", " Test Files  1 failed (1)", "Test Files  1 failed (1)", " Test Files  1 passed (1)"},
@@ -279,7 +344,7 @@ func TestCheck_Tools(t *testing.T) {
 			line := Parse(test.line)
 			got := line.Check(Result{Output: test.failed})
 			require.NotNil(t, got)
-			assert.Equal(t, Check{Tool: test.tool, Verdict: Failed, Evidence: test.evidence, FeedsPipe: got.FeedsPipe}, *got)
+			assert.Equal(t, Check{Tool: test.tool, Verdict: Failed, Evidence: test.evidence, FeedsPipe: got.FeedsPipe, ByMain: true}, *got)
 			if test.passed != "" {
 				got = line.Check(Result{Output: test.passed})
 				require.NotNil(t, got)
@@ -305,6 +370,7 @@ func TestCheck_Tools(t *testing.T) {
 		{"pnpm test", "vitest", "stderr | src/auth.test.ts\nerror: invalid token\n\n Test Files  3 passed (3)"},
 		{"npm test", "jest", "[error] upstream refused the connection\nTest Suites: 2 passed, 2 total"},
 		{"make test", "pytest", "[ERROR] bad config\n===== 12 passed in 0.31s ====="},
+		{"pytest -s", "pytest", "FAIL\nERROR app.py:34 could not connect\n3 passed in 0.10s"},
 		{"mvn verify", "maven", "[ERROR] simulated outage\n[INFO] BUILD SUCCESS"},
 		{"cargo test", "cargo test", "error: no such ship\ntest result: ok. 3 passed; 0 failed"},
 	} {
@@ -325,6 +391,7 @@ func TestCheck_Tools(t *testing.T) {
 	}
 	assert.Nil(t, Parse("make check").Check(Result{Output: "row.go:7:2: exported type Row should have a comment"}))
 	assert.Nil(t, Parse("npm run check").Check(Result{Output: "port 4000 is in use", Marked: true}))
+	assert.Nil(t, Parse("make test").Check(Result{Output: "FAIL"}))
 	assert.Nil(t, Parse("npm start").Check(Result{Output: goFailed}))
 }
 
@@ -410,7 +477,7 @@ func TestReadsOnly(t *testing.T) {
 }
 
 func FuzzParse(f *testing.F) {
-	for _, line := range []string{"bash -c 'a | b' | c", "env timeout", "npm -w", "a <<X\nb\nX", "((1+2))", "a && { b; } | c &"} {
+	for _, line := range []string{"bash -c 'a | b' | c", "env timeout", "npm -w", "a <<X\nb\nX", "((1+2))", "python -m", "a && { b; } | c &"} {
 		f.Add(line, "Exit code 1\nFAIL")
 	}
 	f.Fuzz(func(_ *testing.T, text, output string) {
@@ -422,4 +489,52 @@ func FuzzParse(f *testing.F) {
 		line.Check(result)
 		line.ErrorClass(result)
 	})
+}
+
+func TestBareCheck(t *testing.T) {
+	for line, want := range map[string]string{
+		"go test ./cart 2>&1 | tail -5":                         "go test ./cart",
+		"set -o pipefail; cd web && pnpm run lint | grep -v ok": "cd web && pnpm run lint",
+		"cd web; pnpm --filter web lint 2>&1 | grep err | head": "cd web && pnpm --filter web lint",
+		"npm --prefix web run test:unit":                        "npm --prefix web run test:unit",
+		"go test -run 'TestA|TestB' ./internal/...":             "go test -run 'TestA|TestB' ./internal/...",
+		"go test -run=TestA/one ./... && true":                  "",
+		"TOKEN=abc go test ./...":                               "",
+		"env TOKEN=abc go test ./...":                           "",
+		"go test $(cat x)":                                      "",
+		"go test `cat x`":                                       "",
+		"go test -run \"$X\"":                                   "",
+		"go test $X":                                            "",
+		"go test /home/dev/shop/a":                              "",
+		"go test \"/home/dev/shop/a\"":                          "",
+		"go test ~/shop/a":                                      "",
+		"go test -coverprofile=/home/dev/c.out ./...":           "",
+		"pnpm --dir /home/dev/shop/web test":                    "",
+		"npm test -- --url=https://dev:key@example.com":         "",
+		"npm test -- C:\\\\dev":                                 "",
+		"/home/dev/go/bin/golangci-lint run":                    "",
+		"cd ../web && make test":                                "cd ../web && make test",
+		"go test <(cat x)":                                      "",
+		"bash -c 'go test ./cart'":                              "bash -c 'go test ./cart'",
+		"bash -c 'go test $(cat x)'":                            "",
+		"bash -c 'env TOKEN=abc go test'":                       "",
+		"go test -run '^TestA$' ./...":                          "go test -run '^TestA$' ./...",
+		"go test $((1+1))":                                      "",
+		"cd /home/dev/shop && make test":                        "",
+		"cd \"$dir\" && make test":                              "",
+		"make test && ./deploy":                                 "",
+		"./deploy; make test":                                   "",
+		"make test; echo done":                                  "",
+		"make test > out.log; tail out.log":                     "",
+		"make test | tail old.log":                              "",
+		"make test &":                                           "",
+		"for p in a b; do go test ./$p; done":                   "",
+		"git push":                                              "",
+		"cd web":                                                "",
+		"make test \\\n  X=1":                                   "",
+		"make test '":                                           "",
+		"go test " + strings.Repeat("./a ", 60):                 "",
+	} {
+		assert.Equal(t, want, BareCheck(line), line)
+	}
 }

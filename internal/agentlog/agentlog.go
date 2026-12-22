@@ -51,6 +51,7 @@ type Stored interface {
 	// shell command, as far as it is stored.
 	Step(sourceID string) (step *Step, command string, err error)
 	HasRequest(recordID string) (bool, error)
+	HasListed(extension Extension) (bool, error)
 }
 
 // Batch is what a reader found in one part of a file. A request or a step that a later
@@ -65,6 +66,9 @@ type Batch struct {
 	Texts    []Text
 	// Listed has the skills and MCP servers that the agent could use.
 	Listed []Extension
+	// Invoked has the skills that the agent says it has in use. It can have started them long
+	// before, also in a step that the history has.
+	Invoked []Invoked
 
 	// Folder is where the agent worked, and Version the agent's version in the last record
 	// that has one. Both are "" when the part does not say.
@@ -168,9 +172,10 @@ type Command struct {
 	// CheckTool is the test runner, compiler, linter or type checker that ran, or "", and
 	// CheckVerdict is what the output shows, as in the contract. Evidence is the line that
 	// shows a failure. With FeedsPipe the shell returns the result of the next command in the
-	// pipe, not that of the check. CheckVersion is that of the code which found all this.
+	// pipe, not that of the check. With CheckByMain the check is the main command of the line.
+	// CheckVersion is that of the code which found all this.
 	CheckTool, CheckVerdict, Evidence string
-	FeedsPipe                         bool
+	FeedsPipe, CheckByMain            bool
 	CheckVersion                      int
 }
 
@@ -187,6 +192,12 @@ const (
 type Extension struct {
 	Kind ExtensionKind
 	Name string
+}
+
+// Invoked is a skill in use, and when the agent said so.
+type Invoked struct {
+	Skill string
+	At    time.Time
 }
 
 // Tokens has the counts that the contract keeps apart.
