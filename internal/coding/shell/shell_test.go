@@ -211,6 +211,29 @@ func TestCheck_OtherCommandsOfTheLine(t *testing.T) {
 	}
 }
 
+// The errors of `go build` and the messages of a linter look the same.
+func TestCheck_LintIsNoBuildError(t *testing.T) {
+	const lint = "row.go:7:2: import 'os' is not allowed from list 'store'"
+	const build = "# example.com/quill\nrow.go:88:2: undefined: row"
+	for _, test := range []struct {
+		line, output, tool string
+		verdict            Verdict
+	}{
+		{"make lint-go | grep row; go build ./... && echo OK", lint + " (depguard)\nOK", "golangci-lint", Failed},
+		{"make lint-go | cut -c1-60; go build ./... && echo OK", lint + "\nOK", "go build", Unknown},
+		{"golangci-lint run | cut -c1-60; go vet ./...", lint, "go vet", Unknown},
+		{"golangci-lint run; go build ./...", "0 issues.\n" + build, "go build", Failed},
+		{"go vet ./... && golangci-lint run", "# example.com/quill\n# [example.com/quill]\nvet: ./row.go:88:2: undefined: row", "go vet", Failed},
+		{"go build ./... | tail -3", "row.go:88:2: undefined: row", "go build", Failed},
+		{"make check", lint + " (depguard)", "golangci-lint", Failed},
+	} {
+		check := Parse(test.line).Check(Result{Output: test.output})
+		if assert.NotNil(t, check, test.line) {
+			assert.Equal(t, [2]string{test.tool, string(test.verdict)}, [2]string{check.Tool, string(check.Verdict)}, test.line)
+		}
+	}
+}
+
 func TestCheck_Tools(t *testing.T) {
 	tests := []struct {
 		line, tool string

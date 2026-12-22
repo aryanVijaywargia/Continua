@@ -55,7 +55,11 @@ func clean(role agentlog.Role, text string) cleanText {
 // aboutTag is the size from which a text is about more than the tag at its start.
 const aboutTag = 1000
 
-var openingTag = regexp.MustCompile(`^<([A-Za-z][\w:.-]*)(\s[^<>]*)?>`)
+var (
+	openingTag = regexp.MustCompile(`^<([A-Za-z][\w:.-]*)(\s[^<>]*)?>`)
+	// emptyTags are tags without a text, and comments.
+	emptyTags = regexp.MustCompile(`(?s)^((<[A-Za-z][\w:.-]*(\s[^<>]*)?/>|<!--.*?-->)\s*)+`)
+)
 
 // insideTags returns the text in the first tag that has some. Programs that start an agent put
 // their prompt between tags such as `<task>`, and those say nothing in a title. A short text
@@ -64,8 +68,11 @@ var openingTag = regexp.MustCompile(`^<([A-Za-z][\w:.-]*)(\s[^<>]*)?>`)
 func insideTags(text string) string {
 	for {
 		text = strings.TrimSpace(text)
+		if rest := emptyTags.ReplaceAllString(text, ""); rest != "" {
+			text = rest
+		}
 		tag := openingTag.FindStringSubmatch(text)
-		if tag == nil {
+		if len(tag) == 0 || strings.HasSuffix(tag[0], "/>") {
 			return text
 		}
 		inside, after, closed := strings.Cut(text[len(tag[0]):], "</"+tag[1]+">")

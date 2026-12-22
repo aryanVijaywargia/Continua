@@ -3978,7 +3978,7 @@ class CodingRequest(BaseModel):
     number: int = Field(..., description="1 for the first request of the session")
     prompt: str | None = Field(
         None,
-        description="The start of the prompt, at most 500 characters. Private text.\n",
+        description="The start of the prompt without the tags around it, at most 500 characters. Private text.\n",
     )
     prompt_cut: bool | None = Field(
         None, description="True when getCodingRequestText has more"

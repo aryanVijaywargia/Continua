@@ -448,3 +448,13 @@ func TestSessions_Live(t *testing.T) {
 	assert.True(t, page.Sessions[0].Live)
 	assert.False(t, page.Sessions[1].Live)
 }
+
+// A program can wrap the prompt that it sends. The list of requests shows what is inside.
+func TestSession_RequestWithoutTheTagsAroundIt(t *testing.T) {
+	db := openTestDB(t)
+	store(t, db, mainFile("wrapped"), &day(1, "<job id=\"1\">\n<text>Sort the ships</text>\n</job>").Batch)
+	detail, err := db.Session(context.Background(), "wrapped")
+	require.NoError(t, err)
+	assert.Equal(t, "Sort the ships", detail.Requests[0].Prompt)
+	assert.True(t, detail.Requests[0].PromptCut)
+}

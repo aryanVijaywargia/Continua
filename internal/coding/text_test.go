@@ -55,9 +55,11 @@ func TestClean_ATitleIsTheTextInsideTags(t *testing.T) {
 		"<task>\nSort the ships\nby name\n</task>":                        "Sort the ships",
 		"<context a=\"b\"></context>\n<job>\n<step>Sort</step></job> now": "Sort",
 		"<div> is not in the middle":                                      "<div> is not in the middle",
-		"<br></br>":                                                       "<br></br>",
-		"Why does <b>this</b> fail?":                                      "Why does <b>this</b> fail?",
-		"<a> or <b>":                                                      "<a> or <b>",
+		"<job id=\"1\"><!-- a\nnote --><of n=\"2\"/>\nSort</job>":         "Sort",
+		"<br/>":                      "<br/>",
+		"<br></br>":                  "<br></br>",
+		"Why does <b>this</b> fail?": "Why does <b>this</b> fail?",
+		"<a> or <b>":                 "<a> or <b>",
 	} {
 		assert.Equal(t, want, clean(agentlog.Title, text).text)
 		assert.Equal(t, want, oneLine(text))
