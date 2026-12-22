@@ -278,6 +278,11 @@ func (e endedError) Error() string {
 	return "an equal call of another session of the agent just ended"
 }
 
+// CrossingWait is how long after the answer to a call its cancellation still means that the agent
+// did not take the answer: the two crossed. An MCP client can also send one for a call that ended
+// long ago, when its user stops it.
+const CrossingWait = 2 * time.Second
+
 // unreadWait is how long a write waits until another session of its agent says how an equal
 // call ended for the agent. It says whether the agent got a recorded outcome right after it wrote
 // that.
@@ -381,9 +386,17 @@ func begin(
 				changed = &RunChangedError{RunID: *b.moved}
 				return nil
 			}
-			// A begin that comes again, maybe late, tells nothing new about what the agent has.
-			if err != nil || b.again || !b.tellsRead(&answer) {
+			if err != nil {
 				return err
+			}
+			// In the transaction: a damaged value undoes the begin. Else the next equal call would
+			// find the result handed over, and a write would run again.
+			if answer.Value, err = value(ctx, tx, &answer, prepared.input); err != nil {
+				return err
+			}
+			// A begin that comes again, maybe late, tells nothing new about what the agent has.
+			if b.again || !b.tellsRead(&answer) {
+				return nil
 			}
 			return tx.KeepUnreadAnswer(ctx, &answer.Step, c.ClientCallID)
 		})
@@ -425,16 +438,14 @@ func begin(
 		if changed != nil {
 			return Answer{}, changed
 		}
-		answer.Value, err = value(ctx, engine, &answer, prepared.input)
-		return answer, err
+		return answer, nil
 	}
 }
 
 // value returns the value that the caller needs: the arguments to send, or the recorded
-// result. It reads a large one after the transaction. input is the arguments of the call when
-// the caller sent them, else nil.
+// result. input is the arguments of the call when the caller sent them, else nil.
 func value(
-	ctx context.Context, engine *supervisor.Supervisor, a *Answer, input *journal.PreparedPayload,
+	ctx context.Context, tx *journal.Tx, a *Answer, input *journal.PreparedPayload,
 ) (json.RawMessage, error) {
 	var ref *journal.PayloadRef
 	switch a.Action {
@@ -454,9 +465,5 @@ func value(
 	case input != nil && ref.SHA256 == input.SHA256():
 		return input.Value(), nil
 	}
-	reads, err := engine.Journal(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return reads.Payload(ctx, ref.SHA256)
+	return tx.Payload(ctx, ref.SHA256)
 }

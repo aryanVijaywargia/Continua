@@ -570,17 +570,17 @@ func (b *beginning) cancelled(ctx context.Context, st *journal.Step) (bool, erro
 	return err == nil && denied.Seq == st.Seq, err
 }
 
-// justEnded holds up a write while an equal one of another session of the pass ended less than
-// leaveWait ago. The agent can have cancelled that one before it got the result: then its session
-// says so now, and the call gets the result (owed). A write that began after this call is
-// another one. After unreadWait the call waits for no further one. The lookup is the call in its
-// run, or in another run of the pass.
+// justEnded holds up a write when an equal one of another session of the pass ended less than
+// CrossingWait before it came. The agent can have cancelled that one before it got the result: then
+// its session says so within leaveWait, and the call gets the result (owed). A write that began
+// after this call is another one. After unreadWait the call waits for no further one. The lookup is
+// the call in its run, or in another run of the pass.
 func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) error {
 	now := b.tx.Now()
 	if !b.heldSince.IsZero() && now.Sub(b.heldSince) >= unreadWait {
 		return nil
 	}
-	last, err := b.tx.LastOutcomes(ctx, lookup, now.Add(-leaveWait))
+	last, err := b.tx.LastOutcomes(ctx, lookup, b.arrived.Add(-CrossingWait))
 	if err != nil {
 		return err
 	}
@@ -590,7 +590,13 @@ func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) err
 			st.Effect != journal.StepEffectWrite || st.StartedAt.After(b.arrived) {
 			continue
 		}
-		if until := st.EndedAt.Add(leaveWait); now.Before(until) {
+		// Both the word and the call can be late on a busy machine, so the wait starts with the later
+		// of the end and the call.
+		from := b.arrived
+		if st.EndedAt.After(from) {
+			from = *st.EndedAt
+		}
+		if until := from.Add(leaveWait); now.Before(until) {
 			return endedError{until: until}
 		}
 	}

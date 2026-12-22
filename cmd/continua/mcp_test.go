@@ -1446,6 +1446,9 @@ func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
 			next := two
 			if same {
 				next = one
+			} else {
+				// The two sessions are two processes: on a busy machine the call can overtake the cancel.
+				require.Eventually(t, func() bool { return proxy.answeredCount(":complete") == 2 }, 30*time.Second, time.Millisecond)
 			}
 			next.call(2, "append_line", args)
 			if same {

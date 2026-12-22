@@ -1567,7 +1567,7 @@ func TestTheShimForgetsItsCalls(t *testing.T) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return len(s.inFlight)+len(s.ending)+len(s.unanswered) == 0
-	}, crossingWait+testTimeout, time.Millisecond)
+	}, calls.CrossingWait+testTimeout, time.Millisecond)
 }
 
 // A recorded result that is damaged stays so. The agent hears it at once, and the shim does not
