@@ -130,7 +130,8 @@ const idPrefix = "claim_"
 
 // Grouped puts the claims that ask for the same change into the first one of them, so that the user
 // gets one suggestion and not the same one many times. All extensions that one agent can switch off
-// in one place are one change. Those that the user decided at another time are another group. The
+// in one place are one change, and so is one instruction about all calls with a large result. Those
+// that the user decided at another time are another group. The
 // order stays.
 func Grouped(claims []Claim) []Claim {
 	type change struct {
@@ -144,7 +145,7 @@ func Grouped(claims []Claim) []Claim {
 		c := claims[i]
 		key := change{text: c.Change, repository: c.Repository.ID, agent: c.Agent, over: c.StillTrue == coding.NoLonger, decision: c.Decision}
 		switch c.Kind {
-		case string(coding.HabitUnused):
+		case string(coding.HabitUnused), string(coding.HabitLargeOutput):
 			key.kind, key.text = c.Kind, ""
 		case string(coding.FindingRepeated):
 			key.text = "" // Each one asks for a skill of its own.
@@ -160,7 +161,30 @@ func Grouped(claims []Claim) []Claim {
 		places[key] = len(groups)
 		groups = append(groups, c)
 	}
+	for i := range groups {
+		if g := &groups[i]; g.Kind == string(coding.HabitLargeOutput) && len(g.SameChange) > 0 {
+			g.Change = largeResults(g)
+			for j := range g.SameChange {
+				g.SameChange[j].Change = g.Change
+			}
+		}
+	}
 	return groups
+}
+
+// largeResults is one instruction for all calls of a group.
+func largeResults(group *Claim) string {
+	const most = 8 // An agent reads the instruction in each session.
+	others := group.SameChange[:min(most-1, len(group.SameChange))]
+	names := append(make([]string, 0, most), command(group.habit.Name))
+	for i := range others {
+		names = append(names, command(others[i].habit.Name))
+	}
+	rest := ""
+	if more := len(group.SameChange) + 1 - len(names); more > 0 {
+		rest = fmt.Sprintf(" and %d more", more)
+	}
+	return "These return large results: " + strings.Join(names, ", ") + rest + ". Do not read all of one. Search it, or read the lines that you need."
 }
 
 // About names in a few words what the claim is about.
@@ -193,12 +217,22 @@ func FindClaim(ctx context.Context, db *coding.DB, id string) (*Claim, error) {
 	if err != nil {
 		return nil, err
 	}
-	claims = append(claims, decided...)
-	i := slices.IndexFunc(claims, func(c Claim) bool { return c.ID == id })
-	if i < 0 {
-		return nil, coding.ErrNotFound
+	return Pick(append(claims, decided...), id)
+}
+
+// Pick returns one of the claims. One of a group has the change that Grouped gives to all of them.
+func Pick(claims []Claim, id string) (*Claim, error) {
+	claims = Grouped(claims)
+	for i := range claims {
+		if claims[i].ID == id {
+			return &claims[i], nil
+		}
+		same := claims[i].SameChange
+		if j := slices.IndexFunc(same, func(c Claim) bool { return c.ID == id }); j >= 0 {
+			return &same[j], nil
+		}
 	}
-	return &claims[i], nil
+	return nil, coding.ErrNotFound
 }
 
 // Cases reads one page of the cases of the claim, the newest first, and counts all.

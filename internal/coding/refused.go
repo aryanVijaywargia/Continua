@@ -1,0 +1,268 @@
+package coding
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding/shell"
+)
+
+// passedSessions is in how many later sessions everyday work has to pass before the refusal of a
+// line with it no longer counts.
+const passedSessions = 3
+
+// refusal is a line that an agent was not allowed to run.
+type refusal struct {
+	line  *shell.Line
+	agent agentlog.Agent
+	// byHook is true when a hook refused it. A hook refuses a line for its words, and a person or
+	// the system for what it does.
+	byHook  bool
+	session int64
+	at      time.Time
+}
+
+type refusedLine struct {
+	text   string
+	agent  agentlog.Agent
+	byHook bool
+}
+
+func (r *run) refusedLine() refusedLine {
+	return refusedLine{r.text, r.session.Agent, r.mark == agentlog.HookBlocked && r.class != shell.Permission}
+}
+
+func refusedRun(s *Session, row *codingsqlite.ListRefusedCommandsRow) *run {
+	return &run{
+		session: s, at: timeOf(row.StartedAt), text: row.Command, mark: agentlog.Mark(row.Mark), class: shell.ErrorClass(deref(row.ErrorClass)),
+	}
+}
+
+func (r *run) refusal() *refusal {
+	of := r.refusedLine()
+	return &refusal{line: shell.Parse(of.text), agent: of.agent, byHook: of.byHook, session: r.session.row.ID, at: r.at}
+}
+
+// passes has when each kind of everyday work last passed in each session.
+type passes map[string][]pass
+
+type pass struct {
+	agent   agentlog.Agent
+	session int64
+	at      time.Time
+}
+
+// add notes a run that shows that nothing refuses its everyday work. One near a refusal can be a way
+// around it, and of a line that failed only a check says that it ran.
+func (p passes) add(r *run, line *shell.Line) {
+	failed := r.mark == agentlog.Failed
+	if r.nearBlock || r.blocked() || r.mark != agentlog.OK && !failed || shell.NamesHooks(r.text) {
+		return
+	}
+	id := r.session.row.ID
+	for _, kind := range line.Kinds(failed) {
+		all := p[kind]
+		i := slices.IndexFunc(all, func(one pass) bool { return one.session == id })
+		switch {
+		case i < 0:
+			p[kind] = append(all, pass{r.session.Agent, id, r.at})
+		case r.at.After(all[i].at):
+			all[i].at = r.at
+		}
+	}
+}
+
+// sort puts the newest first.
+func (p passes) sort() {
+	for _, all := range p {
+		slices.SortFunc(all, func(a, b pass) int { return cmp.Or(b.at.Compare(a.at), cmp.Compare(a.session, b.session)) })
+	}
+}
+
+// allow reports whether the refusal no longer counts for the line: a hook refused it, the line
+// shares only everyday work with it, and each kind of it passed in enough later sessions of the same
+// agent. The hooks of one agent say nothing about those of another one.
+func (p passes) allow(line *shell.Line, r *refusal) bool {
+	if !r.byHook {
+		return false
+	}
+	kinds, ok := line.Everyday(r.line)
+	return ok && !slices.ContainsFunc(kinds, func(kind string) bool {
+		later := 0
+		for _, one := range p[kind] {
+			if !one.at.After(r.at) {
+				break
+			}
+			if one.agent == r.agent && one.session != r.session {
+				later++
+				if later == passedSessions {
+					return false
+				}
+			}
+		}
+		return true
+	})
+}
+
+// project is what the groups of one repository share.
+type project struct {
+	groups []*group
+	// refused has what any agent was not allowed to run. For each line that is the last time.
+	refused map[refusedLine]*refusal
+	// was and stays have the answers of wasRefused and staysRefused by the command.
+	was, stays map[string]bool
+	// passed has the runs that passed, once it was needed.
+	passed passes
+}
+
+func newProject() *project {
+	return &project{refused: map[refusedLine]*refusal{}, was: map[string]bool{}, stays: map[string]bool{}}
+}
+
+func (p *project) refuse(r *run) {
+	last := p.refused[r.refusedLine()]
+	switch {
+	case last == nil:
+		p.refused[r.refusedLine()] = r.refusal()
+	case r.at.After(last.at):
+		last.at, last.session = r.at, r.session.row.ID
+	}
+}
+
+// wasRefused reports whether the command, or one that does the same work, was refused in any
+// session of the project. Then neither it nor another one in its place is good advice.
+func (p *project) wasRefused(command string) bool {
+	return p.remember(p.was, command, func(line *shell.Line) bool {
+		for _, r := range p.refused {
+			if line.SharesWork(r.line) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// staysRefused is wasRefused without the refusals of everyday work that no longer count. It is for
+// work that the agents do again and again, and not for a command that takes the place of another.
+func (p *project) staysRefused(command string) bool {
+	return p.wasRefused(command) && p.remember(p.stays, command, func(line *shell.Line) bool {
+		for _, r := range p.refused {
+			if line.SharesWork(r.line) && !p.passes().allow(line, r) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func (p *project) remember(answers map[string]bool, command string, find func(*shell.Line) bool) bool {
+	if len(p.refused) == 0 || command == "" {
+		return false
+	}
+	answer, known := answers[command]
+	if !known {
+		answer = find(shell.Parse(command))
+		answers[command] = answer
+	}
+	return answer
+}
+
+// passes reads all the lines, which only a project with refused everyday work needs.
+func (p *project) passes() passes {
+	if p.passed == nil {
+		p.passed = passes{}
+		for _, g := range p.groups {
+			for _, lane := range g.lanes {
+				for _, r := range lane {
+					if r.text != "" {
+						p.passed.add(r, shell.Parse(r.text))
+					}
+				}
+			}
+		}
+		p.passed.sort()
+	}
+	return p.passed
+}
+
+// endsWork reports whether a draft must not have this run: its work was refused, or it can switch
+// off the hooks that refused something.
+func (p *project) endsWork(r *run) bool {
+	return p.staysRefused(r.text) || len(p.refused) > 0 && shell.NamesHooks(r.text)
+}
+
+// WasRefused reports whether a command of the line was refused in any session of the project, also
+// in one that still runs. Everyday work that a hook refused is free again after it passed in several
+// later sessions.
+func (db *DB) WasRefused(ctx context.Context, project string, line *shell.Line) (bool, error) {
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return false, err
+	}
+	in := map[int64]*Session{}
+	for i := range all {
+		if all[i].Repository.ID == project {
+			in[all[i].row.ID] = &all[i]
+		}
+	}
+	rows, err := db.q.ListRefusedCommands(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read the refused commands: %w", err)
+	}
+	var refused []*refusal
+	for _, row := range rows {
+		s := in[row.Session]
+		if s == nil {
+			continue
+		}
+		r := refusedRun(s, &row).refusal()
+		if !line.SharesWork(r.line) {
+			continue
+		}
+		if _, everyday := line.Everyday(r.line); !everyday || !r.byHook {
+			return true, nil
+		}
+		refused = append(refused, r)
+	}
+	if len(refused) == 0 {
+		return false, nil
+	}
+	passed, err := db.passes(ctx, in, line)
+	return slices.ContainsFunc(refused, func(r *refusal) bool { return !passed.allow(line, r) }), err
+}
+
+// passes returns when the everyday work of a line passed in these sessions.
+func (db *DB) passes(ctx context.Context, sessions map[int64]*Session, line *shell.Line) (passes, error) {
+	blocks, err := db.blocks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	programs := map[string]bool{}
+	for i := range line.Commands {
+		programs[line.Commands[i].Program] = true
+	}
+	passed := passes{}
+	for _, program := range sortedKeys(programs) {
+		rows, err := db.q.ListRunsWith(ctx, program)
+		if err != nil {
+			return nil, fmt.Errorf("read the runs of a program: %w", err)
+		}
+		for i := range rows {
+			row := &rows[i]
+			s := sessions[row.Session]
+			if s == nil {
+				continue
+			}
+			r := &run{session: s, at: timeOf(row.StartedAt), mark: agentlog.Mark(row.Mark), text: row.Command, class: shell.ErrorClass(deref(row.ErrorClass))}
+			_, r.nearBlock = blocks.cover(row.Session, row.Source, row.Request, row.Seq, row.StartedAt)
+			passed.add(r, shell.Parse(r.text))
+		}
+	}
+	passed.sort()
+	return passed, nil
+}

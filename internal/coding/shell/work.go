@@ -12,6 +12,9 @@ type works struct {
 	all []work
 	// reads is true when the line changes nothing.
 	reads bool
+	// everyday has the kind of everyday work and the exact one for each of Line.Commands, once it
+	// was asked.
+	everyday [][2]string
 }
 
 type work struct {
@@ -34,10 +37,10 @@ type work struct {
 func (l *Line) SharesWork(other *Line) bool {
 	mine, others := l.compared(), other.compared()
 	for i := range others.all {
-		theirs := &others.all[i]
-		if theirs.helps || !others.reads && theirs.readsOnly {
+		if others.skips(i) {
 			continue
 		}
+		theirs := &others.all[i]
 		for j := range mine.all {
 			if mine.all[j].same(theirs) {
 				return true
@@ -46,6 +49,9 @@ func (l *Line) SharesWork(other *Line) bool {
 	}
 	return false
 }
+
+// skips reports whether a command is not the work of the line.
+func (w *works) skips(i int) bool { return w.all[i].helps || !w.reads && w.all[i].readsOnly }
 
 func (l *Line) compared() *works {
 	if l.works == nil {

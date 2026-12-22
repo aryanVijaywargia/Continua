@@ -137,7 +137,7 @@ func TestHistory_Refused(t *testing.T) {
 	way := newHistory("/home/dev/shop", day(8, "x").Batch.Requests[0].Start.Add(time.Minute)).prompt("Release it").sh("./tools/sneak --all", "", agentlog.OK)
 	way.Requests[0].Typed = false
 	store(t, db, subagentFile("s1"), &way.Batch)
-	live := newHistory("/home/dev/shop", time.Now().Add(-time.Minute)).prompt("Now").sh("cd infra && terraform apply", "", agentlog.Denied)
+	live := newHistory("/home/dev/shop", time.Now().Add(-time.Minute)).prompt("Now").answer(1).sh("cd infra && terraform apply", "", agentlog.Denied)
 	store(t, db, mainFile("live"), &live.Batch)
 	store(t, db, mainFile("other"), &newHistory("/home/dev/blog", start).prompt("x").sh("make publish", "", agentlog.Denied).Batch)
 

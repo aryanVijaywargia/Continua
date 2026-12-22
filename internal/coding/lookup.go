@@ -207,26 +207,6 @@ func (db *DB) History(ctx context.Context, project string, line *shell.Line) (*C
 	return history, nil
 }
 
-// WasRefused reports whether a command of the line was refused in any session of the project, also
-// in one that still runs.
-func (db *DB) WasRefused(ctx context.Context, project string, line *shell.Line) (bool, error) {
-	all, err := db.allSessions(ctx)
-	if err != nil {
-		return false, err
-	}
-	in := map[int64]bool{}
-	for i := range all {
-		in[all[i].row.ID] = all[i].Repository.ID == project
-	}
-	rows, err := db.q.ListRefusedCommands(ctx)
-	if err != nil {
-		return false, fmt.Errorf("read the refused commands: %w", err)
-	}
-	return slices.ContainsFunc(rows, func(row codingsqlite.ListRefusedCommandsRow) bool {
-		return in[row.Session] && line.SharesWork(shell.Parse(row.Command))
-	}), nil
-}
-
 // errorOf returns the line of the output that shows why a run failed.
 func (db *DB) errorOf(ctx context.Context, r *run) (string, error) {
 	if r.evidence != "" {

@@ -88,7 +88,7 @@ func TestFit_SameChange(t *testing.T) {
 	assert.Len(t, mapped.SameChange, maxSameChange)
 
 	for i := range mapped.SameChange {
-		mapped.SameChange[i] = odd(20)
+		mapped.SameChange[i] = sameChange{"claim_0123456789abcdef", odd(20)}
 	}
 	result := &suggestionsAnswer{Suggestions: []claim{mapped, mapped, mapped, mapped, mapped}, Total: 5}
 	fitted(t, result, 6144)

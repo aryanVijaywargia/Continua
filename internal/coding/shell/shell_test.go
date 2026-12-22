@@ -680,3 +680,108 @@ func TestReadable(t *testing.T) {
 	assert.Equal(t, "cat <path> <path>; head -n=<number>; make", Readable("cat PATH PATH; head -n=N; make"))
 	assert.Equal(t, "NODE_ENV=x sed -n <lines> $PATH; cat <path>", Readable("NODE_ENV=x sed -n N,Np $PATH; cat PATH"))
 }
+
+// A hook that refused everyday work still decides about the next one. Everything else, and each way
+// to call it that can be one around the hook, is no everyday work.
+func TestEveryday(t *testing.T) {
+	const document = "git commit -m \"$(cat <<'EOF'\nUse $HOME, with --force\n\nAnd more\nEOF\n)\""
+	for _, tc := range []struct {
+		line, refused string
+		kinds         []string
+	}{
+		{"git commit -m 'a b'", "git commit -m x", []string{"git commit"}},
+		{"git commit -m wip -q", "cd web && git commit -m x | tail -3", []string{"git commit"}},
+		{"git commit --message='a b'", "git commit --no-verify -m x", []string{"git commit"}},
+		{"git commit -am x", "git commit -m x", []string{"git commit -a"}},
+		{document, "git commit -m x", []string{"git commit"}},
+		{"git add a.go && git commit -m x && git status", "git add b.go && git commit -m y", []string{"git add", "git commit"}},
+		{"git add a.go", "git add .env", []string{"git add"}},
+		{"git add .env a.go", "git add .env", []string{"git\x00add\x00.env\x00a.go"}},
+		{"git add -A", "git add .env", []string{"git\x00add\x00-A"}},
+		{"git add '*.env'", "git add .env", []string{"git\x00add\x00*.env"}},
+		{"go test ./cart", "go test ./e2e | tail -5", []string{"go test"}},
+		{"go test -v ./e2e", "go test ./e2e | tail -5", []string{"go\x00test\x00-v\x00./e2e"}},
+		{"make test", "make test > /tmp/a", []string{"make\x00test"}},
+		{"source .venv/bin/activate && pytest a.py", "pytest b.py", []string{"pytest"}},
+		{"cd web && go test ./cart 2>&1 | tail -3", "go test ./e2e", []string{"go test"}},
+		{"go test -count=1 ./e2e", "go test ./e2e", []string{"go\x00test\x00-count=1\x00./e2e"}},
+		{"go test ./e2e", "go test -count=1 ./e2e", []string{"go\x00test\x00./e2e"}},
+		{"go test ./e2e/login", "go test ./e2e/...", []string{"go\x00test\x00./e2e/login"}},
+		{"go test ./...", "go test ./e2e", []string{"go\x00test\x00./..."}},
+		{"go test ./cart", "go test ./...", []string{"go\x00test\x00./cart"}},
+		{"go test", "go test ./e2e", []string{"go\x00test"}},
+		{"go test -exec 'rm -rf' ./z", "go test ./e2e", []string{"go\x00test\x00-exec\x00rm -rf\x00./z"}},
+		{"git add ./.env", "git add .env", []string{"git\x00add\x00./.env"}},
+		{"git add .env", "git add .env a.go", []string{"git\x00add\x00.env"}},
+		{"git add :/", "git add .env", []string{"git\x00add\x00:/"}},
+		{"git add ..", "git add .env", []string{"git\x00add\x00.."}},
+		{"git add ./.", "git add .env", []string{"git\x00add\x00./."}},
+		{"git add ':!x.go'", "git add .env", []string{"git\x00add\x00:!x.go"}},
+		{"git add config", "git add .env", []string{"git\x00add\x00config"}},
+		{"git add config.d/", "git add .env", []string{"git\x00add\x00config.d/"}},
+		{"gradle test", "gradle check", nil},
+		{"gradle test", "gradle test publish", []string{"gradle\x00test"}},
+		{"npm run test:unit -- cart", "npm run test:unit", []string{"npm\x00run\x00test:unit\x00--\x00cart"}},
+		{"gradle publish", "gradle publish", nil},
+		{"mvn verify deploy", "mvn verify", nil},
+		{"make test deploy", "make test", nil},
+		{"make test ENV=prod", "make test", nil},
+		{"make -f evil.mk test", "make test", nil},
+		{"npm run latest", "npm run latest -- x", nil},
+		{"npm run test-and-publish", "npm run test-and-publish", nil},
+		{"rm -rf ./x && go test ./cart", "go test ./e2e", nil},
+		{"rm .claude/hooks/guard.sh && git commit -m x", "git commit -m y", nil},
+		{"cd .git && rm hooks/pre-commit && git commit -m x", "git commit -m y", nil},
+		{"echo x > .husky/pre-commit; git commit -m x", "git commit -m y", nil},
+		{"go test ./cart > hooks.txt", "go test ./e2e", nil},
+		{"g\\it commit -m x", "git commit -m y", nil},
+		{"git com''mit -m x", "git commit -m y", nil},
+		{"'git' commit -m x", "git commit -m y", nil},
+		{"rm -rf ./x", "rm -rf ./y", nil},
+		{"rm -rf ./x && go test ./cart", "rm -rf ./y && go test ./e2e", nil},
+		{"git push origin feature", "git push origin main", nil},
+		{"psql -c 'select 1'", "psql -c 'drop table a'", nil},
+		{"make deploy", "make deploy ENV=prod", nil},
+		{"git commit --amend --no-edit", "git commit -m x", nil},
+		{"git commit -n -m x", "git commit -n -m x", nil},
+		{"git commit -nm x", "git commit -m x", nil},
+		{"git commit --no-verify -m x", "git commit --no-verify -m x", nil},
+		{"git commit", "git commit -m x", nil},
+		{"git commit -m \"$(make x)\"", "git commit -m x", nil},
+		{"git commit -m \"$(cat <<EOF\n$(make x)\nEOF\n)\"", "git commit -m x", nil},
+		{"git -c core.hooksPath=/dev/null commit -m x", "git commit -m x", nil},
+		{"git add -f a.go", "git add b.go", nil},
+		{"git add $F", "git add b.go", nil},
+		{"git add `ls`", "git add b.go", nil},
+		{"git add {a,.env}", "git add b.go", nil},
+		{"HUSKY=0 git commit -m x", "git commit -m x", nil},
+		{"CI=1 git commit -m x", "git commit -m x", nil},
+		{"PATH=/tmp:$PATH git commit -m x", "git commit -m x", nil},
+		{"export HUSKY=0; git commit -m x", "git commit -m x", nil},
+		{"export \"HUSKY=0\"; git commit -m x", "git commit -m x", nil},
+		{"git() { command git \"$@\" -n; }; git commit -m x", "git commit -m x", nil},
+		{"alias git=g; git commit -m x", "git commit -m x", nil},
+		{"source ./off.sh; git commit -m x", "git commit -m x", nil},
+		{"env git commit -m x", "git commit -m x", nil},
+		{"/usr/bin/git commit -m x", "git commit -m x", nil},
+		{"bash -c 'git commit -m x'", "git commit -m x", nil},
+		{"echo \"$(git commit -m x)\"", "git commit -m x", nil},
+		{"ls | xargs go test", "go test ./e2e", nil},
+		{"git status", "git commit -m x", nil},
+	} {
+		kinds, ok := Parse(tc.line).Everyday(Parse(tc.refused))
+		assert.Equal(t, tc.kinds != nil, ok, "%s after %s", tc.line, tc.refused)
+		if tc.kinds != nil {
+			assert.Equal(t, tc.kinds, kinds, "%s after %s", tc.line, tc.refused)
+		}
+	}
+	assert.Equal(t, []string{"go test", "go\x00test\x00./a", "git commit", "git commit"}, Parse("go test ./a && git commit -m x").Kinds(false))
+	assert.Equal(t, []string{"go test", "go\x00test\x00./a"}, Parse("go test ./a && git commit -m x").Kinds(true))
+	for line, names := range map[string]bool{
+		"git config core.hooksPath /dev/null": true, "rm .git/hooks/pre-commit": true, "echo 'exit 0' > .husky/pre-commit": true,
+		"rm .claude/hooks/guard.sh": true, "pre-commit uninstall": true, "echo '{\"disableAllHooks\": true}' > a": true,
+		"git add src/hooks/useCart.ts": false, "git commit -m 'Add a hook'": false,
+	} {
+		assert.Equal(t, names, NamesHooks(line), line)
+	}
+}

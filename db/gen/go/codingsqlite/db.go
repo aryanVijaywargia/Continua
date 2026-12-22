@@ -333,6 +333,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listRunsOfProgramStmt, err = db.PrepareContext(ctx, listRunsOfProgram); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRunsOfProgram: %w", err)
 	}
+	if q.listRunsWithStmt, err = db.PrepareContext(ctx, listRunsWith); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRunsWith: %w", err)
+	}
 	if q.listSessionIDsStmt, err = db.PrepareContext(ctx, listSessionIDs); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionIDs: %w", err)
 	}
@@ -1054,6 +1057,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listRunsOfProgramStmt: %w", cerr)
 		}
 	}
+	if q.listRunsWithStmt != nil {
+		if cerr := q.listRunsWithStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRunsWithStmt: %w", cerr)
+		}
+	}
 	if q.listSessionIDsStmt != nil {
 		if cerr := q.listSessionIDsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSessionIDsStmt: %w", cerr)
@@ -1531,6 +1539,7 @@ type Queries struct {
 	listRequestsStmt             *sql.Stmt
 	listRunsOfCommandStmt        *sql.Stmt
 	listRunsOfProgramStmt        *sql.Stmt
+	listRunsWithStmt             *sql.Stmt
 	listSessionIDsStmt           *sql.Stmt
 	listSessionRequestTimesStmt  *sql.Stmt
 	listSessionRowsStmt          *sql.Stmt
@@ -1707,6 +1716,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listRequestsStmt:             q.listRequestsStmt,
 		listRunsOfCommandStmt:        q.listRunsOfCommandStmt,
 		listRunsOfProgramStmt:        q.listRunsOfProgramStmt,
+		listRunsWithStmt:             q.listRunsWithStmt,
 		listSessionIDsStmt:           q.listSessionIDsStmt,
 		listSessionRequestTimesStmt:  q.listSessionRequestTimesStmt,
 		listSessionRowsStmt:          q.listSessionRowsStmt,

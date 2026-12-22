@@ -95,13 +95,18 @@ func (q *question) owns(ctx context.Context, session string) (*coding.SessionDet
 
 type claimAnswer struct {
 	opened
-	Claim claim      `json:"claim"`
-	Cases []caseSeen `json:"cases"`
-	Total int        `json:"cases_total"`
+	Claim claim `json:"claim"`
+	// SameIDs has the ids of all claims with the same change when same_change has no room for them.
+	SameIDs []string   `json:"same_change_ids,omitempty"`
+	Cases   []caseSeen `json:"cases"`
+	Total   int        `json:"cases_total"`
 	// Elsewhere is how many cases of this page are in other projects.
 	Elsewhere int `json:"in_other_projects,omitempty"`
 	offset    int
 }
+
+// maxSameIDs bounds the list of ids, which nothing shortens.
+const maxSameIDs = 100
 
 type caseSeen struct {
 	// place is its place in all cases.
@@ -115,6 +120,9 @@ type caseSeen struct {
 }
 
 func (a *claimAnswer) shorten() bool {
+	if len(a.Claim.SameChange) > 1 { // The cases are what the call asked for.
+		return drop(&a.Claim.SameChange)
+	}
 	if len(a.Cases) == 0 {
 		return cutLongest(&a.Claim.Says, &a.Claim.Next, &a.Claim.Change)
 	}
@@ -133,14 +141,9 @@ func (q *question) openClaim(ctx context.Context, in *opening) (answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	var c *answers.Claim
-	for i := range claims {
-		if claims[i].ID == in.ID {
-			c = &claims[i]
-		}
-	}
-	if c == nil {
-		return nil, coding.ErrNotFound
+	c, err := answers.Pick(claims, in.ID)
+	if err != nil {
+		return nil, err
 	}
 	limit := summaryParts
 	if in.full() {
@@ -152,6 +155,11 @@ func (q *question) openClaim(ctx context.Context, in *opening) (answer, error) {
 	}
 	result := &claimAnswer{opened: q.open(in.ID, ""), Claim: q.claim(c), Cases: []caseSeen{}, Total: total, offset: in.Offset}
 	result.Claim.Change, result.Claim.Where = c.Change, c.Where
+	if in.full() && len(c.SameChange) > maxSameChange {
+		for i := range c.SameChange[:min(maxSameIDs, len(c.SameChange))] {
+			result.SameIDs = append(result.SameIDs, c.SameChange[i].ID)
+		}
+	}
 	if c.FindingID != "" {
 		result.URL += "/findings/" + c.FindingID
 	}

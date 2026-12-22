@@ -127,10 +127,23 @@ WHERE hits.has > 0 AND (hits.role = 'title' OR messages.id IS NOT NULL) AND mess
   AND sources.session IN (sqlc.slice(sessions))
 ORDER BY hits.at DESC, hits.source, hits.n;
 
+-- name: ListRunsWith :many
+-- The lines with this word in them that ran to their end, without inherited ones.
+SELECT sources.session, steps.source, steps.seq, steps.request, steps.started_at, CAST(steps.mark AS TEXT) AS mark,
+       CAST(commands.command AS TEXT) AS command, commands.error_class
+FROM commands
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+JOIN sources ON sources.id = commands.source
+WHERE instr(commands.command, CAST(sqlc.arg(word) AS TEXT)) > 0 AND steps.mark IN ('ok', 'error') AND messages.counted_in IS NULL;
+
 -- name: ListRefusedCommands :many
 -- What was not allowed, also in a session that runs. The text can be one that no answer may have.
-SELECT sources.session, CAST(refused_commands.command AS TEXT) AS command
+SELECT sources.session, CAST(refused_commands.command AS TEXT) AS command, steps.started_at,
+       CAST(coalesce(steps.mark, '') AS TEXT) AS mark, commands.error_class
 FROM refused_commands
+JOIN steps ON steps.source = refused_commands.source AND steps.seq = refused_commands.seq
+JOIN commands ON commands.source = refused_commands.source AND commands.seq = refused_commands.seq
 JOIN sources ON sources.id = refused_commands.source;
 
 -- name: ListUsedExtensions :many
