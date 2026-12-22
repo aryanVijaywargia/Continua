@@ -1859,11 +1859,11 @@ paths:
       operationId: withdrawCall
       summary: Withdraw a call whose begin got no answer
       description: |
-        For an executor that sent a begin, did not get the answer, and can no longer send the
-        begin again, because the MCP session of the call ended and with it the attachment.
-        The agent did not get the answer, whatever it was, and the call did not go upstream.
-        The call is named by `executor_id` and `client_call_id`, in any run of the project:
-        the executor does not know the run that the server chose.
+        For an executor that sent a begin and did not get the answer, because the MCP session
+        of the call ended or the answer is late. The agent does not get the answer, whatever
+        it is, and the call does not go upstream. The call is named by `executor_id` and
+        `client_call_id`, in any run of the project: the executor does not know the run that
+        the server chose.
 
         A step that the call holds without an outcome becomes `abandoned`, as with
         abandonCall. A recorded result or error that the call got goes back to its pass,
@@ -1872,11 +1872,9 @@ paths:
         step a later pass took over leaves nothing to do. A repeated request changes
         nothing.
 
-        The executor must hold no attachment: while it does, a begin of the call can still
-        come, and take what the withdrawal gave back. After the end of the attachment the
-        server answers no begin of the executor, so what it answered before is final. The
-        server waits up to 1 s for that end, and during the start grace. An executor that
-        still holds its attachment then gets `409` with code `executor_attached`.
+        The begin can still be on its way, also while the executor holds its attachment. It
+        gets `409` with code `call_withdrawn` then, and uses nothing up. The withdrawal also
+        counts when the client goes before the answer.
       tags:
         - Calls
       requestBody:
@@ -4558,8 +4556,10 @@ components:
         The request conflicts with the engine's state, for example a call on a finished
         run (code `run_ended`), or a claim or abandon by a caller that does not hold the
         step. Code `executor_not_attached` means that the executor of a call holds no
-        attachment, and `executor_attached` that the executor of a withdrawal still holds
-        one. Codes `run_busy`, `run_taken` and `run_has_other_key` are for the executors of kind
+        attachment. Code `call_withdrawn` means that the executor withdrew the call before
+        (withdrawCall). Code `answer_unread` means that another session of the same agent got
+        the recorded result of an equal write, and did not say yet whether the agent has it:
+        send the begin again. Codes `run_busy`, `run_taken` and `run_has_other_key` are for the executors of kind
         `sdk`: see registerExecutor. Code `client_call_id_reused` means that another call has this
         `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
         `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
@@ -9526,6 +9526,12 @@ components:
             used up for the pass, and that call runs again. Without it, the server takes a
             step as undelivered that is `in_doubt` because the attachment of its executor
             ended.
+
+            A shim also sends `false` for a write that answered `replay`, once the agent has
+            that result. Until the server knows whether the agent has it, the begin of an equal
+            write in another session of the agent waits up to 1 s, and gets `409` with code
+            `answer_unread` after that. When the first session ended without a word, the equal
+            write gets the result.
     CallAbandonRequest:
       type: object
       required:

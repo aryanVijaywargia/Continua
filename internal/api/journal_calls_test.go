@@ -532,8 +532,10 @@ func TestOutcomesAndToolCatalogs(t *testing.T) {
 	rec = call(f.router, http.MethodPost, "/v1/calls:withdraw", `{"client_call_id":"c4"}`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	rec = call(f.router, http.MethodPost, "/v1/calls:withdraw", `{"executor_id":"shim-1","client_call_id":"c4"}`)
-	assert.Equal(t, http.StatusConflict, rec.Code, "the executor is still attached")
-	assert.Equal(t, "executor_attached", decodeJSONBody[Error](t, rec).Code)
+	assert.Equal(t, http.StatusNoContent, rec.Code, "also before the begin comes, and while the executor is attached")
+	rec = call(f.router, http.MethodPost, runPath+"/calls:begin", beginBody("c4", `{"pr":3}`))
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, "call_withdrawn", decodeJSONBody[Error](t, rec).Code)
 
 	// The name of a server can have a character that a path escapes.
 	catalogPath := runPath + "/tool-catalogs/my%2Fserver"

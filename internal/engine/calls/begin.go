@@ -26,6 +26,9 @@ type beginning struct {
 	// have the same call.
 	waited bool
 	live   []string
+	// lost is true after the wait for a session that is gone, and did not say whether the agent
+	// got its answer (unread).
+	lost bool
 	// diverged is true when the call missed the replay set of its run and runs anyway.
 	diverged bool
 }
@@ -491,6 +494,9 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 		}
 	}
 	if b.call.StepName == nil {
+		if a, found, err := b.unread(ctx); found || err != nil {
+			return a, found, err
+		}
 		return Answer{}, false, b.leaving()
 	}
 	if st, err := b.tx.GivenAway(ctx, b.lookup); err == nil {
@@ -506,6 +512,39 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 		return a, true, err
 	}
 	return Answer{}, false, b.leaving()
+}
+
+// tellsRead reports whether the caller of the write says later if its agent got the recorded
+// outcome of the step. A shim does, with a completion of the step (Completion.Undelivered). An SDK
+// program has no second session, so nothing waits for it.
+func (b *beginning) tellsRead(st *journal.Step) bool {
+	return b.call.StepName == nil && st.Effect == journal.StepEffectWrite
+}
+
+// unread holds up a write while an equal call of another session of the pass has a recorded
+// outcome that the agent may not have: the agent can have cancelled that call and made it again.
+// When that session is gone without a word (lost), the call gets the outcome.
+func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error) {
+	steps, err := b.tx.UnreadSteps(ctx, b.run.ID, b.call.PassID)
+	if err != nil {
+		return Answer{}, false, err
+	}
+	for i := range steps {
+		st := &steps[i]
+		// A session answers its calls itself, so it knows what became of an equal one.
+		if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) {
+			continue
+		}
+		if gone, err := b.gone(*st.ExecutorID); err != nil {
+			return Answer{}, false, err
+		} else if !gone || !b.lost {
+			return Answer{}, false, unreadError{executorID: *st.ExecutorID}
+		}
+		a, err := b.resume(ctx, st)
+		a.Reason = recorded
+		return a, true, err
+	}
+	return Answer{}, false, nil
 }
 
 // deniedForName returns a step with the name of the call for which the pass was denied, while

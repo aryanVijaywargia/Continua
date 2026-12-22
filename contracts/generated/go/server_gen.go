@@ -1519,6 +1519,12 @@ type CallCompleteRequest struct {
 	// used up for the pass, and that call runs again. Without it, the server takes a
 	// step as undelivered that is `in_doubt` because the attachment of its executor
 	// ended.
+	//
+	// A shim also sends `false` for a write that answered `replay`, once the agent has
+	// that result. Until the server knows whether the agent has it, the begin of an equal
+	// write in another session of the agent waits up to 1 s, and gets `409` with code
+	// `answer_unread` after that. When the first session ended without a word, the equal
+	// write gets the result.
 	Undelivered *bool `json:"undelivered,omitempty"`
 }
 

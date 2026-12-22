@@ -127,8 +127,10 @@ func retryable(err error) bool {
 		return true // continua is down, or the connection broke
 	}
 	switch answered.code {
-	case "executor_not_attached", "executor_attached", "engine_owned_elsewhere", "engine_schema_outdated":
-		return true // until continua sees the attachment or its end, or the other continua process ends
+	case "executor_not_attached", "answer_unread", "engine_owned_elsewhere", "engine_schema_outdated":
+		// Until continua sees the attachment, another session says whether the agent has its
+		// result, or the other continua process ends.
+		return true
 	}
 	return answered.status >= http.StatusInternalServerError && answered.status != http.StatusNotImplemented
 }
@@ -314,9 +316,15 @@ func (c *client) giveBack(ctx context.Context, st *step, clientCallID string) er
 	return c.complete(ctx, st, &contract.CallCompleteRequest{ClientCallId: clientCallID, Error: &text, Undelivered: &undelivered})
 }
 
+// tellRead says that the agent has the recorded result of a step.
+func (c *client) tellRead(ctx context.Context, st *step, clientCallID string) error {
+	text, undelivered := "The agent has the recorded result.", false
+	return c.complete(ctx, st, &contract.CallCompleteRequest{ClientCallId: clientCallID, Error: &text, Undelivered: &undelivered})
+}
+
 // withdraw says that the agent did not get the answer to the begin of a call, which the shim
 // does not know, and that the call did not go upstream. Continua gives back or abandons what
-// it answered, once it sees that the executor holds no attachment.
+// it answered, and gives no answer to a begin of the call that comes later.
 func (c *client) withdraw(ctx context.Context, executorID, clientCallID string) error {
 	return c.do(ctx, http.MethodPost, "/v1/calls:withdraw",
 		&contract.CallWithdrawRequest{ExecutorId: executorID, ClientCallId: clientCallID}, nil)

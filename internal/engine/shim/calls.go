@@ -537,8 +537,8 @@ func (s *shim) drop(c *call) {
 // replay answers a call with the result that an earlier pass of the run recorded, or with
 // the one of this pass that the agent did not get.
 func (s *shim) replay(c *call, answer *beginAnswer) {
+	recorded := &step{run: answer.RunId, seq: answer.Seq}
 	if s.undelivered(c) {
-		recorded := &step{run: answer.RunId, seq: answer.Seq}
 		s.passes.keep(c.begun, recorded)
 		s.giveBack(c.begun, recorded)
 		s.drop(c)
@@ -546,6 +546,7 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 	}
 	if answer.Truncated != nil && *answer.Truncated {
 		s.refuse(c, "This call ran before, in this run or in the run that it replays, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
+		s.tellRead(c, recorded)
 		return
 	}
 	result := answer.Result
@@ -561,13 +562,23 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 	s.free(c)
 	s.agent.answer(line, func(lost bool) {
 		if lost || repeated {
-			recorded := &step{run: answer.RunId, seq: answer.Seq}
 			s.passes.keep(c.begun, recorded)
 			s.giveBack(c.begun, recorded)
+		} else {
+			s.tellRead(c, recorded)
 		}
 		release()
 	})
 	s.drop(c)
+}
+
+// tellRead tells continua in the background that the agent has the recorded result of the call.
+// Until then an equal write of another session of the agent waits (#745).
+func (s *shim) tellRead(c *call, recorded *step) {
+	id := c.begun.id
+	s.inBackground("that the agent got a result of "+s.cfg.Server, func(ctx context.Context) error {
+		return s.client.tellRead(ctx, recorded, id)
+	})
 }
 
 // undelivered reports whether the agent does not get the answer to the call: it cancelled the
@@ -871,9 +882,8 @@ func (s *shim) notRun(c *call) string {
 // call did not run: the step of an answer execute is abandoned, as it would be in doubt when
 // the shim ends, and a recorded result goes back to continua at once (giveBack).
 //
-// After the end of the session no begin gets an answer: continua answers none without the
-// attachment. Then the shim withdraws the call, and continua gives back or abandons what it
-// answered before. So a recorded result that the agent did not get is not used up, also when
+// After the end of the session the shim withdraws the call: continua gives back or abandons
+// what it answered, and answers the begin no more. So a recorded result that the agent did not get is not used up, also when
 // the answer is lost, comes late, or continua restarts.
 func (s *shim) settleBegin(c *call) {
 	had := c.begun.unsure // continua can have an earlier request of the begin

@@ -44,12 +44,21 @@ func (l *life) connect(t *testing.T) *connection {
 // agentLife is an agent process that its shims can tell from each other one.
 func (f *fixture) agentLife(name string) *life { return &life{f: f, pass: name, group: name} }
 
+// got says that the agent has the recorded result of the call.
+func (c *connection) got(call *calls.Call, answer *calls.Answer) {
+	got, undelivered := "The agent has the recorded result.", false
+	c.end(call, answer, calls.Completion{Error: &got, Undelivered: &undelivered})
+}
+
 // write makes the call {} in a session, and completes it when it runs.
 func (c *connection) write(t *testing.T) calls.Answer {
 	t.Helper()
 	call, answer := c.call(`{}`, nil)
-	if answer.Action == calls.ActionExecute {
+	switch answer.Action {
+	case calls.ActionExecute:
 		c.end(call, &answer, calls.Completion{Result: json.RawMessage(fmt.Sprintf("%q", call.ClientCallID))})
+	case calls.ActionReplay:
+		c.got(call, &answer)
 	}
 	return answer
 }
@@ -278,15 +287,27 @@ func TestAWithdrawnCall(t *testing.T) {
 			f := newFixture(t, shortGrace)
 			c := f.agentLife("agent").connect(t)
 			call, _ := c.call(`{}`, nil)
-			start := time.Now()
-			require.ErrorIs(t, withdraw(f, c, call), calls.ErrAttached)
-			assert.Equal(t, time.Second, time.Since(start))
-			assert.Equal(t, journal.StepStatusRunning, f.detail(t).Steps[0].Status)
-			go func() {
-				time.Sleep(100 * time.Millisecond)
-				c.die()
-			}()
-			require.NoError(t, withdraw(f, c, call), "it waits for the end of the attachment")
+			require.NoError(t, withdraw(f, c, call))
+			assert.Equal(t, journal.StepStatusAbandoned, f.detail(t).Steps[0].Status)
+			_, err := calls.Begin(context.Background(), f.engine, f.project, f.run.ID, call)
+			require.ErrorIs(t, err, calls.ErrWithdrawn, "a late begin uses nothing up")
+
+			late := c.mergeCall(`{}`)
+			require.NoError(t, withdraw(f, c, late))
+			_, err = calls.Begin(context.Background(), f.engine, f.project, f.run.ID, late)
+			require.ErrorIs(t, err, calls.ErrWithdrawn, "the begin comes after the withdrawal")
+			assert.Len(t, f.detail(t).Steps, 1)
+		})
+	})
+	t.Run("an executor that goes before the answer", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t, shortGrace)
+			c := f.agentLife("agent").connect(t)
+			call, _ := c.call(`{}`, nil)
+			gone, cancel := context.WithCancel(context.Background())
+			cancel()
+			require.NoError(t, calls.Withdraw(gone, f.engine, f.project, c.id, call.ClientCallID))
 			assert.Equal(t, journal.StepStatusAbandoned, f.detail(t).Steps[0].Status)
 		})
 	})
@@ -305,6 +326,93 @@ func TestAWithdrawnCall(t *testing.T) {
 			require.ErrorIs(t, err, journal.ErrNotFound)
 			assert.Equal(t, journal.StepStatusInDoubt, f.detail(t).Steps[0].Status)
 		})
+	})
+}
+
+// Two sessions of an agent are open, and one of them gets the recorded result of an earlier agent.
+// Until it is known whether the agent has that result, the same write of the other session waits:
+// the agent can have cancelled the first one and made it again (#745).
+func TestAnUnreadResultHoldsUpTheOtherSession(t *testing.T) {
+	t.Parallel()
+	undelivered := true
+	for _, tt := range []struct {
+		name string
+		// then happens 100 ms after the begin of the other session.
+		then func(f *fixture, one *connection, call *calls.Call, answer *calls.Answer)
+		want calls.Action
+		wait time.Duration
+	}{
+		{"the agent has it", func(_ *fixture, one *connection, call *calls.Call, answer *calls.Answer) {
+			one.got(call, answer)
+		}, calls.ActionExecute, 100 * time.Millisecond},
+		{"the agent does not get it", func(_ *fixture, one *connection, call *calls.Call, answer *calls.Answer) {
+			one.end(call, answer, calls.Completion{Result: answer.Value, Undelivered: &undelivered})
+		}, calls.ActionReplay, 100 * time.Millisecond},
+		{"the call is withdrawn", func(f *fixture, one *connection, call *calls.Call, _ *calls.Answer) {
+			if err := calls.Withdraw(context.Background(), f.engine, f.project, one.id, call.ClientCallID); err != nil {
+				panic(err)
+			}
+		}, calls.ActionReplay, 100 * time.Millisecond},
+		{"the session ends without a word", func(_ *fixture, one *connection, _ *calls.Call, _ *calls.Answer) {
+			one.die()
+		}, calls.ActionReplay, 260 * time.Millisecond},
+		{"the session says nothing", func(*fixture, *connection, *calls.Call, *calls.Answer) {}, "", time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				first := f.agentLife("first").connect(t)
+				first.write(t)
+				first.die()
+				time.Sleep(time.Second)
+
+				agent := f.agentLife("agent")
+				one, two := agent.connect(t), agent.connect(t)
+				call, answer := one.call(`{}`, nil)
+				require.Equal(t, calls.ActionReplay, answer.Action)
+				_, other, err := two.try(`{"another":"write"}`, nil)
+				require.NoError(t, err)
+				assert.Equal(t, calls.ActionExecute, other.Action, "another write does not wait")
+				start := time.Now()
+				go func() {
+					time.Sleep(100 * time.Millisecond)
+					tt.then(f, one, call, &answer)
+				}()
+				_, again, err := two.try(`{}`, nil)
+				assert.InDelta(t, tt.wait, time.Since(start), float64(40*time.Millisecond))
+				if tt.want == "" {
+					require.ErrorIs(t, err, calls.ErrAnswerUnread)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, again.Action)
+				if tt.want == calls.ActionReplay {
+					assert.NotEmpty(t, again.Reason)
+					assert.JSONEq(t, string(answer.Value), string(again.Value))
+				}
+				synctest.Wait()
+			})
+		})
+	}
+}
+
+// A session knows what became of its own calls, so an agent with one session never waits.
+func TestAnUnreadResultDoesNotHoldUpItsOwnSession(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		first := f.agentLife("first").connect(t)
+		first.write(t)
+		first.die()
+		time.Sleep(time.Second)
+		c := f.agentLife("agent").connect(t)
+		start := time.Now()
+		_, answer := c.call(`{}`, nil)
+		require.Equal(t, calls.ActionReplay, answer.Action)
+		_, answer = c.call(`{}`, nil)
+		assert.Equal(t, calls.ActionExecute, answer.Action)
+		assert.Zero(t, time.Since(start))
 	})
 }
 
@@ -569,8 +677,10 @@ func TestTheSessionsOfAnAgentWithoutAFixedRun(t *testing.T) {
 		assert.Equal(t, calls.ActionWait, retry.Action)
 		assert.Equal(t, lost.Step.RunID, retry.Step.RunID)
 		one.end(call, &lost, calls.Completion{Result: json.RawMessage(`"late"`)})
-		_, retry = session("4").call(`"other"`, nil)
+		four := session("4")
+		call, retry = four.call(`"other"`, nil)
 		assert.Equal(t, calls.ActionReplay, retry.Action)
+		four.got(call, &retry)
 		_, retry = session("5").call(`"other"`, nil)
 		assert.Equal(t, calls.ActionExecute, retry.Action)
 	})
@@ -880,6 +990,7 @@ func (m *sessionModel) call(a *sessionAgent) {
 			a.sessions = slices.DeleteFunc(a.sessions, func(other *session) bool { return other == s })
 			return
 		}
+		s.got(call, &answer)
 		a.got[step], a.owed[step] = true, false
 		a.told[key]++
 	}
