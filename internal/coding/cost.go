@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -9,22 +10,29 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog/price"
 )
 
-// pricedAtOnce is how many answers updatePrices has in memory.
-const pricedAtOnce = 5000
+const (
+	// pricedAtOnce is how many answers updateTotals has in memory.
+	pricedAtOnce = 5000
+	// totalsVersion goes up when Update.totals finds something else in the same steps.
+	totalsVersion = 1
+)
 
-// updatePrices gives every stored answer its cost from the current price list, when the costs
-// are from another one. It needs no history file, because the agent may have deleted it.
-func (db *DB) updatePrices(ctx context.Context) error {
+// updateTotals gives every stored answer its cost from the current price list and computes the
+// totals of all sessions, when they are from another price list or from older code. It needs no
+// history file, because the agent may have deleted it.
+func (db *DB) updateTotals(ctx context.Context) error {
 	settings, err := db.q.GetSettings(ctx)
 	if err != nil {
 		return fmt.Errorf("read the settings: %w", err)
 	}
-	if settings.PriceVersion == price.Version {
+	if settings.PriceVersion == price.Version && settings.TotalsVersion == totalsVersion {
 		return nil
 	}
 	err = db.write(ctx, func(q *codingsqlite.Queries) error {
-		if err := priceAnswers(ctx, q); err != nil {
-			return err
+		if settings.PriceVersion != price.Version {
+			if err := priceAnswers(ctx, q); err != nil {
+				return err
+			}
 		}
 		sessions, err := q.ListSessionIDs(ctx)
 		if err != nil {
@@ -36,10 +44,10 @@ func (db *DB) updatePrices(ctx context.Context) error {
 				return err
 			}
 		}
-		return q.SetPriceVersion(ctx, price.Version)
+		return errors.Join(q.SetPriceVersion(ctx, price.Version), q.SetTotalsVersion(ctx, totalsVersion))
 	})
 	if err != nil {
-		return fmt.Errorf("update the prices: %w", err)
+		return fmt.Errorf("update the totals: %w", err)
 	}
 	return nil
 }

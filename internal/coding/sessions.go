@@ -33,23 +33,27 @@ type FactKind string
 
 // The facts in the order of their weight.
 const (
+	EndedFailing     FactKind = "ended_failing"
+	FailedAgain      FactKind = "failed_again"
 	UnmarkedFailures FactKind = "unmarked_failures"
-	LongWait         FactKind = "long_wait"
 	BlockedCalls     FactKind = "blocked_calls"
+	LongWait         FactKind = "long_wait"
 	SubagentOutput   FactKind = "subagent_output"
 	Compacted        FactKind = "compacted"
 )
 
-var factKinds = []FactKind{UnmarkedFailures, LongWait, BlockedCalls, SubagentOutput, Compacted}
+var factKinds = []FactKind{EndedFailing, FailedAgain, UnmarkedFailures, BlockedCalls, LongWait, SubagentOutput, Compacted}
 
 // Fact is something about a session, a request or a subagent that is worth a look.
 type Fact struct {
 	Kind FactKind
-	// Count is 0 for LongWait and SubagentOutput.
+	// Count is 0 for EndedFailing, LongWait and SubagentOutput.
 	Count int
-	// Duration and Label are those of the longest command, for LongWait.
+	// Duration is that of the longest command, for LongWait.
 	Duration time.Duration
-	Label    string
+	// Label is the command, for LongWait and FailedAgain, and the name of the check, for
+	// EndedFailing.
+	Label string
 	// Share is the part of the output tokens that subagents wrote, for SubagentOutput.
 	Share float64
 	Step  *StepRef
@@ -316,7 +320,7 @@ func (db *DB) addDetails(ctx context.Context, sessions []Session) error {
 	steps := make(map[int64][]notableStep, len(sessions))
 	for i := range notable {
 		if row := &notable[i]; row.CountedIn == nil {
-			steps[row.Session] = append(steps[row.Session], notableOf(row, byID[row.Session].ID))
+			steps[row.Session] = append(steps[row.Session], notableOf(row, byID[row.Session]))
 		}
 	}
 	for i := range sessions {
@@ -328,6 +332,10 @@ func (db *DB) addDetails(ctx context.Context, sessions []Session) error {
 
 func (s *Session) has(kind FactKind) bool {
 	switch kind {
+	case EndedFailing:
+		return s.row.FailedCheckSource != nil && !s.Live
+	case FailedAgain:
+		return s.row.FailedAgain > 0
 	case UnmarkedFailures:
 		return s.row.UnmarkedFailures > 0
 	case LongWait:
@@ -376,18 +384,29 @@ type notableStep struct {
 	isCommand bool
 	// inherited is true for a copy that counts in another session.
 	inherited bool
-	source    int64
-	request   int64
+	// endedFailing is the name of the check, for the failed one that a session ended with.
+	endedFailing string
+	// failedAgain is how often the command failed, for the first of the failures.
+	failedAgain int
+	source      int64
+	request     int64
 }
 
-func notableOf(row *codingsqlite.ListNotableStepsRow, session string) notableStep {
+func notableOf(row *codingsqlite.ListNotableStepsRow, session *Session) notableStep {
 	step := notableStep{
-		ref:  StepRef{ID: publicID(row.Source, row.Seq), SessionID: session, SubagentID: row.SubagentID, Seq: row.Seq},
+		ref:  StepRef{ID: publicID(row.Source, row.Seq), SessionID: session.ID, SubagentID: row.SubagentID, Seq: row.Seq},
 		kind: agentlog.Kind(row.Kind), problem: Problem(row.Problem), title: deref(row.Title), start: timeOf(row.StartedAt),
 		isCommand: row.IsCommand == 1, inherited: row.CountedIn != nil, source: row.Source, request: row.Request,
 	}
 	if row.EndedAt != nil {
 		step.took = microseconds(*row.EndedAt - row.StartedAt)
+	}
+	isStep := func(source, seq *int64) bool { return source != nil && *source == row.Source && *seq == row.Seq }
+	if session.has(EndedFailing) && isStep(session.row.FailedCheckSource, session.row.FailedCheckSeq) {
+		step.endedFailing = deref(row.CheckTool)
+	}
+	if isStep(session.row.FailedAgainSource, session.row.FailedAgainSeq) {
+		step.failedAgain = int(session.row.FailedAgain)
 	}
 	return step
 }
@@ -410,6 +429,13 @@ func factsOf(steps []notableStep, output, bySubagents int64) []Fact {
 			add(BlockedCalls, step).Count++
 		case step.kind == agentlog.Compaction:
 			add(Compacted, step).Count++
+		}
+		if step.endedFailing != "" {
+			add(EndedFailing, step).Label = step.endedFailing
+		}
+		if step.failedAgain > 0 {
+			fact := add(FailedAgain, step)
+			fact.Count, fact.Label = step.failedAgain, step.title
 		}
 		if step.isCommand && step.took >= longWait {
 			if fact := add(LongWait, step); step.took > fact.Duration {

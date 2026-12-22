@@ -270,10 +270,10 @@ function failedAgain(steps: readonly CodingStep[]): CodingFact[] {
   ];
 }
 
-/** A check whose last run failed, when the agent is done. */
+/** The last check, when it failed and the agent is done. */
 function endedFailing(steps: readonly CodingStep[]): CodingFact[] {
   if (steps.some((step) => step.kind === 'TOOL' && !step.ended_at)) return [];
-  const last = steps.filter(({ check }) => check && check.verdict !== 'unknown').at(-1);
+  const last = steps.filter(({ check }) => check).at(-1);
   return last?.check?.verdict === 'failed'
     ? [{ kind: 'ended_failing', label: last.check.tool, step: stepRef(last) }]
     : [];

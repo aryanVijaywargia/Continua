@@ -287,7 +287,7 @@ func (q *Queries) ListModels(ctx context.Context, sessions []int64) ([]ListModel
 const listNotableSteps = `-- name: ListNotableSteps :many
 SELECT sources.session, sources.subagent_id, step_details.source, step_details.seq, step_details.request,
        step_details.kind, step_details.is_command, step_details.started_at, step_details.ended_at,
-       step_details.problem, step_details.title, step_details.counted_in
+       step_details.problem, step_details.title, step_details.counted_in, step_details.check_tool
 FROM sources
 JOIN step_details ON step_details.source = sources.id
 LEFT JOIN sources AS owner ON owner.id = step_details.counted_in
@@ -310,6 +310,7 @@ type ListNotableStepsRow struct {
 	Problem    string
 	Title      *string
 	CountedIn  *int64
+	CheckTool  *string
 }
 
 // The steps that a fact or a problem of these sessions can be made of. Of a step that several
@@ -346,6 +347,7 @@ func (q *Queries) ListNotableSteps(ctx context.Context, sessions []int64) ([]Lis
 			&i.Problem,
 			&i.Title,
 			&i.CountedIn,
+			&i.CheckTool,
 		); err != nil {
 			return nil, err
 		}
@@ -412,7 +414,7 @@ func (q *Queries) ListRequests(ctx context.Context, source int64) ([]ListRequest
 }
 
 const listSessionRows = `-- name: ListSessionRows :many
-SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessions.file_name, sessions.repository, sessions.agent_version, sessions.first_unshared_at, sessions.last_message_at, sessions.shares_messages, sessions.started_at, sessions.last_activity_at, sessions.length_us, sessions.longest_command_us, sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens, sessions.request_count, sessions.step_count, sessions.unmarked_failures, sessions.blocked_calls, sessions.compactions, sessions.subagent_output_tokens, sessions.continued_from, sessions.inherited_steps, sessions.follows_key, sessions.cost_nanos, sessions.unpriced_answers,
+SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessions.file_name, sessions.repository, sessions.agent_version, sessions.first_unshared_at, sessions.last_message_at, sessions.shares_messages, sessions.started_at, sessions.last_activity_at, sessions.length_us, sessions.longest_command_us, sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens, sessions.request_count, sessions.step_count, sessions.unmarked_failures, sessions.blocked_calls, sessions.compactions, sessions.subagent_output_tokens, sessions.continued_from, sessions.inherited_steps, sessions.follows_key, sessions.cost_nanos, sessions.unpriced_answers, sessions.failed_check_source, sessions.failed_check_seq, sessions.failed_again, sessions.failed_again_source, sessions.failed_again_seq,
        main.missing AS main_missing,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
        repositories.name AS repository_name,
@@ -484,6 +486,11 @@ func (q *Queries) ListSessionRows(ctx context.Context) ([]ListSessionRowsRow, er
 			&i.Session.FollowsKey,
 			&i.Session.CostNanos,
 			&i.Session.UnpricedAnswers,
+			&i.Session.FailedCheckSource,
+			&i.Session.FailedCheckSeq,
+			&i.Session.FailedAgain,
+			&i.Session.FailedAgainSource,
+			&i.Session.FailedAgainSeq,
 			&i.MainMissing,
 			&i.Subagents,
 			&i.RepositoryName,

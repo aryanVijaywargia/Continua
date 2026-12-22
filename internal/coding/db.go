@@ -59,7 +59,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		return nil, err
 	}
 	db.file, db.q = file, codingsqlite.New(file.ReadDB())
-	if err := errors.Join(db.finishRemoval(ctx), db.updatePrices(ctx)); err != nil {
+	if err := errors.Join(db.finishRemoval(ctx), db.updateTotals(ctx)); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
 	return db, nil

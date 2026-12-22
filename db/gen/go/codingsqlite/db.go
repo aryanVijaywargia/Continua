@@ -45,6 +45,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.belongsElsewhereStmt, err = db.PrepareContext(ctx, belongsElsewhere); err != nil {
 		return nil, fmt.Errorf("error preparing query BelongsElsewhere: %w", err)
 	}
+	if q.changedBetweenStmt, err = db.PrepareContext(ctx, changedBetween); err != nil {
+		return nil, fmt.Errorf("error preparing query ChangedBetween: %w", err)
+	}
 	if q.clearSourceStmt, err = db.PrepareContext(ctx, clearSource); err != nil {
 		return nil, fmt.Errorf("error preparing query ClearSource: %w", err)
 	}
@@ -132,6 +135,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.extendRequestStmt, err = db.PrepareContext(ctx, extendRequest); err != nil {
 		return nil, fmt.Errorf("error preparing query ExtendRequest: %w", err)
 	}
+	if q.failedAgainWithoutTextStmt, err = db.PrepareContext(ctx, failedAgainWithoutText); err != nil {
+		return nil, fmt.Errorf("error preparing query FailedAgainWithoutText: %w", err)
+	}
 	if q.followsStmt, err = db.PrepareContext(ctx, follows); err != nil {
 		return nil, fmt.Errorf("error preparing query Follows: %w", err)
 	}
@@ -198,6 +204,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.isDeletedStmt, err = db.PrepareContext(ctx, isDeleted); err != nil {
 		return nil, fmt.Errorf("error preparing query IsDeleted: %w", err)
 	}
+	if q.lastCheckStmt, err = db.PrepareContext(ctx, lastCheck); err != nil {
+		return nil, fmt.Errorf("error preparing query LastCheck: %w", err)
+	}
 	if q.listAnswersStmt, err = db.PrepareContext(ctx, listAnswers); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnswers: %w", err)
 	}
@@ -216,6 +225,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listExtensionUsesStmt, err = db.PrepareContext(ctx, listExtensionUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListExtensionUses: %w", err)
 	}
+	if q.listFailedOftenStmt, err = db.PrepareContext(ctx, listFailedOften); err != nil {
+		return nil, fmt.Errorf("error preparing query ListFailedOften: %w", err)
+	}
 	if q.listInvokedSkillsStmt, err = db.PrepareContext(ctx, listInvokedSkills); err != nil {
 		return nil, fmt.Errorf("error preparing query ListInvokedSkills: %w", err)
 	}
@@ -233,6 +245,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listRequestsStmt, err = db.PrepareContext(ctx, listRequests); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRequests: %w", err)
+	}
+	if q.listRunsOfCommandStmt, err = db.PrepareContext(ctx, listRunsOfCommand); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRunsOfCommand: %w", err)
 	}
 	if q.listSessionIDsStmt, err = db.PrepareContext(ctx, listSessionIDs); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionIDs: %w", err)
@@ -348,6 +363,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setTotalsStmt, err = db.PrepareContext(ctx, setTotals); err != nil {
 		return nil, fmt.Errorf("error preparing query SetTotals: %w", err)
 	}
+	if q.setTotalsVersionStmt, err = db.PrepareContext(ctx, setTotalsVersion); err != nil {
+		return nil, fmt.Errorf("error preparing query SetTotalsVersion: %w", err)
+	}
 	if q.sharingSessionsStmt, err = db.PrepareContext(ctx, sharingSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query SharingSessions: %w", err)
 	}
@@ -422,6 +440,11 @@ func (q *Queries) Close() error {
 	if q.belongsElsewhereStmt != nil {
 		if cerr := q.belongsElsewhereStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing belongsElsewhereStmt: %w", cerr)
+		}
+	}
+	if q.changedBetweenStmt != nil {
+		if cerr := q.changedBetweenStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing changedBetweenStmt: %w", cerr)
 		}
 	}
 	if q.clearSourceStmt != nil {
@@ -569,6 +592,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing extendRequestStmt: %w", cerr)
 		}
 	}
+	if q.failedAgainWithoutTextStmt != nil {
+		if cerr := q.failedAgainWithoutTextStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing failedAgainWithoutTextStmt: %w", cerr)
+		}
+	}
 	if q.followsStmt != nil {
 		if cerr := q.followsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing followsStmt: %w", cerr)
@@ -679,6 +707,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing isDeletedStmt: %w", cerr)
 		}
 	}
+	if q.lastCheckStmt != nil {
+		if cerr := q.lastCheckStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing lastCheckStmt: %w", cerr)
+		}
+	}
 	if q.listAnswersStmt != nil {
 		if cerr := q.listAnswersStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAnswersStmt: %w", cerr)
@@ -709,6 +742,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listExtensionUsesStmt: %w", cerr)
 		}
 	}
+	if q.listFailedOftenStmt != nil {
+		if cerr := q.listFailedOftenStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listFailedOftenStmt: %w", cerr)
+		}
+	}
 	if q.listInvokedSkillsStmt != nil {
 		if cerr := q.listInvokedSkillsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listInvokedSkillsStmt: %w", cerr)
@@ -737,6 +775,11 @@ func (q *Queries) Close() error {
 	if q.listRequestsStmt != nil {
 		if cerr := q.listRequestsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listRequestsStmt: %w", cerr)
+		}
+	}
+	if q.listRunsOfCommandStmt != nil {
+		if cerr := q.listRunsOfCommandStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRunsOfCommandStmt: %w", cerr)
 		}
 	}
 	if q.listSessionIDsStmt != nil {
@@ -929,6 +972,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setTotalsStmt: %w", cerr)
 		}
 	}
+	if q.setTotalsVersionStmt != nil {
+		if cerr := q.setTotalsVersionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setTotalsVersionStmt: %w", cerr)
+		}
+	}
 	if q.sharingSessionsStmt != nil {
 		if cerr := q.sharingSessionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing sharingSessionsStmt: %w", cerr)
@@ -1035,6 +1083,7 @@ type Queries struct {
 	addVersionStmt               *sql.Stmt
 	answersToPriceStmt           *sql.Stmt
 	belongsElsewhereStmt         *sql.Stmt
+	changedBetweenStmt           *sql.Stmt
 	clearSourceStmt              *sql.Stmt
 	continuedFromStmt            *sql.Stmt
 	countInheritedStepsStmt      *sql.Stmt
@@ -1064,6 +1113,7 @@ type Queries struct {
 	expireRepositoriesStmt       *sql.Stmt
 	expireTextsStmt              *sql.Stmt
 	extendRequestStmt            *sql.Stmt
+	failedAgainWithoutTextStmt   *sql.Stmt
 	followsStmt                  *sql.Stmt
 	getMessageStmt               *sql.Stmt
 	getOutputStmt                *sql.Stmt
@@ -1086,18 +1136,21 @@ type Queries struct {
 	insertSessionStmt            *sql.Stmt
 	insertSourceStmt             *sql.Stmt
 	isDeletedStmt                *sql.Stmt
+	lastCheckStmt                *sql.Stmt
 	listAnswersStmt              *sql.Stmt
 	listBlocksStmt               *sql.Stmt
 	listCommandRunsStmt          *sql.Stmt
 	listConsentsStmt             *sql.Stmt
 	listDeletedStmt              *sql.Stmt
 	listExtensionUsesStmt        *sql.Stmt
+	listFailedOftenStmt          *sql.Stmt
 	listInvokedSkillsStmt        *sql.Stmt
 	listListedStmt               *sql.Stmt
 	listModelsStmt               *sql.Stmt
 	listNotableStepsStmt         *sql.Stmt
 	listRequestStartsStmt        *sql.Stmt
 	listRequestsStmt             *sql.Stmt
+	listRunsOfCommandStmt        *sql.Stmt
 	listSessionIDsStmt           *sql.Stmt
 	listSessionRowsStmt          *sql.Stmt
 	listSkillUsesStmt            *sql.Stmt
@@ -1136,6 +1189,7 @@ type Queries struct {
 	setSharedMessageRangeStmt    *sql.Stmt
 	setSubagentStmt              *sql.Stmt
 	setTotalsStmt                *sql.Stmt
+	setTotalsVersionStmt         *sql.Stmt
 	sharingSessionsStmt          *sql.Stmt
 	stepExistsStmt               *sql.Stmt
 	stepTotalsStmt               *sql.Stmt
@@ -1161,6 +1215,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		addVersionStmt:               q.addVersionStmt,
 		answersToPriceStmt:           q.answersToPriceStmt,
 		belongsElsewhereStmt:         q.belongsElsewhereStmt,
+		changedBetweenStmt:           q.changedBetweenStmt,
 		clearSourceStmt:              q.clearSourceStmt,
 		continuedFromStmt:            q.continuedFromStmt,
 		countInheritedStepsStmt:      q.countInheritedStepsStmt,
@@ -1190,6 +1245,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		expireRepositoriesStmt:       q.expireRepositoriesStmt,
 		expireTextsStmt:              q.expireTextsStmt,
 		extendRequestStmt:            q.extendRequestStmt,
+		failedAgainWithoutTextStmt:   q.failedAgainWithoutTextStmt,
 		followsStmt:                  q.followsStmt,
 		getMessageStmt:               q.getMessageStmt,
 		getOutputStmt:                q.getOutputStmt,
@@ -1212,18 +1268,21 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertSessionStmt:            q.insertSessionStmt,
 		insertSourceStmt:             q.insertSourceStmt,
 		isDeletedStmt:                q.isDeletedStmt,
+		lastCheckStmt:                q.lastCheckStmt,
 		listAnswersStmt:              q.listAnswersStmt,
 		listBlocksStmt:               q.listBlocksStmt,
 		listCommandRunsStmt:          q.listCommandRunsStmt,
 		listConsentsStmt:             q.listConsentsStmt,
 		listDeletedStmt:              q.listDeletedStmt,
 		listExtensionUsesStmt:        q.listExtensionUsesStmt,
+		listFailedOftenStmt:          q.listFailedOftenStmt,
 		listInvokedSkillsStmt:        q.listInvokedSkillsStmt,
 		listListedStmt:               q.listListedStmt,
 		listModelsStmt:               q.listModelsStmt,
 		listNotableStepsStmt:         q.listNotableStepsStmt,
 		listRequestStartsStmt:        q.listRequestStartsStmt,
 		listRequestsStmt:             q.listRequestsStmt,
+		listRunsOfCommandStmt:        q.listRunsOfCommandStmt,
 		listSessionIDsStmt:           q.listSessionIDsStmt,
 		listSessionRowsStmt:          q.listSessionRowsStmt,
 		listSkillUsesStmt:            q.listSkillUsesStmt,
@@ -1262,6 +1321,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setSharedMessageRangeStmt:    q.setSharedMessageRangeStmt,
 		setSubagentStmt:              q.setSubagentStmt,
 		setTotalsStmt:                q.setTotalsStmt,
+		setTotalsVersionStmt:         q.setTotalsVersionStmt,
 		sharingSessionsStmt:          q.sharingSessionsStmt,
 		stepExistsStmt:               q.stepExistsStmt,
 		stepTotalsStmt:               q.stepTotalsStmt,

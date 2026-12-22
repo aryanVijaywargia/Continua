@@ -1880,9 +1880,9 @@ type CodingFact struct {
 	// DurationMs For `long_wait`, the length of the longest one
 	DurationMs *int64 `json:"duration_ms,omitempty"`
 
-	// Kind `ended_failing`: the last run of a check in the session failed, and no later run of it
-	// passed. `failed_again`: one command failed 3 or more times, and the agent changed no file and
-	// got no success of it between them.
+	// Kind `ended_failing`: the last check of a session that no agent works in any more failed.
+	// `failed_again`: one command failed 3 or more times in one request, with no success of it
+	// and nothing between them that can have changed a file.
 	// `unmarked_failures`: checks whose output shows a failure while the log has no error
 	// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
 	// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
@@ -1901,9 +1901,9 @@ type CodingFact struct {
 	Step *CodingStepRef `json:"step,omitempty"`
 }
 
-// CodingFactKind `ended_failing`: the last run of a check in the session failed, and no later run of it
-// passed. `failed_again`: one command failed 3 or more times, and the agent changed no file and
-// got no success of it between them.
+// CodingFactKind `ended_failing`: the last check of a session that no agent works in any more failed.
+// `failed_again`: one command failed 3 or more times in one request, with no success of it
+// and nothing between them that can have changed a file.
 // `unmarked_failures`: checks whose output shows a failure while the log has no error
 // mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
 // that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or

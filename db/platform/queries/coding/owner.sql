@@ -106,6 +106,59 @@ JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
 WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_verdict = 'failed' AND steps.mark = 'ok';
 
+-- name: LastCheck :one
+SELECT steps.source, steps.seq, commands.check_verdict
+FROM sources
+JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_tool IS NOT NULL
+ORDER BY steps.started_at DESC, steps.source DESC, steps.seq DESC
+LIMIT 1;
+
+-- name: ListFailedOften :many
+-- The commands that failed at least this often in one request.
+SELECT steps.source, steps.request, CAST(commands.command AS TEXT) AS command
+FROM sources
+JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = sqlc.arg(session) AND messages.counted_in IS NULL AND steps.mark = 'error' AND commands.command IS NOT NULL
+GROUP BY steps.source, steps.request, commands.command
+HAVING count(*) >= CAST(sqlc.arg(times) AS INTEGER)
+ORDER BY min(steps.started_at), steps.source, steps.request, min(steps.seq);
+
+-- name: FailedAgainWithoutText :one
+-- What was known about the session before the text of its commands was deleted.
+SELECT sessions.failed_again, commands.source, commands.seq
+FROM sessions
+JOIN sources ON sources.session = sessions.id
+JOIN commands ON commands.source = sources.id
+WHERE sessions.id = ? AND commands.source = sessions.failed_again_source AND commands.seq = sessions.failed_again_seq
+  AND commands.command IS NULL;
+
+-- name: ListRunsOfCommand :many
+SELECT steps.seq, steps.started_at, steps.mark
+FROM steps
+JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+WHERE steps.source = ? AND steps.request = ? AND commands.command = ?
+ORDER BY steps.seq;
+
+-- name: ChangedBetween :one
+-- Whether something that worked between these two moments can have changed a file. A command
+-- that is no check and does more than read can, and so can a tool of an MCP server.
+SELECT EXISTS (
+    SELECT 1
+    FROM sources
+    JOIN steps ON steps.source = sources.id
+    LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+    WHERE sources.session = sqlc.arg(session) AND steps.kind = 'TOOL' AND steps.mark = 'ok'
+      AND steps.started_at >= sqlc.arg(after) AND steps.started_at <= sqlc.arg(before)
+      AND CASE
+              WHEN steps.is_command = 1 THEN coalesce(commands.reads_only, 0) = 0 AND commands.check_tool IS NULL
+              ELSE steps.name IN ('Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'apply_patch') OR steps.name LIKE 'mcp%'
+          END);
+
 -- name: RequestTotals :one
 -- The prompts of the main file that count in the session, and the time from each to the end
 -- of its last step.
@@ -159,6 +212,11 @@ SET started_at = coalesce(sqlc.narg(started_at), (SELECT min(at) FROM messages W
     subagent_output_tokens = sqlc.arg(subagent_output_tokens),
     cost_nanos = sqlc.arg(cost_nanos),
     unpriced_answers = sqlc.arg(unpriced_answers),
+    failed_check_source = sqlc.narg(failed_check_source),
+    failed_check_seq = sqlc.narg(failed_check_seq),
+    failed_again = sqlc.arg(failed_again),
+    failed_again_source = sqlc.narg(failed_again_source),
+    failed_again_seq = sqlc.narg(failed_again_seq),
     continued_from = sqlc.narg(continued_from),
     inherited_steps = sqlc.arg(inherited_steps)
 WHERE sessions.id = sqlc.arg(id);

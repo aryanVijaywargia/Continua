@@ -2844,6 +2844,9 @@ class CodingCost(BaseModel):
 
 class CodingFactKind(Enum):
     """
+    `ended_failing`: the last check of a session that no agent works in any more failed.
+    `failed_again`: one command failed 3 or more times in one request, with no success of it
+    and nothing between them that can have changed a file.
     `unmarked_failures`: checks whose output shows a failure while the log has no error
     mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
     that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
@@ -2852,9 +2855,11 @@ class CodingFactKind(Enum):
 
     """
 
+    ended_failing = "ended_failing"
+    failed_again = "failed_again"
     unmarked_failures = "unmarked_failures"
-    long_wait = "long_wait"
     blocked_calls = "blocked_calls"
+    long_wait = "long_wait"
     subagent_output = "subagent_output"
     compacted = "compacted"
 
@@ -3937,7 +3942,7 @@ class CodingFact(BaseModel):
     kind: CodingFactKind
     count: int | None = Field(
         None,
-        description="How many checks, blocked calls or compactions. Absent for the other kinds.",
+        description="How many checks, failed runs of the command, blocked calls or compactions. Absent for\nthe other kinds.\n",
     )
     duration_ms: int | None = Field(
         None, description="For `long_wait`, the length of the longest one"
@@ -3947,7 +3952,8 @@ class CodingFact(BaseModel):
         description="For `subagent_output`, the subagents' part of the output tokens, from 0 to 1",
     )
     label: str | None = Field(
-        None, description="For `long_wait`, the command. Private text."
+        None,
+        description="For `long_wait` and `failed_again`, the command, which is private text. For\n`ended_failing`, the name of the check.\n",
     )
     step: CodingStepRef | None = None
 

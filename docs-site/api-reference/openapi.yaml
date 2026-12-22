@@ -10869,12 +10869,17 @@ components:
     CodingFactKind:
       type: string
       enum:
+        - ended_failing
+        - failed_again
         - unmarked_failures
-        - long_wait
         - blocked_calls
+        - long_wait
         - subagent_output
         - compacted
       description: |
+        `ended_failing`: the last check of a session that no agent works in any more failed.
+        `failed_again`: one command failed 3 or more times in one request, with no success of it
+        and nothing between them that can have changed a file.
         `unmarked_failures`: checks whose output shows a failure while the log has no error
         mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
         that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
@@ -10889,7 +10894,9 @@ components:
           $ref: '#/components/schemas/CodingFactKind'
         count:
           type: integer
-          description: How many checks, blocked calls or compactions. Absent for the other kinds.
+          description: |
+            How many checks, failed runs of the command, blocked calls or compactions. Absent for
+            the other kinds.
         duration_ms:
           type: integer
           format: int64
@@ -10899,7 +10906,9 @@ components:
           description: For `subagent_output`, the subagents' part of the output tokens, from 0 to 1
         label:
           type: string
-          description: For `long_wait`, the command. Private text.
+          description: |
+            For `long_wait` and `failed_again`, the command, which is private text. For
+            `ended_failing`, the name of the check.
         step:
           $ref: '#/components/schemas/CodingStepRef'
     CodingStepRef:

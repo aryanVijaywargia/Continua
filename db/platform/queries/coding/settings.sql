@@ -36,6 +36,9 @@ UPDATE sources SET reader_version = 0, read_offset = 0;
 -- name: SetPriceVersion :exec
 UPDATE settings SET price_version = ? WHERE id = 1;
 
+-- name: SetTotalsVersion :exec
+UPDATE settings SET totals_version = ? WHERE id = 1;
+
 -- name: AnswersToPrice :many
 -- The answers after this one, for a new price.
 SELECT source, seq, name, input_tokens, cache_write_tokens, cache_write_long_tokens, cache_read_tokens, output_tokens, fast

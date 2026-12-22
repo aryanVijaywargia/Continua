@@ -82,8 +82,10 @@ func TestCodingSessions(t *testing.T) {
 	cost := &CodingCost{Usd: 0.00014, PricesFrom: openapi_types.Date{Time: price.Date}}
 	assert.Equal(t, cost, session.EstimatedCost)
 	assert.False(t, session.NumbersChecked, "the reader was not checked with this version")
-	require.Len(t, session.Facts, 1)
-	assert.Equal(t, CodingFactKindUnmarkedFailures, session.Facts[0].Kind)
+	require.Len(t, session.Facts, 2)
+	assert.Equal(t, CodingFactKindEndedFailing, session.Facts[0].Kind)
+	assert.Equal(t, "go test", *session.Facts[0].Label)
+	assert.Equal(t, CodingFactKindUnmarkedFailures, session.Facts[1].Kind)
 	assert.Empty(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions?q=other").Sessions)
 
 	assert.Nil(t, session.Found)
