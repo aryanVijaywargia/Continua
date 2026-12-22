@@ -3,6 +3,9 @@ package otlp
 import (
 	"cmp"
 	"encoding/json"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/continua-ai/continua/internal/ingest"
@@ -108,8 +111,9 @@ var (
 
 // take returns the payload with the highest precedence and deletes every payload
 // attribute: the winner moves to the span's input or output, where the normal truncation
-// applies, and a loser, usually the same content from another convention, is dropped. A
-// content event stays a span event, attribute included, so its payload is a copy.
+// applies, and a loser, usually the same content from another convention, is dropped. The
+// attribute of a vendor with other content, such as the input that the code gave Langfuse for
+// a span of another instrumentation, stays in the metadata. A content event stays a span event, attribute included, so its payload is a copy.
 func (s *payloadSource) take(attrs map[string]any, events []ingest.EventInput) any {
 	var payload any
 	for _, key := range s.genAI {
@@ -138,11 +142,16 @@ func (s *payloadSource) take(attrs map[string]any, events []ingest.EventInput) a
 		}
 	}
 	for _, key := range s.vendor {
-		if value := attrs[key]; isPayload(value) {
+		value := attrs[key]
+		if !isPayload(value) {
+			continue
+		}
+		decoded := decodeJSONText(value)
+		if payload == nil {
+			payload = decoded
+		}
+		if reflect.DeepEqual(payload, decoded) {
 			delete(attrs, key)
-			if payload == nil {
-				payload = decodeJSONText(value)
-			}
 		}
 	}
 	return payload
@@ -155,7 +164,8 @@ func isPayload(value any) bool {
 // decodeJSONText decodes a payload sent as JSON text: a GenAI content attribute from an
 // exporter older than v0.1.0, which made them structured values, or an OpenInference
 // value whose mime type is JSON. Anything but one JSON object or array stays as it was
-// sent, and so does JSON that escapes a NUL character, which Postgres cannot store.
+// sent, and so does JSON that Postgres cannot store: with an escaped NUL character, or a
+// number out of its range, such as 1e200000.
 func decodeJSONText(value any) any {
 	text, ok := value.(string)
 	if !ok || strings.Contains(text, `\u0000`) {
@@ -164,7 +174,7 @@ func decodeJSONText(value any) any {
 	decoder := json.NewDecoder(strings.NewReader(text))
 	decoder.UseNumber()
 	var decoded any
-	if decoder.Decode(&decoded) != nil || strings.Trim(text[decoder.InputOffset():], " \t\r\n") != "" {
+	if decoder.Decode(&decoded) != nil || strings.Trim(text[decoder.InputOffset():], " \t\r\n") != "" || !storable(decoded) {
 		return value
 	}
 	switch decoded.(type) {
@@ -175,12 +185,33 @@ func decodeJSONText(value any) any {
 	}
 }
 
+// storable reports whether each number in a decoded JSON value has a magnitude and a length
+// that Postgres takes with room to spare.
+func storable(value any) bool {
+	const limit = 1000
+	switch value := value.(type) {
+	case json.Number:
+		digits, exponent, _ := strings.Cut(strings.ToLower(value.String()), "e")
+		power, err := strconv.Atoi(cmp.Or(exponent, "0"))
+		return err == nil && len(digits) <= limit && power >= -limit && power <= limit
+	case []any:
+		return !slices.ContainsFunc(value, func(item any) bool { return !storable(item) })
+	case map[string]any:
+		for _, item := range value {
+			if !storable(item) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // tokenUsage returns a span's input, output, and total token counts, all from one family:
-// GenAI when it sends either count, else OpenInference, else Langfuse. llm.token_count.total counts the
-// OpenInference tokens only, so GenAI counts are totalled by adding them. Native ingest
-// rejects a total without either count, so a span with neither gets no total. A LangSmith run
-// that returns the answer of a model call also sends the tokens of that call, which has a span
-// of its own.
+// GenAI when it sends either count, else OpenInference, else Langfuse. llm.token_count.total
+// counts the OpenInference tokens only, so GenAI counts are totalled by adding them. Native
+// ingest rejects a total without either count, so a span with neither gets no total. A
+// LangSmith run that returns the answer of a model call also sends the tokens of that call,
+// which has a span of its own.
 func tokenUsage(attrs map[string]any) (input, output, total *int64) {
 	switch strings.ToLower(stringAttr(attrs, attrLangSmithKind)) {
 	case "", "llm", "embedding":

@@ -1,6 +1,7 @@
 package otlp
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -144,4 +145,42 @@ func TestNormalizeReadsTheContinuaEventType(t *testing.T) {
 	}
 	assert.Equal(t, []string{"decision", "", ""}, types)
 	assert.Equal(t, "Which?", req.Events[0].Payload["question"])
+}
+
+// The LangChain handler of Langfuse counts the cached and the reasoning tokens apart.
+func TestNormalizeAddsThePartsOfLangfuseUsage(t *testing.T) {
+	t.Parallel()
+
+	for usage, want := range map[string][]int64{
+		`{"input":100,"output":10,"total":1050,"input_cache_read":900,"output_reasoning":40,"input_priority":100}`: {1000, 50, 1050},
+		`{"input":100,"output":10,"input_cache_read":900}`:                                                         {1000, 10, 1010},
+		`{"input":1000,"output":50,"total":1050,"input_cached_tokens":900}`:                                        {1000, 50, 1050},
+		`{"prompt_tokens":1000,"completion_tokens":50,"input_cached":900}`:                                         {1000, 50, 1050},
+	} {
+		span := normalizeOne(t, []*commonpb.KeyValue{stringKV(attrLangfuseUsage, usage)})
+		assert.Equal(t, want, []int64{*span.PromptTokens, *span.CompletionTokens, *span.TotalTokens}, usage)
+	}
+}
+
+func TestNormalizeKeepsAnotherLangfuseInput(t *testing.T) {
+	t.Parallel()
+
+	for vendor, kept := range map[string]bool{`{"q":1}`: false, `{"q":2}`: true} {
+		span := normalizeOne(t, []*commonpb.KeyValue{
+			stringKV(attrOIInputValue, `{"q":1}`), stringKV(attrOIInputMimeType, mimeTypeJSON), stringKV(attrLangfuseInput, vendor),
+		})
+		assert.Equal(t, map[string]any{"q": json.Number("1")}, span.Input)
+		attrs := span.Metadata[metaOTelKey].(map[string]any)[metaAttributesKey].(map[string]any)
+		assert.Equal(t, kept, attrs[attrLangfuseInput] != nil, vendor)
+	}
+}
+
+// Postgres rejects such a number, and with it the whole export.
+func TestNormalizeKeepsHugeNumbersAsText(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range []string{`[1e200000]`, `{"a":[1e-200000]}`, `[1e99999999999999999999]`, "[" + strings.Repeat("9", 2000) + "]"} {
+		assert.Equal(t, text, normalizeOne(t, []*commonpb.KeyValue{stringKV(attrGenAIPrompt, text)}).Input)
+	}
+	assert.IsType(t, []any{}, normalizeOne(t, []*commonpb.KeyValue{stringKV(attrGenAIPrompt, `[1.5e300, -2, 0.1]`)}).Input)
 }

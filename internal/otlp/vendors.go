@@ -80,12 +80,36 @@ func spanLevel(attrs map[string]any) *string {
 }
 
 // langfuseUsage returns the token counts of langfuse.observation.usage_details, a JSON object
-// whose keys are those of Langfuse or of the response of the model provider.
+// whose keys are those of Langfuse or of the response of the model provider. The LangChain
+// handler of Langfuse takes the cached and the reasoning tokens out of input and output, into
+// keys such as input_cache_read and output_reasoning. They are added here, as every other
+// source counts them.
 func langfuseUsage(attrs map[string]any) (input, output, total *int64) {
 	details := jsonObjectAttr(attrs, attrLangfuseUsage)
-	return tokenCount(details, "input", "input_tokens", "prompt_tokens"),
-		tokenCount(details, "output", "output_tokens", "completion_tokens"),
-		tokenCount(details, "total", "total_tokens")
+	input = tokenCount(details, "input", "input_tokens", "prompt_tokens")
+	output = tokenCount(details, "output", "output_tokens", "completion_tokens")
+	total = tokenCount(details, "total", "total_tokens")
+	if input != nil && output != nil && total != nil && *input+*output == *total {
+		return input, output, total
+	}
+	return addParts(details, "input", input), addParts(details, "output", output), total
+}
+
+// addParts adds the parts of the count under key, such as input_cache_read, to it. The keys
+// with priority repeat the tokens of the others.
+func addParts(details map[string]any, key string, count *int64) *int64 {
+	if tokenCount(details, key) == nil {
+		return count
+	}
+	sum := *count
+	for name := range details {
+		if strings.HasPrefix(name, key+"_") && !strings.Contains(name, "priority") {
+			if part := tokenCount(details, name); part != nil {
+				sum = min(sum+*part, ingest.MaxTokenCount)
+			}
+		}
+	}
+	return &sum
 }
 
 // spanCost returns the cost of a span in US dollars. langfuse.observation.cost_details is a

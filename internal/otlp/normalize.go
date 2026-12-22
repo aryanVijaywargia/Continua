@@ -353,12 +353,13 @@ func (t *traceContext) observe(attrs, resourceAttrs map[string]any) {
 //   - the root span (the one without a parent) settles the trace: once it has ended, its
 //     status and end time become the trace's. Spans from other exports never settle or
 //     reopen it, so a trace whose root is never exported here stays running.
-//   - the name is the workflow name, else the Langfuse trace name, else the root span's name. Without either, the
-//     earliest span's name is a fallback that only fills a trace with no name yet. A root
-//     span's name likewise never replaces a workflow name an earlier export set.
+//   - the name is the workflow name, else the Langfuse trace name, else the root span's name.
+//     Without any, the earliest span's name is a fallback that only fills a trace with no name
+//     yet. A root span's name likewise never replaces a name of the other two that an earlier
+//     export set.
 //   - the session is the first one the spans name, in export order: continua.session.id,
-//     else session.id, else gen_ai.conversation.id, else that of Langfuse or LangSmith. A trace already filed under a
-//     session stays there.
+//     else session.id, else gen_ai.conversation.id, else that of Langfuse or LangSmith. A
+//     trace already filed under a session stays there.
 func (t *traceContext) traceInput() (ingest.TraceInput, error) {
 	sessionID := cmp.Or(t.native.sessionID, t.standard.sessionID, boundedID(t.conversationID), t.vendor.sessionID)
 	userID := cmp.Or(t.native.userID, t.standard.userID, t.vendor.userID)
@@ -471,8 +472,9 @@ func normalizeSpan(
 		otel[metaLinksKey] = links
 	}
 
-	// GenAI beats OpenInference for every field, and both beat the attributes of a vendor. The response model is the model that
-	// served the request, such as a dated snapshot of the requested alias.
+	// GenAI beats OpenInference for every field, and both beat the attributes of a vendor. The
+	// response model is the model that served the request, such as a dated snapshot of the
+	// requested alias.
 	input, output := inputSource.take(attrs, events), outputSource.take(attrs, events)
 	model := cmp.Or(stringAttr(attrs, attrGenAIResponseModel), stringAttr(attrs, attrGenAIRequestModel),
 		stringAttr(attrs, attrOIModel), stringAttr(attrs, attrLangfuseModel))

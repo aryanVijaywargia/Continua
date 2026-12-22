@@ -112,15 +112,23 @@ provider.add_span_processor(
 langfuse = Langfuse(tracer_provider=provider)
 ```
 
-LangSmith needs only environment variables. With `LANGSMITH_OTEL_ONLY`, it sends the traces to
-Continua and not to LangSmith:
+Langfuse still gets the traces too, and its SDK needs the Langfuse keys: without them it creates
+no spans.
+
+LangSmith needs its OpenTelemetry packages and environment variables. With
+`LANGSMITH_OTEL_ONLY`, it sends the traces to Continua and not to LangSmith. Without the
+packages, it prints a warning and sends them to LangSmith only:
 
 ```bash
+pip install "langsmith[otel]"
 export LANGSMITH_TRACING=true
 export LANGSMITH_OTEL_ENABLED=true
 export LANGSMITH_OTEL_ONLY=true
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080
 ```
+
+With an access token, write the header for LangSmith with a space, because its SDK does not
+decode `%20`: `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer <token>"`.
 
 ## Metrics and logs
 
