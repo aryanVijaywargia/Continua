@@ -50,10 +50,12 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 		return nil, err
 	}
 	activity := &Activity{FirstUse: map[string]time.Time{}}
-	anyTime := map[int64]bool{}
+	var anyTime []int64
 	for i := range all {
 		s := &all[i]
-		anyTime[s.row.ID] = filter.hasProject(s) && filter.hasAgent(s) && filter.hasMachine(s)
+		if filter.hasProject(s) && filter.hasAgent(s) && filter.hasMachine(s) {
+			anyTime = append(anyTime, s.row.ID)
+		}
 		if picked[s.row.ID] != nil {
 			activity.Sessions = append(activity.Sessions, s)
 		}
@@ -73,9 +75,13 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 			params.Before = max(params.Before, row.EndedAt)
 		}
 	}
-	rows, err := db.q.SumActivity(ctx, params)
+	rows, err := inParts(ctx, "steps", slices.Sorted(maps.Keys(picked)), func(ctx context.Context, part []int64) ([]codingsqlite.SumActivityRow, error) {
+		params := params
+		params.Sessions = part
+		return db.q.SumActivity(ctx, params)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("sum up the steps: %w", err)
+		return nil, err
 	}
 	for i := range rows {
 		row := &rows[i]
@@ -101,12 +107,12 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 			}
 		}
 	}
-	models, err := db.q.ListFirstModelUses(ctx)
+	models, err := inParts(ctx, "first uses of the models", anyTime, db.q.ListFirstModelUses)
 	if err != nil {
-		return nil, fmt.Errorf("read the first uses of the models: %w", err)
+		return nil, err
 	}
 	for _, row := range models {
-		if first, ok := activity.FirstUse[row.Name]; anyTime[row.Session] && (!ok || timeOf(row.FirstAt).Before(first)) {
+		if first, ok := activity.FirstUse[row.Name]; !ok || timeOf(row.FirstAt).Before(first) {
 			activity.FirstUse[row.Name] = timeOf(row.FirstAt)
 		}
 	}

@@ -184,6 +184,7 @@ func (s *server) answerCoding(ctx context.Context, tool *codingTool, args json.R
 	if may, err := db.MayTell(ctx, q.project.ID); err != nil || !may {
 		return tookBack(), tool.limit, err
 	}
+	db.Only(q.project.ID)
 	result, err = tool.run(ctx, q, args)
 	if errors.Is(err, coding.ErrNotFound) {
 		return nil, 0, errors.New("this project has nothing with this id: take one from the answer of another coding tool")

@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
@@ -191,16 +193,24 @@ func checkCommand(ctx context.Context, q *question, args json.RawMessage) (answe
 	if line.Main() == nil {
 		return nil, fmt.Errorf("%w: command must be a complete shell command line", tools.ErrInvalidArguments)
 	}
-	claims, err := q.claims(ctx, time.Time{})
-	if err != nil {
-		return nil, err
-	}
-	history, err := q.db.History(ctx, q.project.ID, line)
-	if err != nil {
-		return nil, err
-	}
-	refused, err := q.db.WasRefused(ctx, q.project.ID, line)
-	if err != nil {
+	var claims []answers.Claim
+	var history *coding.CommandHistory
+	var refused bool
+	var reads errgroup.Group
+	reads.Go(func() (err error) {
+		claims, err = q.claims(ctx, time.Time{})
+		return err
+	})
+	reads.Go(func() (err error) {
+		history, err = q.db.History(ctx, q.project.ID, line)
+		return err
+	})
+	reads.Go(func() (err error) {
+		// A line keeps what it compares, so this one is not that of the others.
+		refused, err = q.db.WasRefused(ctx, q.project.ID, coding.ParseCommand(in.Command))
+		return err
+	})
+	if err := reads.Wait(); err != nil {
 		return nil, err
 	}
 	// Without a run that came at another time, it can be a way around a refusal.

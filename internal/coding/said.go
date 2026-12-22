@@ -3,7 +3,6 @@ package coding
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -376,14 +375,10 @@ func (u *Update) testsElsewhere(session int64) ([]int64, error) {
 	return times, nil
 }
 
-// addSaid reads what the agents said about tests.
-func (db *DB) addSaid(ctx context.Context, sessions map[int64]*Session, groups map[int64]*group) error {
-	rows, err := db.q.ListSaid(ctx)
-	if err != nil {
-		return fmt.Errorf("read what the agents said about tests: %w", err)
-	}
-	for i := range rows {
-		row := &rows[i]
+// addSaid gives the groups what the agents said about tests.
+func (all *rows) addSaid(sessions map[int64]*Session, groups map[int64]*group) {
+	for i := range all.said {
+		row := &all.said[i]
 		if g := groups[row.Session]; g != nil {
 			session := sessions[row.Session]
 			g.said = append(g.said, &run{
@@ -393,7 +388,6 @@ func (db *DB) addSaid(ctx context.Context, sessions map[int64]*Session, groups m
 			})
 		}
 	}
-	return nil
 }
 
 // saidSessions is in how many sessions an agent has to say it wrongly.

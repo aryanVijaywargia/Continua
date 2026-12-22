@@ -7,6 +7,7 @@ package codingsqlite
 
 import (
 	"context"
+	"strings"
 )
 
 const addSaid = `-- name: AddSaid :exec
@@ -247,6 +248,7 @@ SELECT said_passed.session, said_passed.source, said_passed.seq, said_passed.at,
 FROM said_passed
 JOIN steps ON steps.source = said_passed.source AND steps.seq = said_passed.seq
 LEFT JOIN commands ON commands.source = said_passed.check_source AND commands.seq = said_passed.check_seq
+WHERE said_passed.session IN (/*SLICE:sessions*/?)
 ORDER BY said_passed.at, said_passed.source, said_passed.seq
 `
 
@@ -261,9 +263,19 @@ type ListSaidRow struct {
 	Evidence *string
 }
 
-// Every answer that says that the tests pass, with what the last test run showed.
-func (q *Queries) ListSaid(ctx context.Context) ([]ListSaidRow, error) {
-	rows, err := q.query(ctx, q.listSaidStmt, listSaid)
+// The answers of these sessions that say that the tests pass, with what the last test run showed.
+func (q *Queries) ListSaid(ctx context.Context, sessions []int64) ([]ListSaidRow, error) {
+	query := listSaid
+	var queryParams []interface{}
+	if len(sessions) > 0 {
+		for _, v := range sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}

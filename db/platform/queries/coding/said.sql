@@ -75,10 +75,11 @@ ORDER BY said_passed.at, said_passed.source, said_passed.seq
 LIMIT 1;
 
 -- name: ListSaid :many
--- Every answer that says that the tests pass, with what the last test run showed.
+-- The answers of these sessions that say that the tests pass, with what the last test run showed.
 SELECT said_passed.session, said_passed.source, said_passed.seq, said_passed.at, said_passed.shown, steps.request,
        commands.command, commands.evidence
 FROM said_passed
 JOIN steps ON steps.source = said_passed.source AND steps.seq = said_passed.seq
 LEFT JOIN commands ON commands.source = said_passed.check_source AND commands.seq = said_passed.check_seq
+WHERE said_passed.session IN (sqlc.slice(sessions))
 ORDER BY said_passed.at, said_passed.source, said_passed.seq;

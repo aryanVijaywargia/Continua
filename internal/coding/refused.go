@@ -3,8 +3,10 @@ package coding
 import (
 	"cmp"
 	"context"
-	"fmt"
+	"maps"
+	"runtime"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -136,6 +138,35 @@ func (p *project) parse(command string) *shell.Line {
 	return line
 }
 
+// parseAll parses all commands, on all processors at once, because a project can have very many.
+func (p *project) parseAll() {
+	var commands []string
+	for _, g := range p.groups {
+		for _, lane := range g.lanes {
+			for _, r := range lane {
+				if _, known := p.lines[r.text]; !known {
+					p.lines[r.text] = nil
+					commands = append(commands, r.text)
+				}
+			}
+		}
+	}
+	lines := make([]*shell.Line, len(commands))
+	var all sync.WaitGroup
+	for first, parts := 0, runtime.GOMAXPROCS(0); first < parts; first++ {
+		all.Go(func() {
+			for n := first; n < len(commands); n += parts {
+				lines[n] = shell.Parse(commands[n])
+				lines[n].Kinds(false) // The line remembers what this has to look at.
+			}
+		})
+	}
+	all.Wait()
+	for i, command := range commands {
+		p.lines[command] = lines[i]
+	}
+}
+
 func (p *project) refuse(r *run) {
 	last := p.refused[r.refusedLine()]
 	switch {
@@ -187,6 +218,7 @@ func (p *project) remember(answers map[string]bool, command string, find func(*s
 // passes reads all the lines, which only a project with refused everyday work needs.
 func (p *project) passes() passes {
 	if p.passed == nil {
+		p.parseAll()
 		p.passed = passes{}
 		for _, g := range p.groups {
 			for _, lane := range g.lanes {
@@ -245,9 +277,9 @@ func (db *DB) WasRefused(ctx context.Context, project string, line *shell.Line) 
 			in[all[i].row.ID] = &all[i]
 		}
 	}
-	rows, err := db.q.ListRefusedCommands(ctx)
+	rows, err := inParts(ctx, "refused commands", slices.Sorted(maps.Keys(in)), db.q.ListRefusedCommands)
 	if err != nil {
-		return false, fmt.Errorf("read the refused commands: %w", err)
+		return false, err
 	}
 	var refused []*refusal
 	for _, row := range rows {
@@ -273,15 +305,18 @@ func (db *DB) WasRefused(ctx context.Context, project string, line *shell.Line) 
 
 // passes returns when the everyday work of a line passed in these sessions.
 func (db *DB) passes(ctx context.Context, sessions map[int64]*Session, line *shell.Line) (passes, error) {
-	blocks, err := db.blocks(ctx)
+	ids := slices.Sorted(maps.Keys(sessions))
+	blocks, err := db.blocks(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	passed := passes{}
 	for _, program := range line.EverydayPrograms() {
-		rows, err := db.q.ListRunsWith(ctx, program)
+		rows, err := inParts(ctx, "runs of a program", ids, func(ctx context.Context, part []int64) ([]codingsqlite.ListRunsWithRow, error) {
+			return db.q.ListRunsWith(ctx, codingsqlite.ListRunsWithParams{Word: program, Sessions: part})
+		})
 		if err != nil {
-			return nil, fmt.Errorf("read the runs of a program: %w", err)
+			return nil, err
 		}
 		for i := range rows {
 			row := &rows[i]

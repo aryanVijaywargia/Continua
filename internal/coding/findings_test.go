@@ -824,6 +824,26 @@ func TestFindings_AreKept(t *testing.T) {
 	assert.False(t, kept, "a search that began before a write must not be kept")
 }
 
+// What a DB says about its only project is the same as what one for all projects says.
+func TestOnly(t *testing.T) {
+	db := openTestDB(t)
+	for i, folder := range []string{"/home/dev/a", "/home/dev/b"} {
+		for n := range 3 {
+			h := day(9-3*i-n, fmt.Sprintf("%d-%d", i, n)).sh("go test ./... | tail", failOutput, agentlog.OK)
+			h.Folder = folder
+			store(t, db, mainFile(fmt.Sprintf("%d-%d", i, n)), &h.Batch)
+		}
+	}
+	all := findingsOf(t, db, FindingUnmarked)
+	require.Len(t, all, 2)
+	db.found.drop()
+	db.Only(all[1].Repository.ID)
+	one := theFinding(t, db, FindingUnmarked)
+	assert.Equal(t, all[1].ID, one.ID)
+	assert.Equal(t, all[1].Unmarked, one.Unmarked)
+	assert.Equal(t, all[1].Proof(5), one.Proof(5))
+}
+
 // A refusal days later says that neither command is to run without the user.
 func TestFindings_NoWorkedInsteadAfterALaterRefusal(t *testing.T) {
 	const worked = "pnpm --filter web check"

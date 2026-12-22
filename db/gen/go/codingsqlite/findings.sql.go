@@ -7,6 +7,7 @@ package codingsqlite
 
 import (
 	"context"
+	"strings"
 )
 
 const listAnswers = `-- name: ListAnswers :many
@@ -50,7 +51,7 @@ SELECT sources.session, steps.source, steps.request, steps.seq, steps.started_at
 FROM steps
 JOIN sources ON sources.id = steps.source
 LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
-WHERE steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission'
+WHERE sources.session IN (/*SLICE:sessions*/?) AND (steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission')
 ORDER BY steps.source, steps.seq
 `
 
@@ -63,8 +64,18 @@ type ListBlocksRow struct {
 }
 
 // The calls that were refused, by the user, a rule, a hook or the system.
-func (q *Queries) ListBlocks(ctx context.Context) ([]ListBlocksRow, error) {
-	rows, err := q.query(ctx, q.listBlocksStmt, listBlocks)
+func (q *Queries) ListBlocks(ctx context.Context, sessions []int64) ([]ListBlocksRow, error) {
+	query := listBlocks
+	var queryParams []interface{}
+	if len(sessions) > 0 {
+		for _, v := range sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +113,7 @@ FROM commands
 JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = commands.source
-WHERE messages.counted_in IS NULL
+WHERE messages.counted_in IS NULL AND sources.session IN (/*SLICE:sessions*/?)
 ORDER BY steps.source, steps.seq
 `
 
@@ -128,9 +139,19 @@ type ListCommandRunsRow struct {
 	CheckByMain  int64
 }
 
-// The shell commands without inherited ones, in the order in which each agent ran them.
-func (q *Queries) ListCommandRuns(ctx context.Context) ([]ListCommandRunsRow, error) {
-	rows, err := q.query(ctx, q.listCommandRunsStmt, listCommandRuns)
+// The shell commands of these sessions without inherited ones, in the order in which each agent ran them.
+func (q *Queries) ListCommandRuns(ctx context.Context, sessions []int64) ([]ListCommandRunsRow, error) {
+	query := listCommandRuns
+	var queryParams []interface{}
+	if len(sessions) > 0 {
+		for _, v := range sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +197,7 @@ const listRequestStarts = `-- name: ListRequestStarts :many
 SELECT sources.session, requests.started_at
 FROM requests
 JOIN sources ON sources.id = requests.source
-WHERE sources.subagent_id = '' AND requests.typed = 1
+WHERE sources.subagent_id = '' AND requests.typed = 1 AND sources.session IN (/*SLICE:sessions*/?)
 ORDER BY sources.session, requests.started_at
 `
 
@@ -186,8 +207,18 @@ type ListRequestStartsRow struct {
 }
 
 // When a person typed each prompt of a session.
-func (q *Queries) ListRequestStarts(ctx context.Context) ([]ListRequestStartsRow, error) {
-	rows, err := q.query(ctx, q.listRequestStartsStmt, listRequestStarts)
+func (q *Queries) ListRequestStarts(ctx context.Context, sessions []int64) ([]ListRequestStartsRow, error) {
+	query := listRequestStarts
+	var queryParams []interface{}
+	if len(sessions) > 0 {
+		for _, v := range sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +244,7 @@ const listSkillUses = `-- name: ListSkillUses :many
 SELECT sources.session, steps.skill, steps.started_at FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
-WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL
+WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL AND sources.session IN (/*SLICE:sessions*/?)
 `
 
 type ListSkillUsesRow struct {
@@ -222,8 +253,18 @@ type ListSkillUsesRow struct {
 	StartedAt int64
 }
 
-func (q *Queries) ListSkillUses(ctx context.Context) ([]ListSkillUsesRow, error) {
-	rows, err := q.query(ctx, q.listSkillUsesStmt, listSkillUses)
+func (q *Queries) ListSkillUses(ctx context.Context, sessions []int64) ([]ListSkillUsesRow, error) {
+	query := listSkillUses
+	var queryParams []interface{}
+	if len(sessions) > 0 {
+		for _, v := range sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +294,7 @@ JOIN messages ON messages.id = requests.message
 JOIN sources ON sources.id = requests.source
 JOIN texts ON texts.source = requests.source AND texts.role = 'prompt' AND texts.n = requests.number
 WHERE requests.typed = 1 AND messages.counted_in IS NULL AND sources.subagent_id = '' AND texts.state = 'stored'
-  AND requests.first_seq IS NOT NULL
+  AND requests.first_seq IS NOT NULL AND sources.session IN (/*SLICE:sessions*/?)
 ORDER BY requests.started_at
 `
 
@@ -267,8 +308,18 @@ type ListTypedRequestsRow struct {
 }
 
 // The prompts that a person typed, without inherited ones and without those whose text is gone.
-func (q *Queries) ListTypedRequests(ctx context.Context) ([]ListTypedRequestsRow, error) {
-	rows, err := q.query(ctx, q.listTypedRequestsStmt, listTypedRequests)
+func (q *Queries) ListTypedRequests(ctx context.Context, sessions []int64) ([]ListTypedRequestsRow, error) {
+	query := listTypedRequests
+	var queryParams []interface{}
+	if len(sessions) > 0 {
+		for _, v := range sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}

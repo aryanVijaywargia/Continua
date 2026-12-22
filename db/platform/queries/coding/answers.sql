@@ -9,7 +9,7 @@ JOIN sources ON sources.id = steps.source
 LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
 LEFT JOIN texts AS title ON title.source = steps.source AND title.role = 'step_title' AND title.n = steps.seq
 WHERE texts.role = 'output' AND texts.original_bytes >= sqlc.arg(least_bytes) AND steps.kind = 'TOOL'
-  AND messages.counted_in IS NULL
+  AND messages.counted_in IS NULL AND sources.session IN (sqlc.slice(sessions))
 ORDER BY steps.started_at, steps.source, steps.seq;
 
 -- name: ListFailedExtensionCalls :many
@@ -22,7 +22,7 @@ WHERE messages.counted_in IS NULL AND steps.mark = 'error' AND (steps.skill IS N
 ORDER BY steps.started_at, steps.source, steps.seq;
 
 -- name: SumActivity :many
--- What each session and its subagents did in each minute, by the model. The model is '' for what is
+-- What each of these sessions and its subagents did in each minute, by the model. The model is '' for what is
 -- no answer. in_period is 0 for the steps before and after the period, which only say when the
 -- agent worked. A step counts for at most longest_us of work, and a question or a refused call only
 -- for its start, because the agent waited.
@@ -46,16 +46,18 @@ JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
 WHERE messages.counted_in IS NULL
   AND steps.started_at >= CAST(sqlc.arg(since) AS INTEGER) AND steps.started_at < CAST(sqlc.arg(before) AS INTEGER)
+  -- The list comes last: sqlc gives the parameters after one wrong numbers.
+  AND sources.session IN (sqlc.slice(sessions))
 GROUP BY sources.session, steps.started_at / 60000000, in_period, model
 ORDER BY sources.session, started_at;
 
 -- name: ListFirstModelUses :many
--- When each session first got an answer of each model.
+-- When each of these sessions first got an answer of each model.
 SELECT sources.session, steps.name, CAST(min(steps.started_at) AS INTEGER) AS first_at
 FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
-WHERE messages.counted_in IS NULL AND steps.kind = 'LLM'
+WHERE messages.counted_in IS NULL AND steps.kind = 'LLM' AND sources.session IN (sqlc.slice(sessions))
 GROUP BY sources.session, steps.name;
 
 -- name: ListRequestSpans :many
@@ -82,7 +84,7 @@ JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = commands.source
 WHERE commands.program = sqlc.arg(program) AND coalesce(commands.subcommand, '') = CAST(sqlc.arg(subcommand) AS TEXT)
-  AND messages.counted_in IS NULL
+  AND messages.counted_in IS NULL AND sources.session IN (sqlc.slice(sessions))
 ORDER BY steps.started_at DESC, steps.source, steps.seq DESC;
 
 -- name: SessionOfSource :one
@@ -135,7 +137,8 @@ FROM commands
 JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = commands.source
-WHERE instr(commands.command, CAST(sqlc.arg(word) AS TEXT)) > 0 AND steps.mark IN ('ok', 'error') AND messages.counted_in IS NULL;
+WHERE instr(commands.command, CAST(sqlc.arg(word) AS TEXT)) > 0 AND steps.mark IN ('ok', 'error') AND messages.counted_in IS NULL
+  AND sources.session IN (sqlc.slice(sessions));
 
 -- name: ListRefusedCommands :many
 -- What was not allowed, also in a session that runs. The text can be one that no answer may have.
@@ -144,7 +147,8 @@ SELECT sources.session, CAST(refused_commands.command AS TEXT) AS command, steps
 FROM refused_commands
 JOIN steps ON steps.source = refused_commands.source AND steps.seq = refused_commands.seq
 JOIN commands ON commands.source = refused_commands.source AND commands.seq = refused_commands.seq
-JOIN sources ON sources.id = refused_commands.source;
+JOIN sources ON sources.id = refused_commands.source
+WHERE sources.session IN (sqlc.slice(sessions));
 
 -- name: ListUsedExtensions :many
 -- What each session used, also with a name that no answer may have.

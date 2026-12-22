@@ -107,6 +107,21 @@ func (db *DB) Habits(ctx context.Context, filter *Filter) ([]Habit, error) {
 	return slices.DeleteFunc(slices.Clone(found.habits), func(h Habit) bool { return !filter.picksOne(h.cases) }), err
 }
 
+// ExtensionHabits returns those of Habits that are about skills and MCP servers. It does not read the
+// commands, so it takes much less time.
+func (db *DB) ExtensionHabits(ctx context.Context, filter *Filter) ([]Habit, error) {
+	said, _, err := db.answers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	habits, err := db.extensionHabits(ctx, all, said)
+	return slices.DeleteFunc(habits, func(h Habit) bool { return !filter.picksOne(h.cases) }), err
+}
+
 // HabitCases reads one page of the cases of a habit, the newest first, and counts all.
 func (db *DB) HabitCases(ctx context.Context, h *Habit, limit, offset int) (cases []Case, total int, err error) {
 	return db.casesOf(ctx, h.cases, limit, offset)
@@ -204,15 +219,11 @@ func truth(sessions []*Session, cases, uses []*run) Truth {
 	}
 }
 
-// addOutputs reads the calls with a large result. One whose text is hidden or deleted has no
+// addOutputs gives the groups their calls with a large result. One whose text is hidden or deleted has no
 // name, so it cannot come back.
-func (db *DB) addOutputs(ctx context.Context, sessions map[int64]*Session, groups map[int64]*group) error {
-	rows, err := db.q.ListLargeOutputs(ctx, largeOutput)
-	if err != nil {
-		return fmt.Errorf("read the large results: %w", err)
-	}
-	for i := range rows {
-		row := &rows[i]
+func (all *rows) addOutputs(sessions map[int64]*Session, groups map[int64]*group) {
+	for i := range all.outputs {
+		row := &all.outputs[i]
 		g := groups[row.Session]
 		if g == nil {
 			continue
@@ -225,7 +236,7 @@ func (db *DB) addOutputs(ctx context.Context, sessions map[int64]*Session, group
 			text = row.Name + " " + *row.Title
 			key = text
 		case row.Command != nil:
-			key = workOf(shell.Parse(text))
+			key = workOf(g.project.parse(text))
 		}
 		if key == "" {
 			continue
@@ -240,21 +251,6 @@ func (db *DB) addOutputs(ctx context.Context, sessions map[int64]*Session, group
 			text: text, normalized: key,
 		})
 	}
-	return nil
-}
-
-// addCompactions reads when the sessions that filled their context again and again did it last.
-func (db *DB) addCompactions(ctx context.Context, sessions map[int64]*Session, groups map[int64]*group) error {
-	rows, err := db.q.ListLastCompactions(ctx, manyCompactions)
-	if err != nil {
-		return fmt.Errorf("read the compactions: %w", err)
-	}
-	for _, row := range rows {
-		if g := groups[row.Session]; g != nil {
-			g.compacted[sessions[row.Session]] = timeOf(row.At)
-		}
-	}
-	return nil
 }
 
 // habits finds what came back in one project with one agent. failures has the findings about

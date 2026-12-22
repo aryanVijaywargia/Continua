@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
 )
@@ -93,8 +95,18 @@ type Overview struct {
 
 // Summarize answers for the sessions that the filter picks.
 func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Overview, error) {
-	activity, err := db.Activity(ctx, filter)
-	if err != nil {
+	var activity *coding.Activity
+	var claims []Claim
+	var reads errgroup.Group
+	reads.Go(func() (err error) {
+		activity, err = db.Activity(ctx, filter)
+		return err
+	})
+	reads.Go(func() (err error) {
+		claims, err = Claims(ctx, db, filter)
+		return err
+	})
+	if err := reads.Wait(); err != nil {
 		return nil, err
 	}
 	overview := &Overview{Total: totalsOf(activity)}
@@ -113,10 +125,6 @@ func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Over
 	}
 	now := time.Now()
 	if err := overview.addPast(ctx, db, filter, activity.FirstUse, now); err != nil {
-		return nil, err
-	}
-	claims, err := Claims(ctx, db, filter)
-	if err != nil {
 		return nil, err
 	}
 	claims = Grouped(claims)
