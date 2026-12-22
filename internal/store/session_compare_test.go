@@ -118,6 +118,64 @@ func TestBuildSessionComparison_HeuristicMatchesRepeatedSiblingsByOrdinal(t *tes
 	assert.Equal(t, "candidate-ambiguous-b", comparison.SpanDiffs[3].CandidateSpan.SpanID)
 }
 
+// A step that only one trace has does not stop the match of the steps after it.
+func TestBuildSessionComparison_HeuristicMatchesStepsAfterAMissingStep(t *testing.T) {
+	steps := []string{"plan", "search_web", "search_web", "write_answer"}
+	for name, test := range map[string]struct {
+		baseline, candidate []string
+		want                []string
+	}{
+		"removed step": {
+			baseline:  steps,
+			candidate: []string{"plan", "write_answer"},
+			want:      []string{"plan/plan", "search_web/", "search_web/", "write_answer/write_answer"},
+		},
+		"added step": {
+			baseline:  []string{"plan", "write_answer"},
+			candidate: steps,
+			want:      []string{"plan/plan", "write_answer/write_answer", "/search_web", "/search_web"},
+		},
+		"removed retry": {
+			baseline:  steps,
+			candidate: []string{"plan", "search_web", "write_answer"},
+			want:      []string{"plan/plan", "search_web/search_web", "search_web/", "write_answer/write_answer"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testutil.NewStore(t)
+			ctx := context.Background()
+			projectID := testutil.CreateProject(t, s).ID
+			session := testutil.UpsertSession(t, s, projectID, "compare-missing-step", store.SessionContextParams{})
+			base := time.Date(2026, 3, 26, 11, 0, 0, 0, time.UTC)
+			record := func(traceID string, start time.Time, names []string) uuid.UUID {
+				trace := createNarrativeTrace(t, s, projectID, session.ID, traceID, traceID, "completed", start, testutil.Ptr(start.Add(time.Minute)), nil)
+				for i, step := range names {
+					stepStart := start.Add(time.Duration(i) * time.Second)
+					createCompareSpan(t, s, projectID, trace.ID, fmt.Sprintf("%s-%d", traceID, i), nil, step, "tool", stepStart, testutil.Ptr(stepStart.Add(time.Second)), testutil.Int32Ptr(int32(i+1)), 0, 0, 0)
+				}
+				return trace.ID
+			}
+			baselineID := record("baseline", base, test.baseline)
+			candidateID := record("candidate", base.Add(time.Hour), test.candidate)
+
+			comparison, err := store.BuildSessionComparison(ctx, s, projectID, session.ID, baselineID, candidateID)
+			require.NoError(t, err)
+
+			spanName := func(span *store.SessionCompareSpanSummary) string {
+				if span == nil {
+					return ""
+				}
+				return span.Name
+			}
+			var got []string
+			for _, row := range comparison.SpanDiffs {
+				got = append(got, spanName(row.BaselineSpan)+"/"+spanName(row.CandidateSpan))
+			}
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
 func TestBuildSessionComparison_DoesNotHeuristicallyMatchAcrossUnmatchedParentBranches(t *testing.T) {
 	s := testutil.NewStore(t)
 	ctx := context.Background()
