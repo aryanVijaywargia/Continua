@@ -36,16 +36,15 @@ func (s *suite) plan() []spec {
 			all = append(all, spec{Arm: arms[(i+at+number)%len(arms)], Case: name, Number: number})
 		}
 	}
-	for number := 1; number <= max(questionRuns, taskRuns); number++ {
+	arms := func(number int, isTask bool) []string {
+		return slices.DeleteFunc([]string{armNothing, armFiles, armContinua}, func(arm string) bool { return number > s.runsOf(arm, isTask) })
+	}
+	for number := 1; number <= 3; number++ {
 		for i := range s.questions {
-			if number <= questionRuns {
-				add(number, i, s.questions[i].name, armNothing, armFiles, armContinua)
-			}
+			add(number, i, s.questions[i].name, arms(number, false)...)
 		}
 		for i := range s.tasks {
-			if number <= taskRuns {
-				add(number, i, s.tasks[i].name, armNothing, armContinua)
-			}
+			add(number, i, s.tasks[i].name, arms(number, true)...)
 		}
 	}
 	first := []spec{{armContinua, s.questions[0].name, 1}, {armContinua, s.tasks[0].name, 1}}
@@ -202,6 +201,7 @@ func (r *runner) runOne(ctx context.Context, run spec) error {
 	if err != nil {
 		return fmt.Errorf("open the folder of the run: %w", err)
 	}
+	remove(filepath.Join(agentHome, "cwd", rawFolder)) // A copy of the large history that is here already.
 	if err := os.CopyFS(filepath.Join(dir, "work"), os.DirFS(filepath.Join(agentHome, "cwd"))); err != nil {
 		return fmt.Errorf("keep the working folder: %w", err)
 	}

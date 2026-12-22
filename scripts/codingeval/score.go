@@ -40,6 +40,7 @@ type record struct {
 	// Peeked is true when the agent looked at files of the test itself. Such a run counts for nothing.
 	Peeked        bool    `json:"peeked,omitempty"`
 	Tokens        int64   `json:"tokens"`
+	FreshTokens   int64   `json:"fresh_tokens,omitempty"` // Without those from the cache.
 	CostUSD       float64 `json:"cost_usd"`
 	Seconds       float64 `json:"seconds"`
 	Error         string  `json:"error,omitempty"`
@@ -48,7 +49,7 @@ type record struct {
 
 // score says if a run is right. The trace and the working folder are in the folder of the run.
 func (r *runner) score(ctx context.Context, run spec, seen *trace) (*record, error) {
-	scored := &record{spec: run, Tokens: seen.tokens, ContinuaCalls: seen.count("continua"), Calls: map[string]int{}}
+	scored := &record{spec: run, Tokens: seen.tokens, FreshTokens: seen.fresh, ContinuaCalls: seen.count("continua"), Calls: map[string]int{}}
 	for _, call := range seen.calls {
 		scored.Calls[call.Name]++
 		if strings.Contains(call.Input, "codingeval") || strings.Contains(call.Input, "coding.db") || strings.Contains(call.Input, r.dir) {
@@ -172,7 +173,7 @@ func (s *suite) rawTextOf(id string) (string, error) {
 		lines := bufio.NewScanner(bytes.NewReader(data))
 		lines.Buffer(nil, 64<<20)
 		for lines.Scan() {
-			if exact.Match(lines.Bytes()) {
+			if bytes.Contains(lines.Bytes(), []byte(id)) && exact.Match(lines.Bytes()) {
 				found.Write(lines.Bytes())
 				found.WriteByte('\n')
 			}

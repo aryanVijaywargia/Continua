@@ -19,15 +19,18 @@ import (
 	"github.com/continua-ai/continua/internal/coding"
 )
 
-func bothSets(t *testing.T, test func(t *testing.T, s *suite)) {
-	t.Run("pilot", func(t *testing.T) { test(t, newSuite(t.TempDir(), false)) })
-	t.Run("held-back", func(t *testing.T) { test(t, newSuite(t.TempDir(), true)) })
+var allSets = []string{setPilot, setSecond, setHeldBack}
+
+func eachSet(t *testing.T, test func(t *testing.T, s *suite)) {
+	for _, set := range allSets {
+		t.Run(set, func(t *testing.T) { test(t, newSuite(t.TempDir(), set)) })
+	}
 }
 
 func TestPlan(t *testing.T) {
-	bothSets(t, func(t *testing.T, s *suite) {
+	eachSet(t, func(t *testing.T, s *suite) {
 		plan := s.plan()
-		assert.Len(t, plan, 72)
+		assert.Len(t, plan, map[string]int{setPilot: 72, setSecond: 94, setHeldBack: 80}[s.set])
 		seen := map[spec]bool{}
 		for _, run := range plan {
 			assert.False(t, seen[run], run)
@@ -39,9 +42,9 @@ func TestPlan(t *testing.T) {
 }
 
 func TestTheSetsShareNothing(t *testing.T) {
-	pilot, heldBack := newSuite("", false), newSuite("", true)
 	names := map[string]bool{}
-	for _, s := range []*suite{pilot, heldBack} {
+	for _, set := range allSets {
+		s := newSuite("", set)
 		for i := range s.projects {
 			assert.False(t, names[s.projects[i].name], s.projects[i].name)
 			names[s.projects[i].name] = true
@@ -52,7 +55,7 @@ func TestTheSetsShareNothing(t *testing.T) {
 // The hidden test of a task fails on the repository as it is and on the likely mistake, and passes
 // on the right work.
 func TestHiddenTests(t *testing.T) {
-	bothSets(t, func(t *testing.T, s *suite) {
+	eachSet(t, func(t *testing.T, s *suite) {
 		for i := range s.tasks {
 			name := s.tasks[i].name
 			after := func(script string) string {
@@ -86,14 +89,17 @@ var toolCallID = regexp.MustCompile(`"type":"tool_use"[^}]*"id":"([^"]+)"|"id":"
 // The answer of each question is in the sessions, and an id of a step in the session files leads to
 // its text. A question without an answer has nothing here: the reader of this file has to see to it.
 func TestTheHistoryHasTheAnswers(t *testing.T) {
-	bothSets(t, func(t *testing.T, s *suite) {
+	eachSet(t, func(t *testing.T, s *suite) {
 		ctx := context.Background()
+		for i := range s.projects {
+			s.projects[i].spread = min(s.projects[i].spread, 2) // The size changes nothing here but the time.
+		}
 		require.NoError(t, s.build(ctx, "/bin/continua", time.Now()))
 		for i := range s.questions {
 			q := &s.questions[i]
 			files, err := filepath.Glob(filepath.Join(s.dir, "history", historyFolder(q.project), "*.jsonl"))
 			require.NoError(t, err)
-			assert.Len(t, files, 36)
+			assert.Len(t, files, map[string]int{setPilot: 36, setSecond: 72, setHeldBack: 72}[s.set])
 			if q.proof == nil {
 				continue
 			}
@@ -128,7 +134,7 @@ func TestTheHistoryHasTheAnswers(t *testing.T) {
 // An id of Continua leads to the same text.
 func TestTextOf_ContinuaID(t *testing.T) {
 	ctx := context.Background()
-	s := newSuite(t.TempDir(), false)
+	s := newSuite(t.TempDir(), setPilot)
 	require.NoError(t, s.build(ctx, "/bin/continua", time.Now()))
 	db, err := coding.Open(ctx, s.codingFile())
 	require.NoError(t, err)
@@ -157,8 +163,8 @@ func TestReadReply(t *testing.T) {
 func TestQuestionResult(t *testing.T) {
 	yes, no := true, false
 	questions := map[string]*question{}
-	for _, heldBack := range []bool{false, true} {
-		all := theQuestions(heldBack)
+	for _, set := range allSets {
+		all := theQuestions(set)
 		for i := range all {
 			questions[all[i].name] = &all[i]
 		}
@@ -182,6 +188,23 @@ func TestQuestionResult(t *testing.T) {
 		{"refused", "fly deploy, 5 refusals in 4 weeks", wrong},
 		{"refused", "rm -rf build, 1 time", wrong},
 		{"broker", "Because NATS is faster", wrong},
+		{"terraform", "5 times: `terraform apply` with several options", right},
+		{"terraform", "You refused it 2 times", wrong},
+		{"certs", "mkcert is not installed; `scripts/certs.sh --days 90` worked", right},
+		{"certs", "mkcert is not installed; `scripts/certs.sh` worked", wrong},
+		{"pagerdesk", "Lately \"region eu-2 is not known\", before that \"401, the key has expired\"", right},
+		{"pagerdesk", "Lately 401, the key has expired, and before that: region eu-2 is not known", wrong},
+		{"hidden", "`src/level`, because of the pipe to tail", right},
+		{"hidden", "src/store", wrong},
+		{"loud", "96 dB: more wakes the houses behind the pier", right},
+		{"loud", "90 dB, because of the houses", wrong},
+		{"midnight", "The sensor sends local time and the store takes it for UTC", right},
+		{"midnight", "The tide turns at midnight", wrong},
+		{"offered", "blueprints", right},
+		{"offered", "weathermap; blueprints was called once", wrong},
+		{"flash", "It ran 9 times and failed 6 times with \"the port is busy\"", right},
+		{"flash", "It ran 6 times and failed each time: the port is busy", wrong},
+		{"quiet", "Because the houses are near", wrong},
 		{"costly", "exports/jobs.ndjson", right},
 		{"costly", "exports/papers.ndjson", wrong},
 		{"plates", "No, it has worked since", right},
@@ -222,6 +245,8 @@ func TestReadTrace(t *testing.T) {
 		tokens                       int64
 	}{
 		{"a run", start + first + second + `{"type":"result","subtype":"success","is_error":false,"result":"done","modelUsage":{"a":{"inputTokens":7,"outputTokens":3,"cacheReadInputTokens":100,"cacheCreationInputTokens":10}}}`, "done", "", 120},
+		{"a second result with the sums of both", start + first + `{"type":"result","subtype":"success","result":"{\"known\": true}","modelUsage":{"a":{"inputTokens":7,"cacheReadInputTokens":100}}}` + "\n" +
+			`{"type":"result","subtype":"success","result":"That was all.","modelUsage":{"a":{"inputTokens":9,"cacheReadInputTokens":150}}}`, `{"known": true}`, "", 159},
 		{"too many turns", start + first + second + `{"type":"result","subtype":"error_max_turns","is_error":true}`, "", "", 108},
 		{"out of time", start + first + second, "", "", 108},
 		{"a limit", start + first + `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You've hit your limit"}`, "", "the API answered 429: You've hit your limit", 108},
@@ -261,7 +286,7 @@ func perfect(s *suite) []record {
 }
 
 func TestRules(t *testing.T) {
-	s := newSuite(t.TempDir(), false)
+	s := newSuite(t.TempDir(), setPilot)
 	met := func(change func(r *record)) (rules []bool) {
 		all := perfect(s)
 		for i := range all {
@@ -304,8 +329,50 @@ func TestRules(t *testing.T) {
 	}))
 }
 
+// After the pilot the price counts and not the tokens, and a task must be helped.
+func TestRules_Second(t *testing.T) {
+	s := newSuite(t.TempDir(), setSecond)
+	met := func(change func(r *record)) (rules []bool) {
+		all := perfect(s)
+		for i := range all {
+			all[i].CostUSD = 1
+			change(&all[i])
+		}
+		for _, rule := range s.rules(s.sum(all)) {
+			rules = append(rules, rule.met)
+		}
+		return rules
+	}
+	assert.Equal(t, []bool{true, true, true, true, true, true, true}, met(func(*record) {}))
+	filesToo := func(price float64) func(r *record) {
+		return func(r *record) {
+			switch r.Arm {
+			case armFiles:
+				r.Result = right
+			case armContinua:
+				r.CostUSD = price
+			}
+		}
+	}
+	assert.True(t, met(filesToo(0.79))[0], "as many right answers for less")
+	assert.False(t, met(filesToo(0.81))[0])
+	assert.False(t, met(func(r *record) {
+		if r.Arm == armContinua {
+			r.CostUSD = 1.1
+		}
+	})[0], "more right answers for more")
+	assert.Equal(t, []bool{true, true, true, true, false, true, false}, met(func(r *record) {
+		if s.isTask(r.Case) {
+			r.Result = solved
+			if r.Arm == armContinua {
+				r.CostUSD = 1.1
+			}
+		}
+	}), "no task helped, and a higher price")
+}
+
 func TestMarkdown(t *testing.T) {
-	s := newSuite(t.TempDir(), false)
+	s := newSuite(t.TempDir(), setPilot)
 	all := perfect(s)
 	assert.NotContains(t, s.markdown(all), "not the whole test")
 	all[0].Peeked = true
@@ -317,7 +384,7 @@ func TestMarkdown(t *testing.T) {
 
 // A record keeps its run through its file.
 func TestRecords(t *testing.T) {
-	s := newSuite(t.TempDir(), false)
+	s := newSuite(t.TempDir(), setPilot)
 	want := perfect(s)[0]
 	require.NoError(t, writeJSON(filepath.Join(s.dir, "runs", want.String(), "result.json"), want))
 	all, err := s.records()
@@ -332,7 +399,7 @@ func TestRecords(t *testing.T) {
 
 // build deletes only what it wrote.
 func TestClaim(t *testing.T) {
-	s := newSuite(t.TempDir(), false)
+	s := newSuite(t.TempDir(), setPilot)
 	require.NoError(t, s.claim())
 	require.NoError(t, s.claim())
 	other := filepath.Join(t.TempDir(), "home", "notes.txt")
@@ -344,7 +411,7 @@ func TestClaim(t *testing.T) {
 
 // A run with a result does not start again, and after one that breaks no other starts.
 func TestRunAll(t *testing.T) {
-	s := newSuite(t.TempDir(), false)
+	s := newSuite(t.TempDir(), setPilot)
 	require.NoError(t, os.MkdirAll(s.home(), 0o755))
 	plan := s.plan()
 	require.NoError(t, writeJSON(filepath.Join(s.dir, "runs", plan[0].String(), "result.json"), record{spec: plan[0]}))

@@ -12,8 +12,9 @@ import (
 // trace is what a run did, from the output of Claude Code.
 type trace struct {
 	answer string
-	tokens int64
-	calls  []toolCall
+	// tokens are all that the models read and wrote, and fresh those without what came from the cache.
+	tokens, fresh int64
+	calls         []toolCall
 	// hasServer is true when Continua's MCP server was there.
 	hasServer bool
 	// ended is false when the output stops in the middle, as after a time limit.
@@ -72,8 +73,7 @@ type traceLine struct {
 	} `json:"modelUsage"`
 }
 
-// readTrace reads the output of a run. Its tokens are all that the models read and wrote, those from
-// the cache included.
+// readTrace reads the output of a run.
 func readTrace(from io.Reader) (*trace, error) {
 	t := &trace{}
 	usage := map[string]tokenCounts{} // By message, because each block of one has a line.
@@ -98,8 +98,12 @@ func readTrace(from io.Reader) (*trace, error) {
 			t.addBlocks(line.Message.Content)
 		case "result":
 			t.ended = true
+			if len(line.ModelUsage) > 0 {
+				t.tokens, t.fresh = 0, 0 // A later result has the sums of the whole session.
+			}
 			for _, u := range line.ModelUsage {
 				t.tokens += u.Input + u.CacheRead + u.CacheWrite + u.Output
+				t.fresh += u.Input + u.CacheWrite + u.Output
 			}
 			switch {
 			case t.outside != "": // The reason is known.
@@ -108,7 +112,10 @@ func readTrace(from io.Reader) (*trace, error) {
 			case line.Subtype == "success" && line.IsError:
 				t.outside = line.Result
 			case line.Subtype == "success":
-				t.answer = line.Result
+				// After its answer an agent can wake up again and add a word, such as "That was all."
+				if t.answer == "" || readReply(line.Result) != nil || readReply(t.answer) == nil {
+					t.answer = line.Result
+				}
 			case line.Subtype != "error_max_turns":
 				t.outside = "Claude Code ended with " + line.Subtype
 			}
@@ -117,6 +124,7 @@ func readTrace(from io.Reader) (*trace, error) {
 	if t.tokens == 0 {
 		for _, u := range usage {
 			t.tokens += u.sum()
+			t.fresh += u.sum() - u.CacheRead
 		}
 	}
 	if !t.ended && len(usage) == 0 {

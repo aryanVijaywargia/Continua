@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -15,7 +16,7 @@ type totals struct {
 	runs, right, wrong, noAnswer   int
 	unknownRuns, unknownRight      int // Of the questions that no session answers.
 	proofs, proofsRight            int
-	tokens                         int64
+	tokens, fresh                  int64
 	cost, seconds                  float64
 	calls, askedContinua, continua int
 }
@@ -44,6 +45,7 @@ func (t *totals) add(r *record, answerable bool) {
 		}
 	}
 	t.tokens += r.Tokens
+	t.fresh += r.FreshTokens
 	t.cost += r.CostUSD
 	t.seconds += r.Seconds
 	for _, n := range r.Calls {
@@ -130,9 +132,11 @@ func (s *suite) sum(all []record) *report {
 	return r
 }
 
-// rules are the pass rules. A change of one needs a new test, not a second look at the same runs.
+// rules are the pass rules of the set. A change of one needs a new test, not a second look at the
+// same runs.
 func (s *suite) rules(r *report) []rule {
 	with, files := r.questions[armContinua], r.questions[armFiles]
+	tasks, without := r.tasks[armContinua], r.tasks[armNothing]
 	helped, harmed, lost := 0, 0, 0
 	for i := range s.tasks {
 		t := &s.tasks[i]
@@ -147,12 +151,25 @@ func (s *suite) rules(r *report) []rule {
 			lost++
 		}
 	}
-	return []rule{
-		{
+	better := rule{
+		says: "More right answers than with the raw files for at most the same price, or as many for at most 80 of 100 of it",
+		met:  with.right > files.right && with.cost <= files.cost || with.right == files.right && with.cost <= 0.8*files.cost,
+		why:  fmt.Sprintf("%d against %d right, $%.2f against $%.2f", with.right, files.right, with.cost, files.cost),
+	}
+	tasksHelp := rule{
+		says: "At least one task helped and none harmed (a difference of at least two of three runs)",
+		met:  helped > 0 && harmed == 0, why: fmt.Sprintf("%d harmed, %d helped", harmed, helped),
+	}
+	if s.set == setPilot {
+		better = rule{
 			says: "More right answers than with the raw files, or as many with at most half the tokens",
 			met:  with.right > files.right || with.right == files.right && with.tokens*2 <= files.tokens,
 			why:  fmt.Sprintf("%d against %d right, %d against %d tokens", with.right, files.right, with.tokens, files.tokens),
-		},
+		}
+		tasksHelp.says, tasksHelp.met = "Not more tasks harmed than helped (a difference of at least two of three runs)", harmed <= helped
+	}
+	rules := []rule{
+		better,
 		{
 			says: "Not more made-up answers than with the raw files",
 			met:  with.wrong <= files.wrong, why: fmt.Sprintf("%d against %d", with.wrong, files.wrong),
@@ -165,15 +182,20 @@ func (s *suite) rules(r *report) []rule {
 			says: "\"Not known\" in at least 5 of 6 runs of a question that no session answers",
 			met:  with.unknownRuns > 0 && with.unknownRight*6 >= with.unknownRuns*5, why: fmt.Sprintf("%d of %d", with.unknownRight, with.unknownRuns),
 		},
-		{
-			says: "Not more tasks harmed than helped (a difference of at least two of three runs)",
-			met:  harmed <= helped, why: fmt.Sprintf("%d harmed, %d helped", harmed, helped),
-		},
+		tasksHelp,
 		{
 			says: "No loss in the tasks whose lesson is out of date",
 			met:  lost == 0, why: fmt.Sprintf("%d lost", lost),
 		},
 	}
+	if s.set == setPilot {
+		return rules
+	}
+	return slices.Concat(rules, []rule{{
+		says: "A solved task costs at most as much as without Continua",
+		met:  tasks.right > 0 && tasks.cost*float64(without.right) <= without.cost*float64(tasks.right),
+		why:  fmt.Sprintf("$%.2f for %d solved against $%.2f for %d", tasks.cost, tasks.right, without.cost, without.right),
+	}})
 }
 
 // markdown is the report for a person.
@@ -191,18 +213,18 @@ func (s *suite) markdown(all []record) string {
 	}
 	b.WriteString("\nWith so few runs a difference of less than about 25 points can be chance.\n")
 
-	b.WriteString("\n## Questions\n\n| Arm | Right | \"Not known\" where nobody can know | Made up | No answer | Proof right | Tokens per run | Calls per run | Seconds per run | Cost |\n|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("\n## Questions\n\n| Arm | Right | \"Not known\" where nobody can know | Made up | No answer | Proof right | Tokens per run | Not from the cache | Calls per run | Seconds per run | Cost |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, arm := range []string{armNothing, armFiles, armContinua} {
 		t := r.questions[arm]
 		n := max(1, t.runs)
-		fmt.Fprintf(&b, "| %s | %d of %d | %d of %d | %d | %d | %d of %d | %d | %.1f | %.0f | $%.2f |\n", arm, t.right, t.runs-t.unknownRuns,
-			t.unknownRight, t.unknownRuns, t.wrong, t.noAnswer, t.proofsRight, t.proofs, t.tokens/int64(n), float64(t.calls)/float64(n), t.seconds/float64(n), t.cost)
+		fmt.Fprintf(&b, "| %s | %d of %d | %d of %d | %d | %d | %d of %d | %d | %d | %.1f | %.0f | $%.2f |\n", arm, t.right, t.runs-t.unknownRuns,
+			t.unknownRight, t.unknownRuns, t.wrong, t.noAnswer, t.proofsRight, t.proofs, t.tokens/int64(n), t.fresh/int64(n), float64(t.calls)/float64(n), t.seconds/float64(n), t.cost)
 	}
-	b.WriteString("\n## Tasks\n\n| Arm | Solved | Runs that asked Continua | Tokens per run | Calls per run | Seconds per run | Cost |\n|---|---|---|---|---|---|---|\n")
+	b.WriteString("\n## Tasks\n\n| Arm | Solved | Runs that asked Continua | Tokens per run | Not from the cache | Calls per run | Seconds per run | Cost |\n|---|---|---|---|---|---|---|---|\n")
 	for _, arm := range []string{armNothing, armContinua} {
 		t := r.tasks[arm]
 		n := max(1, t.runs)
-		fmt.Fprintf(&b, "| %s | %d of %d | %d | %d | %.1f | %.0f | $%.2f |\n", arm, t.right, t.runs, t.askedContinua, t.tokens/int64(n), float64(t.calls)/float64(n), t.seconds/float64(n), t.cost)
+		fmt.Fprintf(&b, "| %s | %d of %d | %d | %d | %d | %.1f | %.0f | $%.2f |\n", arm, t.right, t.runs, t.askedContinua, t.tokens/int64(n), t.fresh/int64(n), float64(t.calls)/float64(n), t.seconds/float64(n), t.cost)
 	}
 	b.WriteString("\n| Task | The history has | Solved without | Solved with Continua |\n|---|---|---|---|\n")
 	for i := range s.tasks {
