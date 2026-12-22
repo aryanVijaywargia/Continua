@@ -77,7 +77,7 @@ func runCodingReport(ctx context.Context, out io.Writer) error {
 	}
 	path := cfg.Database.CodingFile()
 	if _, err := os.Stat(path); path == "" || errors.Is(err, fs.ErrNotExist) {
-		return errors.New("Continua has read no session histories of coding agents: start continua and open Coding agents")
+		return errors.New("there are no session histories of coding agents yet: start continua and open Coding agents")
 	}
 	db, err := coding.Open(ctx, path)
 	if err != nil {

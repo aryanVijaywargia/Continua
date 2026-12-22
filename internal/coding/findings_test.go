@@ -473,3 +473,27 @@ func TestLesson_TextOfACommandStaysInItsPlace(t *testing.T) {
 	assert.Equal(t, "repeated-work", nameOf("123", "repeated-work"))
 	assert.LessOrEqual(t, len(nameOf(strings.Repeat("long", 40), "x")), 64)
 }
+
+// The findings are found once until something is written, and hold no other commands in memory.
+func TestFindings_AreKept(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, day(9, "a").sh("go test ./... | tail", failOutput, agentlog.OK),
+		day(8, "b").sh("go test ./... | tail", failOutput, agentlog.OK).sh("ls", "", agentlog.OK))
+	assert.Empty(t, findingsOf(t, db, FindingUnmarked))
+	_, kept, _ := db.found.get()
+	assert.True(t, kept)
+
+	store(t, db, mainFile("third"), &day(7, "c").sh("go test ./... | tail", failOutput, agentlog.OK).Batch)
+	_, kept, _ = db.found.get()
+	assert.False(t, kept)
+	f := theFinding(t, db, FindingUnmarked)
+	for _, r := range f.cases {
+		assert.Nil(t, r.next)
+	}
+
+	_, _, writes := db.found.get()
+	db.found.drop()
+	db.found.put([]Finding{*f}, writes)
+	_, kept, _ = db.found.get()
+	assert.False(t, kept, "a search that began before a write must not be kept")
+}

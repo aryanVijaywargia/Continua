@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
@@ -227,8 +228,62 @@ type answer struct {
 	review   Review
 }
 
+// foundCache keeps the findings until the next write, because a page asks for them again and
+// again and finding them reads every command.
+type foundCache struct {
+	// finding is held while one caller finds them, and the others wait for its result.
+	finding sync.Mutex
+	// mu guards the fields below. A write never waits for a search.
+	mu       sync.Mutex
+	writes   int
+	at       time.Time
+	findings []Finding
+}
+
+// maxFoundAge bounds how old the findings can be: time changes them too, and so can another
+// process that has the file open.
+const maxFoundAge = time.Minute
+
+func (c *foundCache) drop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writes++
+	c.at, c.findings = time.Time{}, nil
+}
+
+// get returns the findings when they are still good, and else the number of writes so far.
+func (c *foundCache) get() (findings []Finding, ok bool, writes int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.findings), time.Since(c.at) < maxFoundAge, c.writes
+}
+
+// put keeps the findings, unless something was written since get returned writes.
+func (c *foundCache) put(findings []Finding, writes int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.writes == writes {
+		c.at, c.findings = time.Now(), slices.Clone(findings)
+	}
+}
+
 // Findings finds what came back, the open findings first and then by the last case.
 func (db *DB) Findings(ctx context.Context) ([]Finding, error) {
+	db.found.finding.Lock()
+	defer db.found.finding.Unlock()
+	findings, ok, writes := db.found.get()
+	if ok {
+		return findings, nil
+	}
+	findings, err := db.find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	db.found.put(findings, writes)
+	return findings, nil
+}
+
+func (db *DB) find(ctx context.Context) ([]Finding, error) {
 	answers, trial, err := db.answers(ctx)
 	if err != nil {
 		return nil, err
@@ -246,6 +301,12 @@ func (db *DB) Findings(ctx context.Context) ([]Finding, error) {
 		findings = append(findings, g.unmarkedFailures()...)
 		findings = append(findings, g.failures()...)
 		findings = append(findings, g.repeated()...)
+		// The findings keep their cases, and without this each case keeps all commands after it.
+		for _, lane := range g.lanes {
+			for _, r := range lane {
+				r.next = nil
+			}
+		}
 	}
 	for i := range findings {
 		findings[i].Trial = trial[findings[i].Kind]

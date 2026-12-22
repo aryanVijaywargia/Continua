@@ -38,6 +38,7 @@ type DB struct {
 	// q runs the reads on the read pool, and writeQ holds each query prepared on the write
 	// connection.
 	q, writeQ *codingsqlite.Queries
+	found     foundCache
 }
 
 // Open opens the file at path, and creates it when it does not exist. It finishes a removal
@@ -68,6 +69,7 @@ func (db *DB) Close() error { return db.file.Close() }
 
 // write runs fn in one write transaction.
 func (db *DB) write(ctx context.Context, fn func(*codingsqlite.Queries) error) error {
+	defer db.found.drop()
 	return db.file.WithSQLTx(ctx, func(tx *sql.Tx) error { return fn(db.writeQ.WithTx(tx)) })
 }
 
