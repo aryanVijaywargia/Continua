@@ -30,6 +30,8 @@ type Slot struct {
 	Model   string
 	Tokens  agentlog.Tokens
 	Spent   Spent
+	// For says what the tokens were for.
+	For Spending
 }
 
 // Span is a time in which the main agent of a session worked on a request, as Session.Length
@@ -65,7 +67,7 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the times of the requests: %w", err)
 	}
-	params := codingsqlite.SumActivityParams{PeriodFrom: from, PeriodTo: to, Since: from, Before: to, LongestUs: longestStep.Microseconds()}
+	params := codingsqlite.SumActivityParams{PeriodFrom: from, PeriodTo: to, Since: from, Before: to, LongestUs: longestStep.Microseconds(), LongContext: longContext}
 	asked, did := map[int64][]span{}, map[int64][]span{}
 	for _, row := range requests {
 		if picked[row.Session] != nil {
@@ -97,6 +99,7 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 					Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,
 				},
 				Spent: Spent{Nanos: row.CostNanos, Unpriced: row.UnpricedAnswers},
+				For:   spendingOf(row),
 			})
 		}
 	}

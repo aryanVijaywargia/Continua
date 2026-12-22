@@ -253,6 +253,18 @@ SET started_at = coalesce(sqlc.narg(started_at), (SELECT min(at) FROM messages W
     said_wrongly = sqlc.arg(said_wrongly),
     said_wrongly_source = sqlc.narg(said_wrongly_source),
     said_wrongly_seq = sqlc.narg(said_wrongly_seq),
+    main_nanos = sqlc.arg(main_nanos),
+    setup_nanos = sqlc.arg(setup_nanos),
+    lost_nanos = sqlc.arg(lost_nanos),
+    long_nanos = sqlc.arg(long_nanos),
+    setup_tokens = sqlc.arg(setup_tokens),
+    lost_times = sqlc.arg(lost_times),
+    lost_by_pause = sqlc.arg(lost_by_pause),
+    lost_by_model = sqlc.arg(lost_by_model),
+    long_source = sqlc.narg(long_source),
+    long_seq = sqlc.narg(long_seq),
+    lost_source = sqlc.narg(lost_source),
+    lost_seq = sqlc.narg(lost_seq),
     continued_from = sqlc.narg(continued_from),
     inherited_steps = sqlc.arg(inherited_steps)
 WHERE sessions.id = sqlc.arg(id);
@@ -266,3 +278,31 @@ JOIN steps ON steps.source = sources.id
 JOIN messages ON messages.id = steps.message
 WHERE sessions.compactions >= CAST(sqlc.arg(times) AS INTEGER) AND steps.kind = 'COMPACTION' AND messages.counted_in IS NULL
 GROUP BY sources.session;
+
+-- name: ListAnswersOfSession :many
+-- The answers and the compactions of a session and its subagents, also inherited ones, in the order
+-- of each file.
+SELECT steps.source, steps.seq, steps.request, steps.name, steps.started_at, CAST(coalesce(steps.ended_at, steps.started_at) AS INTEGER) AS ended_at,
+       CAST(steps.kind = 'COMPACTION' AS INTEGER) AS is_compaction, CAST(sources.subagent_id = '' AS INTEGER) AS is_main,
+       CAST(messages.counted_in IS NOT NULL AS INTEGER) AS is_inherited, CAST(sessions.follows_key IS NOT NULL AS INTEGER) AS goes_on,
+       steps.input_tokens, steps.cache_write_tokens, steps.cache_write_long_tokens, steps.cache_read_tokens, steps.output_tokens, steps.fast,
+       steps.cost_nanos, steps.setup_tokens, steps.history_tokens, steps.lost_tokens,
+       steps.setup_nanos, steps.history_nanos, steps.lost_nanos, steps.output_nanos
+FROM sources
+JOIN sessions ON sessions.id = sources.session
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ? AND steps.kind <> 'TOOL'
+ORDER BY steps.source, steps.seq;
+
+-- name: PromptBytes :one
+-- How long the prompts up to one request were, before anything was cut.
+SELECT CAST(coalesce(sum(original_bytes), 0) AS INTEGER) FROM texts
+WHERE source = sqlc.arg(source) AND role = 'prompt' AND n <= sqlc.arg(request);
+
+-- name: SetSpentOn :exec
+UPDATE steps
+SET setup_tokens = sqlc.arg(setup_tokens), history_tokens = sqlc.arg(history_tokens), lost_tokens = sqlc.arg(lost_tokens),
+    setup_nanos = sqlc.arg(setup_nanos), history_nanos = sqlc.arg(history_nanos), lost_nanos = sqlc.arg(lost_nanos),
+    output_nanos = sqlc.arg(output_nanos)
+WHERE source = sqlc.arg(source) AND seq = sqlc.arg(seq);

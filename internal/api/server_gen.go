@@ -171,6 +171,9 @@ const (
 	CodingClaimKindFailingCommand      CodingClaimKind = "failing_command"
 	CodingClaimKindFailingExtension    CodingClaimKind = "failing_extension"
 	CodingClaimKindLargeOutput         CodingClaimKind = "large_output"
+	CodingClaimKindLargeSetup          CodingClaimKind = "large_setup"
+	CodingClaimKindLongSessions        CodingClaimKind = "long_sessions"
+	CodingClaimKindLostCache           CodingClaimKind = "lost_cache"
 	CodingClaimKindNotSeenAgain        CodingClaimKind = "not_seen_again"
 	CodingClaimKindRefusedCommand      CodingClaimKind = "refused_command"
 	CodingClaimKindRepeated            CodingClaimKind = "repeated"
@@ -279,6 +282,16 @@ const (
 	CodingProblemKindError           CodingProblemKind = "error"
 	CodingProblemKindLongWait        CodingProblemKind = "long_wait"
 	CodingProblemKindUnmarkedFailure CodingProblemKind = "unmarked_failure"
+)
+
+// Defines values for CodingPurposePartPurpose.
+const (
+	CodingPurposePartPurposeHistory   CodingPurposePartPurpose = "history"
+	CodingPurposePartPurposeLostCache CodingPurposePartPurpose = "lost_cache"
+	CodingPurposePartPurposeNewText   CodingPurposePartPurpose = "new_text"
+	CodingPurposePartPurposeOutput    CodingPurposePartPurpose = "output"
+	CodingPurposePartPurposeSetup     CodingPurposePartPurpose = "setup"
+	CodingPurposePartPurposeSubagents CodingPurposePartPurpose = "subagents"
 )
 
 // Defines values for CodingReviewVerdict.
@@ -1800,6 +1813,9 @@ type CodingClaim struct {
 	// - `refused_command`: the user, a rule or a hook refused a command again and again.
 	// - `large_output`: the same call put a large result into the context again and again.
 	// - `repeated_compactions`: sessions filled their context more than one time.
+	// - `long_sessions`: answers in long conversations took a large part of the estimated cost.
+	// - `lost_cache`: a large part of the estimated cost paid again for text that was read before.
+	// - `large_setup`: sessions begin with many tokens, which took a large part of the estimated cost.
 	// - `unused_extension`: a skill or an MCP server that many sessions had and none used.
 	// - `failing_extension`: many calls of a skill or an MCP server fail.
 	Kind       CodingClaimKind `json:"kind"`
@@ -1900,6 +1916,9 @@ type CodingClaimExtensionKind string
 //	  - `refused_command`: the user, a rule or a hook refused a command again and again.
 //	  - `large_output`: the same call put a large result into the context again and again.
 //	  - `repeated_compactions`: sessions filled their context more than one time.
+//	  - `long_sessions`: answers in long conversations took a large part of the estimated cost.
+//	  - `lost_cache`: a large part of the estimated cost paid again for text that was read before.
+//	  - `large_setup`: sessions begin with many tokens, which took a large part of the estimated cost.
 //	  - `unused_extension`: a skill or an MCP server that many sessions had and none used.
 //	  - `failing_extension`: many calls of a skill or an MCP server fail.
 type CodingClaimKind string
@@ -2393,6 +2412,14 @@ type CodingOverview struct {
 	// ReadUpTo The time of the newest step that Continua has read. Absent without one.
 	ReadUpTo *time.Time `json:"read_up_to,omitempty"`
 	Spent    struct {
+		// ByPurpose What the tokens were for, always with all purposes. They add up to `tokens`, and
+		// their `usd` to the estimated cost.
+		ByPurpose []CodingPurposePart `json:"by_purpose"`
+
+		// LongConversations A part of what was spent. For `long_conversations` it is all of the answers of main agents
+		// that read more than 200,000 tokens each, and these tokens are also in `by_purpose`.
+		LongConversations CodingSpentOn `json:"long_conversations"`
+
 		// SessionsWithoutTokens How many sessions have no token count in their history. They are not in the sum.
 		SessionsWithoutTokens int `json:"sessions_without_tokens"`
 
@@ -2490,6 +2517,35 @@ type CodingProof struct {
 	// Step Absent when the whole session is the case
 	Step *CodingStepRef `json:"step,omitempty"`
 }
+
+// CodingPurposePart defines model for CodingPurposePart.
+type CodingPurposePart struct {
+	// Purpose - `history`: the main agent read the conversation so far again, from the cache
+	// - `setup`: what is there before the work begins, beside the prompt, such as instructions,
+	//   skills and the lists of tools, each time that the main agent read it. A session that
+	//   goes on from another one does not say how large it is, and has it in the others
+	// - `lost_cache`: the main agent had read it before, and it was paid again as new text,
+	//   because the cache did not have it any more
+	// - `new_text`: prompts, files and results that were new to the main agent
+	// - `output`: what the main agent wrote
+	// - `subagents`: everything that subagents read and wrote
+	Purpose CodingPurposePartPurpose `json:"purpose"`
+
+	// Spent A part of what was spent. For `long_conversations` it is all of the answers of main agents
+	// that read more than 200,000 tokens each, and these tokens are also in `by_purpose`.
+	Spent CodingSpentOn `json:"spent"`
+}
+
+// CodingPurposePartPurpose - `history`: the main agent read the conversation so far again, from the cache
+//   - `setup`: what is there before the work begins, beside the prompt, such as instructions,
+//     skills and the lists of tools, each time that the main agent read it. A session that
+//     goes on from another one does not say how large it is, and has it in the others
+//   - `lost_cache`: the main agent had read it before, and it was paid again as new text,
+//     because the cache did not have it any more
+//   - `new_text`: prompts, files and results that were new to the main agent
+//   - `output`: what the main agent wrote
+//   - `subagents`: everything that subagents read and wrote
+type CodingPurposePartPurpose string
 
 // CodingRepeated Has either `commands` or `request`
 type CodingRepeated struct {
@@ -2758,6 +2814,15 @@ type CodingSinceChange struct {
 
 	// SessionsWithSkill How many of them used the skill of the decision, when it names one
 	SessionsWithSkill *int `json:"sessions_with_skill,omitempty"`
+}
+
+// CodingSpentOn A part of what was spent. For `long_conversations` it is all of the answers of main agents
+// that read more than 200,000 tokens each, and these tokens are also in `by_purpose`.
+type CodingSpentOn struct {
+	Tokens int64 `json:"tokens"`
+
+	// Usd The estimate at list prices. Absent when no answer of this part has a known price.
+	Usd *float64 `json:"usd,omitempty"`
 }
 
 // CodingStatus defines model for CodingStatus.

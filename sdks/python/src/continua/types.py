@@ -3339,12 +3339,48 @@ class CodingPreviousTotals(CodingTotals):
     to: AwareDatetime
 
 
-class Spent(BaseModel):
-    tokens: CodingTokens
-    sessions_without_tokens: int = Field(
-        ...,
-        description="How many sessions have no token count in their history. They are not in the sum.",
+class CodingSpentOn(BaseModel):
+    """
+    A part of what was spent. For `long_conversations` it is all of the answers of main agents
+    that read more than 200,000 tokens each, and these tokens are also in `by_purpose`.
+
+    """
+
+    tokens: int
+    usd: float | None = Field(
+        None,
+        description="The estimate at list prices. Absent when no answer of this part has a known price.",
     )
+
+
+class Purpose(Enum):
+    """
+    - `history`: the main agent read the conversation so far again, from the cache
+    - `setup`: what is there before the work begins, beside the prompt, such as instructions,
+      skills and the lists of tools, each time that the main agent read it. A session that
+      goes on from another one does not say how large it is, and has it in the others
+    - `lost_cache`: the main agent had read it before, and it was paid again as new text,
+      because the cache did not have it any more
+    - `new_text`: prompts, files and results that were new to the main agent
+    - `output`: what the main agent wrote
+    - `subagents`: everything that subagents read and wrote
+
+    """
+
+    history = "history"
+    setup = "setup"
+    lost_cache = "lost_cache"
+    new_text = "new_text"
+    output = "output"
+    subagents = "subagents"
+
+
+class CodingPurposePart(BaseModel):
+    purpose: Purpose = Field(
+        ...,
+        description="- `history`: the main agent read the conversation so far again, from the cache\n- `setup`: what is there before the work begins, beside the prompt, such as instructions,\n  skills and the lists of tools, each time that the main agent read it. A session that\n  goes on from another one does not say how large it is, and has it in the others\n- `lost_cache`: the main agent had read it before, and it was paid again as new text,\n  because the cache did not have it any more\n- `new_text`: prompts, files and results that were new to the main agent\n- `output`: what the main agent wrote\n- `subagents`: everything that subagents read and wrote\n",
+    )
+    spent: CodingSpentOn
 
 
 class CodingProblemCount(BaseModel):
@@ -3413,6 +3449,9 @@ class CodingClaimKind(Enum):
     - `refused_command`: the user, a rule or a hook refused a command again and again.
     - `large_output`: the same call put a large result into the context again and again.
     - `repeated_compactions`: sessions filled their context more than one time.
+    - `long_sessions`: answers in long conversations took a large part of the estimated cost.
+    - `lost_cache`: a large part of the estimated cost paid again for text that was read before.
+    - `large_setup`: sessions begin with many tokens, which took a large part of the estimated cost.
     - `unused_extension`: a skill or an MCP server that many sessions had and none used.
     - `failing_extension`: many calls of a skill or an MCP server fail.
 
@@ -3427,6 +3466,9 @@ class CodingClaimKind(Enum):
     refused_command = "refused_command"
     large_output = "large_output"
     repeated_compactions = "repeated_compactions"
+    long_sessions = "long_sessions"
+    lost_cache = "lost_cache"
+    large_setup = "large_setup"
     unused_extension = "unused_extension"
     failing_extension = "failing_extension"
 
@@ -4389,6 +4431,19 @@ class Wrong(BaseModel):
         ...,
         description="The kinds of problems that some session has. A session can have several.",
     )
+
+
+class Spent(BaseModel):
+    tokens: CodingTokens
+    sessions_without_tokens: int = Field(
+        ...,
+        description="How many sessions have no token count in their history. They are not in the sum.",
+    )
+    by_purpose: list[CodingPurposePart] = Field(
+        ...,
+        description="What the tokens were for, always with all purposes. They add up to `tokens`, and\ntheir `usd` to the estimated cost.\n",
+    )
+    long_conversations: CodingSpentOn
 
 
 class CodingDone(BaseModel):

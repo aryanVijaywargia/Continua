@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -401,6 +402,40 @@ type problem struct {
 	Times    int    `json:"times"`
 }
 
+// spentOn is one purpose. The costs are estimates at list prices, and not what the user paid.
+type spentOn struct {
+	For    string  `json:"for"`
+	Share  float64 `json:"share,omitempty"`
+	USD    float64 `json:"estimated_usd,omitempty"`
+	Tokens int64   `json:"tokens"`
+	// NoPrice is true when the cost has other parts, and this one has no known price.
+	NoPrice bool `json:"no_known_price,omitempty"`
+}
+
+// purposeWords has what an agent can tell the user about each purpose.
+var purposeWords = map[string]string{
+	"history": "reading the conversation again with each answer", "setup": "what each session begins with beside the prompt, such as instructions, skills and tool lists",
+	"lost_cache": "paying again for text that was read before, because the cache did not have it any more", "new_text": "new prompts, files and results",
+	"output": "what the main agent wrote", "subagents": "all that subagents read and wrote",
+}
+
+func spentOnOf(o *answers.Overview) []spentOn {
+	all := o.For.All()
+	var mapped []spentOn
+	for _, p := range answers.Purposes(&o.For) {
+		if p.Tokens == 0 {
+			continue
+		}
+		part := spentOn{For: purposeWords[p.Name], Tokens: p.Tokens}
+		if part.NoPrice = p.Nanos == 0 && all.Nanos > 0; !part.NoPrice && all.Nanos > 0 {
+			part.Share, part.USD = math.Round(100*float64(p.Nanos)/float64(all.Nanos))/100, math.Round(float64(p.Nanos)/1e7)/100
+		}
+		mapped = append(mapped, part)
+	}
+	slices.SortStableFunc(mapped, func(a, b spentOn) int { return cmp.Or(cmp.Compare(b.USD, a.USD), cmp.Compare(b.Tokens, a.Tokens)) })
+	return mapped
+}
+
 type weekCount struct {
 	From         string `json:"from"`
 	Sessions     int    `json:"sessions"`
@@ -413,14 +448,18 @@ type overviewAnswer struct {
 	From    string `json:"from"`
 	Done    totals `json:"done"`
 	// OtherProjects is only there for the scope setup.
-	OtherProjects int         `json:"other_projects,omitempty"`
-	Previous      *totals     `json:"previous_period,omitempty"`
-	Agents        []part      `json:"by_agent,omitempty"`
-	Models        []part      `json:"by_model,omitempty"`
-	Problems      []problem   `json:"problems,omitempty"`
-	Weeks         []weekCount `json:"weeks,omitempty"`
-	Claims        []claim     `json:"claims"`
-	ClaimTotal    int         `json:"claims_total"`
+	OtherProjects int     `json:"other_projects,omitempty"`
+	Previous      *totals `json:"previous_period,omitempty"`
+	Agents        []part  `json:"by_agent,omitempty"`
+	Models        []part  `json:"by_model,omitempty"`
+	// SpentOn says what the tokens were for, the largest part first, and only for the focus cost.
+	SpentOn []spentOn `json:"spent_on,omitempty"`
+	// CostNote says what the amounts of SpentOn are.
+	CostNote   string      `json:"cost_note,omitempty"`
+	Problems   []problem   `json:"problems,omitempty"`
+	Weeks      []weekCount `json:"weeks,omitempty"`
+	Claims     []claim     `json:"claims"`
+	ClaimTotal int         `json:"claims_total"`
 	// Checkup is the last check-up, only with the focus all.
 	Checkup    *checkupSeen `json:"last_checkup,omitempty"`
 	NotCovered []string     `json:"not_covered,omitempty"`
@@ -462,7 +501,7 @@ var focusKinds = map[string][]string{
 		string(coding.FindingWorkedInstead), string(coding.HabitSaidPassed), string(coding.FindingUnmarked), string(coding.HabitFailing),
 		string(coding.HabitFailingExtension), string(coding.HabitRefused), string(coding.FindingNotSeenAgain),
 	},
-	"cost":   {string(coding.HabitLargeOutput), string(coding.HabitCompactions), string(coding.HabitUnused)},
+	"cost":   {string(coding.HabitLongSessions), string(coding.HabitLostCache), string(coding.HabitLargeSetup), string(coding.HabitLargeOutput), string(coding.HabitCompactions), string(coding.HabitUnused)},
 	"skills": {string(coding.HabitUnused), string(coding.HabitFailingExtension), string(coding.FindingRepeated)},
 }
 
@@ -522,6 +561,15 @@ func overview(ctx context.Context, q *question, args json.RawMessage) (answer, e
 		}
 		if last != nil {
 			result.Checkup = &checkupSeen{At: date(last.At), Summary: last.Summary}
+		}
+	}
+	if in.Focus == "cost" {
+		result.SpentOn = spentOnOf(o)
+		if o.For.All().Nanos > 0 {
+			result.CostNote = "Estimates at list prices, not what the user paid."
+			if o.Total.Spent.Unpriced > 0 {
+				result.CostNote += " Some answers have no known price, so the real amounts are larger."
+			}
 		}
 	}
 	if in.Focus != "problems" {
@@ -598,8 +646,8 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 		return nil, err
 	}
 	kinds := []string{
-		string(coding.FindingWorkedInstead), string(coding.HabitSaidPassed), string(coding.FindingUnmarked), string(coding.HabitLargeOutput),
-		string(coding.FindingRepeated), string(coding.HabitUnused),
+		string(coding.FindingWorkedInstead), string(coding.HabitSaidPassed), string(coding.FindingUnmarked), string(coding.HabitLongSessions),
+		string(coding.HabitLargeOutput), string(coding.FindingRepeated), string(coding.HabitUnused),
 	}
 	if in.Kind != "" {
 		if err := oneOf("kind", &in.Kind, kinds...); err != nil {

@@ -1,15 +1,17 @@
-import type { CodingOverview, CodingTotals } from '../../../api/coding';
+import type { CodingCost, CodingOverview, CodingSpentOn, CodingTotals } from '../../../api/coding';
 import { formatTokens } from '../../../utils/format';
 import { Bar, NUMBER, SectionTitle, TD, TH } from '../kit';
 import { useSomeCodingSessions } from '../queries';
 import { SessionsTable } from '../SessionsTable';
 import { useCodingView } from '../view';
-import { allTokens, costText, modelName, plural } from '../words';
+import { allTokens, costText, modelName, plural, PURPOSE_WORDS } from '../words';
 import { CHART_HEIGHT, ColumnChart, Tooltip } from './ColumnChart';
 import { columnsOf } from './columns';
 
 const COSTLY = 8;
 const COSTLY_TITLE = ['The sessions with the most output', 'The most expensive sessions'];
+/** From this part of the cost, long conversations are worth a sentence. */
+const LONG_SHARE = 0.1;
 /** With more columns, the amounts over them would be on top of each other. */
 const AMOUNTS = 10;
 
@@ -51,6 +53,7 @@ export function Cost({ overview: { done, spent } }: { overview: CodingOverview }
         </p>
         {period === 'today' ? null : <Chart days={done.by_day} priced={priced} />}
       </section>
+      <Purposes spent={spent} cost={estimated_cost} />
       <div className="mt-9 grid gap-x-11 gap-y-8 lg:grid-cols-2">
         <section aria-labelledby="cost-model" className="min-w-0">
           <SectionTitle id="cost-model">By model</SectionTitle>
@@ -88,6 +91,54 @@ export function Cost({ overview: { done, spent } }: { overview: CodingOverview }
         </section>
       ) : null}
     </>
+  );
+}
+
+/** What the tokens were for, the largest part first. */
+function Purposes({
+  cost,
+  spent,
+}: {
+  /** Absent when nothing has a known price. */
+  cost?: CodingCost;
+  spent: CodingOverview['spent'];
+}) {
+  const value = ({ tokens, usd }: CodingSpentOn) => (cost ? (usd ?? 0) : tokens);
+  const text = ({ tokens, usd }: CodingSpentOn) => {
+    if (!cost) return formatTokens(tokens);
+    return costText(usd === undefined ? undefined : { ...cost, usd });
+  };
+  const total = spent.by_purpose.reduce((sum, part) => sum + value(part.spent), 0);
+  if (total === 0) return null;
+  const parts = spent.by_purpose
+    .filter((part) => part.spent.tokens > 0)
+    .sort((a, b) => value(b.spent) - value(a.spent));
+  const long = value(spent.long_conversations) / total;
+  return (
+    <section aria-labelledby="cost-purpose" className="mt-9">
+      <SectionTitle id="cost-purpose">Where your tokens went</SectionTitle>
+      <ShareTable
+        by={cost ? 'Est. cost' : 'Tokens'}
+        first="What for"
+        rows={parts.map(({ purpose, spent: part }) => ({
+          key: purpose,
+          name: PURPOSE_WORDS[purpose].name,
+          why: PURPOSE_WORDS[purpose].why,
+          value: text(part),
+          share: cost && part.usd === undefined ? null : value(part) / total,
+        }))}
+      />
+      {long >= LONG_SHARE ? (
+        <p className="m-0 mt-3 max-w-[76ch] leading-[1.5]">
+          Answers in conversations of more than 200,000 tokens took{' '}
+          <strong>
+            {text(spent.long_conversations)} ({Math.round(long * 100)}%)
+          </strong>
+          . Each of them reads the whole conversation again. When a new task does not need it, a new
+          session keeps the answers small.
+        </p>
+      ) : null}
+    </section>
   );
 }
 
@@ -141,6 +192,7 @@ function ShareTable({
   rows: ReadonlyArray<{
     key: string;
     name: string;
+    why?: string;
     share: number | null;
     value: string;
   }>;
@@ -161,10 +213,15 @@ function ShareTable({
         </tr>
       </thead>
       <tbody>
-        {rows.map(({ key, name, share, value }) => (
+        {rows.map(({ key, name, share, value, why }) => (
           <tr key={key}>
             <th scope="row" className={`${TD} text-left font-semibold [overflow-wrap:anywhere]`}>
               {name}
+              {why ? (
+                <span className="mt-0.5 block text-[13px] font-normal leading-[1.45] text-fg-2">
+                  {why}
+                </span>
+              ) : null}
             </th>
             <td className={`${TD} ${NUMBER}`}>{value}</td>
             <td className={TD}>
