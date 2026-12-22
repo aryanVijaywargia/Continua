@@ -8,6 +8,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/codex"
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/config"
 )
 
@@ -31,6 +32,11 @@ func LocalHistories() (histories []agentlog.History) {
 
 func newModuleService(lc fx.Lifecycle, cfg *config.Config) *Service {
 	s := NewService(cfg.Database.CodingFile(), LocalHistories()...)
+	if places, err := agentsetup.DefaultPlaces(); err != nil {
+		slog.Warn("coding_no_setup", "err", err)
+	} else {
+		s.SetPlaces(&places)
+	}
 	lc.Append(fx.StartStopHook(s.Start, s.Close))
 	return s
 }

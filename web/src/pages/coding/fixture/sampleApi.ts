@@ -23,6 +23,7 @@ import type {
   CodingSession,
   CodingSessionsQuery,
   CodingSessionSort,
+  CodingSetupRequest,
   CodingStatus,
   CodingStep,
   CodingText,
@@ -32,6 +33,7 @@ import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from 
 import { findInInput, findPlace } from '../session/findPlace';
 import { problemOf } from '../words';
 import { writeDraft } from './drafts';
+import { SampleSetup } from './cleanUp';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
@@ -91,6 +93,7 @@ class SampleApi implements CodingApi {
   private allowedBefore: string[] = [];
   private readonly decisions = new Map<string, CodingFinding['decision']>();
   private readonly reviews = new Map<string, CodingReview>();
+  private readonly setup = new SampleSetup();
 
   constructor({
     now = Date.now(),
@@ -505,6 +508,26 @@ class SampleApi implements CodingApi {
       throw new ApiError(409, 'coding_text_missing', 'Continua has no text of these sessions.');
     }
     return writeDraft(found, kind);
+  }
+
+  async getCleanUp({ agent, project }: CodingFilter) {
+    this.requireConsent();
+    return this.setup.list(
+      (item) =>
+        (!agent || agent.includes(item.agent)) &&
+        (!project || !item.repository || project.includes(item.repository.id))
+    );
+  }
+
+  async changeSetup(body: CodingSetupRequest) {
+    const { claims, results } = this.setup.change(body);
+    if (claims.length > 0) {
+      await this.decide({
+        ids: claims,
+        state: body.action === 'switch_off' ? 'applied' : 'open',
+      });
+    }
+    return { results };
   }
 
   async listExtensions(query: CodingFilter) {

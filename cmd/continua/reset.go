@@ -24,7 +24,8 @@ func resetCmd() *cobra.Command {
 		Short: "Delete the data files and everything in them (SQLite)",
 		Long: `Delete the SQLite file $CONTINUA_HOME/continua.db, with every trace in it, and
 coding.db next to it, with the sessions that Continua read of your coding agents and your
-consent to read them. The WAL and shared-memory files go too, and no other file: reset
+consent to read them. What you switched off in the setup of your agents stays off, and
+Continua cannot bring it back after that. The WAL and shared-memory files go too, and no other file: reset
 keeps the empty lock files, and the agents' own histories. The next start creates an empty
 continua.db. reset asks first; --yes deletes without asking, and is needed when stdin is
 not a terminal. It refuses while a server or another program has one of the files open:
@@ -61,7 +62,7 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 	}
 	files := []dataFile{
 		{path: cfg.Database.Path, holds: "every trace in it", after: " The next start creates an empty file."},
-		{path: cfg.Database.CodingFile(), holds: "every session of your coding agents in it"},
+		{path: cfg.Database.CodingFile(), holds: "every session of your coding agents in it, with the way back for what you switched off in their setup"},
 	}
 	var found []dataFile
 	for _, file := range files {

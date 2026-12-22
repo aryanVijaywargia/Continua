@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingClaim } from '../../../api/coding';
-import { Code, TEXT_LINK } from '../kit';
+import { Code, MAIN_ACTION, TEXT_LINK } from '../kit';
 import {
   AGENT_NAMES,
   findingPath,
   findingTitle,
+  PATHS,
   plural,
   proofPath,
   serverName,
@@ -129,7 +130,11 @@ function UnusedExtensions({
           </li>
         ))}
       />
-      <Decide reasons={reasons} />
+      <Decide reasons={reasons}>
+        <Link to={PATHS.cleanUp} className={MAIN_ACTION}>
+          Choose what to switch off
+        </Link>
+      </Decide>
     </>
   );
 }

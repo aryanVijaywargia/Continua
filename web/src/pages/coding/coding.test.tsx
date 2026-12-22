@@ -116,6 +116,117 @@ describe('the first visit', () => {
   });
 });
 
+describe('Clean up', () => {
+  const ticks = () =>
+    screen
+      .getAllByRole('checkbox', { checked: true })
+      .map((box) => (box as HTMLInputElement).labels?.[0]?.textContent)
+      .filter(Boolean);
+
+  it('switches off what is ticked with one click, and brings it back', async () => {
+    const { api, user } = open(PATHS.cleanUp);
+    expect(await screen.findByRole('button', { name: 'Switch off 5' })).toBeEnabled();
+    // A rule that can be corrected is not ticked, and what a plugin brings has no tick.
+    expect(ticks()).toEqual([
+      'whiteboard',
+      'Run the linter before each commit and fix what it finds.',
+      'calendar',
+      'pdf-forms',
+      'brand-colors',
+    ]);
+    const byHand = screen.getByRole('region', {
+      name: 'Only you can switch these off',
+    });
+    expect(byHand).toHaveTextContent('/plugin');
+    expect(byHand).toHaveTextContent('design-kit:icons, design-kit:palette, design-kit:poster');
+
+    await user.click(screen.getByRole('checkbox', { name: 'pdf-forms' }));
+    const change = vi.spyOn(api, 'changeSetup');
+    await user.click(screen.getByRole('button', { name: 'Switch off 4' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Switched off 4. New sessions start without them.'
+    );
+    expect(change).toHaveBeenCalledWith({
+      action: 'switch_off',
+      ids: ['setup-whiteboard', 'setup-rule-tabs', 'setup-calendar', 'setup-brand-colors'],
+    });
+    const off = await screen.findByRole('region', { name: 'Switched off' });
+    expect(within(off).getAllByRole('listitem')).toHaveLength(4);
+    await user.click(within(off).getByRole('button', { name: 'Bring back: calendar' }));
+    expect(await screen.findByRole('checkbox', { name: 'calendar' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('It is back');
+  });
+
+  it('takes the whole change back', async () => {
+    const { api, user } = open(PATHS.cleanUp);
+    await user.click(await screen.findByRole('button', { name: 'Switch off 5' }));
+    const change = vi.spyOn(api, 'changeSetup');
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
+    expect(await screen.findByRole('button', { name: 'Switch off 5' })).toBeInTheDocument();
+    expect(change.mock.calls[0][0].ids[0]).toBe('change-setup-whiteboard');
+    expect(screen.queryByRole('region', { name: 'Switched off' })).not.toBeInTheDocument();
+  });
+
+  it('keeps what the person wants to keep', async () => {
+    const { user } = open(PATHS.cleanUp);
+    await user.click(await screen.findByRole('button', { name: 'Keep pdf-forms' }));
+    const kept = await screen.findByRole('region', { name: 'You keep these' });
+    expect(screen.queryByRole('checkbox', { name: 'pdf-forms' })).not.toBeInTheDocument();
+    await user.click(within(kept).getByRole('button', { name: 'Suggest it again: pdf-forms' }));
+    expect(await screen.findByRole('checkbox', { name: 'pdf-forms' })).toBeInTheDocument();
+  });
+
+  it('does not say what is unused while it still reads', async () => {
+    const api = createSampleApi();
+    api.getCleanUp = async () => ({ reading: true, items: [], done: [] });
+    open(PATHS.cleanUp, api);
+    expect(await screen.findByRole('status')).toHaveTextContent('still reading your sessions');
+    expect(screen.queryByText(/Nothing has to go/)).not.toBeInTheDocument();
+  });
+
+  it('looks again after an error, because a part can be done', async () => {
+    const api = createSampleApi();
+    const look = vi.spyOn(api, 'getCleanUp');
+    const { user } = open(PATHS.cleanUp, api);
+    await user.click(await screen.findByRole('button', { name: 'Keep pdf-forms' }));
+    await screen.findByRole('region', { name: 'You keep these' });
+    api.changeSetup = async () => {
+      throw new Error('The server is gone.');
+    };
+    const looks = look.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: 'Switch off 4' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server is gone.');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    await waitFor(() => expect(look.mock.calls.length).toBeGreaterThan(looks));
+  });
+
+  it('says what did not work', async () => {
+    const api = createSampleApi();
+    api.changeSetup = async ({ ids }) => ({
+      results: ids.map((id) => ({
+        id,
+        name: 'calendar',
+        done: false,
+        problem: 'The file has other text there now, so Continua changed nothing.',
+      })),
+    });
+    const { user } = open(PATHS.cleanUp, api);
+    await user.click(await screen.findByRole('button', { name: 'Switch off 5' }));
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('Nothing is changed.');
+    expect(status).toHaveTextContent('calendar: The file has other text there now');
+    expect(within(status).queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+
+  it('shows only the setup of the chosen project and the whole one', async () => {
+    keepView({ projects: ['r-91c2aa'] });
+    open(PATHS.cleanUp);
+    expect(await screen.findByRole('button', { name: 'Switch off 4' })).toBeEnabled();
+    expect(screen.getByRole('checkbox', { name: /db:seed/ })).not.toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: /linter/ })).not.toBeInTheDocument();
+  });
+});
+
 describe('Home', () => {
   const never = () => new Promise<never>(() => {});
 
@@ -262,7 +373,9 @@ describe('Home', () => {
     expect(rows).toHaveLength(spent.by_purpose.length);
     expect(rows[0]).toHaveTextContent(/^Reading the conversation again.*Each answer reads all/);
     expect(rows[0].closest('tr')).toHaveTextContent('38%');
-    expect(purposes).toHaveTextContent(/more than 200,000 tokens took \$[\d.,]+( or more)? \(31%\)/);
+    expect(purposes).toHaveTextContent(
+      /more than 200,000 tokens took \$[\d.,]+( or more)? \(31%\)/
+    );
   });
 
   it('counts tokens where no model has a price', async () => {
@@ -312,7 +425,9 @@ describe('Home', () => {
       .closest('tr')!;
     expect(row).toHaveTextContent('no known price');
     expect(row).not.toHaveTextContent('%');
-    expect(within(purposes).getAllByRole('rowheader')[0].closest('tr')).toHaveTextContent('or more');
+    expect(within(purposes).getAllByRole('rowheader')[0].closest('tr')).toHaveTextContent(
+      'or more'
+    );
   });
 
   it('compares today with yesterday until the same time', async () => {

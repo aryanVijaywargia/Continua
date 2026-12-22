@@ -21,6 +21,7 @@ import type {
   CodingFilter,
   CodingSessionList,
   CodingSessionsQuery,
+  CodingSetupRequest,
   CodingStatus,
   CodingStep,
 } from '../../api/coding';
@@ -392,6 +393,20 @@ function showDecision(client: QueryClient, { ids, reason, skill, state }: Coding
 
 export const useDecideCoding = () =>
   useCodingMutation((api, body: CodingDecisionRequest) => api.decide(body), showDecision);
+
+/** What can go from the setup. The server reads the files each time, so it is not asked again on its own. */
+export function useCodingCleanUp({ agent, project }: CodingFilter, enabled = true) {
+  const api = useCodingApi();
+  const query = { ...(project ? { project } : {}), ...(agent ? { agent } : {}) };
+  return useQuery({
+    queryKey: [...CODING_KEY, 'clean-up', query],
+    queryFn: ({ signal }) => api.getCleanUp(query, signal),
+    enabled,
+  });
+}
+
+export const useChangeCodingSetup = () =>
+  useCodingMutation((api, body: CodingSetupRequest) => api.changeSetup(body));
 
 export const useReviewCodingFinding = (id: string) =>
   useCodingMutation((api, body: CodingReviewRequest) => api.reviewFinding(id, body));

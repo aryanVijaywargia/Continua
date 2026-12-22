@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/tools"
 )
@@ -20,12 +21,14 @@ import (
 // Coding is what the tools about the sessions of coding agents read.
 type Coding struct {
 	// Path is where coding.db is, or where the first check-up creates it. Each call opens it, and
-	// only a check-up for writes.
+	// only a check-up and a clean-up for writes.
 	Path string
 	// Folder is where the agent works. The tools answer about its project.
 	Folder string
 	// Histories are what a check-up reads, as far as the user allows it.
 	Histories []agentlog.History
+	// Places is where the agents keep the setup of the user, which a clean-up reads and changes.
+	Places agentsetup.Places
 }
 
 // codingTool is a tool about the sessions of coding agents. These tools are written by hand and
@@ -111,6 +114,7 @@ func (s *server) addCodingTools(m *mcp.Server) {
 		})
 	}
 	s.addCheckup(m)
+	s.addCleanup(m)
 }
 
 // codingSchema makes the input schema of a tool from its properties.

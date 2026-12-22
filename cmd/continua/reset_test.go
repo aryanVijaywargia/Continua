@@ -161,11 +161,11 @@ func TestReset_DeletesTheCodingFile(t *testing.T) {
 	require.NoError(t, section.Close())
 	out, err = runCommand(t, nil, "doctor")
 	require.NoError(t, err)
-	assert.Regexp(t, `Coding:   `+regexp.QuoteMeta(path)+`, [\d.]+ KB, coding schema 13\n`, out)
+	assert.Regexp(t, `Coding:   `+regexp.QuoteMeta(path)+`, [\d.]+ KB, coding schema 14\n`, out)
 	var asked bytes.Buffer
 	require.NoError(t, runReset(ctx, strings.NewReader("y\n"), true, &asked, false))
 	assert.Contains(t, asked.String(), ") and every trace in it, and "+path+" (")
-	assert.Contains(t, asked.String(), ") and every session of your coding agents in it? This cannot be undone. [y/N] ")
+	assert.Contains(t, asked.String(), ") and every session of your coding agents in it, with the way back for what you switched off in their setup? This cannot be undone. [y/N] ")
 	assert.Contains(t, asked.String(), "Deleted "+path+".\n")
 	assert.ElementsMatch(t, []string{"continua.db.write.lock", "coding.db.write.lock"}, testutil.DirNames(t, home))
 }

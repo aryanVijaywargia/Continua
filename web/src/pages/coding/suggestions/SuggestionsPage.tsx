@@ -92,7 +92,11 @@ export function SuggestionsPage() {
             <Link to={PATHS.connect} className={TEXT_LINK}>
               connected agent
             </Link>{' '}
-            to make it. Later you say yes here.
+            to make it. Skills, servers and rules that you do not need go off under{' '}
+            <Link to={PATHS.cleanUp} className={TEXT_LINK}>
+              Clean up
+            </Link>
+            .
           </span>
         </div>
         {failed?.error ? (

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
@@ -33,6 +34,8 @@ var (
 type Service struct {
 	path      string
 	histories []agentlog.History
+	// places is where the agents keep the setup of the user.
+	places agentsetup.Places
 	// round is the time between two looks at the live files.
 	round time.Duration
 
@@ -149,6 +152,12 @@ func (s *Service) adopt() {
 	s.open(ctx)
 	s.read(ctx, nil)
 }
+
+// SetPlaces says where the agents keep the setup of the user. Without it there is none.
+func (s *Service) SetPlaces(places *agentsetup.Places) { s.places = *places }
+
+// Places returns where the agents keep the setup of the user.
+func (s *Service) Places() *agentsetup.Places { return &s.places }
 
 // Histories returns the histories that the section can read, whether or not the user allows
 // it.

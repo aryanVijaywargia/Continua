@@ -2630,6 +2630,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/clean-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show what can go from the setup of the coding agents
+         * @description Reads the skills, the MCP servers and the instruction files of the user and of their
+         *     projects, and compares them with the stored sessions: what no session uses, what is there
+         *     two times, and what does not work any more. The files are read at each request and are not
+         *     stored. Only projects that the user lets Continua read are in the answer.
+         *
+         */
+        get: operations["getCodingCleanUp"];
+        /**
+         * Switch off, keep or bring back something in the setup
+         * @description `switch_off` changes one entry in a settings file of the agent, or takes a rule out of an
+         *     instruction file, and keeps what it takes to undo it. No skill, no server and no file is
+         *     deleted. `keep` changes no file and takes it out of the suggestions. `bring_back` undoes
+         *     both. One that does not work stops no other one, and its result says why.
+         *
+         *     The ids come from `GET /api/coding/clean-up`. The server looks for them again in the files,
+         *     so a request can't name a file.
+         *
+         */
+        put: operations["changeCodingSetup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/findings/{id}/review": {
         parameters: {
             query?: never;
@@ -6404,6 +6439,71 @@ export interface components {
              * @description The time of the newest step that Continua has read. Absent without one.
              */
             read_up_to?: string;
+        };
+        CodingCleanUp: {
+            /** @description True while Continua has not read all sessions. It does not say what is unused then.
+             *      */
+            reading: boolean;
+            /** @description What can go */
+            items: components["schemas"]["CodingSetupItem"][];
+            /** @description What the user switched off with Continua or keeps, the last first. It also has what they
+             *     switched off in a project that Continua may not read any more.
+             *      */
+            done: components["schemas"]["CodingSetupItem"][];
+        };
+        /** @description A skill, an MCP server or a rule of an instruction file. An item of `items` has a `change`
+         *     when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
+         *      */
+        CodingSetupItem: {
+            id: string;
+            /** @enum {string} */
+            kind: "skill" | "mcp_server" | "rule";
+            /**
+             * @description - `unused`: no session used it
+             *     - `double`: the same server or the same rule is there two times
+             *     - `missing`: the program of the server is not there any more
+             *     - `old_rule`: the rule names a command or a file that the project does not have any
+             *       more. It can be better to correct it than to take it out
+             *
+             * @enum {string}
+             */
+            reason?: "unused" | "double" | "missing" | "old_rule";
+            agent: components["schemas"]["CodingAgentId"];
+            /** @description The name, or the text of a rule */
+            name: string;
+            repository?: components["schemas"]["CodingRepository"];
+            /** @description Why it can go, or what was done, in plain sentences */
+            says: string;
+            /** @description What Continua changes after a yes */
+            change?: string;
+            /** @description What the user can do when Continua does not change it */
+            by_hand?: string;
+            /** @enum {string} */
+            state?: "off" | "kept";
+            /**
+             * Format: date-time
+             * @description When the user decided
+             */
+            at?: string;
+        };
+        CodingSetupRequest: {
+            /** @enum {string} */
+            action: "switch_off" | "keep" | "bring_back";
+            /** @description Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`
+             *      */
+            ids: string[];
+        };
+        CodingSetupResults: {
+            results: components["schemas"]["CodingSetupResult"][];
+        };
+        CodingSetupResult: {
+            id: string;
+            name?: string;
+            done: boolean;
+            /** @description Why it is not done */
+            problem?: string;
+            /** @description The id to bring it back, after `switch_off` and `keep` */
+            change?: string;
         };
         /** @description A part of what was spent. For `long_conversations` it is all of the answers of main agents
          *     that read more than 200,000 tokens each, and these tokens are also in `by_purpose`.
@@ -11697,6 +11797,65 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingCleanUp: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What can go, and what the user switched off or keeps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingCleanUp"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    changeCodingSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingSetupRequest"];
+            };
+        };
+        responses: {
+            /** @description What became of each of them, in the order of the request. An id that is there two times has one result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingSetupResults"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
             409: components["responses"]["CodingNoConsent"];
             501: components["responses"]["CodingNotImplemented"];
         };

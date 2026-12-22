@@ -1,0 +1,88 @@
+package api
+
+import (
+	"net/http"
+	"slices"
+
+	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/answers"
+)
+
+const maxCodingSetupIDs = 1000
+
+// GetCodingCleanUp handles GET /api/coding/clean-up.
+func (s *Server) GetCodingCleanUp(w http.ResponseWriter, r *http.Request, params GetCodingCleanUpParams) {
+	scope := s.setupScope()
+	s.readCoding(w, func(db *coding.DB) (_ any, err error) {
+		if scope.Projects, err = db.SetupProjects(r.Context()); err != nil {
+			return nil, err
+		}
+		wanted := valueOf(params.Project)
+		if len(wanted) > 0 {
+			scope.Projects = slices.DeleteFunc(scope.Projects, func(p coding.Repository) bool { return !slices.Contains(wanted, p.ID) })
+		}
+		found, err := answers.CleanUp(r.Context(), db, scope)
+		if err != nil {
+			return nil, err
+		}
+		if len(wanted) > 0 {
+			found.Done = slices.DeleteFunc(found.Done, func(item answers.SetupItem) bool {
+				return item.Project.ID != "" && !slices.Contains(wanted, item.Project.ID)
+			})
+		}
+		if wanted := valueOf(params.Agent); len(wanted) > 0 {
+			other := func(item answers.SetupItem) bool { return !slices.Contains(wanted, CodingAgentId(item.Agent)) }
+			found.Items, found.Done = slices.DeleteFunc(found.Items, other), slices.DeleteFunc(found.Done, other)
+		}
+		return CodingCleanUp{Reading: scope.Reading, Items: mapAll(found.Items, codingSetupItem), Done: mapAll(found.Done, codingSetupItem)}, nil
+	})
+}
+
+// ChangeCodingSetup handles PUT /api/coding/clean-up.
+func (s *Server) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
+	var body CodingSetupRequest
+	if !decodeJSONRequest(w, r, &body) {
+		return
+	}
+	action := answers.SetupAction(body.Action)
+	if !slices.Contains([]answers.SetupAction{answers.SwitchOff, answers.Keep, answers.BringBack}, action) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "action is switch_off, keep or bring_back.")
+		return
+	}
+	if len(body.Ids) == 0 || len(body.Ids) > maxCodingSetupIDs {
+		writeError(w, http.StatusBadRequest, "invalid_request", "ids has 1 to 1000 ids.")
+		return
+	}
+	scope := s.setupScope()
+	s.readCoding(w, func(db *coding.DB) (_ any, err error) {
+		if scope.Projects, err = db.SetupProjects(r.Context()); err != nil {
+			return nil, err
+		}
+		results, err := answers.ChangeSetup(r.Context(), db, scope, action, body.Ids)
+		return CodingSetupResults{Results: mapAll(results, func(result *answers.SetupResult) CodingSetupResult {
+			return CodingSetupResult{Id: result.ID, Name: present(result.Name), Done: result.Problem == "", Problem: present(result.Problem), Change: present(result.Change)}
+		})}, err
+	})
+}
+
+// setupScope says where to look. It has no projects yet.
+func (s *Server) setupScope() *answers.SetupScope {
+	if s.coding == nil {
+		return &answers.SetupScope{}
+	}
+	progress, reads := s.coding.Progress()
+	return &answers.SetupScope{Places: s.coding.Places(), Others: true, Reading: reads && progress.FinishedAt.IsZero()}
+}
+
+func codingSetupItem(item *answers.SetupItem) CodingSetupItem {
+	mapped := CodingSetupItem{
+		Id: item.ID, Kind: CodingSetupItemKind(item.Kind), Reason: present(CodingSetupItemReason(item.Reason)), Agent: CodingAgentId(item.Agent),
+		Name: item.Name, Says: homePaths(item.Says), Change: present(item.Change), ByHand: present(item.ByHand),
+		State: present(CodingSetupItemState(item.State)), At: present(item.At),
+	}
+	if item.Project.ID != "" {
+		repository := codingRepository(item.Project)
+		mapped.Repository = &repository
+	}
+	return mapped
+}

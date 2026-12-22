@@ -15,6 +15,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/mcpserver"
 )
@@ -23,7 +24,9 @@ import (
 // question to show when action is "".
 type checkupClient struct {
 	*codingClient
-	path  string
+	path string
+	// home is where the setup of the user is.
+	home  string
 	facts *samplekit.Facts
 	asked []string
 	// answer is what the user does at each question.
@@ -38,9 +41,10 @@ func newCheckupClient(t *testing.T, action, folder string) *checkupClient {
 	if folder == "" {
 		folder = facts.Folder
 	}
-	c := &checkupClient{path: filepath.Join(dir, "coding.db"), facts: facts, answer: func() string { return action }}
+	c := &checkupClient{path: filepath.Join(dir, "coding.db"), home: filepath.Join(dir, "home"), facts: facts, answer: func() string { return action }}
 	server, err := mcpserver.New(&mcpserver.Options{ConsoleURL: consoleURL, Coding: &mcpserver.Coding{
 		Path: c.path, Folder: folder, Histories: []agentlog.History{claudecode.NewHistory(filepath.Join(dir, "claude", "projects"))},
+		Places: agentsetup.Places{ClaudeFolder: filepath.Join(c.home, ".claude"), ClaudeState: filepath.Join(c.home, ".claude.json")},
 	}})
 	require.NoError(t, err)
 	opts := &mcp.ClientOptions{}

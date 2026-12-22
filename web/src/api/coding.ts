@@ -15,6 +15,7 @@ export type CodingCheckCount = Schemas['CodingCheckCount'];
 export type CodingClaim = Schemas['CodingClaim'];
 export type CodingClaimList = Schemas['CodingClaimList'];
 export type CodingSameChange = Schemas['CodingSameChange'];
+export type CodingCleanUp = Schemas['CodingCleanUp'];
 export type CodingComparison = Schemas['CodingComparison'];
 export type CodingConsentRequest = Schemas['CodingConsentRequest'];
 export type CodingCost = Schemas['CodingCost'];
@@ -48,6 +49,10 @@ export type CodingSession = Schemas['CodingSession'];
 export type CodingSessionDetail = Schemas['CodingSessionDetail'];
 export type CodingSessionList = Schemas['CodingSessionList'];
 export type CodingSettingsUpdate = Schemas['CodingSettingsUpdate'];
+export type CodingSetupItem = Schemas['CodingSetupItem'];
+export type CodingSetupRequest = Schemas['CodingSetupRequest'];
+export type CodingSetupResult = Schemas['CodingSetupResult'];
+export type CodingSetupResults = Schemas['CodingSetupResults'];
 export type CodingSinceChange = Schemas['CodingSinceChange'];
 export type CodingStatus = Schemas['CodingStatus'];
 export type CodingStep = Schemas['CodingStep'];
@@ -145,6 +150,13 @@ export interface CodingApi {
   getDraft(findingId: string, kind: CodingDraftKind, signal?: AbortSignal): Promise<CodingDraft>;
   listExtensions(query: CodingFilter, signal?: AbortSignal): Promise<CodingExtensionList>;
   getHealth(signal?: AbortSignal): Promise<CodingHealth>;
+  /** Reads the setup of the agents, for some projects and agents. */
+  getCleanUp(
+    query: Pick<CodingFilter, 'agent' | 'project'>,
+    signal?: AbortSignal
+  ): Promise<CodingCleanUp>;
+  /** The only call that changes files of the person. */
+  changeSetup(body: CodingSetupRequest): Promise<CodingSetupResults>;
 }
 
 const get = <T>(path: string, query: object = {}, signal?: AbortSignal) => {
@@ -190,4 +202,6 @@ export const codingServerApi: CodingApi = {
   getDraft: (finding, kind, signal) => get(`findings/${id(finding)}/drafts/${kind}`, {}, signal),
   listExtensions: (query, signal) => get('extensions', query, signal),
   getHealth: (signal) => get('health', {}, signal),
+  getCleanUp: (query, signal) => get('clean-up', query, signal),
+  changeSetup: (body) => send('PUT', 'clean-up', body),
 };
