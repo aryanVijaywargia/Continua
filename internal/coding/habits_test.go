@@ -128,6 +128,22 @@ func TestHabits_AnUnusedSkillOfASecondProject(t *testing.T) {
 	assert.True(t, after.Decided())
 }
 
+// An app of Codex that the user works with is no server to switch off.
+func TestHabits_AUsedServerWithTwoUnderscores(t *testing.T) {
+	db := openTestDB(t)
+	histories := make([]*history, 0, unusedSessions)
+	for i := range unusedSessions {
+		h := day(2*i+1, "x")
+		if i == 0 {
+			h.call("mcp__codex_apps__boards__list_cards", agentlog.OK)
+		}
+		h.Listed = []agentlog.Extension{{Kind: agentlog.MCPServer, Name: "codex_apps__boards"}, {Kind: agentlog.MCPServer, Name: "codex_apps__mail"}}
+		histories = append(histories, h)
+	}
+	storeAll(t, db, histories...)
+	assert.Equal(t, "codex_apps__mail", theHabit(t, db, HabitUnused).Name)
+}
+
 // What the user said about a habit stays when its folder becomes a part of a project.
 func TestHabits_OfAFolderThatGetsAProject(t *testing.T) {
 	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)

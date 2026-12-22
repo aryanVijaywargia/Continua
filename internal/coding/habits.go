@@ -358,13 +358,13 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 		byRow[s.row.ID] = s
 		byAgent[s.Agent] = append(byAgent[s.Agent], s)
 	}
-	used, failing, err := db.extensionUses(ctx, byRow, said)
-	if err != nil {
-		return nil, err
-	}
 	listed, err := db.q.ListListed(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the listed extensions: %w", err)
+	}
+	used, failing, err := db.extensionUses(ctx, byRow, serversOf(all, listed), said)
+	if err != nil {
+		return nil, err
 	}
 	unused := map[extensionOf][]*run{}
 	for _, row := range listed {
@@ -396,7 +396,9 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 }
 
 // extensionUses says which extensions each agent used, and which of them fail in a project.
-func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session, said *answers) (used map[extensionOf]bool, failing []Habit, err error) {
+func (db *DB) extensionUses(
+	ctx context.Context, sessions map[int64]*Session, servers listedServers, said *answers,
+) (used map[extensionOf]bool, failing []Habit, err error) {
 	uses, err := db.q.ListExtensionUses(ctx, codingsqlite.ListExtensionUsesParams{Since: math.MinInt64, Before: math.MaxInt64})
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the uses of extensions: %w", err)
@@ -422,7 +424,7 @@ func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session, sa
 		if s == nil {
 			continue
 		}
-		key, _ := usedExtension(uses[i].Name, uses[i].Skill)
+		key, _ := servers.usedExtension(s, uses[i].Name, uses[i].Skill)
 		at := placeOf(s, key)
 		used[at.extensionOf] = true
 		times[at] += int(uses[i].Uses)
@@ -439,7 +441,7 @@ func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session, sa
 		if s == nil {
 			continue
 		}
-		key, _ := usedExtension(row.Name, row.Skill)
+		key, _ := servers.usedExtension(s, row.Name, row.Skill)
 		at := placeOf(s, key)
 		cases[at] = append(cases[at], &run{
 			session: s, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), mark: agentlog.Failed,

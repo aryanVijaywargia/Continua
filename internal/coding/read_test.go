@@ -433,6 +433,41 @@ func TestExtensions(t *testing.T) {
 	assert.True(t, review.LastUsed.IsZero())
 }
 
+// Codex gives each app of the user a server name with two underscores in it, and two ways to
+// write a call. Only the listed names say where the server ends.
+func TestExtensions_ServersWithTwoUnderscores(t *testing.T) {
+	db := openTestDB(t)
+	server := func(names ...string) (listed []agentlog.Extension) {
+		for _, name := range names {
+			listed = append(listed, agentlog.Extension{Kind: agentlog.MCPServer, Name: name})
+		}
+		return listed
+	}
+	one := day(3, "a").call("mcp__codex_apps__boards__list_cards", agentlog.OK).
+		call("mcp__codex_apps__boards_list_cards", agentlog.OK).
+		call("mcp__codex_apps__boards_team__add_card", agentlog.OK).
+		call("mcp__codex_apps__other__look", agentlog.OK).
+		call("mcp__notes_old__add", agentlog.OK)
+	one.Listed = server("codex_apps__boards", "codex_apps__boards_team", "notes", "codex_apps__mail")
+	// It lists nothing, so the other sessions of the agent say it.
+	two := day(2, "b").call("mcp__codex_apps__boards__list_cards", agentlog.OK)
+	// An older version has one name for all apps.
+	three := day(1, "c").call("mcp__codex_apps__boards__list_cards", agentlog.OK)
+	three.Listed = server("codex_apps")
+	storeAll(t, db, one, two, three)
+
+	extensions, _, err := db.Extensions(context.Background(), &Filter{})
+	require.NoError(t, err)
+	uses, tools := map[string]int64{}, map[string][]FacetValue{}
+	for i := range extensions {
+		uses[extensions[i].Name], tools[extensions[i].Name] = extensions[i].Uses, extensions[i].Tools
+	}
+	assert.Equal(t, map[string]int64{
+		"codex_apps__boards": 3, "codex_apps__boards_team": 1, "codex_apps": 2, "codex_apps__mail": 0, "notes": 0, "notes_old": 1,
+	}, uses)
+	assert.Equal(t, []FacetValue{{Value: "list_cards", Count: 3}}, tools["codex_apps__boards"])
+}
+
 // A skill that the agent says it has in use counts once, and only in a session that shows no
 // other use.
 func TestExtensions_SkillsInUse(t *testing.T) {

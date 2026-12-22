@@ -163,7 +163,7 @@ function ShareTable({
       <tbody>
         {rows.map(({ key, name, share, value }) => (
           <tr key={key}>
-            <th scope="row" className={`${TD} text-left font-semibold`}>
+            <th scope="row" className={`${TD} text-left font-semibold [overflow-wrap:anywhere]`}>
               {name}
             </th>
             <td className={`${TD} ${NUMBER}`}>{value}</td>

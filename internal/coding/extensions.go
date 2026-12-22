@@ -66,6 +66,7 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	if err != nil {
 		return nil, 0, fmt.Errorf("read the uses of extensions: %w", err)
 	}
+	servers := serversOf(all, listed)
 	rows := map[extensionKey]*extensionRow{}
 	rowOf := func(key extensionKey) *extensionRow {
 		if rows[key] == nil {
@@ -82,7 +83,7 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	}
 	for i := range uses {
 		if by := picked[uses[i].Session]; by != nil {
-			key, tool := usedExtension(uses[i].Name, uses[i].Skill)
+			key, tool := servers.usedExtension(by, uses[i].Name, uses[i].Skill)
 			rowOf(key).addUse(&uses[i], by.Agent, tool)
 		}
 	}
@@ -106,13 +107,63 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	return extensions, len(picked), nil
 }
 
-// usedExtension returns the extension of a call, and the tool of an MCP server.
-func usedExtension(name string, skill *string) (key extensionKey, tool string) {
+// listedServers has the names of the MCP servers that the histories list. The name of a call has
+// the server and the tool in one, and only these say where the server ends: Codex calls the
+// apps of the user codex_apps__github and the like.
+type listedServers struct {
+	bySession map[int64][]string
+	byAgent   map[agentlog.Agent][]string
+}
+
+func serversOf(all []Session, listed []codingsqlite.ListListedRow) listedServers {
+	agents := make(map[int64]agentlog.Agent, len(all))
+	for i := range all {
+		agents[all[i].row.ID] = all[i].Agent
+	}
+	servers := listedServers{map[int64][]string{}, map[agentlog.Agent][]string{}}
+	known := map[extensionOf]bool{}
+	for _, row := range listed {
+		if row.Kind != string(agentlog.MCPServer) {
+			continue
+		}
+		servers.bySession[row.Session] = append(servers.bySession[row.Session], row.Name)
+		agent := agents[row.Session]
+		if key := (extensionOf{agent, extensionKey{agentlog.MCPServer, row.Name}}); !known[key] {
+			known[key] = true
+			servers.byAgent[agent] = append(servers.byAgent[agent], row.Name)
+		}
+	}
+	return servers
+}
+
+// usedExtension returns the extension of a call, and the tool of an MCP server. The list of the
+// session comes before those of the other sessions, because another version of the agent can
+// give a server another name.
+func (l listedServers) usedExtension(s *Session, name string, skill *string) (key extensionKey, tool string) {
 	if skill != nil {
 		return extensionKey{agentlog.Skill, *skill}, ""
 	}
-	server, tool, _ := strings.Cut(strings.TrimPrefix(name, "mcp__"), "__")
+	name = strings.TrimPrefix(name, "mcp__")
+	for _, names := range [][]string{l.bySession[s.row.ID], l.byAgent[s.Agent]} {
+		if server, tool, ok := splitTool(name, names); ok {
+			return extensionKey{agentlog.MCPServer, server}, tool
+		}
+	}
+	server, tool, _ := strings.Cut(name, "__")
 	return extensionKey{agentlog.MCPServer, server}, tool
+}
+
+// splitTool cuts the name of a call after the longest of the servers that it starts with.
+func splitTool(name string, servers []string) (server, tool string, ok bool) {
+	for _, listed := range servers {
+		rest, starts := strings.CutPrefix(name, listed)
+		// Codex also writes codex_apps__github_list_issues, with the app in the tool.
+		isApp := strings.Contains(listed, "__") && strings.HasPrefix(rest, "_")
+		if starts && len(listed) > len(server) && (rest == "" || strings.HasPrefix(rest, "__") || isApp) {
+			server, tool, ok = listed, strings.TrimLeft(rest, "_"), true
+		}
+	}
+	return server, tool, ok
 }
 
 func (r *extensionRow) addUse(row *codingsqlite.ListExtensionUsesRow, agent agentlog.Agent, tool string) {
