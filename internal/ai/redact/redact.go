@@ -127,7 +127,8 @@ var compiled = sync.OnceValue(func() *patterns {
 			{kind: secret, words: []string{"curl"}, re: regexp.MustCompile(`\bcurl\b` + arguments + `*?\s(?:-u|--user|--proxy-user)[ =]?\\*["']?[^\s:"'\\]+:([^\s"'\\]+)`), group: 1, valid: notCode},
 			{kind: secret, words: []string{"mysql", "mariadb"}, re: regexp.MustCompile(`\b(?:mysql|mariadb)[a-z\-]*\s(?:` + arguments + `*?\s)??-p\\*["']?([^\s"'\\]+)`), group: 1,
 				valid: func(p *patterns, before, value string) bool {
-					return strings.Trim(value, digits+":") != "" && notCode(p, before, value) // docker run -p3306:3306
+					isPort := strings.Trim(value, digits+":") == "" && (len(value) <= 5 || strings.Contains(value, ":"))
+					return !isPort && notCode(p, before, value) // docker run -p3306:3306
 				}},
 			{kind: secret, words: []string{"sk-"}, re: regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{16,}`), valid: notWords},
 			{kind: secret, words: []string{"sk_", "rk_", "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "aiza", "xox",

@@ -16,9 +16,10 @@ type forms struct {
 	// about matches the name of a flag or a variable that says where a secret is or what it is
 	// called, or that asks for it. where matches such a value: a path, or id=npmrc.
 	about, where *regexp.Regexp
-	// prose matches the rest of a text after a flag that starts with no value: the name of a
-	// value, such as KEY, or a word of a sentence, before another one.
-	prose *regexp.Regexp
+	// metavar matches the name of a value in the help of a command, such as KEY or (optional).
+	metavar *regexp.Regexp
+	// variable matches a variable that a shell or Kubernetes reads in quotes too.
+	variable *regexp.Regexp
 	// listed matches the end of a text before a list of names, such as "required": in a schema.
 	listed *regexp.Regexp
 	// nameOf and valueOf match the keys of an object that is a name and a value.
@@ -29,13 +30,14 @@ func compileForms() forms {
 	key := `([\w.\-]*(?:` + strings.Join(keyWords, "|") + `)[\w.\-]*)`
 	const open, closed = `[bru]?\\*["']`, `\\*["']`
 	return forms{
-		flag:      regexp.MustCompile(`(?i)--` + key + `(?: |` + closed + `\s*,\s*)`),
+		flag:      regexp.MustCompile(`(?i)--` + key + `(?:[ \t\n\f]|` + closed + `\s*,\s*)`),
 		named:     regexp.MustCompile(`(?i)\b(?:name|key)(?:` + closed + `)?\s*:\s*(?:` + open + `)?` + key + `(?:` + closed + `)?\s*,?\s*(?:` + open + `)?value(?:` + closed + `)?\s*:\s*`),
 		pair:      regexp.MustCompile(`(?i)[(\[]\s*` + open + key + closed + `\s*,\s*`),
 		flagAlone: regexp.MustCompile(`^--[\w.\-]+$`),
 		about:     regexp.MustCompile(`_(?:file|path|name|id|stdin|env|var|arn|dir|store|manager|type|policy|length|url|fd|command|cmd)$|^(?:no|ask|use)_`),
-		where:     regexp.MustCompile(`^(?:(?:~|\.\.?)/|/[\w.\-]+/|(?:id|type)=)`),
-		prose:     regexp.MustCompile(`^(?:[A-Z][A-Z_\-]*(?:[^\w\-]|$)|[(\[]|[a-z]+[.,:;]? +[a-z(])`),
+		where:     regexp.MustCompile(`^(?:(?:~|\.\.?)/|/(?:app|certs|data|dev|etc|home|keys|mnt|opt|private|proc|root|run|secrets|srv|tmp|usr|Users|var|workspace)/|(?:id|type)=)`),
+		metavar:   regexp.MustCompile(`^(?:[(\[]\D*$|(?:[A-Z]+[_\-])*(?:CREDENTIALS|FILE|ID|KEY|NAME|PASS|PASSWORD|PATH|SECRET|STR|STRING|TEXT|TOKEN|VALUE|VAR)\W*$)`),
+		variable:  regexp.MustCompile(`^\$(?:[A-Z_][A-Z0-9_]*$|[({])`),
 		listed:    regexp.MustCompile(`(?:` + strings.Join(listKeys, "|") + `)\\*["']?\s*[:=]\s*$`),
 		nameOf:    regexp.MustCompile(`(?i)^(?:name|key)$`),
 		valueOf:   regexp.MustCompile(`(?i)^value$`),
@@ -63,23 +65,34 @@ func (f *forms) find(p *patterns, text string) [][2]int {
 			if isSecret(&match{
 				before: text[:at[0]], key: text[at[2]:at[3]], between: text[at[3]:at[1]],
 				value: text[start:end], after: text[end:],
-				// A shell and Kubernetes read a variable in quotes too.
-				quoted: quoted && !strings.HasPrefix(text[start:end], "$"),
+				quoted: quoted && !f.variable.MatchString(text[start:min(end, start+maxHead)]),
 			}) {
 				found = append(found, [2]int{start, end})
 			}
 		}
 	}
-	// In a list of code, such as "--password", pw, a value without quotes is a variable.
-	isValue := func(m *match) bool {
-		return m.quoted || !strings.Contains(m.between, ",") && !p.isCode(m.key, m.value)
-	}
 	each(f.flag, func(m *match) bool {
-		head := m.value + m.after[:min(len(m.after), maxHead)]
-		return p.isFlagSecret(m.key, m.value) && isValue(m) && (m.quoted || !f.prose.MatchString(head[:min(len(head), maxHead)]))
+		switch {
+		case !p.isFlagSecret(m.key, m.value):
+			return false
+		case m.quoted:
+			return true
+		case strings.Contains(m.between, ","):
+			return false // A list in code: "--password", pw.
+		case strings.ContainsAny(m.between, "\n\f") && !strings.ContainsAny(m.value[:min(len(m.value), maxHead)], digits):
+			return false // The next line of a text.
+		}
+		return !p.isCode(m.key, m.value) && !f.metavar.MatchString(m.value[:min(len(m.value), maxHead)])
 	})
 	each(f.named, func(m *match) bool {
-		return p.isSecret(p.classOfName(m.key), m.value) && isValue(m)
+		if !p.isSecret(p.classOfName(m.key), m.value) {
+			return false
+		}
+		// Go code: {name: "secret", value: applicationSecret}.
+		head := m.value[:min(len(m.value), maxHead)]
+		isField := strings.Contains(m.between, ",") && strings.ContainsAny(m.between[:1], `\"'`) &&
+			p.path.MatchString(strings.TrimRight(head, ")]}")) && !strings.ContainsAny(head, digits)
+		return m.quoted || !isField && !p.isCode(m.key, m.value)
 	})
 	each(f.pair, func(m *match) bool {
 		rest := strings.TrimLeft(m.after[:min(len(m.after), maxEscapes+1)], `\"'`)
@@ -113,6 +126,7 @@ func (p *patterns) classOfName(key string) class {
 func (p *patterns) isFlagSecret(key, value string) bool {
 	switch strings.ToLower(value) {
 	case "is", "to", "or", "and", "for", "in", "with", "if", "as", "was", "are", "can", "must", "will", "instead",
+		"when", "from", "by", "on", "at", "be", "not", "via", "without", "which", "that", "then", "you", "force",
 		"flag", "flags", "option", "options", "argument", "value", "requires", "required", "optional":
 		return false
 	}
@@ -125,12 +139,12 @@ func (p *patterns) isFlagSecret(key, value string) bool {
 func (p *patterns) isPairSecret(key, value string) bool {
 	c := p.classOf(key)
 	token := value[strings.LastIndexByte(value, ' ')+1:]
-	isRandom := strings.ContainsAny(token, digits) && p.isSecret(tokenKey, token) && !columnName.MatchString(token)
-	return c >= authTokenKey && p.isSecret(c, value) && (isRandom || strings.Contains(value, "="))
+	isName := columnName.MatchString(token) || p.classOf(token) != plainKey && !strings.ContainsAny(token, digits)
+	return c >= authTokenKey && p.isSecret(c, value) && (p.isSecret(tokenKey, token) && !isName || strings.Contains(value, "="))
 }
 
-// columnName matches a name of short words, such as s3_bucket.
-var columnName = regexp.MustCompile(`^[a-z][a-z0-9]{0,11}(?:_[a-z0-9]{1,12})+$`)
+// columnName matches a name of short words, such as s3_bucket or line_2.
+var columnName = regexp.MustCompile(`^[a-z]{1,12}\d?(?:_(?:[a-z]{1,12}\d?|\d))+$`)
 
 // blockHead matches the start of a block of text in YAML, up to its first line, and the
 // indent of that line. A form feed is an escaped line break.

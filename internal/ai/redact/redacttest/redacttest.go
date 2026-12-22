@@ -96,6 +96,7 @@ var Corpus = []Case{
 	{"flags", "run --password hunter2 --token 'abc123def456' --api-key abcdef -v", "run --password [SECRET_1] --token '[SECRET_2]' --api-key [SECRET_3] -v"},
 	{"flags in JSON", `{"argv":["app","--password","hunter2","--port","80"]}`, `{"argv":["app","--password","[SECRET_1]","--port","80"]}`},
 	{"flags in a Python list", `['app', '--password', 'hunter2']`, `['app', '--password', '[SECRET_1]']`},
+	{"digits as the password of mysql", "mysql -u root -p12345678 app", "mysql -u root -p[SECRET_1] app"},
 	{"password of mysql", "mysql -h db -u root -phunter2 app", "mysql -h db -u root -p[SECRET_1] app"},
 	{"user of curl", `curl -s "https://a.dev/x?a=1&b=2" -u "ann:hunter2"`, `curl -s "https://a.dev/x?a=1&b=2" -u "ann:[SECRET_1]"`},
 	{"header as a name and a value", `{"headers":[{"name":"X-Api-Key","value":"hunter2"},{"name":"Accept","value":"text/html"}]}`,
@@ -112,6 +113,13 @@ var Corpus = []Case{
 	{"two mysql commands", "mysql -phunter2 a < x && mysql -h db -phunter3 b", "mysql -p[SECRET_1] a < x && mysql -h db -p[SECRET_2] b"},
 	{"curl over two lines", "curl https://a.dev \\\n  -u ann:hunter2", "curl https://a.dev \\\n  -u ann:[SECRET_1]"},
 	{"Authorization in YAML", "- name: Authorization\n  value: Bearer hunter2xyz", "- name: Authorization\n  value: Bearer [SECRET_1]"},
+	{"variable in one line of YAML", "- {name: DB_PASSWORD, value: hunter2 }", "- {name: DB_PASSWORD, value: [SECRET_1] }"},
+	{"variable in cut JSON", `[{"name":"DB_PASSWORD","value":12345678 },{"na`, `[{"name":"DB_PASSWORD","value":[SECRET_1] },{"na`},
+	{"flags with words", "docker login -u ann --password hunterpass registry.dev; x --token abcdefghijklmnopqrstuv prod; y --password HUNTER", "docker login -u ann --password [SECRET_1] registry.dev; x --token [SECRET_2] prod; y --password [SECRET_3]"},
+	{"flag before a tab and a line", "a --password\thunter2\nb --password\nhunter3", "a --password\t[SECRET_1]\nb --password\n[SECRET_2]"},
+	{"flag with a slash", "aws --secret-access-key /bPx/RfiCYEXAMPLEKEY1", "aws --secret-access-key [SECRET_1]"},
+	{"pairs of tokens", `[["X-Api-Key","tok_8f2a9c3b1d"],["X-Api-Key","abcdefghijklmnopqrstuvwx"]]`, `[["X-Api-Key","[SECRET_1]"],["X-Api-Key","[SECRET_2]"]]`},
+	{"secrets with a dollar", `[('password', '$2b$12$abcdefgh'), {'name': 'DB_PASSWORD', 'value': '$ecret123'}]`, `[('password', '[SECRET_1]'), {'name': 'DB_PASSWORD', 'value': '[SECRET_2]'}]`},
 	{"cut GitHub token", "ghp_Ab3dEf6hIj9kLm2nOp...[truncated]", "[SECRET_1]...[truncated]"},
 }
 

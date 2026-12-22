@@ -151,9 +151,9 @@ export function AppShell() {
   const shownPathname = useRef(location.pathname);
   const { setMode } = useTheme();
   const isWide = useMediaQuery(WIDE_MEDIA_QUERY);
-  // The page that the drawer was opened on. Another page shows without it from its first
-  // render, so a field with autoFocus there gets the focus and not the drawer.
-  const page = `${location.pathname}${location.search}`;
+  // The visit of a page that the drawer was opened on. The next one shows without it from its
+  // first render, so a field with autoFocus there gets the focus and not the drawer.
+  const page = location.key;
   const [drawerPage, setDrawerPage] = useState<string | null>(null);
   const closeMobile = useCallback(() => setDrawerPage(null), []);
   const [lastProjectId, setLastProjectId] = useState<string | undefined>();

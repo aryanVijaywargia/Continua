@@ -92,18 +92,20 @@ func langfuseUsage(attrs map[string]any) (input, output, total *int64) {
 	if input != nil && output != nil && total != nil && *input+*output == *total {
 		return input, output, total
 	}
-	return addParts(details, "input", input), addParts(details, "output", output), total
+	return addParts(details, "input", input, "input_", "cached_modality_"), addParts(details, "output", output, "output_"), total
 }
 
-// addParts adds the parts of the count under key, such as input_cache_read, to it. The keys
-// with priority repeat the tokens of the others.
-func addParts(details map[string]any, key string, count *int64) *int64 {
+// addParts adds the parts of the count under key to it: the counts whose keys start with one
+// of prefixes, such as input_cache_read. A key with priority repeats the tokens of the others,
+// and input_tokens is another name of the count.
+func addParts(details map[string]any, key string, count *int64, prefixes ...string) *int64 {
 	if tokenCount(details, key) == nil {
 		return count
 	}
 	sum := *count
 	for name := range details {
-		if strings.HasPrefix(name, key+"_") && !strings.Contains(name, "priority") {
+		isPart := slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+		if isPart && name != key+"_tokens" && !strings.Contains(name, "priority") {
 			if part := tokenCount(details, name); part != nil {
 				sum = min(sum+*part, ingest.MaxTokenCount)
 			}

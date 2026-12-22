@@ -155,6 +155,8 @@ func TestNormalizeAddsThePartsOfLangfuseUsage(t *testing.T) {
 		`{"input":100,"output":10,"total":1050,"input_cache_read":900,"output_reasoning":40,"input_priority":100}`: {1000, 50, 1050},
 		`{"input":100,"output":10,"input_cache_read":900}`:                                                         {1000, 10, 1010},
 		`{"input":1000,"output":50,"total":1050,"input_cached_tokens":900}`:                                        {1000, 50, 1050},
+		`{"input":100,"output":50,"total":1050,"cached_modality_TEXT":900}`:                                        {1000, 50, 1050},
+		`{"input":100,"output":5,"input_tokens":100}`:                                                              {100, 5, 105},
 		`{"prompt_tokens":1000,"completion_tokens":50,"input_cached":900}`:                                         {1000, 50, 1050},
 	} {
 		span := normalizeOne(t, []*commonpb.KeyValue{stringKV(attrLangfuseUsage, usage)})

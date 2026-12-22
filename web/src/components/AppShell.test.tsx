@@ -512,6 +512,17 @@ describe('AppShell', () => {
     expect(opener).toHaveFocus();
   });
 
+  it('closes the drawer on a link to the page that is open', async () => {
+    const user = userEvent.setup();
+    setMatchMediaMatches(false);
+    renderShell();
+
+    await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
+    await user.click(screen.getByRole('link', { name: 'Overview' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('leaves the focus to the page that a link in the drawer opens', async () => {
     const user = userEvent.setup();
     setMatchMediaMatches(false);
