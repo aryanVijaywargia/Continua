@@ -597,7 +597,8 @@ func NoRepeatedWork(ctx context.Context, db *coding.DB, project string) (string,
 	if err != nil || slices.ContainsFunc(findings, func(f coding.Finding) bool { return f.Kind == coding.FindingRepeated }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
 		return "", err
 	}
-	return fmt.Sprintf("No repeated work found in this project: in the text that is still stored, no request and no row of commands "+
-		"came back in at least %d sessions of one agent, on at least %d days. Short requests, commands that only read, and what only "+
-		"followed a refused command do not count.", coding.RepeatedSessions, coding.RepeatedDays), nil
+	return fmt.Sprintf("No repeated work found in this project. Continua looked in the text that it can show here for a request, a long "+
+		"command or a row of %d or more commands that came back in at least %d sessions of one agent, on at least %d days. Short requests, "+
+		"commands that failed, only read or were refused, and work for which the user already applied a change do not count.",
+		coding.RepeatedCommands, coding.RepeatedSessions, coding.RepeatedDays), nil
 }

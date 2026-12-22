@@ -335,6 +335,7 @@ func TestCoding_HiddenText(t *testing.T) {
 	assert.Contains(t, answer["not_covered"].([]any)[0], "text is hidden")
 	assert.Equal(t, false, c.ask(t, "coding_check_command", map[string]any{"command": "make preview"})["known"])
 	assert.Empty(t, list(c.ask(t, "coding_search", map[string]any{"query": "berth"}), "sessions"))
+	assert.Contains(t, c.ask(t, "coding_search", map[string]any{"query": "berth", "match": "any"})["next"], "Continua cannot know it")
 	assert.Contains(t, c.ask(t, "coding_overview", map[string]any{"focus": "skills"})["repeated_work"], "cannot say if work repeats")
 	assert.NotContains(t, strings.Join(c.said, ""), "harbor")
 }

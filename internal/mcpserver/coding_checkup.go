@@ -300,7 +300,7 @@ func (q *question) checkup(ctx context.Context, file *coding.DB, unread int) (an
 		result.Next = "Say that some history files could not be read. " + result.Next
 	}
 	if len(claims) == 0 {
-		result.Next = "Tell the user that nothing came back often enough to say something about it. Do not make up a problem."
+		result.Next = "Tell the user that Continua found nothing that came back often enough to say something about it, and what it cannot know. Do not make up a problem."
 	}
 	return result, nil
 }

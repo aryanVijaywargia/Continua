@@ -865,7 +865,11 @@ type searchAnswer struct {
 	Next     string         `json:"next"`
 	More     bool           `json:"more,omitempty"`
 	Trust    string         `json:"content_trust"`
+	// whenMore is Next when there is more than the answer has.
+	whenMore string
 }
+
+const hiddenText = " Text that is hidden, or older than the user keeps it, is not found."
 
 type foundSession struct {
 	ID      string       `json:"id"`
@@ -884,7 +888,7 @@ type foundMatch struct {
 }
 
 func (a *searchAnswer) shorten() bool {
-	a.More = true
+	a.More, a.Next = true, a.whenMore
 	for i := range slices.Backward(a.Sessions) {
 		if len(a.Sessions[i].Matches) > 1 {
 			return drop(&a.Sessions[i].Matches)
@@ -957,16 +961,29 @@ func search(ctx context.Context, q *question, args json.RawMessage) (answer, err
 			result.WithWord[word] = page.Each[i]
 		}
 	}
-	const notFound = " Text that is hidden, or older than the user keeps it, is not found."
+	settings, err := q.db.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	again := ""
+	if in.Days != nil || in.Agent != "" {
+		again = " This search had only a part of the sessions: before you say so, search without days and agent."
+	}
+	const notShown = "say that the past sessions do not show it."
+	result.whenMore = "Open a session or a step with coding_open. There are more sessions than this answer has: if none of these answers the question, search again with the words that tell the most."
 	switch {
+	case settings.HideText:
+		result.Next = "The user's settings store no text, so a search finds little or nothing. Say that Continua cannot know it."
+	case page.Total > 0 && result.More:
+		result.Next = result.whenMore
 	case page.Total > 0 && anyWord:
-		result.Next = "The rarest words come first. Open a session or a step with coding_open. If no place answers the question, say that the past sessions do not show it."
+		result.Next = "Open a session or a step with coding_open. If no place answers the question, " + notShown + again
 	case page.Total > 0:
 		result.Next = "Open a session or a step with coding_open."
 	case anyWord:
-		result.Next = "No past session has one of these words. Say that the past sessions do not show it, and do not go on with other words." + notFound
+		result.Next = "No session has one of these words. If they are all the names that fit, " + notShown + again + hiddenText
 	default:
-		result.Next = `No past session has all of this. Search one more time with match "any" and up to six words for the same thing. If that does not answer the question, say that the past sessions do not show it.` + notFound
+		result.Next = `No session has all of this. Search one more time with match "any" and up to six words for the same thing. If that does not answer the question, ` + notShown + again + hiddenText
 	}
 	return result, nil
 }

@@ -240,7 +240,7 @@ const MaxWords = 6
 type WordQuery struct {
 	Filter *Filter
 	Words  []string
-	// Any finds the sessions with at least one of the words, those with the rarest one first.
+	// Any finds the sessions with at least one of the words, those with the most and rarest ones first.
 	Any bool
 	// Limit is how many sessions come back, and Matches how many texts of each.
 	Limit, Matches int
@@ -329,29 +329,34 @@ func (db *DB) SearchWords(ctx context.Context, query *WordQuery) (*WordsPage, er
 		}
 	}
 	page.Total = len(sessions)
-	// rarest is in how many sessions the rarest of these words is. A word that is everywhere says little.
-	rarest := func(has int64) int {
-		least := math.MaxInt
+	// telling is how much a text with these words tells. A word that is in all sessions tells nothing.
+	telling := func(has int64) (sum float64) {
 		for i, each := range page.Each {
 			if query.Any && has&(1<<i) != 0 {
-				least = min(least, each)
+				sum += math.Log(float64(len(ids)+1) / float64(each+1))
 			}
 		}
-		return least
+		return sum
 	}
 	slices.SortFunc(sessions, func(a, b found) int {
-		return cmp.Or(cmp.Compare(rarest(a.has), rarest(b.has)), cmp.Compare(b.most, a.most),
+		return cmp.Or(cmp.Compare(telling(b.has), telling(a.has)), cmp.Compare(b.most, a.most),
 			b.session.LastActivity.Compare(a.session.LastActivity), cmp.Compare(a.session.ID, b.session.ID))
 	})
 	for _, f := range sessions[:min(query.Limit, len(sessions))] {
 		rows := slices.DeleteFunc(f.rows, func(row codingsqlite.SearchWordsRow) bool { return row.Role == string(agentlog.Title) })
 		slices.SortStableFunc(rows, func(a, b codingsqlite.SearchWordsRow) int {
-			return cmp.Or(cmp.Compare(rarest(a.Has), rarest(b.Has)), cmp.Compare(bits.OnesCount64(uint64(b.Has)), bits.OnesCount64(uint64(a.Has))))
+			return cmp.Or(cmp.Compare(telling(b.Has), telling(a.Has)), cmp.Compare(bits.OnesCount64(uint64(b.Has)), bits.OnesCount64(uint64(a.Has))))
 		})
 		one := WordsFound{Session: *f.session, Total: len(rows)}
 		for i := range rows[:min(query.Matches, len(rows))] {
 			row := &rows[i]
-			shown := longestOf(words, row.Has, func(i int) bool { return !query.Any || page.Each[i] == rarest(row.Has) })
+			least := math.MaxInt // The rarest word of a text says why it is here.
+			for i, each := range page.Each {
+				if row.Has&(1<<i) != 0 {
+					least = min(least, each)
+				}
+			}
+			shown := longestOf(words, row.Has, func(i int) bool { return !query.Any || page.Each[i] == least })
 			match, err := db.match(ctx, f.session.ID, needleOf(shown), &codingsqlite.SearchSessionRow{
 				Source: row.Source, Role: row.Role, N: row.N, Name: row.Name, Kind: row.Kind, SubagentID: row.SubagentID,
 			})

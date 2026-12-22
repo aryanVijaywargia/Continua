@@ -111,10 +111,23 @@ func TestSearchWords_Any(t *testing.T) {
 	assert.Equal(t, []string{"s0", "s2"}, []string{page.Sessions[0].Session.ID, page.Sessions[1].Session.ID}, "the rarest word first, and then the newest")
 	assert.Equal(t, "siren", page.Sessions[0].Best[0].Text)
 
+	// One rare word tells more than two that are everywhere, and several rare ones more than one.
+	for i, prompt := range []string{"A foghorn", "The horn and the lamp", "The horn and the lamp", "The horn and the lamp", "The keel, the rope and the lamp", "The keel, the rope and the lamp"} {
+		h := newHistory("/home/dev/shop", start.Add(time.Duration(10+i)*time.Hour)).prompt(prompt).answer(1)
+		store(t, db, mainFile(fmt.Sprint("t", i)), &h.Batch)
+	}
+	first := func(words ...string) string {
+		page, err := db.SearchWords(ctx, &WordQuery{Filter: &Filter{}, Words: words, Any: true, Limit: 1, Matches: 1})
+		require.NoError(t, err)
+		return page.Sessions[0].Session.ID
+	}
+	assert.Equal(t, "s0", first("horn", "lamp", "siren"))
+	assert.Equal(t, "t5", first("foghorn", "keel", "rope"))
+
 	page, err = db.SearchWords(ctx, &WordQuery{Filter: &Filter{}, Words: []string{"horn", "whistle"}, Limit: 2, Matches: 1})
 	require.NoError(t, err)
 	assert.Zero(t, page.Total)
-	assert.Equal(t, []int{3, 0}, page.Each)
+	assert.Equal(t, []int{7, 0}, page.Each)
 }
 
 func TestHistory(t *testing.T) {

@@ -30,6 +30,8 @@ const (
 	RepeatedSessions = findingSessions
 	// RepeatedDays is on how many days.
 	RepeatedDays = findingDays
+	// RepeatedCommands is how many commands in a row are work, when none of them is long.
+	RepeatedCommands = chainLength
 	// soon is how many shell calls after a failure can have worked instead.
 	soon = 3
 	// moreCommon is how much more common a command has to be soon after the failure than soon

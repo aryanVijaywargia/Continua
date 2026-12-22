@@ -458,6 +458,21 @@ func TestCoding_SearchForAnyWord(t *testing.T) {
 
 	answer = c.ask(t, "coding_search", map[string]any{"query": "phone contact call", "match": "any"})
 	assert.Empty(t, answer["sessions"])
-	assert.Contains(t, answer["next"], "do not go on with other words")
+	assert.Contains(t, answer["next"], "say that the past sessions do not show it")
+	assert.NotContains(t, answer["next"], "without days")
 	assert.NotContains(t, c.ask(t, "coding_search", map[string]any{"query": "horn"}), "sessions_with_word")
+
+	// A search in a part of the sessions, or an answer with a part of them, is no reason to give up.
+	for _, part := range []map[string]any{{"days": 2}, {"agent": "codex"}} {
+		part["query"], part["match"] = "silent phone", "any"
+		assert.Contains(t, c.ask(t, "coding_search", part)["next"], "search without days and agent")
+	}
+	many := make([]*past, 7)
+	for i := range many {
+		many[i] = pastSession(fmt.Sprint("s", i), shop, i+1, "The horn is silent")
+	}
+	answer = newCodingClient(t, pastFile(t, many...), shop).ask(t, "coding_search", map[string]any{"query": "silent phone", "match": "any"})
+	assert.Equal(t, true, answer["more"])
+	assert.Contains(t, answer["next"], "more sessions than this answer has")
+	assert.NotContains(t, answer["next"], "do not show it")
 }
