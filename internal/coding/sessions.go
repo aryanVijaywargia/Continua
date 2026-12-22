@@ -111,6 +111,9 @@ type Session struct {
 	ContinuedFrom  *Link
 	// SourceMissing is true when the agent's own main history file is gone.
 	SourceMissing bool
+	// Found is nil when the list was asked for without a text, or only the title, the
+	// repository, the branch or the ID has it.
+	Found *Found
 
 	row *codingsqlite.Session
 }
@@ -136,8 +139,9 @@ type SessionQuery struct {
 	Fact FactKind
 	// Problem picks the sessions with a problem, as HasProblem says.
 	Problem bool
-	Text    string
-	Sort    Sort
+	// Text is in the title, the project, the branch or the ID, or in a stored text.
+	Text string
+	Sort Sort
 	// Limit 0 returns no session, only the counts.
 	Limit, Offset int
 }
@@ -165,11 +169,18 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 	if err != nil {
 		return nil, err
 	}
+	var inTexts map[int64]*codingsqlite.SearchSessionsRow
+	if query.Text != "" {
+		if inTexts, err = db.searchSessions(ctx, query.Text); err != nil {
+			return nil, err
+		}
+	}
 	page := &SessionPage{}
 	var found []Session
 	for i := range all {
 		session := &all[i]
-		if !inPeriod[session.row.ID] || !session.contains(query.Text) || query.Problem && !session.HasProblem() {
+		if !inPeriod[session.row.ID] || query.Problem && !session.HasProblem() ||
+			inTexts[session.row.ID] == nil && !session.contains(query.Text) {
 			continue
 		}
 		agent, repository, machine, fact := query.hasAgent(session), query.hasProject(session), query.hasMachine(session),
@@ -204,10 +215,17 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 	page.Total = len(found)
 	start := min(query.Offset, len(found))
 	page.Sessions = found[start:min(start+query.Limit, len(found))]
+	if err := db.addFound(ctx, page.Sessions, query.Text, inTexts); err != nil {
+		return nil, err
+	}
 	return page, db.addDetails(ctx, page.Sessions)
 }
 
-func repositoryOf(id, name, path string) Repository {
+func repositoryOf(row *codingsqlite.ListSessionRowsRow) Repository {
+	id, name, path := deref(row.ProjectID), deref(row.ProjectName), deref(row.ProjectPath)
+	if id != "" && name == "" { // The name of the folder came back, and the project is gone.
+		name, path = deref(row.FolderName), deref(row.FolderPath)
+	}
 	if name == "" && id != "" {
 		name = "repository-" + id[:min(6, len(id))]
 	}
@@ -243,7 +261,7 @@ func (db *DB) allSessions(ctx context.Context) ([]Session, error) {
 		*session = Session{
 			ID: row.PublicID, Agent: agentlog.Agent(row.Agent), AgentVersion: deref(row.AgentVersion),
 			Title: oneLine(rows[i].Title), Branch: deref(rows[i].Branch),
-			Repository: repositoryOf(deref(rows[i].ProjectID), deref(rows[i].ProjectName), deref(rows[i].ProjectPath)),
+			Repository: repositoryOf(&rows[i]),
 			Machine:    Machine{ID: deref(row.Machine), Name: deref(rows[i].MachineName)},
 			StartedAt:  timeOf(deref(row.StartedAt)), LastActivity: timeOf(deref(row.LastActivityAt)),
 			Live:   isLive(row.LastActivityAt, now),

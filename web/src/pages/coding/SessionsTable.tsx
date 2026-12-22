@@ -4,8 +4,15 @@ import type { CodingSession, CodingSessionSort } from '../../api/coding';
 import { DateTime } from '../../components/ui/DateTime';
 import { formatDuration, formatTokens } from '../../utils/format';
 import { isTypingTarget } from '../traces/keyboard';
-import { AgentName, FactLine } from './parts';
-import { sessionPath, uncheckedText, UNTITLED_SESSION } from './words';
+import { AgentName, FactLine, MatchText } from './parts';
+import {
+  matchName,
+  matchPath,
+  plural,
+  sessionPath,
+  uncheckedText,
+  UNTITLED_SESSION,
+} from './words';
 
 const ROW_STEPS: Record<string, number> = { j: 1, k: -1 };
 const TH =
@@ -35,9 +42,12 @@ function dayName(time: string): string {
  * table. The duration column follows the order: the longest wait when the list is sorted by it.
  */
 export function SessionsTable({
+  q,
   sessions,
   sort,
 }: {
+  /** The text that the person searches for, or ''. */
+  q: string;
   sessions: CodingSession[];
   sort: CodingSessionSort;
 }) {
@@ -123,7 +133,12 @@ export function SessionsTable({
                   ))}
                 </tr>
               ) : null}
-              <SessionRow durationMs={duration(session)} longestMs={longest} session={session} />
+              <SessionRow
+                durationMs={duration(session)}
+                longestMs={longest}
+                q={q}
+                session={session}
+              />
             </Fragment>
           );
         })}
@@ -135,14 +150,17 @@ export function SessionsTable({
 function SessionRow({
   durationMs,
   longestMs,
+  q,
   session,
 }: {
   durationMs: number;
   longestMs: number;
+  q: string;
   session: CodingSession;
 }) {
   const navigate = useNavigate();
-  const path = sessionPath(session.id);
+  const { found } = session;
+  const path = found && q ? matchPath(session.id, found.best, q) : sessionPath(session.id);
   const fact = session.facts[0];
   const openRow = (event: MouseEvent<HTMLTableRowElement>) => {
     const onLink = (event.target as Element).closest('a, button') !== null;
@@ -184,6 +202,17 @@ function SessionRow({
             </span>
           )}
         </div>
+        {found ? (
+          <p className="m-0 mt-1 flex min-w-0 gap-x-2 text-xs text-fg-2">
+            <span className="max-w-[45%] shrink-0 truncate text-fg-3">
+              {found.total > 1 ? `${plural(found.total, 'place')}, ` : ''}
+              {matchName(found.best)}
+            </span>
+            <span className="truncate">
+              <MatchText match={found.best} />
+            </span>
+          </p>
+        ) : null}
         {fact ? (
           <div className="mt-1 md:hidden">
             <FactLine fact={fact} />

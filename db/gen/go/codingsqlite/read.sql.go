@@ -477,6 +477,7 @@ SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessi
        main.missing AS main_missing,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
        project.id AS project_id, project.name AS project_name, project.path AS project_path,
+       repositories.name AS folder_name, repositories.path AS folder_path,
        machines.name AS machine_name,
        CAST(coalesce(title.text, (
            SELECT substr(texts.text, 1, 2000) FROM requests
@@ -503,6 +504,8 @@ type ListSessionRowsRow struct {
 	ProjectID   *string
 	ProjectName *string
 	ProjectPath *string
+	FolderName  *string
+	FolderPath  *string
 	MachineName *string
 	Title       string
 	Branch      *string
@@ -553,6 +556,8 @@ func (q *Queries) ListSessionRows(ctx context.Context) ([]ListSessionRowsRow, er
 			&i.ProjectID,
 			&i.ProjectName,
 			&i.ProjectPath,
+			&i.FolderName,
+			&i.FolderPath,
 			&i.MachineName,
 			&i.Title,
 			&i.Branch,
@@ -829,6 +834,145 @@ func (q *Queries) RequestExists(ctx context.Context, arg RequestExistsParams) (i
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const searchSession = `-- name: SearchSession :many
+SELECT texts.source, texts.role, texts.n,
+       coalesce(steps.name, '') AS name, coalesce(steps.kind, '') AS kind, sources.subagent_id
+FROM sources
+CROSS JOIN texts ON texts.source = sources.id
+LEFT JOIN requests ON texts.role = 'prompt' AND requests.source = texts.source AND requests.number = texts.n
+LEFT JOIN steps ON texts.role <> 'prompt' AND steps.source = texts.source AND steps.seq = texts.n
+JOIN messages ON messages.id = coalesce(requests.message, steps.message)
+WHERE sources.session = ?1
+  AND texts.role IN ('prompt', 'input', 'output')
+  AND (instr(lower(texts.text), ?2) > 0
+       OR (texts.role = 'input' AND instr(lower(texts.text), CAST(?3 AS TEXT)) > 0))
+  AND (texts.role <> 'prompt' OR sources.subagent_id = '')
+  AND messages.counted_in IS NULL
+ORDER BY texts.at, texts.source, texts.n, texts.role
+`
+
+type SearchSessionParams struct {
+	Session int64
+	Plain   string
+	Escaped *string
+}
+
+type SearchSessionRow struct {
+	Source     int64
+	Role       string
+	N          int64
+	Name       string
+	Kind       string
+	SubagentID string
+}
+
+// The texts of one session that contain the text, as in SearchSessions.
+func (q *Queries) SearchSession(ctx context.Context, arg SearchSessionParams) ([]SearchSessionRow, error) {
+	rows, err := q.query(ctx, q.searchSessionStmt, searchSession, arg.Session, arg.Plain, arg.Escaped)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchSessionRow{}
+	for rows.Next() {
+		var i SearchSessionRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.Role,
+			&i.N,
+			&i.Name,
+			&i.Kind,
+			&i.SubagentID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchSessions = `-- name: SearchSessions :many
+SELECT sources.session, count(*) AS total, texts.source, texts.role, texts.n,
+       coalesce(steps.name, '') AS name, coalesce(steps.kind, '') AS kind, sources.subagent_id,
+       CAST(min(texts.at + CASE
+           WHEN texts.role = 'prompt' THEN 0
+           WHEN steps.kind = 'LLM' THEN 10000000000000000
+           ELSE 20000000000000000 END) AS INTEGER) AS best
+FROM texts
+CROSS JOIN sources ON sources.id = texts.source
+LEFT JOIN requests ON texts.role = 'prompt' AND requests.source = texts.source AND requests.number = texts.n
+LEFT JOIN steps ON texts.role <> 'prompt' AND steps.source = texts.source AND steps.seq = texts.n
+JOIN messages ON messages.id = coalesce(requests.message, steps.message)
+WHERE texts.role IN ('prompt', 'input', 'output')
+  AND (instr(lower(texts.text), ?1) > 0
+       OR (texts.role = 'input' AND instr(lower(texts.text), CAST(?2 AS TEXT)) > 0))
+  AND (texts.role <> 'prompt' OR sources.subagent_id = '')
+  AND messages.counted_in IS NULL
+GROUP BY sources.session
+`
+
+type SearchSessionsParams struct {
+	Plain   string
+	Escaped *string
+}
+
+type SearchSessionsRow struct {
+	Session    int64
+	Total      int64
+	Source     int64
+	Role       string
+	N          int64
+	Name       string
+	Kind       string
+	SubagentID string
+	Best       int64
+}
+
+// The sessions with a prompt, an answer, an input or an output that contains the text, with the
+// number of these texts and the best one: a prompt, else an answer, else the first one. SQLite
+// takes the columns without an aggregate from the row of min(). An inherited text counts in the
+// session that owns it. The arguments are in lower case. An input is mostly JSON, which has a
+// quote or a line end only in its escaped form; escaped is NULL when that is equal. CROSS JOIN reads the texts first, and looks up the rest
+// only for those that match.
+func (q *Queries) SearchSessions(ctx context.Context, arg SearchSessionsParams) ([]SearchSessionsRow, error) {
+	rows, err := q.query(ctx, q.searchSessionsStmt, searchSessions, arg.Plain, arg.Escaped)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchSessionsRow{}
+	for rows.Next() {
+		var i SearchSessionsRow
+		if err := rows.Scan(
+			&i.Session,
+			&i.Total,
+			&i.Source,
+			&i.Role,
+			&i.N,
+			&i.Name,
+			&i.Kind,
+			&i.SubagentID,
+			&i.Best,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const stepExists = `-- name: StepExists :one

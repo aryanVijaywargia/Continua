@@ -219,6 +219,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listExtensionUsesStmt, err = db.PrepareContext(ctx, listExtensionUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListExtensionUses: %w", err)
 	}
+	if q.listFoldersStmt, err = db.PrepareContext(ctx, listFolders); err != nil {
+		return nil, fmt.Errorf("error preparing query ListFolders: %w", err)
+	}
 	if q.listInvokedSkillsStmt, err = db.PrepareContext(ctx, listInvokedSkills); err != nil {
 		return nil, fmt.Errorf("error preparing query ListInvokedSkills: %w", err)
 	}
@@ -267,6 +270,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.longestCommandStmt, err = db.PrepareContext(ctx, longestCommand); err != nil {
 		return nil, fmt.Errorf("error preparing query LongestCommand: %w", err)
 	}
+	if q.moveAnswerStmt, err = db.PrepareContext(ctx, moveAnswer); err != nil {
+		return nil, fmt.Errorf("error preparing query MoveAnswer: %w", err)
+	}
+	if q.moveFoldersStmt, err = db.PrepareContext(ctx, moveFolders); err != nil {
+		return nil, fmt.Errorf("error preparing query MoveFolders: %w", err)
+	}
 	if q.nameMachineStmt, err = db.PrepareContext(ctx, nameMachine); err != nil {
 		return nil, fmt.Errorf("error preparing query NameMachine: %w", err)
 	}
@@ -293,6 +302,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.sameFirstMessageStmt, err = db.PrepareContext(ctx, sameFirstMessage); err != nil {
 		return nil, fmt.Errorf("error preparing query SameFirstMessage: %w", err)
+	}
+	if q.searchSessionStmt, err = db.PrepareContext(ctx, searchSession); err != nil {
+		return nil, fmt.Errorf("error preparing query SearchSession: %w", err)
+	}
+	if q.searchSessionsStmt, err = db.PrepareContext(ctx, searchSessions); err != nil {
+		return nil, fmt.Errorf("error preparing query SearchSessions: %w", err)
 	}
 	if q.setDecisionStmt, err = db.PrepareContext(ctx, setDecision); err != nil {
 		return nil, fmt.Errorf("error preparing query SetDecision: %w", err)
@@ -705,6 +720,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listExtensionUsesStmt: %w", cerr)
 		}
 	}
+	if q.listFoldersStmt != nil {
+		if cerr := q.listFoldersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listFoldersStmt: %w", cerr)
+		}
+	}
 	if q.listInvokedSkillsStmt != nil {
 		if cerr := q.listInvokedSkillsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listInvokedSkillsStmt: %w", cerr)
@@ -785,6 +805,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing longestCommandStmt: %w", cerr)
 		}
 	}
+	if q.moveAnswerStmt != nil {
+		if cerr := q.moveAnswerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing moveAnswerStmt: %w", cerr)
+		}
+	}
+	if q.moveFoldersStmt != nil {
+		if cerr := q.moveFoldersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing moveFoldersStmt: %w", cerr)
+		}
+	}
 	if q.nameMachineStmt != nil {
 		if cerr := q.nameMachineStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing nameMachineStmt: %w", cerr)
@@ -828,6 +858,16 @@ func (q *Queries) Close() error {
 	if q.sameFirstMessageStmt != nil {
 		if cerr := q.sameFirstMessageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing sameFirstMessageStmt: %w", cerr)
+		}
+	}
+	if q.searchSessionStmt != nil {
+		if cerr := q.searchSessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing searchSessionStmt: %w", cerr)
+		}
+	}
+	if q.searchSessionsStmt != nil {
+		if cerr := q.searchSessionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing searchSessionsStmt: %w", cerr)
 		}
 	}
 	if q.setDecisionStmt != nil {
@@ -1069,6 +1109,7 @@ type Queries struct {
 	listConsentsStmt             *sql.Stmt
 	listDeletedStmt              *sql.Stmt
 	listExtensionUsesStmt        *sql.Stmt
+	listFoldersStmt              *sql.Stmt
 	listInvokedSkillsStmt        *sql.Stmt
 	listListedStmt               *sql.Stmt
 	listModelsStmt               *sql.Stmt
@@ -1085,6 +1126,8 @@ type Queries struct {
 	listVersionsStmt             *sql.Stmt
 	listWrongOwnersStmt          *sql.Stmt
 	longestCommandStmt           *sql.Stmt
+	moveAnswerStmt               *sql.Stmt
+	moveFoldersStmt              *sql.Stmt
 	nameMachineStmt              *sql.Stmt
 	nameSkillOfPluginStmt        *sql.Stmt
 	projectOfStmt                *sql.Stmt
@@ -1094,6 +1137,8 @@ type Queries struct {
 	requestExistsStmt            *sql.Stmt
 	requestTotalsStmt            *sql.Stmt
 	sameFirstMessageStmt         *sql.Stmt
+	searchSessionStmt            *sql.Stmt
+	searchSessionsStmt           *sql.Stmt
 	setDecisionStmt              *sql.Stmt
 	setFollowedStmt              *sql.Stmt
 	setFollowsStmt               *sql.Stmt
@@ -1192,6 +1237,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listConsentsStmt:             q.listConsentsStmt,
 		listDeletedStmt:              q.listDeletedStmt,
 		listExtensionUsesStmt:        q.listExtensionUsesStmt,
+		listFoldersStmt:              q.listFoldersStmt,
 		listInvokedSkillsStmt:        q.listInvokedSkillsStmt,
 		listListedStmt:               q.listListedStmt,
 		listModelsStmt:               q.listModelsStmt,
@@ -1208,6 +1254,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listVersionsStmt:             q.listVersionsStmt,
 		listWrongOwnersStmt:          q.listWrongOwnersStmt,
 		longestCommandStmt:           q.longestCommandStmt,
+		moveAnswerStmt:               q.moveAnswerStmt,
+		moveFoldersStmt:              q.moveFoldersStmt,
 		nameMachineStmt:              q.nameMachineStmt,
 		nameSkillOfPluginStmt:        q.nameSkillOfPluginStmt,
 		projectOfStmt:                q.projectOfStmt,
@@ -1217,6 +1265,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		requestExistsStmt:            q.requestExistsStmt,
 		requestTotalsStmt:            q.requestTotalsStmt,
 		sameFirstMessageStmt:         q.sameFirstMessageStmt,
+		searchSessionStmt:            q.searchSessionStmt,
+		searchSessionsStmt:           q.searchSessionsStmt,
 		setDecisionStmt:              q.setDecisionStmt,
 		setFollowedStmt:              q.setFollowedStmt,
 		setFollowsStmt:               q.setFollowsStmt,

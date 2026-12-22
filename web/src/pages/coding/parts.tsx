@@ -5,6 +5,7 @@ import type {
   CodingFact,
   CodingFactKind,
   CodingFinding,
+  CodingMatch,
   CodingStep,
 } from '../../api/coding';
 import { AGENT_NAMES, factText, plural } from './words';
@@ -32,6 +33,22 @@ export function FactLine({ fact }: { fact: CodingFact }) {
       <span aria-hidden="true" className={`h-[7px] w-[7px] shrink-0 ${FACT_TONES[fact.kind]}`} />
       <span className="truncate">{text}</span>
     </span>
+  );
+}
+
+/** A found text with what is around it. */
+export function MatchText({ match }: { match: CodingMatch }) {
+  // The end of what is before it, so the found text itself is in view.
+  const letters = Array.from(match.before);
+  const before = letters.length > 24 ? `…${letters.slice(-24).join('')}` : match.before;
+  return (
+    <>
+      {before}
+      <mark className="bg-sel font-medium text-fg underline decoration-[var(--mark)] decoration-2 underline-offset-2">
+        {match.text}
+      </mark>
+      {match.after}
+    </>
   );
 }
 

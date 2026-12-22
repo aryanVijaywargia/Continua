@@ -8,6 +8,8 @@ import { formatBytes, formatDuration, formatTokens } from '../../../utils/format
 import { CheckResult } from '../parts';
 import { useCodingFindings, useCodingSteps, useCodingStepText } from '../queries';
 import { findingPath, markText, plural, sessionPath } from '../words';
+import { findInInput, findPlace } from './findPlace';
+import { FoundText } from './FoundText';
 import type { StepSelection } from './selection';
 
 export interface ProblemPosition {
@@ -20,12 +22,15 @@ export interface ProblemPosition {
 
 /** Everything about the open step: what the log says, what the output shows, and both texts. */
 export function StepInspector({
+  found,
   onClose,
   problems,
   requestId,
   selection,
   session,
 }: {
+  /** The text that the person searches for, or ''. */
+  found: string;
   onClose: () => void;
   problems: ProblemPosition;
   requestId?: string;
@@ -41,9 +46,7 @@ export function StepInspector({
   const { fetchNextPage, hasNextPage, isFetching } = stepsQuery;
   // The list of the step can be closed, and then only this gets the page that has it.
   const isLater =
-    hasNextPage &&
-    !stepsQuery.isFetchNextPageError &&
-    (steps.at(-1)?.seq ?? 0) < selection.seq;
+    hasNextPage && !stepsQuery.isFetchNextPageError && (steps.at(-1)?.seq ?? 0) < selection.seq;
   useEffect(() => {
     if (isLater && !isFetching) void fetchNextPage({ cancelRefetch: false });
   }, [fetchNextPage, isFetching, isLater]);
@@ -74,7 +77,7 @@ export function StepInspector({
         </IconButton>
       </div>
       {step ? (
-        <StepBody key={step.id} session={session} step={step} />
+        <StepBody key={step.id} found={found} session={session} step={step} />
       ) : (
         <p className="m-0 px-4 py-5 text-[13px] text-fg-2">
           {stepsQuery.isPending || isLater
@@ -110,8 +113,17 @@ function IconButton({
   );
 }
 
-function StepBody({ session, step }: { session: CodingSession; step: CodingStep }) {
+function StepBody({
+  found,
+  session,
+  step,
+}: {
+  found: string;
+  session: CodingSession;
+  step: CodingStep;
+}) {
   const textQuery = useCodingStepText(step);
+  const input = textQuery.data && shownInput(textQuery.data.input, found);
   const tokens = step.tokens;
   const facts: Array<readonly [string, ReactNode]> = [
     ['Started', <DateTime key="started" value={step.started_at} />],
@@ -154,15 +166,18 @@ function StepBody({ session, step }: { session: CodingSession; step: CodingStep 
         </p>
       ) : textQuery.data ? (
         <>
-          {step.has_input ? (
+          {step.has_input && input ? (
             <TextBlock
-              label={step.title && isCommand(textQuery.data.input) ? 'Command' : 'Input'}
-              text={commandOf(textQuery.data.input)}
+              found={found}
+              isRawInput={!input.isCommand}
+              label={step.title && input.isCommand ? 'Command' : 'Input'}
+              text={input.text}
             />
           ) : null}
           {step.kind === 'COMPACTION' ? null : (
             <TextBlock
               evidence={step.check?.evidence}
+              found={found}
               label={step.kind === 'LLM' ? 'Text' : 'Output'}
               text={textQuery.data.output}
             />
@@ -208,7 +223,8 @@ function CheckExplained({
           to={findingPath(finding.id)}
           className="mt-1.5 inline-block text-xs font-medium text-accent hover:underline"
         >
-          {plural(finding.unmarked_failures?.unmarked ?? 0, 'time')} in {finding.repository.name}: see what to change
+          {plural(finding.unmarked_failures?.unmarked ?? 0, 'time')} in {finding.repository.name}:
+          see what to change
         </Link>
       ) : null}
     </div>
@@ -225,12 +241,16 @@ function readCommand(text: CodingText): string | null {
   }
 }
 
-const isCommand = (text: CodingText) => readCommand(text) !== null;
-
-/** The input of a shell call without the JSON around the command. */
-function commandOf(text: CodingText): CodingText {
-  const command = readCommand(text);
-  return command === null ? text : { ...text, text: command };
+/**
+ * The input of a shell call without the JSON around the command, unless the text that the person
+ * searches for is only in the rest of it.
+ */
+function shownInput(input: CodingText, found: string): { isCommand: boolean; text: CodingText } {
+  const command = readCommand(input);
+  if (command === null || (!findPlace(command, found) && findInInput(input.text ?? '', found))) {
+    return { isCommand: false, text: input };
+  }
+  return { isCommand: true, text: { ...input, text: command } };
 }
 
 const NO_TEXT: Record<Exclude<CodingText['state'], 'stored'>, string> = {
@@ -241,14 +261,20 @@ const NO_TEXT: Record<Exclude<CodingText['state'], 'stored'>, string> = {
 
 function TextBlock({
   evidence,
+  found,
+  isRawInput = false,
   label,
   text,
 }: {
   evidence?: string;
+  found: string;
+  /** True for an input as the history has it, which is mostly JSON. */
+  isRawInput?: boolean;
   label: string;
   text: CodingText;
 }) {
   const content = text.text ?? '';
+  const place = isRawInput ? findInInput(content, found) : findPlace(content, found);
   return (
     <div className="mt-4">
       <div className="mb-1 flex items-center gap-2 text-xs text-fg-3">
@@ -260,14 +286,24 @@ function TextBlock({
         {text.cut ? <span>cut from {formatBytes(text.original_bytes)}</span> : null}
       </div>
       {text.state === 'stored' ? (
-        <pre className="m-0 max-h-[420px] overflow-auto whitespace-pre-wrap break-words rounded-[3px] bg-code px-3 py-2.5 font-mono text-xs leading-[18px] text-fg">
-          <Highlighted part={evidence} text={content} />
+        <pre className="relative m-0 max-h-[420px] overflow-auto whitespace-pre-wrap break-words rounded-[3px] bg-code px-3 py-2.5 font-mono text-xs leading-[18px] text-fg">
+          {place ? (
+            <FoundText place={place} scrollTo={scrollBlockTo} text={content} />
+          ) : (
+            <Highlighted part={evidence} text={content} />
+          )}
         </pre>
       ) : (
         <p className="m-0 text-[13px] text-fg-2">{NO_TEXT[text.state]}</p>
       )}
     </div>
   );
+}
+
+/** Scrolls only the block of the text, not the page. */
+function scrollBlockTo(mark: HTMLElement) {
+  const block = mark.offsetParent;
+  if (block) block.scrollTop = mark.offsetTop - block.clientHeight / 3;
 }
 
 /** Marks the line that shows the failure. */

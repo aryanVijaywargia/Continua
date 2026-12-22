@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
@@ -28,9 +30,16 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 	}
 }
 
+// realTempDir has no link in its path, as on a Mac.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	return root
+}
+
 func TestProjectFolder(t *testing.T) {
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
+	home := filepath.Join(realTempDir(t), "home")
 	t.Setenv("HOME", home)
 	writeTree(t, home, map[string]string{
 		".git/":         "", // The settings of the user are in a repository.
@@ -61,7 +70,6 @@ func TestProjectFolder(t *testing.T) {
 		"shop/lib/src": "shop/lib",
 		"bare-main":    "bare.git",
 		"hidden/main":  "hidden",
-		"moved":        "moved",
 		"broken":       "broken",
 		"notes":        "notes",
 	} {
@@ -74,10 +82,44 @@ func TestProjectFolder(t *testing.T) {
 		assert.Empty(t, project, folder)
 		assert.True(t, there, folder)
 	}
-	gone := filepath.Join(home, "shop/old/part")
-	project, there := projectFolder(gone)
-	assert.Equal(t, gone, project)
+	require.NoError(t, os.Symlink(filepath.Join(home, "shop"), filepath.Join(home, "link")))
+	require.NoError(t, os.Symlink(home, filepath.Join(home, "..", "other-home")))
+	t.Setenv("HOME", filepath.Join(home, "..", "other-home"))
+	for folder, want := range map[string]string{
+		home + "/link/web": home + "/shop", home + "/shop/": home + "/shop", home + "/notes": home + "/notes", home: "",
+	} {
+		project, there := projectFolder(folder)
+		assert.Equal(t, want, project, folder)
+		assert.True(t, there, folder)
+	}
+	// The files do not say it: the folder is gone, or the repository of the worktree is.
+	for _, folder := range []string{home + "/shop/old/part", home + "/moved", home + "/shop/web/src/a-file", "shop"} {
+		project, there := projectFolder(folder)
+		assert.Equal(t, folder, project)
+		assert.False(t, there, folder)
+	}
+}
+
+func TestFolders_DoNotWaitForASlowDisk(t *testing.T) {
+	var f folders
+	slow := &look{at: time.Now(), done: make(chan struct{})}
+	f.looks = map[string]*look{"/slow": slow}
+	started := time.Now()
+	project, there := f.projectOf("/slow")
+	assert.Equal(t, "/slow", project)
 	assert.False(t, there)
+	assert.GreaterOrEqual(t, time.Since(started), lookFor-10*time.Millisecond)
+
+	// It does not wait again, and takes the answer when it comes.
+	started = time.Now()
+	_, there = f.projectOf("/slow")
+	assert.False(t, there)
+	assert.Less(t, time.Since(started), lookFor/2)
+	slow.project, slow.there = "/project", true
+	close(slow.done)
+	project, there = f.projectOf("/slow")
+	assert.Equal(t, "/project", project)
+	assert.True(t, there)
 }
 
 func storeIn(t *testing.T, db *DB, id, folder string, at time.Time) {
@@ -97,7 +139,7 @@ func projectsOf(t *testing.T, db *DB) map[string]string {
 }
 
 func TestSessions_OfAProject(t *testing.T) {
-	db, ctx, root := openTestDB(t), context.Background(), t.TempDir()
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	writeTree(t, root, map[string]string{
 		"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop/web/": "", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix",
@@ -131,11 +173,23 @@ func TestSessions_OfAProject(t *testing.T) {
 	// A folder that is gone stays in the project that it had, and one that was never seen is
 	// its own.
 	require.NoError(t, os.RemoveAll(shop+"-fix"))
+	db.folders = folders{}
 	storeIn(t, db, "later", shop+"-fix", start.Add(5*time.Minute))
 	storeIn(t, db, "never", shop+"-other", start.Add(6*time.Minute))
 	projects := projectsOf(t, db)
 	assert.Equal(t, shop, projects["later"])
 	assert.Equal(t, shop+"-other", projects["never"])
+
+	// Text that was hidden comes back from the histories, also without the folders.
+	require.NoError(t, os.RemoveAll(shop))
+	db.folders = folders{}
+	require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error { return q.HideRepositories(ctx) }))
+	storeIn(t, db, "later", shop+"-fix", start.Add(5*time.Minute))
+	assert.Equal(t, shop+"-fix", projectsOf(t, db)["later"])
+	storeIn(t, db, "web", shop+"/web", start)
+	projects = projectsOf(t, db)
+	assert.Equal(t, shop, projects["later"])
+	assert.Equal(t, shop, projects["web"])
 
 	// The name of the project goes with the last session of any of its folders.
 	for _, id := range []string{"main", "fix", "later"} {
@@ -143,9 +197,64 @@ func TestSessions_OfAProject(t *testing.T) {
 	}
 	assert.Equal(t, shop, projectsOf(t, db)["web"])
 	require.NoError(t, db.DeleteSession(ctx, "web"))
-	var left int
-	require.NoError(t, db.file.ReadDB().QueryRowContext(ctx, `SELECT count(*) FROM repositories WHERE path LIKE ?`, shop+"%").Scan(&left))
-	assert.Equal(t, 1, left, "only the folder that was never seen")
+	for _, folder := range []string{shop, shop + "/web", shop + "-fix"} {
+		_, err := db.q.ProjectOf(ctx, repositoryID(folder))
+		require.ErrorIs(t, err, sql.ErrNoRows, folder)
+	}
+}
+
+// A repository can become a part of another one, and its folders go with it.
+func TestSessions_AProjectThatMoves(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	writeTree(t, root, map[string]string{"mono/shop/web/": ""})
+	mono := filepath.Join(root, "mono")
+	storeIn(t, db, "web", mono+"/shop/web", start)
+	assert.Equal(t, map[string]string{"web": mono + "/shop/web"}, projectsOf(t, db))
+
+	writeTree(t, root, map[string]string{"mono/shop/.git/": ""})
+	db.folders = folders{}
+	require.NoError(t, db.FindProjects(ctx))
+	assert.Equal(t, map[string]string{"web": mono + "/shop"}, projectsOf(t, db))
+
+	require.NoError(t, os.Rename(mono+"/shop/.git", mono+"/.git"))
+	db.folders = folders{}
+	storeIn(t, db, "shop", mono+"/shop", start.Add(time.Minute))
+	assert.Equal(t, map[string]string{"web": mono, "shop": mono}, projectsOf(t, db))
+	require.NoError(t, db.DeleteSession(ctx, "shop"))
+	assert.Equal(t, map[string]string{"web": mono}, projectsOf(t, db))
+
+	t.Setenv("HOME", mono)
+	db.folders = folders{}
+	require.NoError(t, db.FindProjects(ctx))
+	assert.Equal(t, map[string]string{"web": mono + "/shop/web"}, projectsOf(t, db), "what is in the home folder is no part of it")
+}
+
+// What the user said about a finding stays when its folder becomes a part of a project.
+func TestFindings_OfAFolderThatGetsAProject(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	writeTree(t, root, map[string]string{"shop/web/": ""})
+	for i := range 3 {
+		h := doing(9-i, "a", "make migrate", "make seed", "make serve")
+		h.Folder = filepath.Join(root, "shop/web")
+		store(t, db, mainFile(fmt.Sprintf("s%d", i)), &h.Batch)
+	}
+	before := theFinding(t, db, FindingRepeated)
+	_, err := db.Decide(ctx, before.ID, &Decision{State: DecisionRejected, Reason: "I like to type"})
+	require.NoError(t, err)
+
+	writeTree(t, root, map[string]string{"shop/.git/": ""})
+	db.folders = folders{}
+	require.NoError(t, db.FindProjects(ctx))
+	after := theFinding(t, db, FindingRepeated)
+	assert.NotEqual(t, before.ID, after.ID)
+	assert.Equal(t, DecisionRejected, after.Decision.State)
+	assert.Equal(t, "I like to type", after.Decision.Reason)
+	reviewed, err := db.Review(ctx, after.ID, Review{Verdict: "right"})
+	require.NoError(t, err)
+	assert.Equal(t, DecisionRejected, reviewed.Decision.State)
+	answers, err := db.q.ListAnswers(ctx)
+	require.NoError(t, err)
+	assert.Len(t, answers, 1, "it moved to the new id")
 }
 
 func TestSessions_OfAPeriod(t *testing.T) {

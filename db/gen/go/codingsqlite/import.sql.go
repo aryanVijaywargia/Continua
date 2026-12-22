@@ -671,6 +671,38 @@ func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) (Sou
 	return i, err
 }
 
+const listFolders = `-- name: ListFolders :many
+SELECT id, name, path, project FROM repositories WHERE path IS NOT NULL ORDER BY id
+`
+
+func (q *Queries) ListFolders(ctx context.Context) ([]Repository, error) {
+	rows, err := q.query(ctx, q.listFoldersStmt, listFolders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Repository{}
+	for rows.Next() {
+		var i Repository
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Path,
+			&i.Project,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSources = `-- name: ListSources :many
 SELECT sources.id, sources.file_key, sources.missing FROM sources
 JOIN sessions ON sessions.id = sources.session
@@ -704,6 +736,20 @@ func (q *Queries) ListSources(ctx context.Context, agent string) ([]ListSourcesR
 		return nil, err
 	}
 	return items, nil
+}
+
+const moveFolders = `-- name: MoveFolders :exec
+UPDATE repositories SET project = ?1 WHERE project = ?2
+`
+
+type MoveFoldersParams struct {
+	Project *string
+	Before  *string
+}
+
+func (q *Queries) MoveFolders(ctx context.Context, arg MoveFoldersParams) error {
+	_, err := q.exec(ctx, q.moveFoldersStmt, moveFolders, arg.Project, arg.Before)
+	return err
 }
 
 const nameSkillOfPlugin = `-- name: NameSkillOfPlugin :exec

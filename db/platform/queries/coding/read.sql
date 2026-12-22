@@ -5,6 +5,7 @@ SELECT sqlc.embed(sessions),
        main.missing AS main_missing,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
        project.id AS project_id, project.name AS project_name, project.path AS project_path,
+       repositories.name AS folder_name, repositories.path AS folder_path,
        machines.name AS machine_name,
        CAST(coalesce(title.text, (
            SELECT substr(texts.text, 1, 2000) FROM requests
@@ -222,3 +223,45 @@ ORDER BY sessions DESC;
 
 -- name: CountSessions :one
 SELECT count(*) FROM sessions;
+
+-- name: SearchSessions :many
+-- The sessions with a prompt, an answer, an input or an output that contains the text, with the
+-- number of these texts and the best one: a prompt, else an answer, else the first one. SQLite
+-- takes the columns without an aggregate from the row of min(). An inherited text counts in the
+-- session that owns it. The arguments are in lower case. An input is mostly JSON, which has a
+-- quote or a line end only in its escaped form; escaped is NULL when that is equal. CROSS JOIN reads the texts first, and looks up the rest
+-- only for those that match.
+SELECT sources.session, count(*) AS total, texts.source, texts.role, texts.n,
+       coalesce(steps.name, '') AS name, coalesce(steps.kind, '') AS kind, sources.subagent_id,
+       CAST(min(texts.at + CASE
+           WHEN texts.role = 'prompt' THEN 0
+           WHEN steps.kind = 'LLM' THEN 10000000000000000
+           ELSE 20000000000000000 END) AS INTEGER) AS best
+FROM texts
+CROSS JOIN sources ON sources.id = texts.source
+LEFT JOIN requests ON texts.role = 'prompt' AND requests.source = texts.source AND requests.number = texts.n
+LEFT JOIN steps ON texts.role <> 'prompt' AND steps.source = texts.source AND steps.seq = texts.n
+JOIN messages ON messages.id = coalesce(requests.message, steps.message)
+WHERE texts.role IN ('prompt', 'input', 'output')
+  AND (instr(lower(texts.text), sqlc.arg(plain)) > 0
+       OR (texts.role = 'input' AND instr(lower(texts.text), CAST(sqlc.narg(escaped) AS TEXT)) > 0))
+  AND (texts.role <> 'prompt' OR sources.subagent_id = '')
+  AND messages.counted_in IS NULL
+GROUP BY sources.session;
+
+-- name: SearchSession :many
+-- The texts of one session that contain the text, as in SearchSessions.
+SELECT texts.source, texts.role, texts.n,
+       coalesce(steps.name, '') AS name, coalesce(steps.kind, '') AS kind, sources.subagent_id
+FROM sources
+CROSS JOIN texts ON texts.source = sources.id
+LEFT JOIN requests ON texts.role = 'prompt' AND requests.source = texts.source AND requests.number = texts.n
+LEFT JOIN steps ON texts.role <> 'prompt' AND steps.source = texts.source AND steps.seq = texts.n
+JOIN messages ON messages.id = coalesce(requests.message, steps.message)
+WHERE sources.session = sqlc.arg(session)
+  AND texts.role IN ('prompt', 'input', 'output')
+  AND (instr(lower(texts.text), sqlc.arg(plain)) > 0
+       OR (texts.role = 'input' AND instr(lower(texts.text), CAST(sqlc.narg(escaped) AS TEXT)) > 0))
+  AND (texts.role <> 'prompt' OR sources.subagent_id = '')
+  AND messages.counted_in IS NULL
+ORDER BY texts.at, texts.source, texts.n, texts.role;

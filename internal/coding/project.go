@@ -1,12 +1,14 @@
 package coding
 
 import (
-	"cmp"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 )
 
 var (
@@ -28,64 +30,171 @@ func repositoryFolder(folder string) string {
 	return folder
 }
 
+const (
+	// lookFor is how long an import waits for the file system to say what a folder is. A disk
+	// of the network that is away can keep it for minutes.
+	lookFor = 500 * time.Millisecond
+	// lookAgain is how long the answer is good.
+	lookAgain = time.Minute
+)
+
+// folders remembers which project each folder belongs to.
+type folders struct {
+	mu    sync.Mutex
+	looks map[string]*look
+}
+
+type look struct {
+	at   time.Time
+	done chan struct{}
+	// project and there are set when done is closed.
+	project string
+	there   bool
+}
+
+// projectOf is projectFolder that does not wait for long: without an answer the folder counts
+// as one that is not there.
+func (f *folders) projectOf(folder string) (project string, there bool) {
+	f.mu.Lock()
+	l := f.looks[folder]
+	if l == nil || l.finished() && time.Since(l.at) > lookAgain {
+		l = &look{at: time.Now(), done: make(chan struct{})}
+		if f.looks == nil {
+			f.looks = map[string]*look{}
+		}
+		f.looks[folder] = l
+		go func() {
+			defer close(l.done)
+			l.project, l.there = projectFolder(folder)
+		}()
+	}
+	f.mu.Unlock()
+	timer := time.NewTimer(time.Until(l.at.Add(lookFor)))
+	defer timer.Stop()
+	select {
+	case <-l.done:
+		return l.project, l.there
+	case <-timer.C:
+	}
+	if l.finished() { // Both were ready.
+		return l.project, l.there
+	}
+	return folder, false
+}
+
+func (l *look) finished() bool {
+	select {
+	case <-l.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // projectFolder returns the folder that stands for the project of a folder: the main copy of
 // the Git repository that it is in, else the folder itself, and "" for a home folder, where a
-// session is about no project. It reports false when the folder is not on this machine any
-// more, and then says only what the path does.
+// session is about no project. It reports false when the files do not say it: the folder, or the
+// repository that it is a worktree of, is not on this machine any more.
 func projectFolder(folder string) (project string, there bool) {
+	if !filepath.IsAbs(folder) {
+		return folder, false
+	}
+	folder = filepath.Clean(folder)
 	if isHome(folder) {
 		return "", true
 	}
-	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+	target, err := filepath.EvalSymlinks(folder)
+	if err != nil {
 		return folder, false
+	}
+	if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		return folder, false
+	}
+	if isHome(target) {
+		return "", true
 	}
 	// A home folder can be a repository too, of settings, and the projects in it are no part of
 	// that one.
-	for at := folder; !isHome(at) && at != filepath.Dir(at); at = filepath.Dir(at) {
+	for at := target; !isHome(at) && at != filepath.Dir(at); at = filepath.Dir(at) {
 		info, err := os.Stat(filepath.Join(at, ".git"))
-		if err != nil {
+		switch {
+		case os.IsNotExist(err):
 			continue
-		}
-		if info.IsDir() {
+		case err != nil:
+			return folder, false
+		case info.IsDir():
 			return at, true
+		default:
+			return mainCopy(at)
 		}
-		return cmp.Or(mainCopy(at), at), true
 	}
-	return folder, true
+	return target, true
 }
 
 func isHome(folder string) bool {
 	folder = path.Clean(folder)
+	if folder == "/" || homeFolder.MatchString(folder) {
+		return true
+	}
 	home, err := os.UserHomeDir()
-	return folder == "/" || homeFolder.MatchString(folder) || err == nil && folder == filepath.Clean(home)
+	if err != nil {
+		return false
+	}
+	if folder == filepath.Clean(home) {
+		return true
+	}
+	target, err := filepath.EvalSymlinks(home)
+	return err == nil && folder == target
 }
 
-// mainCopy returns the folder of the repository that this one is a worktree of, or "" when it is
-// none. A worktree has a file .git that names its part of the repository, and that part names
-// the whole. A submodule has such a file too, but its part is a repository of its own.
-func mainCopy(folder string) string {
-	link, err := os.ReadFile(filepath.Join(folder, ".git"))
-	if err != nil {
-		return ""
-	}
-	part, ok := strings.CutPrefix(strings.TrimSpace(string(link)), "gitdir:")
+// mainCopy returns the repository that this folder is a worktree of. A worktree has a file .git
+// that names its part of the repository, and that part names the whole. A submodule has such a
+// file too, but its part is a repository of its own. It reports false when that part is gone.
+func mainCopy(folder string) (project string, there bool) {
+	link, _ := readShort(filepath.Join(folder, ".git"))
+	part, ok := strings.CutPrefix(link, "gitdir:")
 	if !ok {
-		return ""
+		return folder, true
 	}
 	part = within(folder, strings.TrimSpace(part))
-	common, err := os.ReadFile(filepath.Join(part, "commondir"))
-	if err != nil {
-		return ""
+	if _, err := os.Stat(part); err != nil {
+		return folder, false
 	}
-	whole := within(part, strings.TrimSpace(string(common)))
+	common, err := readShort(filepath.Join(part, "commondir"))
+	if err != nil {
+		return folder, os.IsNotExist(err)
+	}
+	whole, err := filepath.EvalSymlinks(within(part, common))
+	if err != nil {
+		return folder, false
+	}
 	main := whole
 	if strings.HasPrefix(filepath.Base(whole), ".") { // .git, or a bare one that is hidden, such as .bare.
 		main = filepath.Dir(whole)
 	}
-	if info, err := os.Stat(main); err != nil || !info.IsDir() || isHome(main) {
-		return ""
+	if isHome(main) {
+		return folder, true
 	}
-	return main
+	return main, true
+}
+
+// readShort reads a file that Git writes with one path. What has the name can be anything, also
+// a pipe that never ends.
+func readShort(name string) (string, error) {
+	info, err := os.Stat(name)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", os.ErrInvalid
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	text, err := io.ReadAll(io.LimitReader(f, 8<<10))
+	return strings.TrimSpace(string(text)), err
 }
 
 // within returns a path that is relative to a folder, or absolute.

@@ -2871,6 +2871,41 @@ class CodingStepRef(BaseModel):
     seq: int
 
 
+class In(Enum):
+    prompt = "prompt"
+    answer = "answer"
+    input = "input"
+    output = "output"
+
+
+class CodingMatch(BaseModel):
+    """
+    One prompt, answer, input or output that contains the text of a search, with the first place in it
+    """
+
+    in_: In = Field(..., alias="in")
+    name: str | None = Field(
+        None, description="The tool, or the model of an answer; absent for a prompt"
+    )
+    request_number: int | None = Field(
+        None, description="The request of a prompt; absent for a step"
+    )
+    step: CodingStepRef | None = None
+    before: str = Field(
+        ...,
+        description="What is before the text, in one line. Private text, like the next two.",
+    )
+    text: str = Field(
+        ..., description="The text that was searched for, as it is written here"
+    )
+    after: str
+
+
+class CodingMatchList(BaseModel):
+    matches: list[CodingMatch] = Field(..., description="In the order of time")
+    total: int = Field(..., description="How many there are, also after the limit")
+
+
 class CodingSessionLink(BaseModel):
     session_id: str
     title: str | None = Field(None, description="Private text")
@@ -3917,73 +3952,18 @@ class CodingFact(BaseModel):
     step: CodingStepRef | None = None
 
 
-class CodingSession(BaseModel):
+class CodingFound(BaseModel):
     """
-    One session. Its numbers and facts have the work of its subagents in them, unless a
-    field says otherwise, and leave out what the session inherited: the copies at its start
-    count in the session that owns them. So the sum over all sessions counts nothing twice.
+    Where the text of a search is in a session. Only in a list that was asked for with `q`,
+    and absent for a session that has the text only in its title, repository, branch or id.
 
     """
 
-    id: str = Field(
+    total: int = Field(
         ...,
-        description="The name of the history file. The id inside its records can be another one.",
+        description="How many prompts, answers, inputs and outputs contain the text",
     )
-    agent: CodingAgentId
-    agent_version: str | None = Field(
-        None, description="The newest agent version in the session"
-    )
-    title: str | None = Field(
-        None,
-        description="The task: the title that the agent or the user gave, else the first prompt in one\nline. Private text, and absent when the session has neither.\n",
-    )
-    repository: CodingRepository
-    machine: CodingMachine
-    branch: str | None = Field(None, description="Private text")
-    started_at: AwareDatetime = Field(
-        ..., description="The first record that is not inherited"
-    )
-    last_activity_at: AwareDatetime
-    live: bool = Field(
-        ..., description="True when the history file changed in the last 2 minutes"
-    )
-    length_ms: int = Field(
-        ...,
-        description="How long the main agent worked: the lengths of the requests together. The time\nbetween an answer and the next prompt does not count, and subagents add nothing,\nbecause they work while the main agent waits.\n",
-    )
-    longest_wait_ms: int | None = Field(
-        None,
-        description="The longest time that one command took until it returned. Absent without a command.",
-    )
-    tokens: CodingTokens
-    request_count: int = Field(..., description="The prompts of the user")
-    step_count: int = Field(
-        ..., description="The steps of the main agent and its subagents"
-    )
-    subagent_count: int
-    models: list[str]
-    facts: list[CodingFact] = Field(
-        ...,
-        description="What is worth a look, the most important first. A list shows the first one.",
-    )
-    continued_from: CodingSessionLink | None = None
-    numbers_checked: bool = Field(
-        ...,
-        description="False when the session has an agent version that the reader was not checked with, so\nits numbers can be wrong\n",
-    )
-    source_missing: bool | None = Field(
-        None,
-        description="True when the agent's own main history file is gone. What Continua has read of it\nstays.\n",
-    )
-
-
-class CodingSessionList(BaseModel):
-    sessions: list[CodingSession]
-    total: int = Field(..., description="How many sessions match the filters")
-    facets: Facets = Field(
-        ...,
-        description="The values of each filter with their number of sessions. A filter's own values are\ncounted without that filter, so the other choices stay visible.\n",
-    )
+    best: CodingMatch
 
 
 class CodingRequest(BaseModel):
@@ -4327,6 +4307,76 @@ class PolicyError(BaseModel):
     code: str
     message: str
     detail: PolicyErrorDetail | None = None
+
+
+class CodingSession(BaseModel):
+    """
+    One session. Its numbers and facts have the work of its subagents in them, unless a
+    field says otherwise, and leave out what the session inherited: the copies at its start
+    count in the session that owns them. So the sum over all sessions counts nothing twice.
+
+    """
+
+    id: str = Field(
+        ...,
+        description="The name of the history file. The id inside its records can be another one.",
+    )
+    agent: CodingAgentId
+    agent_version: str | None = Field(
+        None, description="The newest agent version in the session"
+    )
+    title: str | None = Field(
+        None,
+        description="The task: the title that the agent or the user gave, else the first prompt in one\nline. Private text, and absent when the session has neither.\n",
+    )
+    repository: CodingRepository
+    machine: CodingMachine
+    branch: str | None = Field(None, description="Private text")
+    started_at: AwareDatetime = Field(
+        ..., description="The first record that is not inherited"
+    )
+    last_activity_at: AwareDatetime
+    live: bool = Field(
+        ..., description="True when the history file changed in the last 2 minutes"
+    )
+    length_ms: int = Field(
+        ...,
+        description="How long the main agent worked: the lengths of the requests together. The time\nbetween an answer and the next prompt does not count, and subagents add nothing,\nbecause they work while the main agent waits.\n",
+    )
+    longest_wait_ms: int | None = Field(
+        None,
+        description="The longest time that one command took until it returned. Absent without a command.",
+    )
+    tokens: CodingTokens
+    request_count: int = Field(..., description="The prompts of the user")
+    step_count: int = Field(
+        ..., description="The steps of the main agent and its subagents"
+    )
+    subagent_count: int
+    models: list[str]
+    facts: list[CodingFact] = Field(
+        ...,
+        description="What is worth a look, the most important first. A list shows the first one.",
+    )
+    continued_from: CodingSessionLink | None = None
+    numbers_checked: bool = Field(
+        ...,
+        description="False when the session has an agent version that the reader was not checked with, so\nits numbers can be wrong\n",
+    )
+    source_missing: bool | None = Field(
+        None,
+        description="True when the agent's own main history file is gone. What Continua has read of it\nstays.\n",
+    )
+    found: CodingFound | None = None
+
+
+class CodingSessionList(BaseModel):
+    sessions: list[CodingSession]
+    total: int = Field(..., description="How many sessions match the filters")
+    facets: Facets = Field(
+        ...,
+        description="The values of each filter with their number of sessions. A filter's own values are\ncounted without that filter, so the other choices stay visible.\n",
+    )
 
 
 class CodingSessionDetail(BaseModel):

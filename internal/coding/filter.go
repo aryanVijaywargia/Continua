@@ -23,7 +23,7 @@ type Filter struct {
 	Agents   []agentlog.Agent
 	Machines []string
 	// From is the first moment of the period, and To the first one after it. A session is in the
-	// period when one of its own steps started in it.
+	// period when it started in it, or one of its own steps did.
 	From, To time.Time
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -80,6 +81,21 @@ func TestCodingSessions(t *testing.T) {
 	require.Len(t, session.Facts, 1)
 	assert.Equal(t, CodingFactKindUnmarkedFailures, session.Facts[0].Kind)
 	assert.Empty(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions?q=other").Sessions)
+
+	assert.Nil(t, session.Found)
+	found := getCoding[CodingSessionList](t, router, "/api/coding/sessions?q=GO+test").Sessions[0].Found
+	require.NotNil(t, found)
+	matches := getCoding[CodingMatchList](t, router, "/api/coding/sessions/s1/matches?q=GO+test")
+	assert.Equal(t, CodingMatchList{Matches: []CodingMatch{found.Best}, Total: found.Total}, matches)
+	assert.Equal(t, CodingMatch{In: Input, Name: present("Bash"), Step: found.Best.Step, Text: "go test", After: " ./..."}, found.Best)
+	assert.Equal(t, "s1", found.Best.Step.SessionId)
+	prompts := getCoding[CodingMatchList](t, router, "/api/coding/sessions/s1/matches?q=fix").Matches
+	assert.Equal(t, []CodingMatch{{In: Prompt, RequestNumber: present(1), Text: "Fix", After: " the <cart>"}}, prompts)
+	long := strings.Repeat("a", 201)
+	for _, target := range []string{"/s1/matches?q=", "/s1/matches?q=" + long, "?q=" + long} {
+		assert.Equal(t, http.StatusBadRequest, codingRequestTo(router, http.MethodGet, "/api/coding/sessions"+target, "").Code)
+	}
+	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, "/api/coding/sessions/gone/matches?q=a", "").Code)
 
 	detail := getCoding[CodingSessionDetail](t, router, "/api/coding/sessions/s1")
 	require.Len(t, detail.Requests, 1)

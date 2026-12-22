@@ -297,6 +297,20 @@ func (q *Queries) ListTypedRequests(ctx context.Context) ([]ListTypedRequestsRow
 	return items, nil
 }
 
+const moveAnswer = `-- name: MoveAnswer :exec
+UPDATE finding_answers SET finding = ?1 WHERE finding = ?2
+`
+
+type MoveAnswerParams struct {
+	Finding string
+	Before  string
+}
+
+func (q *Queries) MoveAnswer(ctx context.Context, arg MoveAnswerParams) error {
+	_, err := q.exec(ctx, q.moveAnswerStmt, moveAnswer, arg.Finding, arg.Before)
+	return err
+}
+
 const setDecision = `-- name: SetDecision :exec
 INSERT INTO finding_answers (finding, kind, state, reason, skill, decided_at) VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (finding) DO UPDATE

@@ -20,6 +20,13 @@ type FindingAnswer struct {
 	ReviewReason *string
 }
 
+type Repository struct {
+	ID      string
+	Name    *string
+	Path    *string
+	Project *string
+}
+
 type Session struct {
 	ID                   int64
 	Agent                string

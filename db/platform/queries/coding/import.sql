@@ -85,6 +85,12 @@ SELECT project FROM repositories WHERE id = ?;
 -- name: SetProject :exec
 UPDATE repositories SET project = sqlc.narg(project) WHERE id = sqlc.arg(id);
 
+-- name: MoveFolders :exec
+UPDATE repositories SET project = sqlc.narg(project) WHERE project = sqlc.arg(before);
+
+-- name: ListFolders :many
+SELECT * FROM repositories WHERE path IS NOT NULL ORDER BY id;
+
 -- name: ClearSource :exec
 UPDATE sources
 SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_version = NULL,

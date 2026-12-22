@@ -110,6 +110,8 @@ type Finding struct {
 	// cases has the newest first.
 	cases []*run
 	hint  string
+	// answeredAs is the id that finding_answers has for it.
+	answeredAs string
 }
 
 // Unmarked counts the failed runs of a check.
@@ -222,7 +224,9 @@ type skillUse struct {
 type group struct {
 	agent      agentlog.Agent
 	repository Repository
-	sessions   []*Session
+	// folders has the ids of the folders of its sessions.
+	folders  []string
+	sessions []*Session
 	// lanes has the commands of each history file in their order.
 	lanes    [][]*run
 	requests []*run
@@ -396,7 +400,7 @@ func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, 
 	sessions := make(map[int64]*Session, len(all))
 	for i := range all {
 		session := &all[i]
-		if session.Repository.ID == "" {
+		if session.row.Repository == nil {
 			continue
 		}
 		key := [2]string{session.Repository.ID, string(session.Agent)}
@@ -407,6 +411,9 @@ func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, 
 			groups = append(groups, g)
 		}
 		g.sessions = append(g.sessions, session)
+		if folder := *session.row.Repository; !slices.Contains(g.folders, folder) {
+			g.folders = append(g.folders, folder)
+		}
 		sessions[session.row.ID], bySession[session.row.ID] = session, g
 	}
 	if err := db.addRuns(ctx, sessions, bySession); err != nil {
@@ -539,7 +546,19 @@ func (g *group) finding(kind FindingKind, key ...string) Finding {
 	parts := append([]string{g.repository.ID, string(g.agent), string(kind)}, key...)
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	f := Finding{ID: hex.EncodeToString(sum[:8]), Kind: kind, Agent: g.agent, Repository: g.repository}
-	f.Decision, f.Review = g.answers[f.ID].decision, g.answers[f.ID].review
+	f.answeredAs = f.ID
+	if _, ok := g.answers[f.ID]; !ok {
+		// The user can have answered before the folder became a part of this project.
+		for _, folder := range g.folders {
+			parts[0] = folder
+			sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+			if id := hex.EncodeToString(sum[:8]); g.answers[id].decision.State != "" {
+				f.answeredAs = id
+				break
+			}
+		}
+	}
+	f.Decision, f.Review = g.answers[f.answeredAs].decision, g.answers[f.answeredAs].review
 	if f.Decision.State == "" {
 		f.Decision.State = DecisionOpen
 	}

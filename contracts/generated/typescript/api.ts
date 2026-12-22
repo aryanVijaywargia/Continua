@@ -2340,6 +2340,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/sessions/{id}/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find a text inside a session
+         * @description Returns the prompts of the session, and the answers, inputs and outputs of it and its
+         *     subagents, that contain the text exactly, also its spaces and line ends. The prompt of a
+         *     subagent is found as the input of the step that started it. What the session inherited
+         *     is found in the session that owns it. An input is searched as the history has it, mostly
+         *     JSON: a quote and a line end are found there, and a letter written as `\u00e9` is not.
+         *
+         */
+        get: operations["listCodingMatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/steps/{id}/text": {
         parameters: {
             query?: never;
@@ -2498,7 +2523,8 @@ export interface paths {
          * List the skills and MCP servers that the sessions listed or used
          * @description Counts what the session histories show. Continua reads no configuration file of an
          *     agent, because those can hold keys, so a skill or a server that no session listed is
-         *     not here.
+         *     not here. In a period, only the uses in it count. Of a skill that a history only
+         *     says to be in use, the last time is known.
          *
          */
         get: operations["listCodingExtensions"];
@@ -5621,6 +5647,36 @@ export interface components {
              *     stays.
              *      */
             source_missing?: boolean;
+            found?: components["schemas"]["CodingFound"];
+        };
+        /** @description Where the text of a search is in a session. Only in a list that was asked for with `q`,
+         *     and absent for a session that has the text only in its title, repository, branch or id.
+         *      */
+        CodingFound: {
+            /** @description How many prompts, answers, inputs and outputs contain the text */
+            total: number;
+            best: components["schemas"]["CodingMatch"];
+        };
+        /** @description One prompt, answer, input or output that contains the text of a search, with the first place in it */
+        CodingMatch: {
+            /** @enum {string} */
+            in: "prompt" | "answer" | "input" | "output";
+            /** @description The tool, or the model of an answer; absent for a prompt */
+            name?: string;
+            /** @description The request of a prompt; absent for a step */
+            request_number?: number;
+            step?: components["schemas"]["CodingStepRef"];
+            /** @description What is before the text, in one line. Private text, like the next two. */
+            before: string;
+            /** @description The text that was searched for, as it is written here */
+            text: string;
+            after: string;
+        };
+        CodingMatchList: {
+            /** @description In the order of time */
+            matches: components["schemas"]["CodingMatch"][];
+            /** @description How many there are, also after the limit */
+            total: number;
         };
         CodingSessionLink: {
             session_id: string;
@@ -6351,10 +6407,10 @@ export interface components {
         CodingAgents: components["schemas"]["CodingAgentId"][];
         /** @description Only the sessions on these machines, by `CodingMachine.id` */
         CodingMachines: string[];
-        /** @description Only the sessions with a step that started at or after this time */
+        /** @description Only the sessions that started, or have a step that started, at or after this time */
         CodingFrom: string;
-        /** @description Only the sessions with a step that started before this time, and with `from` in the
-         *     time between them
+        /** @description Only the sessions that started, or have a step that started, before this time, and with
+         *     `from` in the time between them
          *      */
         CodingTo: string;
         /** @description The session id, from `CodingSession.id` */
@@ -10424,10 +10480,10 @@ export interface operations {
                 agent?: components["parameters"]["CodingAgents"];
                 /** @description Only the sessions on these machines, by `CodingMachine.id` */
                 machine?: components["parameters"]["CodingMachines"];
-                /** @description Only the sessions with a step that started at or after this time */
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
                 from?: components["parameters"]["CodingFrom"];
-                /** @description Only the sessions with a step that started before this time, and with `from` in the
-                 *     time between them
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
                  *      */
                 to?: components["parameters"]["CodingTo"];
                 /** @description Only the sessions that have this fact, whether or not it is their first one */
@@ -10436,7 +10492,11 @@ export interface operations {
                  *     `unmarked_failures` or `blocked_calls`. A long wait or a compaction is none.
                  *      */
                 problem?: boolean;
-                /** @description Only the sessions whose title, repository, branch or id contains this text; case does not matter */
+                /** @description Only the sessions that contain this text: in the title, the repository, the branch or
+                 *     the id, or in a stored prompt, answer, or input or output of a tool. The case of the
+                 *     letters A to Z does not matter. A session with the text in its prompts, answers or
+                 *     tools has `found`. Text that is hidden, expired, inherited or cut off is not found.
+                 *      */
                 q?: string;
                 /** @description `last_activity` puts the newest activity first; the others put the largest value
                  *     first. Equal values are in the order of `last_activity`, then of `id`.
@@ -10561,6 +10621,38 @@ export interface operations {
             501: components["responses"]["CodingNotImplemented"];
         };
     };
+    listCodingMatches: {
+        parameters: {
+            query: {
+                /** @description The text; the case of the letters A to Z does not matter */
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The session id, from `CodingSession.id` */
+                id: components["parameters"]["CodingSessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The places in the order of time */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingMatchList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
     getCodingStepText: {
         parameters: {
             query?: never;
@@ -10626,10 +10718,10 @@ export interface operations {
                 agent?: components["parameters"]["CodingAgents"];
                 /** @description Only the sessions on these machines, by `CodingMachine.id` */
                 machine?: components["parameters"]["CodingMachines"];
-                /** @description Only the sessions with a step that started at or after this time */
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
                 from?: components["parameters"]["CodingFrom"];
-                /** @description Only the sessions with a step that started before this time, and with `from` in the
-                 *     time between them
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
                  *      */
                 to?: components["parameters"]["CodingTo"];
             };
@@ -10799,10 +10891,10 @@ export interface operations {
                 agent?: components["parameters"]["CodingAgents"];
                 /** @description Only the sessions on these machines, by `CodingMachine.id` */
                 machine?: components["parameters"]["CodingMachines"];
-                /** @description Only the sessions with a step that started at or after this time */
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
                 from?: components["parameters"]["CodingFrom"];
-                /** @description Only the sessions with a step that started before this time, and with `from` in the
-                 *     time between them
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
                  *      */
                 to?: components["parameters"]["CodingTo"];
             };

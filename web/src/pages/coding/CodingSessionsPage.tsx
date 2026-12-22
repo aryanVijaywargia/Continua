@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import type { CodingFinding, CodingStatus } from '../../api/coding';
-import { Btn, SearchInput } from '../../components/DebuggerKit';
+import { Btn } from '../../components/DebuggerKit';
 import { LoadErrorState } from '../../components/ui/PageState';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { FindingPicture } from './findings/FindingPicture';
 import { FilterSelect, TrialMark } from './parts';
 import { useCodingFindings, useCodingSessions } from './queries';
+import { SearchBox } from './SearchBox';
 import { SessionsTable } from './SessionsTable';
 import { readSessionsSearch, SORT_NAMES } from './sessionsSearch';
 import {
@@ -19,8 +19,6 @@ import {
   plural,
 } from './words';
 
-const MAX_SEARCH = 200;
-const SEARCH_DELAY_MS = 200;
 const FINDINGS_SHOWN = 3;
 
 export function CodingSessionsPage() {
@@ -28,7 +26,10 @@ export function CodingSessionsPage() {
   const status = useOutletContext<CodingStatus>();
   const [search, setSearch] = useSearchParams();
   const query = readSessionsSearch(search);
-  const sessionsQuery = useCodingSessions(query, status.import?.sessions);
+  // A search waits for the end of the import, because it reads all stored text each time.
+  const sessionsRead =
+    query.q && status.state === 'importing' ? undefined : status.import?.sessions;
+  const sessionsQuery = useCodingSessions(query, sessionsRead);
   const pages = sessionsQuery.data?.pages ?? [];
   const sessions = pages.flatMap((page) => page.sessions);
   const { facets, total } = pages.at(-1) ?? {};
@@ -60,7 +61,11 @@ export function CodingSessionsPage() {
           Coding agents
         </h1>
         <span className="font-mono text-xs text-fg-3" role="status">
-          {total === undefined ? null : `${plural(total, 'session')}${filtered ? ' found' : ''}`}
+          {total === undefined
+            ? null
+            : sessionsQuery.isPlaceholderData && query.q
+              ? 'Searching'
+              : `${plural(total, 'session')}${filtered ? ' found' : ''}`}
         </span>
         {unread.map(({ agent }) => (
           <Link
@@ -93,7 +98,13 @@ export function CodingSessionsPage() {
           ))}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <SessionSearch value={query.q ?? ''} onChange={(q) => setFilter('q', q || undefined)} />
+          <SearchBox
+            label="Search sessions"
+            placeholder="Search in all text"
+            value={query.q ?? ''}
+            onChange={(q) => setFilter('q', q || undefined)}
+            widthClass="w-[176px]"
+          />
           <FilterSelect
             label="Agent"
             value={query.agent?.[0]}
@@ -138,7 +149,7 @@ export function CodingSessionsPage() {
         <LoadErrorState onRetry={() => void sessionsQuery.refetch()}>
           Could not load the sessions: {sessionsQuery.error.message}
         </LoadErrorState>
-      ) : sessionsQuery.isSuccess && sessions.length === 0 ? (
+      ) : sessionsQuery.isSuccess && !sessionsQuery.isPlaceholderData && sessions.length === 0 ? (
         <div className="px-5 py-12 text-[13px] text-fg-2">
           {filtered ? (
             <>
@@ -152,7 +163,7 @@ export function CodingSessionsPage() {
           )}
         </div>
       ) : (
-        <SessionsTable sessions={sessions} sort={query.sort ?? 'last_activity'} />
+        <SessionsTable q={query.q ?? ''} sessions={sessions} sort={query.sort ?? 'last_activity'} />
       )}
       {sessionsQuery.hasNextPage ? (
         <div className="flex items-center gap-3 px-5 py-4 text-[13px]">
@@ -202,30 +213,6 @@ function FactFilter({
         <span className="ml-1.5 font-mono text-[11px] font-normal">{count}</span>
       )}
     </button>
-  );
-}
-
-function SessionSearch({ onChange, value }: { onChange: (value: string) => void; value: string }) {
-  const [draft, setDraft] = useState(value);
-  // The value has no space at its end, so writing it back while the person types would eat one.
-  useEffect(() => setDraft((current) => (current.trim() === value ? current : value)), [value]);
-  useEffect(() => {
-    const text = draft.trim();
-    if (text === value) return;
-    const timer = window.setTimeout(() => onChange(text), SEARCH_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [draft, onChange, value]);
-
-  return (
-    <SearchInput
-      aria-label="Search sessions"
-      maxLength={MAX_SEARCH}
-      placeholder="Task, repository, branch"
-      value={draft}
-      onChange={(event) => setDraft(event.target.value)}
-      onClear={() => setDraft('')}
-      widthClass="w-[176px]"
-    />
   );
 }
 

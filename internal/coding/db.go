@@ -41,6 +41,7 @@ type DB struct {
 	// connection.
 	q, writeQ *codingsqlite.Queries
 	found     foundCache
+	folders   folders
 }
 
 // Open opens the file at path, and creates it when it does not exist. It finishes a removal

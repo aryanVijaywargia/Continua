@@ -221,6 +221,14 @@ const (
 	CodingMarkOk          CodingMark = "ok"
 )
 
+// Defines values for CodingMatchIn.
+const (
+	Answer CodingMatchIn = "answer"
+	Input  CodingMatchIn = "input"
+	Output CodingMatchIn = "output"
+	Prompt CodingMatchIn = "prompt"
+)
+
 // Defines values for CodingProblemKind.
 const (
 	CodingProblemKindBlocked         CodingProblemKind = "blocked"
@@ -1986,6 +1994,16 @@ type CodingFindingList struct {
 	Findings []CodingFinding `json:"findings"`
 }
 
+// CodingFound Where the text of a search is in a session. Only in a list that was asked for with `q`,
+// and absent for a session that has the text only in its title, repository, branch or id.
+type CodingFound struct {
+	// Best One prompt, answer, input or output that contains the text of a search, with the first place in it
+	Best CodingMatch `json:"best"`
+
+	// Total How many prompts, answers, inputs and outputs contain the text
+	Total int `json:"total"`
+}
+
 // CodingHealth defines model for CodingHealth.
 type CodingHealth struct {
 	Agents     []CodingAgentHealth `json:"agents"`
@@ -2018,6 +2036,39 @@ type CodingMachine struct {
 // refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
 // it. `no_result`: the log ends without a result, or does not say how the call ended.
 type CodingMark string
+
+// CodingMatch One prompt, answer, input or output that contains the text of a search, with the first place in it
+type CodingMatch struct {
+	After string `json:"after"`
+
+	// Before What is before the text, in one line. Private text, like the next two.
+	Before string        `json:"before"`
+	In     CodingMatchIn `json:"in"`
+
+	// Name The tool, or the model of an answer; absent for a prompt
+	Name *string `json:"name,omitempty"`
+
+	// RequestNumber The request of a prompt; absent for a step
+	RequestNumber *int `json:"request_number,omitempty"`
+
+	// Step Where a step is, so a page can open its session at this step
+	Step *CodingStepRef `json:"step,omitempty"`
+
+	// Text The text that was searched for, as it is written here
+	Text string `json:"text"`
+}
+
+// CodingMatchIn defines model for CodingMatch.In.
+type CodingMatchIn string
+
+// CodingMatchList defines model for CodingMatchList.
+type CodingMatchList struct {
+	// Matches In the order of time
+	Matches []CodingMatch `json:"matches"`
+
+	// Total How many there are, also after the limit
+	Total int `json:"total"`
+}
 
 // CodingNotSeenAgain defines model for CodingNotSeenAgain.
 type CodingNotSeenAgain struct {
@@ -2147,6 +2198,10 @@ type CodingSession struct {
 
 	// Facts What is worth a look, the most important first. A list shows the first one.
 	Facts []CodingFact `json:"facts"`
+
+	// Found Where the text of a search is in a session. Only in a list that was asked for with `q`,
+	// and absent for a session that has the text only in its title, repository, branch or id.
+	Found *CodingFound `json:"found,omitempty"`
 
 	// Id The name of the history file. The id inside its records can be another one.
 	Id             string    `json:"id"`
@@ -5423,11 +5478,11 @@ type ListCodingExtensionsParams struct {
 	// Machine Only the sessions on these machines, by `CodingMachine.id`
 	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
 
-	// From Only the sessions with a step that started at or after this time
+	// From Only the sessions that started, or have a step that started, at or after this time
 	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
 
-	// To Only the sessions with a step that started before this time, and with `from` in the
-	// time between them
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
 	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
 }
 
@@ -5443,11 +5498,11 @@ type ListCodingFindingsParams struct {
 	// Machine Only the sessions on these machines, by `CodingMachine.id`
 	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
 
-	// From Only the sessions with a step that started at or after this time
+	// From Only the sessions that started, or have a step that started, at or after this time
 	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
 
-	// To Only the sessions with a step that started before this time, and with `from` in the
-	// time between them
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
 	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
 }
 
@@ -5470,11 +5525,11 @@ type ListCodingSessionsParams struct {
 	// Machine Only the sessions on these machines, by `CodingMachine.id`
 	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
 
-	// From Only the sessions with a step that started at or after this time
+	// From Only the sessions that started, or have a step that started, at or after this time
 	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
 
-	// To Only the sessions with a step that started before this time, and with `from` in the
-	// time between them
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
 	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
 
 	// Fact Only the sessions that have this fact, whether or not it is their first one
@@ -5484,7 +5539,10 @@ type ListCodingSessionsParams struct {
 	// `unmarked_failures` or `blocked_calls`. A long wait or a compaction is none.
 	Problem *bool `form:"problem,omitempty" json:"problem,omitempty"`
 
-	// Q Only the sessions whose title, repository, branch or id contains this text; case does not matter
+	// Q Only the sessions that contain this text: in the title, the repository, the branch or
+	// the id, or in a stored prompt, answer, or input or output of a tool. The case of the
+	// letters A to Z does not matter. A session with the text in its prompts, answers or
+	// tools has `found`. Text that is hidden, expired, inherited or cut off is not found.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// Sort `last_activity` puts the newest activity first; the others put the largest value
@@ -5496,6 +5554,13 @@ type ListCodingSessionsParams struct {
 
 // ListCodingSessionsParamsSort defines parameters for ListCodingSessions.
 type ListCodingSessionsParamsSort string
+
+// ListCodingMatchesParams defines parameters for ListCodingMatches.
+type ListCodingMatchesParams struct {
+	// Q The text; the case of the letters A to Z does not matter
+	Q     string `form:"q" json:"q"`
+	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
 
 // ListCodingStepsParams defines parameters for ListCodingSteps.
 type ListCodingStepsParams struct {
@@ -6195,6 +6260,9 @@ type ServerInterface interface {
 	// Read one session with its requests and subagents
 	// (GET /api/coding/sessions/{id})
 	GetCodingSession(w http.ResponseWriter, r *http.Request, id CodingSessionId)
+	// Find a text inside a session
+	// (GET /api/coding/sessions/{id}/matches)
+	ListCodingMatches(w http.ResponseWriter, r *http.Request, id CodingSessionId, params ListCodingMatchesParams)
 	// List the steps of a session, page by page
 	// (GET /api/coding/sessions/{id}/steps)
 	ListCodingSteps(w http.ResponseWriter, r *http.Request, id CodingSessionId, params ListCodingStepsParams)
@@ -6612,6 +6680,12 @@ func (_ Unimplemented) DeleteCodingSession(w http.ResponseWriter, r *http.Reques
 // Read one session with its requests and subagents
 // (GET /api/coding/sessions/{id})
 func (_ Unimplemented) GetCodingSession(w http.ResponseWriter, r *http.Request, id CodingSessionId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Find a text inside a session
+// (GET /api/coding/sessions/{id}/matches)
+func (_ Unimplemented) ListCodingMatches(w http.ResponseWriter, r *http.Request, id CodingSessionId, params ListCodingMatchesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -8275,6 +8349,63 @@ func (siw *ServerInterfaceWrapper) GetCodingSession(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCodingSession(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingMatches operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingMatches(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id CodingSessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingMatchesParams
+
+	// ------------- Required query parameter "q" -------------
+
+	if paramValue := r.URL.Query().Get("q"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "q", r.URL.Query(), &params.Q)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingMatches(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11417,6 +11548,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/sessions/{id}", wrapper.GetCodingSession)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/sessions/{id}/matches", wrapper.ListCodingMatches)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/sessions/{id}/steps", wrapper.ListCodingSteps)
