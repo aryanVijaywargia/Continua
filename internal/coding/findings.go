@@ -232,6 +232,25 @@ type skillUse struct {
 type project struct {
 	// refused has the commands that any agent was not allowed to run.
 	refused []*shell.Line
+	// known has the answers of wasRefused by the command.
+	known map[string]bool
+}
+
+// wasRefused reports whether the command, or one that does the same work, was refused in any
+// session of the project. Then neither it nor another one in its place is good advice.
+func (p *project) wasRefused(command string) bool {
+	if len(p.refused) == 0 || command == "" {
+		return false
+	}
+	refused, ok := p.known[command]
+	if !ok {
+		refused = slices.ContainsFunc(p.refused, shell.Parse(command).SharesWork)
+		if p.known == nil {
+			p.known = map[string]bool{}
+		}
+		p.known[command] = refused
+	}
+	return refused
 }
 
 // group is what one agent did in one repository.
@@ -250,6 +269,8 @@ type group struct {
 	outputs map[string][]*run
 	answers map[string]answer
 	now     time.Time
+	// leftOut has the failures for which something worked instead, but it was refused elsewhere.
+	leftOut map[string]bool
 }
 
 type answer struct {
@@ -461,7 +482,7 @@ func (db *DB) groups(ctx context.Context, all []Session, answers map[string]answ
 			}
 			g = &group{
 				agent: session.Agent, repository: session.Repository, folders: folders[session.Repository.ID], project: projects[key[0]],
-				answers: answers, now: time.Now(),
+				answers: answers, now: time.Now(), leftOut: map[string]bool{},
 			}
 			byKey[key] = g
 			groups = append(groups, g)

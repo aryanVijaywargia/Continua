@@ -172,7 +172,7 @@ JOIN messages ON messages.id = requests.message
 JOIN sources ON sources.id = requests.source
 WHERE sources.subagent_id = '' AND messages.counted_in IS NULL
   AND requests.ended_at > CAST(?1 AS INTEGER) AND requests.started_at < CAST(?2 AS INTEGER)
-ORDER BY requests.started_at, requests.source
+ORDER BY sources.session, requests.started_at
 `
 
 type ListRequestSpansParams struct {
@@ -243,8 +243,14 @@ func (q *Queries) ListSkippedLines(ctx context.Context) ([]ListSkippedLinesRow, 
 }
 
 const sumActivity = `-- name: SumActivity :many
-SELECT sources.session, steps.started_at / 900000000 AS quarter,
+SELECT sources.session,
+       CAST(steps.started_at >= CAST(?1 AS INTEGER)
+           AND steps.started_at < CAST(?2 AS INTEGER) AS INTEGER) AS in_period,
        CAST(CASE steps.kind WHEN 'LLM' THEN steps.name ELSE '' END AS TEXT) AS model,
+       CAST(min(steps.started_at) AS INTEGER) AS started_at,
+       CAST(max(min(steps.started_at + CAST(?3 AS INTEGER),
+           CASE WHEN steps.mark IN ('denied', 'hook_blocked') OR steps.name IN ('AskUserQuestion', 'ExitPlanMode', 'request_user_input')
+                THEN steps.started_at ELSE coalesce(steps.ended_at, steps.started_at) END)) AS INTEGER) AS ended_at,
        CAST(sum(steps.input_tokens) AS INTEGER) AS input_tokens,
        CAST(sum(steps.cache_write_tokens) AS INTEGER) AS cache_write_tokens,
        CAST(sum(steps.cache_read_tokens) AS INTEGER) AS cache_read_tokens,
@@ -253,30 +259,43 @@ FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
 WHERE messages.counted_in IS NULL
-  AND steps.started_at >= CAST(?1 AS INTEGER) AND steps.started_at < CAST(?2 AS INTEGER)
-GROUP BY sources.session, quarter, model
-ORDER BY quarter, sources.session, model
+  AND steps.started_at >= CAST(?4 AS INTEGER) AND steps.started_at < CAST(?5 AS INTEGER)
+GROUP BY sources.session, steps.started_at / 60000000, in_period, model
+ORDER BY sources.session, started_at
 `
 
 type SumActivityParams struct {
-	Since  int64
-	Before int64
+	PeriodFrom int64
+	PeriodTo   int64
+	LongestUs  int64
+	Since      int64
+	Before     int64
 }
 
 type SumActivityRow struct {
 	Session          int64
-	Quarter          int64
+	InPeriod         int64
 	Model            string
+	StartedAt        int64
+	EndedAt          int64
 	InputTokens      int64
 	CacheWriteTokens int64
 	CacheReadTokens  int64
 	OutputTokens     int64
 }
 
-// What each session did in each quarter of an hour, by the model. The model is ” for what is no
-// answer. The start of each day of any time zone is also the start of a quarter.
+// What each session and its subagents did in each minute, by the model. The model is ” for what is
+// no answer. in_period is 0 for the steps before and after the period, which only say when the
+// agent worked. A step counts for at most longest_us of work, and a question or a refused call only
+// for its start, because the agent waited.
 func (q *Queries) SumActivity(ctx context.Context, arg SumActivityParams) ([]SumActivityRow, error) {
-	rows, err := q.query(ctx, q.sumActivityStmt, sumActivity, arg.Since, arg.Before)
+	rows, err := q.query(ctx, q.sumActivityStmt, sumActivity,
+		arg.PeriodFrom,
+		arg.PeriodTo,
+		arg.LongestUs,
+		arg.Since,
+		arg.Before,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -286,8 +305,10 @@ func (q *Queries) SumActivity(ctx context.Context, arg SumActivityParams) ([]Sum
 		var i SumActivityRow
 		if err := rows.Scan(
 			&i.Session,
-			&i.Quarter,
+			&i.InPeriod,
 			&i.Model,
+			&i.StartedAt,
+			&i.EndedAt,
 			&i.InputTokens,
 			&i.CacheWriteTokens,
 			&i.CacheReadTokens,

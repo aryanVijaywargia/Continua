@@ -4738,6 +4738,15 @@ paths:
             type: array
             items:
               $ref: '#/components/schemas/CodingClaimKind'
+        - name: grouped
+          in: query
+          description: |
+            True puts the claims of one agent that ask for the same change into the
+            `same_change` of the first of them. All extensions to switch off in one place are
+            one change. `total` and `limit` then count what is left.
+          schema:
+            type: boolean
+            default: false
         - name: limit
           in: query
           schema:
@@ -11150,7 +11159,9 @@ components:
           description: |
             How long the main agent worked: the lengths of the requests together. The time
             between an answer and the next prompt does not count, and subagents add nothing,
-            because they work while the main agent waits.
+            because they work while the main agent waits. A pause in a request, in which no
+            agent did a step, counts for at most 5 minutes, and one step for at most 10,
+            because the history does not say how much of it was the wait for a yes.
         longest_wait_ms:
           type: integer
           format: int64
@@ -11407,7 +11418,7 @@ components:
         length_ms:
           type: integer
           format: int64
-          description: From the prompt to the end of the request's last step
+          description: How long the agent worked on it, as the `length_ms` of the session. A long wait makes it shorter than the time until `ended_at`.
         tokens:
           $ref: '#/components/schemas/CodingTokens'
         step_count:
@@ -12091,9 +12102,27 @@ components:
         active_ms:
           type: integer
           format: int64
-          description: How long the main agents worked on requests
+          description: How long the main agents worked, as the `length_ms` of a session
         tokens:
           $ref: '#/components/schemas/CodingTokens'
+    CodingPreviousTotals:
+      description: |
+        The same hours of the days before the period, so that a part of today is compared with the
+        same part of yesterday. Absent when the period has no `from`, or when no session is that
+        old.
+      allOf:
+        - $ref: '#/components/schemas/CodingTotals'
+        - type: object
+          required:
+            - from
+            - to
+          properties:
+            from:
+              type: string
+              format: date-time
+            to:
+              type: string
+              format: date-time
     CodingOverview:
       type: object
       required:
@@ -12133,11 +12162,7 @@ components:
               type: integer
               description: How many sessions have no token count in their history. They are not in the sum.
         previous:
-          allOf:
-            - $ref: '#/components/schemas/CodingTotals'
-          description: |
-            The equally long period before. Absent when the period has no `from`, or when no
-            session is that old.
+          $ref: '#/components/schemas/CodingPreviousTotals'
         weeks:
           type: array
           description: |
@@ -12147,11 +12172,12 @@ components:
             $ref: '#/components/schemas/CodingWeek'
         claims:
           type: array
-          description: The first claims, in the order of `/api/coding/claims`
+          description: The first claims, as `/api/coding/claims` returns them with `grouped`
           items:
             $ref: '#/components/schemas/CodingClaim'
         claim_total:
           type: integer
+          description: How many claims there are when they are `grouped`
         not_covered:
           type: array
           description: What the numbers leave out, in plain sentences
@@ -12379,6 +12405,46 @@ components:
         finding_id:
           type: string
           description: The finding to decide about, or to draft from. Absent when there is none.
+        extension:
+          $ref: '#/components/schemas/CodingClaimExtension'
+        same_change:
+          type: array
+          description: |
+            The other claims that the same change answers. Only there when the claims are
+            grouped, and when there are some.
+          items:
+            $ref: '#/components/schemas/CodingSameChange'
+    CodingClaimExtension:
+      type: object
+      description: The skill or the MCP server that the claim is about. Absent when it is about none.
+      required:
+        - kind
+        - name
+      properties:
+        kind:
+          type: string
+          enum:
+            - skill
+            - mcp_server
+        name:
+          type: string
+          description: The name of a skill of a plugin starts with that of the plugin and a colon
+    CodingSameChange:
+      type: object
+      required:
+        - id
+        - about
+      properties:
+        id:
+          type: string
+          description: The id of the claim
+        about:
+          type: string
+          description: The command or the name of the extension. It can have private text.
+        finding_id:
+          type: string
+        extension:
+          $ref: '#/components/schemas/CodingClaimExtension'
     CodingProof:
       type: object
       required:

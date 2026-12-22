@@ -130,3 +130,56 @@ func TestEachDay_ClockChanges(t *testing.T) {
 		assert.Equal(t, 401, days, name)
 	}
 }
+
+func TestDaysBefore(t *testing.T) {
+	local := time.Local
+	t.Cleanup(func() { time.Local = local })
+	zone, err := time.LoadLocation("Europe/Berlin")
+	require.NoError(t, err)
+	time.Local = zone
+	at := func(month time.Month, day, hour int) time.Time {
+		return time.Date(2026, month, day, hour, 0, 0, 0, zone)
+	}
+	for name, tc := range map[string]struct{ from, to, wantFrom, wantTo time.Time }{
+		"today until now":              {at(12, 22, 0), at(12, 22, 13), at(12, 21, 0), at(12, 21, 13)},
+		"a whole day":                  {at(12, 21, 0), at(12, 22, 0), at(12, 20, 0), at(12, 21, 0)},
+		"seven days until now":         {at(12, 15, 13), at(12, 22, 13), at(12, 8, 13), at(12, 15, 13)},
+		"this month until now":         {at(12, 1, 0), at(12, 22, 13), at(11, 9, 0), at(11, 30, 13)},
+		"the day after a short day":    {at(3, 30, 0), at(3, 30, 9), at(3, 29, 0), at(3, 29, 9)},
+		"a short day":                  {at(3, 29, 0), at(3, 30, 0), at(3, 28, 0), at(3, 29, 0)},
+		"a week with a long day in it": {at(10, 20, 0), at(10, 27, 0), at(10, 13, 0), at(10, 20, 0)},
+	} {
+		from, to := daysBefore(tc.from.UTC(), tc.to.UTC())
+		assert.True(t, tc.wantFrom.Equal(from) && tc.wantTo.Equal(to), "%s: %s to %s", name, from, to)
+	}
+}
+
+func TestGrouped(t *testing.T) {
+	const pipefail, claude, codex = "Set pipefail.", agentlog.ClaudeCode, agentlog.Codex
+	unused, unmarked, repeated := string(coding.HabitUnused), string(coding.FindingUnmarked), string(coding.FindingRepeated)
+	shop, blog := coding.Repository{ID: "shop"}, coding.Repository{ID: "blog"}
+	groups := Grouped([]Claim{
+		{ID: "1", Kind: unmarked, Agent: claude, Repository: shop, Change: pipefail},
+		{ID: "2", Kind: string(coding.HabitFailing), Agent: claude, Repository: shop},
+		{ID: "3", Kind: unmarked, Agent: claude, Repository: shop, Change: pipefail},
+		{ID: "4", Kind: string(coding.HabitFailing), Agent: claude, Repository: shop},
+		{ID: "5", Kind: unmarked, Agent: codex, Repository: shop, Change: pipefail},
+		{ID: "6", Kind: unmarked, Agent: claude, Repository: blog, Change: pipefail},
+		{ID: "7", Kind: repeated, Agent: claude, Repository: shop, Change: "Make a skill."},
+		{ID: "8", Kind: repeated, Agent: claude, Repository: shop, Change: "Make a skill."},
+		{ID: "9", Kind: unused, Agent: claude, Repository: shop, Change: "Switch off a."},
+		{ID: "10", Kind: unused, Agent: claude, Repository: shop, Change: "Switch off b."},
+		{ID: "11", Kind: unused, Agent: claude, Setup: true, Change: "Switch off c."},
+		{ID: "12", Kind: unmarked, Agent: claude, Repository: shop, Change: pipefail, StillTrue: coding.NoLonger},
+		{ID: "13", Kind: unmarked, Agent: claude, Repository: shop, Change: pipefail},
+	})
+	got := make([]string, 0, len(groups))
+	for _, group := range groups {
+		ids := group.ID
+		for _, other := range group.SameChange {
+			ids += " " + other.ID
+		}
+		got = append(got, ids)
+	}
+	assert.Equal(t, []string{"1 3 13", "2", "4", "5", "6", "7", "8", "9 10", "11", "12"}, got)
+}

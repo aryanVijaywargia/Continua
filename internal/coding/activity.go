@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -21,7 +22,8 @@ type Activity struct {
 	FirstUse map[string]time.Time
 }
 
-// Slot is what a session did in a quarter of an hour. Model is "" for what is no answer.
+// Slot is what a session did in a minute, from the first step in it. Model is "" for what is no
+// answer.
 type Slot struct {
 	Session *Session
 	At      time.Time
@@ -29,14 +31,12 @@ type Slot struct {
 	Tokens  agentlog.Tokens
 }
 
-// Span is a time in which the main agent of a session worked on a request. It is cut at the
-// ends of the period.
+// Span is a time in which the main agent of a session worked on a request, as Session.Length
+// counts it. It is cut at the ends of the period.
 type Span struct {
 	Session  *Session
 	From, To time.Time
 }
-
-const quarter = 15 * time.Minute
 
 // Activity reads what the sessions that the filter picks did in its period.
 func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
@@ -58,28 +58,45 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 		}
 	}
 	from, to := filter.period()
-	slots, err := db.q.SumActivity(ctx, codingsqlite.SumActivityParams{Since: from, Before: to})
+	requests, err := db.q.ListRequestSpans(ctx, codingsqlite.ListRequestSpansParams{Since: from, Before: to})
+	if err != nil {
+		return nil, fmt.Errorf("read the times of the requests: %w", err)
+	}
+	params := codingsqlite.SumActivityParams{PeriodFrom: from, PeriodTo: to, Since: from, Before: to, LongestUs: longestStep.Microseconds()}
+	asked, did := map[int64][]span{}, map[int64][]span{}
+	for _, row := range requests {
+		if picked[row.Session] != nil {
+			asked[row.Session] = append(asked[row.Session], span{row.StartedAt, row.EndedAt})
+			// A step from before the request can still run in it.
+			params.Since = min(params.Since, max(0, row.StartedAt-maxCall.Microseconds()))
+			params.Before = max(params.Before, row.EndedAt)
+		}
+	}
+	rows, err := db.q.SumActivity(ctx, params)
 	if err != nil {
 		return nil, fmt.Errorf("sum up the steps: %w", err)
 	}
-	for i := range slots {
-		row := &slots[i]
-		if s := picked[row.Session]; s != nil {
+	for i := range rows {
+		row := &rows[i]
+		s := picked[row.Session]
+		if s == nil {
+			continue
+		}
+		did[row.Session] = append(did[row.Session], span{row.StartedAt, row.EndedAt})
+		if row.InPeriod == 1 {
 			activity.Slots = append(activity.Slots, Slot{
-				Session: s, At: timeOf(row.Quarter * quarter.Microseconds()), Model: row.Model,
+				Session: s, At: timeOf(row.StartedAt), Model: row.Model,
 				Tokens: agentlog.Tokens{
 					Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,
 				},
 			})
 		}
 	}
-	spans, err := db.q.ListRequestSpans(ctx, codingsqlite.ListRequestSpansParams{Since: from, Before: to})
-	if err != nil {
-		return nil, fmt.Errorf("read the times of the requests: %w", err)
-	}
-	for _, row := range spans {
-		if s := picked[row.Session]; s != nil {
-			activity.Spans = append(activity.Spans, Span{Session: s, From: timeOf(max(from, row.StartedAt)), To: timeOf(min(to, row.EndedAt))})
+	for _, id := range slices.Sorted(maps.Keys(asked)) {
+		for _, work := range workIn(asked[id], did[id]) {
+			if work.from < to && work.to > from {
+				activity.Spans = append(activity.Spans, Span{Session: picked[id], From: timeOf(max(from, work.from)), To: timeOf(min(to, work.to))})
+			}
 		}
 	}
 	models, err := db.q.ListFirstModelUses(ctx)

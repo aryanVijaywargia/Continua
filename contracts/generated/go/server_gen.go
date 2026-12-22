@@ -160,6 +160,12 @@ const (
 	CodingClaimStillTrueYes     CodingClaimStillTrue = "yes"
 )
 
+// Defines values for CodingClaimExtensionKind.
+const (
+	CodingClaimExtensionKindMcpServer CodingClaimExtensionKind = "mcp_server"
+	CodingClaimExtensionKindSkill     CodingClaimExtensionKind = "skill"
+)
+
 // Defines values for CodingClaimKind.
 const (
 	CodingClaimKindFailingCommand      CodingClaimKind = "failing_command"
@@ -211,8 +217,8 @@ const (
 
 // Defines values for CodingExtensionKind.
 const (
-	CodingExtensionKindMcpServer CodingExtensionKind = "mcp_server"
-	CodingExtensionKindSkill     CodingExtensionKind = "skill"
+	McpServer CodingExtensionKind = "mcp_server"
+	Skill     CodingExtensionKind = "skill"
 )
 
 // Defines values for CodingFactKind.
@@ -1761,6 +1767,9 @@ type CodingClaim struct {
 	// Change What makes it better for good. Absent when the histories do not show it.
 	Change *string `json:"change,omitempty"`
 
+	// Extension The skill or the MCP server that the claim is about. Absent when it is about none.
+	Extension *CodingClaimExtension `json:"extension,omitempty"`
+
 	// FindingId The finding to decide about, or to draft from. Absent when there is none.
 	FindingId   *string   `json:"finding_id,omitempty"`
 	FirstSeenAt time.Time `json:"first_seen_at"`
@@ -1792,6 +1801,10 @@ type CodingClaim struct {
 
 	// Repository The project. Absent when `scope` is `setup`.
 	Repository *CodingRepository `json:"repository,omitempty"`
+
+	// SameChange The other claims that the same change answers. Only there when the claims are
+	// grouped, and when there are some.
+	SameChange *[]CodingSameChange `json:"same_change,omitempty"`
 
 	// Says What the sessions show, with the numbers. Commands are in backticks. It can have private
 	// text.
@@ -1847,6 +1860,17 @@ type CodingClaimDetail struct {
 	Cases     []CodingClaimCase `json:"cases"`
 	Claim     CodingClaim       `json:"claim"`
 }
+
+// CodingClaimExtension The skill or the MCP server that the claim is about. Absent when it is about none.
+type CodingClaimExtension struct {
+	Kind CodingClaimExtensionKind `json:"kind"`
+
+	// Name The name of a skill of a plugin starts with that of the plugin and a colon
+	Name string `json:"name"`
+}
+
+// CodingClaimExtensionKind defines model for CodingClaimExtension.Kind.
+type CodingClaimExtensionKind string
 
 // CodingClaimKind - `worked_instead`, `unmarked_failures`, `repeated` and `not_seen_again`: a finding of
 //
@@ -2274,9 +2298,10 @@ type CodingNotSeenAgain struct {
 
 // CodingOverview defines model for CodingOverview.
 type CodingOverview struct {
+	// ClaimTotal How many claims there are when they are `grouped`
 	ClaimTotal int `json:"claim_total"`
 
-	// Claims The first claims, in the order of `/api/coding/claims`
+	// Claims The first claims, as `/api/coding/claims` returns them with `grouped`
 	Claims []CodingClaim `json:"claims"`
 
 	// Done What the agents did. The parts of `by_agent` and `by_project` add up to the total. A
@@ -2287,9 +2312,10 @@ type CodingOverview struct {
 	// NotCovered What the numbers leave out, in plain sentences
 	NotCovered []string `json:"not_covered"`
 
-	// Previous The equally long period before. Absent when the period has no `from`, or when no
-	// session is that old.
-	Previous *CodingTotals `json:"previous,omitempty"`
+	// Previous The same hours of the days before the period, so that a part of today is compared with the
+	// same part of yesterday. Absent when the period has no `from`, or when no session is that
+	// old.
+	Previous *CodingPreviousTotals `json:"previous,omitempty"`
 
 	// ReadUpTo The time of the newest step that Continua has read. Absent without one.
 	ReadUpTo *time.Time `json:"read_up_to,omitempty"`
@@ -2313,6 +2339,23 @@ type CodingOverview struct {
 		// Sessions How many sessions have a problem
 		Sessions int `json:"sessions"`
 	} `json:"wrong"`
+}
+
+// CodingPreviousTotals defines model for CodingPreviousTotals.
+type CodingPreviousTotals struct {
+	// ActiveMs How long the main agents worked, as the `length_ms` of a session
+	ActiveMs int64     `json:"active_ms"`
+	From     time.Time `json:"from"`
+	Sessions int       `json:"sessions"`
+	To       time.Time `json:"to"`
+
+	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
+	// read from the cache costs a small part of a new one. A message that several session
+	// files hold counts once, in the session that owns it.
+	Tokens CodingTokens `json:"tokens"`
+
+	// WithProblems How many of the sessions have a problem
+	WithProblems int `json:"with_problems"`
 }
 
 // CodingProblem One step that is worth a look
@@ -2403,7 +2446,7 @@ type CodingRequest struct {
 	// Inherited True when the request is a copy from the session that this one continues
 	Inherited bool `json:"inherited"`
 
-	// LengthMs From the prompt to the end of the request's last step
+	// LengthMs How long the agent worked on it, as the `length_ms` of the session. A long wait makes it shorter than the time until `ended_at`.
 	LengthMs int64 `json:"length_ms"`
 
 	// Number 1 for the first request of the session
@@ -2447,6 +2490,19 @@ type CodingReviewRequest struct {
 // CodingReviewRequestVerdict `none` takes the last review back
 type CodingReviewRequestVerdict string
 
+// CodingSameChange defines model for CodingSameChange.
+type CodingSameChange struct {
+	// About The command or the name of the extension. It can have private text.
+	About string `json:"about"`
+
+	// Extension The skill or the MCP server that the claim is about. Absent when it is about none.
+	Extension *CodingClaimExtension `json:"extension,omitempty"`
+	FindingId *string               `json:"finding_id,omitempty"`
+
+	// Id The id of the claim
+	Id string `json:"id"`
+}
+
 // CodingSession One session. Its numbers and facts have the work of its subagents in them, unless a
 // field says otherwise, and leave out what the session inherited: the copies at its start
 // count in the session that owns them. So the sum over all sessions counts nothing twice.
@@ -2474,7 +2530,9 @@ type CodingSession struct {
 
 	// LengthMs How long the main agent worked: the lengths of the requests together. The time
 	// between an answer and the next prompt does not count, and subagents add nothing,
-	// because they work while the main agent waits.
+	// because they work while the main agent waits. A pause in a request, in which no
+	// agent did a step, counts for at most 5 minutes, and one step for at most 10,
+	// because the history does not say how much of it was the wait for a yes.
 	LengthMs int64 `json:"length_ms"`
 
 	// Live True when the history file changed in the last 2 minutes
@@ -2801,7 +2859,7 @@ type CodingTokens struct {
 
 // CodingTotals What some sessions add up to in the period
 type CodingTotals struct {
-	// ActiveMs How long the main agents worked on requests
+	// ActiveMs How long the main agents worked, as the `length_ms` of a session
 	ActiveMs int64 `json:"active_ms"`
 	Sessions int   `json:"sessions"`
 
@@ -5774,8 +5832,13 @@ type ListCodingClaimsParams struct {
 	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
 
 	// Kind Only claims of these kinds
-	Kind  *[]CodingClaimKind `form:"kind,omitempty" json:"kind,omitempty"`
-	Limit *int               `form:"limit,omitempty" json:"limit,omitempty"`
+	Kind *[]CodingClaimKind `form:"kind,omitempty" json:"kind,omitempty"`
+
+	// Grouped True puts the claims of one agent that ask for the same change into the
+	// `same_change` of the first of them. All extensions to switch off in one place are
+	// one change. `total` and `limit` then count what is left.
+	Grouped *bool `form:"grouped,omitempty" json:"grouped,omitempty"`
+	Limit   *int  `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // GetCodingClaimParams defines parameters for GetCodingClaim.
@@ -8235,6 +8298,14 @@ func (siw *ServerInterfaceWrapper) ListCodingClaims(w http.ResponseWriter, r *ht
 	err = runtime.BindQueryParameter("form", true, false, "kind", r.URL.Query(), &params.Kind)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "grouped" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "grouped", r.URL.Query(), &params.Grouped)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "grouped", Err: err})
 		return
 	}
 

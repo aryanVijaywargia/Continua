@@ -71,6 +71,9 @@ type Habit struct {
 	Extension agentlog.ExtensionKind
 	// Class is why a command failed.
 	Class shell.ErrorClass
+	// Refused is true for a failing command when the same work, or what worked instead, was
+	// refused in the project.
+	Refused bool
 	// Times is how often it came back, of so many times that it could have.
 	Times, OfTimes int
 	// Sessions is in how many it came back, of so many that could have had it.
@@ -277,7 +280,7 @@ func (g *group) failingCommands(failures []Finding) (habits []Habit) {
 		h := g.habit(HabitFailing, key, cases)
 		h.Name, h.Class = cases[0].what(), cases[0].class
 		h.OfTimes, h.OfSessions = len(uses), len(sessionsOf(uses))
-		h.StillTrue = g.truth(cases, uses)
+		h.StillTrue, h.Refused = g.truth(cases, uses), g.leftOut[key] || g.wasRefused(cases)
 		if cameBack(cases) && h.Sessions*failingShare >= h.OfSessions {
 			habits = append(habits, h)
 		}

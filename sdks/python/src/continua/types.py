@@ -3271,9 +3271,22 @@ class CodingTotals(BaseModel):
         ..., description="How many of the sessions have a problem"
     )
     active_ms: int = Field(
-        ..., description="How long the main agents worked on requests"
+        ...,
+        description="How long the main agents worked, as the `length_ms` of a session",
     )
     tokens: CodingTokens
+
+
+class CodingPreviousTotals(CodingTotals):
+    """
+    The same hours of the days before the period, so that a part of today is compared with the
+    same part of yesterday. Absent when the period has no `from`, or when no session is that
+    old.
+
+    """
+
+    from_: AwareDatetime = Field(..., alias="from")
+    to: AwareDatetime
 
 
 class Spent(BaseModel):
@@ -3372,6 +3385,33 @@ class StillTrue(Enum):
     unknown = "unknown"
 
 
+class Kind6(Enum):
+    skill = "skill"
+    mcp_server = "mcp_server"
+
+
+class CodingClaimExtension(BaseModel):
+    """
+    The skill or the MCP server that the claim is about. Absent when it is about none.
+    """
+
+    kind: Kind6
+    name: str = Field(
+        ...,
+        description="The name of a skill of a plugin starts with that of the plugin and a colon",
+    )
+
+
+class CodingSameChange(BaseModel):
+    id: str = Field(..., description="The id of the claim")
+    about: str = Field(
+        ...,
+        description="The command or the name of the extension. It can have private text.",
+    )
+    finding_id: str | None = None
+    extension: CodingClaimExtension | None = None
+
+
 class CodingProof(BaseModel):
     session_id: str
     step: CodingStepRef | None = Field(
@@ -3393,11 +3433,6 @@ class CodingClaimCase(BaseModel):
     evidence: str | None = Field(
         None, description="The line of the output that shows the failure. Private text."
     )
-
-
-class Kind6(Enum):
-    skill = "skill"
-    mcp_server = "mcp_server"
 
 
 class CodingExtensionUse(BaseModel):
@@ -4121,7 +4156,8 @@ class CodingRequest(BaseModel):
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     length_ms: int = Field(
-        ..., description="From the prompt to the end of the request's last step"
+        ...,
+        description="How long the agent worked on it, as the `length_ms` of the session. A long wait makes it shorter than the time until `ended_at`.",
     )
     tokens: CodingTokens
     step_count: int = Field(
@@ -4336,6 +4372,11 @@ class CodingClaim(BaseModel):
     finding_id: str | None = Field(
         None,
         description="The finding to decide about, or to draft from. Absent when there is none.",
+    )
+    extension: CodingClaimExtension | None = None
+    same_change: list[CodingSameChange] | None = Field(
+        None,
+        description="The other claims that the same change answers. Only there when the claims are\ngrouped, and when there are some.\n",
     )
 
 
@@ -4564,7 +4605,7 @@ class CodingSession(BaseModel):
     )
     length_ms: int = Field(
         ...,
-        description="How long the main agent worked: the lengths of the requests together. The time\nbetween an answer and the next prompt does not count, and subagents add nothing,\nbecause they work while the main agent waits.\n",
+        description="How long the main agent worked: the lengths of the requests together. The time\nbetween an answer and the next prompt does not count, and subagents add nothing,\nbecause they work while the main agent waits. A pause in a request, in which no\nagent did a step, counts for at most 5 minutes, and one step for at most 10,\nbecause the history does not say how much of it was the wait for a yes.\n",
     )
     longest_wait_ms: int | None = Field(
         None,
@@ -4668,18 +4709,18 @@ class CodingOverview(BaseModel):
     done: CodingDone
     wrong: Wrong
     spent: Spent
-    previous: CodingTotals | None = Field(
-        None,
-        description="The equally long period before. Absent when the period has no `from`, or when no\nsession is that old.\n",
-    )
+    previous: CodingPreviousTotals | None = None
     weeks: list[CodingWeek] = Field(
         ...,
         description="The four weeks before `to`, or before now, the oldest first. They follow the filters,\nbut not `from`.\n",
     )
     claims: list[CodingClaim] = Field(
-        ..., description="The first claims, in the order of `/api/coding/claims`"
+        ...,
+        description="The first claims, as `/api/coding/claims` returns them with `grouped`",
     )
-    claim_total: int
+    claim_total: int = Field(
+        ..., description="How many claims there are when they are `grouped`"
+    )
     not_covered: list[str] = Field(
         ..., description="What the numbers leave out, in plain sentences"
     )

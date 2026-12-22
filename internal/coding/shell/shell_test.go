@@ -562,7 +562,34 @@ func TestSharesWork(t *testing.T) {
 		{"cat .env", "cat .env", true},
 		{"cat README.md", "cat .env", false},
 		{"cd infra", "cd infra", false},
+		{"bash scripts/all.sh", "./scripts/all.sh", true},
+		{"./scripts/all.sh --fast", "sh scripts/all.sh", true},
+		{"source ./scripts/all.sh", "bash all.sh", true},
+		{"bash scripts/all.sh", "bash scripts/lint.sh", false},
+		{"python tools/seed.py", "python3 tools/seed.py", true},
+		{"./tools/seed.py", "python3 tools/seed.py", true},
+		{"python3 -c 'drop()'", "python -c 'drop()'", true},
+		{"python3 -c 'drop()'", "python -c 'show()'", false},
+		{"python tools/seed.py", "node tools/check.js", false},
+		{"ls envs | xargs -n 1 terraform apply", "terraform apply", true},
+		{"terraform apply", "ls envs | xargs -I {} terraform apply {}", true},
+		{"ls envs | xargs -n 1 bash -c 'terraform apply'", "terraform apply", true},
+		{"ls envs | xargs terraform plan", "terraform apply", false},
+		{"echo \"$(terraform apply)\"", "terraform apply", true},
+		{"out=$(terraform apply)", "terraform apply", true},
+		{"diff <(terraform apply) old", "terraform apply", true},
+		{"terraform plan -var id=$(cat id)", "terraform apply -var id=$(cat id)", false},
+		{"eval 'terraform apply'", "terraform apply", true},
+		{"find . -name x -exec rm -rf {} +", "rm -rf ./x", true},
+		{"rm -rf ./x", "ls | xargs rm -rf", true},
+		{"rm -rf ./x", "ls | xargs rmdir", false},
 	} {
 		assert.Equal(t, tc.shares, Parse(tc.line).SharesWork(Parse(tc.other)), "%s, %s", tc.line, tc.other)
 	}
+}
+
+func TestParse_InnerCommandsSayNothingAboutTheResult(t *testing.T) {
+	line := Parse(`echo "$(go test ./...)" | xargs echo`)
+	assert.Equal(t, []string{"echo", "xargs"}, []string{line.Commands[0].Program, line.Commands[1].Program})
+	assert.Len(t, line.Commands, 2)
 }

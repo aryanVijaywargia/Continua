@@ -43,6 +43,9 @@ func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params
 		if err != nil {
 			return nil, err
 		}
+		if valueOf(params.Grouped) {
+			claims = answers.Grouped(claims)
+		}
 		limit := int(normalizeLimit(params.Limit, defaultCodingClaims, maxCodingClaims))
 		return CodingClaimList{Claims: mapAll(claims[:min(limit, len(claims))], codingClaim), Total: len(claims)}, nil
 	})
@@ -90,8 +93,12 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 	})
 	mapped.Spent.Tokens, mapped.Spent.SessionsWithoutTokens = codingTokens(overview.Total.Tokens), overview.WithoutTokens
 	if overview.Previous != nil {
-		previous := codingTotals(overview.Previous)
-		mapped.Previous = &previous
+		past := overview.Previous
+		previous := codingTotals(&past.Totals)
+		mapped.Previous = &CodingPreviousTotals{
+			From: past.From, To: past.To,
+			Sessions: previous.Sessions, WithProblems: previous.WithProblems, ActiveMs: previous.ActiveMs, Tokens: previous.Tokens,
+		}
 	}
 	return mapped
 }
@@ -112,12 +119,28 @@ func codingClaim(claim *answers.Claim) CodingClaim {
 			return CodingProof{SessionId: proof.Step.SessionID, Step: codingCaseStep(&proof.Step), At: proof.At}
 		}),
 		Next: homePaths(claim.Next), Change: present(homePaths(claim.Change)), Where: present(claim.Where), FindingId: present(claim.FindingID),
+		Extension: codingClaimExtension(claim.Extension),
+	}
+	if len(claim.SameChange) > 0 {
+		same := mapAll(claim.SameChange, func(other *answers.Claim) CodingSameChange {
+			return CodingSameChange{
+				Id: other.ID, About: homePaths(other.About()), FindingId: present(other.FindingID), Extension: codingClaimExtension(other.Extension),
+			}
+		})
+		mapped.SameChange = &same
 	}
 	if !claim.Setup {
 		repository := codingRepository(claim.Repository)
 		mapped.Scope, mapped.Repository = CodingClaimScopeProject, &repository
 	}
 	return mapped
+}
+
+func codingClaimExtension(extension *answers.Extension) *CodingClaimExtension {
+	if extension == nil {
+		return nil
+	}
+	return &CodingClaimExtension{Kind: CodingClaimExtensionKind(extension.Kind), Name: extension.Name}
 }
 
 func codingClaimCase(c *coding.Case) CodingClaimCase {

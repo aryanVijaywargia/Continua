@@ -44,9 +44,19 @@ type Claim struct {
 	Change, Where string
 	// FindingID is "" for a claim that the user cannot decide about.
 	FindingID string
+	// Extension is the skill or the MCP server that it is about, or nil.
+	Extension *Extension
+	// SameChange has the other claims that the same change answers. Only Grouped fills it.
+	SameChange []Claim
 
 	finding *coding.Finding
 	habit   *coding.Habit
+}
+
+// Extension is a skill or an MCP server.
+type Extension struct {
+	Kind agentlog.ExtensionKind
+	Name string
 }
 
 // InstructionFile returns the file in which an agent looks for instructions.
@@ -89,6 +99,59 @@ func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...
 		return cmp.Or(cmp.Compare(a.rank(), b.rank()), cmp.Compare(b.Sessions, a.Sessions), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
 	})
 	return claims, nil
+}
+
+// Grouped puts the claims that ask for the same change into the first one of them, so that the user
+// gets one suggestion and not the same one many times. All extensions that one agent can switch off
+// in one place are one change. The order stays.
+func Grouped(claims []Claim) []Claim {
+	type change struct {
+		kind, text, repository string
+		agent                  agentlog.Agent
+		over                   bool
+	}
+	groups, places := make([]Claim, 0, len(claims)), map[change]int{}
+	for i := range claims {
+		c := claims[i]
+		key := change{text: c.Change, repository: c.Repository.ID, agent: c.Agent, over: c.StillTrue == coding.NoLonger}
+		switch c.Kind {
+		case string(coding.HabitUnused):
+			key.kind, key.text = c.Kind, ""
+		case string(coding.FindingRepeated):
+			key.text = "" // Each one asks for a skill of its own.
+		}
+		if key.kind == "" && key.text == "" {
+			groups = append(groups, c)
+			continue
+		}
+		if at, ok := places[key]; ok {
+			groups[at].SameChange = append(groups[at].SameChange, c)
+			continue
+		}
+		places[key] = len(groups)
+		groups = append(groups, c)
+	}
+	return groups
+}
+
+// About names in a few words what the claim is about.
+func (c *Claim) About() string {
+	switch {
+	case c.habit != nil && c.habit.Name != "":
+		return short(c.habit.Name)
+	case c.finding == nil:
+		return "the context"
+	}
+	switch f := c.finding; f.Kind {
+	case coding.FindingUnmarked:
+		return short(f.Unmarked.Check)
+	case coding.FindingWorkedInstead:
+		return short(f.WorkedInstead.Failed)
+	case coding.FindingNotSeenAgain:
+		return short(f.NotSeenAgain.Command)
+	default:
+		return short(cmp.Or(f.Repeated.Request, strings.Join(f.Repeated.Commands, ", ")))
+	}
 }
 
 // FindClaim finds one claim again.
@@ -211,11 +274,17 @@ func ofHabit(h *coding.Habit) Claim {
 		Times: h.Times, Sessions: h.Sessions, OfSessions: h.OfSessions, FirstSeen: h.FirstSeen, LastSeen: h.LastSeen,
 		StillTrue: h.StillTrue, Proof: h.Proof(maxProof), habit: h,
 	}
+	if h.Extension != "" {
+		c.Extension = &Extension{Kind: h.Extension, Name: h.Name}
+	}
 	switch h.Kind {
 	case coding.HabitFailing:
 		c.Says = fmt.Sprintf("%s failed in %d of the %s that ran it: %s.",
 			command(h.Name), h.Sessions, sessions(h.OfSessions), classWords[h.Class])
-		c.Next = "Find out why before you run it again. The histories show no command that worked instead."
+		c.Next = "Find out why before you run it again. No other command worked after it in enough sessions to suggest one."
+		if h.Refused {
+			c.Next = "Ask the user how to go on. A command for this work was refused in this project, so none is suggested in its place."
+		}
 	case coding.HabitRefused:
 		c.Says = fmt.Sprintf("%s was refused in %d of the %s that tried it, by the user, a rule or a hook.",
 			command(h.Name), h.Sessions, sessions(h.OfSessions))

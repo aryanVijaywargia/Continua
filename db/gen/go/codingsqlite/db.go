@@ -261,8 +261,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listRequestsStmt, err = db.PrepareContext(ctx, listRequests); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRequests: %w", err)
 	}
+	if q.listSessionRequestTimesStmt, err = db.PrepareContext(ctx, listSessionRequestTimes); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSessionRequestTimes: %w", err)
+	}
 	if q.listSessionRowsStmt, err = db.PrepareContext(ctx, listSessionRows); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionRows: %w", err)
+	}
+	if q.listSessionStepTimesStmt, err = db.PrepareContext(ctx, listSessionStepTimes); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSessionStepTimes: %w", err)
 	}
 	if q.listSkillUsesStmt, err = db.PrepareContext(ctx, listSkillUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSkillUses: %w", err)
@@ -817,9 +823,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listRequestsStmt: %w", cerr)
 		}
 	}
+	if q.listSessionRequestTimesStmt != nil {
+		if cerr := q.listSessionRequestTimesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSessionRequestTimesStmt: %w", cerr)
+		}
+	}
 	if q.listSessionRowsStmt != nil {
 		if cerr := q.listSessionRowsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSessionRowsStmt: %w", cerr)
+		}
+	}
+	if q.listSessionStepTimesStmt != nil {
+		if cerr := q.listSessionStepTimesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSessionStepTimesStmt: %w", cerr)
 		}
 	}
 	if q.listSkillUsesStmt != nil {
@@ -1195,7 +1211,9 @@ type Queries struct {
 	listRequestSpansStmt         *sql.Stmt
 	listRequestStartsStmt        *sql.Stmt
 	listRequestsStmt             *sql.Stmt
+	listSessionRequestTimesStmt  *sql.Stmt
 	listSessionRowsStmt          *sql.Stmt
+	listSessionStepTimesStmt     *sql.Stmt
 	listSkillUsesStmt            *sql.Stmt
 	listSkippedLinesStmt         *sql.Stmt
 	listSourcesStmt              *sql.Stmt
@@ -1332,7 +1350,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listRequestSpansStmt:         q.listRequestSpansStmt,
 		listRequestStartsStmt:        q.listRequestStartsStmt,
 		listRequestsStmt:             q.listRequestsStmt,
+		listSessionRequestTimesStmt:  q.listSessionRequestTimesStmt,
 		listSessionRowsStmt:          q.listSessionRowsStmt,
+		listSessionStepTimesStmt:     q.listSessionStepTimesStmt,
 		listSkillUsesStmt:            q.listSkillUsesStmt,
 		listSkippedLinesStmt:         q.listSkippedLinesStmt,
 		listSourcesStmt:              q.listSourcesStmt,
