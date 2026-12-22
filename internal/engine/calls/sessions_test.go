@@ -443,10 +443,10 @@ func TestACancelledWriteHoldsUpTheOtherSession(t *testing.T) {
 		}, 0, calls.ActionReplay, 450 * time.Millisecond},
 		{"it ended, and the agent has the result", []end{{-time.Millisecond, calls.Completion{Result: result, Undelivered: &no}}},
 			0, calls.ActionExecute, 250 * time.Millisecond},
-		{"it ended a second ago, and the word of the cancel is late", []end{
-			{-time.Second, calls.Completion{Result: result, Undelivered: &no}}, {200 * time.Millisecond, cancelled},
+		{"it ended two seconds ago, and the word of the cancel is late", []end{
+			{-2100 * time.Millisecond, calls.Completion{Result: result, Undelivered: &no}}, {200 * time.Millisecond, cancelled},
 		}, 0, calls.ActionReplay, 250 * time.Millisecond},
-		{"it ended a while ago", []end{{-2100 * time.Millisecond, calls.Completion{Result: result, Undelivered: &no}}}, 0, calls.ActionExecute, 0},
+		{"it ended a while ago", []end{{-2400 * time.Millisecond, calls.Completion{Result: result, Undelivered: &no}}}, 0, calls.ActionExecute, 0},
 		{"the agent wants both", nil, 0, calls.ActionExecute, 250 * time.Millisecond},
 	} {
 		// The sessions of an agent can have a run each, for the traces of their first calls.
