@@ -303,9 +303,9 @@ func (l *Line) Check(result Result) *Check {
 			continue
 		}
 		text = l.withoutSaid(i, text, true)
-		if rest, ok := known.ranNothing(text); ok {
-			// What is left can have a package with tests, also in a part that is not here.
-			last.RanNothing = !cut && !known.passes(rest) && l.showsEnd(command) && (!known.inParts || l.showsAll(command))
+		// A package with tests can be in a part of the output that is not here.
+		if rest, ok := known.ranNothing(text); ok && (!known.inParts || l.showsAll(command)) {
+			last.RanNothing = !cut && !known.passes(rest) && l.showsEnd(command) && l.testsAlone(command)
 			text = rest
 		}
 		if known.passes(text) && !last.RanNothing && known.failure(text, linted) == "" && !cut &&
@@ -498,6 +498,16 @@ func (l *Line) showsAll(check *Command) bool {
 	return directTool(check) != nil && !check.repeats && !slices.ContainsFunc(l.Commands, func(c Command) bool {
 		return c.readsPipe || l.readsFileOf(&c, check)
 	})
+}
+
+// testsAlone is true when nothing else in the line can have run tests.
+func (l *Line) testsAlone(check *Command) bool {
+	for i := range l.Commands {
+		if c := &l.Commands[i]; c != check && c.canTest() == MayTest && !l.readsFileOf(c, check) {
+			return false
+		}
+	}
+	return !check.repeats && len(l.inner) == 0
 }
 
 // decidesAlone is true when no other command can be why the line failed.

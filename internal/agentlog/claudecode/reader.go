@@ -235,6 +235,9 @@ func (r *reader) user(rec *record, at time.Time) {
 	if rec.IsMeta && strings.HasPrefix(text, expansion) {
 		r.expanded(text)
 	}
+	if rec.IsCompactSummary && r.state.Request == nil || strings.HasPrefix(text, "<bash-input>") {
+		r.Part.Elsewhere = append(r.Part.Elsewhere, at)
+	}
 	if isResult || !isPrompt(rec) || rec.IsSidechain && !r.subagent {
 		return
 	}

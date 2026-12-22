@@ -26,3 +26,11 @@ CREATE INDEX idx_said_passed_session ON said_passed (session);
 ALTER TABLE sessions ADD COLUMN said_wrongly INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sessions ADD COLUMN said_wrongly_source INTEGER;
 ALTER TABLE sessions ADD COLUMN said_wrongly_seq INTEGER;
+
+-- When something ran that no tool call of the file shows: a command that the user ran in the prompt
+-- of the agent, or the work before a file that starts with a summary of it.
+CREATE TABLE work_elsewhere (
+    source INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    at     INTEGER NOT NULL,
+    PRIMARY KEY (source, at)
+) STRICT, WITHOUT ROWID;

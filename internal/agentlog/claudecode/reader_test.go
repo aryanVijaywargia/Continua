@@ -139,6 +139,17 @@ func TestReader_Prompts(t *testing.T) {
 	}
 }
 
+// What the user ran, and what came before the summary that a file starts with, is in no step.
+func TestReader_Elsewhere(t *testing.T) {
+	t.Parallel()
+	summary := func(n int) string { return user(n, "so far", `"isCompactSummary":true,`) }
+	assert.Len(t, readLines(t, mainFile, summary(1), user(2, "do it", "")).Elsewhere, 1)
+	assert.Empty(t, readLines(t, mainFile, user(1, "do it", ""), summary(2)).Elsewhere)
+	ran := readLines(t, mainFile, user(1, "do it", ""), user(2, "<bash-input>go test ./...</bash-input>", ""), user(3, "<bash-stdout>ok</bash-stdout>", ""))
+	require.Len(t, ran.Elsewhere, 1)
+	assert.True(t, ran.Elsewhere[0].After(ran.Requests[0].Start))
+}
+
 // A command that only prints something is no request, whether or not its output is in the same
 // batch. One that starts a turn is.
 func TestReader_CommandsOfThePrompt(t *testing.T) {

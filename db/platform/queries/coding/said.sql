@@ -1,11 +1,12 @@
 -- name: ListLastAnswers :many
--- The last answer to each prompt of a session, when it says something about tests, with the prompt.
-SELECT steps.source, steps.seq, steps.started_at, CAST(texts.text AS TEXT) AS answer, prompt.text AS prompt
+-- The last answer to each prompt of a session, when it says something about tests, and when the
+-- prompt came.
+SELECT steps.source, steps.seq, steps.started_at, CAST(texts.text AS TEXT) AS answer, requests.started_at AS asked_at
 FROM sources
 JOIN steps ON steps.source = sources.id
 JOIN messages ON messages.id = steps.message
 JOIN texts ON texts.source = steps.source AND texts.role = 'output' AND texts.n = steps.seq
-LEFT JOIN texts AS prompt ON prompt.source = steps.source AND prompt.role = 'prompt' AND prompt.n = steps.request
+JOIN requests ON requests.source = steps.source AND requests.number = steps.request
 WHERE sources.session = ? AND sources.subagent_id = '' AND steps.kind = 'LLM' AND messages.counted_in IS NULL
   AND texts.state = 'stored' AND instr(lower(texts.text), 'test') > 0
   AND NOT EXISTS (
@@ -18,8 +19,10 @@ ORDER BY steps.started_at, steps.seq;
 -- The tool calls of a session, also inherited ones, in the order of time. has_history is 1 for one
 -- that started a subagent whose steps are here too.
 SELECT steps.source, steps.seq, steps.name, steps.is_command, steps.started_at,
-       CAST(coalesce(steps.ended_at, steps.started_at) AS INTEGER) AS ended_at, CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
+       steps.ended_at, CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
        commands.command, commands.check_tool, commands.check_verdict, commands.ran_nothing,
+       -- What the hooks of a commit or a push printed.
+       CAST(coalesce(output.text, '') AS TEXT) AS hook_output,
        CAST(EXISTS (
            SELECT 1 FROM sources AS started
            WHERE started.session = sources.session AND started.subagent_id <> ''
@@ -27,26 +30,48 @@ SELECT steps.source, steps.seq, steps.name, steps.is_command, steps.started_at,
 FROM sources
 JOIN steps ON steps.source = sources.id
 LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+LEFT JOIN texts AS output ON output.source = steps.source AND output.role = 'output' AND output.n = steps.seq AND instr(commands.command, 'git') > 0
 WHERE sources.session = ? AND steps.kind = 'TOOL'
 ORDER BY steps.started_at, steps.source, steps.seq;
 
+-- name: ListPromptsForTests :many
+-- When the user sent each prompt of a session, and its text when it is still there.
+SELECT requests.started_at, texts.text
+FROM sources
+JOIN requests ON requests.source = sources.id
+LEFT JOIN texts ON texts.source = requests.source AND texts.role = 'prompt' AND texts.n = requests.number AND texts.state = 'stored'
+WHERE sources.session = ? AND sources.subagent_id = ''
+ORDER BY requests.started_at;
+
+-- name: ListWorkElsewhere :many
+-- A session that goes on in a new file has its first work in another one.
+SELECT work_elsewhere.at FROM sources JOIN work_elsewhere ON work_elsewhere.source = sources.id WHERE sources.session = sqlc.arg(session)
+UNION ALL
+SELECT sessions.started_at FROM sessions WHERE sessions.id = sqlc.arg(session) AND sessions.follows_key IS NOT NULL AND sessions.started_at IS NOT NULL;
+
+-- name: ListSaidOfSession :many
+SELECT * FROM said_passed WHERE session = ?;
+
 -- name: DeleteSaid :exec
--- Without the text of an answer, what was known before is the best that there is.
+-- Without the text of an answer, what was known before is the best that there is. That is also so
+-- while a file is read again from its start: until its step comes, the row waits.
 DELETE FROM said_passed
-WHERE said_passed.session = sqlc.arg(session) AND NOT EXISTS (
+WHERE said_passed.session = sqlc.arg(session) AND EXISTS (
     SELECT 1 FROM steps
     JOIN messages ON messages.id = steps.message
-    JOIN texts ON texts.source = steps.source AND texts.role = 'output' AND texts.n = steps.seq
-    WHERE steps.source = said_passed.source AND steps.seq = said_passed.seq AND messages.counted_in IS NULL AND texts.state <> 'stored');
+    LEFT JOIN texts ON texts.source = steps.source AND texts.role = 'output' AND texts.n = steps.seq
+    WHERE steps.source = said_passed.source AND steps.seq = said_passed.seq
+      AND (steps.started_at <> said_passed.at OR messages.counted_in IS NOT NULL OR coalesce(texts.state, 'stored') = 'stored'));
 
 -- name: AddSaid :exec
 INSERT INTO said_passed (source, seq, session, at, shown, check_source, check_seq) VALUES (?, ?, ?, ?, ?, ?, ?);
 
 -- name: FirstSaidWrongly :one
-SELECT source, seq, count(*) OVER () AS times
+SELECT said_passed.source, said_passed.seq, count(*) OVER () AS times
 FROM said_passed
-WHERE session = ? AND shown IN ('failed', 'no_tests', 'not_run')
-ORDER BY at, source, seq
+JOIN steps ON steps.source = said_passed.source AND steps.seq = said_passed.seq
+WHERE said_passed.session = ? AND said_passed.shown IN ('failed', 'no_tests', 'not_run')
+ORDER BY said_passed.at, said_passed.source, said_passed.seq
 LIMIT 1;
 
 -- name: ListSaid :many

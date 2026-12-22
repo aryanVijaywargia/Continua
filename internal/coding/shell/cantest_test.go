@@ -38,6 +38,10 @@ func TestCheck_RanNothing(t *testing.T) {
 		},
 		{"bundle exec rspec", "0 examples, 0 failures", true},
 		{"npx playwright test tide", "Error: No tests found", true},
+		{"go test ./cmd; go test ./cart", "?   \texample.com/shop/cmd\t[no test files]", false},
+		{"go test ./cmd && make check", "?   \texample.com/shop/cmd\t[no test files]", false},
+		{"for d in cmd cart; do go test ./$d; done", "?   \texample.com/shop/cmd\t[no test files]", false},
+		{"cd shop && go test ./cmd", "?   \texample.com/shop/cmd\t[no test files]", true},
 		{"go vet ./...", "?   \texample.com/shop/cmd\t[no test files]", false},
 	} {
 		check := Parse(tt.line).Check(Result{Output: tt.output})
@@ -47,6 +51,10 @@ func TestCheck_RanNothing(t *testing.T) {
 			assert.NotEqual(t, Passed, check.Verdict, "%s\n%s", tt.line, tt.output)
 		}
 	}
+	// What is not here can have tests, and what is here passed.
+	piped := Parse("cargo test | tail -5").Check(Result{Output: "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"})
+	assert.Equal(t, Passed, piped.Verdict)
+	assert.False(t, piped.RanNothing)
 	failed := Parse("go test ./...").Check(Result{Output: "?   \tx/cmd\t[no test files]\n" + goFailed, Marked: true})
 	assert.Equal(t, Failed, failed.Verdict)
 	assert.False(t, failed.RanNothing)
@@ -57,12 +65,15 @@ func TestCanTest(t *testing.T) {
 		NoTest: {
 			"git status --short", "cat a.go | head", "ls && rg berth", "go build ./...", "go vet ./... && gofmt -l .", "npx tsc --noEmit", "eslint .",
 			"sed -i s/a/b/ a.go", "npm install", "pnpm add zod", "mkdir -p out", "gh pr create --title 'All tests pass'", "echo 'go test ./...'",
-			"grep -rn 'go test' Makefile", "rm -rf out",
+			"grep -rn 'go test' Makefile", "rm -rf out", "npm ci", "source .venv/bin/activate && ls", ". ~/.nvm/nvm.sh", "git log --oneline -3", "git stash pop",
 		},
-		ByHook: {"git commit -m 'Fix it'", "git add . && git push"},
+		ByHook: {"git commit -m 'Fix it'", "git add . && git push", "git rebase main", "git cherry-pick 1a2b"},
 		MayTest: {
 			"go test ./...", "make", "make lint test", "npm test", "npm run check", "pnpm verify", "./gradlew build", "mvn package", "bash check.sh", "./check.sh",
 			"python3 run.py", "docker compose up", "gh run view 12", "ssh box ls", "git status && ./all.sh", `bash -c "$CMD"`, "cat $(./check.sh)", "",
+			"./gradlew clean test", "./gradlew clean", "mvn clean install", "make install", "git rebase -x 'go test ./...' main", "git rebase main --exec=make",
+			"git bisect run ./check.sh", "source check.sh", ". ./all.sh", "yarn ci", "pnpm run ci", "trap 'make test' EXIT", "tail -20 test.log", "cat build/reports/tests.xml",
+			"git submodule foreach make",
 			"find . -name '*.sh' -exec {} ;",
 		},
 	} {

@@ -101,6 +101,20 @@ func (q *Queries) AddVersion(ctx context.Context, arg AddVersionParams) error {
 	return err
 }
 
+const addWorkElsewhere = `-- name: AddWorkElsewhere :exec
+INSERT INTO work_elsewhere (source, at) VALUES (?, ?) ON CONFLICT DO NOTHING
+`
+
+type AddWorkElsewhereParams struct {
+	Source int64
+	At     int64
+}
+
+func (q *Queries) AddWorkElsewhere(ctx context.Context, arg AddWorkElsewhereParams) error {
+	_, err := q.exec(ctx, q.addWorkElsewhereStmt, addWorkElsewhere, arg.Source, arg.At)
+	return err
+}
+
 const belongsElsewhere = `-- name: BelongsElsewhere :one
 SELECT EXISTS (
     SELECT 1 FROM sources JOIN sessions ON sessions.id = sources.session
@@ -223,15 +237,6 @@ func (q *Queries) DeleteSourceRequests(ctx context.Context, source int64) error 
 	return err
 }
 
-const deleteSourceSaid = `-- name: DeleteSourceSaid :exec
-DELETE FROM said_passed WHERE source = ?
-`
-
-func (q *Queries) DeleteSourceSaid(ctx context.Context, source int64) error {
-	_, err := q.exec(ctx, q.deleteSourceSaidStmt, deleteSourceSaid, source)
-	return err
-}
-
 const deleteSourceSteps = `-- name: DeleteSourceSteps :exec
 DELETE FROM steps WHERE source = ?
 `
@@ -265,6 +270,15 @@ DELETE FROM source_versions WHERE source = ?
 
 func (q *Queries) DeleteSourceVersions(ctx context.Context, source int64) error {
 	_, err := q.exec(ctx, q.deleteSourceVersionsStmt, deleteSourceVersions, source)
+	return err
+}
+
+const deleteSourceWorkElsewhere = `-- name: DeleteSourceWorkElsewhere :exec
+DELETE FROM work_elsewhere WHERE source = ?
+`
+
+func (q *Queries) DeleteSourceWorkElsewhere(ctx context.Context, source int64) error {
+	_, err := q.exec(ctx, q.deleteSourceWorkElsewhereStmt, deleteSourceWorkElsewhere, source)
 	return err
 }
 

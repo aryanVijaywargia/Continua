@@ -41,6 +41,16 @@ type Repository struct {
 	Project *string
 }
 
+type SaidPassed struct {
+	Source      int64
+	Seq         int64
+	Session     int64
+	At          int64
+	Shown       string
+	CheckSource *int64
+	CheckSeq    *int64
+}
+
 type Session struct {
 	ID                   int64
 	Agent                string

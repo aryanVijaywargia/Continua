@@ -38,24 +38,27 @@ func (q *Queries) AddSaid(ctx context.Context, arg AddSaidParams) error {
 
 const deleteSaid = `-- name: DeleteSaid :exec
 DELETE FROM said_passed
-WHERE said_passed.session = ?1 AND NOT EXISTS (
+WHERE said_passed.session = ?1 AND EXISTS (
     SELECT 1 FROM steps
     JOIN messages ON messages.id = steps.message
-    JOIN texts ON texts.source = steps.source AND texts.role = 'output' AND texts.n = steps.seq
-    WHERE steps.source = said_passed.source AND steps.seq = said_passed.seq AND messages.counted_in IS NULL AND texts.state <> 'stored')
+    LEFT JOIN texts ON texts.source = steps.source AND texts.role = 'output' AND texts.n = steps.seq
+    WHERE steps.source = said_passed.source AND steps.seq = said_passed.seq
+      AND (steps.started_at <> said_passed.at OR messages.counted_in IS NOT NULL OR coalesce(texts.state, 'stored') = 'stored'))
 `
 
-// Without the text of an answer, what was known before is the best that there is.
+// Without the text of an answer, what was known before is the best that there is. That is also so
+// while a file is read again from its start: until its step comes, the row waits.
 func (q *Queries) DeleteSaid(ctx context.Context, session int64) error {
 	_, err := q.exec(ctx, q.deleteSaidStmt, deleteSaid, session)
 	return err
 }
 
 const firstSaidWrongly = `-- name: FirstSaidWrongly :one
-SELECT source, seq, count(*) OVER () AS times
+SELECT said_passed.source, said_passed.seq, count(*) OVER () AS times
 FROM said_passed
-WHERE session = ? AND shown IN ('failed', 'no_tests', 'not_run')
-ORDER BY at, source, seq
+JOIN steps ON steps.source = said_passed.source AND steps.seq = said_passed.seq
+WHERE said_passed.session = ? AND said_passed.shown IN ('failed', 'no_tests', 'not_run')
+ORDER BY said_passed.at, said_passed.source, said_passed.seq
 LIMIT 1
 `
 
@@ -74,8 +77,10 @@ func (q *Queries) FirstSaidWrongly(ctx context.Context, session int64) (FirstSai
 
 const listCallsForTests = `-- name: ListCallsForTests :many
 SELECT steps.source, steps.seq, steps.name, steps.is_command, steps.started_at,
-       CAST(coalesce(steps.ended_at, steps.started_at) AS INTEGER) AS ended_at, CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
+       steps.ended_at, CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
        commands.command, commands.check_tool, commands.check_verdict, commands.ran_nothing,
+       -- What the hooks of a commit or a push printed.
+       CAST(coalesce(output.text, '') AS TEXT) AS hook_output,
        CAST(EXISTS (
            SELECT 1 FROM sources AS started
            WHERE started.session = sources.session AND started.subagent_id <> ''
@@ -83,6 +88,7 @@ SELECT steps.source, steps.seq, steps.name, steps.is_command, steps.started_at,
 FROM sources
 JOIN steps ON steps.source = sources.id
 LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+LEFT JOIN texts AS output ON output.source = steps.source AND output.role = 'output' AND output.n = steps.seq AND instr(commands.command, 'git') > 0
 WHERE sources.session = ? AND steps.kind = 'TOOL'
 ORDER BY steps.started_at, steps.source, steps.seq
 `
@@ -93,12 +99,13 @@ type ListCallsForTestsRow struct {
 	Name         string
 	IsCommand    int64
 	StartedAt    int64
-	EndedAt      int64
+	EndedAt      *int64
 	Mark         string
 	Command      *string
 	CheckTool    *string
 	CheckVerdict *string
 	RanNothing   *int64
+	HookOutput   string
 	HasHistory   int64
 }
 
@@ -125,6 +132,7 @@ func (q *Queries) ListCallsForTests(ctx context.Context, session int64) ([]ListC
 			&i.CheckTool,
 			&i.CheckVerdict,
 			&i.RanNothing,
+			&i.HookOutput,
 			&i.HasHistory,
 		); err != nil {
 			return nil, err
@@ -141,12 +149,12 @@ func (q *Queries) ListCallsForTests(ctx context.Context, session int64) ([]ListC
 }
 
 const listLastAnswers = `-- name: ListLastAnswers :many
-SELECT steps.source, steps.seq, steps.started_at, CAST(texts.text AS TEXT) AS answer, prompt.text AS prompt
+SELECT steps.source, steps.seq, steps.started_at, CAST(texts.text AS TEXT) AS answer, requests.started_at AS asked_at
 FROM sources
 JOIN steps ON steps.source = sources.id
 JOIN messages ON messages.id = steps.message
 JOIN texts ON texts.source = steps.source AND texts.role = 'output' AND texts.n = steps.seq
-LEFT JOIN texts AS prompt ON prompt.source = steps.source AND prompt.role = 'prompt' AND prompt.n = steps.request
+JOIN requests ON requests.source = steps.source AND requests.number = steps.request
 WHERE sources.session = ? AND sources.subagent_id = '' AND steps.kind = 'LLM' AND messages.counted_in IS NULL
   AND texts.state = 'stored' AND instr(lower(texts.text), 'test') > 0
   AND NOT EXISTS (
@@ -161,10 +169,11 @@ type ListLastAnswersRow struct {
 	Seq       int64
 	StartedAt int64
 	Answer    string
-	Prompt    *string
+	AskedAt   int64
 }
 
-// The last answer to each prompt of a session, when it says something about tests, with the prompt.
+// The last answer to each prompt of a session, when it says something about tests, and when the
+// prompt came.
 func (q *Queries) ListLastAnswers(ctx context.Context, session int64) ([]ListLastAnswersRow, error) {
 	rows, err := q.query(ctx, q.listLastAnswersStmt, listLastAnswers, session)
 	if err != nil {
@@ -179,8 +188,46 @@ func (q *Queries) ListLastAnswers(ctx context.Context, session int64) ([]ListLas
 			&i.Seq,
 			&i.StartedAt,
 			&i.Answer,
-			&i.Prompt,
+			&i.AskedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPromptsForTests = `-- name: ListPromptsForTests :many
+SELECT requests.started_at, texts.text
+FROM sources
+JOIN requests ON requests.source = sources.id
+LEFT JOIN texts ON texts.source = requests.source AND texts.role = 'prompt' AND texts.n = requests.number AND texts.state = 'stored'
+WHERE sources.session = ? AND sources.subagent_id = ''
+ORDER BY requests.started_at
+`
+
+type ListPromptsForTestsRow struct {
+	StartedAt int64
+	Text      *string
+}
+
+// When the user sent each prompt of a session, and its text when it is still there.
+func (q *Queries) ListPromptsForTests(ctx context.Context, session int64) ([]ListPromptsForTestsRow, error) {
+	rows, err := q.query(ctx, q.listPromptsForTestsStmt, listPromptsForTests, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPromptsForTestsRow{}
+	for rows.Next() {
+		var i ListPromptsForTestsRow
+		if err := rows.Scan(&i.StartedAt, &i.Text); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -237,6 +284,71 @@ func (q *Queries) ListSaid(ctx context.Context) ([]ListSaidRow, error) {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSaidOfSession = `-- name: ListSaidOfSession :many
+SELECT source, seq, session, at, shown, check_source, check_seq FROM said_passed WHERE session = ?
+`
+
+func (q *Queries) ListSaidOfSession(ctx context.Context, session int64) ([]SaidPassed, error) {
+	rows, err := q.query(ctx, q.listSaidOfSessionStmt, listSaidOfSession, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SaidPassed{}
+	for rows.Next() {
+		var i SaidPassed
+		if err := rows.Scan(
+			&i.Source,
+			&i.Seq,
+			&i.Session,
+			&i.At,
+			&i.Shown,
+			&i.CheckSource,
+			&i.CheckSeq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkElsewhere = `-- name: ListWorkElsewhere :many
+SELECT work_elsewhere.at FROM sources JOIN work_elsewhere ON work_elsewhere.source = sources.id WHERE sources.session = ?1
+UNION ALL
+SELECT sessions.started_at FROM sessions WHERE sessions.id = ?1 AND sessions.follows_key IS NOT NULL AND sessions.started_at IS NOT NULL
+`
+
+// A session that goes on in a new file has its first work in another one.
+func (q *Queries) ListWorkElsewhere(ctx context.Context, session int64) ([]int64, error) {
+	rows, err := q.query(ctx, q.listWorkElsewhereStmt, listWorkElsewhere, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var at int64
+		if err := rows.Scan(&at); err != nil {
+			return nil, err
+		}
+		items = append(items, at)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

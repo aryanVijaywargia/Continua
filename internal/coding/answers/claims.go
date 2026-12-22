@@ -287,7 +287,7 @@ func (c *Claim) Question() string {
 	case c.Kind == string(coding.FindingUnmarked):
 		return "Which checks failed here without anybody noticing?"
 	case c.Kind == string(coding.HabitSaidPassed):
-		return "When did an agent say here that the tests pass, and they did not?"
+		return "When did an agent say here that the tests pass, and no test run showed it?"
 	case c.Kind == string(coding.FindingWorkedInstead):
 		return "Why does " + command(c.finding.WorkedInstead.Failed) + " fail here, and what works?"
 	case c.Kind == string(coding.FindingRepeated):

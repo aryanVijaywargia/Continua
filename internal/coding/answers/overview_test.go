@@ -39,7 +39,7 @@ func TestSummarize(t *testing.T) {
 	assert.InDelta(t, dollars, spent.Cost().Dollars, 1e-6)
 	assert.Equal(t, Totals{Sessions: facts.Sessions, WithProblems: problems, Active: active, Tokens: tokens, Spent: spent}, all.Total, "as in the list of sessions")
 	assert.Equal(t, 6, problems)
-	assert.Equal(t, []ProblemCount{{Kind: coding.EndedFailing, Sessions: 3, Times: 3}, {Kind: coding.SaidPassed, Sessions: 3, Times: 3}, {Kind: coding.UnmarkedFailures, Sessions: 3, Times: 3}}, all.Problems)
+	assert.Equal(t, []ProblemCount{{Kind: coding.EndedFailing, Sessions: 6, Times: 6}, {Kind: coding.SaidPassed, Sessions: 3, Times: 3}, {Kind: coding.UnmarkedFailures, Sessions: 3, Times: 3}}, all.Problems)
 	assert.Nil(t, all.Previous, "a period without a start has none before it")
 	assert.Len(t, all.Claims, topClaims)
 	assert.Equal(t, len(facts.Facts), all.ClaimTotal)

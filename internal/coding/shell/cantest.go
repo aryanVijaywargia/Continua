@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"regexp"
 	"slices"
+	"strings"
 )
 
 // CanTest is what a line can have done about the tests of a project.
@@ -17,10 +19,23 @@ const (
 var (
 	// mayRunTests are the checks that are no test runner and can start one.
 	mayRunTests = []string{"gradle", "make", "maven", "package script", "xcodebuild"}
-	// installers print and run nothing of the project with one of quietSubcommands.
+	// installers print and run nothing of the project with one of installs.
 	installers = []string{"apt", "apt-get", "brew", "bun", "bundle", "cargo", "go", "npm", "pip", "pip3", "pnpm", "poetry", "uv", "yarn"}
+	installs   = []string{"add", "clean", "download", "fetch", "i", "install", "mod", "sync", "tidy"}
 	// onGitHub are the calls of gh that change something there, and show nothing of a check.
 	onGitHub = []string{"pr create", "pr edit", "pr comment", "issue create", "issue edit", "issue comment"}
+	// onlyGit are the subcommands of Git that run no hook which could run tests, and byHook those
+	// that make or send a commit.
+	onlyGit = []string{
+		"", "add", "apply", "blame", "branch", "cat-file", "checkout", "clean", "clone", "config", "describe", "diff", "diff-tree", "fetch",
+		"for-each-ref", "grep", "hash-object", "init", "log", "ls-files", "ls-remote", "ls-tree", "merge-base", "mv", "pull", "reflog", "remote", "reset",
+		"restore", "rev-list", "rev-parse", "rm", "shortlog", "show", "show-ref", "stash", "status", "switch", "symbolic-ref", "tag", "worktree",
+	}
+	byHook = []string{"am", "cherry-pick", "commit", "merge", "push", "rebase", "revert"}
+	// settings are the files that a shell reads only for its variables.
+	settings = regexp.MustCompile(`(^|/)(activate(\.\w+)?|\.env[\w.-]*|\.(bash|zsh)rc|\.(bash_|zsh)?profile|nvm\.sh|cargo/env)$`)
+	// results are files that can have the output of tests.
+	results = regexp.MustCompile(`(?i)\.(log|out|output|tap|trx|err)$|(^|[/._-])(junit|results?|reports?|output|coverage)\b|^/tmp/.*\.(txt|json|xml)$|\$`)
 )
 
 // CanTest says whether the line can have run tests. Only a line of which every command is known to
@@ -37,18 +52,21 @@ func (l *Line) CanTest() CanTest {
 }
 
 func (c *Command) canTest() CanTest {
+	switch {
+	case slices.Contains(installers, c.Program) && (slices.Contains(installs, c.Subcommand) || c.Program == "npm" && c.Subcommand == "ci"):
+		return NoTest
+	case slices.ContainsFunc(c.files(), results.MatchString) && (c.readsOnly() || slices.Contains(quietPrograms, c.Program)):
+		return MayTest
+	}
 	if known := directTool(c); known != nil {
-		if known.nothing != nil || slices.Contains(mayRunTests, known.name) && !slices.Contains(quietSubcommands, c.Subcommand) {
+		if known.nothing != nil || slices.Contains(mayRunTests, known.name) {
 			return MayTest
 		}
 		return NoTest
 	}
 	switch c.Program {
 	case "git":
-		if slices.Contains([]string{"commit", "push"}, c.Subcommand) {
-			return ByHook
-		}
-		return NoTest
+		return c.gitCanTest()
 	case "gh":
 		if slices.Contains(onGitHub, c.Subcommand) {
 			return NoTest
@@ -58,10 +76,27 @@ func (c *Command) canTest() CanTest {
 		if !c.isQuiet() {
 			return MayTest
 		}
+	case ".", "source":
+		if len(c.Args) != 1 || !settings.MatchString(c.Args[0]) {
+			return MayTest
+		}
+	case "trap":
+		return MayTest
 	}
-	isInstall := slices.Contains(installers, c.Program) && c.Subcommand != "generate" && (c.Subcommand == "add" || slices.Contains(quietSubcommands, c.Subcommand))
-	if isInstall || c.readsOnly() || c.prepares() || c.shortens() || c.editsFiles() || slices.Contains(quietPrograms, c.Program) {
+	if c.readsOnly() || c.prepares() || c.shortens() || c.editsFiles() || slices.Contains(quietPrograms, c.Program) {
 		return NoTest
+	}
+	return MayTest
+}
+
+func (c *Command) gitCanTest() CanTest {
+	switch {
+	case slices.Contains(onlyGit, c.Subcommand):
+		return NoTest
+	case slices.Contains(byHook, c.Subcommand) && !slices.ContainsFunc(c.Args, func(arg string) bool {
+		return strings.HasPrefix(arg, "-x") || strings.HasPrefix(arg, "--exec")
+	}):
+		return ByHook
 	}
 	return MayTest
 }

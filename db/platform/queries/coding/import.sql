@@ -136,8 +136,11 @@ DELETE FROM messages WHERE source = ?;
 -- name: DeleteSourceTexts :exec
 DELETE FROM texts WHERE source = ?;
 
--- name: DeleteSourceSaid :exec
-DELETE FROM said_passed WHERE source = ?;
+-- name: DeleteSourceWorkElsewhere :exec
+DELETE FROM work_elsewhere WHERE source = ?;
+
+-- name: AddWorkElsewhere :exec
+INSERT INTO work_elsewhere (source, at) VALUES (?, ?) ON CONFLICT DO NOTHING;
 
 -- name: DeleteSourceCommands :exec
 DELETE FROM commands WHERE source = ?;

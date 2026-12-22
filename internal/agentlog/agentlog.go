@@ -85,6 +85,9 @@ type Batch struct {
 	// Invoked has the skills that the agent says it has in use. It can have started them long
 	// before, also in a step that the history has.
 	Invoked []Invoked
+	// Elsewhere has the times at which something ran that no step shows: a command that the user
+	// ran in the prompt of the agent, or the work before a file that starts with a summary.
+	Elsewhere []time.Time
 
 	// Folder is where the agent worked, and Version the agent's version in the last record
 	// that has one. Both are "" when the part does not say.
