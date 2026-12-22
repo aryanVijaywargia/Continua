@@ -5,6 +5,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
@@ -15,6 +16,7 @@ import type {
   CodingDraft,
   CodingDraftKind,
   CodingReviewRequest,
+  CodingSessionList,
   CodingSessionsQuery,
 } from '../../api/coding';
 import { useCodingApi } from './CodingApiContext';
@@ -225,6 +227,18 @@ export const useDeleteCodingSession = () =>
       for (const key of [['session', id], ['steps', id], ...withText.map((name) => [name])]) {
         client.removeQueries({ queryKey: [...CODING_KEY, ...key] });
       }
+      // The list shows at once what it has, until the server answers again.
+      client.setQueriesData<InfiniteData<CodingSessionList>>(
+        { queryKey: [...CODING_KEY, 'sessions'] },
+        (list) =>
+          list && {
+            ...list,
+            pages: list.pages.map((page) => ({
+              ...page,
+              sessions: page.sessions.filter((session) => session.id !== id),
+            })),
+          }
+      );
     }
   );
 

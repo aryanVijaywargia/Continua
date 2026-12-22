@@ -11,16 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
 // newCodingRouter returns a router with the section, whose file is in a new folder.
-func newCodingRouter(t *testing.T) (http.Handler, *coding.Service) {
+func newCodingRouter(t *testing.T, histories ...agentlog.History) (http.Handler, *coding.Service) {
 	t.Helper()
 	platformStore := testutil.NewStore(t)
 	server := NewServer(platformStore, nil)
-	server.coding = coding.NewService(filepath.Join(t.TempDir(), "coding.db"))
+	server.coding = coding.NewService(filepath.Join(t.TempDir(), "coding.db"), histories...)
 	t.Cleanup(func() { assert.NoError(t, server.coding.Close()) })
 	return newProjectRouter(server, platformStore), server.coding
 }
@@ -160,4 +162,38 @@ func TestCodingStatus(t *testing.T) {
 
 	assert.Equal(t, http.StatusNoContent, codingRequestTo(router, http.MethodDelete, "/api/coding/data", "").Code)
 	before()
+}
+
+// The whole way with made-up histories: the consent, the first import, and a deleted session.
+func TestCoding_ReadsTheHistory(t *testing.T) {
+	dir := t.TempDir()
+	_, err := samplekit.Write(dir, samplekit.Options{End: time.Now()})
+	require.NoError(t, err)
+	router, _ := newCodingRouter(t, claudecode.NewHistory(filepath.Join(dir, "claude", "projects")))
+	status := getCoding[CodingStatus](t, router, "/api/coding/status")
+	assert.Equal(t, CodingStatusStateConsentNeeded, status.State)
+	require.Len(t, status.Agents, 1)
+	assert.True(t, status.Agents[0].Found)
+
+	rec := codingRequestTo(router, http.MethodPost, "/api/coding/consent", `{"agents":["claude_code"]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Eventually(t, func() bool {
+		return getCoding[CodingStatus](t, router, "/api/coding/status").State == CodingStatusStateReady
+	}, 30*time.Second, 5*time.Millisecond)
+	list := getCoding[CodingSessionList](t, router, "/api/coding/sessions")
+	require.Equal(t, 21, list.Total)
+	assert.NotEmpty(t, getCoding[CodingFindingList](t, router, "/api/coding/findings").Findings)
+	assert.NotEmpty(t, getCoding[CodingExtensionList](t, router, "/api/coding/extensions").Extensions)
+	assert.Equal(t, 23, getCoding[CodingHealth](t, router, "/api/coding/health").Agents[0].FilesRead)
+	for _, session := range list.Sessions {
+		detail := getCoding[CodingSessionDetail](t, router, "/api/coding/sessions/"+session.Id)
+		assert.Equal(t, session, detail.Session)
+	}
+
+	rec = codingRequestTo(router, http.MethodDelete, "/api/coding/sessions/"+list.Sessions[0].Id, "")
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	require.Eventually(t, func() bool {
+		return getCoding[CodingStatus](t, router, "/api/coding/status").Import.FinishedAt != nil
+	}, 30*time.Second, 5*time.Millisecond)
+	assert.Equal(t, 20, getCoding[CodingSessionList](t, router, "/api/coding/sessions").Total)
 }

@@ -176,9 +176,9 @@ func TestFindings_WorkedInstead(t *testing.T) {
 func TestFindings_WorkedInsteadInEverySession(t *testing.T) {
 	const worked = "pnpm --filter web check"
 	db := openTestDB(t)
-	var histories []*history
-	for i := range 6 {
-		histories = append(histories, failThen(9-i, missingScript, agentlog.Failed, worked, "ls", "pwd", "ls src", "make a", "make b", "make c", "ls"))
+	histories := make([]*history, 6)
+	for i := range histories {
+		histories[i] = failThen(9-i, missingScript, agentlog.Failed, worked, "ls", "pwd", "ls src", "make a", "make b", "make c", "ls")
 	}
 	storeAll(t, db, histories...)
 	assert.Equal(t, worked, theFinding(t, db, FindingWorkedInstead).WorkedInstead.Worked)

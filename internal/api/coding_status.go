@@ -168,7 +168,8 @@ func (s *Server) codingStatus(ctx context.Context) (*CodingStatus, error) {
 		if len(stored.Consents) > 0 || stored.Sessions > 0 {
 			status.State = CodingStatusStateReady
 		}
-		if runs && progress.FinishedAt.IsZero() {
+		// After a change of the settings the reader starts again, and soon knows that it has all.
+		if runs && progress.FinishedAt.IsZero() && (progress.FilesDone < progress.FilesTotal || stored.Sessions == 0) {
 			status.State = CodingStatusStateImporting
 		}
 	}
