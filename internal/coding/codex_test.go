@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -409,6 +410,47 @@ func TestImporter_ADeletedSubagentStaysDeleted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, detail.Subagents, 1, "c can start more subagents after its deletion")
 	require.NoError(t, db.DeleteSession(ctx, "a"), "with the file that is in the list already")
+}
+
+// The file of a subagent can come before that of its parent, which the user deleted or which a
+// deleted one started. Then what is stored of it goes too, also from the free pages.
+func TestImporter_AStoredChildOfADeletedSubagent(t *testing.T) {
+	t.Parallel()
+	folder, path, ctx := t.TempDir(), filepath.Join(t.TempDir(), "coding.db"), context.Background()
+	db, err := Open(ctx, path)
+	require.NoError(t, err)
+	write := func(id, about string) {
+		writeThread(t, folder, id, codexLines(`{"id":"`+id+`","cwd":"/home/dev/shop"`+about+`}`, `{"type":"user_message","message":"canary-`+id+`"}`,
+			`{"type":"function_call","call_id":"call-`+id+`","name":"look","arguments":"{}"}`)...)
+	}
+	look := func() []Session {
+		importOnce(t, newImporter(db, []agentlog.History{codex.NewHistory(folder)}))
+		page, err := db.Sessions(ctx, &SessionQuery{Limit: 10})
+		require.NoError(t, err)
+		return page.Sessions
+	}
+	write("a", "")
+	write("c", `,"parent_thread_id":"b"`)
+	sessions := look()
+	require.Len(t, sessions, 2)
+	i := slices.IndexFunc(sessions, func(s Session) bool { return s.ID != "a" })
+	require.NoError(t, db.DeleteSession(ctx, sessions[i].ID))
+	write("e", `,"parent_thread_id":"d"`)
+	write("f", `,"parent_thread_id":"d"`)
+	require.Len(t, look(), 2, "nothing says yet that e and f are below c")
+	require.NotEmpty(t, filesWith(t, path, "canary-e"))
+	write("d", `,"parent_thread_id":"c"`)
+	write("b", `,"parent_thread_id":"a"`)
+
+	sessions = look()
+	require.Len(t, sessions, 1)
+	assert.Equal(t, int64(1), sessions[0].Subagents, "only b")
+	assert.Equal(t, int64(4), sessions[0].Steps, "of a and b")
+	for _, id := range []string{"c", "d", "e", "f"} {
+		assert.Empty(t, filesWith(t, path, "canary-"+id), id)
+	}
+	assert.NotEmpty(t, filesWith(t, path, "canary-b"))
+	require.NoError(t, db.Close())
 }
 
 // The first look can find a file with only its first line, and it also removes old text. The

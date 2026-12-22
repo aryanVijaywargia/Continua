@@ -7,9 +7,11 @@
 package shell
 
 import (
+	"maps"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -75,7 +77,7 @@ type Line struct {
 
 // Parse reads a line.
 func Parse(line string) *Line {
-	p := parser{printer: syntax.NewPrinter(), codes: map[string]int{}}
+	p := parser{printer: syntax.NewPrinter(), codes: map[string][]span{}}
 	if len(line) <= maxLine {
 		p.script(line, place{decides: true}, false)
 	}
@@ -87,8 +89,21 @@ type parser struct {
 	commands  []Command
 	pipelines int
 	depth     int
-	// codes has the pipelines whose result is in a variable.
-	codes map[string]int
+	// last is the pipeline whose result $? has, and codes the commands whose result is in a
+	// variable.
+	last  pipeline
+	codes map[string][]span
+}
+
+// span is the commands from first up to end, without end itself.
+type span struct{ first, end int }
+
+// pipeline has the commands of each part of a pipeline. It is empty for something that is no
+// program, such as `(( ))`.
+type pipeline struct {
+	parts []span
+	// any is true when a failure of any part is that of the pipeline.
+	any bool
 }
 
 // place is where a statement is in its line.
@@ -153,12 +168,23 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 	}
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.CallExpr:
+		first := len(p.commands)
 		p.call(cmd, at, set)
+		p.last = pipeline{}
+		if len(p.commands) > first {
+			p.last.parts = []span{{first, len(p.commands)}}
+		}
+	case *syntax.DeclClause:
+		p.assign(cmd.Args)
+		p.last = pipeline{}
+	case *syntax.TestClause, *syntax.ArithmCmd, *syntax.LetClause:
+		p.last = pipeline{}
 	case *syntax.BinaryCmd:
 		p.binary(cmd, at, set)
 	case *syntax.Subshell:
-		inner := *set
+		inner, codes := *set, maps.Clone(p.codes)
 		p.statements(cmd.Stmts, at, &inner)
+		p.codes = codes
 	case *syntax.Block:
 		p.statements(cmd.Stmts, at, set)
 	case *syntax.TimeClause:
@@ -195,10 +221,20 @@ func (p *parser) binary(cmd *syntax.BinaryCmd, at place, set *options) {
 		left.guards = true
 	}
 	first := len(p.commands)
-	p.statement(cmd.X, left, set)
-	if !isPipe {
-		right.after = p.when(at, first, (cmd.Op == syntax.OrStmt) != cmd.X.Negated)
+	if isPipe { // Each part has its own shell.
+		codes := maps.Clone(p.codes)
+		p.statement(cmd.X, left, set)
+		parts, middle := []span{{first, len(p.commands)}}, len(p.commands)
+		if x, ok := cmd.X.Cmd.(*syntax.BinaryCmd); ok && (x.Op == syntax.Pipe || x.Op == syntax.PipeAll) {
+			parts = p.last.parts
+		}
+		p.statement(cmd.Y, right, set)
+		p.last = pipeline{append(parts, span{middle, len(p.commands)}), set.pipefail}
+		p.codes = codes
+		return
 	}
+	p.statement(cmd.X, left, set)
+	right.after = p.when(at, first, (cmd.Op == syntax.OrStmt) != cmd.X.Negated)
 	p.statement(cmd.Y, right, set)
 }
 
@@ -234,20 +270,44 @@ func (p *parser) branches(cmd *syntax.IfClause, at place, set *options) {
 // codeOf is an exit code: that of the last command, or a variable. A failureTest is true only
 // when that code says that something failed.
 var (
-	codeOf      = regexp.MustCompile(`^"?\$\{?(\?|\w+)(?:\[\w+\])?\}?"?$`)
-	failureTest = regexp.MustCompile(`^(?:test|\[|\[\[|\(\() ?("?\$?\{?(?:\?|\w+)(?:\[\w+\])?\}?"?) (?:(?:-ne|-gt|!=|>) 0+|(?:-eq|-ge|=|==|>=) 0*[1-9]\d*) ?(?:\]|\]\]|\)\))?$`)
+	codeOf      = regexp.MustCompile(`^"?\$\{?(\?|\w+)(?:\[([\w@*]+)\])?\}?"?$`)
+	failureTest = regexp.MustCompile(`^(?:test|\[|\[\[|\(\() ?("?\$?\{?(?:\?|\w+)(?:\[[\w@*]+\])?\}?"?) (?:(?:-ne|-gt|!=|>) 0+|(?:-eq|-ge|=|==|>=) 0*[1-9]\d*) ?(?:\]|\]\]|\)\))?$|^\(\((\$?\{?(?:\?|\w+)(?:\[\w+\])?\}?)\)\)$`)
 )
 
-// pipelineOf returns the pipeline that an exit code is from, or 0.
-func (p *parser) pipelineOf(code string) int {
+// resultOf returns the commands that an exit code is from.
+func (p *parser) resultOf(code string) []span {
 	name := codeOf.FindStringSubmatch(code)
+	if name == nil {
+		return nil
+	}
+	parts := p.last.parts
+	index, err := strconv.Atoi(name[2])
 	switch {
-	case name == nil || len(p.commands) == 0:
-		return 0
-	case name[1] == "?" || strings.EqualFold(name[1], "PIPESTATUS"):
-		return p.commands[len(p.commands)-1].pipeline
-	default:
-		return p.codes[name[1]]
+	case !strings.EqualFold(name[1], "PIPESTATUS"):
+		if name[1] != "?" {
+			return p.codes[name[1]]
+		}
+		if p.last.any || len(parts) == 0 {
+			return parts
+		}
+		return parts[len(parts)-1:]
+	case name[1] == "pipestatus": // That of zsh, which counts from 1.
+		index--
+	}
+	if name[2] != "" && err != nil || name[2] == "" && index < 0 {
+		return parts // All of them, or one that only the shell knows.
+	}
+	if index < 0 || index >= len(parts) {
+		return nil
+	}
+	return parts[index : index+1]
+}
+
+func (p *parser) assign(variables []*syntax.Assign) {
+	for _, variable := range variables {
+		if variable.Name != nil && variable.Value != nil {
+			p.codes[variable.Name.Value] = p.resultOf(p.word(variable.Value))
+		}
 	}
 }
 
@@ -269,22 +329,20 @@ func (p *parser) expectFailure(cmd syntax.Command) {
 	if test == nil {
 		return
 	}
-	code := test[1]
+	code := test[1] + test[2]
 	if !strings.Contains(code, "$") {
 		code = "$" + code // In `(( ))` a variable needs no dollar.
 	}
-	if pipeline := p.pipelineOf(code); pipeline != 0 {
-		for i := range p.commands {
-			p.commands[i].hasToFail = p.commands[i].hasToFail || p.commands[i].pipeline == pipeline
+	for _, result := range p.resultOf(code) {
+		for i := result.first; i < result.end; i++ {
+			p.commands[i].hasToFail = true
 		}
 	}
 }
 
 func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
-	for _, assign := range call.Assigns {
-		if len(call.Args) == 0 && assign.Name != nil && assign.Value != nil {
-			p.codes[assign.Name.Value] = p.pipelineOf(p.word(assign.Value))
-		}
+	if len(call.Args) == 0 { // Else they are only for that command.
+		p.assign(call.Assigns)
 	}
 	words := make([]string, 0, len(call.Args))
 	for _, word := range call.Args {

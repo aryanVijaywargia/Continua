@@ -2,6 +2,8 @@ package coding
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -76,8 +78,9 @@ func (d Deleted) Has(source *agentlog.Source) bool {
 	return isOfDeleted || d[source.Key] || slices.ContainsFunc(source.Parents, func(parent string) bool { return d[parent] })
 }
 
-// rememberDeleted adds the files that are left out because of their session. Later the history
-// can say that they belong to another one.
+// rememberDeleted adds the files that are left out because of their session or a parent: later
+// the history can say that they belong to another session. What is stored of them goes, because
+// the history can say only after the import of a file which subagent it is from.
 func (db *DB) rememberDeleted(ctx context.Context, keys []string) error {
 	if len(keys) == 0 {
 		return nil
@@ -88,13 +91,41 @@ func (db *DB) rememberDeleted(ctx context.Context, keys []string) error {
 			if err := q.RememberDeletedFile(ctx, codingsqlite.RememberDeletedFileParams{MainKey: key, DeletedAt: now}); err != nil {
 				return err
 			}
+			if err := removeFile(ctx, q, key); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("remember the files of deleted sessions: %w", err)
 	}
-	return nil
+	return db.finishRemoval(ctx)
+}
+
+// removeFile removes what is stored of a file, if anything, and its session when that has no
+// other file.
+func removeFile(ctx context.Context, q *codingsqlite.Queries, key string) error {
+	source, err := q.GetSource(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	session, err := q.GetSession(ctx, source.Session)
+	if err != nil {
+		return err
+	}
+	u := &Update{ctx: ctx, q: q, session: session, source: source}
+	if err := u.leave(); err != nil {
+		return err
+	}
+	if len(u.affected) > 0 {
+		if err := u.setOwners(unique(u.affected)); err != nil {
+			return err
+		}
+	}
+	return errors.Join(dropUnused(ctx, q), q.SetRebuildNeeded(ctx, 1))
 }
 
 // expiry returns the time before which text is too old, or zero to keep all of it.
