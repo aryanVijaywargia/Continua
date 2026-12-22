@@ -22,6 +22,9 @@ const (
 	maxLine = 100_000
 	// How often `bash -c` can be inside `bash -c`.
 	maxDepth = 4
+	// How many commands of a line are read for what is inside them. An `eval` in another one is read
+	// again for each level.
+	maxInners = 200
 )
 
 // Command is one program that a line runs.
@@ -78,11 +81,13 @@ type Line struct {
 	// inner has the programs that run inside another command of the line, as in `$(...)` or after
 	// `xargs`. They say nothing about the result of the line, so only SharesWork looks at them.
 	inner []Command
+	// works is what SharesWork compares, or nil before the first time.
+	works *works
 }
 
 // Parse reads a line.
 func Parse(line string) *Line {
-	p := parser{printer: syntax.NewPrinter(), codes: map[string][]span{}}
+	p := parser{printer: syntax.NewPrinter(), codes: map[string][]span{}, inners: new(int)}
 	if len(line) <= maxLine {
 		p.script(line, place{decides: true}, false)
 	}
@@ -99,6 +104,8 @@ type parser struct {
 	// variable.
 	last  pipeline
 	codes map[string][]span
+	// inners counts how often the line had something inside another command.
+	inners *int
 }
 
 // span is the commands from first up to end, without end itself.
@@ -166,7 +173,11 @@ func (p *parser) script(text string, at place, pipefail bool) {
 
 // inside reads commands that run inside another one.
 func (p *parser) inside(read func(p *parser)) {
-	inner := parser{printer: p.printer, depth: p.depth, codes: map[string][]span{}}
+	*p.inners++
+	if *p.inners > maxInners {
+		return
+	}
+	inner := parser{printer: p.printer, depth: p.depth, codes: map[string][]span{}, inners: p.inners}
 	read(&inner)
 	p.inner = slices.Concat(p.inner, inner.commands, inner.inner)
 }
@@ -182,22 +193,43 @@ func (p *parser) started(program string, args []string) {
 	case "eval":
 		p.inside(func(p *parser) { p.script(strings.Join(args, " "), place{}, false) })
 	case "xargs":
-		args = args[optionsEnd(args, []string{"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"}):]
-		p.runOpen(args)
+		end := optionsEnd(args, []string{"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"})
+		p.runOpen(args[end:], replacedBy(args[:end]))
 	case "find":
-		if i := slices.IndexFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "-exec") || strings.HasPrefix(arg, "-ok") }); i >= 0 {
-			p.runOpen(args[i+1:])
+		for i, arg := range args {
+			if !strings.HasPrefix(arg, "-exec") && !strings.HasPrefix(arg, "-ok") {
+				continue
+			}
+			words := args[i+1:]
+			if end := slices.IndexFunc(words, func(word string) bool { return word == ";" || word == "+" }); end >= 0 {
+				words = words[:end]
+			}
+			p.runOpen(words, "{}")
 		}
 	}
 }
 
+// replacedBy returns the word that xargs puts its input in the place of.
+func replacedBy(options []string) string {
+	for i, option := range options {
+		if word, ok := strings.CutPrefix(option, "-I"); ok && word != "" {
+			return word
+		} else if ok && i+1 < len(options) {
+			return options[i+1]
+		}
+	}
+	return "{}"
+}
+
 // runOpen reads the command that `xargs` or `find` starts, without the places for its arguments.
-func (p *parser) runOpen(words []string) {
-	words = slices.DeleteFunc(slices.Clone(words), func(word string) bool { return slices.Contains([]string{"{}", "+", ";"}, word) })
+func (p *parser) runOpen(words []string, input string) {
+	isPlace := func(word string) bool { return word == input }
+	words = slices.DeleteFunc(slices.Clone(words), isPlace)
 	p.inside(func(p *parser) {
 		p.run(words, place{}, &options{})
 		for i := range p.commands {
-			p.commands[i].open = true
+			c := &p.commands[i] // The place can also be in the script of a shell.
+			c.Args, c.open = slices.DeleteFunc(slices.Clone(c.Args), isPlace), true
 		}
 	})
 }
@@ -470,6 +502,9 @@ func (p *parser) run(words []string, at place, set *options) {
 		readsFrom:   at.readsFrom,
 		inline:      inlineScript(program, args, at.input),
 	})
+	if at.input != "" && slices.Contains(shells, program) && subcommandOf(program, args) == "" {
+		p.inside(func(p *parser) { p.script(at.input, place{}, false) })
+	}
 	p.started(program, args)
 }
 
@@ -614,64 +649,6 @@ func (l *Line) Main() *Command {
 		return &l.Commands[0]
 	}
 	return nil
-}
-
-// SharesWork reports whether the line has a command that does the work of the other line, alone,
-// beside other commands or inside one. The work of a line is each command that changes something,
-// or for a line that changes nothing, what it reads.
-func (l *Line) SharesWork(other *Line) bool {
-	mine, others := slices.Concat(l.Commands, l.inner), slices.Concat(other.Commands, other.inner)
-	reads := (&Line{Commands: others}).ReadsOnly()
-	return slices.ContainsFunc(others, func(work Command) bool {
-		if work.prepares() || work.shortens() || !reads && work.readsOnly() {
-			return false
-		}
-		return slices.ContainsFunc(mine, func(c Command) bool { return c.sameWork(&work) })
-	})
-}
-
-// sameWork reports whether two commands are the same but for paths and numbers, or for the options
-// of the same subcommand or script. Two files are not the same thing to read.
-func (c *Command) sameWork(other *Command) bool {
-	if script := c.scriptFile(); script != "" && script == other.scriptFile() {
-		return true
-	}
-	if c.interpreter() != other.interpreter() {
-		return false
-	}
-	if c.readsOnly() {
-		return slices.Equal(c.Args, other.Args)
-	}
-	if c.Subcommand != "" && c.Subcommand == other.Subcommand {
-		return true
-	}
-	mine, others := *c, *other
-	mine.Program, others.Program = "", ""
-	a, b := mine.normalized(), others.normalized()
-	return a == b || c.open && strings.HasPrefix(b, a+" ") || other.open && strings.HasPrefix(a, b+" ")
-}
-
-// interpreter is the program, with one name for all versions of Python.
-func (c *Command) interpreter() string {
-	if strings.HasPrefix(c.Program, "python") {
-		return "python"
-	}
-	return c.Program
-}
-
-// scriptFile is the name of the script that the command runs, by itself or through an interpreter
-// or a shell: `./deploy.sh`, `bash deploy.sh` and `source deploy.sh` are the same work. It is "" for
-// another program.
-func (c *Command) scriptFile() string {
-	switch {
-	case slices.Contains(interpreters, c.Program):
-		return c.Subcommand
-	case (c.Program == "." || c.Program == "source") && len(c.Args) > 0:
-		return path.Base(c.Args[0])
-	case path.Ext(c.Program) != "":
-		return c.Program
-	}
-	return ""
 }
 
 // Reading returns the commands whose whole pipeline changes nothing.

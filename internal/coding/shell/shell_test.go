@@ -643,9 +643,29 @@ func TestSharesWork(t *testing.T) {
 		{"find . -name x -exec rm -rf {} +", "rm -rf ./x", true},
 		{"rm -rf ./x", "ls | xargs rm -rf", true},
 		{"rm -rf ./x", "ls | xargs rmdir", false},
+		{"bash scripts/deploy.sh", "source ./deploy.sh", true},
+		{"./deploy.sh", ". ./deploy.sh", true},
+		{"source .venv/bin/activate && pytest", "source .venv/bin/activate && make deploy", false},
+		{"source ~/.nvm/nvm.sh", "source ~/.nvm/nvm.sh", false},
+		{"find . -name x -exec rm -rf {} \\; -print", "rm -rf ./x", true},
+		{"rm -rf ./x", "find . -exec grep a {} \\; -exec rm -rf {} \\;", true},
+		{"ls | xargs -I % dropdb %", "dropdb app", true},
+		{"dropdb app", "ls | xargs -I% dropdb %", true},
+		{"ls | xargs -I{} sh -c 'dropdb {}'", "dropdb app", true},
+		{"bash <<'EOF'\nterraform apply\nEOF", "terraform apply", true},
+		{"python3.11 a.py", "python3.11 drop.py", false},
+		{"python3.11 drop.py", "python3 drop.py", true},
+		{"pip3.11 install -r req.txt", "pip3.11 uninstall evil", false},
 	} {
 		assert.Equal(t, tc.shares, Parse(tc.line).SharesWork(Parse(tc.other)), "%s, %s", tc.line, tc.other)
 	}
+}
+
+// Each level of such a line is read again for the level around it.
+func TestParse_CommandsInCommands(t *testing.T) {
+	line := strings.Repeat("$(eval ", 1000) + "make" + strings.Repeat(")", 1000)
+	assert.LessOrEqual(t, len(Parse("echo "+line).inner), maxInners)
+	assert.True(t, Parse("echo $(eval $(eval make deploy))").SharesWork(Parse("make deploy")))
 }
 
 func TestParse_InnerCommandsSayNothingAboutTheResult(t *testing.T) {

@@ -284,19 +284,28 @@ func TestSessions_Cost(t *testing.T) {
 	}
 	check()
 
-	// The costs of another price list, as after an update of Continua.
-	require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE settings SET price_version = 0; UPDATE steps SET cost_nanos = 1 WHERE kind = 'LLM';
-			UPDATE sessions SET cost_nanos = 1, unpriced_answers = 0;`)
-		return err
-	}))
+	// The costs and the totals of another version, as after an update of Continua.
+	before, err := db.Sessions(ctx, &SessionQuery{Limit: 1})
+	require.NoError(t, err)
+	for _, change := range []string{"price_version = 0", "totals_version = 1"} {
+		require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE settings SET ` + change + `; UPDATE sessions SET cost_nanos = 1, unpriced_answers = 0, length_us = 1;`)
+			if err == nil && change == "price_version = 0" {
+				_, err = tx.Exec(`UPDATE steps SET cost_nanos = 1 WHERE kind = 'LLM'`)
+			}
+			return err
+		}))
+		require.NoError(t, db.Close())
+		db, err = Open(ctx, path)
+		require.NoError(t, err)
+		_, err = db.ReadOnce(ctx)
+		require.NoError(t, err)
+		check()
+		after, err := db.Sessions(ctx, &SessionQuery{Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, before.Sessions[0].Length, after.Sessions[0].Length)
+	}
 	require.NoError(t, db.Close())
-	db, err = Open(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	_, err = db.ReadOnce(ctx)
-	require.NoError(t, err)
-	check()
 }
 
 // An answer that a session has from an earlier one costs nothing there.

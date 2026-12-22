@@ -16,8 +16,9 @@ const (
 	pricedAtOnce = 5000
 	// countedAtOnce is how many sessions updateTotals writes in one transaction.
 	countedAtOnce = 50
-	// totalsVersion goes up when Update.totals finds something else in the same steps.
-	totalsVersion = 1
+	// totalsVersion goes up when Update.totals finds something else in the same steps. 2 leaves long
+	// waits out of the length of a session.
+	totalsVersion = 2
 )
 
 // updateTotals gives every stored answer its cost from the current price list and computes the
