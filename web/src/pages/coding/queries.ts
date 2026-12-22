@@ -297,6 +297,9 @@ function useCodingMutation<Input, Output>(
 export const useGiveConsent = () =>
   useCodingMutation((api, body: Parameters<CodingApi['giveConsent']>[0]) => api.giveConsent(body));
 
+export const useTakeBackPermission = () =>
+  useCodingMutation((api, project: string) => api.takeBackPermission(project));
+
 /** Whether text goes away when it is kept for `next` days instead of `now`. 0 is for ever. */
 export const isShorter = (next: number, now = 0) => next !== 0 && (now === 0 || next < now);
 

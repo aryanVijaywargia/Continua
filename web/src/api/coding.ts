@@ -106,6 +106,8 @@ export interface CodingStepsQuery {
 export interface CodingApi {
   getStatus(): Promise<CodingStatus>;
   giveConsent(body: CodingConsentRequest): Promise<CodingStatus>;
+  /** Stops reading one of the projects of the status, and keeps what is stored. */
+  takeBackPermission(project: string): Promise<CodingStatus>;
   updateSettings(body: CodingSettingsUpdate): Promise<CodingStatus>;
   deleteData(): Promise<void>;
   /** A search reads all stored text, so the page aborts one that it no longer needs. */
@@ -153,6 +155,8 @@ const id = encodeURIComponent;
 export const codingServerApi: CodingApi = {
   getStatus: () => get('status'),
   giveConsent: (body) => send('POST', 'consent', body),
+  takeBackPermission: (project) =>
+    fetchAPI(`/api/coding/permissions/${id(project)}`, { method: 'DELETE' }),
   updateSettings: (body) => send('PUT', 'settings', body),
   deleteData: () => remove('data'),
   listSessions: (query, signal) => get('sessions', query, signal),
