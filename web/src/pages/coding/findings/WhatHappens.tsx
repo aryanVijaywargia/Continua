@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingFinding, CodingFindingCase, CodingReviewRequest } from '../../../api/coding';
-import { Btn } from '../../../components/DebuggerKit';
 import { formatDateTime } from '../../../utils/format';
-import { FailedRuns, FailedRunsLegend, SectionTitle } from '../parts';
+import { Action, QUIET_ACTION, SECOND_ACTION, SectionTitle } from '../kit';
+import { FailedRuns, FailedRunsLegend } from '../parts';
 import { useReviewCodingFinding } from '../queries';
 import { plural, sessionPath } from '../words';
 import { ReasonForm } from './ReasonForm';
@@ -72,7 +72,7 @@ function UnmarkedFailures({
 
 function Example({ command, evidence }: { command: string; evidence?: string }) {
   return (
-    <figure className="m-0 mt-5 rounded-[3px] bg-code px-3.5 py-3 font-mono text-xs leading-[19px]">
+    <figure className="m-0 mt-5 rounded-[7px] border border-line bg-soft px-3.5 py-3 font-mono text-xs leading-[19px]">
       <Command>{command}</Command>
       <div className="break-words text-err">{evidence}</div>
       <figcaption className="mt-2 font-sans text-xs text-fg-2">
@@ -98,7 +98,9 @@ function WorkedInstead({
   within,
   worked_command,
   worked_sessions,
-}: NonNullable<CodingFinding['worked_instead']> & { cases: CodingFindingCase[] }) {
+}: NonNullable<CodingFinding['worked_instead']> & {
+  cases: CodingFindingCase[];
+}) {
   const evidence = cases.find((entry) => entry.evidence)?.evidence;
   return (
     <>
@@ -108,12 +110,12 @@ function WorkedInstead({
         error.
       </p>
       <div className="mt-4 grid gap-3 font-mono text-xs leading-[19px] md:grid-cols-2">
-        <div className="rounded-[3px] bg-code px-3.5 py-3">
+        <div className="rounded-[7px] border border-line bg-soft px-3.5 py-3">
           <div className="mb-1.5 font-sans font-medium text-err">Failed</div>
           <Command>{failed_command}</Command>
           {evidence ? <div className="mt-1 break-words text-err">{evidence}</div> : null}
         </div>
-        <div className="rounded-[3px] bg-code px-3.5 py-3">
+        <div className="rounded-[7px] border border-line bg-soft px-3.5 py-3">
           <div className="mb-1.5 font-sans font-medium text-ok">Worked soon after it</div>
           <Command>{worked_command}</Command>
         </div>
@@ -139,7 +141,7 @@ function Repeated({ commands, request, times }: NonNullable<CodingFinding['repea
         The agents ran {commands.length === 1 ? 'this command' : 'these commands in this order'}{' '}
         {plural(times, 'time')}.
       </p>
-      <ol className="m-0 mt-4 list-none rounded-[3px] bg-code px-3.5 py-3 font-mono text-xs leading-[22px]">
+      <ol className="m-0 mt-4 list-none rounded-[7px] border border-line bg-soft px-3.5 py-3 font-mono text-xs leading-[22px]">
         {commands.map((command) => (
           <li key={command}>
             <Command>{command}</Command>
@@ -224,21 +226,20 @@ function Review({ finding: { id, review } }: { finding: CodingFinding }) {
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <span className="mr-1">Is this finding right?</span>
-          <Btn
-            kind="secondary"
-            size="sm"
-            busy={save.isPending}
-            onClick={() => send({ verdict: 'right' })}
-          >
+          <Action busy={save.isPending} onClick={() => send({ verdict: 'right' })}>
             Right
-          </Btn>
-          <Btn kind="secondary" size="sm" onClick={() => setStep('wrong')}>
+          </Action>
+          <button type="button" className={SECOND_ACTION} onClick={() => setStep('wrong')}>
             Wrong
-          </Btn>
+          </button>
           {review ? (
-            <Btn size="sm" onClick={() => send({ verdict: 'none' })}>
+            <button
+              type="button"
+              className={QUIET_ACTION}
+              onClick={() => send({ verdict: 'none' })}
+            >
               Take my answer back
-            </Btn>
+            </button>
           ) : null}
         </div>
       )}

@@ -1,6 +1,4 @@
-import type { ReactNode } from 'react';
 import type {
-  CodingAgentId,
   CodingCheckCount,
   CodingFact,
   CodingFactKind,
@@ -8,22 +6,20 @@ import type {
   CodingMatch,
   CodingStep,
 } from '../../api/coding';
-import { AGENT_NAMES, factText, plural } from './words';
+import { factText, plural } from './words';
 
 /** Above this many failed checks, one square stands for several. */
 const MAX_SQUARES = 40;
 
 const FACT_TONES: Record<CodingFactKind, string> = {
-  unmarked_failures: 'bg-err',
+  ended_failing: 'bg-alarm',
+  failed_again: 'bg-alarm',
+  unmarked_failures: 'bg-alarm',
   long_wait: 'bg-warn',
-  blocked_calls: 'bg-warn',
+  blocked_calls: 'bg-alarm',
   subagent_output: 'bg-bar',
   compacted: 'bg-bar',
 };
-
-export function AgentName({ agent }: { agent: CodingAgentId }) {
-  return <span className="whitespace-nowrap">{AGENT_NAMES[agent]}</span>;
-}
 
 /** One line that says what is worth a look, with a small square in the tone of its weight. */
 export function FactLine({ fact }: { fact: CodingFact }) {
@@ -133,30 +129,15 @@ export function WithCode({ text }: { text: string }) {
   );
 }
 
-/** The one button or link of a panel that the page is about, and the ones beside it. */
-export const MAIN_ACTION =
-  'inline-flex h-8 items-center justify-center rounded-md !border-transparent !bg-[var(--fg)] px-3 !text-[13px] font-semibold !text-[var(--ground)] hover:opacity-90';
-export const SECOND_ACTION =
-  'inline-flex h-8 items-center justify-center rounded-md border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg hover:border-fg-3';
-
-export function SectionTitle({ children, id }: { children: ReactNode; id?: string }) {
-  return (
-    <h2
-      id={id}
-      className="m-0 font-condensed text-[17px] font-semibold tracking-[-0.005em] text-fg"
-    >
-      {children}
-    </h2>
-  );
-}
-
-/** A select that shows its filter name while nothing is chosen. */
+/** A select for one filter. `all` is what it says while nothing is chosen. */
 export function FilterSelect({
+  all,
   label,
   onChange,
   options,
   value,
 }: {
+  all: string;
   label: string;
   onChange: (value: string | undefined) => void;
   options: ReadonlyArray<{ value: string; label: string; count?: number }>;
@@ -167,11 +148,11 @@ export function FilterSelect({
       aria-label={label}
       value={value ?? ''}
       onChange={(event) => onChange(event.target.value || undefined)}
-      className={`h-7 w-[122px] rounded-[3px] border bg-panel px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-        value ? 'border-fg-3 font-medium text-fg' : 'border-line-strong text-fg-2'
+      className={`h-[38px] rounded-[9px] border border-line-strong bg-ground px-2.5 text-[13px] font-semibold ${
+        value ? 'text-fg' : 'text-fg-2'
       }`}
     >
-      <option value="">{label}: all</option>
+      <option value="">{all}</option>
       {options.map((option) => (
         <option key={option.value} value={option.value}>
           {option.label}

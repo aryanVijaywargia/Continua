@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 import type { CodingFinding } from '../../../api/coding';
-import { Btn } from '../../../components/DebuggerKit';
+import { Action, QUIET_ACTION } from '../kit';
 import { useCodingDraft, useDraftEdit } from '../queries';
 import { skillName } from './draftText';
 
@@ -49,7 +49,7 @@ export function SkillNameForm({
           setTyped(event.target.value);
           setBad(false);
         }}
-        className="mt-1.5 h-8 w-full rounded-[3px] border border-line-strong bg-ground px-2.5 font-mono text-[13px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent aria-[invalid=true]:border-err"
+        className="mt-1.5 h-8 w-full rounded-[7px] border border-line-strong bg-ground px-2.5 font-mono text-[13px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent aria-[invalid=true]:border-err"
       />
       {bad ? (
         <p id={`${id}-bad`} role="alert" className="m-0 mt-1 text-xs text-err">
@@ -57,12 +57,12 @@ export function SkillNameForm({
         </p>
       ) : null}
       <div className="mt-2.5 flex gap-2">
-        <Btn type="submit" kind="secondary" busy={busy}>
+        <Action type="submit" busy={busy}>
           Save the name
-        </Btn>
-        <Btn type="button" onClick={onCancel}>
+        </Action>
+        <button type="button" className={QUIET_ACTION} onClick={onCancel}>
           Cancel
-        </Btn>
+        </button>
       </div>
     </form>
   );

@@ -37,7 +37,10 @@ SELECT sources.session,
        CAST(sum(steps.input_tokens) AS INTEGER) AS input_tokens,
        CAST(sum(steps.cache_write_tokens) AS INTEGER) AS cache_write_tokens,
        CAST(sum(steps.cache_read_tokens) AS INTEGER) AS cache_read_tokens,
-       CAST(sum(steps.output_tokens) AS INTEGER) AS output_tokens
+       CAST(sum(steps.output_tokens) AS INTEGER) AS output_tokens,
+       CAST(coalesce(sum(steps.cost_nanos), 0) AS INTEGER) AS cost_nanos,
+       CAST(coalesce(sum(steps.cost_nanos IS NULL AND steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens
+           + steps.output_tokens > 0), 0) AS INTEGER) AS unpriced_answers
 FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source

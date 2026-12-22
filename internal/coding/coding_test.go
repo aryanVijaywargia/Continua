@@ -115,7 +115,8 @@ func dump(t *testing.T, db *DB) []string {
 	for _, query := range []string{
 		`SELECT 'session', s.public_id, s.repository, s.agent_version, s.first_unshared_at, s.last_message_at, s.shares_messages,
 			s.started_at, s.last_activity_at, s.length_us, s.longest_command_us, s.input_tokens, s.cache_write_tokens,
-			s.cache_read_tokens, s.output_tokens, s.cost_nanos, s.request_count, s.step_count, c.public_id, s.inherited_steps
+			s.cache_read_tokens, s.output_tokens, s.cost_nanos, s.request_count, s.step_count, c.public_id, s.inherited_steps,
+			s.failed_check_seq, s.failed_again, s.failed_again_seq
 			FROM sessions s LEFT JOIN sessions c ON c.id = s.continued_from ORDER BY 2`,
 		`SELECT 'source', s.public_id, f.subagent_id, f.subagent_name, f.started_by, f.read_offset, f.fingerprint, f.file_size,
 			f.modified_at, f.reader_version, f.reader_state, f.repository, f.agent_version, f.records, f.known_records, f.skipped_lines

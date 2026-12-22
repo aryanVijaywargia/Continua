@@ -20,7 +20,11 @@ func TestCodingAnswers(t *testing.T) {
 	}
 	at := time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -7)
 	overview := getCoding[CodingOverview](t, router, "/api/coding/overview")
-	total := CodingTotals{Sessions: 3, WithProblems: 3, ActiveMs: 9000, Tokens: CodingTokens{Output: 21}}
+	require.NotNil(t, overview.Done.Total.EstimatedCost)
+	total := CodingTotals{
+		Sessions: 3, WithProblems: 3, ActiveMs: 9000, Tokens: CodingTokens{Output: 21}, EstimatedCost: overview.Done.Total.EstimatedCost,
+	}
+	assert.InDelta(t, 3*0.00014, total.EstimatedCost.Usd, 1e-9)
 	assert.Equal(t, total, overview.Done.Total)
 	assert.Equal(t, []CodingAgentPart{{Agent: ClaudeCode, Totals: total}}, overview.Done.ByAgent)
 	require.Len(t, overview.Done.ByProject, 1)
@@ -31,7 +35,9 @@ func TestCodingAnswers(t *testing.T) {
 	require.Len(t, overview.Done.ByDay, 1)
 	assert.Equal(t, at.Local().Format(time.DateOnly), overview.Done.ByDay[0].Day.String())
 	assert.Equal(t, 3, overview.Wrong.Sessions)
-	assert.Equal(t, []CodingProblemCount{{Kind: CodingFactKindUnmarkedFailures, Sessions: 3, Times: 3}}, overview.Wrong.Kinds)
+	assert.Equal(t, []CodingProblemCount{
+		{Kind: CodingFactKindEndedFailing, Sessions: 3, Times: 3}, {Kind: CodingFactKindUnmarkedFailures, Sessions: 3, Times: 3},
+	}, overview.Wrong.Kinds)
 	assert.Equal(t, total.Tokens, overview.Spent.Tokens)
 	assert.Nil(t, overview.Previous)
 	assert.Len(t, overview.Weeks, 4)
@@ -63,7 +69,10 @@ func TestCodingAnswers(t *testing.T) {
 	assert.Empty(t, getCoding[CodingClaimList](t, router, "/api/coding/claims?"+later).Claims)
 	empty := getCoding[CodingOverview](t, router, "/api/coding/overview?"+later)
 	assert.Zero(t, empty.Done.Total)
-	assert.Equal(t, 3, empty.Previous.Sessions)
+	assert.Equal(t, total, CodingTotals{
+		Sessions: empty.Previous.Sessions, WithProblems: empty.Previous.WithProblems, ActiveMs: empty.Previous.ActiveMs,
+		Tokens: empty.Previous.Tokens, EstimatedCost: empty.Previous.EstimatedCost,
+	})
 	assert.False(t, empty.Previous.To.After(at.Add(time.Hour)))
 	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, "/api/coding/claims/claim_gone", "").Code)
 }

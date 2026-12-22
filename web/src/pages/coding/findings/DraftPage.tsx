@@ -3,14 +3,22 @@ import { Link, useParams } from 'react-router-dom';
 import type { CodingDraft, CodingDraftKind, CodingFinding } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
 import { CopyButton } from '../../../components/CopyButton';
-import { PageHeader } from '../../../components/ui/PageHeader';
-import { LoadErrorState, NotFoundState } from '../../../components/ui/PageState';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { downloadTextFile } from '../../../utils/downloadText';
-import { MAIN_ACTION, SECOND_ACTION, SectionTitle } from '../parts';
+import {
+  BackLink,
+  LoadError,
+  MAIN_ACTION,
+  PAGE,
+  PageTitle,
+  SECOND_ACTION,
+  SectionTitle,
+  Waiting,
+} from '../kit';
+import { NotHere } from '../NotHere';
 import { useCodingDraft, useCodingFinding, useDraftEdit } from '../queries';
 import { FILL_IN, folderScript, improvePrompt, skillFolder } from './draftText';
-import { AGENT_NAMES, draftPath, findingPath, findingTitle } from '../words';
+import { AGENT_NAMES, draftPath, findingPath, findingTitle, PATHS } from '../words';
 
 const TITLES: Record<CodingDraftKind, string> = {
   skill: 'Create a skill',
@@ -31,12 +39,9 @@ export function DraftPage({ kind }: { kind: CodingDraftKind }) {
   // What the user wrote stays on the page, also when the finding is gone.
   if (gone && !(edit && findingQuery.data && draftQuery.data)) {
     return (
-      <NotFoundState
-        title="No draft here"
-        description="The sessions of this finding may have been deleted, or Continua no longer keeps their text."
-        linkLabel="All findings"
-        linkTo="/agents/findings"
-      />
+      <NotHere title="No draft here" linkLabel="All suggestions" linkTo={PATHS.suggestions}>
+        The sessions of this finding may have been deleted, or Continua no longer keeps their text.
+      </NotHere>
     );
   }
   if (findingQuery.data && draftQuery.data) {
@@ -49,16 +54,22 @@ export function DraftPage({ kind }: { kind: CodingDraftKind }) {
       />
     );
   }
-  return error ? (
-    <LoadErrorState
-      onRetry={() => {
-        void findingQuery.refetch();
-        void draftQuery.refetch();
-      }}
-    >
-      Could not write the {kind}: {error.message}
-    </LoadErrorState>
-  ) : null;
+  return (
+    <div className={PAGE}>
+      {error ? (
+        <LoadError
+          title={`Could not write the ${kind}.`}
+          error={error}
+          onRetry={() => {
+            void findingQuery.refetch();
+            void draftQuery.refetch();
+          }}
+        />
+      ) : (
+        <Waiting className="h-[320px]" />
+      )}
+    </div>
+  );
 }
 
 function DraftContent({
@@ -88,16 +99,14 @@ function DraftContent({
   };
 
   return (
-    <>
-      <PageHeader
-        breadcrumbs={[
-          { label: 'Findings', to: '/agents/findings' },
-          { label: findingTitle(finding), to: findingPath(finding.id) },
-        ]}
-        title={TITLES[kind]}
-        description="A draft from your sessions, not tested. Read it and change what you like."
-      />
-      <div className="grid gap-x-12 gap-y-9 px-5 pb-16 pt-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
+    <div className={PAGE}>
+      <BackLink to={findingPath(finding.id)}>{findingTitle(finding)}</BackLink>
+      <div className="mt-5">
+        <PageTitle lead="A draft from your sessions, not tested. Read it and change what you like.">
+          {TITLES[kind]}
+        </PageTitle>
+      </div>
+      <div className="mt-6 grid gap-x-12 gap-y-9 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
         <div className="min-w-0">
           {error ? (
             <p role="alert" className="m-0 mb-3 text-[13px] text-err">
@@ -141,12 +150,12 @@ function DraftContent({
             spellCheck={false}
             rows={Math.min(30, Math.max(12, first.text.split('\n').length + 1))}
             onChange={(event) => setText(event.target.value)}
-            className="block w-full resize-y rounded-[3px] border border-line-strong bg-panel px-4 py-3.5 font-mono text-[13px] leading-[21px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="block w-full resize-y rounded-[7px] border border-line-strong bg-soft px-4 py-3.5 font-mono text-[13px] leading-[21px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
         </div>
         <section
           aria-labelledby={`${id}-use`}
-          className="self-start border-t-2 border-fg bg-panel px-4 pb-5 pt-4 xl:sticky xl:top-5"
+          className="self-start rounded-[10px] border border-line-strong px-5 pb-5 pt-4 lg:sticky lg:top-[calc(var(--top)+20px)]"
         >
           <SectionTitle id={`${id}-use`}>
             {kind === 'skill' ? 'Put it in your repository' : 'Put the folder in your repository'}
@@ -163,11 +172,12 @@ function DraftContent({
               : `Paste the copied text into a terminal in ${finding.repository.name}. It makes the folder with its ${files.length} files.`}
           </p>
           <CopyButton
+            bare
             getValue={() => (kind === 'skill' ? file.text : folderScript(folder, files))}
             idleLabel={kind === 'skill' ? 'Copy the skill' : 'Copy the folder'}
             successLabel="Copied"
             errorLabel="Could not copy"
-            className={`mt-3 min-w-[132px] ${MAIN_ACTION}`}
+            className={`mt-3 min-w-[150px] ${MAIN_ACTION}`}
           />
           <button
             type="button"
@@ -188,11 +198,12 @@ function DraftContent({
               the repository and can make it better.
             </p>
             <CopyButton
+              bare
               getValue={() => improvePrompt(kind, folder, files)}
               idleLabel="Copy a request to improve it"
               successLabel="Copied"
               errorLabel="Could not copy"
-              className={`mt-3 min-w-[214px] ${SECOND_ACTION}`}
+              className={`mt-3 min-w-[240px] ${SECOND_ACTION}`}
             />
           </div>
           <p className="m-0 mt-4 text-xs leading-[18px] text-fg-3">
@@ -209,6 +220,6 @@ function DraftContent({
           ) : null}
         </section>
       </div>
-    </>
+    </div>
   );
 }

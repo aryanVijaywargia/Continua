@@ -171,5 +171,8 @@ func (u *Update) totals(session int64) error {
 	if err == nil {
 		row.ContinuedFrom = &from
 	}
+	if err := u.setProblems(session, &row); err != nil {
+		return err
+	}
 	return u.q.SetTotals(u.ctx, row)
 }

@@ -405,6 +405,7 @@ export const APPLIED_CHANGES: ReadonlyArray<{
 export const LISTED_EXTENSIONS: Record<CodingAgentId, readonly string[]> = {
   claude_code: [
     'Skill:release-notes', 'Skill:sql-review', 'Skill:pdf-forms', 'Skill:brand-colors',
+    'Skill:design-kit:poster', 'Skill:design-kit:icons', 'Skill:design-kit:palette',
     'mcp:tracker', 'mcp:browser', 'mcp:calendar',
   ],
   codex: ['mcp:docs', 'mcp:tracker'],

@@ -35,7 +35,7 @@ func (db *DB) WriteReport(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	groups, err := db.groups(ctx, all, nil)
+	groups, err := db.groups(ctx, all, &answers{})
 	if err != nil {
 		return err
 	}

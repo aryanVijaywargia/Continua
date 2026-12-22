@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react';
-import { Btn } from '../../../components/DebuggerKit';
+import { Action, QUIET_ACTION } from '../kit';
 
 const MAX_REASON = 500;
 
@@ -44,7 +44,7 @@ export function ReasonForm({
           setReason(event.target.value);
           setMissing(false);
         }}
-        className="mt-1.5 w-full resize-y rounded-[3px] border border-line-strong bg-ground px-2.5 py-2 text-[13px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent aria-[invalid=true]:border-err"
+        className="mt-1.5 w-full resize-y rounded-[7px] border border-line-strong bg-ground px-2.5 py-2 text-[13px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent aria-[invalid=true]:border-err"
       />
       {missing ? (
         <p id={`${id}-missing`} role="alert" className="m-0 mt-1 text-xs text-err">
@@ -52,12 +52,12 @@ export function ReasonForm({
         </p>
       ) : null}
       <div className="mt-2.5 flex gap-2">
-        <Btn type="submit" kind="secondary" busy={busy}>
+        <Action type="submit" busy={busy}>
           Save the reason
-        </Btn>
-        <Btn type="button" onClick={onCancel}>
+        </Action>
+        <button type="button" className={QUIET_ACTION} onClick={onCancel}>
           Cancel
-        </Btn>
+        </button>
       </div>
     </form>
   );

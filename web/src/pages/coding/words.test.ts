@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import type { CodingFact, CodingFinding } from '../../api/coding';
+import { findingFor } from './problemFinding';
+import { columnsOf } from './home/columns';
+import { differenceText } from './home/compare';
+import { plainSentence, sentenceParts, serverName, toolName } from './words';
+
+describe('a sentence of the server', () => {
+  it('has its commands apart from the words', () => {
+    expect(sentenceParts('`go test` failed 3 times. `make` worked.')).toEqual([
+      { text: 'go test', isCommand: true },
+      { text: ' failed 3 times. ', isCommand: false },
+      { text: 'make', isCommand: true },
+      { text: ' worked.', isCommand: false },
+    ]);
+  });
+
+  it('keeps the backticks that a command has itself', () => {
+    expect(plainSentence('`` echo `date` `` failed.')).toBe('echo `date` failed.');
+    expect(plainSentence('One ` alone.')).toBe('One ` alone.');
+  });
+});
+
+describe('the name of an MCP server', () => {
+  it('says that a server with only an id is a connector', () => {
+    const id = '1b2c3d4e-0000-4000-8000-0123456789ab';
+    expect(serverName(id)).toBe('claude.ai connector 1b2c3d4e…');
+    expect(toolName(`mcp__${id}__list_events`)).toBe(
+      'list_events of claude.ai connector 1b2c3d4e…'
+    );
+    expect(toolName('mcp__tracker__list_events')).toBe('list_events of tracker');
+    expect(toolName('Bash')).toBe('Bash');
+  });
+});
+
+describe('the difference to the time before', () => {
+  it('has fewer things, and less of an amount', () => {
+    expect(differenceText(1, 2, '7d')).toBe('1 fewer than in the 7 days before');
+    expect(differenceText(1, 2, '7d', (cost) => `$${cost}`)).toBe(
+      '$1 less than in the 7 days before'
+    );
+    expect(differenceText(3, 2, '7d')).toBe('1 more than in the 7 days before');
+  });
+});
+
+describe('the finding about a problem', () => {
+  const session = { agent: 'codex', repository: { id: 'r1', name: 'one' } } as const;
+  const base = { ...session, decision: { state: 'open' } };
+  const failed = (failed_command: string) =>
+    ({ ...base, kind: 'worked_instead', worked_instead: { failed_command } }) as CodingFinding;
+  const again: CodingFact = { kind: 'failed_again', label: 'pnpm test', count: 3 };
+
+  it('is about the same command', () => {
+    const other = failed('make lint');
+    const same = failed('pnpm test');
+    expect(findingFor(again, session, [other, same])).toBe(same);
+    expect(findingFor(again, session, [other])).toBeUndefined();
+    expect(findingFor({ kind: 'failed_again', count: 3 }, session, [other])).toBeUndefined();
+  });
+
+  it('is about a check that failed without a mark in this session', () => {
+    const finding = {
+      ...base,
+      kind: 'unmarked_failures',
+      unmarked_failures: { check: 'go test' },
+    } as CodingFinding;
+    const fact: CodingFact = { kind: 'unmarked_failures', count: 1 };
+    const step = { step_id: 's', session_id: 'x', seq: 1 };
+    const problem = (title?: string) =>
+      [{ kind: 'unmarked_failure', step, at: '2026-12-22T10:00:00Z', title }] as const;
+    expect(findingFor(fact, session, [finding], problem('go test ./... | tail'))).toBe(finding);
+    expect(findingFor(fact, session, [finding], problem('eslint . | tail'))).toBeUndefined();
+    expect(findingFor(fact, session, [finding], problem())).toBeUndefined();
+  });
+});
+
+describe('the columns of all time', () => {
+  it('count a session once, however many days it went on', () => {
+    const now = new Date(2026, 11, 22, 12);
+    const totals = {
+      sessions: 1,
+      with_problems: 1,
+      active_ms: 1000,
+      tokens: { input: 1, cache_write: 0, cache_read: 0, output: 0 },
+    };
+    const day = (date: string, last: number) => ({
+      day: date,
+      totals,
+      last_sessions: last,
+      last_with_problems: last,
+    });
+    const columns = columnsOf(
+      'all',
+      [day('2026-10-01', 0), day('2026-10-02', 0), day('2026-10-03', 1)],
+      now
+    );
+    const sum = (key: 'sessions' | 'tokens' | 'withProblems') =>
+      columns.reduce((all, column) => all + column[key], 0);
+    expect([sum('sessions'), sum('withProblems'), sum('tokens')]).toEqual([1, 1, 3]);
+  });
+});

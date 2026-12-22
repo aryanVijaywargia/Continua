@@ -287,7 +287,7 @@ func TestFindings_UnknownRunsOfAScript(t *testing.T) {
 			sh("make build && go test ./... | tail", passOutput, agentlog.OK).sh("make build", "strange", agentlog.OK),
 		day(7, "c").sh("make test | tail", failOutput, agentlog.OK).sh("go test ./...", passOutput, agentlog.OK))
 	f := theFinding(t, db, FindingUnmarked)
-	_, err := db.Decide(context.Background(), f.ID, &Decision{State: DecisionApplied})
+	err := db.Decide(context.Background(), []string{f.ID}, &Decision{State: DecisionApplied})
 	require.NoError(t, err)
 	later := newHistory("/home/dev/shop", time.Now().UTC().Add(time.Second)).prompt("d").answer(1)
 	for range 20 {
@@ -514,7 +514,7 @@ func TestFindings_RepeatedLongCommand(t *testing.T) {
 	f := theFinding(t, db, FindingRepeated)
 	require.Len(t, f.Repeated.Commands, 1)
 	assert.Contains(t, f.Repeated.Commands[0], "docker build")
-	assert.Contains(t, f.Repeated.Commands[0], "VERSION=N", "the commands differ, so the finding shows what is equal")
+	assert.Contains(t, f.Repeated.Commands[0], "VERSION=<number>", "the commands differ, so the finding shows what is equal")
 }
 
 func TestFindings_RepeatedRequest(t *testing.T) {
@@ -598,8 +598,8 @@ func TestFindings_Answers(t *testing.T) {
 		failThen(7, missingScript, agentlog.Failed, worked), day(12, "y"), day(11, "y"), day(10, "y"))
 	id := theFinding(t, db, FindingWorkedInstead).ID
 
-	f, err := db.Decide(ctx, id, &Decision{State: DecisionApplied, Skill: "web-check"})
-	require.NoError(t, err)
+	require.NoError(t, db.Decide(ctx, []string{id}, &Decision{State: DecisionApplied, Skill: "web-check"}))
+	f := theFinding(t, db, FindingWorkedInstead)
 	assert.Equal(t, DecisionApplied, f.Decision.State)
 	assert.Equal(t, 0, *f.Since.WithSkill)
 	assert.Equal(t, 0, f.Since.Sessions)
@@ -620,15 +620,15 @@ func TestFindings_Answers(t *testing.T) {
 	assert.True(t, cases[0].AfterChange)
 	assert.False(t, cases[1].AfterChange)
 
-	f, err = db.Decide(ctx, id, &Decision{State: DecisionOpen, Skill: "x"})
-	require.NoError(t, err)
-	assert.Equal(t, Decision{State: DecisionOpen}, f.Decision)
+	require.NoError(t, db.Decide(ctx, []string{id}, &Decision{State: DecisionOpen, Skill: "x"}))
 	assert.Empty(t, findingsOf(t, db, FindingWorkedInstead), "the other command is now as common in all sessions")
 	store(t, db, mainFile("quiet"), &day(20, "y").Batch)
 	for i, h := range quietDays() {
 		store(t, db, mainFile(fmt.Sprintf("quiet%d", i)), &h.Batch)
 	}
-	assert.Equal(t, 4, theFinding(t, db, FindingWorkedInstead).WorkedInstead.FailedSessions)
+	f = theFinding(t, db, FindingWorkedInstead)
+	assert.Equal(t, 4, f.WorkedInstead.FailedSessions)
+	assert.Equal(t, Decision{State: DecisionOpen}, f.Decision)
 
 	f, err = db.Review(ctx, id, Review{Verdict: "wrong", Reason: "it is another package"})
 	require.NoError(t, err)
@@ -638,17 +638,56 @@ func TestFindings_Answers(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, f.Review.Reason, key)
 	assert.Contains(t, f.Review.Reason, "it has ")
-	f, err = db.Decide(ctx, id, &Decision{State: DecisionRejected, Reason: "it has " + key})
-	require.NoError(t, err)
-	assert.NotContains(t, f.Decision.Reason, key)
+	require.NoError(t, db.Decide(ctx, []string{id}, &Decision{State: DecisionRejected, Reason: "it has " + key}))
+	assert.NotContains(t, theFinding(t, db, FindingWorkedInstead).Decision.Reason, key)
 	f, err = db.Review(ctx, id, Review{})
 	require.NoError(t, err)
 	assert.Equal(t, Review{}, f.Review)
 
-	_, err = db.Decide(ctx, "gone", &Decision{State: DecisionOpen})
-	require.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, db.Decide(ctx, []string{id, "gone"}, &Decision{State: DecisionOpen}), ErrNotFound)
+	assert.Equal(t, DecisionRejected, theFinding(t, db, FindingWorkedInstead).Decision.State, "all of them or none")
 	_, err = db.Review(ctx, "gone", Review{})
 	require.ErrorIs(t, err, ErrNotFound)
+}
+
+// A decision does not search again. What it leaves in memory is what a new search finds.
+func TestDecide_KeepsWhatWasFound(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	storeAll(t, db,
+		failThen(9, missingScript, agentlog.Failed, "pnpm --filter web check"), failThen(8, missingScript, agentlog.Failed, "pnpm --filter web check"),
+		failThen(7, missingScript, agentlog.Failed, "pnpm --filter web check"), day(12, "y"), day(11, "y"), day(10, "y"),
+		day(6, "a").sh("go test ./... | tail", failOutput, agentlog.OK).sh("cat all.json", strings.Repeat("x", largeOutput+1), agentlog.OK),
+		day(5, "b").sh("go test ./... | tail", failOutput, agentlog.OK).sh("cat all.json", strings.Repeat("x", largeOutput+1), agentlog.OK),
+		day(4, "c").sh("go test ./... | tail", failOutput, agentlog.OK).sh("cat all.json", strings.Repeat("x", largeOutput+1), agentlog.OK))
+	found, err := db.findAll(ctx)
+	require.NoError(t, err)
+	known := found.known()
+	ids, kinds := make([]string, 0, len(known)), make([]string, 0, len(known))
+	for id, one := range known {
+		ids, kinds = append(ids, id), append(kinds, one.kind)
+	}
+	assert.Subset(t, kinds, []string{string(FindingUnmarked), string(FindingWorkedInstead), string(HabitLargeOutput)})
+
+	for _, decision := range []Decision{
+		{State: DecisionRejected, Reason: "no"}, {State: DecisionOpen}, {State: DecisionApplied, Skill: "web-check"},
+	} {
+		at := db.found.at
+		require.NoError(t, db.Decide(ctx, ids, &decision))
+		assert.Equal(t, at, db.found.at, "nobody searched")
+		kept, err := db.findAll(ctx)
+		require.NoError(t, err)
+		db.found.drop()
+		again, err := db.findAll(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, again, kept, decision.State)
+		assert.Equal(t, decision.State, kept.findings[0].Decision.State)
+	}
+
+	db.found.drop()
+	require.NoError(t, db.Decide(ctx, ids, &Decision{State: DecisionOpen}))
+	assert.Zero(t, db.found.at, "it does not search to store the decision")
+	assert.Nil(t, theFinding(t, db, FindingUnmarked).Comparison)
 }
 
 // A kind stops being a trial at 7 right ones of 10 reviews, not before.
@@ -705,6 +744,24 @@ func TestDraft(t *testing.T) {
 }
 
 // The numbers of a check need no text, but a draft does.
+// A skill cannot have a tag in its description, and a placeholder looks like one.
+func TestLesson_ADescriptionWithoutTags(t *testing.T) {
+	l := lesson{name: "check", use: "Use when you need `pnpm check <path> --max=<number>` with a < b."}
+	assert.Contains(t, l.skill(), "description: \"Use when you need `pnpm check … --max=…` with a < b.\"\n")
+}
+
+// Nobody can decide about what is gone, also while the last search still has it.
+func TestDecide_AfterTheSessionsAreGone(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	storeAll(t, db, doing(9, "a", "make migrate", "make seed", "make serve"), doing(8, "a", "make migrate", "make seed", "make serve"),
+		doing(7, "a", "make migrate", "make seed", "make serve"))
+	id := theFinding(t, db, FindingRepeated).ID
+	for i := range 3 {
+		require.NoError(t, db.DeleteSession(ctx, fmt.Sprintf("s%d", i)))
+	}
+	require.ErrorIs(t, db.Decide(ctx, []string{id}, &Decision{State: DecisionApplied}), ErrNotFound)
+}
+
 func TestDraft_NeedsText(t *testing.T) {
 	ctx := context.Background()
 	db := openTestDB(t)

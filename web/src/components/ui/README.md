@@ -34,7 +34,7 @@ Light values sit on `:root`, dark values on `html.dark`. Use the Tailwind names 
 - Status: `ok`; `err`, `err-bg`, `err-line`; `warn`, `warn-bg`, `warn-line`.
 - Selection: `sel` (selected row/nav), `mark` (selected-row edge, dark only), `hover`, `bar` (neutral waterfall bar).
 - Span kinds: `kind-agent`, `kind-llm`, `kind-tool`, `kind-retr`, `kind-embed`, `kind-state`.
-- Fonts: `font-sans` (IBM Plex Sans), `font-condensed` (titles), `font-mono` (IBM Plex Mono).
+- Fonts: `font-sans` (IBM Plex Sans), `font-condensed` (titles), `font-mono` (IBM Plex Mono). The coding agents section has Atkinson Hyperlegible Next and Mono instead (`.logbook`).
 
 The older `--c-*` and `--continua-*` variables now map onto these tokens. New code should use the tokens.
 `StatusBadge`, `StatusDot`, and `formatExactTime` / `formatTimestamp` are older; move call sites to `StatusPill` and `DateTime` as pages are redesigned.

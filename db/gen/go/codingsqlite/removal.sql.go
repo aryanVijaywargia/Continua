@@ -79,7 +79,7 @@ func (q *Queries) GetMainKeyOfFile(ctx context.Context, fileKey string) (string,
 }
 
 const getSessionByPublicID = `-- name: GetSessionByPublicID :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers FROM sessions WHERE public_id = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq FROM sessions WHERE public_id = ?
 `
 
 func (q *Queries) GetSessionByPublicID(ctx context.Context, publicID string) (Session, error) {
@@ -116,6 +116,11 @@ func (q *Queries) GetSessionByPublicID(ctx context.Context, publicID string) (Se
 		&i.Machine,
 		&i.CostNanos,
 		&i.UnpricedAnswers,
+		&i.FailedCheckSource,
+		&i.FailedCheckSeq,
+		&i.FailedAgain,
+		&i.FailedAgainSource,
+		&i.FailedAgainSeq,
 	)
 	return i, err
 }

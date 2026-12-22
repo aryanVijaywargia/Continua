@@ -133,12 +133,55 @@ func TestClaims_Decided(t *testing.T) {
 		require.Len(t, claims, 1)
 		return &claims[0]
 	}
-	_, err := db.Decide(ctx, claim(coding.FindingUnmarked).FindingID, &coding.Decision{State: coding.DecisionApplied})
-	require.NoError(t, err)
+	decide := func(c *Claim, decision coding.Decision) {
+		require.NoError(t, db.Decide(ctx, []string{SubjectID(c.ID)}, &decision))
+	}
+	decide(claim(coding.FindingUnmarked), coding.Decision{State: coding.DecisionApplied})
 	assert.Equal(t, coding.NotKnown, claim(coding.FindingUnmarked).StillTrue)
-	_, err = db.Decide(ctx, claim(coding.FindingUnmarked).FindingID, &coding.Decision{State: coding.DecisionRejected, Reason: "no"})
-	require.NoError(t, err)
+	decide(claim(coding.FindingUnmarked), coding.Decision{State: coding.DecisionRejected, Reason: "no"})
 	assert.Nil(t, claim(coding.FindingUnmarked))
+
+	kind := string(coding.HabitLargeOutput)
+	for _, state := range []coding.DecisionState{coding.DecisionApplied, coding.DecisionRejected} {
+		large, err := Claims(ctx, db, &coding.Filter{}, kind)
+		require.NoError(t, err)
+		decide(&large[0], coding.Decision{State: state, Reason: "no"})
+		left, err := Claims(ctx, db, &coding.Filter{}, kind)
+		require.NoError(t, err)
+		assert.Len(t, left, len(large)-1)
+		done, err := Decided(ctx, db, &coding.Filter{})
+		require.NoError(t, err)
+		require.Len(t, done, 1)
+		assert.Equal(t, large[0].ID, done[0].ID)
+		assert.Equal(t, state, done[0].Decision.State)
+		found, err := FindClaim(ctx, db, done[0].ID)
+		require.NoError(t, err)
+		assert.Equal(t, done[0], *found)
+		decide(&done[0], coding.Decision{State: coding.DecisionOpen})
+		again, err := Claims(ctx, db, &coding.Filter{}, kind)
+		require.NoError(t, err)
+		require.Len(t, again, len(large))
+		for i := range again {
+			assert.Zero(t, again[i].Decision, "as if nobody had decided, so it is in its group again")
+		}
+	}
+}
+
+func TestCall(t *testing.T) {
+	const id = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d"
+	for name, want := range map[string]string{
+		"cat <path>":            "reading files with `cat`",
+		"sed -n <lines> <path>": "reading files with `sed`",
+		"cat <path> | jq .a":    "`cat <path> | jq .a`",
+		"cat <path>; cat <path>; sed -n <lines> <path> | head": "reading files with `cat` and `sed` and `head`",
+		"cat <path>; make":      "`cat <path>; make`",
+		"cat all.json":          "`cat all.json`",
+		"mcp__tracker__search":  "the tool `search` of the MCP server `tracker`",
+		"mcp__" + id + "__list": "the tool `list` of the claude.ai connector `1b2c3d4e…`",
+	} {
+		assert.Equal(t, want, call(name))
+	}
+	assert.Equal(t, "`Cat`", upperFirst("`Cat`"))
 }
 
 // Hidden text is in no sentence, and what has no text is still said.

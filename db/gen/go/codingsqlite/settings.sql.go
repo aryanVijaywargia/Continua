@@ -93,7 +93,7 @@ func (q *Queries) DeleteConsents(ctx context.Context) error {
 }
 
 const getSettings = `-- name: GetSettings :one
-SELECT id, hide_text, keep_text_days, rebuild_needed, last_source, price_version FROM settings
+SELECT id, hide_text, keep_text_days, rebuild_needed, last_source, price_version, totals_version FROM settings
 `
 
 func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
@@ -106,6 +106,7 @@ func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
 		&i.RebuildNeeded,
 		&i.LastSource,
 		&i.PriceVersion,
+		&i.TotalsVersion,
 	)
 	return i, err
 }
@@ -271,5 +272,14 @@ UPDATE settings SET rebuild_needed = ?1
 
 func (q *Queries) SetRebuildNeeded(ctx context.Context, needed int64) error {
 	_, err := q.exec(ctx, q.setRebuildNeededStmt, setRebuildNeeded, needed)
+	return err
+}
+
+const setTotalsVersion = `-- name: SetTotalsVersion :exec
+UPDATE settings SET totals_version = ? WHERE id = 1
+`
+
+func (q *Queries) SetTotalsVersion(ctx context.Context, totalsVersion int64) error {
+	_, err := q.exec(ctx, q.setTotalsVersionStmt, setTotalsVersion, totalsVersion)
 	return err
 }

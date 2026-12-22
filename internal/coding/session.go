@@ -156,7 +156,7 @@ func (db *DB) addParts(ctx context.Context, detail *SessionDetail) error {
 		}
 	}
 	for i := range notable {
-		step := notableOf(&notable[i], detail.Session.ID)
+		step := notableOf(&notable[i], &detail.Session)
 		if tree.names[step.source] != "" {
 			own := partOf(subagents, step.source)
 			own.notable = append(own.notable, step)

@@ -2,10 +2,10 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingDecisionRequest, CodingFinding, CodingFindingKind } from '../../../api/coding';
 import { CopyButton } from '../../../components/CopyButton';
-import { Btn } from '../../../components/DebuggerKit';
 import { DateTime } from '../../../components/ui/DateTime';
-import { MAIN_ACTION, SECOND_ACTION, SectionTitle, TrialMark, WithCode } from '../parts';
-import { useDecideCodingFinding } from '../queries';
+import { Action, MAIN_ACTION, QUIET_ACTION, SECOND_ACTION, SectionTitle } from '../kit';
+import { TrialMark, WithCode } from '../parts';
+import { useDecideCoding } from '../queries';
 import { draftPath } from '../words';
 import { ReasonForm } from './ReasonForm';
 import { SkillNameForm } from './SkillNameForm';
@@ -60,7 +60,7 @@ export function WhatToDo({ finding }: { finding: CodingFinding }) {
   return (
     <section
       aria-labelledby="the-change"
-      className="self-start border-t-2 border-fg bg-panel px-4 pb-5 pt-4 xl:sticky xl:top-5"
+      className="self-start rounded-[10px] border border-line-strong px-5 pb-5 pt-4 lg:sticky lg:top-[calc(var(--top)+20px)]"
     >
       <div className="flex items-baseline justify-between gap-3">
         <SectionTitle id="the-change">{TITLES[kind]}</SectionTitle>
@@ -76,11 +76,12 @@ export function WhatToDo({ finding }: { finding: CodingFinding }) {
             <WithCode text={change.text} />
           </p>
           <CopyButton
+            bare
             value={change.text}
             idleLabel="Copy the change"
             successLabel="Copied"
             errorLabel="Could not copy"
-            className={`mt-3.5 min-w-[132px] ${MAIN_ACTION}`}
+            className={`mt-3.5 min-w-[150px] ${MAIN_ACTION}`}
           />
           <p className="m-0 mt-2 text-xs text-fg-3">Continua does not change your files.</p>
         </>
@@ -120,7 +121,7 @@ type DecisionWords = NonNullable<(typeof DECISIONS)[CodingFindingKind]>;
 function Decision({ finding, words }: { finding: CodingFinding; words: DecisionWords }) {
   const { decision } = finding;
   const asksForSkill = finding.kind === 'repeated' && !finding.drafts_off;
-  const decide = useDecideCodingFinding(finding.id);
+  const decide = useDecideCoding();
   const [form, setForm] = useState<'none' | 'reason' | 'skill'>('none');
   const decisionRef = useRef<HTMLDivElement>(null);
   const close = () => {
@@ -128,12 +129,15 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
     // The button that had the focus is gone.
     decisionRef.current?.focus();
   };
-  const save = (body: CodingDecisionRequest) =>
-    decide.mutate(body, {
-      onSuccess: () => {
-        close();
-      },
-    });
+  const save = (body: Omit<CodingDecisionRequest, 'ids'>) =>
+    decide.mutate(
+      { ...body, ids: [finding.id] },
+      {
+        onSuccess: () => {
+          close();
+        },
+      }
+    );
 
   return (
     <div
@@ -160,14 +164,15 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
           <>
             <p className="m-0 text-[13px] leading-5 text-fg-2">{words.ask}</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Btn
-                kind="secondary"
+              <Action
                 busy={decide.isPending}
                 onClick={() => (asksForSkill ? setForm('skill') : save({ state: 'applied' }))}
               >
                 {words.label}
-              </Btn>
-              <Btn onClick={() => setForm('reason')}>Not useful</Btn>
+              </Action>
+              <button type="button" className={QUIET_ACTION} onClick={() => setForm('reason')}>
+                Not useful
+              </button>
             </div>
           </>
         )

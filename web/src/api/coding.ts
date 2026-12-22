@@ -12,8 +12,13 @@ export type CodingAgentId = Schemas['CodingAgentId'];
 export type CodingAgentHealth = Schemas['CodingAgentHealth'];
 export type CodingAgentSource = Schemas['CodingAgentSource'];
 export type CodingCheckCount = Schemas['CodingCheckCount'];
+export type CodingClaim = Schemas['CodingClaim'];
+export type CodingClaimList = Schemas['CodingClaimList'];
+export type CodingSameChange = Schemas['CodingSameChange'];
 export type CodingComparison = Schemas['CodingComparison'];
 export type CodingConsentRequest = Schemas['CodingConsentRequest'];
+export type CodingCost = Schemas['CodingCost'];
+export type CodingDayPart = Schemas['CodingDayPart'];
 export type CodingDecisionRequest = Schemas['CodingDecisionRequest'];
 export type CodingDraft = Schemas['CodingDraft'];
 export type CodingDraftKind = Schemas['CodingDraftKind'];
@@ -27,12 +32,14 @@ export type CodingFindingCase = Schemas['CodingFindingCase'];
 export type CodingFindingDetail = Schemas['CodingFindingDetail'];
 export type CodingFindingKind = Schemas['CodingFindingKind'];
 export type CodingFindingList = Schemas['CodingFindingList'];
-export type CodingCost = Schemas['CodingCost'];
 export type CodingHealth = Schemas['CodingHealth'];
 export type CodingMatch = Schemas['CodingMatch'];
 export type CodingMatchList = Schemas['CodingMatchList'];
+export type CodingOverview = Schemas['CodingOverview'];
 export type CodingProblem = Schemas['CodingProblem'];
+export type CodingProblemCount = Schemas['CodingProblemCount'];
 export type CodingProblemKind = Schemas['CodingProblemKind'];
+export type CodingProof = Schemas['CodingProof'];
 export type CodingRequest = Schemas['CodingRequest'];
 export type CodingReview = Schemas['CodingReview'];
 export type CodingReviewRequest = Schemas['CodingReviewRequest'];
@@ -49,6 +56,18 @@ export type CodingStepText = Schemas['CodingStepText'];
 export type CodingSubagent = Schemas['CodingSubagent'];
 export type CodingText = Schemas['CodingText'];
 export type CodingTokens = Schemas['CodingTokens'];
+export type CodingTotals = Schemas['CodingTotals'];
+export type CodingWeek = Schemas['CodingWeek'];
+
+/** What the person looks at: some projects and agents, in a time. Without a list, all of them. */
+export interface CodingFilter {
+  project?: string[];
+  agent?: CodingAgentId[];
+  machine?: string[];
+  /** The first moment, and the moment after the last one. */
+  from?: string;
+  to?: string;
+}
 
 export type CodingSessionSort =
   | 'last_activity'
@@ -57,17 +76,17 @@ export type CodingSessionSort =
   | 'longest_wait'
   | 'estimated_cost';
 
-/** What every list of the section can be narrowed to. */
-export interface CodingFilter {
-  project?: string[];
-  agent?: CodingAgentId[];
-  machine?: string[];
-  from?: string;
-  to?: string;
+export interface CodingClaimsQuery extends CodingFilter {
+  /** One claim for each change, with the others of the same change inside. */
+  grouped?: boolean;
+  /** Those with which the person is done, in place of the others. */
+  decided?: boolean;
+  limit?: number;
 }
 
 export interface CodingSessionsQuery extends CodingFilter {
   fact?: CodingFactKind;
+  /** Only the sessions with a problem, as Home counts them. */
   problem?: boolean;
   q?: string;
   sort?: CodingSessionSort;
@@ -101,9 +120,12 @@ export interface CodingApi {
   listSteps(sessionId: string, query: CodingStepsQuery): Promise<CodingStepList>;
   getStepText(id: string): Promise<CodingStepText>;
   getRequestText(id: string): Promise<CodingText>;
-  listFindings(query?: CodingFilter): Promise<CodingFindingList>;
+  getOverview(query: CodingFilter): Promise<CodingOverview>;
+  listClaims(query: CodingClaimsQuery): Promise<CodingClaimList>;
+  listFindings(query: CodingFilter): Promise<CodingFindingList>;
   getFinding(id: string, query?: { limit?: number }): Promise<CodingFindingDetail>;
-  decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding>;
+  /** One decision for findings and claims, for all of them or for none. */
+  decide(body: CodingDecisionRequest): Promise<void>;
   reviewFinding(id: string, body: CodingReviewRequest): Promise<CodingFinding>;
   getDraft(findingId: string, kind: CodingDraftKind): Promise<CodingDraft>;
   listExtensions(query: CodingFilter): Promise<CodingExtensionList>;
@@ -113,9 +135,7 @@ export interface CodingApi {
 const get = <T>(path: string, query: object = {}, signal?: AbortSignal) => {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
-    for (const one of Array.isArray(value) ? value : [value]) {
-      if (one !== undefined) search.append(name, String(one));
-    }
+    for (const each of [value ?? []].flat()) search.append(name, String(each));
   }
   return fetchAPI<T>(`/api/coding/${path}${search.size > 0 ? `?${search}` : ''}`, { signal });
 };
@@ -142,9 +162,13 @@ export const codingServerApi: CodingApi = {
   listSteps: (session, query) => get(`sessions/${id(session)}/steps`, query),
   getStepText: (step) => get(`steps/${id(step)}/text`),
   getRequestText: (request) => get(`requests/${id(request)}/text`),
+  getOverview: (query) => get('overview', query),
+  listClaims: (query) => get('claims', query),
   listFindings: (query) => get('findings', query),
   getFinding: (finding, query) => get(`findings/${id(finding)}`, query),
-  decideFinding: (finding, body) => send('PUT', `findings/${id(finding)}/decision`, body),
+  decide: async (body) => {
+    await requestAPI('/api/coding/decisions', { method: 'PUT', body: JSON.stringify(body) });
+  },
   reviewFinding: (finding, body) => send('PUT', `findings/${id(finding)}/review`, body),
   getDraft: (finding, kind) => get(`findings/${id(finding)}/drafts/${kind}`),
   listExtensions: (query) => get('extensions', query),

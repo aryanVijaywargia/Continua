@@ -106,6 +106,72 @@ JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
 WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_verdict = 'failed' AND steps.mark = 'ok';
 
+-- name: LastCheck :one
+-- was_known is 1 when the session has this check as its failed one already.
+SELECT steps.source, steps.seq, steps.started_at, commands.check_verdict, commands.program, commands.subcommand,
+       CAST(coalesce(sessions.failed_check_source = steps.source AND sessions.failed_check_seq = steps.seq, 0) AS INTEGER) AS was_known
+FROM sources
+JOIN sessions ON sessions.id = sources.session
+JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_tool IS NOT NULL
+ORDER BY steps.started_at DESC, steps.source DESC, steps.seq DESC
+LIMIT 1;
+
+-- name: RanWithoutResult :one
+-- Whether the command ran since then with no known result, so that nobody knows how it ended.
+-- One without its text can be any command.
+SELECT CAST(EXISTS (
+    SELECT 1 FROM sources
+    JOIN steps ON steps.source = sources.id
+    JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+    WHERE sources.session = sqlc.arg(session) AND steps.mark IN ('no_result', 'interrupted') AND steps.started_at >= sqlc.arg(since)
+      AND (commands.program IS NULL OR CAST(sqlc.arg(program) AS TEXT) = ''
+           OR commands.program = CAST(sqlc.arg(program) AS TEXT) AND coalesce(commands.subcommand, '') = CAST(sqlc.arg(subcommand) AS TEXT))
+) AS INTEGER) AS found;
+
+-- name: ListFailedOften :many
+-- The commands that failed at least this often in one request.
+SELECT steps.source, steps.request, CAST(commands.command AS TEXT) AS command
+FROM sources
+JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = sqlc.arg(session) AND messages.counted_in IS NULL AND steps.mark = 'error' AND commands.command IS NOT NULL
+GROUP BY steps.source, steps.request, commands.command
+HAVING count(*) >= CAST(sqlc.arg(times) AS INTEGER)
+ORDER BY min(steps.started_at), steps.source, steps.request, min(steps.seq);
+
+-- name: ListRunsOfCommand :many
+SELECT steps.seq, steps.started_at, steps.mark
+FROM steps
+JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+JOIN messages ON messages.id = steps.message
+WHERE steps.source = ? AND steps.request = ? AND commands.command = ? AND messages.counted_in IS NULL
+ORDER BY steps.seq;
+
+-- name: ListChanges :many
+-- The calls of a session that ran and can have changed a file. A command that failed can have
+-- done so before. internal/coding takes out the tools that change none.
+SELECT steps.name, steps.started_at, CAST(coalesce(steps.ended_at, steps.started_at) AS INTEGER) AS ended_at, commands.command
+FROM sources
+JOIN steps ON steps.source = sources.id
+LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+WHERE sources.session = ? AND steps.kind = 'TOOL' AND coalesce(steps.mark, '') NOT IN ('denied', 'hook_blocked')
+  AND CASE WHEN steps.is_command = 1 THEN coalesce(commands.reads_only, 0) = 0 ELSE coalesce(steps.mark, '') <> 'error' END;
+
+-- name: FailedAgainWithoutText :one
+-- What was known about the session before the text of its commands was deleted.
+SELECT sessions.failed_again, commands.source, commands.seq
+FROM sessions
+JOIN sources ON sources.session = sessions.id
+JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+WHERE sessions.id = ? AND commands.source = sessions.failed_again_source AND commands.seq = sessions.failed_again_seq
+  AND commands.command IS NULL AND messages.counted_in IS NULL;
+
 -- name: RequestTotals :one
 -- The prompts of the main file that count in the session.
 SELECT count(*) AS requests,
@@ -179,6 +245,21 @@ SET started_at = coalesce(sqlc.narg(started_at), (SELECT min(at) FROM messages W
     subagent_output_tokens = sqlc.arg(subagent_output_tokens),
     cost_nanos = sqlc.arg(cost_nanos),
     unpriced_answers = sqlc.arg(unpriced_answers),
+    failed_check_source = sqlc.narg(failed_check_source),
+    failed_check_seq = sqlc.narg(failed_check_seq),
+    failed_again = sqlc.arg(failed_again),
+    failed_again_source = sqlc.narg(failed_again_source),
+    failed_again_seq = sqlc.narg(failed_again_seq),
     continued_from = sqlc.narg(continued_from),
     inherited_steps = sqlc.arg(inherited_steps)
 WHERE sessions.id = sqlc.arg(id);
+
+-- name: ListLastCompactions :many
+-- When the sessions with at least so many compactions filled their context the last time.
+SELECT sources.session, CAST(max(steps.started_at) AS INTEGER) AS at
+FROM sessions
+JOIN sources ON sources.session = sessions.id
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+WHERE sessions.compactions >= CAST(sqlc.arg(times) AS INTEGER) AND steps.kind = 'COMPACTION' AND messages.counted_in IS NULL
+GROUP BY sources.session;

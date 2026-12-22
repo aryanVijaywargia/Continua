@@ -2863,6 +2863,10 @@ class CodingCost(BaseModel):
 
 class CodingFactKind(Enum):
     """
+    `ended_failing`: the last check of a session that no agent works in any more failed, and
+    no later run of it is without a known result.
+    `failed_again`: one command failed 3 or more times in one request, with no success of it
+    and nothing between them that can have changed a file.
     `unmarked_failures`: checks whose output shows a failure while the log has no error
     mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
     that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
@@ -2871,9 +2875,11 @@ class CodingFactKind(Enum):
 
     """
 
+    ended_failing = "ended_failing"
+    failed_again = "failed_again"
     unmarked_failures = "unmarked_failures"
-    long_wait = "long_wait"
     blocked_calls = "blocked_calls"
+    long_wait = "long_wait"
     subagent_output = "subagent_output"
     compacted = "compacted"
 
@@ -3208,6 +3214,12 @@ class CodingDecision(BaseModel):
 
 
 class CodingDecisionRequest(BaseModel):
+    ids: list[str] = Field(
+        ...,
+        description="The ids of findings or of claims",
+        max_length=1000,
+        min_length=1,
+    )
     state: State2
     reason: str | None = Field(
         None, description="Needed for `rejected`", max_length=500, min_length=1
@@ -3294,6 +3306,9 @@ class CodingTotals(BaseModel):
         description="How long the main agents worked, as the `length_ms` of a session",
     )
     tokens: CodingTokens
+    estimated_cost: CodingCost | None = Field(
+        None, description="Absent when no answer has a known price"
+    )
 
 
 class CodingPreviousTotals(CodingTotals):
@@ -3325,11 +3340,20 @@ class CodingProblemCount(BaseModel):
     )
 
 
+class CodingModelUse(BaseModel):
+    model: str
+    first_seen_at: AwareDatetime
+
+
 class CodingWeek(BaseModel):
     from_: AwareDatetime = Field(..., alias="from")
     to: AwareDatetime
     sessions: int
     with_problems: int
+    new_models: list[CodingModelUse] = Field(
+        ...,
+        description="The models that answered for the first time in this week, in the projects and with the\nagents of the filters. In the first week that Continua knows, that is every model.\n",
+    )
 
 
 class CodingAgentPart(BaseModel):
@@ -3354,6 +3378,13 @@ class CodingModelPart(BaseModel):
 class CodingDayPart(BaseModel):
     day: date = Field(..., description="The day in the time zone of the server")
     totals: CodingTotals
+    last_sessions: int = Field(
+        ...,
+        description="The sessions whose last day of the period is this one. Each session is in one day, so\nthe days of a week add up to the sessions of the week, unlike `totals.sessions`.\n",
+    )
+    last_with_problems: int = Field(
+        ..., description="How many of `last_sessions` had a problem"
+    )
 
 
 class CodingClaimKind(Enum):
@@ -4126,7 +4157,7 @@ class CodingFact(BaseModel):
     kind: CodingFactKind
     count: int | None = Field(
         None,
-        description="How many checks, blocked calls or compactions. Absent for the other kinds.",
+        description="How many checks, failed runs of the command, blocked calls or compactions. Absent for\nthe other kinds.\n",
     )
     duration_ms: int | None = Field(
         None, description="For `long_wait`, the length of the longest one"
@@ -4136,7 +4167,8 @@ class CodingFact(BaseModel):
         description="For `subagent_output`, the subagents' part of the output tokens, from 0 to 1",
     )
     label: str | None = Field(
-        None, description="For `long_wait`, the command. Private text."
+        None,
+        description="For `long_wait` and `failed_again`, the command, which is private text. For\n`ended_failing`, the name of the check.\n",
     )
     step: CodingStepRef | None = None
 
@@ -4393,8 +4425,11 @@ class CodingClaim(BaseModel):
         description="The file of the repository where `change` belongs, such as `CLAUDE.md`",
     )
     finding_id: str | None = Field(
+        None, description="The finding to draft from. Absent when there is none."
+    )
+    decision: CodingDecision | None = Field(
         None,
-        description="The finding to decide about, or to draft from. Absent when there is none.",
+        description="What the user did about it. Absent while it is open, or when it came back.",
     )
     extension: CodingClaimExtension | None = None
     same_change: list[CodingSameChange] | None = Field(

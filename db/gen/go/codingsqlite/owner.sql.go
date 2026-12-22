@@ -64,6 +64,31 @@ func (q *Queries) DeleteMessage(ctx context.Context, id int64) error {
 	return err
 }
 
+const failedAgainWithoutText = `-- name: FailedAgainWithoutText :one
+SELECT sessions.failed_again, commands.source, commands.seq
+FROM sessions
+JOIN sources ON sources.session = sessions.id
+JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+WHERE sessions.id = ? AND commands.source = sessions.failed_again_source AND commands.seq = sessions.failed_again_seq
+  AND commands.command IS NULL AND messages.counted_in IS NULL
+`
+
+type FailedAgainWithoutTextRow struct {
+	FailedAgain int64
+	Source      int64
+	Seq         int64
+}
+
+// What was known about the session before the text of its commands was deleted.
+func (q *Queries) FailedAgainWithoutText(ctx context.Context, id int64) (FailedAgainWithoutTextRow, error) {
+	row := q.queryRow(ctx, q.failedAgainWithoutTextStmt, failedAgainWithoutText, id)
+	var i FailedAgainWithoutTextRow
+	err := row.Scan(&i.FailedAgain, &i.Source, &i.Seq)
+	return i, err
+}
+
 const follows = `-- name: Follows :one
 SELECT earlier.id FROM sessions AS later
 JOIN sessions AS earlier ON earlier.main_key = later.follows_key
@@ -130,6 +155,221 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lastCheck = `-- name: LastCheck :one
+SELECT steps.source, steps.seq, steps.started_at, commands.check_verdict, commands.program, commands.subcommand,
+       CAST(coalesce(sessions.failed_check_source = steps.source AND sessions.failed_check_seq = steps.seq, 0) AS INTEGER) AS was_known
+FROM sources
+JOIN sessions ON sessions.id = sources.session
+JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_tool IS NOT NULL
+ORDER BY steps.started_at DESC, steps.source DESC, steps.seq DESC
+LIMIT 1
+`
+
+type LastCheckRow struct {
+	Source       int64
+	Seq          int64
+	StartedAt    int64
+	CheckVerdict *string
+	Program      *string
+	Subcommand   *string
+	WasKnown     int64
+}
+
+// was_known is 1 when the session has this check as its failed one already.
+func (q *Queries) LastCheck(ctx context.Context, session int64) (LastCheckRow, error) {
+	row := q.queryRow(ctx, q.lastCheckStmt, lastCheck, session)
+	var i LastCheckRow
+	err := row.Scan(
+		&i.Source,
+		&i.Seq,
+		&i.StartedAt,
+		&i.CheckVerdict,
+		&i.Program,
+		&i.Subcommand,
+		&i.WasKnown,
+	)
+	return i, err
+}
+
+const listChanges = `-- name: ListChanges :many
+SELECT steps.name, steps.started_at, CAST(coalesce(steps.ended_at, steps.started_at) AS INTEGER) AS ended_at, commands.command
+FROM sources
+JOIN steps ON steps.source = sources.id
+LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+WHERE sources.session = ? AND steps.kind = 'TOOL' AND coalesce(steps.mark, '') NOT IN ('denied', 'hook_blocked')
+  AND CASE WHEN steps.is_command = 1 THEN coalesce(commands.reads_only, 0) = 0 ELSE coalesce(steps.mark, '') <> 'error' END
+`
+
+type ListChangesRow struct {
+	Name      string
+	StartedAt int64
+	EndedAt   int64
+	Command   *string
+}
+
+// The calls of a session that ran and can have changed a file. A command that failed can have
+// done so before. internal/coding takes out the tools that change none.
+func (q *Queries) ListChanges(ctx context.Context, session int64) ([]ListChangesRow, error) {
+	rows, err := q.query(ctx, q.listChangesStmt, listChanges, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChangesRow{}
+	for rows.Next() {
+		var i ListChangesRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.Command,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFailedOften = `-- name: ListFailedOften :many
+SELECT steps.source, steps.request, CAST(commands.command AS TEXT) AS command
+FROM sources
+JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ?1 AND messages.counted_in IS NULL AND steps.mark = 'error' AND commands.command IS NOT NULL
+GROUP BY steps.source, steps.request, commands.command
+HAVING count(*) >= CAST(?2 AS INTEGER)
+ORDER BY min(steps.started_at), steps.source, steps.request, min(steps.seq)
+`
+
+type ListFailedOftenParams struct {
+	Session int64
+	Times   int64
+}
+
+type ListFailedOftenRow struct {
+	Source  int64
+	Request int64
+	Command string
+}
+
+// The commands that failed at least this often in one request.
+func (q *Queries) ListFailedOften(ctx context.Context, arg ListFailedOftenParams) ([]ListFailedOftenRow, error) {
+	rows, err := q.query(ctx, q.listFailedOftenStmt, listFailedOften, arg.Session, arg.Times)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFailedOftenRow{}
+	for rows.Next() {
+		var i ListFailedOftenRow
+		if err := rows.Scan(&i.Source, &i.Request, &i.Command); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLastCompactions = `-- name: ListLastCompactions :many
+SELECT sources.session, CAST(max(steps.started_at) AS INTEGER) AS at
+FROM sessions
+JOIN sources ON sources.session = sessions.id
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+WHERE sessions.compactions >= CAST(?1 AS INTEGER) AND steps.kind = 'COMPACTION' AND messages.counted_in IS NULL
+GROUP BY sources.session
+`
+
+type ListLastCompactionsRow struct {
+	Session int64
+	At      int64
+}
+
+// When the sessions with at least so many compactions filled their context the last time.
+func (q *Queries) ListLastCompactions(ctx context.Context, times int64) ([]ListLastCompactionsRow, error) {
+	rows, err := q.query(ctx, q.listLastCompactionsStmt, listLastCompactions, times)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLastCompactionsRow{}
+	for rows.Next() {
+		var i ListLastCompactionsRow
+		if err := rows.Scan(&i.Session, &i.At); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunsOfCommand = `-- name: ListRunsOfCommand :many
+SELECT steps.seq, steps.started_at, steps.mark
+FROM steps
+JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+JOIN messages ON messages.id = steps.message
+WHERE steps.source = ? AND steps.request = ? AND commands.command = ? AND messages.counted_in IS NULL
+ORDER BY steps.seq
+`
+
+type ListRunsOfCommandParams struct {
+	Source  int64
+	Request int64
+	Command *string
+}
+
+type ListRunsOfCommandRow struct {
+	Seq       int64
+	StartedAt int64
+	Mark      *string
+}
+
+func (q *Queries) ListRunsOfCommand(ctx context.Context, arg ListRunsOfCommandParams) ([]ListRunsOfCommandRow, error) {
+	rows, err := q.query(ctx, q.listRunsOfCommandStmt, listRunsOfCommand, arg.Source, arg.Request, arg.Command)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunsOfCommandRow{}
+	for rows.Next() {
+		var i ListRunsOfCommandRow
+		if err := rows.Scan(&i.Seq, &i.StartedAt, &i.Mark); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSessionRequestTimes = `-- name: ListSessionRequestTimes :many
@@ -308,6 +548,38 @@ func (q *Queries) LongestCommand(ctx context.Context, session int64) (int64, err
 	return length_us, err
 }
 
+const ranWithoutResult = `-- name: RanWithoutResult :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM sources
+    JOIN steps ON steps.source = sources.id
+    JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+    WHERE sources.session = ?1 AND steps.mark IN ('no_result', 'interrupted') AND steps.started_at >= ?2
+      AND (commands.program IS NULL OR CAST(?3 AS TEXT) = ''
+           OR commands.program = CAST(?3 AS TEXT) AND coalesce(commands.subcommand, '') = CAST(?4 AS TEXT))
+) AS INTEGER) AS found
+`
+
+type RanWithoutResultParams struct {
+	Session    int64
+	Since      int64
+	Program    string
+	Subcommand string
+}
+
+// Whether the command ran since then with no known result, so that nobody knows how it ended.
+// One without its text can be any command.
+func (q *Queries) RanWithoutResult(ctx context.Context, arg RanWithoutResultParams) (int64, error) {
+	row := q.queryRow(ctx, q.ranWithoutResultStmt, ranWithoutResult,
+		arg.Session,
+		arg.Since,
+		arg.Program,
+		arg.Subcommand,
+	)
+	var found int64
+	err := row.Scan(&found)
+	return found, err
+}
+
 const requestTotals = `-- name: RequestTotals :one
 SELECT count(*) AS requests,
        CAST(coalesce(min(requests.started_at), 0) AS INTEGER) AS first_at,
@@ -421,9 +693,14 @@ SET started_at = coalesce(?1, (SELECT min(at) FROM messages WHERE messages.sessi
     subagent_output_tokens = ?14,
     cost_nanos = ?15,
     unpriced_answers = ?16,
-    continued_from = ?17,
-    inherited_steps = ?18
-WHERE sessions.id = ?19
+    failed_check_source = ?17,
+    failed_check_seq = ?18,
+    failed_again = ?19,
+    failed_again_source = ?20,
+    failed_again_seq = ?21,
+    continued_from = ?22,
+    inherited_steps = ?23
+WHERE sessions.id = ?24
 `
 
 type SetTotalsParams struct {
@@ -443,6 +720,11 @@ type SetTotalsParams struct {
 	SubagentOutputTokens int64
 	CostNanos            int64
 	UnpricedAnswers      int64
+	FailedCheckSource    *int64
+	FailedCheckSeq       *int64
+	FailedAgain          int64
+	FailedAgainSource    *int64
+	FailedAgainSeq       *int64
 	ContinuedFrom        *int64
 	InheritedSteps       int64
 	ID                   int64
@@ -468,6 +750,11 @@ func (q *Queries) SetTotals(ctx context.Context, arg SetTotalsParams) error {
 		arg.SubagentOutputTokens,
 		arg.CostNanos,
 		arg.UnpricedAnswers,
+		arg.FailedCheckSource,
+		arg.FailedCheckSeq,
+		arg.FailedAgain,
+		arg.FailedAgainSource,
+		arg.FailedAgainSeq,
 		arg.ContinuedFrom,
 		arg.InheritedSteps,
 		arg.ID,

@@ -365,7 +365,7 @@ func (q *Queries) GetOutput(ctx context.Context, arg GetOutputParams) (Text, err
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers FROM sessions WHERE id = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq FROM sessions WHERE id = ?
 `
 
 func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
@@ -402,12 +402,17 @@ func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
 		&i.Machine,
 		&i.CostNanos,
 		&i.UnpricedAnswers,
+		&i.FailedCheckSource,
+		&i.FailedCheckSeq,
+		&i.FailedAgain,
+		&i.FailedAgainSource,
+		&i.FailedAgainSeq,
 	)
 	return i, err
 }
 
 const getSessionByMainKey = `-- name: GetSessionByMainKey :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers FROM sessions WHERE main_key = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq FROM sessions WHERE main_key = ?
 `
 
 func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Session, error) {
@@ -444,6 +449,11 @@ func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Sess
 		&i.Machine,
 		&i.CostNanos,
 		&i.UnpricedAnswers,
+		&i.FailedCheckSource,
+		&i.FailedCheckSeq,
+		&i.FailedAgain,
+		&i.FailedAgainSource,
+		&i.FailedAgainSeq,
 	)
 	return i, err
 }
@@ -618,7 +628,7 @@ func (q *Queries) HasRequest(ctx context.Context, arg HasRequestParams) (int64, 
 
 const insertSession = `-- name: InsertSession :one
 INSERT INTO sessions (agent, public_id, main_key, file_name, machine)
-VALUES (?, ?, ?, ?, (SELECT machines.id FROM machines WHERE machines.here = 1)) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers
+VALUES (?, ?, ?, ?, (SELECT machines.id FROM machines WHERE machines.here = 1)) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq
 `
 
 type InsertSessionParams struct {
@@ -667,6 +677,11 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 		&i.Machine,
 		&i.CostNanos,
 		&i.UnpricedAnswers,
+		&i.FailedCheckSource,
+		&i.FailedCheckSeq,
+		&i.FailedAgain,
+		&i.FailedAgainSource,
+		&i.FailedAgainSeq,
 	)
 	return i, err
 }

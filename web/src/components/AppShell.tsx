@@ -52,26 +52,12 @@ const WIDE_MEDIA_QUERY = '(min-width: 768px)';
 const ENGINE_STATUS_POLL_MS = 30_000;
 const EMPTY_PROJECTS: Project[] = [];
 
-/** The coding agents belong to no project, so these pages and links carry no project. */
-const CODING_PATH = '/agents';
-const CODING_NAV: NavItem[] = [
-  { path: CODING_PATH, label: 'Sessions', icon: <path d="M2.5 4l3 3-3 3M7.5 11.5h6" /> },
-  {
-    path: `${CODING_PATH}/findings`,
-    label: 'Findings',
-    icon: <path d="M4 14V2.5M4 3h8.5l-2 3 2 3H4" />,
-  },
-  {
-    path: `${CODING_PATH}/extensions`,
-    label: 'Skills and MCP servers',
-    icon: <path d="M6 2v3M10 2v3M4 5h8v3a4 4 0 0 1-8 0zM8 12v2.5" />,
-  },
-  {
-    path: `${CODING_PATH}/reader`,
-    label: 'Reader',
-    icon: <path d="M8 4C6.5 3 4.5 2.8 2.5 3v9.5c2-.2 4 0 5.5 1 1.5-1 3.5-1.2 5.5-1V3c-2-.2-4 0-5.5 1zM8 4v9.5" />,
-  },
-];
+/** The coding agents have a frame of their own and belong to no project. */
+const CODING_NAV: NavItem = {
+  path: '/agents',
+  label: 'Coding agents',
+  icon: <path d="M2.5 4l3 3-3 3M7.5 11.5h6" />,
+};
 
 const OVERVIEW_NAV: NavItem = {
   path: '/dashboard',
@@ -137,10 +123,6 @@ function pageKey(pathname: string): string {
   return pathname.startsWith(`${INVESTIGATE_NAV.path}/`) ? INVESTIGATE_NAV.path : pathname;
 }
 
-function isCodingPath(pathname: string): boolean {
-  return pathname === CODING_PATH || pathname.startsWith(`${CODING_PATH}/`);
-}
-
 /**
  * The page a project switch opens. A trace, session, run or chat of the old project does
  * not exist in the new one, so a detail page gives way to its list (#410). A
@@ -150,9 +132,6 @@ function projectSwitchPath(pathname: string, search: string, projectId: string):
   const detail = /^\/(traces|sessions|investigate)\//.exec(pathname);
   if (detail) {
     return buildProjectPath(`/${detail[1]}`, projectId);
-  }
-  if (isCodingPath(pathname)) {
-    return buildProjectPath('/traces', projectId);
   }
   if (pathname === '/engine/runs/compare') {
     return buildProjectPath('/engine/runs', projectId);
@@ -192,9 +171,8 @@ export function AppShell() {
   const selectedProjectId = (
     projects.find((project) => project.id === preferredProjectId) ?? pickStartProject(projects)
   )?.id;
-  const onCodingPage = isCodingPath(location.pathname);
   const projectReady =
-    selectedProjectId !== undefined && (onCodingPage || currentProjectId === selectedProjectId);
+    selectedProjectId !== undefined && currentProjectId === selectedProjectId;
 
   // A link to another page opens it at its top. Back and forward keep the scroll
   // position that the browser restores, and a change of the search alone (a tab, a
@@ -220,7 +198,7 @@ export function AppShell() {
   }, [selectedProjectId]);
 
   useEffect(() => {
-    if (onCodingPage || !selectedProjectId || currentProjectId === selectedProjectId) {
+    if (!selectedProjectId || currentProjectId === selectedProjectId) {
       return;
     }
 
@@ -238,7 +216,6 @@ export function AppShell() {
     location.pathname,
     location.search,
     navigate,
-    onCodingPage,
     selectedProjectId,
   ]);
 
@@ -275,12 +252,12 @@ export function AppShell() {
             },
           ]
         : []),
-      ...CODING_NAV.map(({ label, path }) => ({
-        id: `go-coding-${path}`,
-        title: `Go to Coding agents: ${label}`,
+      {
+        id: 'go-coding-agents',
+        title: 'Go to Coding agents',
         keywords: ['navigate', 'coding', 'agents', 'claude', 'codex', 'gemini'],
-        action: () => navigate(path),
-      })),
+        action: () => navigate(CODING_NAV.path),
+      },
       go('go-overview', 'Go to Overview', '/dashboard', ['home', 'overview', 'dashboard']),
       go('go-traces', 'Go to Traces', '/traces', ['navigate', 'traces']),
       go('go-sessions', 'Go to Sessions', '/sessions', ['navigate', 'sessions']),
@@ -350,11 +327,7 @@ export function AppShell() {
     navigate(projectSwitchPath(location.pathname, location.search, projectId));
   };
 
-  const content = onCodingPage ? (
-    <PageErrorBoundary key={location.pathname} resetKey={location.pathname}>
-      <Outlet />
-    </PageErrorBoundary>
-  ) : projectsQuery.isError ? (
+  const content = projectsQuery.isError ? (
     <ShellStateCard
       title="Project loading failed"
       message={projectsQuery.error.message}
@@ -522,7 +495,7 @@ function RailLink({ item, projectId }: { item: NavItem; projectId?: string }) {
   return (
     <NavLink
       to={buildProjectPath(item.path, projectId)}
-      end={item.path === '/dashboard' || item.path === CODING_PATH}
+      end={item.path === '/dashboard'}
       className={RAIL_LINK_CLASS}
     >
       <svg
@@ -575,11 +548,7 @@ function RailNav({
 }) {
   return (
     <nav aria-label={label} className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto">
-      <RailGroup title="Coding agents">
-        {CODING_NAV.map((item) => (
-          <RailLink key={item.path} item={item} />
-        ))}
-      </RailGroup>
+      <RailLink item={CODING_NAV} />
       <RailGroup title="Your own agents">
         {projectSwitcher ? <div className="px-2 pb-1.5 pt-0.5">{projectSwitcher}</div> : null}
         <RailLink item={OVERVIEW_NAV} projectId={projectId} />

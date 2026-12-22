@@ -58,6 +58,11 @@ type Session struct {
 	Machine              *string
 	CostNanos            int64
 	UnpricedAnswers      int64
+	FailedCheckSource    *int64
+	FailedCheckSeq       *int64
+	FailedAgain          int64
+	FailedAgainSource    *int64
+	FailedAgainSeq       *int64
 }
 
 type Setting struct {
@@ -67,6 +72,7 @@ type Setting struct {
 	RebuildNeeded int64
 	LastSource    int64
 	PriceVersion  int64
+	TotalsVersion int64
 }
 
 type Source struct {

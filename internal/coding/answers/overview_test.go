@@ -25,17 +25,20 @@ func TestSummarize(t *testing.T) {
 	require.NoError(t, err)
 	var tokens agentlog.Tokens
 	var active time.Duration
-	problems := 0
+	problems, dollars := 0, 0.0
 	for i := range page.Sessions {
 		tokens = tokens.Add(page.Sessions[i].Tokens)
 		active += page.Sessions[i].Length
+		dollars += page.Sessions[i].Cost.Dollars
 		if page.Sessions[i].HasProblem() {
 			problems++
 		}
 	}
-	assert.Equal(t, Totals{Sessions: facts.Sessions, WithProblems: problems, Active: active, Tokens: tokens}, all.Total, "as in the list of sessions")
+	spent := all.Total.Spent
+	assert.InDelta(t, dollars, spent.Cost().Dollars, 1e-6)
+	assert.Equal(t, Totals{Sessions: facts.Sessions, WithProblems: problems, Active: active, Tokens: tokens, Spent: spent}, all.Total, "as in the list of sessions")
 	assert.Equal(t, 3, problems)
-	assert.Equal(t, []ProblemCount{{Kind: coding.UnmarkedFailures, Sessions: 3, Times: 3}}, all.Problems)
+	assert.Equal(t, []ProblemCount{{Kind: coding.EndedFailing, Sessions: 3, Times: 3}, {Kind: coding.UnmarkedFailures, Sessions: 3, Times: 3}}, all.Problems)
 	assert.Nil(t, all.Previous, "a period without a start has none before it")
 	assert.Len(t, all.Claims, topClaims)
 	assert.Equal(t, len(facts.Facts), all.ClaimTotal)
@@ -48,14 +51,18 @@ func TestSummarize(t *testing.T) {
 	assert.Equal(t, facts.Name, all.ByProject[0].Repository.Name)
 	require.Len(t, all.ByModel, 1)
 	assert.Equal(t, tokens, all.ByModel[0].Tokens)
+	assert.Equal(t, spent, all.ByModel[0].Spent)
 	assert.WithinDuration(t, page.Sessions[len(page.Sessions)-1].StartedAt, all.ByModel[0].FirstSeen, time.Minute)
 	var days Totals
+	var last coding.Count
 	for i := range all.ByDay {
 		part := &all.ByDay[i]
 		assert.Equal(t, part.Day, startOfDay(part.Day))
-		days.Tokens, days.Active = days.Tokens.Add(part.Tokens), days.Active+part.Active
+		last.Sessions, last.WithProblems = last.Sessions+part.Last.Sessions, last.WithProblems+part.Last.WithProblems
+		days.Tokens, days.Active, days.Spent = days.Tokens.Add(part.Tokens), days.Active+part.Active, days.Spent.Add(part.Spent)
 	}
-	assert.Equal(t, Totals{Tokens: tokens, Active: active}, days)
+	assert.Equal(t, Totals{Tokens: tokens, Active: active, Spent: spent}, days)
+	assert.Equal(t, coding.Count{Sessions: all.Total.Sessions, WithProblems: problems}, last, "each session is in one day")
 }
 
 func TestSummarize_Period(t *testing.T) {
@@ -78,6 +85,7 @@ func TestSummarize_Period(t *testing.T) {
 	sum := 0
 	for i, w := range recent.Weeks {
 		sum += w.Sessions
+		assert.Empty(t, w.NewModels, "it is older than these weeks")
 		assert.Equal(t, week, w.To.Sub(w.From))
 		if i > 0 {
 			assert.Equal(t, recent.Weeks[i-1].To, w.From)
@@ -89,6 +97,12 @@ func TestSummarize_Period(t *testing.T) {
 	year, err := Summarize(ctx, db, filter)
 	require.NoError(t, err)
 	assert.Nil(t, year.Previous, "nothing is that old")
+
+	filter.From, filter.To = time.Time{}, noon.Add(-40*24*time.Hour)
+	early, err := Summarize(ctx, db, filter)
+	require.NoError(t, err)
+	require.Len(t, early.Weeks[weeks-1].NewModels, 1)
+	assert.Equal(t, early.ByModel[0].FirstSeen, early.Weeks[weeks-1].NewModels[0].FirstAt)
 }
 
 func TestEachDay(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -116,6 +117,8 @@ type Finding struct {
 	hint  string
 	// answeredAs is the id that finding_answers has for it.
 	answeredAs string
+	// checks counts the runs of the check of an Unmarked until the change.
+	checks CheckCount
 }
 
 // Unmarked counts the failed runs of a check.
@@ -262,18 +265,18 @@ func (p *project) wasRefused(command string) bool {
 type group struct {
 	agent      agentlog.Agent
 	repository Repository
-	// folders has the ids of the other folders that are or were a part of it.
-	folders  []string
-	project  *project
-	sessions []*Session
+	project    *project
+	sessions   []*Session
 	// lanes has the commands of each history file in their order.
 	lanes    [][]*run
 	requests []*run
 	skills   []skillUse
 	// outputs has the calls with a large result, by what they called.
 	outputs map[string][]*run
-	answers map[string]answer
-	now     time.Time
+	// compacted has when a session that filled its context again and again did it last.
+	compacted map[*Session]time.Time
+	answers   *answers
+	now       time.Time
 	// leftOut has the failures for which something worked instead, but it was refused elsewhere.
 	leftOut map[string]bool
 }
@@ -283,18 +286,51 @@ type answer struct {
 	review   Review
 }
 
+// answers has what the user said about the findings and the habits.
+type answers struct {
+	byID map[string]answer
+	// folders has the ids of the other folders that are or were a part of each project.
+	folders map[string][]string
+}
+
+// find returns what the user said about something in a project, its id, and the id that
+// finding_answers has for it: the user can have answered before the folder became a part of
+// this project.
+func (a *answers) find(repository string, key ...string) (id, answeredAs string, said answer) {
+	id = idOf(append([]string{repository}, key...)...)
+	if said, ok := a.byID[id]; ok {
+		return id, id, said
+	}
+	for _, folder := range a.folders[repository] {
+		before := idOf(append([]string{folder}, key...)...)
+		if said := a.byID[before]; said.decision.State != "" {
+			return id, before, said
+		}
+	}
+	return id, id, answer{}
+}
+
 // foundCache keeps the findings until the next write, because a page asks for them again and
 // again and finding them reads every command.
 type foundCache struct {
 	// finding is held while one caller finds them, and the others wait for its result.
 	finding sync.Mutex
+	// deciding is held while a decision goes into the file and then into found, so that two of
+	// them come into both in the same order.
+	deciding sync.Mutex
 	// mu guards the fields below. A write never waits for a search.
 	mu       sync.Mutex
 	writes   int
 	at       time.Time
 	settings Settings
 	found    foundAll
+	// known has what an answer needs of each finding and habit of the last search. A write does
+	// not empty it, so that an answer never waits for a search. It has no text.
+	known map[string]known
 }
+
+// known is under which id finding_answers has a finding or a habit, and its kind.
+type known struct{ answeredAs, kind string }
 
 // foundAll is what one reading of all commands finds.
 type foundAll struct {
@@ -313,6 +349,13 @@ func (c *foundCache) drop() {
 	c.at, c.found = time.Time{}, foundAll{}
 }
 
+// forget makes the next answer look again whether its finding is still there.
+func (c *foundCache) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.known = nil
+}
+
 // get returns what was found when it is still good, and else the number of writes so far.
 // Another process can have changed the settings, and then hidden text must not come back.
 func (c *foundCache) get(settings Settings) (found foundAll, ok bool, writes int) {
@@ -325,9 +368,69 @@ func (c *foundCache) get(settings Settings) (found foundAll, ok bool, writes int
 func (c *foundCache) put(found foundAll, settings Settings, writes int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.known = found.known()
 	if c.writes == writes {
 		c.at, c.settings, c.found = time.Now(), settings, found
 	}
+}
+
+// decided is drop after the user decided, which changes no other number of what was found. So
+// what is kept gets the decision, and nobody has to search again.
+func (c *foundCache) decided(ids []string, decision Decision) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writes++
+	found, ok := c.found.decided(ids, decision)
+	if !ok {
+		c.at = time.Time{}
+	}
+	c.found = found
+}
+
+func (all foundAll) known() map[string]known {
+	ids := make(map[string]known, len(all.findings)+len(all.habits))
+	for i := range all.findings {
+		ids[all.findings[i].ID] = known{all.findings[i].answeredAs, string(all.findings[i].Kind)}
+	}
+	for i := range all.habits {
+		ids[all.habits[i].ID] = known{all.habits[i].answeredAs, string(all.habits[i].Kind)}
+	}
+	return ids
+}
+
+// decided returns a copy in which these findings and habits have the decision, which was made
+// just now. It is not ok when an older change of the user ends: then its cases count again.
+func (all foundAll) decided(ids []string, decision Decision) (found foundAll, ok bool) {
+	found = foundAll{slices.Clone(all.findings), slices.Clone(all.habits)}
+	for i := range found.habits {
+		if slices.Contains(ids, found.habits[i].ID) {
+			found.habits[i].Decision, found.habits[i].answeredAs = decision, found.habits[i].ID
+		}
+	}
+	for i := range found.findings {
+		f := &found.findings[i]
+		if !slices.Contains(ids, f.ID) {
+			continue
+		}
+		if f.Decision.State == DecisionApplied {
+			return foundAll{}, false
+		}
+		f.Decision, f.answeredAs = decision, f.ID
+		if decision.State != DecisionApplied {
+			continue
+		}
+		switch f.Kind {
+		case FindingUnmarked:
+			f.Comparison = &Comparison{Result: "still_measuring", Before: f.checks}
+		case FindingWorkedInstead, FindingRepeated:
+			f.Since = &SinceChange{}
+			if decision.Skill != "" {
+				f.Since.WithSkill = new(int)
+			}
+		}
+	}
+	sortFindings(found.findings)
+	return found, true
 }
 
 // Findings finds what came back, the open findings first and then by the last case.
@@ -371,7 +474,7 @@ func (f *Filter) picksOne(cases []*run) bool {
 }
 
 func (db *DB) find(ctx context.Context, settings Settings) (foundAll, error) {
-	answers, trial, err := db.answers(ctx)
+	said, trial, err := db.answers(ctx)
 	if err != nil {
 		return foundAll{}, err
 	}
@@ -379,11 +482,11 @@ func (db *DB) find(ctx context.Context, settings Settings) (foundAll, error) {
 	if err != nil {
 		return foundAll{}, err
 	}
-	groups, err := db.groups(ctx, all, answers)
+	groups, err := db.groups(ctx, all, said)
 	if err != nil {
 		return foundAll{}, err
 	}
-	habits, err := db.extensionHabits(ctx, all)
+	habits, err := db.extensionHabits(ctx, all, said)
 	if err != nil {
 		return foundAll{}, err
 	}
@@ -407,14 +510,18 @@ func (db *DB) find(ctx context.Context, settings Settings) (foundAll, error) {
 			findings[i].DraftsOff = "text_hidden"
 		}
 	}
-	slices.SortStableFunc(findings, func(a, b Finding) int {
-		closed := func(f *Finding) int { return int(flag(f.Decision.State != DecisionOpen)) }
-		return cmp.Or(cmp.Compare(closed(&a), closed(&b)), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
-	})
+	sortFindings(findings)
 	slices.SortStableFunc(habits, func(a, b Habit) int {
 		return cmp.Or(b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
 	})
 	return foundAll{findings, habits}, nil
+}
+
+func sortFindings(findings []Finding) {
+	slices.SortStableFunc(findings, func(a, b Finding) int {
+		closed := func(f *Finding) int { return int(flag(f.Decision.State != DecisionOpen)) }
+		return cmp.Or(cmp.Compare(closed(&a), closed(&b)), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
+	})
 }
 
 // Finding finds one finding again.
@@ -431,12 +538,19 @@ func (db *DB) Finding(ctx context.Context, id string) (*Finding, error) {
 }
 
 // answers reads what the user said, and which kinds of findings are not proven yet.
-func (db *DB) answers(ctx context.Context) (answers map[string]answer, trial map[FindingKind]bool, err error) {
+func (db *DB) answers(ctx context.Context) (said *answers, trial map[FindingKind]bool, err error) {
 	rows, err := db.q.ListAnswers(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the answers to the findings: %w", err)
 	}
-	answers = make(map[string]answer, len(rows))
+	former, err := db.q.ListFormerFolders(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the folders of the projects: %w", err)
+	}
+	said = &answers{byID: make(map[string]answer, len(rows)), folders: map[string][]string{}}
+	for _, row := range former {
+		said.folders[*row.Project] = append(said.folders[*row.Project], row.ID)
+	}
 	reviews, right := map[FindingKind]int{}, map[FindingKind]int{}
 	for i := range rows {
 		row := &rows[i]
@@ -447,7 +561,7 @@ func (db *DB) answers(ctx context.Context) (answers map[string]answer, trial map
 		if row.DecidedAt != nil {
 			a.decision.At = timeOf(*row.DecidedAt)
 		}
-		answers[row.Finding] = a
+		said.byID[row.Finding] = a
 		if row.Verdict != nil {
 			reviews[FindingKind(row.Kind)]++
 			right[FindingKind(row.Kind)] += int(flag(*row.Verdict == "right"))
@@ -457,19 +571,11 @@ func (db *DB) answers(ctx context.Context) (answers map[string]answer, trial map
 	for _, kind := range []FindingKind{FindingUnmarked, FindingWorkedInstead, FindingRepeated, FindingNotSeenAgain} {
 		trial[kind] = reviews[kind] < provenReviews || float64(right[kind]) < provenShare*float64(reviews[kind])
 	}
-	return answers, trial, nil
+	return said, trial, nil
 }
 
 // groups reads the commands and the typed requests, without inherited ones.
-func (db *DB) groups(ctx context.Context, all []Session, answers map[string]answer) ([]*group, error) {
-	former, err := db.q.ListFormerFolders(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read the folders of the projects: %w", err)
-	}
-	folders := map[string][]string{}
-	for _, row := range former {
-		folders[*row.Project] = append(folders[*row.Project], row.ID)
-	}
+func (db *DB) groups(ctx context.Context, all []Session, said *answers) ([]*group, error) {
 	var groups []*group
 	byKey, bySession := map[[2]string]*group{}, map[int64]*group{}
 	projects := map[string]*project{}
@@ -486,8 +592,8 @@ func (db *DB) groups(ctx context.Context, all []Session, answers map[string]answ
 				projects[key[0]] = &project{refused: map[string]*shell.Line{}}
 			}
 			g = &group{
-				agent: session.Agent, repository: session.Repository, folders: folders[session.Repository.ID], project: projects[key[0]],
-				answers: answers, now: time.Now(), leftOut: map[string]bool{},
+				agent: session.Agent, repository: session.Repository, project: projects[key[0]],
+				answers: said, now: time.Now(), leftOut: map[string]bool{}, compacted: map[*Session]time.Time{},
 			}
 			byKey[key] = g
 			groups = append(groups, g)
@@ -530,7 +636,7 @@ func (db *DB) groups(ctx context.Context, all []Session, answers map[string]answ
 			g.skills = append(g.skills, skillUse{session: sessions[row.Session], skill: row.Name, at: timeOf(row.LastAt)})
 		}
 	}
-	return groups, db.addOutputs(ctx, sessions, bySession)
+	return groups, errors.Join(db.addOutputs(ctx, sessions, bySession), db.addCompactions(ctx, sessions, bySession))
 }
 
 // blocks has the refused calls. What comes after one can be a way around it. The agent and its
@@ -625,20 +731,11 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 
 // finding returns a finding with what all kinds have. key says what came back.
 func (g *group) finding(kind FindingKind, key ...string) Finding {
-	parts := append([]string{g.repository.ID, string(g.agent), string(kind)}, key...)
-	f := Finding{ID: idOf(parts...), Kind: kind, Agent: g.agent, Repository: g.repository}
-	f.answeredAs = f.ID
-	if _, ok := g.answers[f.ID]; !ok {
-		// The user can have answered before the folder became a part of this project.
-		for _, folder := range g.folders {
-			parts[0] = folder
-			if id := idOf(parts...); g.answers[id].decision.State != "" {
-				f.answeredAs = id
-				break
-			}
-		}
+	id, answeredAs, said := g.answers.find(g.repository.ID, append([]string{string(g.agent), string(kind)}, key...)...)
+	f := Finding{
+		ID: id, Kind: kind, Agent: g.agent, Repository: g.repository,
+		answeredAs: answeredAs, Decision: said.decision, Review: said.review,
 	}
-	f.Decision, f.Review = g.answers[f.answeredAs].decision, g.answers[f.answeredAs].review
 	if f.Decision.State == "" {
 		f.Decision.State = DecisionOpen
 	}
@@ -720,11 +817,11 @@ func shown(runs []*run) string {
 	text := oneLine(runs[0].text)
 	for _, r := range runs {
 		if r.text != runs[0].text {
-			return r.normalized
+			return shell.Readable(r.normalized)
 		}
 	}
 	if text == "" || text != strings.TrimSpace(runs[0].text) {
-		return runs[0].normalized // It has several lines.
+		return shell.Readable(runs[0].normalized) // It has several lines.
 	}
 	return text
 }
@@ -780,6 +877,7 @@ func (g *group) unmarkedFailures() (findings []Finding) {
 		f.setCases(cases)
 		before, after := f.split(byTool[tool])
 		count := countChecks(before)
+		f.checks = count
 		f.Unmarked = &Unmarked{Check: tool, Failed: count.Failed, Unmarked: count.Unmarked}
 		for _, r := range before {
 			if r.unmarked() && r.feedsPipe {

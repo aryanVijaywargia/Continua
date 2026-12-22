@@ -10,18 +10,40 @@ import type {
   CodingFinding,
   CodingFindingKind,
   CodingMatch,
+  CodingProblemCount,
   CodingProblemKind,
+  CodingProof,
   CodingSession,
   CodingStep,
   CodingStepRef,
+  CodingTokens,
 } from '../../api/coding';
-import { formatCost, formatDuration } from '../../utils/format';
+import { formatDuration } from '../../utils/format';
 
 export const AGENT_NAMES: Record<CodingAgentId, string> = {
   claude_code: 'Claude Code',
   codex: 'Codex',
   gemini_cli: 'Gemini CLI',
 };
+
+/** A mark for each agent, so a chart or a list does not need its color. */
+export const AGENT_MARKS: Record<CodingAgentId, string> = {
+  claude_code: '●',
+  codex: '■',
+  gemini_cli: '▲',
+};
+
+/** The pages of the section. */
+export const PATHS = {
+  home: '/agents',
+  sessions: '/agents/sessions',
+  skills: '/agents/skills',
+  tools: '/agents/tools',
+  evals: '/agents/evals',
+  suggestions: '/agents/suggestions',
+  connect: '/agents/connect',
+  settings: '/agents/settings',
+} as const;
 
 export const UNTITLED_SESSION = 'Untitled session';
 
@@ -34,7 +56,54 @@ export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
 }
 
+/** The facts that make a session one with a problem. The others are only worth a look. */
+export const PROBLEM_FACTS = [
+  'ended_failing',
+  'failed_again',
+  'unmarked_failures',
+  'blocked_calls',
+] as const satisfies readonly CodingFactKind[];
+export type ProblemFact = (typeof PROBLEM_FACTS)[number];
+
+export const isProblemFact = (kind: CodingFactKind): kind is ProblemFact =>
+  (PROBLEM_FACTS as readonly CodingFactKind[]).includes(kind);
+
+export const problemOf = ({ facts }: Pick<CodingSession, 'facts'>) =>
+  facts.find(({ kind }) => isProblemFact(kind));
+
+/** The kinds of problems that some session has, the most common first. */
+export const problemsByCount = (kinds: readonly CodingProblemCount[]) =>
+  kinds
+    .flatMap(({ kind, sessions }) => (isProblemFact(kind) ? { kind, sessions } : []))
+    .sort((a, b) => b.sessions - a.sessions);
+
+/** What a problem is, for a person who has never seen a log. */
+export const PROBLEM_WORDS: Record<ProblemFact, { title: string; short: string; why: string }> = {
+  ended_failing: {
+    title: 'The last run of a check still failed',
+    short: 'ended on a failed check',
+    why: 'The agent ran a check, such as the tests, and it failed. No later run in the session passed, so you may find out only afterwards.',
+  },
+  failed_again: {
+    title: 'Kept running a command that failed',
+    short: 'kept running a command that failed',
+    why: 'One command failed three times or more, and the agent changed no file between the tries. Each try costs time and tokens.',
+  },
+  unmarked_failures: {
+    title: 'A check failed, and the log did not say so',
+    short: 'a check failed without a mark',
+    why: 'The output shows a failure, but the agent got no error with it. It can miss such a failure and go on.',
+  },
+  blocked_calls: {
+    title: 'Was stopped again and again',
+    short: 'was stopped again and again',
+    why: 'Three or more calls were denied, or stopped by a hook. The agent spent its time on ways that are closed.',
+  },
+};
+
 export const FACT_FILTERS: Record<CodingFactKind, string> = {
+  ended_failing: 'Ended on a failed check',
+  failed_again: 'Failed again and again',
   unmarked_failures: 'Failed without a mark',
   long_wait: 'Long wait',
   blocked_calls: 'Blocked calls',
@@ -45,6 +114,10 @@ export const FACT_FILTERS: Record<CodingFactKind, string> = {
 export function factText(fact: CodingFact): string {
   const count = fact.count ?? 0;
   switch (fact.kind) {
+    case 'ended_failing':
+      return `The last run of ${fact.label ?? 'a check'} failed`;
+    case 'failed_again':
+      return `${fact.label ?? 'One command'} failed ${count} times`;
     case 'unmarked_failures':
       return `${plural(count, 'check')} failed without a mark`;
     case 'long_wait':
@@ -80,29 +153,46 @@ export function markText(step: CodingStep): string {
 }
 
 /** The kinds of findings in the order of the pages. */
-export const FINDING_KINDS: ReadonlyArray<{ kind: CodingFindingKind; title: string }> = [
+export const FINDING_KINDS: ReadonlyArray<{
+  kind: CodingFindingKind;
+  title: string;
+}> = [
   { kind: 'unmarked_failures', title: 'Failed, but the log does not show it' },
-  { kind: 'worked_instead', title: 'Failed, and another command worked soon after' },
+  {
+    kind: 'worked_instead',
+    title: 'Failed, and another command worked soon after',
+  },
   { kind: 'repeated', title: 'You repeat this' },
   { kind: 'not_seen_again', title: 'Not seen again' },
 ];
 
 /** The finding in one sentence. After the change it tells how things were before. */
+const TITLE_TEXT = 80;
+
+function shortened(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > TITLE_TEXT ? `${line.slice(0, TITLE_TEXT).trimEnd()}…` : line;
+}
+
 export function findingTitle(finding: CodingFinding): string {
-  const { comparison, not_seen_again, repeated, session_count, unmarked_failures, worked_instead } =
-    finding;
+  const { not_seen_again, repeated, session_count, unmarked_failures, worked_instead } = finding;
   if (unmarked_failures) {
     const { failed, unmarked } = unmarked_failures;
-    return `${unmarked} of ${plural(failed, 'failed run')} of ${unmarked_failures.check} ${comparison ? 'had' : 'have'} no error mark`;
+    const all = unmarked === failed ? '' : ` for ${unmarked} of them`;
+    return `${unmarked_failures.check} failed ${plural(failed, 'time')}, and the agent got no error${all}`;
   }
   if (worked_instead) {
     const { failed_command, failed_sessions } = worked_instead;
     return `${failed_command} failed in ${plural(failed_sessions, 'session')}`;
   }
   if (repeated) {
-    const count = repeated.commands?.length ?? 0;
-    const what = count === 0 ? 'request' : count === 1 ? 'long command' : `${count} commands`;
-    return `The same ${what} in ${plural(session_count, 'session')}`;
+    const { commands = [], request = '' } = repeated;
+    const often = plural(session_count, 'session');
+    if (commands.length === 0) {
+      return `You asked for the same in ${often}${request ? `: “${shortened(request)}”` : ''}`;
+    }
+    const what = commands.length === 1 ? 'long command' : `${commands.length} commands`;
+    return `The same ${what} in ${often}: ${shortened(commands.join(', '))}`;
   }
   if (not_seen_again) {
     return `${not_seen_again.command} failed in ${plural(session_count, 'session')}, but not in the last ${not_seen_again.sessions_since} that used it`;
@@ -149,8 +239,12 @@ export const isOpen = ({ decision, review }: CodingFinding) =>
 /** The page of a session, open at one step. */
 export function stepPath(ref: CodingStepRef): string {
   const agent = ref.subagent_id ? `&subagent=${encodeURIComponent(ref.subagent_id)}` : '';
-  return `/agents/sessions/${encodeURIComponent(ref.session_id)}?step=${ref.seq}${agent}`;
+  return `${sessionPath(ref.session_id)}?step=${ref.seq}${agent}`;
 }
+
+/** The page that shows a case of a claim. */
+export const proofPath = ({ session_id, step }: CodingProof) =>
+  step ? stepPath(step) : sessionPath(session_id);
 
 /** The page of a session, open at the place of a found text, with the search. */
 export function matchPath(sessionId: string, match: CodingMatch, q: string): string {
@@ -166,21 +260,106 @@ export function matchName({ in: place, name }: CodingMatch): string {
   return place === 'output' ? `${name}, output` : (name ?? 'Tool');
 }
 
-export const COST_EXPLAINED =
-  "What the tokens would cost at the API's list prices. A subscription does not charge per token.";
-
-/** An estimate, with a + when it leaves out answers whose model has no known price. */
-export function costText({ usd, partial }: CodingCost): string {
-  const text = usd > 0 && usd < 0.0001 ? '<$0.0001' : formatCost(usd);
-  return partial ? `${text}+` : text;
-}
-
-/** The cost of a session, which is never 0 because a price is missing. */
-export function sessionCost({ estimated_cost: cost, tokens }: CodingSession): string | null {
-  if (cost) return costText(cost);
-  return tokens.output > 0 ? 'No price' : null;
-}
-
-export const sessionPath = (id: string) => `/agents/sessions/${encodeURIComponent(id)}`;
-export const findingPath = (id: string) => `/agents/findings/${encodeURIComponent(id)}`;
+export const sessionPath = (id: string) => `${PATHS.sessions}/${encodeURIComponent(id)}`;
+export const skillPath = (name: string) => `${PATHS.skills}/${encodeURIComponent(name)}`;
+export const findingPath = (id: string) => `${PATHS.suggestions}/${encodeURIComponent(id)}`;
 export const draftPath = (id: string, kind: CodingDraftKind) => `${findingPath(id)}/${kind}`;
+
+const CONNECTOR = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/;
+
+/** The histories have only the id of a connector of claude.ai, which nobody can read. */
+export const serverName = (name: string) =>
+  CONNECTOR.test(name) ? `claude.ai connector ${name.slice(0, 8)}…` : name;
+
+/** "list_events of tracker" for mcp__tracker__list_events. Other names stay as they are. */
+export function toolName(name: string): string {
+  const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
+  return tool ? `${tool} of ${serverName(server)}` : name;
+}
+
+/** All kinds of tokens together. */
+export const allTokens = ({ cache_read, cache_write, input, output }: CodingTokens) =>
+  input + cache_write + cache_read + output;
+
+/** Commands in the sentences of the server are in backticks, more of them when the command has some. */
+const COMMAND = /(`+)(.+?)\1(?!`)/g;
+
+/** A sentence of the server in parts, each a command or plain text. */
+export function sentenceParts(text: string): Array<{ text: string; isCommand: boolean }> {
+  const parts: Array<{ text: string; isCommand: boolean }> = [];
+  let end = 0;
+  for (const found of text.matchAll(COMMAND)) {
+    parts.push({ text: text.slice(end, found.index), isCommand: false });
+    parts.push({ text: found[1].length > 1 ? found[2].trim() : found[2], isCommand: true });
+    end = found.index + found[0].length;
+  }
+  return [...parts, { text: text.slice(end), isCommand: false }].filter((part) => part.text);
+}
+
+/** A sentence of the server for a place that takes only text. */
+export const plainSentence = (text: string) =>
+  sentenceParts(text)
+    .map((part) => part.text)
+    .join('');
+
+/** A length in words, as in "3 h 16 min". */
+export function longDuration(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 1) return `${Math.max(0, Math.round(ms / 1000))} s`;
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60).toLocaleString('en-US')} h${rest > 0 ? ` ${rest} min` : ''}`;
+}
+
+const clock = new Intl.DateTimeFormat('en-US', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** "Tue 15 Dec", and the year when it is another one. */
+export function dayText(date: Date, now = new Date()): string {
+  const weekday = date.toLocaleDateString('en-US', { weekday: 'short' });
+  const month = date.toLocaleDateString('en-US', { month: 'short' });
+  const year = date.getFullYear() === now.getFullYear() ? '' : ` ${date.getFullYear()}`;
+  return `${weekday} ${date.getDate()} ${month}${year}`;
+}
+
+/** "Today, 09:12", "Yesterday, 18:13" or "Tue 15 Dec, 17:03". */
+export function whenText(time: string, now = new Date()): string {
+  const date = new Date(time);
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const day =
+    date.toDateString() === now.toDateString()
+      ? 'Today'
+      : date.toDateString() === yesterday.toDateString()
+        ? 'Yesterday'
+        : dayText(date, now);
+  return `${day}, ${clock.format(date)}`;
+}
+
+/** The same time inside a sentence: "today, 09:12". */
+export const whenInSentence = (time: string) =>
+  whenText(time).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase());
+
+/** "Opus 5.6" for claude-opus-5-6. Other names stay as the log has them. */
+export function modelName(model: string | undefined): string {
+  if (!model) return 'Model not recorded';
+  const [, family, major, minor] =
+    /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(model) ?? [];
+  if (!family) return model;
+  return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ''}`;
+}
+
+export const NO_COST = 'no known price';
+
+/** A cost from list prices. Without a known price it says so, and never 0. */
+export function costText(cost: CodingCost | null | undefined): string {
+  if (!cost) return NO_COST;
+  const { partial, usd } = cost;
+  const amount =
+    usd > 0 && usd < 0.01
+      ? 'under $0.01'
+      : `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return partial ? `${amount} or more` : amount;
+}

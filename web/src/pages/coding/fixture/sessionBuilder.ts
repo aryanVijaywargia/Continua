@@ -22,6 +22,7 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const LONG_WAIT_MS = 5 * MINUTE;
 const BLOCKED_CALLS_SHOWN_FROM = 3;
+const FAILED_AGAIN_SHOWN_FROM = 3;
 
 interface ToolNames {
   read: string;
@@ -48,7 +49,12 @@ export const AGENTS: Record<CodingAgentId, AgentPlan> = {
     version: '0.98.0',
     models: ['gpt-6.2-sol'],
     exploreModel: 'gpt-6.2-sol',
-    tools: { read: 'read_file', edit: 'apply_patch', search: 'grep_files', shell: 'shell' },
+    tools: {
+      read: 'read_file',
+      edit: 'apply_patch',
+      search: 'grep_files',
+      shell: 'shell',
+    },
   },
   gemini_cli: {
     version: '0.30.2',
@@ -62,6 +68,8 @@ export const AGENTS: Record<CodingAgentId, AgentPlan> = {
     },
   },
 };
+
+const EDIT_TOOLS = new Set(Object.values(AGENTS).map(({ tools }) => tools.edit));
 
 const THOUGHTS = [
   'I will read the code that this touches first.',
@@ -151,7 +159,12 @@ interface ToolCall {
   running?: boolean;
 }
 
-const NO_TOKENS: CodingTokens = { input: 0, cache_write: 0, cache_read: 0, output: 0 };
+const NO_TOKENS: CodingTokens = {
+  input: 0,
+  cache_write: 0,
+  cache_read: 0,
+  output: 0,
+};
 
 export function sumTokens(all: ReadonlyArray<CodingTokens | undefined>): CodingTokens {
   const total = { ...NO_TOKENS };
@@ -168,12 +181,22 @@ export function sumTokens(all: ReadonlyArray<CodingTokens | undefined>): CodingT
 /** Dollars for a million tokens. The sample has no price for the other models. */
 const PRICES: Record<string, CodingTokens> = {
   'claude-opus-5-6': { input: 4, cache_write: 5, cache_read: 0.2, output: 20 },
-  'claude-sonnet-5-6': { input: 2, cache_write: 2.5, cache_read: 0.1, output: 10 },
-  'claude-haiku-5-5': { input: 0.1, cache_write: 0.125, cache_read: 0.01, output: 0.5 },
+  'claude-sonnet-5-6': {
+    input: 2,
+    cache_write: 2.5,
+    cache_read: 0.1,
+    output: 10,
+  },
+  'claude-haiku-5-5': {
+    input: 0.1,
+    cache_write: 0.125,
+    cache_read: 0.01,
+    output: 0.5,
+  },
   'gpt-6.2-sol': { input: 2, cache_write: 2.5, cache_read: 0.1, output: 10 },
 };
 
-function costOf(steps: readonly CodingStep[]): Pick<CodingSession, 'estimated_cost'> {
+export function costOf(steps: readonly CodingStep[]): Pick<CodingSession, 'estimated_cost'> {
   const answers = steps.flatMap(({ model = '', tokens }) => (tokens ? [{ model, tokens }] : []));
   const priced = answers.filter(({ model }) => model in PRICES);
   if (priced.length === 0) return {};
@@ -187,7 +210,11 @@ function costOf(steps: readonly CodingStep[]): Pick<CodingSession, 'estimated_co
     return sum + dollars / 1_000_000;
   }, 0);
   return {
-    estimated_cost: { usd, partial: priced.length < answers.length, prices_from: '2026-12-22' },
+    estimated_cost: {
+      usd,
+      partial: priced.length < answers.length,
+      prices_from: '2026-12-22',
+    },
   };
 }
 
@@ -216,12 +243,52 @@ function longest(steps: readonly CodingStep[]): CodingStep | undefined {
   );
 }
 
+/** The command that failed most often, without a success and without a changed file between. */
+function failedAgain(steps: readonly CodingStep[]): CodingFact[] {
+  let best: CodingStep[] = [];
+  const failed = new Map<string, CodingStep[]>();
+  for (const step of steps) {
+    const { kind, mark, name, title = '' } = step;
+    if (kind !== 'TOOL') continue;
+    if (EDIT_TOOLS.has(name)) failed.clear();
+    else if (mark !== 'error') failed.delete(title);
+    else {
+      const runs = [...(failed.get(title) ?? []), step];
+      failed.set(title, runs);
+      if (runs.length > best.length) best = runs;
+    }
+  }
+  if (best.length < FAILED_AGAIN_SHOWN_FROM) return [];
+  const [{ title }] = best;
+  return [
+    {
+      kind: 'failed_again',
+      count: best.length,
+      label: title,
+      step: stepRef(best[0]),
+    },
+  ];
+}
+
+/** The last check, when it failed and the agent is done. */
+function endedFailing(steps: readonly CodingStep[]): CodingFact[] {
+  if (steps.some((step) => step.kind === 'TOOL' && !step.ended_at)) return [];
+  const last = steps.filter(({ check }) => check).at(-1);
+  return last?.check?.verdict === 'failed'
+    ? [{ kind: 'ended_failing', label: last.check.tool, step: stepRef(last) }]
+    : [];
+}
+
 /** What is worth a look in these steps, the most important first. */
 function factsOf(steps: readonly CodingStep[]): CodingFact[] {
-  const facts: CodingFact[] = [];
+  const facts: CodingFact[] = [...endedFailing(steps), ...failedAgain(steps)];
   const unmarked = steps.filter((step) => step.check?.unmarked);
   if (unmarked.length > 0) {
-    facts.push({ kind: 'unmarked_failures', count: unmarked.length, step: stepRef(unmarked[0]) });
+    facts.push({
+      kind: 'unmarked_failures',
+      count: unmarked.length,
+      step: stepRef(unmarked[0]),
+    });
   }
   const wait = longest(steps.filter((step) => step.problem === 'long_wait'));
   if (wait) {
@@ -234,7 +301,11 @@ function factsOf(steps: readonly CodingStep[]): CodingFact[] {
   }
   const blocked = steps.filter((step) => step.problem === 'blocked');
   if (blocked.length >= BLOCKED_CALLS_SHOWN_FROM) {
-    facts.push({ kind: 'blocked_calls', count: blocked.length, step: stepRef(blocked[0]) });
+    facts.push({
+      kind: 'blocked_calls',
+      count: blocked.length,
+      step: stepRef(blocked[0]),
+    });
   }
   const output = sumTokens(steps.map((step) => step.tokens)).output;
   const bySubagents = sumTokens(
@@ -251,7 +322,11 @@ function factsOf(steps: readonly CodingStep[]): CodingFact[] {
   }
   const compactions = steps.filter((step) => step.kind === 'COMPACTION');
   if (compactions.length > 0) {
-    facts.push({ kind: 'compacted', count: compactions.length, step: stepRef(compactions[0]) });
+    facts.push({
+      kind: 'compacted',
+      count: compactions.length,
+      step: stepRef(compactions[0]),
+    });
   }
   return facts;
 }
@@ -271,7 +346,13 @@ export function countChecks(steps: readonly CodingStep[]): CodingCheckCount {
 const stored = (text: string): CodingText =>
   text === ''
     ? { state: 'none' }
-    : { state: 'stored', text, original_bytes: text.length, cut: false, masked: 0 };
+    : {
+        state: 'stored',
+        text,
+        original_bytes: text.length,
+        cut: false,
+        masked: 0,
+      };
 
 const iso = (time: number) => new Date(time).toISOString();
 
@@ -525,7 +606,10 @@ class SessionBuilder {
       has_output: true,
     });
     Object.assign(step, costOf([step]));
-    this.texts.set(step.id, { input: { state: 'none' }, output: stored(title) });
+    this.texts.set(step.id, {
+      input: { state: 'none' },
+      output: stored(title),
+    });
     lane.clock += latency;
     lane.context += written + output;
   }
@@ -584,7 +668,11 @@ class SessionBuilder {
         name: edit,
         title: file,
         latency: this.random.int(12, 160),
-        input: { file_path: file, old_string: 'return total;', new_string: 'return round(total);' },
+        input: {
+          file_path: file,
+          old_string: 'return total;',
+          new_string: 'return round(total);',
+        },
         output: `Changed ${file}`,
       });
     }
@@ -660,12 +748,23 @@ class SessionBuilder {
       latency: number,
       mark: CodingStep['mark'] = 'ok'
     ) =>
-      this.tool(lane, { name: shell, title: command, latency, input: { command }, output, mark });
+      this.tool(lane, {
+        name: shell,
+        title: command,
+        latency,
+        input: { command },
+        output,
+        mark,
+      });
     if (this.plan.routine) {
       routine.forEach(([command, output], place) => run(command, output, 900 + 700 * place));
     }
     if (this.plan.fallback && fallback) {
       run(fallback.failed, fallback.evidence, 420, 'error');
+      if (this.plan.fallback === 'stops') {
+        run(fallback.failed, fallback.evidence, 440, 'error');
+        run(fallback.failed, fallback.evidence, 410, 'error');
+      }
       if (this.plan.fallback === 'works') run(fallback.worked, fallback.output, 3100);
     }
     if (this.plan.recovered && recovered) {
@@ -776,7 +875,10 @@ class SessionBuilder {
         const id = `${this.short}-c${step.seq}`;
         this.texts.set(
           id,
-          source.texts.get(step.id) ?? { input: { state: 'none' }, output: { state: 'none' } }
+          source.texts.get(step.id) ?? {
+            input: { state: 'none' },
+            output: { state: 'none' },
+          }
         );
         return {
           ...step,
@@ -823,7 +925,12 @@ class SessionBuilder {
 
 export function buildSession(
   plan: SessionPlan,
-  options: { seed: number; now: number; changed: boolean; source?: BuiltSession }
+  options: {
+    seed: number;
+    now: number;
+    changed: boolean;
+    source?: BuiltSession;
+  }
 ): BuiltSession {
   return new SessionBuilder(plan, options.seed, options.changed).build(options.now, options.source);
 }

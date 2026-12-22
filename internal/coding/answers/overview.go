@@ -24,6 +24,7 @@ type Totals struct {
 	// Active is how long the main agents worked.
 	Active time.Duration
 	Tokens agentlog.Tokens
+	Spent  coding.Spent
 }
 
 // Part is the part of the totals of one agent, project, model or day. The key of its kind is
@@ -39,6 +40,9 @@ type Part struct {
 	// a model, and such a part has no Active.
 	FirstSeen time.Time
 	Totals
+	// Last counts the sessions with their last day of the period here. It is only there for a
+	// day, and each session is in one of them, so weeks and months can be added up from it.
+	Last coding.Count
 }
 
 // ProblemCount is one kind of problem.
@@ -51,6 +55,14 @@ type ProblemCount struct {
 type Week struct {
 	From, To time.Time
 	coding.Count
+	// NewModels are those that first answered in the week, the first one first.
+	NewModels []ModelUse
+}
+
+// ModelUse is a model with the time of its first answer.
+type ModelUse struct {
+	Model   string
+	FirstAt time.Time
 }
 
 // Past is the same hours of the days before a period.
@@ -100,7 +112,7 @@ func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Over
 		}
 	}
 	now := time.Now()
-	if err := overview.addPast(ctx, db, filter, now); err != nil {
+	if err := overview.addPast(ctx, db, filter, activity.FirstUse, now); err != nil {
 		return nil, err
 	}
 	claims, err := Claims(ctx, db, filter)
@@ -124,6 +136,7 @@ func totalsOf(activity *coding.Activity) Totals {
 	}
 	for i := range activity.Slots {
 		total.Tokens = total.Tokens.Add(activity.Slots[i].Tokens)
+		total.Spent = total.Spent.Add(activity.Slots[i].Spent)
 	}
 	for _, span := range activity.Spans {
 		total.Active += span.To.Sub(span.From)
@@ -180,7 +193,7 @@ func (o *Overview) addParts(activity *coding.Activity) {
 			all = append(all, models.of(slot.Model, slot.Session))
 		}
 		for _, part := range all {
-			part.Tokens = part.Tokens.Add(slot.Tokens)
+			part.Tokens, part.Spent = part.Tokens.Add(slot.Tokens), part.Spent.Add(slot.Spent)
 		}
 	}
 	for _, span := range activity.Spans {
@@ -188,6 +201,21 @@ func (o *Overview) addParts(activity *coding.Activity) {
 		agents.of(span.Session.Agent, span.Session).Active += took
 		projects.of(span.Session.Repository, span.Session).Active += took
 		eachDay(span.From.Local(), span.To, func(day time.Time, took time.Duration) { days.of(day, span.Session).Active += took })
+	}
+	lastDay := map[*coding.Session]time.Time{}
+	for day, seen := range days.seen {
+		for s := range seen {
+			if day.After(lastDay[s]) {
+				lastDay[s] = day
+			}
+		}
+	}
+	for s, day := range lastDay {
+		part := days.byKey[day]
+		part.Last.Sessions++
+		if s.HasProblem() {
+			part.Last.WithProblems++
+		}
 	}
 	bySessions := func(a, b *Part) int {
 		return cmp.Or(cmp.Compare(b.Sessions, a.Sessions), cmp.Compare(a.Agent, b.Agent),
@@ -243,7 +271,7 @@ func daysBefore(from, to time.Time) (earlierFrom, earlierTo time.Time) {
 }
 
 // addPast adds the period before, and the last weeks.
-func (o *Overview) addPast(ctx context.Context, db *coding.DB, filter *coding.Filter, now time.Time) error {
+func (o *Overview) addPast(ctx context.Context, db *coding.DB, filter *coding.Filter, firstUse map[string]time.Time, now time.Time) error {
 	end := now
 	if !filter.To.IsZero() {
 		end = earlier(filter.To, now)
@@ -269,7 +297,14 @@ func (o *Overview) addPast(ctx context.Context, db *coding.DB, filter *coding.Fi
 		return err
 	}
 	for i, count := range counts {
-		o.Weeks = append(o.Weeks, Week{From: filters[i].From, To: filters[i].To, Count: count})
+		w := Week{From: filters[i].From, To: filters[i].To, Count: count}
+		for model, at := range firstUse {
+			if !at.Before(w.From) && at.Before(w.To) {
+				w.NewModels = append(w.NewModels, ModelUse{model, at})
+			}
+		}
+		slices.SortFunc(w.NewModels, func(a, b ModelUse) int { return cmp.Or(a.FirstAt.Compare(b.FirstAt), cmp.Compare(a.Model, b.Model)) })
+		o.Weeks = append(o.Weeks, w)
 	}
 	return nil
 }

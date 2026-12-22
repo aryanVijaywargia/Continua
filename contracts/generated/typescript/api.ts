@@ -2417,8 +2417,9 @@ export interface paths {
          *     of the steps in the period, so a session that is longer than the period counts with a
          *     part of its tokens and of its time.
          *
-         *     A session has a problem when a check failed in it without an error mark, or when
-         *     several calls were refused. Every count with `with_problems`, and the `problem` filter
+         *     A session has a problem when it ended with a failed check, when one command failed again
+         *     and again, when a check failed in it without an error mark, or when several calls were
+         *     refused. Every count with `with_problems`, and the `problem` filter
          *     of the list of sessions, go by that.
          *
          */
@@ -2445,8 +2446,8 @@ export interface paths {
          *     cases, also of the ones outside the period.
          *
          *     Continua computes the claims at each request, with fixed sentences and without a model.
-         *     A finding that the user rejected is no claim. To decide about a claim or to draft a
-         *     skill from it, use the finding of its `finding_id`.
+         *     What the user rejected is no claim. To draft a skill from a claim, use the finding of its
+         *     `finding_id`.
          *
          */
         get: operations["listCodingClaims"];
@@ -2515,7 +2516,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/coding/findings/{id}/decision": {
+    "/api/coding/decisions": {
         parameters: {
             query?: never;
             header?: never;
@@ -2524,13 +2525,15 @@ export interface paths {
         };
         get?: never;
         /**
-         * Record what the user did with a finding
-         * @description `applied` says that the user made the change; `comparison` or `since_change` counts
-         *     from this time on. `rejected` hides the finding from the front page and needs a
-         *     `reason`. `open` takes the last decision back. Continua changes no file of the user.
+         * Record what the user did with some findings and claims
+         * @description Stores one decision for all of them or for none. `applied` says that the user made the
+         *     change; `comparison` or `since_change` of a finding counts from this time on, and a claim
+         *     without a finding comes back when it was seen again. `rejected` hides them from the front
+         *     page and needs a `reason`. `open` takes the last decision back. Continua changes no file
+         *     of the user.
          *
          */
-        put: operations["decideCodingFinding"];
+        put: operations["decideCoding"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5646,7 +5649,11 @@ export interface components {
             prices_from: string;
         };
         /**
-         * @description `unmarked_failures`: checks whose output shows a failure while the log has no error
+         * @description `ended_failing`: the last check of a session that no agent works in any more failed, and
+         *     no later run of it is without a known result.
+         *     `failed_again`: one command failed 3 or more times in one request, with no success of it
+         *     and nothing between them that can have changed a file.
+         *     `unmarked_failures`: checks whose output shows a failure while the log has no error
          *     mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
          *     that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
          *     that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
@@ -5654,10 +5661,12 @@ export interface components {
          *
          * @enum {string}
          */
-        CodingFactKind: "unmarked_failures" | "long_wait" | "blocked_calls" | "subagent_output" | "compacted";
+        CodingFactKind: "ended_failing" | "failed_again" | "unmarked_failures" | "blocked_calls" | "long_wait" | "subagent_output" | "compacted";
         CodingFact: {
             kind: components["schemas"]["CodingFactKind"];
-            /** @description How many checks, blocked calls or compactions. Absent for the other kinds. */
+            /** @description How many checks, failed runs of the command, blocked calls or compactions. Absent for
+             *     the other kinds.
+             *      */
             count?: number;
             /**
              * Format: int64
@@ -5666,7 +5675,9 @@ export interface components {
             duration_ms?: number;
             /** @description For `subagent_output`, the subagents' part of the output tokens, from 0 to 1 */
             share?: number;
-            /** @description For `long_wait`, the command. Private text. */
+            /** @description For `long_wait` and `failed_again`, the command, which is private text. For
+             *     `ended_failing`, the name of the check.
+             *      */
             label?: string;
             step?: components["schemas"]["CodingStepRef"];
         };
@@ -6141,6 +6152,8 @@ export interface components {
             decided_at?: string;
         };
         CodingDecisionRequest: {
+            /** @description The ids of findings or of claims */
+            ids: string[];
             /** @enum {string} */
             state: "open" | "applied" | "rejected";
             /** @description Needed for `rejected` */
@@ -6223,6 +6236,8 @@ export interface components {
              */
             active_ms: number;
             tokens: components["schemas"]["CodingTokens"];
+            /** @description Absent when no answer has a known price */
+            estimated_cost?: components["schemas"]["CodingCost"];
         };
         /** @description The same hours of the days before the period, so that a part of today is compared with the
          *     same part of yesterday. Absent when the period has no `from`, or when no session is that
@@ -6283,6 +6298,11 @@ export interface components {
             /** @description How often it happened in these sessions, also outside the period */
             times: number;
         };
+        CodingModelUse: {
+            model: string;
+            /** Format: date-time */
+            first_seen_at: string;
+        };
         CodingWeek: {
             /** Format: date-time */
             from: string;
@@ -6290,6 +6310,10 @@ export interface components {
             to: string;
             sessions: number;
             with_problems: number;
+            /** @description The models that answered for the first time in this week, in the projects and with the
+             *     agents of the filters. In the first week that Continua knows, that is every model.
+             *      */
+            new_models: components["schemas"]["CodingModelUse"][];
         };
         CodingAgentPart: {
             agent: components["schemas"]["CodingAgentId"];
@@ -6315,6 +6339,12 @@ export interface components {
              */
             day: string;
             totals: components["schemas"]["CodingTotals"];
+            /** @description The sessions whose last day of the period is this one. Each session is in one day, so
+             *     the days of a week add up to the sessions of the week, unlike `totals.sessions`.
+             *      */
+            last_sessions: number;
+            /** @description How many of `last_sessions` had a problem */
+            last_with_problems: number;
         };
         /**
          * @description - `worked_instead`, `unmarked_failures`, `repeated` and `not_seen_again`: a finding of
@@ -6374,8 +6404,10 @@ export interface components {
             change?: string;
             /** @description The file of the repository where `change` belongs, such as `CLAUDE.md` */
             where?: string;
-            /** @description The finding to decide about, or to draft from. Absent when there is none. */
+            /** @description The finding to draft from. Absent when there is none. */
             finding_id?: string;
+            /** @description What the user did about it. Absent while it is open, or when it came back. */
+            decision?: components["schemas"]["CodingDecision"];
             extension?: components["schemas"]["CodingClaimExtension"];
             /** @description The other claims that the same change answers. Only there when the claims are
              *     grouped, and when there are some.
@@ -10800,7 +10832,8 @@ export interface operations {
                 /** @description Only the sessions that have this fact, whether or not it is their first one */
                 fact?: components["schemas"]["CodingFactKind"];
                 /** @description True keeps only the sessions with a problem: at least one fact of the kind
-                 *     `unmarked_failures` or `blocked_calls`. A long wait or a compaction is none.
+                 *     `ended_failing`, `failed_again`, `unmarked_failures` or `blocked_calls`. A long wait or
+                 *     a compaction is none.
                  *      */
                 problem?: boolean;
                 /** @description Only the sessions that contain this text: in the title, the repository, the branch or
@@ -11081,6 +11114,10 @@ export interface operations {
                  *     one change. `total` and `limit` then count what is left.
                  *      */
                 grouped?: boolean;
+                /** @description True returns the claims without a finding with which the user is done, in place of the
+                 *     others. A finding has its decision itself.
+                 *      */
+                decided?: boolean;
                 limit?: number;
             };
             header?: never;
@@ -11207,14 +11244,11 @@ export interface operations {
             501: components["responses"]["CodingNotImplemented"];
         };
     };
-    decideCodingFinding: {
+    decideCoding: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description The finding id */
-                id: components["parameters"]["CodingFindingId"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -11223,14 +11257,12 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The finding after the decision */
-            200: {
+            /** @description The decision is stored */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["CodingFinding"];
-                };
+                content?: never;
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];

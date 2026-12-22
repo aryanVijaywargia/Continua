@@ -45,7 +45,7 @@ ORDER BY sources.session, sources.subagent_id <> '', steps.name;
 -- files of one session have, only the one that counts.
 SELECT sources.session, sources.subagent_id, step_details.source, step_details.seq, step_details.request,
        step_details.kind, step_details.is_command, step_details.started_at, step_details.ended_at,
-       step_details.problem, step_details.title, step_details.counted_in
+       step_details.problem, step_details.title, step_details.counted_in, step_details.check_tool
 FROM sources
 JOIN step_details ON step_details.source = sources.id
 LEFT JOIN sources AS owner ON owner.id = step_details.counted_in

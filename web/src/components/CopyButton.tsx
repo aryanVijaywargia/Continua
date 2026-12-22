@@ -15,6 +15,8 @@ type CopyButtonProps =
 
 interface CopyButtonBaseProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
+  /** Takes the whole look from `className`. */
+  bare?: boolean;
   errorLabel?: ReactNode;
   idleLabel?: ReactNode;
   successLabel?: ReactNode;
@@ -22,7 +24,11 @@ interface CopyButtonBaseProps
 
 type CopyStatus = 'idle' | 'success' | 'error';
 
+const LOOK =
+  'inline-flex items-center justify-center rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1 text-xs font-medium text-[var(--c-text-secondary)] transition hover:border-[var(--c-border-strong)] hover:text-[var(--c-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--c-accent-faint)] disabled:cursor-not-allowed disabled:opacity-60';
+
 export function CopyButton({
+  bare = false,
   className = '',
   errorLabel = 'Failed',
   getValue,
@@ -72,7 +78,7 @@ export function CopyButton({
     <button
       {...buttonProps}
       type={type}
-      className={`inline-flex items-center justify-center rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1 text-xs font-medium text-[var(--c-text-secondary)] transition hover:border-[var(--c-border-strong)] hover:text-[var(--c-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--c-accent-faint)] disabled:cursor-not-allowed disabled:opacity-60 ${className}`.trim()}
+      className={bare ? className : `${LOOK} ${className}`.trim()}
       data-copy-status={status}
       onClick={handleClick}
     >

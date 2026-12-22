@@ -1,23 +1,43 @@
 import { Route } from 'react-router-dom';
-import { CodingLayout } from './CodingLayout';
 import { CodingSessionsPage } from './CodingSessionsPage';
-import { ExtensionsPage } from './ExtensionsPage';
+import { ConnectPage } from './connect/ConnectPage';
+import { EvalsPage } from './evals/EvalsPage';
 import { DraftPage } from './findings/DraftPage';
 import { FindingPage } from './findings/FindingPage';
-import { FindingsPage } from './findings/FindingsPage';
-import { ReaderPage } from './ReaderPage';
+import { CodingFrame } from './frame/CodingFrame';
+import { HomePage } from './home/HomePage';
+import { NotHere } from './NotHere';
 import { CodingSessionPage } from './session/CodingSessionPage';
+import { CodingSettingsPage } from './settings/CodingSettingsPage';
+import { SkillPage } from './skills/SkillPage';
+import { SkillsPage } from './skills/SkillsPage';
+import { SuggestionsPage } from './suggestions/SuggestionsPage';
+import { ToolsPage } from './tools/ToolsPage';
+import { PATHS } from './words';
 
-/** The routes of the coding agents section, for a place under the console frame. */
+/** The routes of the coding agents section, which has a frame of its own. */
 export const codingRoutes = (
-  <Route path="/agents" element={<CodingLayout />}>
-    <Route index element={<CodingSessionsPage />} />
+  <Route path="/agents" element={<CodingFrame />}>
+    <Route index element={<HomePage />} />
+    <Route path="sessions" element={<CodingSessionsPage />} />
     <Route path="sessions/:id" element={<CodingSessionPage />} />
-    <Route path="findings" element={<FindingsPage />} />
-    <Route path="findings/:id" element={<FindingPage />} />
-    <Route path="findings/:id/skill" element={<DraftPage kind="skill" />} />
-    <Route path="findings/:id/eval" element={<DraftPage kind="eval" />} />
-    <Route path="extensions" element={<ExtensionsPage />} />
-    <Route path="reader" element={<ReaderPage />} />
+    <Route path="skills" element={<SkillsPage />} />
+    <Route path="skills/:name" element={<SkillPage />} />
+    <Route path="tools" element={<ToolsPage />} />
+    <Route path="evals" element={<EvalsPage />} />
+    <Route path="suggestions" element={<SuggestionsPage />} />
+    <Route path="suggestions/:id" element={<FindingPage />} />
+    <Route path="suggestions/:id/skill" element={<DraftPage kind="skill" />} />
+    <Route path="suggestions/:id/eval" element={<DraftPage kind="eval" />} />
+    <Route path="connect" element={<ConnectPage />} />
+    <Route path="settings" element={<CodingSettingsPage />} />
+    <Route
+      path="*"
+      element={
+        <NotHere title="Page not found" linkLabel="Home" linkTo={PATHS.home}>
+          The coding agents have no page at this address.
+        </NotHere>
+      }
+    />
   </Route>
 );

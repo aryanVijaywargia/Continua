@@ -39,7 +39,13 @@ func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
 		kinds := mapAll(valueOf(params.Kind), func(kind *CodingClaimKind) string { return string(*kind) })
-		claims, err := answers.Claims(r.Context(), db, &filter, kinds...)
+		var claims []answers.Claim
+		var err error
+		if valueOf(params.Decided) {
+			claims, err = answers.Decided(r.Context(), db, &filter, kinds...)
+		} else {
+			claims, err = answers.Claims(r.Context(), db, &filter, kinds...)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -78,11 +84,19 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 				return CodingModelPart{Model: part.Model, FirstSeenAt: part.FirstSeen, Totals: codingTotals(&part.Totals)}
 			}),
 			ByDay: mapAll(overview.ByDay, func(part *answers.Part) CodingDayPart {
-				return CodingDayPart{Day: openapi_types.Date{Time: part.Day}, Totals: codingTotals(&part.Totals)}
+				return CodingDayPart{
+					Day: openapi_types.Date{Time: part.Day}, Totals: codingTotals(&part.Totals),
+					LastSessions: part.Last.Sessions, LastWithProblems: part.Last.WithProblems,
+				}
 			}),
 		},
 		Weeks: mapAll(overview.Weeks, func(week *answers.Week) CodingWeek {
-			return CodingWeek{From: week.From, To: week.To, Sessions: week.Sessions, WithProblems: week.WithProblems}
+			return CodingWeek{
+				From: week.From, To: week.To, Sessions: week.Sessions, WithProblems: week.WithProblems,
+				NewModels: mapAll(week.NewModels, func(use *answers.ModelUse) CodingModelUse {
+					return CodingModelUse{Model: use.Model, FirstSeenAt: use.FirstAt}
+				}),
+			}
 		}),
 		Claims: mapAll(overview.Claims, codingClaim), ClaimTotal: overview.ClaimTotal,
 		NotCovered: append([]string{}, overview.NotCovered...), ReadUpTo: present(overview.ReadUpTo),
@@ -98,6 +112,7 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 		mapped.Previous = &CodingPreviousTotals{
 			From: past.From, To: past.To,
 			Sessions: previous.Sessions, WithProblems: previous.WithProblems, ActiveMs: previous.ActiveMs, Tokens: previous.Tokens,
+			EstimatedCost: previous.EstimatedCost,
 		}
 	}
 	return mapped
@@ -106,7 +121,7 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 func codingTotals(totals *answers.Totals) CodingTotals {
 	return CodingTotals{
 		Sessions: totals.Sessions, WithProblems: totals.WithProblems, ActiveMs: totals.Active.Milliseconds(),
-		Tokens: codingTokens(totals.Tokens),
+		Tokens: codingTokens(totals.Tokens), EstimatedCost: codingCost(totals.Spent.Cost()),
 	}
 }
 
@@ -128,6 +143,10 @@ func codingClaim(claim *answers.Claim) CodingClaim {
 			}
 		})
 		mapped.SameChange = &same
+	}
+	if claim.Decision.State != "" {
+		decision := codingDecision(&claim.Decision)
+		mapped.Decision = &decision
 	}
 	if !claim.Setup {
 		repository := codingRepository(claim.Repository)

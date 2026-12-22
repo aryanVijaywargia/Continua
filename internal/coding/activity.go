@@ -29,6 +29,7 @@ type Slot struct {
 	At      time.Time
 	Model   string
 	Tokens  agentlog.Tokens
+	Spent   Spent
 }
 
 // Span is a time in which the main agent of a session worked on a request, as Session.Length
@@ -89,6 +90,7 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 				Tokens: agentlog.Tokens{
 					Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,
 				},
+				Spent: Spent{Nanos: row.CostNanos, Unpriced: row.UnpricedAnswers},
 			})
 		}
 	}
@@ -144,6 +146,8 @@ func (s *Session) Times(kind FactKind) int {
 	switch {
 	case !s.has(kind):
 		return 0
+	case kind == FailedAgain:
+		return int(s.row.FailedAgain)
 	case kind == UnmarkedFailures:
 		return int(s.row.UnmarkedFailures)
 	case kind == BlockedCalls:

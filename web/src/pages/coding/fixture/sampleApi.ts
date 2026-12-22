@@ -7,6 +7,7 @@ import type {
   CodingAgentHealth,
   CodingAgentId,
   CodingApi,
+  CodingClaimsQuery,
   CodingDecisionRequest,
   CodingDraft,
   CodingDraftKind,
@@ -29,7 +30,9 @@ import type {
 import { ApiError } from '../../../api/client';
 import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from './plans';
 import { findInInput, findPlace } from '../session/findPlace';
+import { problemOf } from '../words';
 import { writeDraft } from './drafts';
+import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
 
@@ -46,6 +49,8 @@ const SORT_VALUES: Record<CodingSessionSort, (session: CodingSession) => number>
 };
 
 const FACT_KINDS: readonly CodingFactKind[] = [
+  'ended_failing',
+  'failed_again',
   'unmarked_failures',
   'long_wait',
   'blocked_calls',
@@ -184,7 +189,10 @@ class SampleApi implements CodingApi {
   }
 
   async updateSettings(body: Parameters<CodingApi['updateSettings']>[0]): Promise<CodingStatus> {
-    this.status = { ...this.status, settings: { ...this.status.settings, ...body } };
+    this.status = {
+      ...this.status,
+      settings: { ...this.status.settings, ...body },
+    };
     return structuredClone(this.status);
   }
 
@@ -212,7 +220,10 @@ class SampleApi implements CodingApi {
         places.find((match) => match.in === 'prompt') ??
         places.find((match) => match.in === 'answer') ??
         places[0];
-      return { ...this.shown(built.session), found: { total: places.length, best } };
+      return {
+        ...this.shown(built.session),
+        found: { total: places.length, best },
+      };
     });
     const matching = (left?: keyof CodingSessionsQuery) =>
       all.filter((session) => matches(session, left ? { ...query, [left]: undefined } : query));
@@ -310,7 +321,11 @@ class SampleApi implements CodingApi {
           const { input, output } = texts.get(step.id) ?? {};
           const of = { name: step.name, step: stepRef(step) };
           return [
-            ...place(input?.text, true).map((match) => ({ in: 'input' as const, ...of, ...match })),
+            ...place(input?.text, true).map((match) => ({
+              in: 'input' as const,
+              ...of,
+              ...match,
+            })),
             ...place(output?.text).map((match) => ({
               in: step.kind === 'LLM' ? ('answer' as const) : ('output' as const),
               ...of,
@@ -342,7 +357,10 @@ class SampleApi implements CodingApi {
     const text = this.built.map((built) => built.texts.get(id)).find(Boolean);
     const none: CodingText = { state: 'none' };
     if (!text) return { input: none, output: none };
-    return { input: this.shownText(text.input), output: this.shownText(text.output) };
+    return {
+      input: this.shownText(text.input),
+      output: this.shownText(text.output),
+    };
   }
 
   async getRequestText(id: string): Promise<CodingText> {
@@ -357,9 +375,32 @@ class SampleApi implements CodingApi {
     });
   }
 
-  async listFindings() {
+  async getOverview(query: CodingFilter) {
+    this.requireConsent();
+    return writeOverview({
+      sessions: this.visible().map(({ session }) => this.shown(session)),
+      matches,
+      query,
+      now: this.now,
+      claims: await this.listClaims({ ...query, grouped: true }),
+    });
+  }
+
+  async listClaims(query: CodingClaimsQuery) {
+    const { findings } = await this.listFindings(query);
+    return listClaims(
+      this.visible().filter(({ session }) => matches(session, query)),
+      findings,
+      new Map(this.found().map(({ cases, finding }) => [finding.id, cases])),
+      (claim) => this.decisions.get(claim.id.replace(CLAIM_PREFIX, '')),
+      query
+    );
+  }
+
+  async listFindings(query: CodingFilter) {
     this.requireConsent();
     const findings = this.found()
+      .filter(({ cases }) => cases.some(({ built }) => matches(built.session, query)))
       .map(({ finding }) => finding)
       .sort(
         (a, b) =>
@@ -384,29 +425,36 @@ class SampleApi implements CodingApi {
         at: step.started_at,
         after_change: isAfter(step, decision),
         ...(step.check ? { feeds_pipe: step.check.feeds_pipe } : {}),
-        ...(hide ? {} : { session_title: built.session.title, command: step.title, evidence }),
+        ...(hide
+          ? {}
+          : {
+              session_title: built.session.title,
+              command: step.title,
+              evidence,
+            }),
       }));
     return { finding, cases: rows, case_total: cases.length };
   }
 
-  async decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding> {
-    this.findingWith(id);
-    const reason = body.reason?.trim();
-    if (body.state === 'rejected' && !reason) {
-      throw new ApiError(400, 'invalid_request', 'A rejected finding needs a reason.');
+  async decide({ ids, reason: text, skill, state }: CodingDecisionRequest) {
+    const reason = text?.trim();
+    if (state === 'rejected' && !reason) {
+      throw new ApiError(400, 'invalid_request', 'This needs a reason.');
     }
-    this.decisions.set(
-      id,
-      body.state === 'open'
-        ? { state: 'open' }
-        : {
-            state: body.state,
-            decided_at: new Date().toISOString(),
-            ...(reason ? { reason } : {}),
-            ...(body.skill ? { skill: body.skill } : {}),
-          }
-    );
-    return this.findingWith(id).finding;
+    const decided_at = new Date().toISOString();
+    for (const id of ids) {
+      this.decisions.set(
+        id.replace(CLAIM_PREFIX, ''),
+        state === 'open'
+          ? { state }
+          : {
+              state,
+              decided_at,
+              ...(reason ? { reason } : {}),
+              ...(skill ? { skill } : {}),
+            }
+      );
+    }
   }
 
   async reviewFinding(id: string, body: CodingReviewRequest): Promise<CodingFinding> {
@@ -416,7 +464,11 @@ class SampleApi implements CodingApi {
       throw new ApiError(400, 'invalid_request', 'A wrong finding needs a reason.');
     }
     if (body.verdict === 'none') this.reviews.delete(id);
-    else this.reviews.set(id, { verdict: body.verdict, ...(reason ? { reason } : {}) });
+    else
+      this.reviews.set(id, {
+        verdict: body.verdict,
+        ...(reason ? { reason } : {}),
+      });
     return this.findingWith(id).finding;
   }
 
@@ -456,11 +508,28 @@ class SampleApi implements CodingApi {
     const unknown: CodingAgentHealth['unknown'] =
       agent === 'gemini_cli'
         ? [
-            { level: 'record_type', name: 'plan_update', count: 41, first_version: '0.31.0' },
-            { level: 'missing_field', name: 'usage.cached', count: 6, first_version: '0.31.0' },
+            {
+              level: 'record_type',
+              name: 'plan_update',
+              count: 41,
+              first_version: '0.31.0',
+            },
+            {
+              level: 'missing_field',
+              name: 'usage.cached',
+              count: 6,
+              first_version: '0.31.0',
+            },
           ]
         : agent === 'claude_code'
-          ? [{ level: 'subtype', name: 'system/theme_note', count: 3, first_version: '2.1.340' }]
+          ? [
+              {
+                level: 'subtype',
+                name: 'system/theme_note',
+                count: 3,
+                first_version: '2.1.340',
+              },
+            ]
           : [];
     const records = steps * 3;
     return {
@@ -594,8 +663,6 @@ const notFound = () => new ApiError(404, 'not_found', 'Resource not found');
 const hasFact = (session: CodingSession, kind: CodingFactKind) =>
   session.facts.some((fact) => fact.kind === kind);
 
-const PROBLEM_FACTS: CodingFactKind[] = ['unmarked_failures', 'blocked_calls'];
-
 function matches(session: CodingSession, query: CodingSessionsQuery): boolean {
   const text = [session.title, session.repository.name, session.branch, session.id]
     .join('\n')
@@ -605,7 +672,7 @@ function matches(session: CodingSession, query: CodingSessionsQuery): boolean {
     (!query.project || query.project.includes(session.repository.id)) &&
     (!query.machine || query.machine.includes(session.machine.id)) &&
     (!query.fact || hasFact(session, query.fact)) &&
-    (!query.problem || PROBLEM_FACTS.some((kind) => hasFact(session, kind))) &&
+    (!query.problem || problemOf(session) !== undefined) &&
     (!query.from || session.last_activity_at >= query.from) &&
     (!query.to || session.started_at < query.to) &&
     (!query.q || session.found !== undefined || text.includes(query.q.toLowerCase()))
@@ -616,7 +683,11 @@ function count(values: ReadonlyArray<{ value: string; label?: string }>): Coding
   const counts = new Map<string, CodingFacetValue>();
   for (const { value, label } of values) {
     const known = counts.get(value);
-    counts.set(value, { value, ...(label ? { label } : {}), count: (known?.count ?? 0) + 1 });
+    counts.set(value, {
+      value,
+      ...(label ? { label } : {}),
+      count: (known?.count ?? 0) + 1,
+    });
   }
   return [...counts.values()].sort((a, b) => b.count - a.count);
 }
@@ -631,23 +702,20 @@ const withoutText = (step: CodingStep): CodingStep => ({
 });
 
 function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExtension {
-  const [group, name] = key.split(':');
-  const isSkill = group === 'Skill';
-  const isUse = (step: CodingStep) =>
-    !step.inherited &&
-    (isSkill
-      ? step.name === 'Skill' && step.title === name
-      : step.name.startsWith(`mcp__${name}__`));
+  const extension = extensionOf(key);
   const listed = sessions.filter(({ session }) => LISTED_EXTENSIONS[session.agent].includes(key));
   const uses = listed.flatMap((built) =>
-    built.steps.filter(isUse).map((step) => ({ built, step }))
+    built.steps
+      .filter((step) => !step.inherited && isUseOf(extension, step))
+      .map((step) => ({ built, step }))
   );
   const models = count(
-    uses.map(({ built }) => ({ value: `${built.session.agent}|${built.session.models[0]}` }))
+    uses.map(({ built }) => ({
+      value: `${built.session.agent}|${built.session.models[0]}`,
+    }))
   );
   return {
-    kind: isSkill ? 'skill' : 'mcp_server',
-    name,
+    ...extension,
     listed_sessions: listed.length,
     used_sessions: new Set(uses.map(({ built }) => built)).size,
     uses: uses.length,
@@ -663,8 +731,10 @@ function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExt
       const [agent, model] = value.split('|');
       return { agent: agent as CodingAgentId, model, uses: total };
     }),
-    ...(isSkill
+    ...(extension.kind === 'skill'
       ? {}
-      : { tools: count(uses.map(({ step }) => ({ value: step.name.split('__').at(-1)! }))) }),
+      : {
+          tools: count(uses.map(({ step }) => ({ value: step.name.split('__').at(-1)! }))),
+        }),
   };
 }

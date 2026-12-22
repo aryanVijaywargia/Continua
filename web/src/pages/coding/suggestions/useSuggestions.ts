@@ -1,0 +1,104 @@
+import type { CodingClaim, CodingFinding, CodingSameChange } from '../../../api/coding';
+import { useCodingClaims, useCodingFindings } from '../queries';
+import { useAllTime } from '../view';
+import { findingPath, findingTitle, isOpen, PATHS, plural } from '../words';
+
+/** One thing that a change is good for. */
+export interface Reason extends CodingSameChange {
+  /** Absent when it has no page of its own. */
+  finding?: CodingFinding;
+}
+
+/** One change to make, with all that asks for it. */
+export interface Suggestion {
+  id: string;
+  title: string;
+  /** The strongest of the claims that ask for the change. */
+  claim: CodingClaim;
+  reasons: readonly [Reason, ...Reason[]];
+}
+
+const asksForSomething = (finding: CodingFinding) =>
+  isOpen(finding) && finding.kind !== 'not_seen_again';
+
+/** The page of the one finding, or the place in the list for a suggestion without such a page. */
+export const suggestionPath = ({ id, reasons }: Suggestion) =>
+  reasons.length === 1 && reasons[0].finding
+    ? findingPath(reasons[0].finding.id)
+    : `${PATHS.suggestions}#${id}`;
+
+/** "12 skills and 1 MCP server" */
+export function extensionCounts(reasons: readonly Reason[]): string {
+  const count = (kind: string) =>
+    reasons.filter(({ extension }) => extension?.kind === kind).length;
+  const skills = count('skill');
+  const servers = count('mcp_server');
+  return [
+    ...(skills > 0 ? [plural(skills, 'skill')] : []),
+    ...(servers > 0 ? [plural(servers, 'MCP server')] : []),
+  ].join(' and ');
+}
+
+function titleOf(claim: CodingClaim, reasons: Suggestion['reasons']): string {
+  const [{ about, finding, id }] = reasons;
+  if (reasons.length > 1) {
+    if (claim.kind === 'unused_extension') {
+      return `Switch off ${extensionCounts(reasons)} that no session used`;
+    }
+    if (claim.kind === 'unmarked_failures') {
+      return `${reasons.length} checks can fail without an error for the agent`;
+    }
+  }
+  const first = finding ? findingTitle(finding) : id === claim.id ? claim.says : about;
+  return reasons.length > 1 ? `${first}, and ${reasons.length - 1} more like it` : first;
+}
+
+function suggestionOf(
+  claim: CodingClaim,
+  findings: readonly CodingFinding[],
+  asks: (finding: CodingFinding | undefined) => boolean
+): Suggestion[] {
+  const { extension, finding_id, id, same_change = [], says } = claim;
+  const [first, ...others] = [{ id, about: says, finding_id, extension }, ...same_change]
+    .map((reason) => ({ ...reason, finding: findings.find((one) => one.id === reason.finding_id) }))
+    .filter(({ finding }) => asks(finding));
+  if (!first) return [];
+  const reasons = [first, ...others] as const;
+  return [{ id, title: titleOf(claim, reasons), claim, reasons }];
+}
+
+/** What the person decided about claims that have no finding, the last one first. */
+export const useDecidedClaims = () =>
+  (useCodingClaims(useAllTime(), true).data?.claims ?? []).flatMap((claim) =>
+    suggestionOf(claim, [], () => true)
+  );
+
+/**
+ * What the person could do next, for the chosen projects and agent, the most useful first. It
+ * looks at all the time that Continua knows, because what comes back does so over weeks.
+ */
+export function useSuggestions() {
+  const scope = useAllTime();
+  const findingsQuery = useCodingFindings(scope);
+  const claimsQuery = useCodingClaims(scope);
+  const findings = findingsQuery.data?.findings ?? [];
+  // A claim says only with its finding whether the person decided about it.
+  const claims = findingsQuery.data ? (claimsQuery.data?.claims ?? []) : [];
+  return {
+    claimsQuery,
+    findings,
+    findingsQuery,
+    open: claims.flatMap((claim) =>
+      suggestionOf(claim, findings, (finding) =>
+        finding
+          ? asksForSomething(finding)
+          : claim.change !== undefined && claim.still_true !== 'no'
+      )
+    ),
+    openFindings: findings.filter(asksForSomething),
+    /** What came back, and has no change that Continua can name. */
+    noted: claims.filter(
+      ({ change, finding_id, still_true }) => !change && !finding_id && still_true !== 'no'
+    ),
+  };
+}

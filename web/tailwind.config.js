@@ -5,9 +5,10 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['IBM Plex Sans', 'system-ui', '-apple-system', 'sans-serif'],
-        condensed: ['IBM Plex Sans Condensed', 'Arial Narrow', 'sans-serif'],
-        mono: ['IBM Plex Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+        // From globals.css, because the coding agents section has fonts of its own.
+        sans: 'var(--font-sans)',
+        condensed: 'var(--font-condensed)',
+        mono: 'var(--font-mono)',
       },
       colors: {
         // Design tokens from globals.css; they switch with the theme.
@@ -25,6 +26,13 @@ export default {
         sel: 'var(--sel)',
         mark: 'var(--mark)',
         bar: 'var(--bar)',
+        // Only in the coding agents section (.logbook).
+        soft: 'var(--soft)',
+        raised: 'var(--raised)',
+        block: 'var(--block)',
+        alarm: 'var(--alarm)',
+        good: 'var(--good)',
+        tip: { DEFAULT: 'var(--tip)', on: 'var(--on-tip)' },
         kind: {
           llm: 'var(--kind-llm)',
           tool: 'var(--kind-tool)',

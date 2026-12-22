@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/agentlog"
-	"github.com/continua-ai/continua/internal/agentlog/price"
 )
 
 // history builds the batch of one file step by step.
@@ -151,12 +150,14 @@ func TestSessions(t *testing.T) {
 	assert.Equal(t, int64(2), busy.Requests)
 	assert.Equal(t, int64(2), busy.Subagents)
 	assert.Equal(t, 400*time.Second, *busy.LongestCommand)
-	assert.Equal(t, factKinds, kindsOf(busy.Facts))
-	assert.Equal(t, 2, busy.Facts[0].Count, "one of the main agent, one of a subagent")
-	assert.Equal(t, "sleep 400", busy.Facts[1].Label)
-	assert.Equal(t, int64(3), busy.Facts[1].Step.Seq)
+	require.Equal(t, []FactKind{EndedFailing, UnmarkedFailures, BlockedCalls, LongWait, SubagentOutput, Compacted}, kindsOf(busy.Facts))
+	assert.Equal(t, "go test", busy.Facts[0].Label)
+	assert.Equal(t, "grandchild", busy.Facts[0].Step.SubagentID, "the subagent ran the last check")
+	assert.Equal(t, 2, busy.Facts[1].Count, "one of the main agent, one of a subagent")
 	assert.Equal(t, 3, busy.Facts[2].Count)
-	assert.InDelta(t, 5.0/7, busy.Facts[3].Share, 0.001)
+	assert.Equal(t, "sleep 400", busy.Facts[3].Label)
+	assert.Equal(t, int64(3), busy.Facts[3].Step.Seq)
+	assert.InDelta(t, 5.0/7, busy.Facts[4].Share, 0.001)
 
 	quiet := page.Sessions[0]
 	assert.Empty(t, quiet.Facts)
@@ -206,8 +207,8 @@ func TestSession(t *testing.T) {
 	assert.Equal(t, "Fix the cart\nand its tests", first.Prompt)
 	assert.Equal(t, int64(600), first.Tokens.Output)
 	assert.Equal(t, int64(4), first.Steps, "only those of the main agent")
-	assert.Equal(t, []FactKind{UnmarkedFailures, LongWait, SubagentOutput}, kindsOf(first.Facts))
-	assert.Equal(t, 2, first.Facts[0].Count)
+	assert.Equal(t, []FactKind{EndedFailing, UnmarkedFailures, LongWait, SubagentOutput}, kindsOf(first.Facts))
+	assert.Equal(t, 2, first.Facts[1].Count)
 	assert.Equal(t, int64(100), second.Tokens.Output)
 	assert.Equal(t, int64(5), *second.FirstSeq)
 	assert.Equal(t, []FactKind{BlockedCalls, Compacted}, kindsOf(second.Facts))
@@ -220,7 +221,7 @@ func TestSession(t *testing.T) {
 	assert.Equal(t, int64(4), child.ParentStep.Seq)
 	assert.Equal(t, int64(300), child.Tokens.Output)
 	assert.Equal(t, "child", grandchild.ParentStep.SubagentID)
-	assert.Equal(t, []FactKind{UnmarkedFailures}, kindsOf(grandchild.Facts))
+	assert.Equal(t, []FactKind{EndedFailing, UnmarkedFailures}, kindsOf(grandchild.Facts))
 
 	problems := make([]string, 0, len(detail.Problems))
 	for _, problem := range detail.Problems {
@@ -286,14 +287,18 @@ func TestSessions_Cost(t *testing.T) {
 	// The costs and the totals of another version, as after an update of Continua.
 	before, err := db.Sessions(ctx, &SessionQuery{Limit: 1})
 	require.NoError(t, err)
-	for _, version := range []int{0, price.Version} {
+	for _, change := range []string{"price_version = 0", "totals_version = 1"} {
 		require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.Exec(fmt.Sprintf(`UPDATE settings SET price_version = %d; UPDATE steps SET cost_nanos = 1 WHERE kind = 'LLM';
-				UPDATE sessions SET cost_nanos = 1, unpriced_answers = 0, length_us = 1;`, version))
+			_, err := tx.Exec(`UPDATE settings SET ` + change + `; UPDATE sessions SET cost_nanos = 1, unpriced_answers = 0, length_us = 1;`)
+			if err == nil && change == "price_version = 0" {
+				_, err = tx.Exec(`UPDATE steps SET cost_nanos = 1 WHERE kind = 'LLM'`)
+			}
 			return err
 		}))
 		require.NoError(t, db.Close())
 		db, err = Open(ctx, path)
+		require.NoError(t, err)
+		_, err = db.ReadOnce(ctx)
 		require.NoError(t, err)
 		check()
 		after, err := db.Sessions(ctx, &SessionQuery{Limit: 1})

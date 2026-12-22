@@ -52,6 +52,8 @@ type importer struct {
 	// round is the time between two looks at the live files.
 	round time.Duration
 
+	// counted is true once the totals are those of this version of Continua.
+	counted bool
 	// expiredAt is when the importer last removed the text that got too old.
 	expiredAt time.Time
 	// done has the size and the time of each file at its last import, by its key, also when
@@ -147,6 +149,13 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		if err := im.db.finishRemoval(ctx); err != nil {
 			return false, err
 		}
+	}
+	if !im.counted {
+		// Not when the file opens: the start of the server would wait for it.
+		if err := im.db.updateTotals(ctx); err != nil {
+			return false, err
+		}
+		im.counted = true
 	}
 	deleted, err := im.db.Deleted(ctx)
 	if err != nil {

@@ -225,6 +225,8 @@ const (
 const (
 	CodingFactKindBlockedCalls     CodingFactKind = "blocked_calls"
 	CodingFactKindCompacted        CodingFactKind = "compacted"
+	CodingFactKindEndedFailing     CodingFactKind = "ended_failing"
+	CodingFactKindFailedAgain      CodingFactKind = "failed_again"
 	CodingFactKindLongWait         CodingFactKind = "long_wait"
 	CodingFactKindSubagentOutput   CodingFactKind = "subagent_output"
 	CodingFactKindUnmarkedFailures CodingFactKind = "unmarked_failures"
@@ -1768,10 +1770,13 @@ type CodingClaim struct {
 	// Change What makes it better for good. Absent when the histories do not show it.
 	Change *string `json:"change,omitempty"`
 
+	// Decision What the user did about it. Absent while it is open, or when it came back.
+	Decision *CodingDecision `json:"decision,omitempty"`
+
 	// Extension The skill or the MCP server that the claim is about. Absent when it is about none.
 	Extension *CodingClaimExtension `json:"extension,omitempty"`
 
-	// FindingId The finding to decide about, or to draft from. Absent when there is none.
+	// FindingId The finding to draft from. Absent when there is none.
 	FindingId   *string   `json:"finding_id,omitempty"`
 	FirstSeenAt time.Time `json:"first_seen_at"`
 
@@ -1949,6 +1954,13 @@ type CodingDayPart struct {
 	// Day The day in the time zone of the server
 	Day openapi_types.Date `json:"day"`
 
+	// LastSessions The sessions whose last day of the period is this one. Each session is in one day, so
+	// the days of a week add up to the sessions of the week, unlike `totals.sessions`.
+	LastSessions int `json:"last_sessions"`
+
+	// LastWithProblems How many of `last_sessions` had a problem
+	LastWithProblems int `json:"last_with_problems"`
+
 	// Totals What some sessions add up to in the period
 	Totals CodingTotals `json:"totals"`
 }
@@ -1970,6 +1982,9 @@ type CodingDecisionState string
 
 // CodingDecisionRequest defines model for CodingDecisionRequest.
 type CodingDecisionRequest struct {
+	// Ids The ids of findings or of claims
+	Ids []string `json:"ids"`
+
 	// Reason Needed for `rejected`
 	Reason *string `json:"reason,omitempty"`
 
@@ -2072,20 +2087,26 @@ type CodingFacetValue struct {
 
 // CodingFact defines model for CodingFact.
 type CodingFact struct {
-	// Count How many checks, blocked calls or compactions. Absent for the other kinds.
+	// Count How many checks, failed runs of the command, blocked calls or compactions. Absent for
+	// the other kinds.
 	Count *int `json:"count,omitempty"`
 
 	// DurationMs For `long_wait`, the length of the longest one
 	DurationMs *int64 `json:"duration_ms,omitempty"`
 
-	// Kind `unmarked_failures`: checks whose output shows a failure while the log has no error
+	// Kind `ended_failing`: the last check of a session that no agent works in any more failed, and
+	// no later run of it is without a known result.
+	// `failed_again`: one command failed 3 or more times in one request, with no success of it
+	// and nothing between them that can have changed a file.
+	// `unmarked_failures`: checks whose output shows a failure while the log has no error
 	// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
 	// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
 	// that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
 	// `compacted`: the agent shortened its context.
 	Kind CodingFactKind `json:"kind"`
 
-	// Label For `long_wait`, the command. Private text.
+	// Label For `long_wait` and `failed_again`, the command, which is private text. For
+	// `ended_failing`, the name of the check.
 	Label *string `json:"label,omitempty"`
 
 	// Share For `subagent_output`, the subagents' part of the output tokens, from 0 to 1
@@ -2095,7 +2116,11 @@ type CodingFact struct {
 	Step *CodingStepRef `json:"step,omitempty"`
 }
 
-// CodingFactKind `unmarked_failures`: checks whose output shows a failure while the log has no error
+// CodingFactKind `ended_failing`: the last check of a session that no agent works in any more failed, and
+// no later run of it is without a known result.
+// `failed_again`: one command failed 3 or more times in one request, with no success of it
+// and nothing between them that can have changed a file.
+// `unmarked_failures`: checks whose output shows a failure while the log has no error
 // mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
 // that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
 // that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
@@ -2295,6 +2320,12 @@ type CodingModelPart struct {
 	Totals CodingTotals `json:"totals"`
 }
 
+// CodingModelUse defines model for CodingModelUse.
+type CodingModelUse struct {
+	FirstSeenAt time.Time `json:"first_seen_at"`
+	Model       string    `json:"model"`
+}
+
 // CodingNotSeenAgain defines model for CodingNotSeenAgain.
 type CodingNotSeenAgain struct {
 	// Command Private text
@@ -2358,10 +2389,13 @@ type CodingOverview struct {
 // CodingPreviousTotals defines model for CodingPreviousTotals.
 type CodingPreviousTotals struct {
 	// ActiveMs How long the main agents worked, as the `length_ms` of a session
-	ActiveMs int64     `json:"active_ms"`
-	From     time.Time `json:"from"`
-	Sessions int       `json:"sessions"`
-	To       time.Time `json:"to"`
+	ActiveMs int64 `json:"active_ms"`
+
+	// EstimatedCost Absent when no answer has a known price
+	EstimatedCost *CodingCost `json:"estimated_cost,omitempty"`
+	From          time.Time   `json:"from"`
+	Sessions      int         `json:"sessions"`
+	To            time.Time   `json:"to"`
 
 	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
 	// read from the cache costs a small part of a new one. A message that several session
@@ -2386,7 +2420,11 @@ type CodingProblem struct {
 
 // CodingProblemCount defines model for CodingProblemCount.
 type CodingProblemCount struct {
-	// Kind `unmarked_failures`: checks whose output shows a failure while the log has no error
+	// Kind `ended_failing`: the last check of a session that no agent works in any more failed, and
+	// no later run of it is without a known result.
+	// `failed_again`: one command failed 3 or more times in one request, with no success of it
+	// and nothing between them that can have changed a file.
+	// `unmarked_failures`: checks whose output shows a failure while the log has no error
 	// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
 	// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
 	// that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
@@ -2881,7 +2919,10 @@ type CodingTokens struct {
 type CodingTotals struct {
 	// ActiveMs How long the main agents worked, as the `length_ms` of a session
 	ActiveMs int64 `json:"active_ms"`
-	Sessions int   `json:"sessions"`
+
+	// EstimatedCost Absent when no answer has a known price
+	EstimatedCost *CodingCost `json:"estimated_cost,omitempty"`
+	Sessions      int         `json:"sessions"`
 
 	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
 	// read from the cache costs a small part of a new one. A message that several session
@@ -2925,10 +2966,14 @@ type CodingUnmarkedFailures struct {
 
 // CodingWeek defines model for CodingWeek.
 type CodingWeek struct {
-	From         time.Time `json:"from"`
-	Sessions     int       `json:"sessions"`
-	To           time.Time `json:"to"`
-	WithProblems int       `json:"with_problems"`
+	From time.Time `json:"from"`
+
+	// NewModels The models that answered for the first time in this week, in the projects and with the
+	// agents of the filters. In the first week that Continua knows, that is every model.
+	NewModels    []CodingModelUse `json:"new_models"`
+	Sessions     int              `json:"sessions"`
+	To           time.Time        `json:"to"`
+	WithProblems int              `json:"with_problems"`
 }
 
 // CodingWorkedInstead defines model for CodingWorkedInstead.
@@ -5858,6 +5903,10 @@ type ListCodingClaimsParams struct {
 	// `same_change` of the first of them. All extensions to switch off in one place are
 	// one change. `total` and `limit` then count what is left.
 	Grouped *bool `form:"grouped,omitempty" json:"grouped,omitempty"`
+
+	// Decided True returns the claims without a finding with which the user is done, in place of the
+	// others. A finding has its decision itself.
+	Decided *bool `form:"decided,omitempty" json:"decided,omitempty"`
 	Limit   *int  `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -5958,7 +6007,8 @@ type ListCodingSessionsParams struct {
 	Fact *CodingFactKind `form:"fact,omitempty" json:"fact,omitempty"`
 
 	// Problem True keeps only the sessions with a problem: at least one fact of the kind
-	// `unmarked_failures` or `blocked_calls`. A long wait or a compaction is none.
+	// `ended_failing`, `failed_again`, `unmarked_failures` or `blocked_calls`. A long wait or
+	// a compaction is none.
 	Problem *bool `form:"problem,omitempty" json:"problem,omitempty"`
 
 	// Q Only the sessions that contain this text: in the title, the repository, the branch or
@@ -6324,8 +6374,8 @@ type QueryAnalyticsJSONRequestBody = AnalyticsQueryRequest
 // GiveCodingConsentJSONRequestBody defines body for GiveCodingConsent for application/json ContentType.
 type GiveCodingConsentJSONRequestBody = CodingConsentRequest
 
-// DecideCodingFindingJSONRequestBody defines body for DecideCodingFinding for application/json ContentType.
-type DecideCodingFindingJSONRequestBody = CodingDecisionRequest
+// DecideCodingJSONRequestBody defines body for DecideCoding for application/json ContentType.
+type DecideCodingJSONRequestBody = CodingDecisionRequest
 
 // ReviewCodingFindingJSONRequestBody defines body for ReviewCodingFinding for application/json ContentType.
 type ReviewCodingFindingJSONRequestBody = CodingReviewRequest
@@ -6655,6 +6705,9 @@ type ServerInterface interface {
 	// Delete everything that the section has stored
 	// (DELETE /api/coding/data)
 	DeleteCodingData(w http.ResponseWriter, r *http.Request)
+	// Record what the user did with some findings and claims
+	// (PUT /api/coding/decisions)
+	DecideCoding(w http.ResponseWriter, r *http.Request)
 	// List the skills and MCP servers that the sessions listed or used
 	// (GET /api/coding/extensions)
 	ListCodingExtensions(w http.ResponseWriter, r *http.Request, params ListCodingExtensionsParams)
@@ -6664,9 +6717,6 @@ type ServerInterface interface {
 	// Read one finding with its cases
 	// (GET /api/coding/findings/{id})
 	GetCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId, params GetCodingFindingParams)
-	// Record what the user did with a finding
-	// (PUT /api/coding/findings/{id}/decision)
-	DecideCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId)
 	// Write a skill or an eval from a finding
 	// (GET /api/coding/findings/{id}/drafts/{kind})
 	GetCodingDraft(w http.ResponseWriter, r *http.Request, id CodingFindingId, kind CodingDraftKind)
@@ -7060,6 +7110,12 @@ func (_ Unimplemented) DeleteCodingData(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// Record what the user did with some findings and claims
+// (PUT /api/coding/decisions)
+func (_ Unimplemented) DecideCoding(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // List the skills and MCP servers that the sessions listed or used
 // (GET /api/coding/extensions)
 func (_ Unimplemented) ListCodingExtensions(w http.ResponseWriter, r *http.Request, params ListCodingExtensionsParams) {
@@ -7075,12 +7131,6 @@ func (_ Unimplemented) ListCodingFindings(w http.ResponseWriter, r *http.Request
 // Read one finding with its cases
 // (GET /api/coding/findings/{id})
 func (_ Unimplemented) GetCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId, params GetCodingFindingParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// Record what the user did with a finding
-// (PUT /api/coding/findings/{id}/decision)
-func (_ Unimplemented) DecideCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -8329,6 +8379,14 @@ func (siw *ServerInterfaceWrapper) ListCodingClaims(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// ------------- Optional query parameter "decided" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "decided", r.URL.Query(), &params.Decided)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "decided", Err: err})
+		return
+	}
+
 	// ------------- Optional query parameter "limit" -------------
 
 	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
@@ -8429,6 +8487,26 @@ func (siw *ServerInterfaceWrapper) DeleteCodingData(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteCodingData(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DecideCoding operation middleware
+func (siw *ServerInterfaceWrapper) DecideCoding(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DecideCoding(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8609,37 +8687,6 @@ func (siw *ServerInterfaceWrapper) GetCodingFinding(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCodingFinding(w, r, id, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// DecideCodingFinding operation middleware
-func (siw *ServerInterfaceWrapper) DecideCodingFinding(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "id" -------------
-	var id CodingFindingId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	ctx := r.Context()
-
-	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
-
-	r = r.WithContext(ctx)
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DecideCodingFinding(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12176,6 +12223,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Delete(options.BaseURL+"/api/coding/data", wrapper.DeleteCodingData)
 	})
 	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/coding/decisions", wrapper.DecideCoding)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/extensions", wrapper.ListCodingExtensions)
 	})
 	r.Group(func(r chi.Router) {
@@ -12183,9 +12233,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/findings/{id}", wrapper.GetCodingFinding)
-	})
-	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/api/coding/findings/{id}/decision", wrapper.DecideCodingFinding)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/findings/{id}/drafts/{kind}", wrapper.GetCodingDraft)
