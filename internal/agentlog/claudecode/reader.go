@@ -48,7 +48,7 @@ type state struct {
 	Recent []string `json:"recent,omitempty"`
 	// Skill is the skill that the user started with the last prompt, until the model answers.
 	Skill string `json:"skill,omitempty"`
-	// Expanded is true when the text of that skill came.
+	// Expanded is true when the text of that skill came, so that the model has it.
 	Expanded bool `json:"expanded,omitempty"`
 	// Read has the call that first read the file of a skill, by the skill. It is empty for one
 	// that the session started in another way, or whose file it changed.
@@ -247,7 +247,9 @@ func (r *reader) user(rec *record, at time.Time) {
 	text := plainText(parts)
 	for i := range parts {
 		if rec.IsMeta && rec.SourceToolUseID == "" && strings.HasPrefix(parts[i].Text, expansion) {
-			r.expanded(parts[i].Text, at)
+			// The other part of the record can have the whole name.
+			name, _ := between(parts[0].Text, "<command-name>", "</command-name>")
+			r.expanded(strings.TrimPrefix(name, "/"), parts[i].Text, at)
 		}
 	}
 	if rec.IsCompactSummary && r.state.Request == nil || strings.HasPrefix(text, "<bash-input>") {
@@ -314,17 +316,26 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 	if r.HasRequest(rec.UUID) || r.Err != nil {
 		return
 	}
-	r.EndRequest()
 	next := &build.Request{Changed: true}
-	r.typed, r.state.Skill, r.state.Expanded = "", "", false
+	if r.state.Expanded { // The model did not answer in between.
+		r.invoked(r.state.Skill, at)
+	}
 	name, isCommand := between(text, "<command-name>", "</command-name>")
-	if isCommand && strings.HasPrefix(text, "<command-") {
+	isCommand = isCommand && strings.HasPrefix(text, "<command-")
+	goesOn := isCommand && r.goesOn(rec, at)
+	r.typed, r.state.Skill, r.state.Expanded = "", "", false
+	if isCommand {
 		args, _ := between(text, "<command-args>", "</command-args>")
 		text, next.Command = strings.TrimSpace(name+" "+args), true
 		if r.typed = strings.TrimPrefix(strings.TrimSpace(name), "/"); r.IsListed(agentlog.Skill, r.typed) {
 			r.state.Skill = r.typed
 		}
 	}
+	if goesOn {
+		r.AddText(agentlog.Prompt, int64(r.state.Request.Number), at, "\n"+text)
+		return
+	}
+	r.EndRequest()
 	next.Request = agentlog.Request{
 		Number: 1, RecordID: rec.UUID, PromptID: rec.PromptID, Typed: !r.subagent && isTyped(rec),
 		CopyKey: rec.copyKey(), Start: at, End: at,
@@ -341,6 +352,19 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 	r.state.Request = next
 	r.Text(agentlog.Prompt, int64(next.Number), at, text)
 	r.title(fromPrompt, text)
+}
+
+// goesOn reports whether a command is in the same prompt as the skill before it: the agent writes
+// "/tidy /notes" as two prompts, each with the text of its skill.
+func (r *reader) goesOn(rec *record, at time.Time) bool {
+	current := r.state.Request
+	if current == nil || !current.Command || !r.state.Expanded || current.FirstSeq != 0 {
+		return false
+	}
+	if rec.PromptID != "" && current.PromptID != "" {
+		return rec.PromptID == current.PromptID
+	}
+	return at.Sub(current.Start) <= time.Second
 }
 
 // copyKey returns the id of the record that this one is a copy of, or its own.
@@ -446,24 +470,21 @@ const expansion = "Base directory for this skill: "
 
 // expanded notes the skill whose text comes after a prompt, also when the agent never listed
 // it. The name that the user typed is not saved before that, because it can be anything. When
-// it is in an earlier batch, the folder has the name, without that of a plugin. The next texts
-// are of more skills in the same prompt, as in "/tidy /notes". A subagent can get skills before
-// it starts.
-func (r *reader) expanded(text string, at time.Time) {
+// it is in an earlier batch, the folder has the name, without that of a plugin. A subagent gets
+// the skills of its definition after its first prompt, with their names.
+func (r *reader) expanded(name, text string, at time.Time) {
 	folder, _, _ := strings.Cut(strings.TrimPrefix(text, expansion), "\n")
 	folder = strings.TrimSpace(folder)
-	skill := folder[strings.LastIndexAny(folder, `/\\`)+1:]
+	folder = folder[strings.LastIndexAny(folder, `/\\`)+1:]
 	current := r.state.Request
-	isFirst := current != nil && current.Command && current.Answer == "" && !r.state.Expanded
 	switch {
-	case isFirst && r.state.Skill != "":
-		r.state.Expanded = true
-	case isFirst:
-		if skill = cmp.Or(r.typed, skill); skillName.MatchString(skill) {
+	case current != nil && current.Answer != "":
+	case current != nil && current.Command:
+		if skill := cmp.Or(r.state.Skill, r.typed, folder); skillName.MatchString(skill) {
 			r.state.Skill, r.state.Expanded = skill, true
 		}
-	case r.state.Expanded && current != nil && current.Answer == "" || r.subagent && (current == nil || current.Number == 1 && current.Answer == ""):
-		r.invoked(skill, at)
+	case r.subagent && (current == nil || current.Number == 1):
+		r.invoked(cmp.Or(name, folder), at)
 	}
 }
 

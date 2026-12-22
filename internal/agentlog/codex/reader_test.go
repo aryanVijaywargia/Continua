@@ -482,6 +482,10 @@ func TestReader_SkillsByTheirFolder(t *testing.T) {
 			[]string{listed("- pdf (file: /s/skills/pdf/SKILL.md)\n- see the file /s/skills/x/SKILL.md\n- forms: /s/skills/fill/SKILL.md"), user(0, "go"), cat(1, "/s/skills/fill/SKILL.md")},
 			[]string{"pdf", "forms"}, []string{"forms"},
 		},
+		"with places": {
+			[]string{listed("### Skill roots\n- `r0` = `/h/.codex/skills`\n- `r1` = `/h/.codex/plugins/cache/m/shop/1.0/skills`\n### Available skills\n- bake: (file: r0/bake/SKILL.md)\n- shop:wash: Wash the car. (file: r1/wash/SKILL.md)"), user(0, "go"), cat(1, "/h/.codex/skills/bake/SKILL.md"), cat(2, "/h/.codex/plugins/cache/m/shop/1.0/skills/wash/SKILL.md")},
+			[]string{"bake", "shop:wash"}, []string{"bake", "shop:wash"},
+		},
 		"in the folder of the skill": {
 			[]string{user(0, "go"), calls(1, "exec_command", `{"cmd":"cat SKILL.md","workdir":"/s/skills/pdf"}`), calls(2, "exec_command", `{"cmd":"cat SKILL.md","workdir":"/s/docs"}`)},
 			nil, []string{"pdf"},

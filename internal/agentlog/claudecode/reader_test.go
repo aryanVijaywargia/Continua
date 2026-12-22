@@ -270,7 +270,12 @@ func TestReader_SkillsWithoutACall(t *testing.T) {
 // read the file of one itself.
 func TestReader_MoreWaysToUseASkill(t *testing.T) {
 	t.Parallel()
-	typed := user(1, "<command-message>tidy</command-message>\n<command-name>/tidy</command-name>\n<command-args>/notes now</command-args>", "")
+	typed := func(n int, skill, prompt string) string {
+		return user(n, "<command-message>"+skill+"</command-message>\n<command-name>/"+skill+"</command-name>\n<command-args>now</command-args>", `"promptId":"`+prompt+`",`)
+	}
+	given := func(n int, skill, folder string) string {
+		return line(n, "user", fmt.Sprintf(`"isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"<command-name>%s</command-name>\n<skill-format>true</skill-format>"},{"type":"text","text":"Base directory for this skill: /p/skills/%s\n\nText."}]}`, skill, folder))
+	}
 	text := func(n int, skill string) string {
 		return user(n, "Base directory for this skill: /home/dev/.claude/skills/"+skill+"\n\nText.", `"isMeta":true,`)
 	}
@@ -291,11 +296,12 @@ func TestReader_MoreWaysToUseASkill(t *testing.T) {
 		started string
 		invoked []string
 	}{
-		"two in one prompt":            {mainFile, []string{typed, text(2, "tidy"), text(3, "notes"), says(4, "Done.")}, "tidy", []string{"notes"}},
-		"one, and a later text":        {mainFile, []string{typed, text(2, "tidy"), says(3, "Done."), text(4, "notes")}, "tidy", nil},
+		"two in one prompt":            {mainFile, []string{typed(1, "tidy", "p"), text(2, "tidy"), typed(3, "notes", "p"), text(4, "notes"), says(5, "Done.")}, "notes", []string{"tidy"}},
+		"one, and a later text":        {mainFile, []string{typed(1, "tidy", "p"), text(2, "tidy"), says(3, "Done."), text(4, "notes")}, "tidy", nil},
+		"only words":                   {mainFile, []string{user(1, "<command-name>/tidy</command-name>\n<command-args>/notes now</command-args>", ""), text(2, "tidy"), says(3, "Done.")}, "tidy", nil},
+		"no answer":                    {mainFile, []string{typed(1, "sk_live_x", "p"), user(2, "Go on.", ""), says(3, "Done.")}, "", nil},
 		"no command":                   {mainFile, []string{user(1, "Go on.", ""), text(2, "notes"), says(3, "Done.")}, "", nil},
-		"given to a subagent":          {subagent, []string{user(1, "Look.", ""), text(2, "tidy"), text(3, "notes"), says(4, "Done.")}, "", []string{"tidy", "notes"}},
-		"before the prompt":            {subagent, []string{text(1, "tidy"), user(2, "Look.", ""), says(3, "Done.")}, "", []string{"tidy"}},
+		"given to a subagent":          {subagent, []string{user(1, "Look.", ""), given(2, "shop:tidy", "tidy"), given(3, "notes", "write-notes"), says(4, "Done.")}, "", []string{"shop:tidy", "notes"}},
 		"called by a subagent":         {subagent, []string{user(1, "Look.", ""), calls(2, "Skill", `{"skill":"/tidy"}`), text(3, "tidy")}, "tidy", nil},
 		"read":                         {mainFile, []string{user(1, "x", ""), read(2, installed)}, "tidy", nil},
 		"of another place of settings": {mainFile, []string{user(1, "x", ""), read(2, `{"file_path":"/home/dev/.claude-work/skills/tidy/SKILL.md"}`)}, "tidy", nil},
@@ -324,6 +330,45 @@ func TestReader_MoreWaysToUseASkill(t *testing.T) {
 		}
 		assert.Equal(t, test.started, started, name)
 		assert.Equal(t, test.invoked, invoked, name)
+	}
+}
+
+// The agent writes a prompt with two skills as two, and it is one request.
+func TestReader_TwoSkillsAreOneRequest(t *testing.T) {
+	t.Parallel()
+	lines := func(second int, ids ...string) []string {
+		typed := func(n int, skill, id string) string {
+			return user(n, "<command-name>/"+skill+"</command-name>\n<command-args>now</command-args>", `"promptId":"`+id+`",`)
+		}
+		text := func(n int) string { return user(n, "Base directory for this skill: /s\n\nText.", `"isMeta":true,`) }
+		all := []string{typed(1, "tidy", ids[0]), text(2), typed(3, "notes", ids[1]), text(4), says(5, "Done.")}
+		all[2] = strings.Replace(all[2], "09:03:00", fmt.Sprintf("09:01:%02d", second), 1)
+		return all
+	}
+	for name, test := range map[string]struct {
+		lines []string
+		want  []string
+	}{
+		"the same prompt":     {lines(30, "p", "p"), []string{"/tidy now", "\n/notes now"}},
+		"another prompt":      {lines(0, "p", "q"), []string{"/tidy now", "/notes now"}},
+		"no id, at once":      {lines(1, "", ""), []string{"/tidy now", "\n/notes now"}},
+		"no id, a later time": {lines(9, "", ""), []string{"/tidy now", "/notes now"}},
+	} {
+		saved, texts, numbers := "", []string(nil), map[int]bool{}
+		for _, l := range test.lines {
+			r, err := newReader(mainFile, saved, nothingStored{})
+			require.NoError(t, err)
+			r.Line([]byte(l))
+			var batch *agentlog.Batch
+			batch, saved, err = r.Batch()
+			require.NoError(t, err)
+			texts = append(texts, textsOf(batch, agentlog.Prompt)...)
+			for i := range batch.Requests {
+				numbers[batch.Requests[i].Number] = true
+			}
+		}
+		assert.Equal(t, test.want, texts, name)
+		assert.Len(t, numbers, map[bool]int{true: 1, false: 2}[strings.HasPrefix(test.want[1], "\n")], name)
 	}
 }
 
