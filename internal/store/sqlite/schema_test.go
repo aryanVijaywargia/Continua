@@ -75,6 +75,7 @@ var pgOnly = map[string]string{
 var sqliteOnly = map[string]string{
 	"index traces (project_id, session_id, expression DESC, id DESC)": "the order of the trace lists of a session (#450)",
 	"index traces (project_id, status, expression DESC, id DESC)":     "the order of the trace lists of a status (#451)",
+	"index traces (session_id) partial":                               "the delete of a session clears it from its traces (#770)",
 	"column traces.span_cost_sum":                                     "the span triggers keep the totals incremental (#522)",
 	"column traces.failed_spans":                                      "the span triggers keep the totals incremental (#522)",
 	"column spans.engine_owned":                                       "the engine journal is only in SQLite (#455)",
@@ -349,6 +350,9 @@ func TestBaselineReadsATraceByTraceID(t *testing.T) {
 		{"SELECT * FROM span_events WHERE trace_id = ? AND project_id = ?\n" +
 			"ORDER BY coalesce(event_ts, server_ingested_at), sequence NULLS LAST",
 			"SEARCH span_events USING INDEX idx_span_events_trace_span (trace_id=?)"},
+		// The foreign key action of a session delete (#770).
+		{"UPDATE traces SET session_id = NULL WHERE session_id = ? AND ? IS NOT NULL",
+			"SEARCH traces USING COVERING INDEX idx_traces_session (session_id=?)"},
 	}
 	for _, tt := range tests {
 		// The first row of the plan is the table read; the sort follows it.

@@ -63,6 +63,21 @@ SET name = COALESCE(NULLIF(sessions.name, ''), NULLIF(EXCLUDED.name, '')),
     updated_at = NOW()
 RETURNING *;
 
+-- name: GetSessionWithContext :one
+-- The session, when UpsertSessionContext with the same context would change none of its
+-- fields. It takes no lock that another ingest waits for, while the upsert locks the row
+-- until its batch commits, so batches of one session waited for each other (#315). KEY
+-- SHARE only stops a delete of the session before the trace that references it commits.
+SELECT * FROM sessions
+WHERE project_id = $1 AND external_id = $2
+  AND name IS NOT DISTINCT FROM COALESCE(NULLIF(name, ''), NULLIF(sqlc.narg(new_name)::text, ''))
+  AND user_id IS NOT DISTINCT FROM COALESCE(NULLIF(user_id, ''), NULLIF(sqlc.narg(new_user_id)::text, ''))
+  AND metadata = sqlc.arg(new_metadata)::jsonb || CASE
+      WHEN COALESCE(metadata ->> 'user_name', '') = '' THEN metadata - 'user_name'
+      ELSE metadata
+  END
+FOR KEY SHARE;
+
 -- name: GetOrCreateSessionByExternalID :one
 -- Upsert a session by (project_id, external_id). Creates if not exists, refreshes updated_at if exists.
 INSERT INTO sessions (project_id, external_id)

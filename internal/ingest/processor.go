@@ -277,7 +277,7 @@ var (
 	maxIngestTime = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
-// maxSpanCost is the largest value spans.total_cost, a NUMERIC(12,6), can hold.
+// maxSpanCost is the largest cost of one span, in US dollars. More is a client's mistake.
 const maxSpanCost = 999999.999999
 
 // MaxTokenCount caps one span's token count. The trace rollup sums its spans' counts

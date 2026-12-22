@@ -6,10 +6,9 @@
 -- with the number of spans in the trace (#522).
 UPDATE traces
 SET
-    -- Rounded to the 6 decimals of Postgres NUMERIC(12,6), without the drift of a REAL
-    -- sum (0.1 + 0.2 is 0.30000000000000004). The rounding is of the sum, so 500 spans
-    -- of 0.0000004 still give 0.0002 (#373).
-    total_cost = round(span_cost_sum, 6),
+    -- Rounded to 10 decimals, which drops the drift of a REAL sum (0.1 + 0.2 is
+    -- 0.30000000000000004) and keeps the cost of one small call, such as 0.0000004 (#373).
+    total_cost = round(span_cost_sum, 10),
     -- A failed trace counts at least one error even when no span failed, as the engine
     -- projection does for a failed run.
     error_count = CASE

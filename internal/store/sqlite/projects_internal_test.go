@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -130,4 +131,40 @@ func TestDeleteProjectInBatches(t *testing.T) {
 	require.NoError(t, s.DeleteProject(ctx, doomed.ID))
 	assert.Equal(t, want, rowCounts(t, s))
 	require.ErrorIs(t, s.DeleteProject(ctx, doomed.ID), store.ErrNotFound)
+}
+
+// The last step of a project delete runs without foreign keys, so it must not leave a row
+// behind, and the write connection must have them again afterwards, also when the delete
+// fails.
+func TestDeleteProjectKeepsForeignKeys(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "continua.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	foreignKeys := func() (on bool) {
+		require.NoError(t, s.write.QueryRow("PRAGMA foreign_keys").Scan(&on))
+		return on
+	}
+	project, err := s.CreateProject(ctx, "p")
+	require.NoError(t, err)
+	putTrace(t, s, project.ID, "t", time.Now(), 1)
+
+	require.NoError(t, s.withWriteConn(ctx, func(conn *sql.Conn) error {
+		empty, err := s.deleteEmptyProject(ctx, conn, project.ID)
+		assert.False(t, empty, "the project has a trace")
+		return err
+	}))
+	_, err = s.GetProject(ctx, project.ID)
+	require.NoError(t, err)
+	assert.True(t, foreignKeys())
+
+	require.NoError(t, s.DeleteProject(ctx, project.ID))
+	assert.True(t, foreignKeys())
+	require.ErrorIs(t, s.DeleteProject(ctx, project.ID), store.ErrNotFound)
+	assert.True(t, foreignKeys())
+	counts := rowCounts(t, s)
+	for _, table := range []string{"projects", "sessions", "traces", "spans", "span_events", "ingest_batches", "fts_meta"} {
+		assert.Zero(t, counts[table], table)
+	}
 }

@@ -208,8 +208,9 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 
 	whereClause := strings.Join(whereClauses, " AND ")
 
-	// Count query - count distinct traces
-	countQuery := fmt.Sprintf(`SELECT COUNT(DISTINCT t.id) %s WHERE %s`, fromClause, whereClause)
+	// The only join of a table is to the session of a trace, by its primary key, so no trace
+	// has two rows here. A DISTINCT made Postgres sort them all (#319).
+	countQuery := fmt.Sprintf(`SELECT COUNT(*) %s WHERE %s`, fromClause, whereClause)
 
 	err = s.pool.QueryRow(ctx, countQuery, args...).Scan(&result.Total)
 	if err != nil {
@@ -257,7 +258,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	offsetArg := argNum + 1
 
 	selectQuery := fmt.Sprintf(`
-		SELECT DISTINCT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.user_id, t.tags, t.environment, t.release,
+		SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.user_id, t.tags, t.environment, t.release,
 		       t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.duration_ms, t.total_spans, t.total_cost,
 		       t.error_count, t.version, t.created_at, t.updated_at, t.search_vector, t.total_tokens_in, t.total_tokens_out,
 		       t.engine_run_id, t.engine_definition_name, t.engine_definition_version, t.engine_projection_state,

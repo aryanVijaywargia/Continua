@@ -413,7 +413,7 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 			wantErr: "event[0] invalid event_type: party",
 		},
 		{
-			name:    "span total_cost past NUMERIC(12,6)",
+			name:    "span total_cost past the limit",
 			req:     ingest.IngestRequest{Spans: span(func(s *ingest.SpanInput) { s.TotalCost = testutil.Ptr(1e6) })},
 			wantErr: "span[0] total_cost out of range",
 		},

@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -128,7 +129,15 @@ func TestIndexNewRowsReadsOnlyNewRows(t *testing.T) {
 	require.True(t, found)
 	query, _, _ = strings.Cut(query, ";\n")
 	// The comment of the query stands before it.
-	rows, err := db.Query("EXPLAIN QUERY PLAN " + query[strings.Index(query, "INSERT INTO"):])
+	plan := queryPlan(t, db, query[strings.Index(query, "INSERT INTO"):])
+	assert.Contains(t, plan, "SEARCH s USING INTEGER PRIMARY KEY (rowid>?)")
+	assert.Contains(t, plan, "SEARCH t USING INTEGER PRIMARY KEY (rowid>?)")
+}
+
+// queryPlan returns the steps of the plan of a query.
+func queryPlan(t *testing.T, db *sql.DB, query string) []string {
+	t.Helper()
+	rows, err := db.Query("EXPLAIN QUERY PLAN " + query)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, rows.Close()) }()
 	var plan []string
@@ -139,8 +148,34 @@ func TestIndexNewRowsReadsOnlyNewRows(t *testing.T) {
 		plan = append(plan, detail)
 	}
 	require.NoError(t, rows.Err())
-	assert.Contains(t, plan, "SEARCH s USING INTEGER PRIMARY KEY (rowid>?)")
-	assert.Contains(t, plan, "SEARCH t USING INTEGER PRIMARY KEY (rowid>?)")
+	return plan
+}
+
+// FTS5 writes its memory to the file before a rowid below the last one, so a batch of new
+// traces, whose rowids are negated, must not become a segment each (#826).
+func TestIndexNewRowsWritesOneSegment(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s, db := openStore(t, path), openFile(t, path)
+	segments := func() (n int) {
+		require.NoError(t, db.QueryRow("SELECT count(DISTINCT segid) FROM fts_meta_idx").Scan(&n))
+		return n
+	}
+	before := segments()
+	project, err := s.CreateProject(ctx, "p")
+	require.NoError(t, err)
+	require.NoError(t, s.WithTx(ctx, func(tx store.Tx) error {
+		for i := range 3 {
+			if _, err := tx.UpsertTrace(ctx, &store.UpsertTraceParams{
+				ProjectID: project.ID, TraceID: fmt.Sprintf("t-%d", i), Status: "running", StartTime: testutil.Ptr(t0Time()),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	assert.Equal(t, 1, segments()-before)
 }
 
 // openFileBefore returns a file with the migrations that come before this one.

@@ -31,8 +31,12 @@ func TestProcessBatch_OppositeOrderBatchesDoNotDeadlock(t *testing.T) {
 	span := func(traceID string) ingest.SpanInput {
 		return ingest.SpanInput{TraceID: traceID, SpanID: "span-" + uuid.NewString()[:8], Name: "op", StartTime: time.Now().UTC()}
 	}
+	// Each trace adds a key to its session, because only a change locks the session.
 	traceInSession := func(sessionID string) ingest.TraceInput {
-		return ingest.TraceInput{TraceID: "trace-" + uuid.NewString(), SessionID: &sessionID}
+		return ingest.TraceInput{
+			TraceID: "trace-" + uuid.NewString(), SessionID: &sessionID,
+			SessionContext: ingest.SessionContextInput{Metadata: map[string]any{uuid.NewString(): true}},
+		}
 	}
 	event := func(traceID string) ingest.EventInput {
 		return ingest.EventInput{TraceID: traceID, SpanID: "span-" + uuid.NewString()[:8]}
@@ -381,6 +385,44 @@ func runBatch(
 		return pid, err
 	}
 	return pid, tx.Commit(ctx)
+}
+
+// A batch whose context changes nothing in its session does not wait for another open
+// batch of that session (#315).
+func TestProcessBatch_BatchesOfOneSessionDoNotWait(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool := testutil.TestDB(t)
+	s := pg.New(pool)
+	processor := ingest.NewProcessor(s)
+	projectID := testutil.CreateTestProject(t, ctx, s.Queries())
+	batch := func(name string) *ingest.IngestRequest {
+		return &ingest.IngestRequest{Traces: []ingest.TraceInput{{
+			TraceID: "trace-" + uuid.NewString(), SessionID: testutil.Ptr("s"),
+			SessionContext: ingest.SessionContextInput{
+				Name: &name, UserID: testutil.Ptr("u"), Metadata: map[string]any{"user_name": "Ada", "tier": 1.0},
+			},
+		}}}
+	}
+	_, err := runBatch(ctx, s, processor, projectID, batch("first"), nil)
+	require.NoError(t, err)
+	rowVersion := func() (xmin string) {
+		require.NoError(t, pool.QueryRow(ctx, "SELECT xmin::text FROM sessions WHERE project_id = $1", projectID).Scan(&xmin))
+		return xmin
+	}
+	before := rowVersion()
+
+	open, err := s.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = open.Rollback(context.Background()) }()
+	_, err = processor.ProcessBatch(ctx, open, projectID, batch("first"))
+	require.NoError(t, err)
+	// The first name wins, so another one changes nothing either.
+	_, err = runBatch(ctx, s, processor, projectID, batch("second"), nil)
+	require.NoError(t, err)
+	require.NoError(t, open.Commit(ctx))
+
+	assert.Equal(t, before, rowVersion())
 }
 
 func waitForLockWait(t *testing.T, pool *pgxpool.Pool, pid int32) {

@@ -99,6 +99,7 @@ DELETE FROM ingest_batches WHERE rowid IN (
 );
 
 -- name: DeleteProject :execrows
--- The project's batches, sessions, traces, spans and events go with it, on a connection
--- with foreign_keys=ON. SQLite reads every span and event of the file to find them.
+-- On a connection with foreign_keys=ON the project's batches, sessions, traces, spans and
+-- events go with it, and SQLite reads every span and event of the file to find them. The
+-- store deletes them first and then runs it with foreign_keys=OFF.
 DELETE FROM projects WHERE id = ?;
