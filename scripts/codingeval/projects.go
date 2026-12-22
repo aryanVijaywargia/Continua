@@ -14,11 +14,24 @@ const (
 )
 
 // theProjects are those of a set. The held-back ones share nothing with the others.
-func theProjects(heldBack bool) []project {
-	if heldBack {
-		return []project{copperline(), gatesign(), yardstock(), crewhours(), chandler()}
+func theProjects(set string) []project {
+	switch set {
+	case setSecond:
+		return large(fogsignal(), pierboard(), bunkerlog(), cranebook(), keylist())
+	case setHeldBack:
+		return large(copperline(), gatesign(), yardstock(), crewhours(), chandler())
 	}
 	return []project{saltmarsh(), quaylabel(), ferrydesk(), tidetable(), cargolist()}
+}
+
+// large makes histories that nobody reads as a whole: the first one for the questions, the others
+// for a task each.
+func large(projects ...project) []project {
+	for i := range projects {
+		projects[i].spread = 4
+	}
+	projects[0].spread = 10
+	return projects
 }
 
 // same puts the same turn into each of the sessions.

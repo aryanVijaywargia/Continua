@@ -1,0 +1,3 @@
+#!/bin/sh
+# Prints the first time from $1 on when the crane is free.
+awk -v at="$1" '$1 <= at && at < $2 { print $2; found = 1; exit } END { if (!found) print at }' data/jobs.txt

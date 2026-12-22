@@ -1,0 +1,11 @@
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+
+post() { cp data/notices.txt "boards/$1.txt" && echo "post: $1 has $(grep -c . data/notices.txt) notices"; }
+
+case "${1:-} ${2:-}" in
+"check ") for t in tests/*.sh; do sh "$t" || exit 1; done ;;
+"post --all") for board in north south lock; do post "$board"; done ;;
+"post north" | "post south" | "post lock") post "$2" ;;
+*) echo "usage: ./dev check | post --all | post north|south|lock" >&2; exit 2 ;;
+esac
