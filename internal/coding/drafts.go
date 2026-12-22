@@ -60,11 +60,7 @@ func (db *DB) Draft(ctx context.Context, id string, kind DraftKind) (*Draft, err
 	if !slices.Contains(f.Drafts(), kind) {
 		return nil, ErrNotFound
 	}
-	settings, err := db.Settings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if settings.HideText || !f.HasText {
+	if f.DraftsOff != "" {
 		return nil, ErrTextMissing
 	}
 	lesson := f.lesson()

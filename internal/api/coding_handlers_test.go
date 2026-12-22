@@ -18,29 +18,29 @@ import (
 func TestCodingRoutes_WithoutTheSection(t *testing.T) {
 	router, _ := newIngestRouter(t, "")
 
-	tests := []struct{ method, target, body, code string }{
-		{http.MethodPost, "/api/coding/consent", `{"agents":["claude_code"]}`, "coding_unavailable"},
-		{http.MethodPut, "/api/coding/settings", `{"hide_text":true}`, "coding_unavailable"},
-		{http.MethodDelete, "/api/coding/data", "", "coding_unavailable"},
-		{http.MethodGet, "/api/coding/sessions", "", "coding_unavailable"},
-		{http.MethodGet, "/api/coding/sessions/s1", "", "coding_unavailable"},
-		{http.MethodDelete, "/api/coding/sessions/s1", "", "coding_unavailable"},
-		{http.MethodGet, "/api/coding/sessions/s1/steps", "", "coding_unavailable"},
-		{http.MethodGet, "/api/coding/steps/1-1/text", "", "coding_unavailable"},
-		{http.MethodGet, "/api/coding/requests/1-1/text", "", "coding_unavailable"},
-		{http.MethodGet, "/api/coding/findings", "", errNotImplemented},
-		{http.MethodGet, "/api/coding/findings/f1", "", errNotImplemented},
-		{http.MethodPut, "/api/coding/findings/f1/decision", `{"state":"applied"}`, errNotImplemented},
-		{http.MethodPut, "/api/coding/findings/f1/review", `{"verdict":"right"}`, errNotImplemented},
-		{http.MethodGet, "/api/coding/findings/f1/drafts/skill", "", errNotImplemented},
-		{http.MethodGet, "/api/coding/extensions", "", "coding_unavailable"},
-		{http.MethodGet, "/api/coding/health", "", "coding_unavailable"},
+	tests := []struct{ method, target, body string }{
+		{http.MethodPost, "/api/coding/consent", `{"agents":["claude_code"]}`},
+		{http.MethodPut, "/api/coding/settings", `{"hide_text":true}`},
+		{http.MethodDelete, "/api/coding/data", ""},
+		{http.MethodGet, "/api/coding/sessions", ""},
+		{http.MethodGet, "/api/coding/sessions/s1", ""},
+		{http.MethodDelete, "/api/coding/sessions/s1", ""},
+		{http.MethodGet, "/api/coding/sessions/s1/steps", ""},
+		{http.MethodGet, "/api/coding/steps/1-1/text", ""},
+		{http.MethodGet, "/api/coding/requests/1-1/text", ""},
+		{http.MethodGet, "/api/coding/findings", ""},
+		{http.MethodGet, "/api/coding/findings/f1", ""},
+		{http.MethodPut, "/api/coding/findings/f1/decision", `{"state":"applied"}`},
+		{http.MethodPut, "/api/coding/findings/f1/review", `{"verdict":"right"}`},
+		{http.MethodGet, "/api/coding/findings/f1/drafts/skill", ""},
+		{http.MethodGet, "/api/coding/extensions", ""},
+		{http.MethodGet, "/api/coding/health", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+tt.target, func(t *testing.T) {
 			rec := codingRequestTo(router, tt.method, tt.target, tt.body)
 			require.Equal(t, http.StatusNotImplemented, rec.Code, rec.Body.String())
-			assert.Equal(t, tt.code, decodeJSONBody[Error](t, rec).Code)
+			assert.Equal(t, "coding_unavailable", decodeJSONBody[Error](t, rec).Code)
 		})
 	}
 

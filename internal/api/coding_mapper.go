@@ -37,6 +37,10 @@ func codingFacet(value *coding.FacetValue) CodingFacetValue {
 	return CodingFacetValue{Value: value.Value, Label: present(value.Label), Count: value.Count}
 }
 
+func codingRepository(repository coding.Repository) CodingRepository {
+	return CodingRepository{Id: repository.ID, Name: repository.Name, Path: present(homePath(repository.Path))}
+}
+
 func codingTokens(tokens agentlog.Tokens) CodingTokens {
 	return CodingTokens{Input: tokens.Input, CacheWrite: tokens.CacheWrite, CacheRead: tokens.CacheRead, Output: tokens.Output}
 }
@@ -59,7 +63,7 @@ func (s *Server) codingSession(session *coding.Session) CodingSession {
 	mapped := CodingSession{
 		Id: session.ID, Agent: CodingAgentId(session.Agent), AgentVersion: present(session.AgentVersion),
 		Title: present(session.Title), Branch: present(session.Branch),
-		Repository: CodingRepository{Id: session.Repository.ID, Name: session.Repository.Name, Path: present(session.Repository.Path)},
+		Repository: codingRepository(session.Repository),
 		StartedAt:  session.StartedAt, LastActivityAt: session.LastActivity, Live: session.Live,
 		LengthMs: session.Length.Milliseconds(), Tokens: codingTokens(session.Tokens),
 		RequestCount: int(session.Requests), StepCount: int(session.Steps), SubagentCount: int(session.Subagents),

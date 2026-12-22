@@ -10979,19 +10979,23 @@ components:
           type: array
           description: The newest sessions that used the command, the oldest first
           items:
-            type: object
-            required: [session_id, at, failed]
-            properties:
-              session_id:
-                type: string
-              at:
-                type: string
-                format: date-time
-              failed:
-                type: integer
+            $ref: '#/components/schemas/CodingSessionUse'
         sessions_since:
           type: integer
           description: How many sessions used the command after the last failure
+
+    CodingSessionUse:
+      type: object
+      required: [session_id, at, failed]
+      properties:
+        session_id:
+          type: string
+        at:
+          type: string
+          format: date-time
+        failed:
+          type: integer
+          description: How many times the command failed in the session
 
     CodingReview:
       type: object
@@ -11037,15 +11041,18 @@ components:
             A skill is one `SKILL.md`. An eval is a task folder of Harbor. What the history does
             not say has the words `FILL IN`.
           items:
-            type: object
-            required: [path, text]
-            properties:
-              path:
-                type: string
-                description: The path in the folder
-              text:
-                type: string
-                description: Private text
+            $ref: '#/components/schemas/CodingDraftFile'
+
+    CodingDraftFile:
+      type: object
+      required: [path, text]
+      properties:
+        path:
+          type: string
+          description: The path in the folder
+        text:
+          type: string
+          description: Private text
 
     CodingChange:
       type: object

@@ -5913,14 +5913,16 @@ export interface components {
             /** @description How many times it failed */
             failed: number;
             /** @description The newest sessions that used the command, the oldest first */
-            sessions: {
-                session_id: string;
-                /** Format: date-time */
-                at: string;
-                failed: number;
-            }[];
+            sessions: components["schemas"]["CodingSessionUse"][];
             /** @description How many sessions used the command after the last failure */
             sessions_since: number;
+        };
+        CodingSessionUse: {
+            session_id: string;
+            /** Format: date-time */
+            at: string;
+            /** @description How many times the command failed in the session */
+            failed: number;
         };
         CodingReview: {
             /** @enum {string} */
@@ -5946,12 +5948,13 @@ export interface components {
             /** @description A skill is one `SKILL.md`. An eval is a task folder of Harbor. What the history does
              *     not say has the words `FILL IN`.
              *      */
-            files: {
-                /** @description The path in the folder */
-                path: string;
-                /** @description Private text */
-                text: string;
-            }[];
+            files: components["schemas"]["CodingDraftFile"][];
+        };
+        CodingDraftFile: {
+            /** @description The path in the folder */
+            path: string;
+            /** @description Private text */
+            text: string;
         };
         CodingChange: {
             /** @description The exact text for the user to copy */

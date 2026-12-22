@@ -1780,17 +1780,20 @@ type CodingDecisionRequestState string
 type CodingDraft struct {
 	// Files A skill is one `SKILL.md`. An eval is a task folder of Harbor. What the history does
 	// not say has the words `FILL IN`.
-	Files []struct {
-		// Path The path in the folder
-		Path string `json:"path"`
-
-		// Text Private text
-		Text string `json:"text"`
-	} `json:"files"`
+	Files []CodingDraftFile `json:"files"`
 
 	// Folder Where the files belong in the repository
 	Folder string          `json:"folder"`
 	Kind   CodingDraftKind `json:"kind"`
+}
+
+// CodingDraftFile defines model for CodingDraftFile.
+type CodingDraftFile struct {
+	// Path The path in the folder
+	Path string `json:"path"`
+
+	// Text Private text
+	Text string `json:"text"`
 }
 
 // CodingDraftKind defines model for CodingDraftKind.
@@ -2014,11 +2017,7 @@ type CodingNotSeenAgain struct {
 	Failed int `json:"failed"`
 
 	// Sessions The newest sessions that used the command, the oldest first
-	Sessions []struct {
-		At        time.Time `json:"at"`
-		Failed    int       `json:"failed"`
-		SessionId string    `json:"session_id"`
-	} `json:"sessions"`
+	Sessions []CodingSessionUse `json:"sessions"`
 
 	// SessionsSince How many sessions used the command after the last failure
 	SessionsSince int `json:"sessions_since"`
@@ -2222,6 +2221,15 @@ type CodingSessionList struct {
 
 	// Total How many sessions match the filters
 	Total int `json:"total"`
+}
+
+// CodingSessionUse defines model for CodingSessionUse.
+type CodingSessionUse struct {
+	At time.Time `json:"at"`
+
+	// Failed How many times the command failed in the session
+	Failed    int    `json:"failed"`
+	SessionId string `json:"session_id"`
 }
 
 // CodingSettings Private text is every prompt, answer, command, path and result, and what is made of

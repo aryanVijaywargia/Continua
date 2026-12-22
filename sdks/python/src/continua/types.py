@@ -3065,20 +3065,11 @@ class CodingRepeated(BaseModel):
     times: int
 
 
-class Session1(BaseModel):
+class CodingSessionUse(BaseModel):
     session_id: str
     at: AwareDatetime
-    failed: int
-
-
-class CodingNotSeenAgain(BaseModel):
-    command: str = Field(..., description="Private text")
-    failed: int = Field(..., description="How many times it failed")
-    sessions: list[Session1] = Field(
-        ..., description="The newest sessions that used the command, the oldest first"
-    )
-    sessions_since: int = Field(
-        ..., description="How many sessions used the command after the last failure"
+    failed: int = Field(
+        ..., description="How many times the command failed in the session"
     )
 
 
@@ -3114,18 +3105,9 @@ class CodingDraftKind(Enum):
     eval = "eval"
 
 
-class File(BaseModel):
+class CodingDraftFile(BaseModel):
     path: str = Field(..., description="The path in the folder")
     text: str = Field(..., description="Private text")
-
-
-class CodingDraft(BaseModel):
-    kind: CodingDraftKind
-    folder: str = Field(..., description="Where the files belong in the repository")
-    files: list[File] = Field(
-        ...,
-        description="A skill is one `SKILL.md`. An eval is a task folder of Harbor. What the history does\nnot say has the words `FILL IN`.\n",
-    )
 
 
 class CodingChange(BaseModel):
@@ -4106,6 +4088,26 @@ class CodingStepList(BaseModel):
     )
     next_after: int | None = Field(
         None, description="The `after` of the next page. Absent on the last page."
+    )
+
+
+class CodingNotSeenAgain(BaseModel):
+    command: str = Field(..., description="Private text")
+    failed: int = Field(..., description="How many times it failed")
+    sessions: list[CodingSessionUse] = Field(
+        ..., description="The newest sessions that used the command, the oldest first"
+    )
+    sessions_since: int = Field(
+        ..., description="How many sessions used the command after the last failure"
+    )
+
+
+class CodingDraft(BaseModel):
+    kind: CodingDraftKind
+    folder: str = Field(..., description="Where the files belong in the repository")
+    files: list[CodingDraftFile] = Field(
+        ...,
+        description="A skill is one `SKILL.md`. An eval is a task folder of Harbor. What the history does\nnot say has the words `FILL IN`.\n",
     )
 
 

@@ -1,0 +1,200 @@
+package api
+
+import (
+	"net/http"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding"
+)
+
+const (
+	defaultCodingCases = 50
+	maxCodingCases     = 200
+	maxCodingReason    = 500
+	maxCodingSkill     = 64
+)
+
+var codingSkillName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// codingInstructionFiles are the files in which each agent looks for instructions.
+var codingInstructionFiles = map[agentlog.Agent]string{
+	agentlog.ClaudeCode: "CLAUDE.md", "codex": "AGENTS.md", "gemini_cli": "GEMINI.md",
+}
+
+// ListCodingFindings handles GET /api/coding/findings.
+func (s *Server) ListCodingFindings(w http.ResponseWriter, r *http.Request) {
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		findings, err := db.Findings(r.Context())
+		return CodingFindingList{Findings: mapAll(findings, codingFinding)}, err
+	})
+}
+
+// GetCodingFinding handles GET /api/coding/findings/{id}.
+func (s *Server) GetCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId, params GetCodingFindingParams) {
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		finding, err := db.Finding(r.Context(), id)
+		if err != nil {
+			return nil, err
+		}
+		cases, total, err := db.Cases(r.Context(), finding,
+			int(normalizeLimit(params.Limit, defaultCodingCases, maxCodingCases)), max(0, valueOf(params.Offset)))
+		return CodingFindingDetail{Finding: codingFinding(finding), Cases: mapAll(cases, codingCase), CaseTotal: total}, err
+	})
+}
+
+// DecideCodingFinding handles PUT /api/coding/findings/{id}/decision.
+func (s *Server) DecideCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId) {
+	var body CodingDecisionRequest
+	if !decodeJSONRequest(w, r, &body) {
+		return
+	}
+	decision := &coding.Decision{State: coding.DecisionState(body.State), Skill: valueOf(body.Skill)}
+	var ok bool
+	switch decision.State {
+	case coding.DecisionOpen, coding.DecisionApplied, coding.DecisionRejected:
+		decision.Reason, ok = codingReason(w, body.Reason, decision.State == coding.DecisionRejected)
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "state is open, applied or rejected.")
+	}
+	if !ok {
+		return
+	}
+	if decision.Skill != "" &&
+		(decision.State != coding.DecisionApplied || len(decision.Skill) > maxCodingSkill || !codingSkillName.MatchString(decision.Skill)) {
+		writeError(w, http.StatusBadRequest, "invalid_request",
+			"skill goes with applied. It has small letters, digits and hyphens, at most 64 of them.")
+		return
+	}
+	s.readCoding(w, func(db *coding.DB) (any, error) { return codingAnswered(db.Decide(r.Context(), id, decision)) })
+}
+
+// ReviewCodingFinding handles PUT /api/coding/findings/{id}/review.
+func (s *Server) ReviewCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId) {
+	var body CodingReviewRequest
+	if !decodeJSONRequest(w, r, &body) {
+		return
+	}
+	review := coding.Review{Verdict: string(body.Verdict)}
+	var ok bool
+	switch body.Verdict {
+	case "none":
+		review.Verdict, ok = "", true
+	case "right", "wrong":
+		review.Reason, ok = codingReason(w, body.Reason, review.Verdict == "wrong")
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "verdict is none, right or wrong.")
+	}
+	if !ok {
+		return
+	}
+	s.readCoding(w, func(db *coding.DB) (any, error) { return codingAnswered(db.Review(r.Context(), id, review)) })
+}
+
+func codingAnswered(finding *coding.Finding, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	return codingFinding(finding), nil
+}
+
+// codingReason checks what the user wrote, or writes why it cannot stay.
+func codingReason(w http.ResponseWriter, text *string, needed bool) (reason string, ok bool) {
+	reason = strings.TrimSpace(valueOf(text))
+	switch {
+	case reason == "" && needed:
+		writeError(w, http.StatusBadRequest, "invalid_request", "This needs a reason.")
+	case utf8.RuneCountInString(reason) > maxCodingReason:
+		writeError(w, http.StatusBadRequest, "invalid_request", "The reason has more than 500 characters.")
+	default:
+		return reason, true
+	}
+	return "", false
+}
+
+// GetCodingDraft handles GET /api/coding/findings/{id}/drafts/{kind}.
+func (s *Server) GetCodingDraft(w http.ResponseWriter, r *http.Request, id CodingFindingId, kind CodingDraftKind) {
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		draft, err := db.Draft(r.Context(), id, coding.DraftKind(kind))
+		if err != nil {
+			return nil, err
+		}
+		answer := CodingDraft{Kind: kind, Folder: draft.Folder}
+		for _, file := range draft.Files {
+			answer.Files = append(answer.Files, CodingDraftFile{Path: file.Path, Text: file.Text})
+		}
+		return answer, nil
+	})
+}
+
+func codingFinding(f *coding.Finding) CodingFinding {
+	mapped := CodingFinding{
+		Id: f.ID, Kind: CodingFindingKind(f.Kind), Trial: f.Trial, Agent: CodingAgentId(f.Agent), Repository: codingRepository(f.Repository),
+		SessionCount: f.Sessions, FirstSeenAt: f.FirstSeen, LastSeenAt: f.LastSeen,
+		DraftsOff: present(CodingFindingDraftsOff(f.DraftsOff)),
+		Decision: CodingDecision{
+			State: CodingDecisionState(f.Decision.State), Reason: present(f.Decision.Reason), Skill: present(f.Decision.Skill),
+			DecidedAt: present(f.Decision.At),
+		},
+	}
+	for _, kind := range f.Drafts() {
+		mapped.Drafts = append(mapped.Drafts, CodingDraftKind(kind))
+	}
+	if f.Review.Verdict != "" {
+		mapped.Review = &CodingReview{Verdict: CodingReviewVerdict(f.Review.Verdict), Reason: present(f.Review.Reason)}
+	}
+	if f.Change != "" {
+		mapped.Change = &CodingChange{Text: f.Change, PutIn: codingInstructionFiles[f.Agent]}
+	}
+	if c := f.Comparison; c != nil {
+		mapped.Comparison = &CodingComparison{
+			Result: CodingComparisonResult(c.Result), Before: codingCheckCount(c.Before), After: codingCheckCount(c.After),
+		}
+	}
+	if since := f.Since; since != nil {
+		mapped.SinceChange = &CodingSinceChange{Sessions: since.Sessions, SessionsAgain: since.Again, SessionsWithSkill: since.WithSkill}
+	}
+	codingNumbers(&mapped, f)
+	return mapped
+}
+
+// codingNumbers sets the object of the finding's kind.
+func codingNumbers(mapped *CodingFinding, f *coding.Finding) {
+	switch {
+	case f.Unmarked != nil:
+		mapped.UnmarkedFailures = &CodingUnmarkedFailures{
+			Check: f.Unmarked.Check, Failed: f.Unmarked.Failed, Unmarked: f.Unmarked.Unmarked, FeedsPipe: f.Unmarked.FeedsPipe,
+		}
+	case f.WorkedInstead != nil:
+		mapped.WorkedInstead = &CodingWorkedInstead{
+			FailedCommand: f.WorkedInstead.Failed, FailedSessions: f.WorkedInstead.FailedSessions,
+			WorkedCommand: f.WorkedInstead.Worked, WorkedSessions: f.WorkedInstead.WorkedSessions, Within: f.WorkedInstead.Within,
+		}
+	case f.Repeated != nil:
+		mapped.Repeated = &CodingRepeated{Request: present(f.Repeated.Request), Times: f.Repeated.Times}
+		if len(f.Repeated.Commands) > 0 {
+			mapped.Repeated.Commands = &f.Repeated.Commands
+		}
+	case f.NotSeenAgain != nil:
+		quiet := &CodingNotSeenAgain{
+			Command: f.NotSeenAgain.Command, Failed: f.NotSeenAgain.Failed, SessionsSince: f.NotSeenAgain.SessionsSince,
+		}
+		for _, use := range f.NotSeenAgain.Sessions {
+			quiet.Sessions = append(quiet.Sessions, CodingSessionUse{SessionId: use.SessionID, At: use.At, Failed: use.Failed})
+		}
+		mapped.NotSeenAgain = quiet
+	}
+}
+
+func codingCheckCount(count coding.CheckCount) CodingCheckCount {
+	return CodingCheckCount{Failed: count.Failed, Unmarked: count.Unmarked, Understood: count.Understood, Unknown: count.Unknown}
+}
+
+func codingCase(c *coding.Case) CodingFindingCase {
+	return CodingFindingCase{
+		Step: *codingStepRef(&c.Step), SessionTitle: present(c.SessionTitle), At: c.At, Command: present(c.Command),
+		Evidence: present(c.Evidence), FeedsPipe: c.FeedsPipe, AfterChange: c.AfterChange,
+	}
+}

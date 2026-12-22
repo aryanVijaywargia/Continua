@@ -160,7 +160,7 @@ const missingScript = "ERR_PNPM_NO_SCRIPT  Missing script: test:web"
 func TestFindings_WorkedInstead(t *testing.T) {
 	const worked = "pnpm --filter web check"
 	db := openTestDB(t)
-	storeAll(t, db, append(quietDays(8),
+	storeAll(t, db, append(quietDays(),
 		failThen(9, missingScript, agentlog.Failed, "ls", worked),
 		failThen(8, missingScript, agentlog.Failed, worked),
 		failThen(7, missingScript, agentlog.Failed, "ls", "pwd", worked),
@@ -176,8 +176,8 @@ func TestFindings_WorkedInstead(t *testing.T) {
 }
 
 // quietDays returns sessions that only look around.
-func quietDays(count int) (histories []*history) {
-	for i := range count {
+func quietDays() (histories []*history) {
+	for i := range 8 {
 		histories = append(histories, day(10+i, "y").sh("ls", "", agentlog.OK))
 	}
 	return histories
@@ -187,7 +187,7 @@ func quietDays(count int) (histories []*history) {
 // command that follows everything has nothing to do with the failure.
 func TestFindings_NoWorkedInstead(t *testing.T) {
 	three := func(output string, mark agentlog.Mark, then string) []*history {
-		return append(quietDays(8), failThen(9, output, mark, then), failThen(8, output, mark, then), failThen(7, output, mark, then))
+		return append(quietDays(), failThen(9, output, mark, then), failThen(8, output, mark, then), failThen(7, output, mark, then))
 	}
 	for name, histories := range map[string][]*history{
 		"a hook block":          three(missingScript, agentlog.HookBlocked, "bash test.sh"),
@@ -196,14 +196,14 @@ func TestFindings_NoWorkedInstead(t *testing.T) {
 		"an unknown error":      three("something else", agentlog.Failed, "bash test.sh"),
 		"the same command":      three(missingScript, agentlog.Failed, "pnpm run test:web"),
 		"a command of everyone": three(missingScript, agentlog.Failed, "ls"),
-		"two sessions": append(quietDays(8), failThen(9, missingScript, agentlog.Failed, "bash test.sh"),
+		"two sessions": append(quietDays(), failThen(9, missingScript, agentlog.Failed, "bash test.sh"),
 			failThen(8, missingScript, agentlog.Failed, "bash test.sh")),
-		"in under half of them": append(quietDays(8),
+		"in under half of them": append(quietDays(),
 			failThen(46, missingScript, agentlog.Failed), failThen(45, missingScript, agentlog.Failed),
 			failThen(44, missingScript, agentlog.Failed), failThen(43, missingScript, agentlog.Failed),
 			failThen(9, missingScript, agentlog.Failed, "bash test.sh"), failThen(8, missingScript, agentlog.Failed, "bash test.sh"),
 			failThen(7, missingScript, agentlog.Failed, "bash test.sh")),
-		"a failed check": append(quietDays(8),
+		"a failed check": append(quietDays(),
 			day(9, "x").sh("go test ./cart", failOutput, agentlog.Failed).sh("bash test.sh", "", agentlog.OK),
 			day(8, "x").sh("go test ./cart", failOutput, agentlog.Failed).sh("bash test.sh", "", agentlog.OK),
 			day(7, "x").sh("go test ./cart", failOutput, agentlog.Failed).sh("bash test.sh", "", agentlog.OK)),
@@ -218,13 +218,13 @@ func TestFindings_NoWorkedInstead(t *testing.T) {
 
 func TestFindings_OneDayIsNoFinding(t *testing.T) {
 	db := openTestDB(t)
-	histories := []*history{}
+	histories := quietDays()
 	for i := range 3 {
-		h := failThen(9, missingScript, agentlog.Failed, "bash test.sh")
-		h.Batch.Requests[0].CopyKey += fmt.Sprint(i) // Not a copy of the others.
-		histories = append(histories, h)
+		h := day(9, "x")
+		h.at = h.at.Add(time.Duration(i) * time.Hour) // The commands are no copies of each other.
+		histories = append(histories, h.answer(1).sh("pnpm run test:web", missingScript, agentlog.Failed).sh("bash test.sh", "", agentlog.OK))
 	}
-	storeAll(t, db, append(histories, day(5, "y"), day(4, "y"), day(3, "y"))...)
+	storeAll(t, db, histories...)
 	assert.Empty(t, findingsOf(t, db, FindingWorkedInstead))
 }
 
@@ -327,7 +327,7 @@ func TestFindings_CountSessionsOnce(t *testing.T) {
 	const worked = "pnpm --filter web check"
 	db := openTestDB(t)
 	first := failThen(9, missingScript, agentlog.Failed, worked)
-	storeAll(t, db, append(quietDays(8), first, failThen(8, missingScript, agentlog.Failed, worked))...)
+	storeAll(t, db, append(quietDays(), first, failThen(8, missingScript, agentlog.Failed, worked))...)
 	store(t, db, mainFile("copy"), &first.Batch)
 	store(t, db, subagentFile("s9"), &failThen(7, missingScript, agentlog.Failed, worked).Batch)
 	assert.Empty(t, findingsOf(t, db, FindingWorkedInstead), "it failed in 2 sessions")
@@ -371,7 +371,7 @@ func TestFindings_Answers(t *testing.T) {
 	assert.Equal(t, Decision{State: DecisionOpen}, f.Decision)
 	assert.Empty(t, findingsOf(t, db, FindingWorkedInstead), "the other command is now as common in all sessions")
 	store(t, db, mainFile("quiet"), &day(20, "y").Batch)
-	for i, h := range quietDays(8) {
+	for i, h := range quietDays() {
 		store(t, db, mainFile(fmt.Sprintf("quiet%d", i)), &h.Batch)
 	}
 	assert.Equal(t, 4, theFinding(t, db, FindingWorkedInstead).WorkedInstead.FailedSessions)
@@ -456,7 +456,7 @@ func TestDraft_NeedsText(t *testing.T) {
 	require.NoError(t, db.ChangeSettings(ctx, SettingsChange{HideText: ptr(true)}))
 	hidden := theFinding(t, db, FindingUnmarked)
 	assert.Equal(t, f.Unmarked, hidden.Unmarked)
-	assert.False(t, hidden.HasText)
+	assert.Equal(t, "text_hidden", hidden.DraftsOff)
 	_, err = db.Draft(ctx, f.ID, SkillDraft)
 	require.ErrorIs(t, err, ErrTextMissing)
 }

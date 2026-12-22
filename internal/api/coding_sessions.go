@@ -45,7 +45,9 @@ func writeCodingError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "coding_consent_needed",
 			"Continua may not read the session histories of your coding agents yet.")
 	case errors.Is(err, coding.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "Continua has no such session, step or request.")
+		writeError(w, http.StatusNotFound, "not_found", "Continua has no such session, step, request or finding.")
+	case errors.Is(err, coding.ErrTextMissing):
+		writeError(w, http.StatusConflict, "coding_text_missing", "Continua has no text of these sessions any more.")
 	default:
 		slog.Error("coding_request_failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read the sessions of your coding agents")

@@ -102,8 +102,8 @@ type Finding struct {
 	// WorkedInstead or Repeated.
 	Comparison *Comparison
 	Since      *SinceChange
-	// HasText is false when no case has its command any more.
-	HasText bool
+	// DraftsOff says why no draft can be written, as in the contract, or is "".
+	DraftsOff string
 
 	// cases has the newest first.
 	cases []*run
@@ -237,6 +237,10 @@ func (db *DB) Findings(ctx context.Context) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
+	settings, err := db.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var findings []Finding
 	for _, g := range groups {
 		findings = append(findings, g.unmarkedFailures()...)
@@ -245,6 +249,9 @@ func (db *DB) Findings(ctx context.Context) ([]Finding, error) {
 	}
 	for i := range findings {
 		findings[i].Trial = trial[findings[i].Kind]
+		if settings.HideText {
+			findings[i].DraftsOff = "text_hidden"
+		}
 	}
 	slices.SortStableFunc(findings, func(a, b Finding) int {
 		closed := func(f *Finding) int { return int(flag(f.Decision.State != DecisionOpen)) }
@@ -418,7 +425,9 @@ func (f *Finding) setCases(cases []*run) {
 	slices.SortStableFunc(f.cases, func(a, b *run) int { return b.at.Compare(a.at) })
 	f.Sessions = len(sessionsOf(cases))
 	f.FirstSeen, f.LastSeen = f.cases[len(f.cases)-1].at, f.cases[0].at
-	f.HasText = slices.ContainsFunc(f.cases, func(r *run) bool { return r.text != "" })
+	if !slices.ContainsFunc(f.cases, func(r *run) bool { return r.text != "" }) {
+		f.DraftsOff = "text_deleted"
+	}
 }
 
 func (g *group) sinceChange(f *Finding, chances map[*Session]bool, again []*run) {
