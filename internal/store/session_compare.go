@@ -499,7 +499,9 @@ func (b *sessionComparisonBuilder) groupHeuristicCandidates(
 	bySpanID map[string]*sessionCompareSpanRecord,
 ) map[sessionCompareHeuristicKey][]*sessionCompareSpanRecord {
 	groups := make(map[sessionCompareHeuristicKey][]*sessionCompareSpanRecord)
-	scopeOrdinals := make(map[string]int)
+	// Ordinal counts the spans of one name and kind, so that a step that only one trace
+	// has does not move the steps after it.
+	ordinals := make(map[sessionCompareHeuristicKey]int)
 
 	for _, span := range spans {
 		scope, eligible := span.heuristicScope(bySpanID)
@@ -507,19 +509,15 @@ func (b *sessionComparisonBuilder) groupHeuristicCandidates(
 			continue
 		}
 
-		ordinal := scopeOrdinals[scope]
-		scopeOrdinals[scope] = ordinal + 1
+		key := sessionCompareHeuristicKey{Scope: scope, Name: span.normalizedName, Kind: span.rawKind}
+		ordinal := ordinals[key]
+		ordinals[key] = ordinal + 1
 
 		if span.matched != nil {
 			continue
 		}
 
-		key := sessionCompareHeuristicKey{
-			Scope:   scope,
-			Name:    span.normalizedName,
-			Kind:    span.rawKind,
-			Ordinal: ordinal,
-		}
+		key.Ordinal = ordinal
 		groups[key] = append(groups[key], span)
 	}
 

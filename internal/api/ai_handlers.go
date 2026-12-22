@@ -157,6 +157,8 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "ai_not_configured", err.Error())
 	case errors.As(err, new(*ai.ConsentError)):
 		writeError(w, http.StatusConflict, "consent_required", err.Error())
+	case errors.Is(err, ai.ErrPlanLimit):
+		writeError(w, http.StatusTooManyRequests, "plan_limit", err.Error())
 	case errors.Is(err, ai.ErrProvider):
 		writeError(w, http.StatusBadGateway, "provider_error", err.Error())
 	case errors.Is(err, ai.ErrSemanticOff):

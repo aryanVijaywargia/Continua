@@ -6,6 +6,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -515,6 +517,253 @@ func (a *stuckAgent) Close() error {
 	return nil
 }
 
+// A client can stop to wait for a call and not say so, and its model makes the call again. The
+// shim sends no call upstream while an equal one has no answer, and no call gets the answer of
+// another one in silence (#780).
+func TestAnEqualCallBeforeTheAnswer(t *testing.T) {
+	const ping = `{"jsonrpc":"2.0","id":9,"method":"ping"}`
+	// start returns a shim whose MCP server holds each tools/call until release is closed.
+	start := func(t *testing.T, configure ...func(*Config)) (f *fakeContinua, server *mcpServer, s *scene, release chan struct{}) {
+		f, release = newFakeContinua(t), make(chan struct{})
+		server = newMCPServer(t, func(w http.ResponseWriter, r *http.Request, m *message) {
+			if m.method == methodToolsCall {
+				select {
+				case <-release:
+				case <-r.Context().Done():
+				}
+			}
+			answerJSON(w, m, doneResult)
+		}, nil)
+		return f, server, startShim(t, f, server.URL, configure...), release
+	}
+	running := func(t *testing.T, server *mcpServer, n int) {
+		t.Helper()
+		require.Eventually(t, func() bool { return len(server.received(methodToolsCall)) == n }, testTimeout, time.Millisecond)
+	}
+	const before = "This call did not run: when you made it, an equal call had no answer yet"
+
+	t.Run("the first call ends in time", func(t *testing.T) {
+		t.Parallel()
+		f, server, s, release := start(t)
+		s.call(1)
+		running(t, server, 1)
+		s.call(2)
+		s.call(3)
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next(), "the shim has the calls")
+		close(release)
+		assert.Equal(t, doneLine(1), s.next())
+		for range 2 {
+			line := s.next()
+			assert.Contains(t, line, before)
+			assert.Contains(t, line, "It went to the MCP server once, and is step 1 of run "+f.run.String())
+			assert.Contains(t, line, `The answer of the first call: {\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}`)
+			assert.Contains(t, line, `"isError":true`)
+		}
+		assert.Len(t, f.sent("begin"), 1)
+		assert.False(t, *requireSent[completeRequest](t, f, "complete", 1).Undelivered)
+		s.call(4)
+		assert.Equal(t, doneLine(4), s.next(), "a call after the answer runs")
+		s.call(5)
+		assert.Equal(t, doneLine(5), s.next())
+		assert.Len(t, server.received(methodToolsCall), 3)
+	})
+	t.Run("the first call does not end in time", func(t *testing.T) {
+		t.Parallel()
+		f, server, s, release := start(t, func(cfg *Config) { cfg.BeginWait = 200 * time.Millisecond })
+		s.call(1)
+		running(t, server, 1)
+		s.call(2)
+		text := s.nextToolError(2)
+		assert.Contains(t, text, before)
+		assert.Contains(t, text, "The first call has not ended")
+		close(release)
+		assert.Equal(t, doneLine(1), s.next())
+		assert.True(t, *requireSent[completeRequest](t, f, "complete", 1).Undelivered, "continua gives the result to the next equal call")
+		assert.Len(t, f.sent("begin"), 1)
+	})
+	t.Run("the agent cancels the first call", func(t *testing.T) {
+		t.Parallel()
+		f, server, s, _ := start(t)
+		s.call(1)
+		running(t, server, 1)
+		s.call(2)
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		s.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
+		requireSent[beginRequest](t, f, "begin", 2) // continua decides about the next call
+		ends := f.sent("complete")
+		require.NotEmpty(t, ends, "continua has the end of the first call before")
+		assert.Contains(t, string(ends[0].body), `"outcome_unknown":true`)
+	})
+	t.Run("the agent cancels the call that waits", func(t *testing.T) {
+		t.Parallel()
+		f, _, s, release := start(t)
+		s.call(1)
+		s.call(2)
+		s.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}`)
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		close(release)
+		assert.Equal(t, doneLine(1), s.next(), "the cancelled call has no answer")
+		s.end()
+		assert.Len(t, f.sent("begin"), 1)
+	})
+	t.Run("the first call gets a recorded result", func(t *testing.T) {
+		t.Parallel()
+		f, server := newFakeContinua(t), newDoneServer(t)
+		held, release := make(chan struct{}), make(chan struct{})
+		f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+			if op != "begin" {
+				return false
+			}
+			close(held)
+			<-release
+			_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":1,"action":"replay","result":%s}`, f.run, doneResult)
+			return true
+		}
+		s := startShim(t, f, server.URL)
+		s.call(1)
+		<-held
+		s.call(2)
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		close(release)
+		assert.Equal(t, doneLine(1), s.next())
+		assert.Contains(t, s.nextToolError(2), `The answer of the first call: `+doneResult)
+		assert.Empty(t, server.received(methodToolsCall))
+	})
+	// The next equal call cannot get a result that continua does not have (FailOpen), so the text
+	// must not ask the model to make it.
+	t.Run("the first call has no record", func(t *testing.T) {
+		t.Parallel()
+		gone := httptest.NewServer(http.NotFoundHandler())
+		gone.Close()
+		_, server, s, release := start(t, func(cfg *Config) {
+			cfg.FailOpen, cfg.Endpoint, cfg.BeginWait = true, gone.URL, 300*time.Millisecond
+		})
+		s.call(1)
+		running(t, server, 1)
+		s.call(2)
+		text := s.nextToolError(2)
+		assert.Contains(t, text, "The first call has not ended")
+		assert.Contains(t, text, "Continua has no record of the first call, so the same call made again runs again. Do not make it again")
+		assert.Contains(t, text, "ask the user")
+		assert.NotContains(t, text, "you get its result")
+		s.call(3)
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		close(release)
+		assert.Equal(t, doneLine(1), s.next())
+		text = s.nextToolError(3)
+		assert.Contains(t, text, "It went to the MCP server once, and Continua has no record of it.")
+		assert.Contains(t, text, "The answer of the first call: "+doneResult)
+		assert.Len(t, server.received(methodToolsCall), 1)
+	})
+	t.Run("the first call has no answer to its begin", func(t *testing.T) {
+		t.Parallel()
+		for failOpen, want := range map[bool]string{
+			false: "Make the same call again later: after the end of the first call, you get its result.",
+			true:  "Continua may get no record of the first call, and then the same call made again runs again. Do not make it again",
+		} {
+			c := &call{ended: make(chan struct{})}
+			assert.Contains(t, c.denyEqual(failOpen), want)
+			assert.True(t, c.wasRepeated())
+		}
+	})
+	t.Run("the first call does not run", func(t *testing.T) {
+		t.Parallel()
+		down := httptest.NewServer(http.NotFoundHandler())
+		down.Close()
+		for name, tt := range map[string]struct{ server, begin, want string }{
+			"it does not reach the server": {down.URL, `{"run_id":%q,"seq":1,"action":"execute"}`, "it did not reach the MCP server"},
+			"continua denies it":           {newDoneServer(t).URL, `{"run_id":%q,"seq":1,"action":"deny","reason":"Not now."}`, "Not now."},
+			"it waits on a gate":           {newDoneServer(t).URL, `{"run_id":%q,"seq":1,"action":"wait"}`, "It waits for a decision"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				f, held, release := newFakeContinua(t), make(chan struct{}), make(chan struct{})
+				f.answer = func(op string, _ int, w http.ResponseWriter) bool {
+					if op != "begin" {
+						return false
+					}
+					close(held)
+					<-release
+					_, _ = fmt.Fprintf(w, tt.begin, f.run)
+					return true
+				}
+				s := startShim(t, f, tt.server)
+				s.call(1)
+				<-held
+				s.call(2)
+				s.send(ping)
+				assert.Contains(t, s.next(), `"id":9`, "the shim has the call")
+				close(release)
+				assert.Contains(t, s.nextToolError(1), tt.want)
+				text := s.nextToolError(2)
+				assert.Contains(t, text, "The first call has ended and did not run. Do what its answer says: ")
+				assert.Contains(t, text, tt.want)
+				assert.NotContains(t, text, "went to the MCP server")
+				assert.NotContains(t, text, "second time")
+				assert.Len(t, f.sent("begin"), 1)
+			})
+		}
+	})
+	t.Run("the session ends", func(t *testing.T) {
+		t.Parallel()
+		f, server, s, release := start(t)
+		s.call(1)
+		running(t, server, 1)
+		s.call(2)
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		require.NoError(t, s.in.Close())
+		assert.Equal(t, "This call did not run, because the agent ended first.", s.nextToolError(2))
+		close(release)
+		assert.Equal(t, doneLine(1), s.next())
+		<-s.ended
+		assert.True(t, *requireSent[completeRequest](t, f, "complete", 1).Undelivered)
+		assert.Len(t, f.sent("begin"), 1)
+		assert.Len(t, server.received(methodToolsCall), 1)
+	})
+	t.Run("reads at the same time", func(t *testing.T) {
+		t.Parallel()
+		_, server, s, release := start(t)
+		for id, path := range []string{"a", "b", "a"} {
+			s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"read_file","arguments":{"path":%q}}}`, id, path))
+		}
+		running(t, server, 2) // a and b
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		close(release)
+		answers := []string{s.next(), s.next(), s.next()}
+		assert.Contains(t, answers, doneLine(0))
+		assert.Contains(t, answers, doneLine(1))
+		denied := slices.IndexFunc(answers, func(line string) bool { return strings.Contains(line, before) })
+		require.GreaterOrEqual(t, denied, 0, "the shim does not know a read, so the equal one does not run")
+		assert.Contains(t, answers[denied], "done", "it has the answer of the first one")
+		assert.Len(t, server.received(methodToolsCall), 2)
+	})
+	t.Run("the calls name two runs", func(t *testing.T) {
+		t.Parallel()
+		_, server, s, release := start(t)
+		for id := 1; id <= 2; id++ {
+			s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"write","arguments":{"n":1},"_meta":{"baggage":"continua.run=%s"}}}`, id, uuid.New()))
+		}
+		running(t, server, 2)
+		close(release)
+		s.next()
+		s.next()
+	})
+	t.Run("a long answer is cut off", func(t *testing.T) {
+		t.Parallel()
+		c := &call{source: fromRecord, answer: []byte(`{"jsonrpc":"2.0","id":1,"result":"` + strings.Repeat("é", maxShownAnswer) + `"}`)}
+		text := c.denyEqual(false)
+		assert.True(t, strings.HasSuffix(text, "é (cut off)"), "%q", text[len(text)-20:])
+		assert.Less(t, len(text), maxShownAnswer+500)
+	})
+}
+
 // An id is the same request in another notation: some MCP servers decode and encode it.
 func TestIDsCompareByValue(t *testing.T) {
 	answers := map[string]string{"1.0": "1", "1e2": "100", "7": "7.0", `"\u00e9"`: `"é"`}
@@ -872,8 +1121,9 @@ func TestTheAgentEndsDuringACall(t *testing.T) {
 	s := startShim(t, f, server.URL)
 	s.call(1)
 	require.Eventually(t, func() bool { return len(server.received(methodToolsCall)) == 1 }, testTimeout, time.Millisecond)
-	s.call(2)
-	s.call(3)
+	for id := 2; id <= 3; id++ {
+		s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"write","arguments":{"n":%d}}}`, id, id))
+	}
 	<-begun
 	require.NoError(t, s.in.Close())
 	select {

@@ -27,6 +27,7 @@ type decoder interface {
 type eventStream struct {
 	body      io.ReadCloser
 	lines     *bufio.Reader
+	sent      http.Header // of the request
 	dec       decoder
 	pending   []Event
 	cur       Event
@@ -36,8 +37,8 @@ type eventStream struct {
 	closeErr  error
 }
 
-func newEventStream(body io.ReadCloser, dec decoder) *eventStream {
-	return &eventStream{body: body, lines: bufio.NewReader(body), dec: dec}
+func newEventStream(resp *http.Response, dec decoder) *eventStream {
+	return &eventStream{body: resp.Body, lines: bufio.NewReader(resp.Body), sent: resp.Request.Header, dec: dec}
 }
 
 func (s *eventStream) Next() bool {
@@ -51,6 +52,11 @@ func (s *eventStream) Next() bool {
 		}
 		if err == nil {
 			s.pending, s.ended, err = s.dec.decode(event, data)
+			var refused *APIError
+			if errors.As(err, &refused) {
+				// The message can be a part of data that ends inside the key.
+				_, _, err = s.dec.decode(event, []byte(hideKey(string(data), s.sent)))
+			}
 		}
 		if err != nil {
 			s.err = err
@@ -157,6 +163,21 @@ func postStream(ctx context.Context, url string, header http.Header, body any) (
 	return resp, nil
 }
 
+// minHiddenKey is the length from which hideKey replaces a key. A shorter one is a word that a
+// user typed for a local server without keys, and can be a part of any message.
+const minHiddenKey = 8
+
+// hideKey replaces the API key or the token that the headers sent hold. A server can repeat it
+// in an error, which goes to the log, to the database and to the API.
+func hideKey(text string, sent http.Header) string {
+	for _, name := range []string{"Authorization", "X-Api-Key", "Api-Key"} {
+		if key := strings.TrimPrefix(sent.Get(name), "Bearer "); len(key) >= minHiddenKey {
+			text = strings.ReplaceAll(text, key, "[API key]")
+		}
+	}
+	return text
+}
+
 // maxErrorBody bounds how much of an error response apiErrorFrom reads.
 const maxErrorBody = 64 << 10
 
@@ -164,8 +185,17 @@ const maxErrorBody = 64 << 10
 // the OpenAI-compatible servers put a message in error.message; some local servers
 // send error as a string.
 func apiErrorFrom(resp *http.Response) *APIError {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-	apiErr := &APIError{StatusCode: resp.StatusCode, Message: errorMessage(body), RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	body := []byte(hideKey(string(data), resp.Request.Header))
+	var coded struct {
+		Error json.RawMessage `json:"error"`
+	}
+	_ = json.Unmarshal(body, &coded)
+	detail := readable[responsesError](coded.Error)
+	apiErr := &APIError{
+		StatusCode: resp.StatusCode, Message: errorMessage(body), RetryAfter: retryAfter(resp.Header.Get("Retry-After")),
+		Code: readable[string](detail.Code), Param: detail.Param, RequestID: hideKey(resp.Header.Get("X-Request-Id"), resp.Request.Header),
+	}
 	if apiErr.Message == "" {
 		apiErr.Message = http.StatusText(resp.StatusCode)
 	}
@@ -185,11 +215,13 @@ func retryAfter(header string) time.Duration {
 }
 
 // errorMessage returns the message of an error body: {"error": {"message": ...}},
-// {"error": "..."}, {"message": ...}, or else the body's text, cut to 300 bytes.
+// {"error": "..."}, {"message": ...}, {"detail": "..."}, or else the body's text, cut to 300
+// bytes.
 func errorMessage(body []byte) string {
 	var parsed struct {
 		Error   json.RawMessage `json:"error"`
 		Message string          `json:"message"`
+		Detail  json.RawMessage `json:"detail"`
 	}
 	if json.Unmarshal(body, &parsed) == nil {
 		var nested struct {
@@ -203,6 +235,8 @@ func errorMessage(body []byte) string {
 			return text
 		case parsed.Message != "":
 			return parsed.Message
+		case json.Unmarshal(parsed.Detail, &text) == nil && text != "":
+			return text
 		}
 	}
 	text := strings.TrimSpace(string(body))

@@ -1276,6 +1276,38 @@ export async function setAIProviderKey(
   });
 }
 
+/**
+ * Starts to sign in with an account of a provider. The answer has the page to open, and
+ * fetchAIProviders tells when the sign-in is done.
+ */
+export async function startAISignIn(
+  provider: string,
+  newAccount: boolean
+): Promise<components['schemas']['AISignInStart']> {
+  const query = newAccount ? '?new_account=true' : '';
+  return fetchAPI(
+    `/api/ai/providers/${encodeURIComponent(provider)}/sign-in${query}`,
+    withJsonBody()
+  );
+}
+
+export async function cancelAISignIn(provider: string): Promise<AIProviders> {
+  return fetchAPI(`/api/ai/providers/${encodeURIComponent(provider)}/sign-in`, { method: 'DELETE' });
+}
+
+export async function signOutAIProvider(
+  provider: string
+): Promise<components['schemas']['AISignOut']> {
+  return fetchAPI(`/api/ai/providers/${encodeURIComponent(provider)}/sign-out`, withJsonBody());
+}
+
+/** Makes the server ask the provider for the models that the plan of the user has. */
+export async function fetchPlanModels(
+  provider: string
+): Promise<components['schemas']['AIPlanModels']> {
+  return fetchAPI(`/api/ai/providers/${encodeURIComponent(provider)}/models`, withJsonBody());
+}
+
 export type SemanticSettings = components['schemas']['AISemanticSettings'];
 export type SemanticSettingsUpdate = components['schemas']['AISemanticSettingsUpdate'];
 

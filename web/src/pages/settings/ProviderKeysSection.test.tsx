@@ -101,7 +101,7 @@ function fakeServer(keys: AIProviderKey[], check: () => AIProviderKey[] = () => 
         return jsonResponse({ ...SEMANTIC, providers: PROVIDERS });
       }
       if (path.startsWith('/api/ai/providers')) {
-        return jsonResponse({ providers: PROVIDERS, keys: current, env_chat_key: false });
+        return jsonResponse({ providers: PROVIDERS, keys: current, env_chat_key: false, sign_ins: [], sign_in_here: true });
       }
       return jsonResponse({ code: 'internal_error', message: 'Not part of these tests' }, 500);
     })

@@ -17,6 +17,7 @@ import { describeAIError, describeRun } from './aiRunView';
 import { scopeFilters, splitScope, withScope, type AIQuestionScope } from './aiScope';
 import { AI_SETTINGS_KEY, missingSetup } from './aiSetup';
 import type { OpenRecord } from './EvidenceChip';
+import { PlanUsage } from './PlanUsage';
 import type { AIChat as Chat } from './useAIChat';
 
 /** How near to its end, in pixels, the list has to be to follow new text. */
@@ -205,6 +206,7 @@ export function AIChat({
             onSend={(question) => ask(question, mode)}
             onStop={running && lastRun ? () => void chat.stop(lastRun.id) : undefined}
           />
+          {settings.provider === 'chatgpt' ? <PlanUsage /> : null}
         </div>
       ) : null}
     </>

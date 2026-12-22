@@ -9,7 +9,8 @@
 //   - server (the default): the in-app agent of continua serve, with the model of
 //     CONTINUA_AI_PROVIDER, CONTINUA_AI_MODEL and CONTINUA_AI_BASE_URL. The server finds
 //     the API key as it always does, in the environment and then in the OS keychain;
-//     aieval never reads or prints it.
+//     aieval never reads or prints it. With the provider chatgpt, the server uses the
+//     ChatGPT sign-in of the CONTINUA_HOME of the user (see planHome).
 //   - claude-code: Claude Code (`claude -p`) with `continua mcp serve` as its only tools.
 //
 // -smoke takes a binary built with -tags aifake, whose model is scripted, and checks the
@@ -127,9 +128,11 @@ func run(ctx context.Context, o *options) (err error) {
 		return err
 	}
 	defer log.Close()
-	var env []string
-	if o.smoke {
-		env = smokeEnv
+	env := smokeEnv
+	if !o.smoke {
+		if env, err = planHome(); err != nil {
+			return err
+		}
 	}
 	c, err := startContinua(ctx, o.bin, filepath.Join(tmp, "home"), log, env...)
 	if err != nil {
@@ -146,7 +149,7 @@ func run(ctx context.Context, o *options) (err error) {
 	switch o.client {
 	case "server":
 		s := &serverClient{c: c, demo: d, mode: o.mode}
-		if info, err = s.setUp(ctx, o.dailyTokenCap); err != nil {
+		if info, err = s.setUp(ctx, o.dailyTokenCap); err != nil && !errors.Is(err, errPlanLimit) {
 			return err
 		}
 		answerer = s
@@ -161,25 +164,13 @@ func run(ctx context.Context, o *options) (err error) {
 	}
 
 	rep := report{Label: o.label, Smoke: o.smoke, Require: o.require, Started: time.Now().UTC(), Model: info, Commit: commit()}
-	for i := range questions {
-		q := &questions[i]
-		qctx, cancel := context.WithTimeout(ctx, o.timeout)
-		start := time.Now()
-		a, err := answerer.ask(qctx, q)
-		cancel()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			a = answer{Status: "error", Error: err.Error()}
-		}
-		a.Seconds = time.Since(start).Seconds()
-		r, err := score(q, &a, d)
-		if err != nil {
-			return err
-		}
-		rep.Results = append(rep.Results, r)
-		slog.Info("asked", "question", q.ID, "status", a.Status, "correct", r.Correct, "unverified_shown", len(r.UnverifiedShown))
+	if err == nil {
+		err = rep.askAll(ctx, answerer, questions, d, o.timeout)
+	}
+	if errors.Is(err, errPlanLimit) {
+		rep.Stopped = fmt.Sprintf("the usage limit in ChatGPT is reached, for the plan or for this app, after %d of %d questions", len(rep.Results), len(questions))
+	} else if err != nil {
+		return err
 	}
 	rep.summarize()
 	if err := rep.write(o.out); err != nil {
@@ -192,24 +183,28 @@ func run(ctx context.Context, o *options) (err error) {
 	return nil
 }
 
-func only(questions []question, ids []string) []question {
-	var kept []question
-	for i := range questions {
-		for _, id := range ids {
-			if questions[i].ID == strings.TrimSpace(id) {
-				kept = append(kept, questions[i])
-			}
+// planHome returns the variable that gives the eval's server the ChatGPT sign-in of the user,
+// when that is the provider. The server has a CONTINUA_HOME of its own, so it would else be
+// signed out. It shares the sign-in and does not copy it: a refresh token works only once, so
+// the first renewal of a copy would end the sign-in of the user.
+func planHome() ([]string, error) {
+	const name = "CONTINUA_AI_CHATGPT_HOME"
+	if os.Getenv("CONTINUA_AI_PROVIDER") != "chatgpt" || os.Getenv(name) != "" {
+		return nil, nil
+	}
+	home := os.Getenv("CONTINUA_HOME")
+	if home == "" {
+		user, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
 		}
+		home = filepath.Join(user, ".continua")
 	}
-	return kept
-}
-
-func commit() string {
-	out, err := exec.Command("git", "rev-parse", "--short", "HEAD").Output()
+	home, err := filepath.Abs(home)
 	if err != nil {
-		return "unknown"
+		return nil, err
 	}
-	return strings.TrimSpace(string(out))
+	return []string{name + "=" + home}, nil
 }
 
 // report is the outcome of one run of the eval.
@@ -235,10 +230,61 @@ type report struct {
 	InputTokens     int64   `json:"input_tokens"`
 	OutputTokens    int64   `json:"output_tokens"`
 	Unfinished      int     `json:"unfinished"`
-	Pass            bool    `json:"pass"`
-	Verdict         string  `json:"verdict"`
+	// Stopped is why the eval did not ask every question. It then has no result.
+	Stopped string `json:"stopped,omitempty"`
+	Pass    bool   `json:"pass"`
+	Verdict string `json:"verdict"`
 
 	Results []result `json:"results"`
+}
+
+// askAll asks the questions and scores the answers. It stops with errPlanLimit at a question
+// that the plan of the user leaves no room for: that is no wrong answer.
+func (r *report) askAll(ctx context.Context, answerer client, questions []question, d *demo, timeout time.Duration) error {
+	for i := range questions {
+		q := &questions[i]
+		qctx, cancel := context.WithTimeout(ctx, timeout)
+		start := time.Now()
+		a, err := answerer.ask(qctx, q)
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, errPlanLimit) {
+			return err
+		}
+		if err != nil {
+			a = answer{Status: "error", Error: err.Error()}
+		}
+		a.Seconds = time.Since(start).Seconds()
+		res, err := score(q, &a, d)
+		if err != nil {
+			return err
+		}
+		r.Results = append(r.Results, res)
+		slog.Info("asked", "question", q.ID, "status", a.Status, "correct", res.Correct, "unverified_shown", len(res.UnverifiedShown))
+	}
+	return nil
+}
+
+func only(questions []question, ids []string) []question {
+	var kept []question
+	for i := range questions {
+		for _, id := range ids {
+			if questions[i].ID == strings.TrimSpace(id) {
+				kept = append(kept, questions[i])
+			}
+		}
+	}
+	return kept
+}
+
+func commit() string {
+	out, err := exec.Command("git", "rev-parse", "--short", "HEAD").Output()
+	if err != nil {
+		return "unknown"
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // summarize counts the results and applies the pass marks. A smoke run passes when every
@@ -270,6 +316,11 @@ func (r *report) summarize() {
 	}
 	if r.Questions > 0 {
 		r.CorrectRate = float64(r.Correct) / float64(r.Questions)
+	}
+	if r.Stopped != "" {
+		r.Verdict = fmt.Sprintf("NOT DONE: %s, so this run is no result (%d correct, %d unverified citations shown as evidence so far)",
+			r.Stopped, r.Correct, r.UnverifiedShown)
+		return
 	}
 	if r.Smoke {
 		r.Pass = r.Questions > 0 && r.Unfinished == 0 && r.ToolErrors == 0 && r.Verified > 0 && r.UnverifiedShown <= passUnverifiedShow

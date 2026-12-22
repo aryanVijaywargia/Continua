@@ -21,7 +21,7 @@ Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents
 
 | What the agent does | Recorded | Notes |
 | --- | --- | --- |
-| A `tools/call` to an MCP server behind the shim or the front | Yes | One step and one span: server, tool, arguments, result, status, times. When a later agent process in the same run makes an equal call, it gets the recorded result, and the call is not sent again. Inside one agent process, an equal write runs again |
+| A `tools/call` to an MCP server behind the shim or the front | Yes | One step and one span: server, tool, arguments, result, status, times. When a later agent process in the same run makes an equal call, it gets the recorded result, and the call is not sent again. Inside one agent process, an equal call runs again, but only after the first one has its answer (see below) |
 | `initialize`, `tools/list`, `ping`, resources, prompts, notifications | No step | They pass through unchanged and make no step. The last full `tools/list` result of a server is kept as the tool catalog of the run (`GET /v1/runs/{id}/tool-catalogs/{server}`). In a replay run, the shim answers `tools/list` with the catalog of the recorded run |
 | A `tools/call` to an MCP server that the agent reaches directly | No | Continua does not see it |
 | Built-in tools of the agent: file read and edit, shell, web fetch, search, subagents | No | For example the Bash, Edit, Write, Read and WebFetch tools of Claude Code, and the edits and terminal commands of Cursor. They do not use MCP |
@@ -34,9 +34,25 @@ What a recorded call gives you today:
 
 - **No second write after a restart in the same run.** When a later agent process makes an
   equal call, a call that finished gets its recorded result. Inside one agent process, an
-  equal write runs again. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
+  equal write runs again after the first one has its answer. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
   waits on a gate of kind `in_doubt`. The model gets an error that says that the call may have
   run, not to make it another way, and to ask the user.
+- **No second write when the agent stops waiting.** Some MCP clients stop waiting for a slow call
+  and do not say so, and the model makes the same call again. While an equal call of the MCP
+  session has no answer, Continua does not send the second one. It waits up to 5 seconds for the
+  first one and then denies the second one. The error has the result of the first call, cut off after
+  4000 bytes, also for a read. Or it says that the first call has not ended yet. In that case the next equal call gets the recorded result. This is so
+  for each tool, also for a read and for a tool that the policy marks `idempotent`, and also when
+  the agent makes two equal calls at the same time on purpose: to run the second one, make it
+  again. Three things are not covered. When the first call ends **after** the agent stopped waiting
+  and **before** the model repeats it, the second call runs again: MCP does not say that nobody
+  read the answer. Two MCP sessions that one agent has open at the same time both run their calls.
+  And with `continua mcp wrap --fail-open`, Continua has no record of a call that ran while it was
+  away, so no equal call gets that result later: the call runs again, and the error tells the model
+  to ask you first. Agents that use MCP 2026-07-28 through the front from the same host, with the same
+  client name and version, share one session
+  ([MCP 2026-07-28 has none of its own](/guides/agents/cursor#which-run-a-call-goes-to)), so a call
+  of one agent can be denied for an equal call of the other one.
 - **A restart of Continua during a call** does not lose the call through the shim: the shim
   waits and records the result when Continua is back. Through the front it does: the front
   runs in the Continua server.
@@ -44,7 +60,9 @@ What a recorded call gives you today:
   of the run that it replays to equal calls, through the step that you chose, or a result
   that you put in place of one (`POST /v1/runs/{id}/fork`). A write that the recording does
   not have waits on a divergence gate, while the recording has calls left; after the last
-  one, the fork runs live. `POST /v1/runs/{id}/release` makes it go live at once. Start the
+  one, the fork runs live. When the recording has equal calls that ran at the same time, the second
+  one is denied in the replay, so its recorded step stays unused until the agent makes the call
+  again, and the next new write waits for a decision. `POST /v1/runs/{id}/release` makes it go live at once. Start the
   agent on a fork with `continua run --fork <run> [--through <step>] -- <agent>`. While a
   fork waits for its agent, a write of an MCP server of the recording, from a shim that no
   `continua run` and no `CONTINUA_RUN_ID` binds to a run, waits on a gate and does not run:
@@ -122,7 +140,7 @@ P7, the client facts of Hermes 0.20.1:
 | Environment of a stdio server | only the `env` of the server and a few safe variables: `CONTINUA_RUN_ID` does not reach the server, and `continua run` finds the run by its processes |
 | Hold of a call | no cut in 240 s, the length of our test, also across a restart of Continua (stdio). Hermes ends a call after its `timeout`, 300 s by default |
 | Progress messages | they cannot make the wait longer, because Hermes sends no token for them |
-| After its timeout | the model sees `MCP call timed out after 300.0s`. Hermes sends no `notifications/cancelled`, so an equal call can run a write twice. Seen through the shim ([#780](https://github.com/aryanVijaywargia/Continua/issues/780)) |
+| After its timeout | the model sees `MCP call timed out after 300.0s`. Hermes sends no `notifications/cancelled`, so in this test an equal call ran a write twice, through the shim. Since then Continua does not send an equal call while the first one runs, as described above; a write whose first call ended before the model repeats it still runs again. We tested this with a toy client, and not again with Hermes ([#780](https://github.com/aryanVijaywargia/Continua/issues/780)) |
 | Quiet sessions | a `ping` every 180 s |
 | Calls to one server | one at a time |
 | A shim killed with `kill -9` | the model sees `Connection closed` in about 1 second, on Linux, where the MCP server ends with the shim |

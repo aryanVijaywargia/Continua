@@ -186,7 +186,7 @@ ai-eval-smoke: ## Run the AI eval harness against the scripted model of an aifak
 	go build -tags aifake -o bin/continua-aifake ./cmd/continua
 	go run ./scripts/aieval -bin bin/continua-aifake -smoke
 
-ai-gate: ## Run the owner's part of the AI release gate: the eval on a hosted model, Ollama and Claude Code, and the resource check
+ai-gate: ## Run the owner's part of the AI release gate: the eval on a hosted model (a ChatGPT plan works) and Claude Code, and the resource check; AI_GATE_OLLAMA_MODEL adds Ollama
 	./scripts/ai-gate.sh
 
 # ============================================================================

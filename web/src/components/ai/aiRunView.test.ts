@@ -56,6 +56,7 @@ describe('describeRun', () => {
     [{ status: 'budget', reason: 'time' }, /limit of 120 seconds/],
     [{ status: 'budget', reason: 'output_tokens' }, /its end is missing/],
     [{ status: 'budget', reason: 'context_window' }, /Start a new chat/],
+    [{ status: 'budget', reason: 'plan_limit' }, /^Usage limit reached.*Review your plan or this app's limit in ChatGPT settings\./],
     [{ status: 'budget', reason: 'daily_tokens' }, /daily token cap .* after 00:00 UTC/],
   ] as const)('says how a run ended: %o', (finish, text) => {
     const view = describeRun(
