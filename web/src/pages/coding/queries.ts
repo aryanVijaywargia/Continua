@@ -123,9 +123,18 @@ export function useSomeCodingSessions(query: CodingSessionsQuery, enabled = true
   });
 }
 
-/** An outdated list is from before the last things that the agents did, and the new one comes soon. */
-const searchPoll = ({ state }: { state: { data?: { outdated: boolean } } }) =>
-  state.data?.outdated ? SEARCH_POLL_MS : LIST_POLL_MS;
+/** How often a page asks again soon. While an agent works its list is always outdated. */
+const SOON = 5;
+
+/**
+ * An outdated list is from before the last things that the agents did. When the page opens, the new
+ * one comes soon.
+ */
+const searchPoll = ({
+  state,
+}: {
+  state: { data?: { outdated: boolean }; dataUpdateCount: number };
+}) => (state.data?.outdated && state.dataUpdateCount <= SOON ? SEARCH_POLL_MS : LIST_POLL_MS);
 
 /** The most that the server gives. */
 const CLAIMS = 200;

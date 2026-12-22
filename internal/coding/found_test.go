@@ -70,6 +70,39 @@ func TestFoundCache_KeepsALongSearch(t *testing.T) {
 	assert.Empty(t, kept.findings)
 }
 
+// An agent at work writes all the time. While that shows nothing new, the searches get fewer.
+func TestFoundCache_SearchesLessWhileNothingIsNew(t *testing.T) {
+	var cache foundCache
+	search := func(ids ...string) time.Duration {
+		began := cache.begin(textState{})
+		var found foundAll
+		for _, id := range ids {
+			found.findings = append(found.findings, Finding{ID: id})
+		}
+		cache.put(found, began)
+		return cache.pause()
+	}
+	assert.Equal(t, searchPause, search("a"))
+	assert.Equal(t, 2*searchPause, search("a"))
+	assert.Equal(t, 4*searchPause, search("a"))
+	assert.Equal(t, longestPause, search("a"))
+	assert.Equal(t, longestPause, search("a"))
+	assert.Equal(t, searchPause, search("a", "b"))
+	assert.Equal(t, 2*searchPause, search("a", "b"))
+
+	cache.failed = assert.AnError
+	assert.Equal(t, searchPause, cache.pause(), "the page shows an error until a search succeeds")
+	cache.failed = nil
+
+	began := cache.begin(textState{})
+	cache.drop()
+	cache.put(foundAll{}, began)
+	assert.Equal(t, searchPause, cache.pause(), "the search was for nothing")
+
+	cache.took = longestPause // A search that takes very long gets no shorter pause.
+	assert.Equal(t, searchShare*longestPause, cache.pause())
+}
+
 // The list of all sessions is read once for a page, and what a caller does with it stays with the caller.
 func TestAllSessions_AreKept(t *testing.T) {
 	db, ctx := openTestDB(t), context.Background()

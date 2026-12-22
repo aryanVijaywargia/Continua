@@ -163,14 +163,16 @@ FROM listed_extensions
 JOIN sources ON sources.id = listed_extensions.source;
 
 -- name: ListExtensionUses :many
--- The calls of skills and MCP servers, with the model of the answer that made them.
+-- The calls of skills and MCP servers, with the model of the answer that made them. That is a few
+-- steps before the call, or the step itself when the user typed the skill, and a session can have
+-- thousands of steps before it.
 SELECT sources.session, steps.name, steps.skill, count(*) AS uses,
        count(CASE WHEN steps.mark = 'error' THEN 1 END) AS failed,
        CAST(max(steps.started_at) AS INTEGER) AS last_at,
        CAST(coalesce((
            SELECT answer.name FROM steps AS answer
-           WHERE answer.source = steps.source AND answer.message = steps.message AND answer.kind = 'LLM'
-           LIMIT 1), '') AS TEXT) AS model
+           WHERE answer.source = steps.source AND answer.seq <= steps.seq AND answer.message = steps.message AND answer.kind = 'LLM'
+           ORDER BY answer.seq DESC LIMIT 1), '') AS TEXT) AS model
 FROM steps
 JOIN sources ON sources.id = steps.source
 JOIN messages ON messages.id = steps.message
@@ -181,14 +183,14 @@ GROUP BY sources.session, steps.name, steps.skill, model;
 -- name: ListInvokedSkills :many
 -- The skills that a session had in use, and that no step of it started, not even an inherited
 -- one. A session that goes on from another one has the same skills in use, and that is no
--- second use.
+-- second use. NOT IN reads the few steps with a skill once, and NOT EXISTS would for each skill.
 SELECT sources.session, listed_extensions.name, CAST(max(listed_extensions.invoked_at) AS INTEGER) AS last_at
 FROM listed_extensions
 JOIN sources ON sources.id = listed_extensions.source
 WHERE listed_extensions.kind = 'skill' AND listed_extensions.invoked_at IS NOT NULL
-  AND NOT EXISTS (
-      SELECT 1 FROM steps JOIN sources AS other ON other.id = steps.source
-      WHERE other.session = sources.session AND steps.skill = listed_extensions.name)
+  AND (sources.session, listed_extensions.name) NOT IN (
+      SELECT other.session, steps.skill FROM steps JOIN sources AS other ON other.id = steps.source
+      WHERE steps.skill IS NOT NULL)
   AND NOT EXISTS (
       SELECT 1 FROM sessions
       JOIN sources AS before ON before.session = sessions.continued_from

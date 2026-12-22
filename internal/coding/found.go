@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -19,6 +20,9 @@ const (
 	// does not keep the computer busy.
 	searchPause = 15 * time.Second
 	searchShare = 10
+	// longestPause is what the pause grows to, twice as long each time, while the searches find the
+	// same: an agent at work writes all the time, and seldom something that a page would show.
+	longestPause = 2 * time.Minute
 )
 
 // foundCache keeps the findings, because a page asks for them again and again and finding them
@@ -37,8 +41,10 @@ type foundCache struct {
 	at      time.Time
 	foundAt int
 	took    time.Duration
-	text    textState
-	found   foundAll
+	// same counts the searches in a row that found the same as the one before.
+	same  int
+	text  textState
+	found foundAll
 	// known has what an answer needs of each finding and habit of the last search. A write does
 	// not empty it, so that an answer never waits for a search. It has no text.
 	known map[string]known
@@ -131,10 +137,16 @@ func (c *foundCache) put(found foundAll, began searchStart) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.changes != began.changes {
-		c.known = nil // It can have what is gone now, and what was known before lacks what is new.
+		c.known, c.same = nil, 0 // It can have what is gone now, and what was known before lacks what is new.
 		return
 	}
+	before := c.known
 	c.known = found.known()
+	if before != nil && maps.Equal(before, c.known) {
+		c.same++
+	} else {
+		c.same = 0
+	}
 	c.at, c.foundAt, c.took = began.at, began.writes, time.Since(began.at)
 	c.text, c.found = began.text, found
 }
@@ -167,8 +179,19 @@ func (c *foundCache) mayStart() bool {
 	case c.at.IsZero() && c.failed == nil:
 		return true
 	default:
-		return time.Since(c.tried) >= max(searchPause, searchShare*c.took)
+		return time.Since(c.tried) >= c.pause()
 	}
+}
+
+func (c *foundCache) pause() time.Duration {
+	pause := max(searchPause, searchShare*c.took)
+	if c.failed != nil {
+		return pause // The page shows an error until one succeeds.
+	}
+	for i := 0; i < c.same && pause < longestPause; i++ {
+		pause = min(2*pause, longestPause)
+	}
+	return pause
 }
 
 // join returns the search that runs now, or a new one, which the caller has to do.
