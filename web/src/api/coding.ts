@@ -36,6 +36,7 @@ export type CodingHealth = Schemas['CodingHealth'];
 export type CodingMatch = Schemas['CodingMatch'];
 export type CodingMatchList = Schemas['CodingMatchList'];
 export type CodingOverview = Schemas['CodingOverview'];
+export type CodingSpentOn = Schemas['CodingSpentOn'];
 export type CodingProblem = Schemas['CodingProblem'];
 export type CodingProblemCount = Schemas['CodingProblemCount'];
 export type CodingProblemKind = Schemas['CodingProblemKind'];

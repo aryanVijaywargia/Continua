@@ -63,7 +63,7 @@ var codingTools = []codingTool{
 	},
 	{
 		name: "coding_overview", limit: 4096, run: overview,
-		description: "What the coding agents did here, what went wrong and what it cost, with the most useful lessons. agent_hours adds up agents that worked at the same time, so it is not the time of the user. Start here when the user asks about past work, problems, tokens or skills.",
+		description: "What the coding agents did here, what went wrong and what it cost, with the most useful lessons. The focus cost says what the tokens were for. agent_hours adds up agents that worked at the same time, so it is not the time of the user. Start here when the user asks about past work, problems, tokens or skills.",
 		schema: `{"focus":{"enum":["all","problems","cost","skills"],"default":"all"},
 			"days":{"type":"integer","minimum":1,"maximum":365,"default":30},
 			"scope":{"enum":["project","setup"],"default":"project","description":"setup counts all projects of the user, without their names"}}`,
@@ -71,7 +71,7 @@ var codingTools = []codingTool{
 	{
 		name: "coding_suggestions", limit: 6144, run: suggestions,
 		description: "Changes that would make this project's setup better, such as a line for CLAUDE.md or AGENTS.md, a skill, or a server to switch off, each with its proof. Show them to the user, and apply one only after they agree. One with applied_on is made already, and the problem came back after that day.",
-		schema: `{"kind":{"enum":["worked_instead","said_passed","unmarked_failures","large_output","repeated","unused_extension"]},
+		schema: `{"kind":{"enum":["worked_instead","said_passed","unmarked_failures","long_sessions","large_output","repeated","unused_extension"]},
 			"limit":{"type":"integer","minimum":1,"maximum":20,"default":5},
 			"offset":{"type":"integer","minimum":0,"default":0,"description":"next_offset of the last answer"}}`,
 	},

@@ -110,9 +110,23 @@ var variant = regexp.MustCompile(`(?:-20\d{6}|-20\d\d-\d\d-\d\d)?(?:\[1m\])?$`)
 // session has to fit.
 const maxTokens = 1_000_000_000
 
+// Parts is the estimate for one answer in billionths of a dollar, by what it was for: the input from
+// the cache, all other input, and the output.
+type Parts struct{ Read, Written, Output int64 }
+
 // Of returns the estimate for one answer in billionths of a dollar, or nil when the list has
 // no price for it.
 func Of(answer *agentlog.Step) *int64 {
+	parts := PartsOf(answer)
+	if parts == nil {
+		return nil
+	}
+	cost := parts.Read + parts.Written + parts.Output
+	return &cost
+}
+
+// PartsOf returns the parts of the estimate for one answer, or nil when the list has no price for it.
+func PartsOf(answer *agentlog.Step) *Parts {
 	u := &answer.Tokens
 	for _, tokens := range []int64{u.Input, u.CacheWrite, u.CacheRead, u.Output, answer.CacheWriteLong} {
 		if tokens < 0 || tokens > maxTokens {
@@ -125,14 +139,16 @@ func Of(answer *agentlog.Step) *int64 {
 		return nil
 	}
 	long := min(answer.CacheWriteLong, u.CacheWrite)
-	in := u.Input*r.input + (u.CacheWrite-long)*r.cacheWrite + long*r.cacheWriteLong + u.CacheRead*r.cacheRead
-	out := u.Output * r.output
+	parts := Parts{
+		Read:    u.CacheRead * r.cacheRead,
+		Written: u.Input*r.input + (u.CacheWrite-long)*r.cacheWrite + long*r.cacheWriteLong,
+		Output:  u.Output * r.output,
+	}
 	if r.over > 0 && u.Input+u.CacheWrite+u.CacheRead > r.over {
-		in, out = in*r.longInput/100, out*r.longOutput/100
+		parts.Read, parts.Written, parts.Output = parts.Read*r.longInput/100, parts.Written*r.longInput/100, parts.Output*r.longOutput/100
 	}
-	cost := in + out
 	if answer.Fast {
-		cost *= 2
+		parts.Read, parts.Written, parts.Output = 2*parts.Read, 2*parts.Written, 2*parts.Output
 	}
-	return &cost
+	return &parts
 }

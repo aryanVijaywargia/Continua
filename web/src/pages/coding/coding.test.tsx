@@ -188,6 +188,68 @@ describe('Home', () => {
     expect(document.body).not.toHaveTextContent('$0');
   });
 
+  it('says what the tokens were for, the largest part first', async () => {
+    const api = createSampleApi();
+    const { spent } = await api.getOverview({});
+    open('/agents?look=cost', api);
+    const purposes = await screen.findByRole('region', { name: 'Where your tokens went' });
+    const rows = within(purposes).getAllByRole('rowheader');
+    expect(rows).toHaveLength(spent.by_purpose.length);
+    expect(rows[0]).toHaveTextContent(/^Reading the conversation again.*Each answer reads all/);
+    expect(rows[0].closest('tr')).toHaveTextContent('38%');
+    expect(purposes).toHaveTextContent(/more than 200,000 tokens took \$[\d.,]+( or more)? \(31%\)/);
+  });
+
+  it('counts tokens where no model has a price', async () => {
+    const api = createSampleApi();
+    const overview = await api.getOverview({});
+    vi.spyOn(api, 'getOverview').mockResolvedValue({
+      ...overview,
+      done: { ...overview.done, total: { ...overview.done.total, estimated_cost: undefined } },
+      spent: {
+        ...overview.spent,
+        by_purpose: overview.spent.by_purpose.map(({ purpose, spent }) => ({
+          purpose,
+          spent: { tokens: purpose === 'subagents' ? 0 : spent.tokens },
+        })),
+        long_conversations: { tokens: 0 },
+      },
+    });
+    open('/agents?look=cost', api);
+    const purposes = await screen.findByRole('region', { name: 'Where your tokens went' });
+    expect(within(purposes).getAllByRole('rowheader')).toHaveLength(5);
+    expect(purposes).not.toHaveTextContent('$');
+    expect(purposes).not.toHaveTextContent('200,000');
+  });
+
+  it('names a part without a price, and says that the others can be more', async () => {
+    const api = createSampleApi();
+    const overview = await api.getOverview({});
+    const { total } = overview.done;
+    vi.spyOn(api, 'getOverview').mockResolvedValue({
+      ...overview,
+      done: {
+        ...overview.done,
+        total: { ...total, estimated_cost: { ...total.estimated_cost!, partial: true } },
+      },
+      spent: {
+        ...overview.spent,
+        by_purpose: overview.spent.by_purpose.map(({ purpose, spent }) => ({
+          purpose,
+          spent: purpose === 'subagents' ? { tokens: 5_000_000 } : spent,
+        })),
+      },
+    });
+    open('/agents?look=cost', api);
+    const purposes = await screen.findByRole('region', { name: 'Where your tokens went' });
+    const row = within(purposes)
+      .getByRole('rowheader', { name: /^Subagents/ })
+      .closest('tr')!;
+    expect(row).toHaveTextContent('no known price');
+    expect(row).not.toHaveTextContent('%');
+    expect(within(purposes).getAllByRole('rowheader')[0].closest('tr')).toHaveTextContent('or more');
+  });
+
   it('compares today with yesterday until the same time', async () => {
     keepView({ period: 'today' });
     const api = createSampleApi();
@@ -209,7 +271,7 @@ describe('Home', () => {
     expect(
       within(next).getByText('go test failed 18 times, and the agent got no error for 11 of them')
     ).toBeVisible();
-    await user.click(within(next).getByRole('link', { name: 'All 7 suggestions' }));
+    await user.click(within(next).getByRole('link', { name: 'All 8 suggestions' }));
     expect(router.state.location.pathname).toBe(PATHS.suggestions);
   });
 
@@ -794,13 +856,13 @@ describe('the suggestions', () => {
   it('shows what is open first, and what was decided below it', async () => {
     const { user } = open(PATHS.suggestions);
     const open_ = await screen.findAllByRole('article');
-    expect(open_).toHaveLength(7);
+    expect(open_).toHaveLength(8);
     await user.click(within(open_[0]).getByRole('button', { name: 'Dismiss' }));
     await user.type(screen.getByLabelText('Why is this not useful?'), 'I read the output myself');
     await user.click(screen.getByRole('button', { name: 'Save the reason' }));
     const decided = await screen.findByRole('region', { name: 'Not useful for you' });
     expect(decided).toHaveTextContent('Your reason: I read the output myself');
-    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(6));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(7));
   });
 
   it('opens the one that a link names, with its proof', async () => {
@@ -823,7 +885,7 @@ describe('the suggestions', () => {
     const closed = items.flatMap((item) =>
       within(item).queryAllByRole('button', { expanded: false })
     );
-    expect(closed).toHaveLength(6);
+    expect(closed).toHaveLength(7);
     const [second] = closed;
     await user.click(second);
     expect(second).toHaveAttribute('aria-expanded', 'true');
@@ -858,9 +920,9 @@ describe('the suggestions', () => {
     const saved = await screen.findByRole('status');
     expect(saved).toHaveTextContent('under “You made the change”');
     expect(saved).toHaveFocus();
-    expect(screen.getAllByRole('article')).toHaveLength(6);
+    expect(screen.getAllByRole('article')).toHaveLength(7);
     await user.click(within(saved).getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(7));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(8));
     expect(screen.getAllByRole('heading', { level: 2 })[0].textContent).toBe(title);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
@@ -903,7 +965,7 @@ describe('the suggestions', () => {
     open(PATHS.suggestions, api);
     const noted = await screen.findByRole('region', { name: 'Good to know' });
     expect(noted).toHaveTextContent('The MCP server tracker failed 6 of 8 times');
-    expect(screen.getAllByRole('article')).toHaveLength(7);
+    expect(screen.getAllByRole('article')).toHaveLength(8);
   });
 
   it('puts all that no session used in one place, by plugin', async () => {
@@ -1377,7 +1439,7 @@ describe('while an agent works', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /Continua does not answer. What you see is from today/
     );
-    expect(screen.getAllByRole('article')).toHaveLength(7);
+    expect(screen.getAllByRole('article')).toHaveLength(8);
   });
 
   it('keeps what it shows when a later request fails', async () => {
