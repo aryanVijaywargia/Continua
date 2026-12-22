@@ -25,9 +25,10 @@ var codingInstructionFiles = map[agentlog.Agent]string{
 }
 
 // ListCodingFindings handles GET /api/coding/findings.
-func (s *Server) ListCodingFindings(w http.ResponseWriter, r *http.Request) {
+func (s *Server) ListCodingFindings(w http.ResponseWriter, r *http.Request, params ListCodingFindingsParams) {
 	s.readCoding(w, func(db *coding.DB) (any, error) {
-		findings, err := db.Findings(r.Context())
+		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
+		findings, err := db.FindingsOf(r.Context(), &filter)
 		return CodingFindingList{Findings: mapAll(findings, codingFinding)}, err
 	})
 }

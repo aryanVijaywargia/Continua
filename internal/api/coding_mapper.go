@@ -37,7 +37,19 @@ func codingFacet(value *coding.FacetValue) CodingFacetValue {
 	return CodingFacetValue{Value: value.Value, Label: present(value.Label), Count: value.Count}
 }
 
+// codingFilter returns what the query parameters of every list pick.
+func codingFilter(projects *CodingProjects, agents *CodingAgents, machines *CodingMachines, from *CodingFrom, to *CodingTo) coding.Filter {
+	filter := coding.Filter{Projects: valueOf(projects), Machines: valueOf(machines), From: valueOf(from), To: valueOf(to)}
+	for _, agent := range valueOf(agents) {
+		filter.Agents = append(filter.Agents, agentlog.Agent(agent))
+	}
+	return filter
+}
+
 func codingRepository(repository coding.Repository) CodingRepository {
+	if repository.ID == "" {
+		return CodingRepository{Id: coding.NoProject, Name: "No project"}
+	}
 	return CodingRepository{Id: repository.ID, Name: repository.Name, Path: present(homePath(repository.Path))}
 }
 
@@ -63,8 +75,8 @@ func (s *Server) codingSession(session *coding.Session) CodingSession {
 	mapped := CodingSession{
 		Id: session.ID, Agent: CodingAgentId(session.Agent), AgentVersion: present(session.AgentVersion),
 		Title: present(session.Title), Branch: present(session.Branch),
-		Repository: codingRepository(session.Repository),
-		StartedAt:  session.StartedAt, LastActivityAt: session.LastActivity, Live: session.Live,
+		Repository: codingRepository(session.Repository), Machine: CodingMachine{Id: session.Machine.ID, Name: session.Machine.Name},
+		StartedAt: session.StartedAt, LastActivityAt: session.LastActivity, Live: session.Live,
 		LengthMs: session.Length.Milliseconds(), Tokens: codingTokens(session.Tokens),
 		RequestCount: int(session.Requests), StepCount: int(session.Steps), SubagentCount: int(session.Subagents),
 		Models: append([]string{}, session.Models...), Facts: mapAll(session.Facts, codingFact),

@@ -11,7 +11,6 @@ import (
 	"maps"
 	"math"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -358,43 +357,18 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 	})
 }
 
-var (
-	// worktree is where agents put a second working copy of a repository, inside the first one.
-	worktree = regexp.MustCompile(`/(\.claude/worktrees|\.worktrees)/[^/]+`)
-	// homeFolder has worktrees of many repositories, and is none.
-	homeFolder = regexp.MustCompile(`^(|/root|/(home|Users)(/[^/]+)?)$`)
-)
-
-// repositoryFolder returns the folder that stands for the repository of a session. A worktree
-// inside the repository is no other one: what comes back in two worktrees came back in it.
-func repositoryFolder(folder string) string {
-	for _, at := range worktree.FindAllStringIndex(folder, -1) {
-		if repository := folder[:at[0]]; !homeFolder.MatchString(repository) {
-			return repository
-		}
-	}
-	return folder
-}
-
 // describe stores what the batch says about the whole file, and through it about the session.
 func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
 	if folder := repositoryFolder(batch.Folder); folder != "" {
-		sum := sha256.Sum256([]byte(folder))
-		repository := codingsqlite.UpsertRepositoryParams{ID: hex.EncodeToString(sum[:8])}
-		if u.source.Repository != nil {
-			repository.ID = *u.source.Repository
+		if u.source.Repository == nil {
+			id := repositoryID(folder)
+			u.source.Repository = &id
 		}
-		// The name can have expired with the older sessions, and a new part brings it back.
-		isOfFolder := repository.ID == hex.EncodeToString(sum[:8])
-		if isOfFolder && !u.hide && !to.ModTime.Before(u.expired) {
-			folder = clean(agentlog.Branch, folder).text
-			name := path.Base(folder)
-			repository.Name, repository.Path = &name, &folder
-		}
-		if err := u.q.UpsertRepository(u.ctx, repository); err != nil {
+		// An old text has expired, and a new part of the file brings the name back.
+		private := u.hide || to.ModTime.Before(u.expired)
+		if err := u.folder(folder, *u.source.Repository, private); err != nil {
 			return err
 		}
-		u.source.Repository = &repository.ID
 	}
 	if batch.Version != "" {
 		u.source.AgentVersion = &batch.Version
@@ -417,6 +391,50 @@ func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
 		return err
 	}
 	return u.text(&agentlog.Text{Role: agentlog.Task, At: to.ModTime, Text: subagent.Task})
+}
+
+// folder stores the folder that a file named, and its project. id is the one of the file's first
+// folder: an agent can go to another one.
+func (u *Update) folder(folder, id string, private bool) error {
+	if repositoryID(folder) != id {
+		return u.q.UpsertRepository(u.ctx, codingsqlite.UpsertRepositoryParams{ID: id})
+	}
+	if err := u.repository(folder, private); err != nil {
+		return err
+	}
+	project, there := projectFolder(folder)
+	if !there {
+		stored, err := u.q.ProjectOf(u.ctx, id)
+		if err != nil || stored != nil {
+			return err // What was found while the folder was there is better.
+		}
+	}
+	if project == "" {
+		return u.q.SetProject(u.ctx, codingsqlite.SetProjectParams{ID: id})
+	}
+	if err := u.repository(project, private); err != nil {
+		return err
+	}
+	of := repositoryID(project)
+	return errors.Join(
+		u.q.SetProject(u.ctx, codingsqlite.SetProjectParams{ID: of, Project: &of}),
+		u.q.SetProject(u.ctx, codingsqlite.SetProjectParams{ID: id, Project: &of}),
+	)
+}
+
+func (u *Update) repository(folder string, private bool) error {
+	row := codingsqlite.UpsertRepositoryParams{ID: repositoryID(folder)}
+	if !private {
+		folder = clean(agentlog.Branch, folder).text
+		name := path.Base(folder)
+		row.Name, row.Path = &name, &folder
+	}
+	return u.q.UpsertRepository(u.ctx, row)
+}
+
+func repositoryID(folder string) string {
+	sum := sha256.Sum256([]byte(folder))
+	return hex.EncodeToString(sum[:8])
 }
 
 func (u *Update) step(step *agentlog.Step) error {

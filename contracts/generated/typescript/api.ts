@@ -2388,7 +2388,9 @@ export interface paths {
         };
         /**
          * List the findings
-         * @description Returns every finding, the open ones first and then by the time of the last case.
+         * @description Returns the findings with a case that matches every given filter, the open ones first
+         *     and then by the time of the last case. The numbers of a finding are those of all its
+         *     cases, also of the ones outside the period.
          *
          */
         get: operations["listCodingFindings"];
@@ -5485,8 +5487,17 @@ export interface components {
              */
             keep_text_days?: 0 | 30 | 90;
         };
+        /** @description A machine that sessions ran on */
+        CodingMachine: {
+            id: string;
+            /** @description The name of its host */
+            name: string;
+        };
+        /** @description The project of a session: a repository, with its worktrees and its subfolders, or a
+         *     folder without Git. A session in the home folder has no project.
+         *      */
         CodingRepository: {
-            /** @description Stable for one folder on this machine */
+            /** @description Stable for one folder on this machine, and `none` without a project */
             id: string;
             /** @description The last part of the folder's path. When `hide_text` is on, it is `repository-` and
              *     the start of `id`, so the filter still works.
@@ -5567,6 +5578,7 @@ export interface components {
              *      */
             title?: string;
             repository: components["schemas"]["CodingRepository"];
+            machine: components["schemas"]["CodingMachine"];
             /** @description Private text */
             branch?: string;
             /**
@@ -5633,6 +5645,7 @@ export interface components {
             facets: {
                 agents: components["schemas"]["CodingFacetValue"][];
                 repositories: components["schemas"]["CodingFacetValue"][];
+                machines: components["schemas"]["CodingFacetValue"][];
                 facts: components["schemas"]["CodingFacetValue"][];
             };
         };
@@ -6330,6 +6343,20 @@ export interface components {
         ExecutorId: string;
         /** @description The MCP server name */
         ServerName: string;
+        /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+         *     sessions without a project.
+         *      */
+        CodingProjects: string[];
+        /** @description Only the sessions of these agents */
+        CodingAgents: components["schemas"]["CodingAgentId"][];
+        /** @description Only the sessions on these machines, by `CodingMachine.id` */
+        CodingMachines: string[];
+        /** @description Only the sessions with a step that started at or after this time */
+        CodingFrom: string;
+        /** @description Only the sessions with a step that started before this time, and with `from` in the
+         *     time between them
+         *      */
+        CodingTo: string;
         /** @description The session id, from `CodingSession.id` */
         CodingSessionId: string;
         /** @description The finding id */
@@ -10389,14 +10416,26 @@ export interface operations {
     listCodingSessions: {
         parameters: {
             query?: {
-                /** @description Only the sessions of this agent */
-                agent?: components["schemas"]["CodingAgentId"];
-                /** @description Only the sessions of this repository, by `CodingRepository.id` */
-                repository?: string;
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions with a step that started at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions with a step that started before this time, and with `from` in the
+                 *     time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
                 /** @description Only the sessions that have this fact, whether or not it is their first one */
                 fact?: components["schemas"]["CodingFactKind"];
-                /** @description Only the sessions with activity at or after this time */
-                since?: string;
+                /** @description True keeps only the sessions with a problem: at least one fact of the kind
+                 *     `unmarked_failures` or `blocked_calls`. A long wait or a compaction is none.
+                 *      */
+                problem?: boolean;
                 /** @description Only the sessions whose title, repository, branch or id contains this text; case does not matter */
                 q?: string;
                 /** @description `last_activity` puts the newest activity first; the others put the largest value
@@ -10578,7 +10617,22 @@ export interface operations {
     };
     listCodingFindings: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions with a step that started at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions with a step that started before this time, and with `from` in the
+                 *     time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10594,6 +10648,7 @@ export interface operations {
                     "application/json": components["schemas"]["CodingFindingList"];
                 };
             };
+            400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["CodingNoConsent"];
             501: components["responses"]["CodingNotImplemented"];
@@ -10736,10 +10791,20 @@ export interface operations {
     listCodingExtensions: {
         parameters: {
             query?: {
-                /** @description Only the sessions of this agent */
-                agent?: components["schemas"]["CodingAgentId"];
-                /** @description Only the sessions of this repository, by `CodingRepository.id` */
-                repository?: string;
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions with a step that started at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions with a step that started before this time, and with `from` in the
+                 *     time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
             };
             header?: never;
             path?: never;

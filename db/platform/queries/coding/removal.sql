@@ -26,10 +26,13 @@ WHERE command IS NOT NULL
               AND steps.started_at < sqlc.arg(before));
 
 -- name: ExpireRepositories :execrows
--- A session without activity yet has only the start of its file, and that is as old as the file.
+-- A project keeps its name while one of its folders does. A session without activity yet has
+-- only the start of its file, and that is as old as the file.
 UPDATE repositories SET name = NULL, path = NULL
 WHERE path IS NOT NULL AND repositories.id NOT IN (
-    SELECT sessions.repository FROM sessions
-    WHERE sessions.repository IS NOT NULL AND coalesce(
+    SELECT kept.id FROM sessions
+    JOIN repositories AS folder ON folder.id = sessions.repository
+    JOIN repositories AS kept ON kept.id = folder.id OR kept.id = folder.project
+    WHERE coalesce(
         sessions.last_activity_at,
         (SELECT max(sources.modified_at) FROM sources WHERE sources.session = sessions.id)) >= CAST(sqlc.arg(before) AS INTEGER));

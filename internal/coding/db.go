@@ -20,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -58,10 +60,26 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		return nil, err
 	}
 	db.file, db.q = file, codingsqlite.New(file.ReadDB())
-	if err := db.finishRemoval(ctx); err != nil {
+	if err := errors.Join(db.nameMachine(ctx), db.finishRemoval(ctx)); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
 	return db, nil
+}
+
+// nameMachine gives the machine that Continua runs on the name of its host.
+func (db *DB) nameMachine(ctx context.Context) error {
+	named, err := db.q.HereHasName(ctx)
+	if err != nil {
+		return fmt.Errorf("read the name of this machine: %w", err)
+	}
+	if named != 0 {
+		return nil
+	}
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "this machine"
+	}
+	return db.write(ctx, func(q *codingsqlite.Queries) error { return q.NameMachine(ctx, strings.TrimSuffix(host, ".local")) })
 }
 
 // Close closes the file.

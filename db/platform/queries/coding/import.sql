@@ -26,7 +26,8 @@ SELECT count(*) FROM sources WHERE session = ?;
 SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ?);
 
 -- name: InsertSession :one
-INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING *;
+INSERT INTO sessions (agent, public_id, main_key, file_name, machine)
+VALUES (?, ?, ?, ?, (SELECT machines.id FROM machines WHERE machines.here = 1)) RETURNING *;
 
 -- name: SetFollows :exec
 UPDATE sessions SET follows_key = sqlc.arg(follows_key) WHERE id = sqlc.arg(id);
@@ -78,6 +79,12 @@ INSERT INTO repositories (id, name, path) VALUES (?, ?, ?)
 ON CONFLICT (id) DO UPDATE
 SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.path, repositories.path);
 
+-- name: ProjectOf :one
+SELECT project FROM repositories WHERE id = ?;
+
+-- name: SetProject :exec
+UPDATE repositories SET project = sqlc.narg(project) WHERE id = sqlc.arg(id);
+
 -- name: ClearSource :exec
 UPDATE sources
 SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_version = NULL,
@@ -85,9 +92,13 @@ SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_
 WHERE id = ?;
 
 -- name: DeleteUnusedRepositories :exec
+-- A folder stays while a file or a session is in it, and a project while one of its folders does.
 DELETE FROM repositories
-WHERE NOT EXISTS (SELECT 1 FROM sources WHERE sources.repository = repositories.id)
-  AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = repositories.id);
+WHERE NOT EXISTS (
+    SELECT 1 FROM repositories AS folder
+    WHERE (folder.id = repositories.id OR folder.project = repositories.id)
+      AND (EXISTS (SELECT 1 FROM sources WHERE sources.repository = folder.id)
+        OR EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = folder.id)));
 
 -- name: DeleteSourceSteps :exec
 DELETE FROM steps WHERE source = ?;

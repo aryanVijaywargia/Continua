@@ -4512,27 +4512,24 @@ paths:
         values that the filters can take.
       tags: [Coding agents]
       parameters:
-        - name: agent
-          in: query
-          description: Only the sessions of this agent
-          schema:
-            $ref: '#/components/schemas/CodingAgentId'
-        - name: repository
-          in: query
-          description: Only the sessions of this repository, by `CodingRepository.id`
-          schema:
-            type: string
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
         - name: fact
           in: query
           description: Only the sessions that have this fact, whether or not it is their first one
           schema:
             $ref: '#/components/schemas/CodingFactKind'
-        - name: since
+        - name: problem
           in: query
-          description: Only the sessions with activity at or after this time
+          description: |
+            True keeps only the sessions with a problem: at least one fact of the kind
+            `unmarked_failures` or `blocked_calls`. A long wait or a compaction is none.
           schema:
-            type: string
-            format: date-time
+            type: boolean
+            default: false
         - name: q
           in: query
           description: Only the sessions whose title, repository, branch or id contains this text; case does not matter
@@ -4753,8 +4750,16 @@ paths:
       operationId: listCodingFindings
       summary: List the findings
       description: |
-        Returns every finding, the open ones first and then by the time of the last case.
+        Returns the findings with a case that matches every given filter, the open ones first
+        and then by the time of the last case. The numbers of a finding are those of all its
+        cases, also of the ones outside the period.
       tags: [Coding agents]
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
       responses:
         '200':
           description: The findings
@@ -4762,6 +4767,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CodingFindingList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '409':
@@ -4925,16 +4932,11 @@ paths:
         not here.
       tags: [Coding agents]
       parameters:
-        - name: agent
-          in: query
-          description: Only the sessions of this agent
-          schema:
-            $ref: '#/components/schemas/CodingAgentId'
-        - name: repository
-          in: query
-          description: Only the sessions of this repository, by `CodingRepository.id`
-          schema:
-            type: string
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
       responses:
         '200':
           description: The skills and servers
@@ -5189,6 +5191,51 @@ components:
       description: The MCP server name
       schema:
         type: string
+    CodingProjects:
+      name: project
+      in: query
+      description: |
+        Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+        sessions without a project.
+      schema:
+        type: array
+        maxItems: 200
+        items:
+          type: string
+    CodingAgents:
+      name: agent
+      in: query
+      description: Only the sessions of these agents
+      schema:
+        type: array
+        maxItems: 20
+        items:
+          $ref: '#/components/schemas/CodingAgentId'
+    CodingMachines:
+      name: machine
+      in: query
+      description: Only the sessions on these machines, by `CodingMachine.id`
+      schema:
+        type: array
+        maxItems: 200
+        items:
+          type: string
+    CodingFrom:
+      name: from
+      in: query
+      description: Only the sessions with a step that started at or after this time
+      schema:
+        type: string
+        format: date-time
+    CodingTo:
+      name: to
+      in: query
+      description: |
+        Only the sessions with a step that started before this time, and with `from` in the
+        time between them
+      schema:
+        type: string
+        format: date-time
     CodingSessionId:
       name: id
       in: path
@@ -10308,13 +10355,27 @@ components:
           enum: [0, 30, 90]
           description: The days to keep text; 0 keeps it for ever
 
-    CodingRepository:
+    CodingMachine:
       type: object
+      description: A machine that sessions ran on
       required: [id, name]
       properties:
         id:
           type: string
-          description: Stable for one folder on this machine
+        name:
+          type: string
+          description: The name of its host
+
+    CodingRepository:
+      type: object
+      description: |
+        The project of a session: a repository, with its worktrees and its subfolders, or a
+        folder without Git. A session in the home folder has no project.
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          description: Stable for one folder on this machine, and `none` without a project
         name:
           type: string
           description: |
@@ -10406,6 +10467,7 @@ components:
         - id
         - agent
         - repository
+        - machine
         - started_at
         - last_activity_at
         - live
@@ -10433,6 +10495,8 @@ components:
             line. Private text, and absent when the session has neither.
         repository:
           $ref: '#/components/schemas/CodingRepository'
+        machine:
+          $ref: '#/components/schemas/CodingMachine'
         branch:
           type: string
           description: Private text
@@ -10530,13 +10594,17 @@ components:
           description: |
             The values of each filter with their number of sessions. A filter's own values are
             counted without that filter, so the other choices stay visible.
-          required: [agents, repositories, facts]
+          required: [agents, repositories, machines, facts]
           properties:
             agents:
               type: array
               items:
                 $ref: '#/components/schemas/CodingFacetValue'
             repositories:
+              type: array
+              items:
+                $ref: '#/components/schemas/CodingFacetValue'
+            machines:
               type: array
               items:
                 $ref: '#/components/schemas/CodingFacetValue'

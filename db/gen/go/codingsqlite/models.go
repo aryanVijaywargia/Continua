@@ -48,6 +48,7 @@ type Session struct {
 	ContinuedFrom        *int64
 	InheritedSteps       int64
 	FollowsKey           *string
+	Machine              *string
 }
 
 type Setting struct {

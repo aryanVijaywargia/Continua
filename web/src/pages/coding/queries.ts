@@ -10,11 +10,11 @@ import {
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 import type {
-  CodingAgentId,
   CodingApi,
   CodingDecisionRequest,
   CodingDraft,
   CodingDraftKind,
+  CodingFilter,
   CodingReviewRequest,
   CodingSessionList,
   CodingSessionsQuery,
@@ -173,7 +173,7 @@ export function useDraftEdit(findingId: string, kind: CodingDraftKind) {
   return [data, (files: CodingDraft['files']) => client.setQueryData(queryKey, files)] as const;
 }
 
-export function useCodingExtensions(query: { agent?: CodingAgentId; repository?: string }) {
+export function useCodingExtensions(query: CodingFilter) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'extensions', query],

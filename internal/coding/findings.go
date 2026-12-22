@@ -297,6 +297,17 @@ func (db *DB) Findings(ctx context.Context) ([]Finding, error) {
 	return findings, nil
 }
 
+// FindingsOf returns the findings with a case that the filter picks, in the order of Findings.
+// The numbers of such a finding are still those of all its cases.
+func (db *DB) FindingsOf(ctx context.Context, filter *Filter) ([]Finding, error) {
+	findings, err := db.Findings(ctx)
+	return slices.DeleteFunc(findings, func(f Finding) bool {
+		return !slices.ContainsFunc(f.cases, func(r *run) bool {
+			return filter.covers(r.at) && filter.hasProject(r.session) && filter.hasAgent(r.session) && filter.hasMachine(r.session)
+		})
+	}), err
+}
+
 func (db *DB) find(ctx context.Context, settings Settings) ([]Finding, error) {
 	answers, trial, err := db.answers(ctx)
 	if err != nil {

@@ -260,10 +260,14 @@ func (q *Queries) DeleteText(ctx context.Context, arg DeleteTextParams) error {
 
 const deleteUnusedRepositories = `-- name: DeleteUnusedRepositories :exec
 DELETE FROM repositories
-WHERE NOT EXISTS (SELECT 1 FROM sources WHERE sources.repository = repositories.id)
-  AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = repositories.id)
+WHERE NOT EXISTS (
+    SELECT 1 FROM repositories AS folder
+    WHERE (folder.id = repositories.id OR folder.project = repositories.id)
+      AND (EXISTS (SELECT 1 FROM sources WHERE sources.repository = folder.id)
+        OR EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = folder.id)))
 `
 
+// A folder stays while a file or a session is in it, and a project while one of its folders does.
 func (q *Queries) DeleteUnusedRepositories(ctx context.Context) error {
 	_, err := q.exec(ctx, q.deleteUnusedRepositoriesStmt, deleteUnusedRepositories)
 	return err
@@ -345,7 +349,7 @@ func (q *Queries) GetOutput(ctx context.Context, arg GetOutputParams) (Text, err
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key FROM sessions WHERE id = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine FROM sessions WHERE id = ?
 `
 
 func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
@@ -379,12 +383,13 @@ func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 		&i.FollowsKey,
+		&i.Machine,
 	)
 	return i, err
 }
 
 const getSessionByMainKey = `-- name: GetSessionByMainKey :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key FROM sessions WHERE main_key = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine FROM sessions WHERE main_key = ?
 `
 
 func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Session, error) {
@@ -418,6 +423,7 @@ func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Sess
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 		&i.FollowsKey,
+		&i.Machine,
 	)
 	return i, err
 }
@@ -574,7 +580,8 @@ func (q *Queries) HasRequest(ctx context.Context, arg HasRequestParams) (int64, 
 }
 
 const insertSession = `-- name: InsertSession :one
-INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key
+INSERT INTO sessions (agent, public_id, main_key, file_name, machine)
+VALUES (?, ?, ?, ?, (SELECT machines.id FROM machines WHERE machines.here = 1)) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine
 `
 
 type InsertSessionParams struct {
@@ -620,6 +627,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 		&i.FollowsKey,
+		&i.Machine,
 	)
 	return i, err
 }
@@ -718,6 +726,17 @@ func (q *Queries) NameSkillOfPlugin(ctx context.Context, arg NameSkillOfPluginPa
 	return err
 }
 
+const projectOf = `-- name: ProjectOf :one
+SELECT project FROM repositories WHERE id = ?
+`
+
+func (q *Queries) ProjectOf(ctx context.Context, id string) (*string, error) {
+	row := q.queryRow(ctx, q.projectOfStmt, projectOf, id)
+	var project *string
+	err := row.Scan(&project)
+	return project, err
+}
+
 const publicIDTaken = `-- name: PublicIDTaken :one
 SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ?)
 `
@@ -770,6 +789,20 @@ type SetMissingParams struct {
 
 func (q *Queries) SetMissing(ctx context.Context, arg SetMissingParams) error {
 	_, err := q.exec(ctx, q.setMissingStmt, setMissing, arg.Missing, arg.ID)
+	return err
+}
+
+const setProject = `-- name: SetProject :exec
+UPDATE repositories SET project = ?1 WHERE id = ?2
+`
+
+type SetProjectParams struct {
+	Project *string
+	ID      string
+}
+
+func (q *Queries) SetProject(ctx context.Context, arg SetProjectParams) error {
+	_, err := q.exec(ctx, q.setProjectStmt, setProject, arg.Project, arg.ID)
 	return err
 }
 
