@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `continua mcp wrap --header` and `continua mcp add --header` expand only `${NAME}`. A bare `$NAME` is now literal text: write `${NAME}` for an environment variable (#585)
 
 ### Fixed
+- An MCP client that stops waiting for a slow tool call without `notifications/cancelled`, such as Hermes, no longer makes the write run twice when the model repeats the call while the first one runs. `continua mcp wrap` and the `/mcp/` front do not send a call while an equal one of the same MCP session has no answer: they deny it with the result of the first call, or after 5 seconds say that the first call has not ended. Two equal calls that an agent makes at the same time on purpose no longer both run: the second one must be made again (#780)
 - Session compare matches the steps after a step that only one trace has. Before, it showed each of them as removed and added (#788)
 - AI preview: a semantic query near the daily token cap no longer fails with "the daily token cap is used up" while tokens are left. The check could count a request that ended at that moment twice (#786)
 - A tool call of an engine v2 run whose arguments or result nest deeper than about 1000 levels no longer fails with "malformed JSON" each time that its caller sends it. The journal stores a value that nests over 500 levels deep by its SHA-256 (#601)
