@@ -79,6 +79,9 @@ func line(pattern string) *regexp.Regexp { return regexp.MustCompile(`(?m)` + pa
 // goError needs the column, because a line of Go's log package has only the file and the line.
 const goError = `^\S*\.go:\d+:\d+: .+`
 
+// lintMessage ends with the name of its linter. One of Go can end in `(T)`, after no space.
+const lintMessage = `^\S+\.go:\d+:\d+: .+ \(([a-z]\w*|[A-Z]+\d+)\)$`
+
 // Programs also print lines that start with `error: `, so these need what only rustc and cargo
 // add to it.
 const (
@@ -98,7 +101,7 @@ var tools = []tool{
 	{
 		name:   "golangci-lint",
 		runs:   program("golangci-lint"),
-		failed: lines(`^\S+\.go:\d+:\d+: .+\(\w+\)$`, `^[1-9]\d* issues:$`),
+		failed: lines(lintMessage, `^[1-9]\d* issues:$`),
 		passed: line(`^0 issues\.$`),
 	},
 	{
@@ -245,7 +248,7 @@ var (
 // failed, or else the last one: after `&&`, the ones before it have passed.
 func (l *Line) Check(result Result) *Check {
 	output := strings.ReplaceAll(colors.ReplaceAllString(result.Output, ""), "\r\n", "\n")
-	linted := slices.ContainsFunc(l.Commands, func(c Command) bool { return c.lints() })
+	linted := linterOutput.MatchString(output) || slices.ContainsFunc(l.Commands, func(c Command) bool { return c.lints() })
 	var last, failed *Check
 	for i := range l.Commands {
 		command := &l.Commands[i]
@@ -286,6 +289,8 @@ func toolOf(command *Command, output string, linted bool) (known *tool, text str
 	if !checkScript.MatchString(command.script()) {
 		return nil, ""
 	}
+	// Such a script can run a linter without saying so.
+	linted = linted || !strings.Contains(command.script(), "build")
 	texts := []string{output}
 	if stripped := scriptPrefix.ReplaceAllString(output, ""); stripped != output {
 		texts = append(texts, stripped)
@@ -310,13 +315,18 @@ func directTool(command *Command) *tool {
 	return nil
 }
 
-// linter is the end of a message that names the linter it is from.
-var linter = regexp.MustCompile(`\(\w+\)$`)
+var (
+	linter = line(lintMessage)
+	// linterOutput is what golangci-lint prints, also around messages that name no linter.
+	linterOutput = line(lintMessage + `|^[1-9]\d* issues:$`)
+	// goPackage is the line that Go puts above the errors of a package.
+	goPackage = regexp.MustCompile(`^# (command-line-arguments|\S*[./]\S*)( \[.+\])?$`)
+)
 
 // lints is true for a command that can print the messages of a linter.
 func (c *Command) lints() bool {
 	return slices.Contains([]string{"golangci-lint", "revive", "staticcheck"}, c.Program) ||
-		strings.Contains(strings.ToLower(c.script()), "lint")
+		c.script() != "" && strings.Contains(strings.ToLower(strings.Join(c.Args, " ")), "lint")
 }
 
 // failure returns the line that only a failed run prints, or "". linted says that the output
@@ -325,8 +335,7 @@ func (t *tool) failure(output string, linted bool) string {
 	for _, pattern := range t.failed {
 		for _, at := range pattern.FindAllStringIndex(output, -1) {
 			found, _, _ := strings.Cut(strings.TrimSpace(output[at[0]:at[1]]), "\n")
-			// Go puts the name of the package above its errors.
-			if found == "" || t.compiles && (linter.MatchString(found) || linted && !strings.HasPrefix(lastLine(output[:at[0]]), "# ")) {
+			if found == "" || t.compiles && (linter.MatchString(found) || linted && !goPackage.MatchString(lastLine(output[:at[0]]))) {
 				continue
 			}
 			return found

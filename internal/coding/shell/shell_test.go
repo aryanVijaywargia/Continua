@@ -226,6 +226,12 @@ func TestCheck_LintIsNoBuildError(t *testing.T) {
 		{"go vet ./... && golangci-lint run", "# example.com/quill\n# [example.com/quill]\nvet: ./row.go:88:2: undefined: row", "go vet", Failed},
 		{"go build ./... | tail -3", "row.go:88:2: undefined: row", "go build", Failed},
 		{"make check", lint + " (depguard)", "golangci-lint", Failed},
+		{"make check", "row.go:7:2: undefined: a\nrow.go:8:2: undefined: b (typecheck)\n2 issues:\n* typecheck: 2", "golangci-lint", Failed},
+		{"make check", build, "go vet", Failed},
+		{"make build", "row.go:88:2: undefined: row", "go vet", Failed},
+		{"make test lint | cut -c1-60; go build ./...", lint, "go build", Unknown},
+		{"golangci-lint run | cut -c1-60; echo '# build'; go build ./...", lint + "\n# build\n" + lint, "go build", Unknown},
+		{"go build ./... | tail -5", "row.go:4:27: impossible type assertion: r.(T)", "go build", Failed},
 	} {
 		check := Parse(test.line).Check(Result{Output: test.output})
 		if assert.NotNil(t, check, test.line) {
@@ -317,6 +323,7 @@ func TestCheck_Tools(t *testing.T) {
 			assert.Equal(t, Failed, check.Verdict, line)
 		}
 	}
+	assert.Nil(t, Parse("make check").Check(Result{Output: "row.go:7:2: exported type Row should have a comment"}))
 	assert.Nil(t, Parse("npm run check").Check(Result{Output: "port 4000 is in use", Marked: true}))
 	assert.Nil(t, Parse("npm start").Check(Result{Output: goFailed}))
 }

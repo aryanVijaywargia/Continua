@@ -261,7 +261,9 @@ function StepText({
   const inFolder = folder && step.title?.startsWith(`${folder}/`);
   return (
     <span className="flex min-w-0 items-baseline gap-2 font-mono text-xs">
-      <span className="max-w-[60%] shrink-0 truncate text-fg-3">{step.name}</span>
+      <span className={`truncate text-fg-3 ${step.title ? 'max-w-[60%] shrink-0' : ''}`}>
+        {step.name}
+      </span>
       <span className={`truncate ${subagent ? 'font-sans text-[13px]' : ''} text-fg`}>
         {inFolder ? step.title?.slice(folder.length + 1) : step.title}
       </span>
