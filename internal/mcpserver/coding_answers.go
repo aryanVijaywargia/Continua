@@ -29,12 +29,14 @@ type claim struct {
 	Where     string `json:"where,omitempty"`
 	StillTrue string `json:"still_true"`
 	// New is true in a check-up when the last one did not say it.
-	New        bool     `json:"new,omitempty"`
-	Sessions   int      `json:"sessions"`
-	OfSessions int      `json:"of_sessions"`
-	LastSeen   string   `json:"last_seen"`
-	Scope      string   `json:"scope,omitempty"`
-	Proof      []string `json:"proof"`
+	New        bool   `json:"new,omitempty"`
+	Sessions   int    `json:"sessions"`
+	OfSessions int    `json:"of_sessions"`
+	LastSeen   string `json:"last_seen"`
+	// LastError is the line that shows the newest failure. Only the answers about one thing have it.
+	LastError string   `json:"last_error,omitempty"`
+	Scope     string   `json:"scope,omitempty"`
+	Proof     []string `json:"proof"`
 	// SameChange has the other claims that the same change answers, and SameChangeTotal counts all.
 	SameChange      []sameChange `json:"same_change,omitempty"`
 	SameChangeTotal int          `json:"same_change_total,omitempty"`
@@ -76,6 +78,28 @@ func (q *question) claim(c *answers.Claim) claim {
 		mapped.SameChange = append(mapped.SameChange, sameChange{c.SameChange[i].ID, aboutOf(&c.SameChange[i])})
 	}
 	return mapped
+}
+
+// failingKinds have cases with an error to show.
+var failingKinds = []string{
+	string(coding.FindingWorkedInstead), string(coding.FindingUnmarked), string(coding.HabitFailing), string(coding.HabitFailingExtension),
+	string(coding.FindingNotSeenAgain),
+}
+
+// withError is claim with the error of its newest case, so that nobody has to open the case for it.
+func (q *question) withError(ctx context.Context, c *answers.Claim) (claim, error) {
+	mapped := q.claim(c)
+	if !slices.Contains(failingKinds, c.Kind) {
+		return mapped, nil
+	}
+	cases, _, err := c.Cases(ctx, q.db, 1, 0)
+	if err != nil {
+		return claim{}, err
+	}
+	if len(cases) > 0 && cases[0].Project == q.project.ID {
+		mapped.LastError = cut(cases[0].Evidence, 200)
+	}
+	return mapped, nil
 }
 
 // maxSameChange is how many names of a group an agent gets.
@@ -131,8 +155,17 @@ type commandAnswer struct {
 	// LastError is the line that shows why it failed the last time, in the step LastFailed.
 	LastError  string `json:"last_error,omitempty"`
 	LastFailed string `json:"last_failed,omitempty"`
-	More       bool   `json:"more,omitempty"`
-	Trust      string `json:"content_trust,omitempty"`
+	// Refused is the last refusal of this work, or of a similar one.
+	Refused *refusedBefore `json:"refused,omitempty"`
+	More    bool           `json:"more,omitempty"`
+	Trust   string         `json:"content_trust,omitempty"`
+}
+
+type refusedBefore struct {
+	Command string `json:"command,omitempty"`
+	Times   int    `json:"times"`
+	Last    string `json:"last"`
+	Proof   string `json:"proof"`
 }
 
 func (a *commandAnswer) shorten() bool {
@@ -150,9 +183,29 @@ func (a *commandAnswer) shorten() bool {
 		if len(c.Proof) > 1 {
 			return drop(&c.Proof)
 		}
-		texts = append(texts, &c.Says, &c.Next)
+		texts = append(texts, &c.Says, &c.Next, &c.LastError)
 	}
-	return cutLongest(texts...)
+	if a.Refused != nil {
+		texts = append(texts, &a.Refused.Command)
+	}
+	if cutLongest(texts...) {
+		return true
+	}
+	// What is left can still be long in bytes. The ids show the rest.
+	for _, text := range texts[1:] {
+		if len(a.Claims) == 1 && (text == &a.Claims[0].Says || text == &a.Claims[0].Next) {
+			continue
+		}
+		if *text != "" {
+			*text = ""
+			return true
+		}
+	}
+	if a.LastError != "" {
+		a.LastError = ""
+		return true
+	}
+	return false
 }
 
 // cutLongest takes a part of the longest text away, and reports false when all are short.
@@ -195,7 +248,7 @@ func checkCommand(ctx context.Context, q *question, args json.RawMessage) (answe
 	}
 	var claims []answers.Claim
 	var history *coding.CommandHistory
-	var refused bool
+	var refused *coding.Refused
 	var reads errgroup.Group
 	reads.Go(func() (err error) {
 		claims, err = q.claims(ctx, time.Time{})
@@ -214,7 +267,7 @@ func checkCommand(ctx context.Context, q *question, args json.RawMessage) (answe
 		return nil, err
 	}
 	// Without a run that came at another time, it can be a way around a refusal.
-	ask := refused || history != nil && history.AfterRefusal > 0 && history.AfterRefusal+history.Refused+history.NotPermitted == history.Times
+	ask := refused != nil && refused.Same || history != nil && history.AfterRefusal > 0 && history.AfterRefusal+history.Refused+history.NotPermitted == history.Times
 	result := &commandAnswer{}
 	for i := range claims {
 		if !claims[i].Concerns(line) || ask && slices.Contains(otherWays, claims[i].Kind) {
@@ -224,9 +277,13 @@ func checkCommand(ctx context.Context, q *question, args json.RawMessage) (answe
 			result.More = true
 			continue
 		}
-		result.Claims = append(result.Claims, q.claim(&claims[i]))
+		mapped, err := q.withError(ctx, &claims[i])
+		if err != nil {
+			return nil, err
+		}
+		result.Claims = append(result.Claims, mapped)
 	}
-	result.Known = history != nil || len(result.Claims) > 0 || refused
+	result.Known = history != nil || len(result.Claims) > 0 || refused != nil
 	if !result.Known {
 		result.Says = "No past session of this project shows how this command goes."
 		return result, nil
@@ -237,12 +294,25 @@ func checkCommand(ctx context.Context, q *question, args json.RawMessage) (answe
 		result.Says = saysHistory(history)
 		if history.LastFailed != nil {
 			result.LastFailed, result.LastError = proofID(history.LastFailed), history.LastError
+			if len(result.Claims) > 0 && result.Claims[0].LastError == result.LastError {
+				result.Claims[0].LastError = ""
+			}
 		}
 	case len(result.Claims) > 0:
 		result.Says = "The claims are about the same kind of command."
 	}
-	if refused && (history == nil || history.Refused+history.NotPermitted == 0) {
-		result.Says = strings.TrimSpace(result.Says + " It, or a part of it, was refused in a session of this project.")
+	if refused != nil && !refused.Same && history != nil && history.Times > history.Failed+history.Refused+history.NotPermitted+history.AfterRefusal+history.Unknown {
+		refused = nil // This one went well before, so the refusal was about something else.
+	}
+	if refused != nil {
+		result.Refused = &refusedBefore{Command: cut(refused.Command, 200), Times: refused.Times, Last: date(refused.Last.At), Proof: proofID(&refused.Last)}
+		switch {
+		case !refused.Same:
+			result.Says = strings.TrimSpace(result.Says + " A command of the same program was refused in this project.")
+			result.Next = "Look at refused. If yours could do the same, ask the user before you run it."
+		case history == nil || history.Refused+history.NotPermitted == 0:
+			result.Says = strings.TrimSpace(result.Says + " It, or a part of it, was refused in a session of this project, maybe with other options.")
+		}
 	}
 	if ask {
 		result.Next = "Ask the user before you run it, and do not look for a way around a refusal."
@@ -558,7 +628,10 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 		if result.Total <= in.Offset || result.Total > in.Offset+in.Limit {
 			continue
 		}
-		mapped := q.claim(c)
+		mapped, err := q.withError(ctx, c)
+		if err != nil {
+			return nil, err
+		}
 		mapped.Change, mapped.Where = c.Change, c.Where
 		if c.Kind == string(coding.HabitUnused) && mapped.SameChangeTotal > 0 {
 			mapped.Change = "Switch off what nobody used: this one and those in same_change, except what the user still needs."
@@ -583,6 +656,10 @@ type extension struct {
 	Uses     int64  `json:"uses"`
 	Failed   int64  `json:"failed,omitempty"`
 	LastUsed string `json:"last_used,omitempty"`
+	// LastError is the line that shows its last failure, in the step LastFailed. Only one that keeps
+	// failing has it.
+	LastError  string `json:"last_error,omitempty"`
+	LastFailed string `json:"last_failed,omitempty"`
 	// Claims has the ids of what Continua says about it.
 	Claims []string   `json:"claims,omitempty"`
 	Models []modelUse `json:"models,omitempty"`
@@ -610,12 +687,13 @@ type extensionsAnswer struct {
 	Others int    `json:"only_in_other_projects,omitempty"`
 	Note   string `json:"note"`
 	rest
-	URL string `json:"url"`
+	URL   string `json:"url"`
+	Trust string `json:"content_trust"`
 }
 
 func (a *extensionsAnswer) shorten() bool {
 	if len(a.Extensions) == 1 {
-		return drop(&a.Extensions[0].Tools) || drop(&a.Extensions[0].Models)
+		return drop(&a.Extensions[0].Tools) || drop(&a.Extensions[0].Models) || cutLongest(&a.Extensions[0].LastError)
 	}
 	dropped := drop(&a.Extensions)
 	a.page(len(a.Extensions), a.Total)
@@ -644,7 +722,7 @@ func extensions(ctx context.Context, q *question, args json.RawMessage) (answer,
 		return nil, err
 	}
 	result := &extensionsAnswer{
-		Project: q.project.Name, Scope: in.Scope, Extensions: []extension{}, URL: q.agents, rest: rest{offset: in.Offset},
+		Project: q.project.Name, Scope: in.Scope, Extensions: []extension{}, URL: q.agents, Trust: trust, rest: rest{offset: in.Offset},
 		Note: "Continua counts what the histories show, and reads no configuration.",
 	}
 	shown := own
@@ -691,6 +769,11 @@ func extensions(ctx context.Context, q *question, args json.RawMessage) (answer,
 		for j := range claims {
 			if about := claims[j].Extension; about != nil && about.Kind == e.Kind && about.Name == e.Name {
 				mapped.Claims = append(mapped.Claims, claims[j].ID)
+				if with, err := q.withError(ctx, &claims[j]); err != nil {
+					return nil, err
+				} else if with.LastError != "" && len(with.Proof) > 0 {
+					mapped.LastError, mapped.LastFailed = with.LastError, with.Proof[0]
+				}
 			}
 		}
 		if in.Name != "" {

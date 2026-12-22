@@ -72,6 +72,7 @@ func (db *DB) WriteReport(ctx context.Context, out io.Writer) error {
 		count := countChecks(checks[tool])
 		line("check %s: %d understood, %d unknown, %d failed, %d of them without a mark", tool, count.Understood, count.Unknown, count.Failed, count.Unmarked)
 	}
+	reportRepeated(groups, line)
 	kinds := map[string]int{}
 	for i := range findings {
 		kinds[fmt.Sprintf("finding %s (%s)", findings[i].Kind, cmp.Or(findings[i].Review.Verdict, "not reviewed"))]++

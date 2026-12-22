@@ -87,6 +87,9 @@ func (r *run) sameWork(work string, line *shell.Line) bool {
 	if r.normalized == work || main.Subcommand != "" && r.program == main.Program && r.subcommand == main.Subcommand {
 		return true
 	}
+	if main.Subcommand == "" && r.program == main.Program && r.text != "" && line.SameMain(shell.Parse(r.text)) {
+		return true
+	}
 	check := line.Check(shell.Result{})
 	return check != nil && r.tool == check.Tool
 }
@@ -170,7 +173,7 @@ func (db *DB) History(ctx context.Context, project string, line *shell.Line) (*C
 		_, r.nearBlock = blocks.cover(row.Session, row.Source, row.Request, row.Seq, row.StartedAt)
 		same := deref(row.Normalized) == work
 		var before *shell.Line
-		if same || reads {
+		if same || reads || main.Subcommand == "" {
 			if before = lines[deref(row.Command)]; before == nil {
 				before = shell.Parse(deref(row.Command))
 				lines[deref(row.Command)] = before
@@ -182,7 +185,7 @@ func (db *DB) History(ctx context.Context, project string, line *shell.Line) (*C
 			if m := before.Main(); m != nil && m.Program == main.Program && slices.Equal(m.Args, main.Args) {
 				words++
 			}
-		} else if main.Subcommand != "" && !reads {
+		} else if !reads && (main.Subcommand != "" || line.SameMain(before)) {
 			alike = append(alike, r)
 		}
 	}

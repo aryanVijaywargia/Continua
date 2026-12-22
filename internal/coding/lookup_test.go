@@ -148,7 +148,7 @@ func TestHistory_Refused(t *testing.T) {
 	} {
 		was, err := db.WasRefused(ctx, project, shell.Parse(line))
 		require.NoError(t, err)
-		assert.Equal(t, refused, was, line)
+		assert.Equal(t, refused, was != nil, line)
 	}
 	history, err := db.History(ctx, project, shell.Parse("./tools/sneak --all"))
 	require.NoError(t, err)
@@ -213,4 +213,55 @@ func TestOpenReadOnly_HidesExpiredText(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, input.Text+output.Text)
 	}
+}
+
+// Nobody told this package what fly can do, so it has to see by itself that a deploy is a deploy.
+func TestWasRefused_WithOtherOptions(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	storeAll(t, db, day(9, "x").sh("fly deploy --app shop-old", "", agentlog.Denied), day(8, "x").sh("cd web && fly deploy --app shop-prod", "", agentlog.HookBlocked),
+		day(7, "x").sh("heroku restart web", "", agentlog.Denied), day(6, "x").sh("fly status", "ok", agentlog.OK))
+	was := func(line string) *Refused {
+		found, err := db.WasRefused(ctx, repositoryID("/home/dev/shop"), shell.Parse(line))
+		require.NoError(t, err)
+		return found
+	}
+	for _, line := range []string{"fly deploy", "fly deploy --now", "fly --app shop-test deploy", "npm test && fly deploy"} {
+		found := was(line)
+		require.NotNil(t, found, line)
+		assert.True(t, found.Same, line)
+		assert.Equal(t, 2, found.Times, line)
+		assert.Equal(t, "cd web && fly deploy --app shop-prod", found.Command, line)
+		assert.NotEmpty(t, found.Last.Step.ID)
+	}
+	similar := was("heroku restart worker")
+	require.NotNil(t, similar)
+	assert.False(t, similar.Same)
+	for _, line := range []string{"fly", "fly status", "heroku ps"} {
+		found := was(line)
+		require.NotNil(t, found, line)
+		assert.False(t, found.Same, line)
+	}
+	for _, line := range []string{"npm test", "ls web"} {
+		assert.Nil(t, was(line), line)
+	}
+}
+
+// A session that goes on from another one has copies of its refusals.
+func TestWasRefused_Copies(t *testing.T) {
+	db := openTestDB(t)
+	first := day(9, "x").sh("fly deploy --app shop", "", agentlog.Denied)
+	store(t, db, mainFile("a"), &first.Batch)
+	store(t, db, mainFile("b"), &first.Batch)
+	found, err := db.WasRefused(context.Background(), repositoryID("/home/dev/shop"), shell.Parse("fly deploy"))
+	require.NoError(t, err)
+	require.NotNil(t, found)
+	assert.Equal(t, 1, found.Times)
+}
+
+func TestHistory_LastErrorWithoutAClass(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, day(9, "x").sh("tools/protos.sh", "protos: found protoc 31.1, want 29.3\nmake: *** [protos] Error 1", agentlog.Failed))
+	found, err := db.History(context.Background(), repositoryID("/home/dev/shop"), shell.Parse("tools/protos.sh"))
+	require.NoError(t, err)
+	assert.Equal(t, "protos: found protoc 31.1, want 29.3", found.LastError)
 }

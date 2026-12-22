@@ -49,7 +49,7 @@ func TestCodingAnswers(t *testing.T) {
 	require.Equal(t, overview.Claims, list.Claims)
 	claim := list.Claims[0]
 	assert.Equal(t, CodingClaimKindUnmarkedFailures, claim.Kind)
-	assert.Equal(t, "`go test` failed 3 times, and the shell reported no error for 3 of them.", claim.Says)
+	assert.Equal(t, "`go test` failed 3 times, and the shell reported no error for 3 of them, in 3 of the 3 sessions that ran it.", claim.Says)
 	assert.Equal(t, CodingClaimScopeProject, claim.Scope)
 	assert.Equal(t, "CLAUDE.md", *claim.Where)
 	require.Len(t, claim.Proof, 3)

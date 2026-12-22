@@ -268,10 +268,11 @@ func (q *Queries) ListLastCheckups(ctx context.Context, project string) ([]Check
 }
 
 const listRefusedCommands = `-- name: ListRefusedCommands :many
-SELECT sources.session, CAST(refused_commands.command AS TEXT) AS command, steps.started_at,
-       CAST(coalesce(steps.mark, '') AS TEXT) AS mark, commands.error_class
+SELECT sources.session, sources.subagent_id, steps.source, steps.seq, CAST(refused_commands.command AS TEXT) AS command,
+       commands.command AS shown, CAST(messages.counted_in IS NOT NULL AS INTEGER) AS copied, steps.started_at, CAST(coalesce(steps.mark, '') AS TEXT) AS mark, commands.error_class
 FROM refused_commands
 JOIN steps ON steps.source = refused_commands.source AND steps.seq = refused_commands.seq
+JOIN messages ON messages.id = steps.message
 JOIN commands ON commands.source = refused_commands.source AND commands.seq = refused_commands.seq
 JOIN sources ON sources.id = refused_commands.source
 WHERE sources.session IN (/*SLICE:sessions*/?)
@@ -279,13 +280,19 @@ WHERE sources.session IN (/*SLICE:sessions*/?)
 
 type ListRefusedCommandsRow struct {
 	Session    int64
+	SubagentID string
+	Source     int64
+	Seq        int64
 	Command    string
+	Shown      *string
+	Copied     int64
 	StartedAt  int64
 	Mark       string
 	ErrorClass *string
 }
 
 // What was not allowed, also in a session that runs. The text can be one that no answer may have.
+// shown is NULL then. A copy in a session that went on from another one is the same refusal.
 func (q *Queries) ListRefusedCommands(ctx context.Context, sessions []int64) ([]ListRefusedCommandsRow, error) {
 	query := listRefusedCommands
 	var queryParams []interface{}
@@ -307,7 +314,12 @@ func (q *Queries) ListRefusedCommands(ctx context.Context, sessions []int64) ([]
 		var i ListRefusedCommandsRow
 		if err := rows.Scan(
 			&i.Session,
+			&i.SubagentID,
+			&i.Source,
+			&i.Seq,
 			&i.Command,
+			&i.Shown,
+			&i.Copied,
 			&i.StartedAt,
 			&i.Mark,
 			&i.ErrorClass,
