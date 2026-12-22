@@ -61,6 +61,14 @@ interface Group {
 export const findingId = (repository: string, agent: string, what: string) =>
   `${repository}-${agent}-${what}`.replace(/[^a-z0-9]+/g, '-');
 
+/** The runs until the change, which a finding counts, and the ones after it. */
+function splitAtChange(entries: readonly FoundCase[], decision: Decision) {
+  return {
+    before: entries.filter(({ step }) => !isAfter(step, decision)),
+    after: entries.filter(({ step }) => isAfter(step, decision)),
+  };
+}
+
 export const isAfter = (step: CodingStep, decision: Decision) =>
   decision.state === 'applied' && step.started_at > (decision.decided_at ?? '');
 
@@ -134,9 +142,9 @@ function unmarkedFailures(group: Group, answers: Answers): Found | undefined {
     .filter(({ step }) => step.check?.unmarked)
     .map((entry) => ({ ...entry, evidence: entry.step.check?.evidence }));
   if (cases.length < UNMARKED_CASES || sessionsOf(cases) < UNMARKED_SESSIONS) return undefined;
-  const steps = runs.map(({ step }) => step);
-  const { failed, unmarked } = countChecks(steps);
   const base = common(group, check, cases, answers);
+  const { before, after } = splitAtChange(runs, base.decision);
+  const { failed, unmarked } = countChecks(before.map(({ step }) => step));
   return {
     cases,
     finding: {
@@ -146,11 +154,12 @@ function unmarkedFailures(group: Group, answers: Answers): Found | undefined {
         check,
         failed,
         unmarked,
-        feeds_pipe: cases.filter(({ step }) => step.check?.feeds_pipe).length,
+        feeds_pipe: before.filter(({ step }) => step.check?.unmarked && step.check.feeds_pipe)
+          .length,
       },
       change: { text: CHANGE_TEXT, put_in: INSTRUCTION_FILES[group.agent] },
       drafts: ['skill', 'eval'],
-      ...(base.decision.state === 'applied' ? { comparison: compare(steps, base.decision) } : {}),
+      ...(base.decision.state === 'applied' ? { comparison: compare(before, after) } : {}),
     },
   };
 }
@@ -161,19 +170,21 @@ function workedInstead(group: Group, answers: Answers): Found | undefined {
   const cases = ownCases(group)
     .filter(({ step }) => step.title === fallback.failed && step.mark === 'error')
     .map((entry) => ({ ...entry, evidence: fallback.evidence }));
-  const worked = cases.filter(({ built, step }) =>
+  const base = common(group, fallback.failed, cases, answers);
+  const { before, after } = splitAtChange(cases, base.decision);
+  const worked = before.filter(({ built, step }) =>
     built.steps
       .filter(({ kind, seq }) => kind === 'TOOL' && seq > step.seq)
       .slice(0, SOON)
       .some(({ mark, title }) => title === fallback.worked && mark === 'ok')
   );
-  const failedSessions = sessionsOf(cases);
+  const failedSessions = sessionsOf(before);
   const workedSessions = sessionsOf(worked);
   if (workedSessions < SESSIONS || workedSessions * 2 < failedSessions) return undefined;
   return {
     cases,
     finding: {
-      ...common(group, fallback.failed, cases, answers),
+      ...base,
       kind: 'worked_instead',
       worked_instead: {
         failed_command: fallback.failed,
@@ -187,6 +198,13 @@ function workedInstead(group: Group, answers: Answers): Found | undefined {
         put_in: INSTRUCTION_FILES[group.agent],
       },
       drafts: ['skill', 'eval'],
+      ...sinceChange(
+        base.decision,
+        ownCases(group).filter(({ step }) =>
+          [fallback.failed, fallback.worked].includes(step.title ?? '')
+        ),
+        after
+      ),
     },
   };
 }
@@ -196,13 +214,16 @@ function repeatedCommands(group: Group, answers: Answers): Found | undefined {
   if (!commands) return undefined;
   const cases = ownCases(group).filter(({ step }) => step.title === commands[0]);
   if (sessionsOf(cases) < SESSIONS) return undefined;
+  const base = common(group, commands.join(' '), cases, answers);
+  const { before, after } = splitAtChange(cases, base.decision);
   return {
     cases,
     finding: {
-      ...common(group, commands.join(' '), cases, answers),
+      ...base,
       kind: 'repeated',
-      repeated: { commands, times: cases.length },
+      repeated: { commands, times: before.length },
       drafts: ['skill', 'eval'],
+      ...sinceChange(base.decision, ownCases(group), after),
     },
   };
 }
@@ -241,9 +262,36 @@ function notSeenAgain(group: Group, now: number, answers: Answers): Found | unde
   };
 }
 
-function compare(steps: readonly CodingStep[], decision: Decision): CodingComparison {
-  const before = countChecks(steps.filter((step) => !isAfter(step, decision)));
-  const after = countChecks(steps.filter((step) => isAfter(step, decision)));
+/** What the sessions after the change show. `uses` are the steps that count as a chance for it. */
+function sinceChange(
+  decision: Decision,
+  uses: readonly FoundCase[],
+  again: readonly FoundCase[]
+): Pick<CodingFinding, 'since_change'> {
+  if (decision.state !== 'applied') return {};
+  const { after } = splitAtChange(uses, decision);
+  const { skill } = decision;
+  return {
+    since_change: {
+      sessions: sessionsOf(after),
+      sessions_again: sessionsOf(again),
+      ...(skill
+        ? {
+            sessions_with_skill: sessionsOf(
+              after.filter(({ step }) => step.name === 'Skill' && step.title === skill)
+            ),
+          }
+        : {}),
+    },
+  };
+}
+
+function compare(
+  runsBefore: readonly FoundCase[],
+  runsAfter: readonly FoundCase[]
+): CodingComparison {
+  const before = countChecks(runsBefore.map(({ step }) => step));
+  const after = countChecks(runsAfter.map(({ step }) => step));
   if (after.failed < COMPARISON_CHECKS) return { result: 'still_measuring', before, after };
   return { result: after.unmarked > 0 ? 'seen_again' : 'not_seen', before, after };
 }

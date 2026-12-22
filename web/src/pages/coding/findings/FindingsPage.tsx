@@ -4,7 +4,7 @@ import { DateTime } from '../../../components/ui/DateTime';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { LoadErrorState } from '../../../components/ui/PageState';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
-import { FailedRunsLegend, SectionTitle } from '../parts';
+import { FailedRunsLegend, SectionTitle, TrialMark } from '../parts';
 import { useCodingFindings } from '../queries';
 import {
   AGENT_NAMES,
@@ -12,7 +12,9 @@ import {
   FINDING_KINDS,
   findingPath,
   findingTitle,
+  isOpen,
   plural,
+  sinceChangeText,
 } from '../words';
 import { FindingPicture } from './FindingPicture';
 
@@ -26,10 +28,14 @@ const GROUPS: readonly Group[] = [
   ...FINDING_KINDS.map(
     ({ kind, title }): Group => ({
       title,
-      has: (finding) => finding.kind === kind && finding.decision.state === 'open',
+      has: (finding) => finding.kind === kind && isOpen(finding),
     })
   ),
   { title: 'You made the change', has: ({ decision }) => decision.state === 'applied' },
+  {
+    title: 'You said that this is wrong',
+    has: ({ decision, review }) => decision.state === 'open' && review?.verdict === 'wrong',
+  },
   { title: 'Not useful for you', has: ({ decision }) => decision.state === 'rejected' },
 ];
 
@@ -50,7 +56,7 @@ export function FindingsPage() {
         </LoadErrorState>
       ) : findings?.length === 0 ? (
         <p className="px-5 py-10 text-[13px] text-fg-2">
-          Nothing came back often enough to show here.
+          Nothing came back in several of your sessions yet.
         </p>
       ) : findings ? (
         <div className="px-5 pb-16 pt-4">
@@ -78,7 +84,9 @@ export function FindingsPage() {
 }
 
 function FindingItem({ finding }: { finding: CodingFinding }) {
-  const { comparison, decision } = finding;
+  const { comparison, decision, review } = finding;
+  const sinceChange = comparison ? comparisonText(comparison) : sinceChangeText(finding);
+  const reason = decision.reason ?? review?.reason;
   return (
     <li>
       <Link
@@ -92,16 +100,16 @@ function FindingItem({ finding }: { finding: CodingFinding }) {
           <span className="mt-1 block text-xs text-fg-2">
             {finding.repository.name}, {AGENT_NAMES[finding.agent]},{' '}
             {plural(finding.session_count, 'session')}, last seen{' '}
-            <DateTime relative value={finding.last_seen_at} />
+            <DateTime relative value={finding.last_seen_at} /> <TrialMark finding={finding} />
           </span>
-          {comparison ? (
-            <span className="mt-1 block text-[13px] text-fg">{comparisonText(comparison)}</span>
+          {sinceChange ? (
+            <span className="mt-1 block text-[13px] text-fg">{sinceChange}</span>
           ) : null}
-          {decision.state === 'rejected' ? (
-            <span className="mt-1 block text-[13px] text-fg">Your reason: {decision.reason}</span>
+          {reason ? (
+            <span className="mt-1 block text-[13px] text-fg">Your reason: {reason}</span>
           ) : null}
         </span>
-        <span>
+        <span className="min-w-0">
           <FindingPicture finding={finding} />
           {comparison ? (
             <span className="mt-1.5 block text-xs text-fg-3">since the change</span>

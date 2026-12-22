@@ -231,9 +231,15 @@ const (
 
 // Defines values for CodingReviewVerdict.
 const (
-	CodingReviewVerdictNone  CodingReviewVerdict = "none"
 	CodingReviewVerdictRight CodingReviewVerdict = "right"
 	CodingReviewVerdictWrong CodingReviewVerdict = "wrong"
+)
+
+// Defines values for CodingReviewRequestVerdict.
+const (
+	CodingReviewRequestVerdictNone  CodingReviewRequestVerdict = "none"
+	CodingReviewRequestVerdictRight CodingReviewRequestVerdict = "right"
+	CodingReviewRequestVerdictWrong CodingReviewRequestVerdict = "wrong"
 )
 
 // Defines values for CodingSettingsKeepTextDays.
@@ -268,10 +274,10 @@ const (
 
 // Defines values for CodingTextState.
 const (
-	CodingTextStateExpired CodingTextState = "expired"
-	CodingTextStateHidden  CodingTextState = "hidden"
-	CodingTextStateNone    CodingTextState = "none"
-	CodingTextStateStored  CodingTextState = "stored"
+	Expired CodingTextState = "expired"
+	Hidden  CodingTextState = "hidden"
+	None    CodingTextState = "none"
+	Stored  CodingTextState = "stored"
 )
 
 // Defines values for CodingUnknownLevel.
@@ -1746,8 +1752,11 @@ type CodingDecision struct {
 	DecidedAt *time.Time `json:"decided_at,omitempty"`
 
 	// Reason Why the user rejected the finding
-	Reason *string             `json:"reason,omitempty"`
-	State  CodingDecisionState `json:"state"`
+	Reason *string `json:"reason,omitempty"`
+
+	// Skill The name of the skill that the user made
+	Skill *string             `json:"skill,omitempty"`
+	State CodingDecisionState `json:"state"`
 }
 
 // CodingDecisionState defines model for CodingDecision.State.
@@ -1756,8 +1765,12 @@ type CodingDecisionState string
 // CodingDecisionRequest defines model for CodingDecisionRequest.
 type CodingDecisionRequest struct {
 	// Reason Needed for `rejected`
-	Reason *string                    `json:"reason,omitempty"`
-	State  CodingDecisionRequestState `json:"state"`
+	Reason *string `json:"reason,omitempty"`
+
+	// Skill For `applied`, when the change is a skill: its name, so that `since_change` can count
+	// the sessions that use it
+	Skill *string                    `json:"skill,omitempty"`
+	State CodingDecisionRequestState `json:"state"`
 }
 
 // CodingDecisionRequestState defines model for CodingDecisionRequest.State.
@@ -1864,7 +1877,11 @@ type CodingFact struct {
 type CodingFactKind string
 
 // CodingFinding Something that came back in the same repository with the same agent. The object with the
-// name of the `kind` has its numbers, and the other three are missing.
+// name of the `kind` has its numbers, and the other three are missing. When the user has
+// applied a change, that object stops counting at this time.
+//
+// All kinds but `unmarked_failures` are made of commands or requests, so they are missing
+// while that text is hidden or after it is deleted.
 type CodingFinding struct {
 	// Agent A coding agent whose session histories Continua can read
 	Agent  CodingAgentId `json:"agent"`
@@ -1901,7 +1918,11 @@ type CodingFinding struct {
 	// SessionCount How many sessions have a case
 	SessionCount int `json:"session_count"`
 
-	// Trial True until enough findings of this kind were reviewed as right
+	// SinceChange What came after the user applied the change, for `worked_instead` and `repeated`. It
+	// gives no verdict.
+	SinceChange *CodingSinceChange `json:"since_change,omitempty"`
+
+	// Trial True while it is not proven that findings of this kind are right and help
 	Trial            bool                    `json:"trial"`
 	UnmarkedFailures *CodingUnmarkedFailures `json:"unmarked_failures,omitempty"`
 	WorkedInstead    *CodingWorkedInstead    `json:"worked_instead,omitempty"`
@@ -1938,7 +1959,11 @@ type CodingFindingDetail struct {
 	Cases     []CodingFindingCase `json:"cases"`
 
 	// Finding Something that came back in the same repository with the same agent. The object with the
-	// name of the `kind` has its numbers, and the other three are missing.
+	// name of the `kind` has its numbers, and the other three are missing. When the user has
+	// applied a change, that object stops counting at this time.
+	//
+	// All kinds but `unmarked_failures` are made of commands or requests, so they are missing
+	// while that text is hidden or after it is deleted.
 	Finding CodingFinding `json:"finding"`
 }
 
@@ -2075,15 +2100,25 @@ type CodingRequest struct {
 
 // CodingReview defines model for CodingReview.
 type CodingReview struct {
+	// Reason Why the finding is wrong
+	Reason  *string             `json:"reason,omitempty"`
+	Verdict CodingReviewVerdict `json:"verdict"`
+}
+
+// CodingReviewVerdict defines model for CodingReview.Verdict.
+type CodingReviewVerdict string
+
+// CodingReviewRequest defines model for CodingReviewRequest.
+type CodingReviewRequest struct {
 	// Reason Needed for `wrong`
 	Reason *string `json:"reason,omitempty"`
 
 	// Verdict `none` takes the last review back
-	Verdict CodingReviewVerdict `json:"verdict"`
+	Verdict CodingReviewRequestVerdict `json:"verdict"`
 }
 
-// CodingReviewVerdict `none` takes the last review back
-type CodingReviewVerdict string
+// CodingReviewRequestVerdict `none` takes the last review back
+type CodingReviewRequestVerdict string
 
 // CodingSession One session. Its numbers and facts have the work of its subagents in them, unless a
 // field says otherwise, and leave out what the session inherited: the copies at its start
@@ -2217,6 +2252,20 @@ type CodingSettingsUpdate struct {
 
 // CodingSettingsUpdateKeepTextDays The days to keep text; 0 keeps it for ever
 type CodingSettingsUpdateKeepTextDays int
+
+// CodingSinceChange What came after the user applied the change, for `worked_instead` and `repeated`. It
+// gives no verdict.
+type CodingSinceChange struct {
+	// Sessions How many later sessions could show the change: for `worked_instead` those that used
+	// one of the two commands, for `repeated` all in this repository with this agent
+	Sessions int `json:"sessions"`
+
+	// SessionsAgain How many of them failed the same way, or repeated the same
+	SessionsAgain int `json:"sessions_again"`
+
+	// SessionsWithSkill How many of them used the skill of the decision, when it names one
+	SessionsWithSkill *int `json:"sessions_with_skill,omitempty"`
+}
 
 // CodingStatus defines model for CodingStatus.
 type CodingStatus struct {
@@ -5709,7 +5758,7 @@ type GiveCodingConsentJSONRequestBody = CodingConsentRequest
 type DecideCodingFindingJSONRequestBody = CodingDecisionRequest
 
 // ReviewCodingFindingJSONRequestBody defines body for ReviewCodingFinding for application/json ContentType.
-type ReviewCodingFindingJSONRequestBody = CodingReview
+type ReviewCodingFindingJSONRequestBody = CodingReviewRequest
 
 // UpdateCodingSettingsJSONRequestBody defines body for UpdateCodingSettings for application/json ContentType.
 type UpdateCodingSettingsJSONRequestBody = CodingSettingsUpdate

@@ -90,7 +90,7 @@ export function findingTitle(finding: CodingFinding): string {
   const { comparison, not_seen_again, repeated, session_count, unmarked_failures, worked_instead } =
     finding;
   if (unmarked_failures) {
-    const { failed, unmarked } = comparison?.before ?? unmarked_failures;
+    const { failed, unmarked } = unmarked_failures;
     return `${unmarked} of ${plural(failed, 'failed run')} of ${unmarked_failures.check} ${comparison ? 'had' : 'have'} no error mark`;
   }
   if (worked_instead) {
@@ -103,7 +103,7 @@ export function findingTitle(finding: CodingFinding): string {
     return `The same ${what} in ${plural(session_count, 'session')}`;
   }
   if (not_seen_again) {
-    return `${not_seen_again.command} failed in ${plural(session_count, 'session')}, but not in the last ${not_seen_again.sessions_since}`;
+    return `${not_seen_again.command} failed in ${plural(session_count, 'session')}, but not in the last ${not_seen_again.sessions_since} that used it`;
   }
   return 'Finding';
 }
@@ -120,6 +120,29 @@ export function comparisonText({ after, result }: CodingComparison): string {
       return 'Cannot compare the checks before and after.';
   }
 }
+
+/** What came after the change, for the kinds that have no comparison. It gives no verdict. */
+export function sinceChangeText({ decision, since_change, worked_instead }: CodingFinding) {
+  if (!since_change) return undefined;
+  const { sessions, sessions_again, sessions_with_skill } = since_change;
+  if (sessions === 0) {
+    return worked_instead
+      ? 'No session has used one of these commands since the change.'
+      : 'No session in this repository since the change.';
+  }
+  const parts = [
+    ...(worked_instead ? [`${sessions_again} failed the same way`] : []),
+    ...(sessions_with_skill === undefined
+      ? []
+      : [`${sessions_with_skill} used the skill ${decision.skill}`]),
+  ];
+  const since = `${plural(sessions, 'session')} since the change`;
+  return `${since}${parts.length > 0 ? `: ${parts.join(', ')}` : ''}.`;
+}
+
+/** The user can say that a finding is wrong; then it is only on the findings page. */
+export const isOpen = ({ decision, review }: CodingFinding) =>
+  decision.state === 'open' && review?.verdict !== 'wrong';
 
 /** The page of a session, open at one step. */
 export function stepPath(ref: CodingStepRef): string {

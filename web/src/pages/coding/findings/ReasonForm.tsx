@@ -6,17 +6,20 @@ const MAX_REASON = 500;
 /** Asks why the user says no, and does not go on without a reason. */
 export function ReasonForm({
   busy,
+  first = '',
   label,
   onCancel,
   onSave,
 }: {
   busy: boolean;
+  /** The reason that is there already. */
+  first?: string;
   label: string;
   onCancel: () => void;
   onSave: (reason: string) => void;
 }) {
   const id = useId();
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useState(first);
   const [missing, setMissing] = useState(false);
   const submit = (event: FormEvent) => {
     event.preventDefault();

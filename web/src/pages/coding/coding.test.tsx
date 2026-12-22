@@ -402,10 +402,47 @@ describe('the other kinds of findings', () => {
     expect(
       await screen.findByText(/You said that this is wrong: Not one task/)
     ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Change this' }));
+    await user.click(screen.getByRole('button', { name: 'Wrong' }));
+    expect(screen.getByLabelText('What is wrong here?')).toHaveValue('Not one task');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByText(/You said that this is wrong/)).toBeInTheDocument();
+  });
+
+  it('counts the sessions that use the skill after the user made it', async () => {
+    const api = createSampleApi();
+    const decide = vi.spyOn(api, 'decideFinding');
+    const { id } = await findingOf(api, 'harbor-api', 'repeated');
+    const { user } = open(`/agents/findings/${id}`, api);
+    await user.click(await screen.findByRole('button', { name: 'I made the skill' }));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Name of the skill')).toHaveValue('start-work')
+    );
+    await user.click(screen.getByRole('button', { name: 'Save the name' }));
+    expect(
+      await screen.findByText('No session in this repository since the change.')
+    ).toBeVisible();
+    expect(decide).toHaveBeenCalledWith(id, { state: 'applied', skill: 'start-work' });
   });
 });
 
 describe('a draft', () => {
+  it('goes away with the session that it quotes', async () => {
+    const api = createSampleApi();
+    const { id } = await findingOf(api, 'quill-parser');
+    const { cases } = await api.getFinding(id);
+    const { files } = await api.getDraft(id, 'eval');
+    const { router, user } = open(`/agents/findings/${id}/eval`, api);
+    const prompt = files[0].text;
+    expect(await screen.findByLabelText(/instruction\.md/)).toHaveValue(prompt);
+    await router.navigate(`/agents/sessions/${cases[0].step.session_id}`);
+    await user.click(await screen.findByRole('button', { name: 'Delete from Continua' }));
+    await user.click(screen.getByRole('button', { name: 'Delete session' }));
+    await screen.findByText('43 sessions');
+    await router.navigate(`/agents/findings/${id}/eval`);
+    expect(await screen.findByLabelText(/instruction\.md/)).not.toHaveValue(prompt);
+  });
+
   const copied = () => vi.spyOn(navigator.clipboard, 'writeText');
 
   it('makes a skill that the user can change, in the folder of its name', async () => {
@@ -415,13 +452,22 @@ describe('a draft', () => {
     const writeText = copied();
     await user.click(await screen.findByRole('link', { name: 'Create a skill' }));
     const file = await screen.findByLabelText('.agents/skills/start-work/SKILL.md');
-    expect(file).toHaveDisplayValue(/1\. Run `git pull --rebase origin main`\./);
+    expect(file).toHaveDisplayValue(/2\. Run `uv sync`\./);
     fireEvent.change(file, { target: { value: '---\nname: begin\n---\n' } });
     expect(screen.getByLabelText('.agents/skills/begin/SKILL.md')).toBe(file);
     await user.click(screen.getByRole('button', { name: 'Copy the skill' }));
     expect(writeText).toHaveBeenCalledWith('---\nname: begin\n---\n');
+    await user.click(screen.getByRole('link', { name: 'Create an eval' }));
+    await screen.findByRole('group', { name: 'Files' });
+    await user.click(screen.getByRole('link', { name: /The same 3 commands/ }));
+    await user.click(await screen.findByRole('link', { name: 'Create a skill' }));
+    expect(await screen.findByLabelText('.agents/skills/begin/SKILL.md')).toHaveDisplayValue(
+      /name: begin/
+    );
     await user.click(screen.getByRole('button', { name: 'Undo my changes' }));
-    expect(file).toHaveDisplayValue(/name: start-work/);
+    expect(screen.getByLabelText('.agents/skills/start-work/SKILL.md')).toHaveDisplayValue(
+      /name: start-work/
+    );
   });
 
   it('makes a Harbor task as an eval, and says what the user has to fill in', async () => {
@@ -435,9 +481,11 @@ describe('a draft', () => {
     await user.click(screen.getByRole('button', { name: 'Copy the folder' }));
     const script = writeText.mock.lastCall![0];
     for (const path of ['instruction.md', 'task.toml', 'environment/Dockerfile', 'tests/test.sh']) {
-      expect(script).toContain(`cat > evals/run-checks/${path} <<'END_OF_FILE'`);
+      expect(script).toContain(`cat > evals/run-go-test/${path} <<'END_OF_FILE'`);
     }
-    expect(script).toContain('if go test ./...; then');
+    expect(script).toMatch(/^if \[ -e evals\/run-go-test \]; then\necho .*\nelse\n/);
+    expect(script).toContain('# The check of this repository: go test ./...');
+    expect(script).toContain('if FILL IN; then');
   });
 
   it('is off while the text of the sessions is hidden', async () => {

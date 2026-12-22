@@ -16,6 +16,7 @@ import type {
   CodingFinding,
   CodingFindingDetail,
   CodingReview,
+  CodingReviewRequest,
   CodingSession,
   CodingSessionsQuery,
   CodingSessionSort,
@@ -326,12 +327,17 @@ class SampleApi implements CodingApi {
       id,
       body.state === 'open'
         ? { state: 'open' }
-        : { state: body.state, decided_at: new Date().toISOString(), ...(reason ? { reason } : {}) }
+        : {
+            state: body.state,
+            decided_at: new Date().toISOString(),
+            ...(reason ? { reason } : {}),
+            ...(body.skill ? { skill: body.skill } : {}),
+          }
     );
     return this.findingWith(id).finding;
   }
 
-  async reviewFinding(id: string, body: CodingReview): Promise<CodingFinding> {
+  async reviewFinding(id: string, body: CodingReviewRequest): Promise<CodingFinding> {
     this.findingWith(id);
     const reason = body.reason?.trim();
     if (body.verdict === 'wrong' && !reason) {
@@ -344,7 +350,10 @@ class SampleApi implements CodingApi {
 
   async getDraft(id: string, kind: CodingDraftKind): Promise<CodingDraft> {
     const found = this.findingWith(id);
-    if (found.finding.drafts_off || !found.finding.drafts.includes(kind)) throw notFound();
+    if (!found.finding.drafts.includes(kind)) throw notFound();
+    if (found.finding.drafts_off) {
+      throw new ApiError(409, 'coding_text_missing', 'Continua has no text of these sessions.');
+    }
     return writeDraft(found, kind);
   }
 
@@ -435,7 +444,11 @@ class SampleApi implements CodingApi {
 
   private requireConsent() {
     if (this.status.state === 'consent_needed') {
-      throw new ApiError(409, 'consent_needed', 'Nobody has let Continua read the sessions yet.');
+      throw new ApiError(
+        409,
+        'coding_consent_needed',
+        'Nobody has let Continua read the sessions yet.'
+      );
     }
   }
 

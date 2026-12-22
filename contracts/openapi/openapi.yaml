@@ -4813,8 +4813,8 @@ paths:
       operationId: decideCodingFinding
       summary: Record what the user did with a finding
       description: |
-        `applied` says that the user made the change; the comparison of before and after
-        starts at this time. `rejected` hides the finding from the front page and needs a
+        `applied` says that the user made the change; `comparison` or `since_change` counts
+        from this time on. `rejected` hides the finding from the front page and needs a
         `reason`. `open` takes the last decision back. Continua changes no file of the user.
       tags: [Coding agents]
       parameters:
@@ -4848,8 +4848,8 @@ paths:
       operationId: reviewCodingFinding
       summary: Say whether a finding is right
       description: |
-        A kind of finding stays only when at least 70% of its reviewed findings are right. Under
-        10 reviews it is on trial.
+        The reviews decide if a kind of finding stays. A finding with the verdict `wrong` is not
+        on the front page.
       tags: [Coding agents]
       parameters:
         - $ref: '#/components/parameters/CodingFindingId'
@@ -4858,7 +4858,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CodingReview'
+              $ref: '#/components/schemas/CodingReviewRequest'
       responses:
         '200':
           description: The finding after the review
@@ -4905,7 +4905,13 @@ paths:
         '404':
           $ref: '#/components/responses/CodingNotFound'
         '409':
-          $ref: '#/components/responses/CodingNoConsent'
+          description: |
+            Code `coding_consent_needed`, as everywhere in this section, or code
+            `coding_text_missing`: the finding has `drafts_off`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
 
@@ -10841,7 +10847,11 @@ components:
       type: object
       description: |
         Something that came back in the same repository with the same agent. The object with the
-        name of the `kind` has its numbers, and the other three are missing.
+        name of the `kind` has its numbers, and the other three are missing. When the user has
+        applied a change, that object stops counting at this time.
+
+        All kinds but `unmarked_failures` are made of commands or requests, so they are missing
+        while that text is hidden or after it is deleted.
       required:
         - id
         - kind
@@ -10860,7 +10870,7 @@ components:
           $ref: '#/components/schemas/CodingFindingKind'
         trial:
           type: boolean
-          description: True until enough findings of this kind were reviewed as right
+          description: True while it is not proven that findings of this kind are right and help
         agent:
           $ref: '#/components/schemas/CodingAgentId'
         repository:
@@ -10899,6 +10909,8 @@ components:
           $ref: '#/components/schemas/CodingDecision'
         comparison:
           $ref: '#/components/schemas/CodingComparison'
+        since_change:
+          $ref: '#/components/schemas/CodingSinceChange'
 
     CodingUnmarkedFailures:
       type: object
@@ -10987,6 +10999,17 @@ components:
       properties:
         verdict:
           type: string
+          enum: [right, wrong]
+        reason:
+          type: string
+          description: Why the finding is wrong
+
+    CodingReviewRequest:
+      type: object
+      required: [verdict]
+      properties:
+        verdict:
+          type: string
           enum: [none, right, wrong]
           description: "`none` takes the last review back"
         reason:
@@ -11045,6 +11068,9 @@ components:
         reason:
           type: string
           description: Why the user rejected the finding
+        skill:
+          type: string
+          description: The name of the skill that the user made
         decided_at:
           type: string
           format: date-time
@@ -11061,6 +11087,32 @@ components:
           minLength: 1
           maxLength: 500
           description: Needed for `rejected`
+        skill:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]*$'
+          maxLength: 64
+          description: |
+            For `applied`, when the change is a skill: its name, so that `since_change` can count
+            the sessions that use it
+
+    CodingSinceChange:
+      type: object
+      description: |
+        What came after the user applied the change, for `worked_instead` and `repeated`. It
+        gives no verdict.
+      required: [sessions, sessions_again]
+      properties:
+        sessions:
+          type: integer
+          description: |
+            How many later sessions could show the change: for `worked_instead` those that used
+            one of the two commands, for `repeated` all in this repository with this agent
+        sessions_again:
+          type: integer
+          description: How many of them failed the same way, or repeated the same
+        sessions_with_skill:
+          type: integer
+          description: How many of them used the skill of the decision, when it names one
 
     CodingComparison:
       type: object

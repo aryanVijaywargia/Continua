@@ -3083,6 +3083,16 @@ class CodingNotSeenAgain(BaseModel):
 
 
 class Verdict1(Enum):
+    right = "right"
+    wrong = "wrong"
+
+
+class CodingReview(BaseModel):
+    verdict: Verdict1
+    reason: str | None = Field(None, description="Why the finding is wrong")
+
+
+class Verdict2(Enum):
     """
     `none` takes the last review back
     """
@@ -3092,8 +3102,8 @@ class Verdict1(Enum):
     wrong = "wrong"
 
 
-class CodingReview(BaseModel):
-    verdict: Verdict1 = Field(..., description="`none` takes the last review back")
+class CodingReviewRequest(BaseModel):
+    verdict: Verdict2 = Field(..., description="`none` takes the last review back")
     reason: str | None = Field(
         None, description="Needed for `wrong`", max_length=500, min_length=1
     )
@@ -3135,6 +3145,9 @@ class State2(Enum):
 class CodingDecision(BaseModel):
     state: State2
     reason: str | None = Field(None, description="Why the user rejected the finding")
+    skill: str | None = Field(
+        None, description="The name of the skill that the user made"
+    )
     decided_at: AwareDatetime | None = None
 
 
@@ -3142,6 +3155,32 @@ class CodingDecisionRequest(BaseModel):
     state: State2
     reason: str | None = Field(
         None, description="Needed for `rejected`", max_length=500, min_length=1
+    )
+    skill: str | None = Field(
+        None,
+        description="For `applied`, when the change is a skill: its name, so that `since_change` can count\nthe sessions that use it\n",
+        max_length=64,
+        pattern="^[a-z0-9][a-z0-9-]*$",
+    )
+
+
+class CodingSinceChange(BaseModel):
+    """
+    What came after the user applied the change, for `worked_instead` and `repeated`. It
+    gives no verdict.
+
+    """
+
+    sessions: int = Field(
+        ...,
+        description="How many later sessions could show the change: for `worked_instead` those that used\none of the two commands, for `repeated` all in this repository with this agent\n",
+    )
+    sessions_again: int = Field(
+        ..., description="How many of them failed the same way, or repeated the same"
+    )
+    sessions_with_skill: int | None = Field(
+        None,
+        description="How many of them used the skill of the decision, when it names one",
     )
 
 
@@ -4281,7 +4320,11 @@ class CodingSessionDetail(BaseModel):
 class CodingFinding(BaseModel):
     """
     Something that came back in the same repository with the same agent. The object with the
-    name of the `kind` has its numbers, and the other three are missing.
+    name of the `kind` has its numbers, and the other three are missing. When the user has
+    applied a change, that object stops counting at this time.
+
+    All kinds but `unmarked_failures` are made of commands or requests, so they are missing
+    while that text is hidden or after it is deleted.
 
     """
 
@@ -4289,7 +4332,7 @@ class CodingFinding(BaseModel):
     kind: CodingFindingKind
     trial: bool = Field(
         ...,
-        description="True until enough findings of this kind were reviewed as right",
+        description="True while it is not proven that findings of this kind are right and help",
     )
     agent: CodingAgentId
     repository: CodingRepository
@@ -4310,6 +4353,7 @@ class CodingFinding(BaseModel):
     change: CodingChange | None = None
     decision: CodingDecision
     comparison: CodingComparison | None = None
+    since_change: CodingSinceChange | None = None
 
 
 class CodingFindingList(BaseModel):

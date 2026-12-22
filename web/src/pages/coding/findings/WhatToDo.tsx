@@ -4,10 +4,11 @@ import type { CodingDecisionRequest, CodingFinding, CodingFindingKind } from '..
 import { CopyButton } from '../../../components/CopyButton';
 import { Btn } from '../../../components/DebuggerKit';
 import { DateTime } from '../../../components/ui/DateTime';
-import { MAIN_ACTION, SECOND_ACTION, SectionTitle, WithCode } from '../parts';
+import { MAIN_ACTION, SECOND_ACTION, SectionTitle, TrialMark, WithCode } from '../parts';
 import { useDecideCodingFinding } from '../queries';
 import { draftPath } from '../words';
 import { ReasonForm } from './ReasonForm';
+import { SkillNameForm } from './SkillNameForm';
 
 const TITLES: Record<CodingFindingKind, string> = {
   unmarked_failures: 'What to change',
@@ -19,12 +20,12 @@ const TITLES: Record<CodingFindingKind, string> = {
 /** What a skill or an eval is good for, by the kind of the finding. */
 const DRAFT_REASONS: Record<CodingFindingKind, string> = {
   unmarked_failures:
-    'Or make a skill with this advice, or an eval that tests it. The one line above is the safer start, because an agent does not always load a skill.',
+    'Or make a skill with this advice, or an eval that repeats one of these tasks. The one line above is the safer start, because an agent does not always load a skill.',
   worked_instead:
-    'Or make a skill with the command that worked, or an eval that tests if the agent uses it.',
+    'Or make a skill with the command that worked, or an eval that repeats one of these tasks.',
   repeated:
-    'A skill gives an agent these steps when a task needs them, so you do not ask for them each time. An eval tests if it does.',
-  not_seen_again: 'You can make an eval that tests if this still works.',
+    'A skill gives an agent these steps when a task needs them, so you do not ask for them each time. An eval repeats one of these tasks, so you can see if the skill helps.',
+  not_seen_again: 'You can make an eval that repeats one of these tasks.',
 };
 
 const DRAFTS_OFF: Record<NonNullable<CodingFinding['drafts_off']>, string> = {
@@ -42,12 +43,12 @@ const DECISIONS: Partial<Record<CodingFindingKind, { ask: string; done: string; 
       done: 'You applied this',
     },
     worked_instead: {
-      ask: 'Say when you have made the change. Continua then marks the runs that come after it.',
+      ask: 'Say when you have made the change. Continua then counts the runs that come after it.',
       label: 'I applied this',
       done: 'You applied this',
     },
     repeated: {
-      ask: 'Say when the skill is in your repository. Continua then marks what comes after it.',
+      ask: 'Say when the skill is in your repository. Continua then counts the sessions that use it.',
       label: 'I made the skill',
       done: 'You made the skill',
     },
@@ -63,11 +64,7 @@ export function WhatToDo({ finding }: { finding: CodingFinding }) {
     >
       <div className="flex items-baseline justify-between gap-3">
         <SectionTitle id="the-change">{TITLES[kind]}</SectionTitle>
-        {finding.trial ? (
-          <span className="text-xs text-warn" title="Nobody has proven yet that this advice helps.">
-            trial, not proven yet
-          </span>
-        ) : null}
+        <TrialMark finding={finding} />
       </div>
       {change ? (
         <>
@@ -122,15 +119,19 @@ type DecisionWords = NonNullable<(typeof DECISIONS)[CodingFindingKind]>;
 
 function Decision({ finding, words }: { finding: CodingFinding; words: DecisionWords }) {
   const { decision } = finding;
+  const asksForSkill = finding.kind === 'repeated' && !finding.drafts_off;
   const decide = useDecideCodingFinding(finding.id);
-  const [rejecting, setRejecting] = useState(false);
+  const [form, setForm] = useState<'none' | 'reason' | 'skill'>('none');
   const decisionRef = useRef<HTMLDivElement>(null);
+  const close = () => {
+    setForm('none');
+    // The button that had the focus is gone.
+    decisionRef.current?.focus();
+  };
   const save = (body: CodingDecisionRequest) =>
     decide.mutate(body, {
       onSuccess: () => {
-        setRejecting(false);
-        // The button that had the focus is gone.
-        decisionRef.current?.focus();
+        close();
       },
     });
 
@@ -141,12 +142,19 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
       className="mt-5 border-t border-line pt-4 focus-visible:!outline-none"
     >
       {decision.state === 'open' ? (
-        rejecting ? (
+        form === 'reason' ? (
           <ReasonForm
             busy={decide.isPending}
             label="Why is this not useful?"
-            onCancel={() => setRejecting(false)}
+            onCancel={close}
             onSave={(reason) => save({ state: 'rejected', reason })}
+          />
+        ) : form === 'skill' ? (
+          <SkillNameForm
+            busy={decide.isPending}
+            finding={finding}
+            onCancel={close}
+            onSave={(skill) => save({ state: 'applied', skill })}
           />
         ) : (
           <>
@@ -155,11 +163,11 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
               <Btn
                 kind="secondary"
                 busy={decide.isPending}
-                onClick={() => save({ state: 'applied' })}
+                onClick={() => (asksForSkill ? setForm('skill') : save({ state: 'applied' }))}
               >
                 {words.label}
               </Btn>
-              <Btn onClick={() => setRejecting(true)}>Not useful</Btn>
+              <Btn onClick={() => setForm('reason')}>Not useful</Btn>
             </div>
           </>
         )
@@ -167,7 +175,9 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
         <div role="status" className="text-[13px] text-fg">
           {decision.state === 'applied' ? (
             <>
-              {words.done}: <DateTime value={decision.decided_at} />.
+              {words.done}
+              {decision.skill ? ` ${decision.skill}` : ''}: <DateTime value={decision.decided_at} />
+              .
             </>
           ) : (
             <>Not useful for you: {decision.reason}</>

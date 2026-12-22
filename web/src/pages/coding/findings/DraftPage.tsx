@@ -6,8 +6,10 @@ import { CopyButton } from '../../../components/CopyButton';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { LoadErrorState, NotFoundState } from '../../../components/ui/PageState';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
+import { downloadTextFile } from '../../../utils/downloadText';
 import { MAIN_ACTION, SECOND_ACTION, SectionTitle } from '../parts';
-import { useCodingDraft, useCodingFinding } from '../queries';
+import { useCodingDraft, useCodingFinding, useDraftEdit } from '../queries';
+import { FILL_IN, folderScript, improvePrompt, skillFolder } from './draftText';
 import { AGENT_NAMES, draftPath, findingPath, findingTitle } from '../words';
 
 const TITLES: Record<CodingDraftKind, string> = {
@@ -21,13 +23,17 @@ export function DraftPage({ kind }: { kind: CodingDraftKind }) {
   const findingQuery = useCodingFinding(id);
   const draftQuery = useCodingDraft(id, kind);
   useDocumentTitle(TITLES[kind]);
+  const [edit] = useDraftEdit(id, kind);
   const error = findingQuery.error ?? draftQuery.error;
+  const gone =
+    error instanceof ApiError && (error.status === 404 || error.code === 'coding_text_missing');
 
-  if (error instanceof ApiError && error.status === 404) {
+  // What the user wrote stays on the page, also when the finding is gone.
+  if (gone && !(edit && findingQuery.data && draftQuery.data)) {
     return (
       <NotFoundState
-        title="Finding not found"
-        description="The sessions that showed this may have been deleted."
+        title="No draft here"
+        description="The sessions of this finding may have been deleted, or Continua no longer keeps their text."
         linkLabel="All findings"
         linkTo="/agents/findings"
       />
@@ -38,6 +44,7 @@ export function DraftPage({ kind }: { kind: CodingDraftKind }) {
       <DraftContent
         key={`${id} ${kind}`}
         draft={draftQuery.data}
+        error={gone ? 'The finding is gone. Copy your text before you leave this page.' : undefined}
         finding={findingQuery.data.finding}
       />
     );
@@ -54,17 +61,31 @@ export function DraftPage({ kind }: { kind: CodingDraftKind }) {
   ) : null;
 }
 
-function DraftContent({ draft, finding }: { draft: CodingDraft; finding: CodingFinding }) {
+function DraftContent({
+  draft,
+  error,
+  finding,
+}: {
+  draft: CodingDraft;
+  error?: string;
+  finding: CodingFinding;
+}) {
   const { kind } = draft;
   const id = useId();
-  const [files, setFiles] = useState(draft.files);
+  const [kept, keep] = useDraftEdit(finding.id, kind);
+  // The cache tells its readers a moment later, which would move the cursor of a text field.
+  const [edit, setEdit] = useState(kept);
+  const files = edit ?? draft.files;
   const [open, setOpen] = useState(0);
   const file = files[open];
   const first = draft.files[open];
   const folder = kind === 'skill' ? skillFolder(draft.folder, file.text) : draft.folder;
   const gaps = files.filter(({ text }) => text.includes(FILL_IN)).map(({ path }) => path);
-  const setText = (text: string) =>
-    setFiles(files.map((entry, index) => (index === open ? { ...entry, text } : entry)));
+  const setText = (text: string) => {
+    const next = files.map((entry, index) => (index === open ? { ...entry, text } : entry));
+    setEdit(next);
+    keep(next);
+  };
 
   return (
     <>
@@ -78,6 +99,11 @@ function DraftContent({ draft, finding }: { draft: CodingDraft; finding: CodingF
       />
       <div className="grid gap-x-12 gap-y-9 px-5 pb-16 pt-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
         <div className="min-w-0">
+          {error ? (
+            <p role="alert" className="m-0 mb-3 text-[13px] text-err">
+              {error}
+            </p>
+          ) : null}
           {files.length > 1 ? (
             <div role="group" aria-label="Files" className="mb-3 flex flex-wrap gap-1.5">
               {files.map(({ path }, index) => (
@@ -143,6 +169,13 @@ function DraftContent({ draft, finding }: { draft: CodingDraft; finding: CodingF
             errorLabel="Could not copy"
             className={`mt-3 min-w-[132px] ${MAIN_ACTION}`}
           />
+          <button
+            type="button"
+            className="ml-4 text-[13px] text-accent hover:underline"
+            onClick={() => downloadTextFile(file.path.split('/').at(-1)!, file.text)}
+          >
+            Download {file.path.split('/').at(-1)}
+          </button>
           <p className="m-0 mt-2 text-xs leading-[18px] text-fg-3">
             {kind === 'skill'
               ? 'Continua does not change your files.'
@@ -178,42 +211,4 @@ function DraftContent({ draft, finding }: { draft: CodingDraft; finding: CodingF
       </div>
     </>
   );
-}
-
-/** The words that the server puts where the history says nothing. */
-const FILL_IN = 'FILL IN';
-
-type DraftFiles = CodingDraft['files'];
-
-/** The folder of a skill has the name that the file gives it. */
-function skillFolder(folder: string, text: string): string {
-  const name = /^name:[ \t]*([a-z0-9-]+)[ \t]*$/m.exec(text)?.[1];
-  return name ? folder.replace(/[^/]+$/, name) : folder;
-}
-
-/** Shell commands that write the files. The quoted end mark keeps the shell out of the text. */
-function folderScript(folder: string, files: DraftFiles): string {
-  const folders = [
-    ...new Set(files.map(({ path }) => `${folder}/${path}`.replace(/\/[^/]+$/, ''))),
-  ];
-  let end = 'END_OF_FILE';
-  while (files.some(({ text }) => text.split('\n').includes(end))) end += '_';
-  return [
-    `mkdir -p ${folders.join(' ')}`,
-    ...files.map(
-      ({ path, text }) => `cat > ${folder}/${path} <<'${end}'\n${text.trimEnd()}\n${end}`
-    ),
-    '',
-  ].join('\n');
-}
-
-function improvePrompt(kind: CodingDraftKind, folder: string, files: DraftFiles): string {
-  return [
-    kind === 'skill'
-      ? 'Improve this draft of a skill for this repository. Keep it short, and check each command before you keep it.'
-      : `Improve this draft of an eval for this repository. Fill in each “${FILL_IN}”. Check that tests/test.sh fails before the task is done and passes after it.`,
-    `Ask me before you save it in ${folder}.`,
-    ...files.map(({ path, text }) => `<file path="${path}">\n${text.trimEnd()}\n</file>`),
-    '',
-  ].join('\n\n');
 }

@@ -1,5 +1,6 @@
 import {
   keepPreviousData,
+  skipToken,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -11,8 +12,9 @@ import type {
   CodingAgentId,
   CodingApi,
   CodingDecisionRequest,
+  CodingDraft,
   CodingDraftKind,
-  CodingReview,
+  CodingReviewRequest,
   CodingSessionsQuery,
 } from '../../api/coding';
 import { useCodingApi } from './CodingApiContext';
@@ -124,6 +126,21 @@ export function useCodingDraft(findingId: string, kind: CodingDraftKind) {
   });
 }
 
+/**
+ * What the user changed in a draft. It stays while they look at other pages, and only in the
+ * memory of the browser tab, because it can have private text.
+ */
+export function useDraftEdit(findingId: string, kind: CodingDraftKind) {
+  const client = useQueryClient();
+  const queryKey = [...CODING_KEY, 'draft-edit', findingId, kind];
+  const { data } = useQuery<CodingDraft['files']>({
+    queryKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+  });
+  return [data, (files: CodingDraft['files']) => client.setQueryData(queryKey, files)] as const;
+}
+
 export function useCodingExtensions(query: { agent?: CodingAgentId; repository?: string }) {
   const api = useCodingApi();
   return useQuery({
@@ -186,7 +203,8 @@ export const useDeleteCodingSession = () =>
   useCodingMutation(
     (api, id: string) => api.deleteSession(id),
     (client, id) => {
-      for (const key of [['session', id], ['steps', id], ['step-text'], ['request-text']]) {
+      const withText = ['step-text', 'request-text', 'findings', 'finding', 'draft', 'draft-edit'];
+      for (const key of [['session', id], ['steps', id], ...withText.map((name) => [name])]) {
         client.removeQueries({ queryKey: [...CODING_KEY, ...key] });
       }
     }
@@ -196,4 +214,4 @@ export const useDecideCodingFinding = (id: string) =>
   useCodingMutation((api, body: CodingDecisionRequest) => api.decideFinding(id, body));
 
 export const useReviewCodingFinding = (id: string) =>
-  useCodingMutation((api, body: CodingReview) => api.reviewFinding(id, body));
+  useCodingMutation((api, body: CodingReviewRequest) => api.reviewFinding(id, body));

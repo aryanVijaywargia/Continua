@@ -5,11 +5,19 @@ import { Btn, SearchInput } from '../../components/DebuggerKit';
 import { LoadErrorState } from '../../components/ui/PageState';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { FindingPicture } from './findings/FindingPicture';
-import { FilterSelect } from './parts';
+import { FilterSelect, TrialMark } from './parts';
 import { useCodingFindings, useCodingSessions } from './queries';
 import { SessionsTable } from './SessionsTable';
 import { readSessionsSearch, SORT_NAMES } from './sessionsSearch';
-import { AGENT_NAMES, FACT_FILTERS, FINDING_KINDS, findingPath, plural } from './words';
+import {
+  AGENT_NAMES,
+  FACT_FILTERS,
+  FINDING_KINDS,
+  findingPath,
+  findingTitle,
+  isOpen,
+  plural,
+} from './words';
 
 const MAX_SEARCH = 200;
 const SEARCH_DELAY_MS = 200;
@@ -212,7 +220,7 @@ function SessionSearch({ onChange, value }: { onChange: (value: string) => void;
 function FoundInSessions() {
   const findings = useCodingFindings().data?.findings ?? [];
   const open = FINDING_KINDS.filter(({ kind }) => kind !== 'not_seen_again').flatMap(({ kind }) =>
-    findings.filter((finding) => finding.kind === kind && finding.decision.state === 'open')
+    findings.filter((finding) => finding.kind === kind && isOpen(finding))
   );
   if (open.length === 0) return null;
   return (
@@ -262,8 +270,7 @@ function FindingSentence({ finding }: { finding: CodingFinding }) {
         </>
       ) : repeated ? (
         <>
-          The same {repeated.commands ? 'commands' : 'request'} in{' '}
-          {plural(finding.session_count, 'session')} of {repository.name}.
+          {findingTitle(finding)} of {repository.name}.
         </>
       ) : null}
     </span>
@@ -278,8 +285,11 @@ function FindingRow({ finding }: { finding: CodingFinding }) {
     >
       <FindingSentence finding={finding} />
       <FindingPicture finding={finding} />
-      <span className="whitespace-nowrap text-xs font-medium text-accent group-hover:underline">
-        {finding.change ? 'See what to change' : 'Make a skill'}
+      <span className="flex items-baseline justify-end gap-3 whitespace-nowrap text-xs">
+        <TrialMark finding={finding} />
+        <span className="font-medium text-accent group-hover:underline">
+          {finding.change ? 'See what to change' : 'Make a skill'}
+        </span>
       </span>
     </Link>
   );

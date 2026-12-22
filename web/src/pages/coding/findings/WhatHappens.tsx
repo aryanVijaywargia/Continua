@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { CodingFinding, CodingFindingCase, CodingReview } from '../../../api/coding';
+import type { CodingFinding, CodingFindingCase, CodingReviewRequest } from '../../../api/coding';
 import { Btn } from '../../../components/DebuggerKit';
+import { formatDateTime } from '../../../utils/format';
 import { FailedRuns, FailedRunsLegend, SectionTitle } from '../parts';
 import { useReviewCodingFinding } from '../queries';
 import { plural, sessionPath } from '../words';
@@ -24,7 +25,7 @@ export function WhatHappens({
       {finding.worked_instead ? <WorkedInstead cases={cases} {...finding.worked_instead} /> : null}
       {finding.repeated ? <Repeated {...finding.repeated} /> : null}
       {finding.not_seen_again ? <NotSeenAgain {...finding.not_seen_again} /> : null}
-      {finding.trial ? <Review finding={finding} /> : null}
+      {finding.trial || finding.review ? <Review finding={finding} /> : null}
     </section>
   );
 }
@@ -161,11 +162,11 @@ function NotSeenAgain({
         <span className="font-mono text-[13px]">{command}</span>.
       </p>
       <ol className="m-0 mt-4 flex list-none flex-wrap gap-1 p-0">
-        {sessions.map(({ failed, session_id }) => (
+        {sessions.map(({ at, failed, session_id }) => (
           <li key={session_id}>
             <Link
               to={sessionPath(session_id)}
-              aria-label={failed > 0 ? 'Session where it failed' : 'Session where it did not fail'}
+              aria-label={`Session of ${formatDateTime(at)}, ${failed > 0 ? 'failed' : 'did not fail'}`}
               className={`block h-9 w-7 hover:opacity-70 ${failed > 0 ? 'bg-err' : 'border border-line-strong'}`}
             />
           </li>
@@ -181,14 +182,17 @@ function NotSeenAgain({
 
 function Review({ finding: { id, review } }: { finding: CodingFinding }) {
   const save = useReviewCodingFinding(id);
-  const [wrong, setWrong] = useState(false);
+  const [step, setStep] = useState<'read' | 'choose' | 'wrong'>(review ? 'read' : 'choose');
   const reviewRef = useRef<HTMLDivElement>(null);
-  const send = (body: CodingReview) =>
+  const go = (next: typeof step) => {
+    setStep(next);
+    // The button that had the focus goes away.
+    reviewRef.current?.focus();
+  };
+  const send = (body: CodingReviewRequest) =>
     save.mutate(body, {
       onSuccess: () => {
-        setWrong(false);
-        // The button that had the focus is gone.
-        reviewRef.current?.focus();
+        go(body.verdict === 'none' ? 'choose' : 'read');
       },
     });
   return (
@@ -197,23 +201,24 @@ function Review({ finding: { id, review } }: { finding: CodingFinding }) {
       tabIndex={-1}
       className="mt-6 max-w-[62ch] text-[13px] text-fg-2 focus-visible:!outline-none"
     >
-      {review ? (
+      {review && step === 'read' ? (
         <p role="status" className="m-0">
           You said that this is {review.verdict}
           {review.reason ? `: ${review.reason}` : ''}.{' '}
           <button
             type="button"
             className="text-accent hover:underline"
-            onClick={() => send({ verdict: 'none' })}
+            onClick={() => go('choose')}
           >
             Change this
           </button>
         </p>
-      ) : wrong ? (
+      ) : step === 'wrong' ? (
         <ReasonForm
           busy={save.isPending}
           label="What is wrong here?"
-          onCancel={() => setWrong(false)}
+          first={review?.reason}
+          onCancel={() => go(review ? 'read' : 'choose')}
           onSave={(reason) => send({ verdict: 'wrong', reason })}
         />
       ) : (
@@ -227,9 +232,14 @@ function Review({ finding: { id, review } }: { finding: CodingFinding }) {
           >
             Right
           </Btn>
-          <Btn kind="secondary" size="sm" onClick={() => setWrong(true)}>
+          <Btn kind="secondary" size="sm" onClick={() => setStep('wrong')}>
             Wrong
           </Btn>
+          {review ? (
+            <Btn size="sm" onClick={() => send({ verdict: 'none' })}>
+              Take my answer back
+            </Btn>
+          ) : null}
         </div>
       )}
       {save.isError ? (

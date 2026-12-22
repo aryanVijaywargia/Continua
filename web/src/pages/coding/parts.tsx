@@ -4,6 +4,7 @@ import type {
   CodingCheckCount,
   CodingFact,
   CodingFactKind,
+  CodingFinding,
   CodingStep,
 } from '../../api/coding';
 import { AGENT_NAMES, factText, plural } from './words';
@@ -32,6 +33,15 @@ export function FactLine({ fact }: { fact: CodingFact }) {
       <span className="truncate">{text}</span>
     </span>
   );
+}
+
+/** Says that nobody has shown yet that a finding is right, or that its advice helps. */
+export function TrialMark({ finding }: { finding: CodingFinding }) {
+  return finding.trial ? (
+    <span className="text-xs text-warn" title="Not proven yet. Look at the runs before you use it.">
+      trial
+    </span>
+  ) : null;
 }
 
 /**

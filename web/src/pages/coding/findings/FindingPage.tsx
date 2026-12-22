@@ -20,6 +20,7 @@ import {
   comparisonText,
   findingTitle,
   plural,
+  sinceChangeText,
   stepPath,
   UNTITLED_SESSION,
 } from '../words';
@@ -38,7 +39,7 @@ export function FindingPage() {
     return (
       <NotFoundState
         title="Finding not found"
-        description="The sessions that showed this problem may have been deleted."
+        description="Its sessions may have been deleted, or Continua no longer keeps their text."
         linkLabel="All findings"
         linkTo="/agents/findings"
       />
@@ -74,6 +75,12 @@ function FindingContent({ detail }: { detail: CodingFindingDetail }) {
         <div className="min-w-0 space-y-9">
           {finding.comparison ? (
             <BeforeAfter comparison={finding.comparison} decidedAt={finding.decision.decided_at} />
+          ) : null}
+          {finding.since_change ? (
+            <section aria-labelledby="since-change">
+              <SectionTitle id="since-change">Since the change</SectionTitle>
+              <p className="m-0 mt-2 text-[14px] text-fg">{sinceChangeText(finding)}</p>
+            </section>
           ) : null}
           <WhatHappens cases={cases} finding={finding} />
           <Cases cases={cases} kind={finding.kind} total={detail.case_total} />

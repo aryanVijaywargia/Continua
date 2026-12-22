@@ -2427,8 +2427,8 @@ export interface paths {
         get?: never;
         /**
          * Record what the user did with a finding
-         * @description `applied` says that the user made the change; the comparison of before and after
-         *     starts at this time. `rejected` hides the finding from the front page and needs a
+         * @description `applied` says that the user made the change; `comparison` or `since_change` counts
+         *     from this time on. `rejected` hides the finding from the front page and needs a
          *     `reason`. `open` takes the last decision back. Continua changes no file of the user.
          *
          */
@@ -2450,8 +2450,8 @@ export interface paths {
         get?: never;
         /**
          * Say whether a finding is right
-         * @description A kind of finding stays only when at least 70% of its reviewed findings are right. Under
-         *     10 reviews it is on trial.
+         * @description The reviews decide if a kind of finding stays. A finding with the verdict `wrong` is not
+         *     on the front page.
          *
          */
         put: operations["reviewCodingFinding"];
@@ -5841,12 +5841,16 @@ export interface components {
          */
         CodingFindingKind: "unmarked_failures" | "worked_instead" | "repeated" | "not_seen_again";
         /** @description Something that came back in the same repository with the same agent. The object with the
-         *     name of the `kind` has its numbers, and the other three are missing.
+         *     name of the `kind` has its numbers, and the other three are missing. When the user has
+         *     applied a change, that object stops counting at this time.
+         *
+         *     All kinds but `unmarked_failures` are made of commands or requests, so they are missing
+         *     while that text is hidden or after it is deleted.
          *      */
         CodingFinding: {
             id: string;
             kind: components["schemas"]["CodingFindingKind"];
-            /** @description True until enough findings of this kind were reviewed as right */
+            /** @description True while it is not proven that findings of this kind are right and help */
             trial: boolean;
             agent: components["schemas"]["CodingAgentId"];
             repository: components["schemas"]["CodingRepository"];
@@ -5871,6 +5875,7 @@ export interface components {
             change?: components["schemas"]["CodingChange"];
             decision: components["schemas"]["CodingDecision"];
             comparison?: components["schemas"]["CodingComparison"];
+            since_change?: components["schemas"]["CodingSinceChange"];
         };
         CodingUnmarkedFailures: {
             /** @description The check, as in `CodingCheck.tool` */
@@ -5918,6 +5923,12 @@ export interface components {
             sessions_since: number;
         };
         CodingReview: {
+            /** @enum {string} */
+            verdict: "right" | "wrong";
+            /** @description Why the finding is wrong */
+            reason?: string;
+        };
+        CodingReviewRequest: {
             /**
              * @description `none` takes the last review back
              * @enum {string}
@@ -5953,6 +5964,8 @@ export interface components {
             state: "open" | "applied" | "rejected";
             /** @description Why the user rejected the finding */
             reason?: string;
+            /** @description The name of the skill that the user made */
+            skill?: string;
             /** Format: date-time */
             decided_at?: string;
         };
@@ -5961,6 +5974,23 @@ export interface components {
             state: "open" | "applied" | "rejected";
             /** @description Needed for `rejected` */
             reason?: string;
+            /** @description For `applied`, when the change is a skill: its name, so that `since_change` can count
+             *     the sessions that use it
+             *      */
+            skill?: string;
+        };
+        /** @description What came after the user applied the change, for `worked_instead` and `repeated`. It
+         *     gives no verdict.
+         *      */
+        CodingSinceChange: {
+            /** @description How many later sessions could show the change: for `worked_instead` those that used
+             *     one of the two commands, for `repeated` all in this repository with this agent
+             *      */
+            sessions: number;
+            /** @description How many of them failed the same way, or repeated the same */
+            sessions_again: number;
+            /** @description How many of them used the skill of the decision, when it names one */
+            sessions_with_skill?: number;
         };
         /** @description The check before and after the user applied the change, for the same repository, agent,
          *     check and detector version. Only `unmarked_failures` has it.
@@ -10639,7 +10669,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CodingReview"];
+                "application/json": components["schemas"]["CodingReviewRequest"];
             };
         };
         responses: {
@@ -10683,7 +10713,17 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["CodingNotFound"];
-            409: components["responses"]["CodingNoConsent"];
+            /** @description Code `coding_consent_needed`, as everywhere in this section, or code
+             *     `coding_text_missing`: the finding has `drafts_off`.
+             *      */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             501: components["responses"]["CodingNotImplemented"];
         };
     };

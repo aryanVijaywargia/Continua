@@ -25,8 +25,8 @@ interface Lesson {
   steps: readonly string[];
   /** How the agent sees that the skill did its work. */
   check: string;
-  /** The command that passes only when the task of the eval is done. */
-  test: string;
+  /** What the sessions say that can help the user to write the test of the eval. */
+  hint?: string;
 }
 
 export function writeDraft({ cases, finding }: Found, kind: CodingDraftKind): CodingDraft {
@@ -50,7 +50,7 @@ function lessonOf(finding: CodingFinding, cases: readonly FoundCase[]): Lesson {
     const { check } = unmarked_failures;
     const command = cases[0].step.title?.split(/ 2>&1|;| >/)[0] ?? check;
     return {
-      name: 'run-checks',
+      name: `run-${nameOf(check)}`,
       use: `Use before you run ${check}, a build or lint in this repository. Keeps a failed check visible.`,
       steps: [
         'Start the command with `set -o pipefail`.',
@@ -59,7 +59,7 @@ function lessonOf(finding: CodingFinding, cases: readonly FoundCase[]): Lesson {
       ],
       check:
         'A run that prints a failure also ends with an error. If it does not, run it again without the pipe.',
-      test: command,
+      hint: `The check of this repository: ${command}`,
     };
   }
   if (worked_instead) {
@@ -72,7 +72,7 @@ function lessonOf(finding: CodingFinding, cases: readonly FoundCase[]): Lesson {
         `Do not start with \`${failed_command}\`. It failed here.`,
       ],
       check: 'The command ends without an error.',
-      test: worked_command,
+      hint: `The command that worked: ${worked_command}`,
     };
   }
   if (repeated) {
@@ -85,11 +85,16 @@ function lessonOf(finding: CodingFinding, cases: readonly FoundCase[]): Lesson {
         'If a command fails, stop and say which one.',
       ],
       check: 'Each command ends without an error.',
-      test: `${FILL_IN}  # a command that passes only when the task is done`,
     };
   }
   const command = not_seen_again?.command ?? FILL_IN;
-  return { name: nameOf(command), use: FILL_IN, steps: [], check: FILL_IN, test: command };
+  return {
+    name: nameOf(command),
+    use: FILL_IN,
+    steps: [],
+    check: FILL_IN,
+    hint: `The command that failed before: ${command}`,
+  };
 }
 
 /** A short name for a file, from the words of a command. */
@@ -106,7 +111,7 @@ function skillText({ check, name, steps, use }: Lesson): string {
   const words = name.replace(/-/g, ' ');
   return `---
 name: ${name}
-description: ${use}
+description: ${JSON.stringify(use)}
 ---
 
 # ${words[0].toUpperCase()}${words.slice(1)}
@@ -120,7 +125,7 @@ ${check}
 }
 
 /** A task folder of Harbor, with the newest session that had the problem as the task. */
-function evalFiles({ name, test }: Lesson, cases: readonly FoundCase[]): CodingDraft['files'] {
+function evalFiles({ hint, name }: Lesson, cases: readonly FoundCase[]): CodingDraft['files'] {
   const { requests, session } = cases.at(-1)!.built;
   const prompt = requests.find((request) => !request.inherited)?.prompt ?? session.title ?? FILL_IN;
   return [
@@ -158,9 +163,9 @@ RUN git clone ${FILL_IN} . && git checkout ${FILL_IN}
     {
       path: 'tests/test.sh',
       text: `#!/bin/bash
-# This has to fail before the task is done, and pass after it. Try both before you use the eval.
-cd /app
-if ${test.startsWith(FILL_IN) ? `${test}\nthen` : `${test}; then`}
+# ${FILL_IN}: a command that fails before the task is done and passes after it. Try both.
+${hint ? `# ${hint}\n` : ''}cd /app
+if ${FILL_IN}; then
   echo 1 > /logs/verifier/reward.txt
 else
   echo 0 > /logs/verifier/reward.txt

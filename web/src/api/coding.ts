@@ -31,10 +31,12 @@ export type CodingProblem = Schemas['CodingProblem'];
 export type CodingProblemKind = Schemas['CodingProblemKind'];
 export type CodingRequest = Schemas['CodingRequest'];
 export type CodingReview = Schemas['CodingReview'];
+export type CodingReviewRequest = Schemas['CodingReviewRequest'];
 export type CodingSession = Schemas['CodingSession'];
 export type CodingSessionDetail = Schemas['CodingSessionDetail'];
 export type CodingSessionList = Schemas['CodingSessionList'];
 export type CodingSettingsUpdate = Schemas['CodingSettingsUpdate'];
+export type CodingSinceChange = Schemas['CodingSinceChange'];
 export type CodingStatus = Schemas['CodingStatus'];
 export type CodingStep = Schemas['CodingStep'];
 export type CodingStepList = Schemas['CodingStepList'];
@@ -80,7 +82,7 @@ export interface CodingApi {
   listFindings(): Promise<CodingFindingList>;
   getFinding(id: string, query?: { limit?: number }): Promise<CodingFindingDetail>;
   decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding>;
-  reviewFinding(id: string, body: CodingReview): Promise<CodingFinding>;
+  reviewFinding(id: string, body: CodingReviewRequest): Promise<CodingFinding>;
   getDraft(findingId: string, kind: CodingDraftKind): Promise<CodingDraft>;
   listExtensions(query: {
     agent?: CodingAgentId;

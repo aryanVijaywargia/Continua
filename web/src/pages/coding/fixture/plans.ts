@@ -93,7 +93,7 @@ export const REPOSITORIES: Record<string, RepositoryPlan> = {
       ['sqlite3 dev.db ".tables"', 'berths  bookings  ships'],
     ],
     routine: [
-      ['git pull --rebase origin main', 'Already up to date.'],
+      ['docker compose --file deploy/compose.dev.yml up --detach --wait postgres redis mailpit', 'Container harbor-postgres-1  Healthy'],
       ['uv sync', 'Resolved 41 packages in 12ms\nAudited 41 packages in 3ms'],
       ['uv run alembic upgrade head', 'INFO  [alembic.runtime.migration] Running upgrade 7c1e -> 9ab2'],
     ],
