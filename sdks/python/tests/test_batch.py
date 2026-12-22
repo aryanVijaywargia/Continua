@@ -161,6 +161,42 @@ def test_adding_with_wait_loses_nothing():
         assert [span["n"] for span in sent] == list(range(1000))
 
 
+def test_adding_with_wait_from_the_thread_itself_drops():
+    """A log handler that adds items gets the records of the thread that sends."""
+
+    def send(traces: list, spans: list, events: list) -> int:
+        for _ in range(5 if spans else 0):
+            queue.add_event({}, wait=True)
+        return len(spans) + len(events)
+
+    queue = BatchQueue(flush_callback=send, batch_size=1, flush_interval=60, max_queue_size=2)
+    queue.start()
+    queue.add_span({})
+    assert queue.flush(timeout=5).pending == 0
+    queue.flush(timeout=5)
+    assert queue.stats() == DeliveryStats(sent=3, dropped=3)
+
+
+def test_threads_that_wait_for_space_do_not_wake_each_other(server):
+    queue = BatchQueue(flush_callback=server, batch_size=1, flush_interval=60, max_queue_size=1)
+    queue.start()
+    queue.add_span({})
+    assert server.called.wait(5)
+    waiting = [
+        threading.Thread(target=queue.add_span, args=({},), kwargs={"wait": True}, daemon=True)
+        for _ in range(4)
+    ]
+    for thread in waiting:
+        thread.start()
+    before = time.process_time()
+    time.sleep(0.5)
+    assert time.process_time() - before < 0.25
+    server.gate.set()
+    for thread in waiting:
+        thread.join(5)
+    assert queue.flush(timeout=5) == FlushResult(sent=5)
+
+
 def test_a_log_handler_can_add_items_while_another_thread_drops_one(server):
     """Thread A holds the handler's lock and adds; thread B drops an item, which logs."""
     queue = BatchQueue(flush_callback=server, batch_size=1, flush_interval=60, max_queue_size=1)
@@ -259,8 +295,9 @@ def test_a_forked_child_sends_its_own_items_only(server):
     if child == 0:
         server.gate.set()
         queue.add_trace({"of": "child"})
-        result = queue.flush(timeout=5)
-        alone = result == FlushResult(sent=1) and queue.stats() == DeliveryStats(sent=1)
+        alone = queue.flush(timeout=5) == FlushResult(sent=1) and queue.stats() == DeliveryStats(
+            sent=1
+        )
         os._exit(0 if alone and server.calls == [[{"of": "child"}]] else 1)
     assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
     server.gate.set()

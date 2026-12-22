@@ -11,13 +11,13 @@ how that queue works and when the data it sends can be read back.
 `Continua.init()` constructs a singleton `BatchQueue` that:
 
 1. Accepts trace / span / event writes from your application code. A write only adds to
-   the queue: it never waits for the network.
+   the queue: it does not wait for the network (only `client.ingest()` can, see 4).
 2. Flushes on one background thread when the queue hits `batch_size` items **or** after
    `flush_interval` seconds, whichever comes first.
 3. Sends each flush as one or more `POST /v1/ingest` requests. Each request has at
    most `batch_size` items and stays under 4 MiB, because the server rejects a body over
-   5 MiB with `413`. If the server still answers `413`, the SDK splits that request in half and sends each half. A single item
-   over 4 MiB has its large fields cut before it is sent: `input`, `output`, and an
+   5 MiB with `413`. If the server still answers `413`, the SDK splits that request in
+   half and sends each half. A single item over 4 MiB has its large fields cut before it is sent: `input`, `output`, and an
    event's `message` to a 128 KiB prefix, and `metadata` and an event's `payload` to an
    object of at most 256 KiB that keeps the entries that fit. The server keeps only
    64 KiB of a payload, so it still marks the cut payload truncated.
@@ -68,10 +68,10 @@ client.flush()      # block until what is queued now was sent, or failed after a
 client.shutdown()   # flush + close the underlying httpx.Client
 ```
 
-Both take a `timeout` in seconds and return a `FlushResult` with four counts: `sent`
-(the server stored the item), `failed` (the server refused it, or all retries failed),
-`pending` (not sent when the timeout ended) and `dropped` (the queue was full since the last
-flush). `result.ok` is true when `sent` is the only count.
+Both take a `timeout` in seconds and return a `FlushResult` with four counts of the
+items since the last flush: `sent` (the server stored the item), `failed` (the server refused
+it, or all retries failed), `pending` (not sent when the timeout ended) and `dropped` (the
+queue was full). `result.ok` is true when `sent` is the only count.
 
 ```python
 result = client.flush(timeout=5)
@@ -91,8 +91,8 @@ A process that forks starts with an empty queue in the child. The parent sends w
 queued. Python runs no `atexit` handlers in a `multiprocessing` child, so call `flush()`
 before its function returns.
 
-Pass a `timeout` when you flush from a `logging` handler: the thread that sends can wait for
-the lock of the same handler.
+Pass a `timeout` when you flush from a `logging` handler, and don't call `client.ingest()`
+there: the thread that sends can wait for the lock of the same handler.
 
 ## Retry behavior
 
@@ -101,6 +101,8 @@ exponential backoff bounded by `base_delay` and `max_delay`. When the answer has
 `Retry-After` header, the client waits that long, `max_delay` at most. A retry sends the
 same `batch_key`, so the server stores the batch once. After a request that failed with all
 its retries, the next requests of the same flush get one attempt each until one succeeds.
+After three failed requests in a row, the SDK drops the rest of that flush and counts it as
+failed.
 
 ## Oversized payloads
 

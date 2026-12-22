@@ -19,6 +19,7 @@ import time
 import uuid
 import weakref
 from collections.abc import Iterable, Iterator, Mapping
+from functools import cached_property
 from pathlib import PurePath
 from typing import Any
 
@@ -52,6 +53,8 @@ _RETRY_STATUSES = (408, 429)
 # The server answers 413 to an ingest body over 5 MiB (internal/api/server.go MaxBodySize).
 # Requests are packed to 4 MiB, so JSON framing and encoder differences stay under it.
 _MAX_REQUEST_BYTES = 4 * 1024 * 1024
+# Requests that fail in a row before a flush gives up on the rest of the queue.
+_MAX_FAILED_REQUESTS = 3
 # The server keeps at most 64 KiB of a payload. A cut stays above that, so the server
 # still truncates the payload and marks it truncated.
 _PAYLOAD_CUT_BYTES = 128 * 1024
@@ -98,8 +101,8 @@ def _reconnect_in_child(ref: weakref.ref[Continua]) -> None:
     """Give a forked child its own connections: two processes cannot share one."""
     client = ref()
     if client is not None:
-        client._parent_client = client._client  # not closed: the parent still uses it
-        client._client = client._new_http_client()
+        # Kept, not closed: the parent still uses it. The next request makes a new one.
+        client._parent_client = client.__dict__.pop("_client", None)
 
 
 def _get_client_if_initialized() -> Continua | None:
@@ -164,11 +167,9 @@ class Continua:
         self.max_delay = max_delay
 
         self._max_request_items = max(batch_size, 1)
-        # A request failed after all retries. Until one succeeds, the other requests of the
-        # same flush get one attempt each, or a long queue would retry for many minutes.
-        self._server_failed = False
-        self._client = self._new_http_client()
-        # In a forked child: the client of the parent.
+        # Requests of this flush that failed in a row, each after its retries.
+        self._failed_requests = 0
+        # In a forked child: the connections of the parent.
         self._parent_client: httpx.Client | None = None
         if hasattr(os, "register_at_fork"):
             this = weakref.ref(self)
@@ -187,7 +188,8 @@ class Continua:
             atexit.register(_module_shutdown)
             _atexit_registered = True
 
-    def _new_http_client(self) -> httpx.Client:
+    @cached_property
+    def _client(self) -> httpx.Client:
         return httpx.Client(base_url=self.endpoint, headers=self.headers, timeout=30.0)
 
     @classmethod
@@ -237,7 +239,8 @@ class Continua:
             timeout: Most seconds to wait. None waits until all retries are done
 
         Returns:
-            How many items were sent, failed, and are still pending
+            How many items were sent, failed, and were dropped since the last flush(), and
+            how many are still pending
         """
         return self._batch.flush(timeout)
 
@@ -252,7 +255,7 @@ class Continua:
         spans: list[dict[str, Any]] | None = None,
         events: list[dict[str, Any]] | None = None,
         flush: bool = False,
-    ) -> None:
+    ) -> FlushResult | None:
         """Add traces, spans, and events to the batch queue for ingestion.
 
         This method adds items to the batch queue, which will be flushed
@@ -260,13 +263,17 @@ class Continua:
         Use flush=True for immediate send (useful for dev scripts).
 
         When the queue is full, it waits until the client sent some items. The other methods
-        that add items drop them then.
+        that add items drop them then. Don't call it from a log handler: the thread that
+        sends can wait for the lock of that handler.
 
         Args:
             traces: List of trace dictionaries to ingest
             spans: List of span dictionaries to ingest
             events: List of event dictionaries to ingest
             flush: If True, flush immediately after adding items
+
+        Returns:
+            The result of the flush, with flush=True
 
         Example:
             # Add to batch queue (will be flushed automatically)
@@ -285,8 +292,7 @@ class Continua:
         for event in events or []:
             self._batch.add_event(event, wait=True)
 
-        if flush:
-            self.flush()
+        return self.flush() if flush else None
 
     def shutdown(self, timeout: float | None = DEFAULT_SHUTDOWN_TIMEOUT) -> FlushResult:
         """Send the queued items and close the client. Items added later are dropped.
@@ -308,7 +314,8 @@ class Continua:
     def _do_shutdown(self, timeout: float | None = DEFAULT_SHUTDOWN_TIMEOUT) -> FlushResult:
         """Internal shutdown logic."""
         result = self._batch.shutdown(timeout)
-        self._client.close()
+        if "_client" in self.__dict__:
+            self._client.close()
         return result
 
     def _send_batch(
@@ -319,6 +326,10 @@ class Continua:
     ) -> int:
         """Send queued items in requests that each fit under the server body limit.
 
+        When the server is down, the first request has all its retries, the next ones have
+        none, and after _MAX_FAILED_REQUESTS the rest is dropped. A long queue would
+        otherwise block the client for many minutes.
+
         Returns how many items the server stored.
         """
         items = (
@@ -327,9 +338,18 @@ class Continua:
             + [("events", item) for item in events]
         )
         sent = 0
-        self._server_failed = False
+        tried = 0
+        self._failed_requests = 0
         for chunk in _pack(items, self._max_request_items):
             sent += self._send_chunk(chunk)
+            tried += len(chunk)
+            if self._failed_requests >= _MAX_FAILED_REQUESTS and tried < len(items):
+                logger.error(
+                    "Continua: dropped the other %d queued items: %d requests in a row failed",
+                    len(items) - tried,
+                    self._failed_requests,
+                )
+                break
         return sent
 
     def _send_chunk(self, chunk: list[tuple[str, bytes]]) -> int:
@@ -361,8 +381,7 @@ class Continua:
 
         Every attempt sends the same bytes, so a retry keeps the body's batch_key and the
         server stores the batch once. A retry waits as long as a Retry-After header asks,
-        max_delay at most. After a request that failed so, the next ones have no retries (see
-        _server_failed).
+        max_delay at most. After a request that failed so, the next ones have no retries.
 
         Args:
             path: API path to call
@@ -380,7 +399,7 @@ class Continua:
         last_exception: Exception | None = None
         retry_after: float | None = None
 
-        max_retries = 0 if self._server_failed else self.max_retries
+        max_retries = 0 if self._failed_requests else self.max_retries
 
         for attempt in range(max_retries + 1):
             try:
@@ -402,7 +421,7 @@ class Continua:
                     raise ValidationError("Request validation failed", details=details)
 
                 response.raise_for_status()
-                self._server_failed = False
+                self._failed_requests = 0
                 return response
 
             except (AuthenticationError, ValidationError):
@@ -426,7 +445,7 @@ class Continua:
                     delay = min(max(delay, retry_after), self.max_delay)
                 time.sleep(delay)
 
-        self._server_failed = True
+        self._failed_requests += 1
         if (
             isinstance(last_exception, httpx.HTTPStatusError)
             and last_exception.response.status_code == 429

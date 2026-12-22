@@ -143,6 +143,19 @@ def test_a_long_queue_does_not_retry_each_request(server: FakeServer, sleeps: li
     client.shutdown()
 
 
+def test_a_server_that_is_down_does_not_block_for_each_request(
+    server: FakeServer, sleeps: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    client = Continua(server.endpoint, batch_size=1000, max_retries=2)
+    client._max_request_items = 1
+    server.answers = [(503, None)] * 5
+    client.ingest(spans=[{"trace_id": "t", "span_id": str(n)} for n in range(50)])
+    assert client.flush() == FlushResult(failed=50)
+    assert len(server.bodies) == 5, "three attempts, then one each"
+    assert "dropped the other 47 queued items" in caplog.text
+    client.shutdown()
+
+
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
 @pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
 def test_a_forked_child_opens_its_own_connection(server: FakeServer) -> None:

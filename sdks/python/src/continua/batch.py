@@ -18,9 +18,10 @@ DEFAULT_MAX_QUEUE_SIZE = 10_000
 
 @dataclass(frozen=True)
 class FlushResult:
-    """What a flush() or shutdown() did with the items that were in the queue.
+    """What happened to the items since the last flush().
 
-    Items that other threads add while the call waits can count too.
+    The background thread can have sent some of them before the call. When two threads flush
+    at the same time, each item counts in one of the results.
 
     Attributes:
         sent: Items that the server stored.
@@ -28,8 +29,7 @@ class FlushResult:
             could not be encoded. The log has the reason.
         pending: Items that were still not sent when the timeout ended. After a flush()
             the SDK goes on sending them.
-        dropped: Items that found the queue full or the client shut down, since the last
-            flush().
+        dropped: Items that found the queue full or the client shut down.
     """
 
     sent: int = 0
@@ -91,7 +91,7 @@ class BatchQueue:
         self._flush_callback = flush_callback
         self._batch_size = batch_size
         self._flush_interval = flush_interval
-        self._max_queue_size = max_queue_size
+        self._max_queue_size = max(max_queue_size, 1)
         self._shutdown = False
         self._reset()
 
@@ -110,7 +110,8 @@ class BatchQueue:
         self._events: list[dict[str, Any]] = []
         # Counts of items since the start. An item is finished when it was sent or failed.
         self._added = self._finished = self._sent = self._failed = 0
-        self._dropped = self._dropped_before_flush = 0
+        self._dropped = 0
+        self._reported = (0, 0, 0)  # sent, failed, dropped at the last flush()
         self._flush_asked = False
         self._dropping = False
         self._started = False
@@ -137,6 +138,9 @@ class BatchQueue:
     def flush(self, timeout: float | None = None) -> FlushResult:
         """Send what is queued now and wait until that is done.
 
+        The result counts every item since the last flush(), also those that the background
+        thread sent before this call.
+
         Pass a timeout when you call it from a log handler: the thread that sends can wait
         for the lock of that handler.
 
@@ -145,7 +149,7 @@ class BatchQueue:
         """
         deadline = None if timeout is None else time.monotonic() + timeout
         with self._changed:
-            sent, failed, goal = self._sent, self._failed, self._added
+            goal = self._added
             if self._finished < goal:
                 self._ask_flush()
             while self._finished < goal:
@@ -155,13 +159,13 @@ class BatchQueue:
                 if left <= 0:
                     break
                 self._wait_for_thread(left)
-            dropped = self._dropped - self._dropped_before_flush
-            self._dropped_before_flush = self._dropped
+            sent, failed, dropped = self._reported
+            self._reported = (self._sent, self._failed, self._dropped)
             return FlushResult(
                 sent=self._sent - sent,
                 failed=self._failed - failed,
                 pending=max(goal - self._finished, 0),
-                dropped=dropped,
+                dropped=self._dropped - dropped,
             )
 
     def shutdown(self, timeout: float | None = None) -> FlushResult:
@@ -197,8 +201,11 @@ class BatchQueue:
     def _add(self, queue: str, item: dict[str, Any], wait: bool) -> None:
         """Queue one item, or drop it. Not locked."""
         with self._changed:
+            # The thread itself does not wait: it would wait for its own work.
+            wait = wait and self._thread is not threading.current_thread()
             while wait and not self._shutdown and self._size() >= self._max_queue_size:
-                self._ask_flush()
+                if not self._flush_asked:  # else the waiting threads wake each other
+                    self._ask_flush()
                 self._wait_for_thread(1.0)
             size = self._size()
             if not self._shutdown and size < self._max_queue_size:
