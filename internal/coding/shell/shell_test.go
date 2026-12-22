@@ -1,0 +1,293 @@
+package shell
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestMain_FindsTheProgramThatDoesTheWork(t *testing.T) {
+	for line, want := range map[string][2]string{
+		"go test ./...":                                             {"go", "test"},
+		"cd api && CI=1 go -C tools vet ./...":                      {"go", "vet"},
+		"git -C ../quill status":                                    {"git", "status"},
+		"cat a.txt | grep x; git commit -m 'go test ./... | tail'":  {"git", "commit"},
+		"npm run db:seed":                                           {"npm", "run db:seed"},
+		"pnpm --filter api db:seed":                                 {"pnpm", "db:seed"},
+		"pnpm --filter web exec vitest run":                         {"vitest", ""},
+		"npx --yes tsc --noEmit":                                    {"tsc", ""},
+		"env -u HOME A=1 timeout -k 5 60 uv run --with x pytest -q": {"pytest", ""},
+		"python3 -m pytest tests":                                   {"pytest", ""},
+		"python scripts/load.py --all":                              {"python", "load.py"},
+		"node -e 'console.log(1)'":                                  {"node", ""},
+		"docker compose -f dev.yml up -d":                           {"docker", "compose up"},
+		"gh pr view 12 --json title":                                {"gh", "pr view"},
+		"make -j 4 V=1 lint":                                        {"make", "lint"},
+		"./gradlew :app:build":                                      {"gradlew", ":app:build"},
+		`bash -lc "cd api && go build ./..."`:                       {"go", "build"},
+		"ls -la | head":                                             {"ls", ""},
+		"sudo":                                                      {"sudo", ""},
+		"for f in a b; do deploy $f; done":                          {"deploy", ""},
+		"if [ -f x ]; then rm x; fi":                                {"rm", ""},
+		"(cd web; vite build) 2>&1 | tail -3":                       {"vite", "build"},
+		"cat <<'EOF' > run.sh\ngo test ./...\nEOF\nchmod +x run.sh": {"cat", ""},
+		"\\ls": {"ls", ""},
+	} {
+		main := Parse(line).Main()
+		if assert.NotNil(t, main, line) {
+			assert.Equal(t, want, [2]string{main.Program, main.Subcommand}, line)
+		}
+	}
+}
+
+func TestParse_LineThatIsNoShell(t *testing.T) {
+	for _, text := range []string{"", "   ", "echo 'half", "a && ", "# only a comment", strings.Repeat("a ", maxLine)} {
+		line := Parse(text)
+		assert.Nil(t, line.Main(), text[:min(len(text), 20)])
+		assert.Nil(t, line.Check(Result{Output: "--- FAIL: TestA"}))
+		assert.Empty(t, line.Normalized())
+	}
+}
+
+const (
+	goFailed = "--- FAIL: TestNestedTable (0.00s)\n    table_test.go:41: got 2 rows, want 3\nFAIL\nFAIL\texample.com/quill/table\t0.108s\nFAIL"
+	goPassed = "ok  \texample.com/quill\t0.312s\nok  \texample.com/quill/table\t0.104s"
+)
+
+func TestCheck_Structure(t *testing.T) {
+	code := func(n int) *int { return &n }
+	tests := map[string]struct {
+		line   string
+		result Result
+		want   *Check
+	}{
+		"plain and marked":    {"go test ./...", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
+		"passed":              {"go test ./...", Result{Output: goPassed}, &Check{Verdict: Passed}},
+		"into a pipe":         {"go test ./... 2>&1 | tail -5", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"passed into tail":    {"go test ./... | tail -5", Result{Output: goPassed}, &Check{Verdict: Passed, FeedsPipe: true}},
+		"passed into head":    {"go test ./... | head -5", Result{Output: goPassed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"passed into grep":    {"go test ./... | grep ok", Result{Output: goPassed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"pipefail":            {"set -o pipefail; go test ./... | tail -5", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
+		"pipefail with more":  {"set -euo pipefail\ngo test ./... | tail", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
+		"pipefail turned off": {"set -o pipefail; set +o pipefail; go test ./... | tail", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"in another shell":    {"bash -lc 'go test ./... | tail -5'", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"shell with pipefail": {"bash -o pipefail -c 'go test ./... | tail -5'", Result{Output: goFailed, Marked: true}, &Check{Verdict: Failed}},
+		"pipe after shell":    {"bash -c 'go test ./...' | tail -5", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"tee":                 {"cd table && go test ./... 2>&1 | tee out.log", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"group into a pipe":   {"(cd table && go test ./...) | tail", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"command after it":    {"go test ./...; echo finished", Result{Output: goFailed + "\nfinished"}, &Check{Verdict: Failed}},
+		"with colors":         {"go test ./...", Result{Output: "\x1b[31m--- FAIL: TestA (0.00s)\x1b[0m\r\n"}, &Check{Verdict: Failed}},
+		"hidden output":       {"go test ./... > out.log 2>&1 || true", Result{}, &Check{Verdict: Unknown}},
+		"its file":            {"go test ./... > out.log 2>&1; tail -5 out.log", Result{Output: goFailed}, &Check{Verdict: Failed}},
+		"another file":        {"go test ./...; tail -5 old.log", Result{Output: goFailed}, &Check{Verdict: Unknown}},
+		"text of a commit":    {"git show HEAD && go test ./...", Result{Output: goFailed}, &Check{Verdict: Unknown}},
+		"in the background":   {"go test ./... &", Result{Output: goFailed}, &Check{Verdict: Unknown}},
+		"closed pipe":         {"set -o pipefail; go test ./... | head -1", Result{Output: "=== RUN   TestA", Marked: true, ExitCode: code(141)}, &Check{Verdict: Unknown}},
+		"mark alone":          {"cd api && go test ./...", Result{Output: "Exit code 1", Marked: true, ExitCode: code(1)}, &Check{Verdict: Failed}},
+		"mark of a neighbor":  {"go test ./... && ./deploy", Result{Output: "no", Marked: true, ExitCode: code(1)}, &Check{Verdict: Unknown}},
+		"no such tool":        {"go test ./...", Result{Output: "bash: go: command not found", Marked: true, ExitCode: code(127)}, &Check{Verdict: Unknown}},
+		"two checks":          {"go vet ./... && go test ./...", Result{Output: goFailed}, &Check{Verdict: Failed}},
+		"search":              {`grep -rn "FAIL" .`, Result{Output: "./table_test.go:12:// FAIL when the row is short"}, nil},
+		"quoted":              {`echo "run go test ./... and look for FAIL"`, Result{Output: "FAIL"}, nil},
+		"here-document":       {"cat > notes.md <<'EOF'\ngo test ./...\n--- FAIL: TestNestedTable (0.00s)\nEOF\ncat notes.md", Result{Output: goFailed}, nil},
+		"old output":          {"tail -5 out.log", Result{Output: goFailed}, nil},
+		"test before it":      {"[ -f go.mod ] && go test ./...", Result{Marked: true, ExitCode: code(1)}, &Check{Verdict: Unknown}},
+		"mark on a pass":      {"go test ./...", Result{Output: goPassed, Marked: true, ExitCode: code(1)}, &Check{Verdict: Failed}},
+		"log lines":           {"go build ./... && go test -v ./... | tail", Result{Output: "a.go:3: listening on :0\n" + goPassed}, &Check{Verdict: Passed, FeedsPipe: true}},
+		"output in a log":     {"go test -v ./...", Result{Output: "    a_test.go:20: the fixture:\n        --- FAIL: TestA (0.00s)\n        FAIL\n--- PASS: TestB (0.00s)\nPASS\n" + goPassed}, &Check{Verdict: Passed}},
+		"another program":     {"go test ./...; python3 -c 'print(open(\"old.log\").read())'", Result{Output: goPassed + "\n" + goFailed}, &Check{Verdict: Unknown}},
+		"summary of a diff":   {"go test ./... | tail -5 && git diff --stat", Result{Output: goFailed + "\n a.go | 2 +-"}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"second of two":       {"go test ./a | tail -3; go test ./b; echo done", Result{Output: "ok  \ta\t0.1s\n" + goFailed}, &Check{Verdict: Failed}},
+		"build error in test": {"go build ./... && go test ./... 2>&1 | tail -5", Result{Output: "./a_test.go:10:5: undefined: foo\nFAIL\tquill [build failed]\nFAIL"}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"part of its file":    {"go test ./... > out 2>&1; grep '^ok' out", Result{Output: goPassed}, &Check{Verdict: Unknown}},
+		"file of a group":     {"(cd api && go test ./...) > out 2>&1; tail -5 out", Result{Output: goFailed}, &Check{Verdict: Failed}},
+		"function":            {"check() { go test ./...; }", Result{Output: goFailed}, nil},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := Parse(test.line).Check(test.result)
+			if test.want == nil {
+				assert.Nil(t, got)
+				return
+			}
+			require.NotNil(t, got)
+			assert.Equal(t, "go test", got.Tool)
+			assert.Equal(t, test.want.Verdict, got.Verdict)
+			assert.Equal(t, test.want.FeedsPipe, got.FeedsPipe)
+		})
+	}
+}
+
+func TestCheck_Tools(t *testing.T) {
+	tests := []struct {
+		line, tool string
+		failed     string
+		evidence   string
+		passed     string
+	}{
+		{"go vet ./...", "go vet", "# example.com/quill\n./lexer.go:12:2: unreachable code", "./lexer.go:12:2: unreachable code", ""},
+		{"go build ./...", "go build", "# example.com/quill\ntable.go:88:2: undefined: row", "table.go:88:2: undefined: row", ""},
+		{"golangci-lint run", "golangci-lint", "table.go:88:2: ineffectual assignment to row (ineffassign)\n\trow = next\n1 issues:\n* ineffassign: 1", "table.go:88:2: ineffectual assignment to row (ineffassign)", "0 issues."},
+		{"golangci-lint run | tail -2", "golangci-lint", "1 issues:\n* ineffassign: 1", "1 issues:", "0 issues."},
+		{"pytest -q", "pytest", "..F.\nE   assert 2 == 3\nFAILED tests/test_table.py::test_nested - assert 2 == 3\n1 failed, 7 passed in 0.51s", "FAILED tests/test_table.py::test_nested - assert 2 == 3", "8 passed, 1 xfailed in 0.42s"},
+		{"pytest | tail -1", "pytest", "=== 1 failed, 7 passed in 0.51s ===", "=== 1 failed, 7 passed in 0.51s ===", "=== 8 passed in 0.42s ==="},
+		{"python -m unittest", "unittest", "FAIL: test_nested (test_table.Rows)\nFAILED (failures=1)", "FAIL: test_nested (test_table.Rows)", "Ran 3 tests in 0.001s\n\nOK"},
+		{"npx vitest run", "vitest", " ❯ src/radar.test.ts (4)\n\n Test Files  1 failed (1)\n      Tests  1 failed | 3 passed (4)", "Test Files  1 failed (1)", " Test Files  1 passed (1)\n      Tests  4 passed (4)"},
+		{"yarn jest", "jest", "Tests:       1 failed, 3 passed, 4 total", "Tests:       1 failed, 3 passed, 4 total", "Test Suites: 1 passed, 1 total\nTests:       4 passed, 4 total"},
+		{"npx playwright test", "playwright", "  1 failed\n    a.spec.ts:3:1 › opens\n  2 passed (3.1s)", "1 failed", "Running 3 tests using 1 worker\n  3 passed (3.1s)"},
+		{"npx tsc --noEmit", "tsc", "src/radar.ts(18,7): error TS2322: Type 'string' is not assignable to type 'number'.", "src/radar.ts(18,7): error TS2322: Type 'string' is not assignable to type 'number'.", ""},
+		{"npx eslint src", "eslint", "  18:7  error  'coast' is never used\n\n✖ 1 problem (1 error, 0 warnings)", "✖ 1 problem (1 error, 0 warnings)", ""},
+		{"ruff check --fix", "ruff", "Found 3 errors (1 fixed, 2 remaining).", "Found 3 errors (1 fixed, 2 remaining).", "All checks passed!"},
+		{"uv run mypy .", "mypy", "a.py:3: error: Missing return statement\nFound 1 error in 1 file (checked 4 source files)", "a.py:3: error: Missing return statement", "Success: no issues found in 4 source files"},
+		{"cargo test", "cargo test", "test rows ... FAILED\ntest result: FAILED. 1 passed; 1 failed", "test rows ... FAILED", "test result: ok. 2 passed; 0 failed"},
+		{"cargo clippy", "cargo", "error[E0382]: borrow of moved value: `row`", "error[E0382]: borrow of moved value: `row`", "    Finished `dev` profile in 0.4s"},
+		{"./gradlew test", "gradle", "> Task :app:test FAILED\nBUILD FAILED in 3s", "> Task :app:test FAILED", "BUILD SUCCESSFUL in 3s"},
+		{"make test", "go test", goFailed, "--- FAIL: TestNestedTable (0.00s)", goPassed},
+		{"make lint | tail -2", "make", "files that are not formatted: a.go\nmake: *** [Makefile:9: lint] Error 1", "make: *** [Makefile:9: lint] Error 1", ""},
+		{"npm run lint", "package script", "0 issues.\nnpm error Lifecycle script `lint` failed with error:", "npm error Lifecycle script `lint` failed with error:", ""},
+		{"pnpm -r test", "vitest", "web test:  FAIL  src/a.test.ts > adds", "FAIL  src/a.test.ts > adds", "web test:  Test Files  1 passed (1)"},
+		{"npx turbo run test", "vitest", "web:test:  Test Files  1 failed (1)", "Test Files  1 failed (1)", "web:test:  Test Files  1 passed (1)"},
+		{"npx vitest@latest run", "vitest", "Vitest caught 1 unhandled error during the test run.\n Test Files  3 passed (3)", "Vitest caught 1 unhandled error during the test run.", ""},
+		{"yarn workspace web test", "jest", "Test Suites: 1 failed, 1 total", "Test Suites: 1 failed, 1 total", ""},
+		{"make -j test", "go test", goFailed, "--- FAIL: TestNestedTable (0.00s)", goPassed},
+		{"pnpm --filter web run test", "vitest", " Test Files  1 failed (1)", "Test Files  1 failed (1)", " Test Files  1 passed (1)"},
+	}
+	for _, test := range tests {
+		t.Run(test.line, func(t *testing.T) {
+			line := Parse(test.line)
+			got := line.Check(Result{Output: test.failed})
+			require.NotNil(t, got)
+			assert.Equal(t, Check{Tool: test.tool, Verdict: Failed, Evidence: test.evidence, FeedsPipe: got.FeedsPipe}, *got)
+			if test.passed != "" {
+				got = line.Check(Result{Output: test.passed})
+				require.NotNil(t, got)
+				assert.Equal(t, Passed, got.Verdict)
+			}
+		})
+	}
+	for line, output := range map[string]string{
+		"npx eslint src":          "✖ 1 problem (0 errors, 1 warning)",
+		"ruff check --fix":        "Found 3 errors (3 fixed, 0 remaining).",
+		"npx tsc --noEmit":        "",
+		"go build ./...":          "go: downloading example.com/quill v1.2.0",
+		"pytest | grep -c passed": "8",
+	} {
+		got := Parse(line).Check(Result{Output: output})
+		if assert.NotNil(t, got, line) {
+			assert.Equal(t, Unknown, got.Verdict, line)
+		}
+	}
+	for _, test := range []struct{ line, tool, output string }{
+		{"make test | tail -20", "go test", "a.go:3: listening on :0\n--- PASS: TestServe (0.00s)\n" + goPassed},
+		{"pnpm test", "vitest", "stderr | src/auth.test.ts\nerror: invalid token\n\n Test Files  3 passed (3)"},
+		{"npm test", "jest", "[error] upstream refused the connection\nTest Suites: 2 passed, 2 total"},
+		{"make test", "pytest", "[ERROR] bad config\n===== 12 passed in 0.31s ====="},
+		{"mvn verify", "maven", "[ERROR] simulated outage\n[INFO] BUILD SUCCESS"},
+		{"cargo test", "cargo test", "error: no such ship\ntest result: ok. 3 passed; 0 failed"},
+	} {
+		got := Parse(test.line).Check(Result{Output: test.output})
+		if assert.NotNil(t, got, test.line) {
+			assert.Equal(t, [2]string{test.tool, string(Passed)}, [2]string{got.Tool, string(got.Verdict)}, test.line)
+		}
+	}
+	assert.Nil(t, Parse("npm run check").Check(Result{Output: "port 4000 is in use", Marked: true}))
+	assert.Nil(t, Parse("npm start").Check(Result{Output: goFailed}))
+}
+
+func TestErrorClass(t *testing.T) {
+	code := func(n int) *int { return &n }
+	for _, test := range []struct {
+		line   string
+		result Result
+		want   ErrorClass
+	}{
+		{"pyton a.py", Result{Output: "bash: line 1: pyton: command not found"}, NotFound},
+		{"pyton a.py", Result{ExitCode: code(127)}, NotFound},
+		{"npm run db:seed", Result{Output: `npm error Missing script: "db:seed"`}, NotFound},
+		{"make sede", Result{Output: "make: *** No rule to make target 'sede'.  Stop."}, NotFound},
+		{"rg --colour x", Result{Output: "rg: unrecognized flag --colour\nerror: unexpected argument '--colour' found"}, UnknownFlag},
+		{"ls build/old", Result{Output: "ls: cannot access 'build/old': No such file or directory"}, NoSuchFile},
+		{"node push.js", Result{Output: "Error: ENOENT: no such file or directory, open 'keys.json'"}, NoSuchFile},
+		{"ls *.md", Result{Output: "zsh: no matches found: *.md"}, NoMatch},
+		{"grep -rn quill .", Result{ExitCode: code(1)}, NoMatch},
+		{"curl example.com", Result{Output: "Command timed out after 2m"}, Timeout},
+		// Nobody may take the way around a permission from a finding.
+		{"cat /etc/shadow", Result{Output: "cat: /etc/shadow: Permission denied"}, Permission},
+		{"./run.sh", Result{Output: "no such file or directory\nEACCES"}, Permission},
+		{"timeout 10 ./sync.sh", Result{Output: "rsync: /srv/a: Permission denied (13)", ExitCode: code(124)}, Permission},
+		{"./setup.sh", Result{Output: "mkdir: cannot create directory '/opt/a': Permission denied\nfoo: command not found", ExitCode: code(127)}, Permission},
+		{"git push", Result{Output: "ssh_askpass: exec(ssh-askpass): No such file or directory\nHost key verification failed."}, Permission},
+		{"cat a.log | grep x", Result{ExitCode: code(1)}, NoMatch},
+		{"deploy", Result{Output: "error: the berth is taken"}, ""},
+	} {
+		test.result.Marked = true
+		assert.Equal(t, test.want, Parse(test.line).ErrorClass(test.result), test.line)
+		test.result.Marked = false
+		assert.Empty(t, Parse(test.line).ErrorClass(test.result), "no mark")
+	}
+	long := strings.Repeat("a line of the log\n", 20)
+	assert.Empty(t, Parse("deploy").ErrorClass(Result{Marked: true, Output: long + "no such file or directory\n" + long}))
+}
+
+func TestNormalized(t *testing.T) {
+	for _, same := range [][]string{
+		{"cd /home/dev/quill && go test ./table -run TestA 2>&1 | tail -20", "go test ./lexer -run TestA | head -5"},
+		{"git commit -m 'Add a table'", `git commit -m "Refuse a short row"`},
+		{"show 1a2b3c4d-0000-4000-8000-1234567890ab", "show 99999999-aaaa-4bbb-8ccc-dddddddddddd"},
+		{"git show 4b1e07a", "git show 9ab27c1d"},
+		{"curl -s localhost:4000/ships/12", "curl -s localhost:5000/ships/7"},
+		{"docker compose --file a/dev.yml up", "docker compose --file b/dev.yml up"},
+	} {
+		assert.Equal(t, Parse(same[0]).Normalized(), Parse(same[1]).Normalized())
+		assert.NotEmpty(t, Parse(same[0]).Normalized())
+	}
+	assert.Equal(t, "python load.py --rows=N; git push origin main",
+		Parse("python scripts/load.py --rows=12 && git push origin main").Normalized())
+	assert.Equal(t, "cat PATH | sort", Parse("cat a/b | sort").Normalized())
+	assert.NotEqual(t, Parse("python a.py").Normalized(), Parse("python b.py").Normalized())
+
+	long := "deploy " + strings.Repeat("harbor ", 60)
+	first, second := Parse(long+"north").Normalized(), Parse(long+"south").Normalized()
+	assert.NotEqual(t, first, second)
+	assert.LessOrEqual(t, len(first), maxNormal)
+	assert.Equal(t, first, Parse(long+"north").Normalized())
+}
+
+func TestReadsOnly(t *testing.T) {
+	for line, want := range map[string]bool{
+		"ls -la && cat a.txt | head":     true,
+		"cd api && git status --short":   true,
+		"find . -name '*.go' | xargs rm": false,
+		"find . -name '*.log' -delete":   false,
+		"sed -n 1,20p a.go":              true,
+		"sed -i s/a/b/ a.go":             false,
+		"echo x > a.txt":                 false,
+		"grep -r x . 2>/dev/null":        true,
+		"gh pr view 12":                  true,
+		"gh pr merge 12":                 false,
+		"cat a.txt | tee b.txt":          false,
+		"git remote add o u":             false,
+		"sed -Ei s/a/b/ a.go":            false,
+		"{ echo a; echo b; } > a.txt":    false,
+		"go run ./cmd":                   false,
+	} {
+		assert.Equal(t, want, Parse(line).ReadsOnly(), line)
+	}
+}
+
+func FuzzParse(f *testing.F) {
+	for _, line := range []string{"bash -c 'a | b' | c", "env timeout", "npm -w", "a <<X\nb\nX", "((1+2))", "a && { b; } | c &"} {
+		f.Add(line, "Exit code 1\nFAIL")
+	}
+	f.Fuzz(func(_ *testing.T, text, output string) {
+		line := Parse(text)
+		result := Result{Output: output, Marked: true}
+		line.Main()
+		line.ReadsOnly()
+		line.Normalized()
+		line.Check(result)
+		line.ErrorClass(result)
+	})
+}
