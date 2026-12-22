@@ -45,6 +45,8 @@ type Command struct {
 	writesTo string
 	// hidesErrors is true when the errors go to a file too.
 	hidesErrors bool
+	// readsFrom is the file that the shell gives as the input.
+	readsFrom string
 	// inline is the script of an interpreter that is in the line itself.
 	inline string
 }
@@ -79,8 +81,8 @@ type place struct {
 	// writesTo is the file that gets the output of a group.
 	writesTo    string
 	hidesErrors bool
-	// input is the here-document that the statement reads.
-	input string
+	// input is the here-document that the statement reads, and readsFrom the file.
+	input, readsFrom string
 }
 
 // options are the settings of the shell that change which commands decide.
@@ -123,6 +125,8 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 	for _, redirect := range stmt.Redirs {
 		if redirect.Hdoc != nil {
 			at.input = p.word(redirect.Hdoc)
+		} else if redirect.Op == syntax.RdrIn {
+			at.readsFrom = p.word(redirect.Word)
 		}
 	}
 	switch cmd := stmt.Cmd.(type) {
@@ -217,6 +221,7 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 		pipeline:    at.pipeline,
 		writesTo:    at.writesTo,
 		hidesErrors: at.hidesErrors,
+		readsFrom:   at.readsFrom,
 		inline:      inlineScript(program, args, at.input),
 	})
 }

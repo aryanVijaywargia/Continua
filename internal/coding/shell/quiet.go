@@ -10,14 +10,14 @@ import (
 var (
 	quietPrograms = []string{
 		"basename", "chmod", "cp", "date", "df", "dirname", "du", "echo", "find", "git", "gofmt", "kill", "ln",
-		"ls", "mkdir", "mv", "pip", "pkill", "printf", "ps", "pwd", "readlink", "realpath", "rm", "stat", "touch",
+		"ls", "mkdir", "mv", "patch", "pip", "pkill", "printf", "ps", "pwd", "read", "readlink", "realpath", "rm", "stat", "touch",
 		"tree", "uname", "wc", "which", "whoami",
 	}
 	quietSubcommands = []string{"clean", "ci", "download", "fetch", "generate", "i", "install", "mod", "sync", "tidy"}
 	// filters print lines of what they read from a pipe. Those with false can read files instead.
 	filters = map[string]bool{
 		"awk": false, "cat": false, "cut": true, "egrep": false, "fgrep": false, "grep": false, "head": false,
-		"jq": true, "less": false, "nl": false, "rg": false, "sed": false, "sort": true, "tail": false, "tee": true,
+		"jq": true, "less": false, "nl": false, "perl": false, "rg": false, "sed": false, "sort": true, "tail": false, "tee": true,
 		"tr": true, "uniq": true, "wc": true,
 	}
 )
@@ -35,17 +35,27 @@ func (c *Command) isQuiet() bool {
 			return strings.HasPrefix(arg, "-exec") || strings.HasPrefix(arg, "-ok")
 		})
 	case "xargs":
-		runs := c.Args[optionsEnd(c.Args, []string{"-I", "-L", "-n", "-P"}):]
-		return len(runs) > 0 && runs[0] != "git" && runs[0] != "find" && slices.Contains(quietPrograms, runs[0])
+		runs := c.runs()
+		return runs != nil && directTool(runs) == nil && runs.isQuiet()
 	}
 	if always, isFilter := filters[c.Program]; c.readsPipe && isFilter && (always || len(c.files()) == 0) {
-		return true
+		return c.Program != "perl" || slices.ContainsFunc(c.Args, perlFilter.MatchString)
 	}
 	script := c.script()
 	return c.prepares() || slices.Contains(quietPrograms, c.Program) || directTool(c) != nil ||
 		slices.Contains(quietSubcommands, c.Subcommand) ||
 		script != "" && (checkScript.MatchString(script) || quietScript.MatchString(script)) ||
 		c.editsFiles() || c.showsSource() || c.onlySays()
+}
+
+// runs returns the command that xargs runs.
+func (c *Command) runs() *Command {
+	words := unwrap(c.Args[optionsEnd(c.Args, []string{"-I", "-L", "-n", "-P", "-d"}):])
+	if c.Program != "xargs" || len(words) == 0 {
+		return nil
+	}
+	program := path.Base(words[0])
+	return &Command{Program: program, Subcommand: subcommandOf(program, words[1:]), Args: words[1:]}
 }
 
 // writesElsewhere is true when the agent does not see the output of the command, and the
@@ -71,8 +81,12 @@ func isFile(target string) bool {
 		!slices.Contains([]string{"/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/fd/1", "/dev/fd/2"}, target)
 }
 
-// perlInPlace is the option of perl that writes the result back into the file.
-var perlInPlace = regexp.MustCompile(`^-[0-9lnpsw]*i`)
+var (
+	// perlInPlace is the option of perl that writes the result back into the file.
+	perlInPlace = regexp.MustCompile(`^-[0-9lnpsw]*i`)
+	// perlFilter is the option that runs the script for each line of the input.
+	perlFilter = regexp.MustCompile(`^-[0-9lsw]*[np]`)
+)
 
 // editsFiles is true for an editor that changes files in their place, and prints nothing.
 func (c *Command) editsFiles() bool {
@@ -96,6 +110,7 @@ var (
 	// The options that take the next word as their value, by program.
 	valueOptions = map[string]*regexp.Regexp{
 		"awk": regexp.MustCompile(`^-[Ffv]$`), "sed": regexp.MustCompile(`^(-[a-zA-Z]*[ef]|--expression|--file)$`),
+		"perl": regexp.MustCompile(`^-[a-zA-Z0-9]*e$`),
 		"head": regexp.MustCompile(`^-[nc]$`), "tail": regexp.MustCompile(`^-[nc]$`),
 		"grep": regexp.MustCompile(`^(-[a-zA-Z]*[ABCmefgtT]|--(include|exclude|exclude-dir|type|glob|regexp|file))$`),
 	}
@@ -123,7 +138,10 @@ func (c *Command) files() []string {
 		}
 	}
 	if takesScript {
-		return words[min(1, len(words)):]
+		words = words[min(1, len(words)):]
+	}
+	if c.readsFrom != "" {
+		words = append(words, c.readsFrom)
 	}
 	return words
 }
@@ -137,15 +155,21 @@ func (c *Command) showsSource() bool {
 		return len(files) > 0 && !slices.ContainsFunc(files, func(file string) bool {
 			return !sourceFile.MatchString(file) || notSource.MatchString(file)
 		})
-	case "grep", "egrep", "fgrep", "rg":
-		return slices.ContainsFunc(c.Args, numbered.MatchString)
 	}
-	return false
+	return c.numbersLines()
+}
+
+// numbersLines is true for `grep -n`, also when xargs runs it.
+func (c *Command) numbersLines() bool {
+	if runs := c.runs(); runs != nil {
+		c = runs
+	}
+	return slices.Contains([]string{"grep", "egrep", "fgrep", "rg"}, c.Program) && slices.ContainsFunc(c.Args, numbered.MatchString)
 }
 
 var (
 	// What a script can print or run besides its own print calls.
-	opaqueCall = regexp.MustCompile(`\bprint\b\s*[^\s(]|subprocess|system|popen|exec|eval|spawn|stdout|stderr|/dev/|` +
+	opaqueCall = regexp.MustCompile(`\bprint\b\s*[^\s(]|\bconsole\b(\.\w+)?\s*[^\s(.\w]|subprocess|system|popen|exec|eval|spawn|stdout|stderr|/dev/|` +
 		`os\.write|traceback|__import__|\bhelp\(|SystemExit|\bexit\(\s*[^\s\d)]`)
 	printCall = regexp.MustCompile(`\bprint\s*\(|\bconsole\.\w+\s*\(`)
 	// The rest of a print call that has only fixed texts and numbers.

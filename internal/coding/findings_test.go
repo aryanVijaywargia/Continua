@@ -312,6 +312,7 @@ func TestRepositoryFolder(t *testing.T) {
 		"/home/dev/shop/.claude/worktrees/a/web": "/home/dev/shop",
 		"/a/.claude/worktrees/b/.worktrees/c":    "/a",
 		"/home/dev/.worktrees/shop":              "/home/dev/.worktrees/shop",
+		"/home/dev/.worktrees/shop/.worktrees/b": "/home/dev/.worktrees/shop",
 		"/Users/dev/.claude/worktrees/shop":      "/Users/dev/.claude/worktrees/shop",
 		"":                                       "",
 	} {

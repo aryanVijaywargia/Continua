@@ -74,9 +74,7 @@ func lines(patterns ...string) []*regexp.Regexp {
 func line(pattern string) *regexp.Regexp { return regexp.MustCompile(`(?m)` + pattern) }
 
 // goError needs the column, because a line of Go's log package has only the file and the line.
-// The path in such a pattern has no colon, because `grep -n` puts a file and a number before
-// the lines of an old log.
-const goError = `^[^\s:]*\.go:\d+:\d+: .+`
+const goError = `^\S*\.go:\d+:\d+: .+`
 
 // Programs also print lines that start with `error: `, so these need what only rustc and cargo
 // add to it.
@@ -97,7 +95,7 @@ var tools = []tool{
 	{
 		name:   "golangci-lint",
 		runs:   program("golangci-lint"),
-		failed: lines(`^[^\s:]+\.go:\d+:\d+: .+\(\w+\)$`, `^[1-9]\d* issues:$`),
+		failed: lines(`^\S+\.go:\d+:\d+: .+\(\w+\)$`, `^[1-9]\d* issues:$`),
 		passed: line(`^0 issues\.$`),
 	},
 	{
@@ -145,7 +143,7 @@ var tools = []tool{
 	{
 		name: "tsc",
 		runs: program("tsc", "vue-tsc"),
-		failed: lines(`^[^\s:'"][^:'"]*\(\d+,\d+\): error TS\d+: .*`, `^[^\s:]+:\d+:\d+ - error TS\d+: .*`,
+		failed: lines(`^\S.*\(\d+,\d+\): error TS\d+: .*`, `^\S+:\d+:\d+ - error TS\d+: .*`,
 			`^error TS\d+: .*`, `^Found [1-9]\d* errors?\b.*`),
 		passed: line(`^Found 0 errors\b`),
 	},
@@ -169,7 +167,7 @@ var tools = []tool{
 	{
 		name:   "mypy",
 		runs:   program("mypy"),
-		failed: lines(`^[^\s:]+\.pyi?:\d+(:\d+)?: error: .*`, `^Found [1-9]\d* errors? in .*`),
+		failed: lines(`^\S+\.pyi?:\d+(:\d+)?: error: .*`, `^Found [1-9]\d* errors? in .*`),
 		passed: line(`^Success: no issues found`),
 	},
 	{
@@ -205,7 +203,7 @@ var tools = []tool{
 	{
 		name:   "xcodebuild",
 		runs:   program("xcodebuild"),
-		failed: lines(`^[^\s:]+:\d+:\d+: error: .*`, `^\*\* \w+( \w+)* FAILED \*\*$`),
+		failed: lines(`^\S+:\d+:\d+: error: .*`, `^\*\* \w+( \w+)* FAILED \*\*$`),
 		passed: line(`^\*\* \w+( \w+)* SUCCEEDED \*\*$`),
 	},
 	{
@@ -247,7 +245,7 @@ func (l *Line) Check(result Result) *Check {
 	var last, failed *Check
 	for i := range l.Commands {
 		command := &l.Commands[i]
-		known, text := toolOf(command, output)
+		known, text := toolOf(command, l.withoutNumbered(command, output))
 		if known == nil {
 			continue
 		}
@@ -322,22 +320,47 @@ func (t *tool) failure(output string) string {
 // the check, or another command of the line prints text that this package does not know.
 func (l *Line) hidesOutput(check *Command) bool {
 	return check.background || slices.ContainsFunc(l.Commands, func(c Command) bool {
-		if c.pipeline == check.pipeline || c.isQuiet() || c.writesElsewhere(check) {
+		if c.pipeline == check.pipeline || c.writesElsewhere(check) || c.isQuiet() && !l.losesNumbers(&c) {
 			return false
 		}
-		return !readsFileOf(&c, check)
+		return !l.readsFileOf(&c, check)
 	})
 }
 
-// readsFileOf is true for a command that shows the file with the output of the check.
-func readsFileOf(c, check *Command) bool {
-	return check.writesTo != "" && slices.Contains(c.Args, check.writesTo)
+// losesNumbers is true when a later command of the pipeline can cut the numbers of `grep -n`
+// from its lines. Then they look like the lines of the file.
+func (l *Line) losesNumbers(grep *Command) bool {
+	return grep.numbersLines() && slices.ContainsFunc(l.Commands, func(c Command) bool {
+		return c.pipeline == grep.pipeline && slices.Contains([]string{"awk", "cut", "jq", "perl", "sed", "tr"}, c.Program)
+	})
+}
+
+// numberedLine is a line of `grep -n`, and not the place of an error with a line and a column.
+var numberedLine = regexp.MustCompile(`(?m)^([^\s:]+:)?\d+[:-]([^\d\n].*)?$`)
+
+// withoutNumbered removes the lines of another `grep -n`: they can be from an old log.
+func (l *Line) withoutNumbered(check *Command, output string) string {
+	if slices.ContainsFunc(l.Commands, func(c Command) bool { return c.pipeline != check.pipeline && c.numbersLines() }) {
+		return numberedLine.ReplaceAllString(output, "")
+	}
+	return output
+}
+
+// readsFileOf is true for a command that shows the file with the output of the check, and no
+// file but those of checks.
+func (l *Line) readsFileOf(c, check *Command) bool {
+	files := c.files()
+	return check.writesTo != "" && slices.Contains(files, check.writesTo) && !slices.ContainsFunc(files, func(file string) bool {
+		return !slices.ContainsFunc(l.Commands, func(writer Command) bool {
+			return writer.writesTo == file && directTool(&writer) != nil
+		}) && file != check.writesTo
+	})
 }
 
 // showsEnd is true when the end of the output of the check, which says how it went, is there.
 func (l *Line) showsEnd(check *Command) bool {
 	return !slices.ContainsFunc(l.Commands, func(c Command) bool {
-		reads := c.pipeline == check.pipeline && c.readsPipe || readsFileOf(&c, check)
+		reads := c.pipeline == check.pipeline && c.readsPipe || l.readsFileOf(&c, check)
 		return reads && !slices.Contains([]string{"cat", "tail", "tee"}, c.Program)
 	})
 }

@@ -152,6 +152,22 @@ func TestCheck_OtherCommandsOfTheLine(t *testing.T) {
 		"grep -c FAIL old.go; go test ./... | tail":                                                       Failed,
 		"grep FAIL notes; go test ./... | tail":                                                           Unknown,
 		"grep -n FAIL old.log; go test ./... | tail":                                                      Failed,
+		"grep -n FAIL old.log | cut -d: -f2-; go test ./... | tail":                                       Unknown,
+		"ls | xargs grep -n FAIL | sed 's/^[^:]*://'; go test ./... | tail":                               Unknown,
+		"grep -n FAIL old.log | head -3; go test ./... | tail":                                            Failed,
+		"cat old.log > a.txt; go test ./... > b.txt 2>&1; cat a.txt b.txt":                                Unknown,
+		"go vet ./... > a.txt 2>&1; go test ./... > b.txt 2>&1; tail -n 5 a.txt b.txt":                    Failed,
+		"node -e \"require('fs/promises').readFile('old.log').then(console.log)\"; go test ./... | tail":  Unknown,
+		"ls *.go | while read f; do gofmt -w $f; done && go test ./... | tail":                            Failed,
+		"ls | while read f; do tail -3 < \"$f\"; done; go test ./... | tail":                              Unknown,
+		"git ls-files '*.go' | xargs sed -i 's/a/b/' && go test ./... | tail":                             Failed,
+		"ls | xargs git add; go test ./... | tail":                                                        Failed,
+		"ls | xargs git show; go test ./... | tail":                                                       Unknown,
+		"ls | xargs go test; go test ./... | tail":                                                        Unknown,
+		"printf x | patch -p1 && go test ./... | tail":                                                    Failed,
+		"ls | perl -pe 's/a/b/'; go test ./... | tail":                                                    Failed,
+		"ls | perl -e 'print <F>'; go test ./... | tail":                                                  Unknown,
+		"ls | perl -pe 's/a/b/' old.log; go test ./... | tail":                                            Unknown,
 		"python3 -c 'from scripts.report import main; main()'; go test ./... | tail":                      Unknown,
 		"python3 -c 'import re, report'; go test ./... | tail":                                            Unknown,
 		"python3 -c 'import re, json as j; j.dump({}, open(\"a.json\", \"w\"))'; go test ./... | tail":    Failed,
@@ -266,6 +282,16 @@ func TestCheck_Tools(t *testing.T) {
 		got := Parse(test.line).Check(Result{Output: test.output})
 		if assert.NotNil(t, got, test.line) {
 			assert.Equal(t, [2]string{test.tool, string(Passed)}, [2]string{got.Tool, string(got.Verdict)}, test.line)
+		}
+	}
+	for line, output := range map[string]string{
+		"npx tsc --noEmit | grep -n 'error TS'": "12:src/a.ts(18,7): error TS2322: Type",
+		"yarn typecheck":                        "[@acme/web]: src/a.ts(18,7): error TS2322: Type",
+		"grep -n row a.go; go vet ./...":        "7:row := 1\na.go:12:2: unreachable code",
+	} {
+		check := Parse(line).Check(Result{Output: output})
+		if assert.NotNil(t, check, line) {
+			assert.Equal(t, Failed, check.Verdict, line)
 		}
 	}
 	assert.Nil(t, Parse("npm run check").Check(Result{Output: "port 4000 is in use", Marked: true}))
