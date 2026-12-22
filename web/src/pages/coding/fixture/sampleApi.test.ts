@@ -84,7 +84,9 @@ describe('the made-up coding sessions', () => {
         step: 'day',
         time_zone: 'UTC',
       });
-      expect(values.sessions.reduce((sum, count) => sum + count)).toBe(total);
+      // The list that a column opens has as many. A session that goes over midnight is in two.
+      const lists = await Promise.all(slots.map((slot) => api.listSessions(slot)));
+      expect(values.sessions).toEqual(lists.map((list) => list.total));
       const whole = split === 'problem' ? values.with_problems : values.sessions;
       expect(
         slots.map((_, slot) => series.reduce((sum, s) => sum + s.stacked_sessions[slot], 0))
