@@ -29,6 +29,11 @@ type beginning struct {
 	// lost is true after the wait for a session that is gone, and did not say whether the agent
 	// got its answer (unread).
 	lost bool
+	// arrived is when the server got the begin, and heldSince when it first waited for the word of a
+	// session whose equal call just ended (justEnded), or zero.
+	arrived, heldSince time.Time
+	// moved is the run that has the outcome for the call, or nil. The call belongs there.
+	moved *uuid.UUID
 	// again is true when the caller sent the begin before (repeated).
 	again bool
 	// diverged is true when the call missed the replay set of its run and runs anyway.
@@ -63,7 +68,8 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 //     and other arguments, unless the pass is on its own for the name or was denied for it.
 //  7. heldUp: a write that may have run, in another pass or for another call of this one,
 //     is denied, or waits on the in_doubt gate of a step in doubt (inDoubt). One that a live
-//     agent made too waits for that agent a moment.
+//     agent made too waits for that agent a moment. One that the agent cancelled in another
+//     session, or that just ended there, waits until that session said how it ended.
 //  8. begun: the call runs, as a new step. In a replay run the replay set decides first
 //     (replayed): the call can get a recorded outcome, or wait on a divergence gate.
 //
@@ -145,7 +151,7 @@ func (b *beginning) answerHolder(ctx context.Context, st *journal.Step) (Answer,
 		return Answer{}, b.reused()
 	}
 	a, err := b.answerFor(ctx, st)
-	if err != nil || a.Action != ActionReplay || !st.Resumed {
+	if err != nil || a.Action != ActionReplay && !a.Recorded || !st.Resumed {
 		return a, err
 	}
 	// The pass was owed the outcome when it was denied for the step: the answer says so again.
@@ -154,7 +160,7 @@ func (b *beginning) answerHolder(ctx context.Context, st *journal.Step) (Answer,
 		return Answer{}, err
 	}
 	if slices.ContainsFunc(denied, func(d journal.Step) bool { return d.Seq == st.Seq }) {
-		a.Reason = recorded
+		b.repeats(&a)
 	}
 	return a, nil
 }
@@ -328,7 +334,21 @@ func (b *beginning) leaving() error {
 }
 
 // recorded tells the agent that its call did not run: it can have wanted a new one.
-const recorded = "This call did not run. This is the recorded result of an earlier equal call."
+const (
+	recorded      = "This call did not run. This is the recorded result of an earlier equal call."
+	recordedError = "This call did not run. This is the recorded error of an earlier equal call: "
+)
+
+// repeats says in the answer that its outcome is the one of an earlier call. An SDK program gets a
+// recorded error as it is.
+func (b *beginning) repeats(a *Answer) {
+	switch {
+	case a.Action == ActionReplay:
+		a.Reason = recorded
+	case a.Recorded && b.call.Kind == journal.StepKindMCP:
+		a.Reason = recordedError + a.Reason
+	}
+}
 
 // owed gives the call the outcome of a step for which the pass was denied, or whose answer
 // it did not get: the agent makes the call again, and counts it as another occurrence. The
@@ -342,9 +362,7 @@ func (b *beginning) owed(ctx context.Context) (a Answer, found bool, err error) 
 	for i := range steps {
 		if st := &steps[i]; b.sameCall(st) && b.sameArgs(st) && leavesOutcome(st) {
 			a, err := b.resume(ctx, st)
-			if a.Action == ActionReplay {
-				a.Reason = recorded
-			}
+			b.repeats(&a)
 			return a, true, err
 		}
 	}
@@ -494,11 +512,22 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 			if _, err := b.gone(*st.ExecutorID); err != nil {
 				return Answer{}, false, err
 			}
+			if cancelled, err := b.cancelled(ctx, st); err != nil {
+				return Answer{}, false, err
+			} else if cancelled {
+				return Answer{}, false, unreadError{executorID: *st.ExecutorID}
+			}
 		}
 	}
 	if b.call.StepName == nil {
 		if a, found, err := b.unread(ctx); found || err != nil {
 			return a, found, err
+		}
+		if err := b.inOtherRuns(ctx); b.moved != nil || err != nil {
+			return Answer{}, true, err
+		}
+		if err := b.justEnded(ctx, b.lookup); err != nil {
+			return Answer{}, false, err
 		}
 		return Answer{}, false, b.leaving()
 	}
@@ -517,11 +546,118 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 	return Answer{}, false, b.leaving()
 }
 
-// tellsRead reports whether the caller of the write says later if its agent got the recorded
-// outcome of the step. A shim does, with a completion of the step (Completion.Undelivered). An SDK
-// program has no second session, so nothing waits for it.
-func (b *beginning) tellsRead(st *journal.Step) bool {
-	return b.call.StepName == nil && st.Effect == journal.StepEffectWrite
+// cancelled reports whether the write st, which runs in another session of the pass, is one that
+// the agent cancelled (a completion without an end). The call can be the same one, made again, so
+// it does not run beside it: the end of st, or the word that it is in doubt, is on its way.
+func (b *beginning) cancelled(ctx context.Context, st *journal.Step) (bool, error) {
+	if *st.PassID != b.call.PassID || *st.ExecutorID == b.call.ExecutorID {
+		return false, nil // a session knows its own calls
+	}
+	denied, err := b.tx.DeniedStep(ctx, st.RunID, *st.ClientCallID)
+	if errors.Is(err, journal.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && denied.Seq == st.Seq, err
+}
+
+// justEnded holds up a write while an equal one of another session of the pass ended less than
+// leaveWait ago. The agent can have cancelled that one before it got the result: then its session
+// says so now, and the call gets the result (owed). A write that began after this call is
+// another one. After unreadWait the call waits for no further one. The lookup is the call in its
+// run, or in another run of the pass.
+func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) error {
+	now := b.tx.Now()
+	if !b.heldSince.IsZero() && now.Sub(b.heldSince) >= unreadWait {
+		return nil
+	}
+	last, err := b.tx.LastOutcomes(ctx, lookup, now.Add(-leaveWait))
+	if err != nil {
+		return err
+	}
+	for i := range last {
+		st := &last[i]
+		if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) || st.Resumed ||
+			st.Effect != journal.StepEffectWrite || st.StartedAt.After(b.arrived) {
+			continue
+		}
+		if until := st.EndedAt.Add(leaveWait); now.Before(until) {
+			return endedError{until: until}
+		}
+	}
+	return nil
+}
+
+// inOtherRuns looks for equal writes of the other sessions of the pass in other runs: each session
+// can have its own, for the trace of its first call. Once the agent cancelled such a write, the
+// call joins its run (resolveRun rule 3). But the word of that can be on its way, so the call waits
+// as it does for a write of its own run: for one that runs (live), that just ended, or whose
+// recorded outcome is on its way to the agent. It moves to the run of an outcome that is lost
+// (moved).
+func (b *beginning) inOtherRuns(ctx context.Context) error {
+	if b.call.named {
+		return nil // the caller says which run the call belongs to
+	}
+	unread, err := b.tx.UnreadStepsOfOtherRuns(ctx, b.run.ID, b.call.PassID)
+	if err != nil {
+		return err
+	}
+	for i := range unread {
+		st := &unread[i]
+		if _, err := projectRun(ctx, b.tx, b.run.ProjectID, st.RunID); errors.Is(err, journal.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if waits, lost, err := b.unreadStep(st); err != nil {
+			return err
+		} else if waits {
+			return unreadError{executorID: *st.ExecutorID}
+		} else if lost {
+			b.moved = &st.RunID
+			if err := b.tx.DenyCall(ctx, st, *st.ClientCallID, *st.PassID); err != nil {
+				return err
+			}
+			return b.tx.DropUnreadAnswer(ctx, st, *st.ClientCallID)
+		}
+	}
+	runs, err := b.tx.OtherRunsOfCall(ctx, b.lookup)
+	if err != nil {
+		return err
+	}
+	for _, runID := range runs {
+		if _, err := projectRun(ctx, b.tx, b.run.ProjectID, runID); errors.Is(err, journal.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		lookup := *b.lookup
+		lookup.RunID = runID
+		open, err := b.tx.OpenWrites(ctx, &lookup)
+		if err != nil {
+			return err
+		}
+		for i := range open {
+			st := &open[i]
+			if !b.sameCall(st) || st.Status != journal.StepStatusRunning || !equal(st.PassID, &b.call.PassID) || st.ExecutorID == nil {
+				continue
+			}
+			if _, err := b.gone(*st.ExecutorID); err != nil {
+				return err
+			}
+		}
+		if err := b.justEnded(ctx, &lookup); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tellsRead reports whether the answer is the recorded outcome of a write, and the caller says
+// later if its agent got it. A shim does, with a completion of the step (Completion.Undelivered).
+// An SDK program has no second session, so nothing waits for it.
+func (b *beginning) tellsRead(a *Answer) bool {
+	given := a.Action == ActionReplay || a.Recorded && b.call.ConfirmsErrors
+	return given && b.call.StepName == nil && a.Step.Effect == journal.StepEffectWrite
 }
 
 // unread holds up a write while an equal call of another session of the pass has a recorded
@@ -534,20 +670,32 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 	}
 	for i := range steps {
 		st := &steps[i]
-		// A session answers its calls itself, so it knows what became of an equal one.
-		if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) {
-			continue
-		}
-		if gone, err := b.gone(*st.ExecutorID); err != nil {
+		waits, lost, err := b.unreadStep(st)
+		switch {
+		case err != nil:
 			return Answer{}, false, err
-		} else if !gone || !b.lost {
+		case waits:
 			return Answer{}, false, unreadError{executorID: *st.ExecutorID}
+		case lost:
+			a, err := b.resume(ctx, st)
+			b.repeats(&a)
+			return a, true, err
 		}
-		a, err := b.resume(ctx, st)
-		a.Reason = recorded
-		return a, true, err
 	}
 	return Answer{}, false, nil
+}
+
+// unreadStep reports whether the call waits for the session that has the recorded outcome of the
+// step, or gets the outcome because that session is lost. Neither is true for another call, and for
+// one of the own session: a session answers its calls itself, so it knows what became of an equal
+// one.
+func (b *beginning) unreadStep(st *journal.Step) (waits, lost bool, err error) {
+	if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) {
+		return false, false, nil
+	}
+	gone, err := b.gone(*st.ExecutorID)
+	lost = gone && b.lost
+	return err == nil && !lost, lost, err
 }
 
 // deniedForName returns a step with the name of the call for which the pass was denied, while
@@ -850,7 +998,9 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 		if st.Error != nil {
 			reason = *st.Error
 		}
-		return deny(st, reason), nil
+		a := deny(st, reason)
+		a.Recorded = equal(st.ClientCallID, &b.call.ClientCallID)
+		return a, nil
 	case journal.StepStatusInDoubt:
 		if asks, err := b.asks(ctx, st); err != nil {
 			return Answer{}, err

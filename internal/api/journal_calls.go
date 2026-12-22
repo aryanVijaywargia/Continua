@@ -247,6 +247,7 @@ func (s *Server) beginCall(
 		Occurrence: int64(req.Occurrence), OccurrenceRunID: req.OccurrenceRunId, JSONRPCID: req.JsonrpcId,
 		Kind: journal.StepKind(req.Kind), Server: req.Server, Tool: req.Tool, StepName: req.StepName, Args: req.Args,
 		EffectHint: (*journal.StepEffect)(req.EffectHint), Trace: traceContextFromAPI(req.TraceContext),
+		ConfirmsErrors: req.ConfirmsErrors != nil && *req.ConfirmsErrors,
 	})
 	if err != nil {
 		writeEngineV2Error(w, r, err)
