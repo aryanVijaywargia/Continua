@@ -110,7 +110,7 @@ function fakeServer(
       return test();
     }
     if (url.pathname === '/api/ai/providers') {
-      return jsonResponse({ providers: PROVIDERS, keys: [], env_chat_key: false, ...keys });
+      return jsonResponse({ providers: PROVIDERS, keys: [], env_chat_key: false, sign_ins: [], sign_in_here: true, ...keys });
     }
     if (url.pathname === '/api/ai/semantic') {
       return jsonResponse({ code: 'internal_error', message: 'Not part of these tests' }, 500);

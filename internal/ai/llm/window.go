@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	// maxWindowBody bounds how much of the answer loadedWindow reads.
-	maxWindowBody = 4 << 20
+	// maxJSONBody bounds how much of an answer getJSON reads.
+	maxJSONBody = 4 << 20
 	// minWindow and maxWindow bound a context window that can be true.
 	minWindow = 1 << 10
 	maxWindow = 1 << 24
@@ -93,13 +93,16 @@ func (p *openAIProvider) loadedWindow(ctx context.Context) (int, error) {
 
 // getJSON reads path of the server, which is beside the /v1 of the base URL.
 func (p *openAIProvider) getJSON(ctx context.Context, path string, into any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(p.cfg.BaseURL, "/v1")+path, http.NoBody)
+	return getJSON(ctx, strings.TrimSuffix(p.cfg.BaseURL, "/v1")+path, p.cfg.APIKey, into)
+}
+
+// getJSON reads the JSON at address, with key as a bearer token unless it is "".
+func getJSON(ctx context.Context, address, key string, into any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("build the request: %w", err)
 	}
-	if p.cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
-	}
+	req.Header = keyHeader("", key)
 	resp, err := httpClient().Do(req)
 	if err != nil {
 		return err
@@ -108,8 +111,8 @@ func (p *openAIProvider) getJSON(ctx context.Context, path string, into any) err
 	if resp.StatusCode != http.StatusOK {
 		return apiErrorFrom(resp)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxWindowBody)).Decode(into); err != nil {
-		return fmt.Errorf("read the answer of %s: %w", path, err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJSONBody)).Decode(into); err != nil {
+		return fmt.Errorf("read the answer of %s: %w", req.URL.Path, err)
 	}
 	return nil
 }

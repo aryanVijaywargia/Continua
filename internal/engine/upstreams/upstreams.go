@@ -22,6 +22,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/http/httpguts"
+
+	"github.com/continua-ai/continua/internal/atomicfile"
 )
 
 var (
@@ -218,22 +220,7 @@ func (r *Registry) write(servers []Server) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
-	temp, err := os.CreateTemp(dir, ".mcp-servers-*.json") // readable by its owner only
-	if err != nil {
-		return fmt.Errorf("write the MCP servers: %w", err)
-	}
-	defer func() { _ = os.Remove(temp.Name()) }() // fails after the rename
-	_, err = temp.Write(append(data, '\n'))
-	if err == nil {
-		err = temp.Sync()
-	}
-	if closeErr := temp.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(temp.Name(), r.path)
-	}
-	if err != nil {
+	if err := atomicfile.Write(r.path, append(data, '\n')); err != nil {
 		return fmt.Errorf("write the MCP servers: %w", err)
 	}
 	return nil

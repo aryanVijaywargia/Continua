@@ -32,6 +32,13 @@ const (
 	Env      AIKeySource = "env"
 	File     AIKeySource = "file"
 	Keychain AIKeySource = "keychain"
+	SignIn   AIKeySource = "sign_in"
+)
+
+// Defines values for AIProviderInfoSignIn.
+const (
+	AIProviderInfoSignInKey  AIProviderInfoSignIn = "key"
+	AIProviderInfoSignInPlan AIProviderInfoSignIn = "plan"
 )
 
 // Defines values for AIRunEventReason.
@@ -40,6 +47,7 @@ const (
 	DailyTokens   AIRunEventReason = "daily_tokens"
 	InputTokens   AIRunEventReason = "input_tokens"
 	OutputTokens  AIRunEventReason = "output_tokens"
+	PlanLimit     AIRunEventReason = "plan_limit"
 	Time          AIRunEventReason = "time"
 	ToolCalls     AIRunEventReason = "tool_calls"
 	Turns         AIRunEventReason = "turns"
@@ -87,6 +95,14 @@ const (
 	AIScopeKindRun     AIScopeKind = "run"
 	AIScopeKindSession AIScopeKind = "session"
 	AIScopeKindTrace   AIScopeKind = "trace"
+)
+
+// Defines values for AISignInState.
+const (
+	Expired   AISignInState = "expired"
+	NoPlan    AISignInState = "no_plan"
+	SignedIn  AISignInState = "signed_in"
+	SignedOut AISignInState = "signed_out"
 )
 
 // Defines values for AnalyticsMeasure.
@@ -337,16 +353,16 @@ const (
 
 // Defines values for IngestSpanInputType.
 const (
-	IngestSpanInputTypeAgent      IngestSpanInputType = "agent"
-	IngestSpanInputTypeChain      IngestSpanInputType = "chain"
-	IngestSpanInputTypeDefault    IngestSpanInputType = "default"
-	IngestSpanInputTypeEmbedding  IngestSpanInputType = "embedding"
-	IngestSpanInputTypeEvaluator  IngestSpanInputType = "evaluator"
-	IngestSpanInputTypeGeneration IngestSpanInputType = "generation"
-	IngestSpanInputTypeGuardrail  IngestSpanInputType = "guardrail"
-	IngestSpanInputTypeLlm        IngestSpanInputType = "llm"
-	IngestSpanInputTypeRetrieval  IngestSpanInputType = "retrieval"
-	IngestSpanInputTypeTool       IngestSpanInputType = "tool"
+	Agent      IngestSpanInputType = "agent"
+	Chain      IngestSpanInputType = "chain"
+	Default    IngestSpanInputType = "default"
+	Embedding  IngestSpanInputType = "embedding"
+	Evaluator  IngestSpanInputType = "evaluator"
+	Generation IngestSpanInputType = "generation"
+	Guardrail  IngestSpanInputType = "guardrail"
+	Llm        IngestSpanInputType = "llm"
+	Retrieval  IngestSpanInputType = "retrieval"
+	Tool       IngestSpanInputType = "tool"
 )
 
 // Defines values for IngestTraceInputStatus.
@@ -780,12 +796,26 @@ type AIKey struct {
 	Last4 *string `json:"last4,omitempty"`
 	Set   bool    `json:"set"`
 
-	// Source Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+	// Source Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`. With `sign_in`, the provider takes a sign-in in place of a key.
 	Source *AIKeySource `json:"source,omitempty"`
 }
 
-// AIKeySource Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+// AIKeySource Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`. With `sign_in`, the provider takes a sign-in in place of a key.
 type AIKeySource string
+
+// AIPlanModel defines model for AIPlanModel.
+type AIPlanModel struct {
+	// Id The name to set as `model`.
+	Id string `json:"id"`
+
+	// Name The name for people.
+	Name string `json:"name"`
+}
+
+// AIPlanModels defines model for AIPlanModels.
+type AIPlanModels struct {
+	Models []AIPlanModel `json:"models"`
+}
 
 // AIProviderInfo defines model for AIProviderInfo.
 type AIProviderInfo struct {
@@ -798,7 +828,13 @@ type AIProviderInfo struct {
 
 	// NeedsKey Whether the provider needs an API key. A local or custom server can take one.
 	NeedsKey bool `json:"needs_key"`
+
+	// SignIn What a sign-in with an account of the provider gives, if it has one. A `plan` pays for the requests, and the provider then has no API key. A `key` is an API key like one that the user typed.
+	SignIn *AIProviderInfoSignIn `json:"sign_in,omitempty"`
 }
+
+// AIProviderInfoSignIn What a sign-in with an account of the provider gives, if it has one. A `plan` pays for the requests, and the provider then has no API key. A `key` is an API key like one that the user typed.
+type AIProviderInfoSignIn string
 
 // AIProviderKey defines model for AIProviderKey.
 type AIProviderKey struct {
@@ -835,6 +871,12 @@ type AIProviders struct {
 	// Keys The keys, in the order of the `providers`. A provider without a default `base_url` has one for each server.
 	Keys      []AIProviderKey  `json:"keys"`
 	Providers []AIProviderInfo `json:"providers"`
+
+	// SignInHere Whether this request comes from the machine of the server. A sign-in needs that, because the provider sends the browser back to the loopback address.
+	SignInHere bool `json:"sign_in_here"`
+
+	// SignIns The state of each provider with a `sign_in`.
+	SignIns []AISignIn `json:"sign_ins"`
 }
 
 // AIRun defines model for AIRun.
@@ -1119,6 +1161,43 @@ type AISettingsUpdate struct {
 	Provider      *string `json:"provider,omitempty"`
 	Redact        *bool   `json:"redact,omitempty"`
 	TraceRuns     *bool   `json:"trace_runs,omitempty"`
+}
+
+// AISignIn The sign-in with one provider. It holds no token.
+type AISignIn struct {
+	// Email The account.
+	Email *string `json:"email,omitempty"`
+
+	// Error Why the last sign-in failed.
+	Error *string `json:"error,omitempty"`
+
+	// Message Why the state is `expired` or `no_plan`.
+	Message *string `json:"message,omitempty"`
+
+	// Pending Whether a sign-in waits for the user at the provider.
+	Pending  bool   `json:"pending"`
+	Provider string `json:"provider"`
+
+	// Registered Only for a `plan`. Whether the next sign-in is for the account of the last one, unless it has `new_account`. It stays true after a sign-out.
+	Registered *bool `json:"registered,omitempty"`
+
+	// State Only for a provider whose sign-in is a `plan`. `no_plan` is an account whose plan the provider does not let Continua use.
+	State *AISignInState `json:"state,omitempty"`
+}
+
+// AISignInState Only for a provider whose sign-in is a `plan`. `no_plan` is an account whose plan the provider does not let Continua use.
+type AISignInState string
+
+// AISignInStart defines model for AISignInStart.
+type AISignInStart struct {
+	// AuthorizeUrl The page of the provider to open in a browser on this machine.
+	AuthorizeUrl string `json:"authorize_url"`
+}
+
+// AISignOut defines model for AISignOut.
+type AISignOut struct {
+	// Revoked Whether the provider confirmed that the tokens no longer work. If not, the user can end the access in the settings of the account.
+	Revoked bool `json:"revoked"`
 }
 
 // AIStepResult defines model for AIStepResult.
@@ -4199,6 +4278,12 @@ type PayloadTooLarge = Error
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// StartAISignInParams defines parameters for StartAISignIn.
+type StartAISignInParams struct {
+	// NewAccount Registers Continua for another account than the one of the last sign-in. Only for a `plan`, and only when no account is signed in.
+	NewAccount *bool `form:"new_account,omitempty" json:"new_account,omitempty"`
+}
+
 // CancelAIRunParams defines parameters for CancelAIRun.
 type CancelAIRunParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -4880,6 +4965,18 @@ type ServerInterface interface {
 	// Set or delete the API key of one provider
 	// (PUT /api/ai/providers/{provider}/key)
 	SetAIProviderKey(w http.ResponseWriter, r *http.Request, provider string)
+	// Ask a provider for the models of the user's plan
+	// (POST /api/ai/providers/{provider}/models)
+	ListAIPlanModels(w http.ResponseWriter, r *http.Request, provider string)
+	// Cancel a sign-in that waits for the user
+	// (DELETE /api/ai/providers/{provider}/sign-in)
+	CancelAISignIn(w http.ResponseWriter, r *http.Request, provider string)
+	// Start to sign in with an account of a provider
+	// (POST /api/ai/providers/{provider}/sign-in)
+	StartAISignIn(w http.ResponseWriter, r *http.Request, provider string, params StartAISignInParams)
+	// Sign out of a provider
+	// (POST /api/ai/providers/{provider}/sign-out)
+	SignOutAIProvider(w http.ResponseWriter, r *http.Request, provider string)
 	// Cancel an AI run
 	// (POST /api/ai/runs/{id}/cancel)
 	CancelAIRun(w http.ResponseWriter, r *http.Request, id AIRunId, params CancelAIRunParams)
@@ -5162,6 +5259,30 @@ func (_ Unimplemented) CheckAIProviders(w http.ResponseWriter, r *http.Request) 
 // Set or delete the API key of one provider
 // (PUT /api/ai/providers/{provider}/key)
 func (_ Unimplemented) SetAIProviderKey(w http.ResponseWriter, r *http.Request, provider string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Ask a provider for the models of the user's plan
+// (POST /api/ai/providers/{provider}/models)
+func (_ Unimplemented) ListAIPlanModels(w http.ResponseWriter, r *http.Request, provider string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Cancel a sign-in that waits for the user
+// (DELETE /api/ai/providers/{provider}/sign-in)
+func (_ Unimplemented) CancelAISignIn(w http.ResponseWriter, r *http.Request, provider string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Start to sign in with an account of a provider
+// (POST /api/ai/providers/{provider}/sign-in)
+func (_ Unimplemented) StartAISignIn(w http.ResponseWriter, r *http.Request, provider string, params StartAISignInParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Sign out of a provider
+// (POST /api/ai/providers/{provider}/sign-out)
+func (_ Unimplemented) SignOutAIProvider(w http.ResponseWriter, r *http.Request, provider string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5758,6 +5879,141 @@ func (siw *ServerInterfaceWrapper) SetAIProviderKey(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetAIProviderKey(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAIPlanModels operation middleware
+func (siw *ServerInterfaceWrapper) ListAIPlanModels(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAIPlanModels(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelAISignIn operation middleware
+func (siw *ServerInterfaceWrapper) CancelAISignIn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelAISignIn(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartAISignIn operation middleware
+func (siw *ServerInterfaceWrapper) StartAISignIn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartAISignInParams
+
+	// ------------- Optional query parameter "new_account" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "new_account", r.URL.Query(), &params.NewAccount)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "new_account", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartAISignIn(w, r, provider, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignOutAIProvider operation middleware
+func (siw *ServerInterfaceWrapper) SignOutAIProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignOutAIProvider(w, r, provider)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9256,6 +9512,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/ai/providers/{provider}/key", wrapper.SetAIProviderKey)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/providers/{provider}/models", wrapper.ListAIPlanModels)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/ai/providers/{provider}/sign-in", wrapper.CancelAISignIn)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/providers/{provider}/sign-in", wrapper.StartAISignIn)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/ai/providers/{provider}/sign-out", wrapper.SignOutAIProvider)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/ai/runs/{id}/cancel", wrapper.CancelAIRun)

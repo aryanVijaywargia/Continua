@@ -1929,6 +1929,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/providers/{provider}/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start to sign in with an account of a provider
+         * @description Returns the page of the provider that a browser on this machine must open. The server
+         *     then listens on a port of the loopback address, for 10 minutes at most, until the
+         *     provider sends the browser back there. `GET /api/ai/providers` tells when the sign-in is
+         *     done. An attempt that still runs ends.
+         *
+         *     A sign-in with `chatgpt` stores tokens, and requests then use the plan of the account. A
+         *     sign-in with `openrouter` stores an API key, as `PUT /api/ai/providers/{provider}/key`
+         *     does. No answer holds a token.
+         *
+         */
+        post: operations["startAISignIn"];
+        /**
+         * Cancel a sign-in that waits for the user
+         * @description Closes the port that the sign-in listens on. It changes nothing when no sign-in runs.
+         */
+        delete: operations["cancelAISignIn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/providers/{provider}/sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign out of a provider
+         * @description Deletes the tokens of the provider here, and asks the provider to revoke them. The next
+         *     sign-in can use another account.
+         *
+         */
+        post: operations["signOutAIProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/providers/{provider}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask a provider for the models of the user's plan
+         * @description Sends one request to the provider with the token of the sign-in. The server never asks on its own.
+         */
+        post: operations["listAIPlanModels"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/semantic": {
         parameters: {
             query?: never;
@@ -2203,10 +2277,10 @@ export interface components {
         AIKey: {
             set: boolean;
             /**
-             * @description Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+             * @description Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`. With `sign_in`, the provider takes a sign-in in place of a key.
              * @enum {string}
              */
-            source?: "env" | "keychain" | "file";
+            source?: "env" | "keychain" | "file" | "sign_in";
             /** @description The last 4 characters of the key. A key of 8 characters or fewer shows none. In the list of the providers, a key in the OS keychain shows none until the server has read it once since its start. */
             last4?: string;
         };
@@ -2237,6 +2311,11 @@ export interface components {
             needs_key: boolean;
             /** @description The embedding model that the semantic search uses when none is configured. */
             embedding_model?: string;
+            /**
+             * @description What a sign-in with an account of the provider gives, if it has one. A `plan` pays for the requests, and the provider then has no API key. A `key` is an API key like one that the user typed.
+             * @enum {string}
+             */
+            sign_in?: "plan" | "key";
         };
         AIProviders: {
             providers: components["schemas"]["AIProviderInfo"][];
@@ -2244,6 +2323,46 @@ export interface components {
             keys: components["schemas"]["AIProviderKey"][];
             /** @description Whether `CONTINUA_AI_API_KEY` is set. It is the key of the chat model, whatever its provider, and wins over the other keys there. */
             env_chat_key: boolean;
+            /** @description The state of each provider with a `sign_in`. */
+            sign_ins: components["schemas"]["AISignIn"][];
+            /** @description Whether this request comes from the machine of the server. A sign-in needs that, because the provider sends the browser back to the loopback address. */
+            sign_in_here: boolean;
+        };
+        /** @description The sign-in with one provider. It holds no token. */
+        AISignIn: {
+            provider: string;
+            /** @description Whether a sign-in waits for the user at the provider. */
+            pending: boolean;
+            /** @description Why the last sign-in failed. */
+            error?: string;
+            /**
+             * @description Only for a provider whose sign-in is a `plan`. `no_plan` is an account whose plan the provider does not let Continua use.
+             * @enum {string}
+             */
+            state?: "signed_out" | "signed_in" | "expired" | "no_plan";
+            /** @description The account. */
+            email?: string;
+            /** @description Why the state is `expired` or `no_plan`. */
+            message?: string;
+            /** @description Only for a `plan`. Whether the next sign-in is for the account of the last one, unless it has `new_account`. It stays true after a sign-out. */
+            registered?: boolean;
+        };
+        AISignInStart: {
+            /** @description The page of the provider to open in a browser on this machine. */
+            authorize_url: string;
+        };
+        AISignOut: {
+            /** @description Whether the provider confirmed that the tokens no longer work. If not, the user can end the access in the settings of the account. */
+            revoked: boolean;
+        };
+        AIPlanModels: {
+            models: components["schemas"]["AIPlanModel"][];
+        };
+        AIPlanModel: {
+            /** @description The name to set as `model`. */
+            id: string;
+            /** @description The name for people. */
+            name: string;
         };
         AIProviderKey: {
             provider: string;
@@ -2525,7 +2644,7 @@ export interface components {
             usage?: components["schemas"]["AIRunUsage"];
             status?: components["schemas"]["AIRunStatus"];
             /** @enum {string} */
-            reason?: "turns" | "tool_calls" | "input_tokens" | "output_tokens" | "context_window" | "time" | "daily_tokens";
+            reason?: "turns" | "tool_calls" | "input_tokens" | "output_tokens" | "context_window" | "time" | "daily_tokens" | "plan_limit";
         };
         AIStepResult: {
             /** @description The JSON value that the tool returned, or an object with `error` when it failed. */
@@ -8681,6 +8800,224 @@ export interface operations {
                 };
             };
             413: components["responses"]["AIBodyTooLarge"];
+            503: components["responses"]["AIKeychain"];
+        };
+    };
+    startAISignIn: {
+        parameters: {
+            query?: {
+                /** @description Registers Continua for another account than the one of the last sign-in. Only for a `plan`, and only when no account is signed in. */
+                new_account?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The name of the provider, one of the `providers` of the list. */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page to open */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISignInStart"];
+                };
+            };
+            /** @description A provider without a sign-in, or `new_account` while an account is signed in, with code `invalid_setting` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The browser is not on this machine, with code `sign_in_not_local`, or as for each other change */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The environment sets the key of this provider, with code `set_by_env` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["AIKeychain"];
+        };
+    };
+    cancelAISignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the provider, one of the `providers` of the list. */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The providers and the state of their sign-ins */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIProviders"];
+                };
+            };
+            /** @description A provider without a sign-in, with code `invalid_setting` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            403: components["responses"]["AIRemoteChange"];
+        };
+    };
+    signOutAIProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the provider, one of the `providers` of the list. */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tokens are deleted here */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISignOut"];
+                };
+            };
+            /** @description A provider without a sign-in to end, with code `invalid_setting` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            403: components["responses"]["AIRemoteChange"];
+            503: components["responses"]["AIKeychain"];
+        };
+    };
+    listAIPlanModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the provider, one of the `providers` of the list. */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The models, in the order of the provider */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIPlanModels"];
+                };
+            };
+            /** @description A provider without a plan, with code `invalid_setting` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            403: components["responses"]["AIRemoteChange"];
+            /** @description The user is not signed in, with code `ai_not_configured` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The usage limit of the plan or of this app is reached, with code `plan_limit` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The provider failed, with code `provider_error` */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["AIKeychain"];
         };
     };

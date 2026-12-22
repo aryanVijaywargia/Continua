@@ -8,22 +8,29 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zalando/go-keyring"
 
 	"github.com/continua-ai/continua/internal/ai/llm"
 	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
+	"github.com/continua-ai/continua/internal/ai/signin/signintest"
 )
 
 // The browser tests of the AI features (web/e2e-ai) run a server with the aifake tag. Its
-// every provider is this scripted model, which calls no one, and its keychain is in memory. A
-// release build has no such tag, so it contains neither this file nor llmtest.
+// every provider is this scripted model, which calls no one, its keychain is in memory, and a
+// server on the loopback address plays the sign-in servers. A release build has no such tag, so
+// it contains neither this file, nor llmtest, nor signintest.
 func init() {
 	keyring.MockInit()
 	newProvider = func(cfg *llm.Config) (llm.Provider, error) {
 		return fakeModel{caps: cfg.Caps}, nil
 	}
+	defaultSignInServers = sync.OnceValue(func() SignInServers {
+		server := signintest.New() // It ends with the process.
+		return SignInServers{Hosts: server.Hosts(), PlanURL: server.API()}
+	})
 }
 
 // fakeModel picks each turn by the words of the question.
@@ -104,6 +111,10 @@ func fakeTurn(req *llm.Request) llmtest.Turn {
 		return llmtest.Turn{Hold: make(chan struct{})}
 	case strings.Contains(question, "break"):
 		return llmtest.Turn{Text: []string{"The run failed because"}, StreamErr: errors.New("the model server closed the connection")}
+	case strings.Contains(question, "used up"):
+		return llmtest.Turn{Text: []string{"The run failed because"}, StreamErr: &llm.APIError{
+			Code: "subscription_sharing_usage_limit_exceeded", Message: "The plan has no room.",
+		}}
 	case strings.Contains(question, "nested"):
 		return llmtest.Turn{Text: []string{
 			strings.Repeat(">", 5000) + "\n\n", strings.Repeat("- ", 1500) + "x\n\n", "The end of the nested answer.",

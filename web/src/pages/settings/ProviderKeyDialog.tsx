@@ -11,7 +11,9 @@ import { Btn } from '../../components/DebuggerKit';
 import { Dialog } from '../../components/ui/Dialog';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { Field } from './AIControls';
+import { SignInWaiting } from './SignInWaiting';
 import { useSetProviderKey } from './useProviderKeys';
+import { useSignIn } from './useSignIn';
 
 /** While busy, it stays open: a request that the server already has would go on without it. */
 function KeyDialog({
@@ -93,6 +95,16 @@ export function ProviderKeyDialog({
   const [apiKey, setApiKey] = useTypedKey(baseURL, perServer);
   const label = PROVIDER_LABELS[name] ?? name;
   const replaces = provider && findKey(data.keys, provider, baseURL);
+  const signIn = useSignIn(name, data, () => {
+    onSaved();
+    onClose();
+  });
+  const close = () => {
+    if (signIn.pending) {
+      void signIn.cancel();
+    }
+    onClose();
+  };
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -124,7 +136,7 @@ export function ProviderKeyDialog({
       describedBy={textId}
       returnFocusRef={returnFocusRef}
       title={target ? `${replaces ? 'Replace' : 'Add'} the ${label} key` : 'Add a provider'}
-      onClose={onClose}
+      onClose={close}
     >
       <form className="flex flex-col gap-3 px-5 py-4" onSubmit={(event) => void save(event)}>
         <p id={textId} className="m-0 text-xs text-fg-2">
@@ -137,7 +149,7 @@ export function ProviderKeyDialog({
               <select
                 {...control}
                 autoFocus
-                disabled={busy}
+                disabled={busy || signIn.pending}
                 required
                 value={name}
                 onChange={(event) => {
@@ -176,7 +188,8 @@ export function ProviderKeyDialog({
             </Field>
           )
         ) : null}
-        {provider ? (
+        {provider && signIn.pending ? <SignInWaiting url={signIn.url} /> : null}
+        {provider && !signIn.pending ? (
           <Field
             label="API key"
             note={replaces ? 'It takes the place of the saved key.' : undefined}
@@ -199,12 +212,27 @@ export function ProviderKeyDialog({
             )}
           </Field>
         ) : null}
-        <KeyError>{error}</KeyError>
+        {provider?.sign_in === 'key' && data.sign_in_here && !signIn.pending ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-2">
+            <Btn
+              id={signIn.startId}
+              busy={signIn.starting || busy}
+              kind="secondary"
+              size="sm"
+              type="button"
+              onClick={() => void signIn.start()}
+            >
+              Sign in with {label}
+            </Btn>
+            {label} then makes a key for Continua.
+          </div>
+        ) : null}
+        <KeyError>{error || signIn.error}</KeyError>
         <div className="flex justify-end gap-2 pt-1">
-          <Btn disabled={busy} kind="secondary" type="button" onClick={onClose}>
+          <Btn disabled={busy} kind="secondary" type="button" onClick={close}>
             Cancel
           </Btn>
-          <Btn busy={busy} disabled={!apiKey.trim()} kind="primary" type="submit">
+          <Btn busy={busy} disabled={!apiKey.trim() || signIn.pending} kind="primary" type="submit">
             {busy ? 'Saving…' : 'Save key'}
           </Btn>
         </div>

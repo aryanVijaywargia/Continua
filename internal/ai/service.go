@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/continua-ai/continua/internal/ai/signin"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
 )
@@ -144,11 +145,19 @@ type Service struct {
 	store store.Store
 	env   config.AIConfig
 	keys  *keyStore
+	// signIns has the providers that the user signs in to.
+	signIns *signIns
 }
 
 // NewService returns the service over the settings in s and the environment's env.
 func NewService(s store.Store, env *config.AIConfig) *Service {
-	return &Service{store: s, env: *env, keys: newKeyStore(env.CredentialsFile)}
+	return NewServiceWith(s, env, defaultSignInServers())
+}
+
+// NewServiceWith is NewService with other sign-in servers, for tests.
+func NewServiceWith(s store.Store, env *config.AIConfig, servers SignInServers) *Service {
+	keys := newKeyStore(env.CredentialsFile)
+	return &Service{store: s, env: *env, keys: keys, signIns: newSignIns(env, servers, keys)}
 }
 
 // modelConfig is the effective model setup.
@@ -176,11 +185,16 @@ func (s *Service) effective(stored map[string]string) modelConfig {
 		return stored[name]
 	}
 	cfg.provider = pick(settingProvider, s.env.Provider)
-	cfg.baseURL = pick(settingBaseURL, s.env.BaseURL)
-	// The key of a provider must not go to the server of another one. The two differ when the
-	// environment sets a provider beside the stored settings of another.
-	if s.env.BaseURL == "" && cmp.Or(stored[settingBaseURLProvider], stored[settingProvider]) != cfg.provider {
-		cfg.baseURL = ""
+	if usesPlan(cfg.provider) {
+		// The tokens of a sign-in must not go to a server that a setting or a variable names.
+		cfg.baseURL = s.planURL(cfg.provider)
+	} else {
+		cfg.baseURL = pick(settingBaseURL, s.env.BaseURL)
+		// The key of a provider must not go to the server of another one. The two differ when
+		// the environment sets a provider beside the stored settings of another.
+		if s.env.BaseURL == "" && cmp.Or(stored[settingBaseURLProvider], stored[settingProvider]) != cfg.provider {
+			cfg.baseURL = ""
+		}
 	}
 	cfg.model = pick(settingModel, s.env.Model)
 	cfg.fastModel = pick(settingFastModel, s.env.FastModel)
@@ -249,14 +263,24 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 		return settings, nil
 	}
 
-	key, source, err := s.keys.get(cfg.provider, cfg.baseURL, true)
-	if err != nil && !errors.Is(err, ErrKeychain) {
-		return Settings{}, err
-	}
-	settings.KeySource = source
-	settings.KeyLast4 = last4(key)
-	if source == KeyFromEnv {
-		settings.FromEnv = append(settings.FromEnv, settingAPIKey)
+	if usesPlan(cfg.provider) {
+		account, err := s.signIns.plan.Account()
+		if err != nil {
+			return Settings{}, err
+		}
+		if account.State == signin.SignedIn || account.State == signin.NoPlan {
+			settings.KeySource = KeyFromSignIn
+		}
+	} else {
+		key, source, err := s.keys.get(cfg.provider, cfg.baseURL, true)
+		if err != nil && !errors.Is(err, ErrKeychain) {
+			return Settings{}, err
+		}
+		settings.KeySource = source
+		settings.KeyLast4 = last4(key)
+		if source == KeyFromEnv {
+			settings.FromEnv = append(settings.FromEnv, settingAPIKey)
+		}
 	}
 	settings.RemoteHost = remoteHost(cfg.baseURL)
 	settings.ConsentRequired = settings.RemoteHost != "" && cfg.stored[consentPrefix+settings.RemoteHost] == ""
@@ -321,6 +345,9 @@ func (s *Service) Update(ctx context.Context, projectID uuid.UUID, u Update) err
 		cfg.stored[settingBaseURLProvider] = provider
 	}
 	cfg = s.effective(cfg.stored)
+	if usesPlan(cfg.provider) && values[settingBaseURL] != "" {
+		return fmt.Errorf("%w: base_url: %s has one endpoint", ErrInvalidSetting, cfg.provider)
+	}
 
 	if u.ConsentHost != nil {
 		if err := consentTo(*u.ConsentHost, cfg.baseURL, values); err != nil {
@@ -372,6 +399,9 @@ func consentTo(host, baseURL string, values map[string]string) error {
 func (s *Service) putKey(ctx context.Context, provider, baseURL, key string, shared bool) error {
 	if provider == "" || baseURL == "" {
 		return fmt.Errorf("%w: api_key needs a provider and a base URL", ErrInvalidSetting)
+	}
+	if usesPlan(provider) {
+		return fmt.Errorf("%w: %s takes a sign-in and no API key", ErrInvalidSetting, provider)
 	}
 	if inEnv, variable := envKey(provider, shared); inEnv != "" {
 		return fmt.Errorf("%w: %s, with %s", ErrSetByEnv, settingAPIKey, variable)
@@ -457,8 +487,8 @@ var newProvider = llm.New
 
 // provider builds the model of cfg. It fails with a *ConsentError while the user has not
 // agreed to send data, and the key, to the remote host of cfg.
-func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error) {
-	if cfg.provider == "" || model == "" {
+func (s *Service) provider(cfg *modelConfig, name string) (llm.Provider, error) {
+	if cfg.provider == "" || name == "" {
 		return nil, ErrNotConfigured
 	}
 	if cfg.baseURL == "" {
@@ -468,23 +498,31 @@ func (s *Service) provider(cfg *modelConfig, model string) (llm.Provider, error)
 	if err != nil {
 		return nil, err
 	}
-	key, _, err := s.keys.get(cfg.provider, cfg.baseURL, true)
-	if err != nil {
-		return nil, err
-	}
-	if key == "" && spec.KeyEnv != "" {
-		return nil, fmt.Errorf("%w: %s needs an API key", ErrNotConfigured, cfg.provider)
+	model := llm.Config{Provider: cfg.provider, BaseURL: cfg.baseURL, Model: name, Caps: capabilities(cfg, name).Caps}
+	plan := spec.SignIn == llm.SignInPlan
+	if plan {
+		account, err := s.signIns.plan.Account()
+		if err != nil {
+			return nil, err
+		}
+		if account.State == signin.SignedOut || account.State == signin.Expired {
+			return nil, fmt.Errorf("%w: %w", ErrNotConfigured, signin.ErrNoSession)
+		}
+	} else {
+		if model.APIKey, _, err = s.keys.get(cfg.provider, cfg.baseURL, true); err != nil {
+			return nil, err
+		}
+		if model.APIKey == "" && spec.KeyEnv != "" {
+			return nil, fmt.Errorf("%w: %s needs an API key", ErrNotConfigured, cfg.provider)
+		}
 	}
 	if host := remoteHost(cfg.baseURL); host != "" && cfg.stored[consentPrefix+host] == "" {
 		return nil, &ConsentError{Host: host}
 	}
-	return newProvider(&llm.Config{
-		Provider: cfg.provider,
-		BaseURL:  cfg.baseURL,
-		APIKey:   key,
-		Model:    model,
-		Caps:     capabilities(cfg, model).Caps,
-	})
+	if plan {
+		return &planProvider{cfg: model, session: s.signIns.plan}, nil
+	}
+	return newProvider(&model)
 }
 
 // testTimeout leaves room for a local model that has to load before it answers, which

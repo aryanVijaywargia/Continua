@@ -96,7 +96,7 @@ function fakeServer(settings: SemanticSettings | null, aiSettings = AI_SETTINGS,
         return jsonResponse(aiSettings);
       }
       if (url.pathname === '/api/ai/providers') {
-        return jsonResponse({ providers: OFF.providers, keys: [], env_chat_key: false, ...keys });
+        return jsonResponse({ providers: OFF.providers, keys: [], env_chat_key: false, sign_ins: [], sign_in_here: true, ...keys });
       }
       const method = init?.method ?? 'GET';
       if (method === 'PUT') {

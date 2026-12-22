@@ -352,3 +352,17 @@ func TestLoad_AIBaseURL(t *testing.T) {
 	_, err = config.Load()
 	require.ErrorContains(t, err, "CONTINUA_AI_BASE_URL")
 }
+
+func TestLoad_AIChatGPTHome(t *testing.T) {
+	t.Setenv("CONTINUA_HOME", t.TempDir())
+	t.Setenv("CONTINUA_AI_PREVIEW", "1")
+	home := t.TempDir()
+	t.Setenv("CONTINUA_AI_CHATGPT_HOME", home)
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, home, cfg.AI.ChatGPTHome)
+
+	t.Setenv("CONTINUA_AI_CHATGPT_HOME", "a/relative/path")
+	_, err = config.Load()
+	require.ErrorContains(t, err, "CONTINUA_AI_CHATGPT_HOME")
+}

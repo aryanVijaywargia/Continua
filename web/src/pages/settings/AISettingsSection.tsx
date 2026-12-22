@@ -17,9 +17,11 @@ import { DateTime } from '../../components/ui/DateTime';
 import { useAIEnabled } from '../../hooks/useAIEnabled';
 import { AI_TRACES_PROJECT } from '../../utils/startProject';
 import { ConsentDialog, Fact, Field, ProviderOptions } from './AIControls';
+import { PlanNotice, PlanState } from './PlanFields';
 import { ProviderKeyDialog } from './ProviderKeyDialog';
 import { ProviderKeyField } from './ProviderKeyField';
 import { SettingsSection } from './SettingsSection';
+import { usePlanModels } from './usePlanModels';
 import { useProviderKeys } from './useProviderKeys';
 
 type ModelField = 'provider' | 'base_url' | 'model' | 'fast_model';
@@ -67,7 +69,7 @@ export function AISettingsSection({ projectId }: { projectId?: string }) {
   return (
     <SettingsSection
       title="AI"
-      description="The model that the AI features use: a hosted provider with your API key, or a local endpoint. Continua hosts no model."
+      description="The model that the AI features use: a hosted provider with your API key or your ChatGPT plan, or a local endpoint. Continua hosts no model."
     >
       {data ? (
         <AISettingsForm
@@ -151,6 +153,11 @@ function AISettingsForm({
   const value = (field: ModelField) => draft[field] ?? settings[field];
   const provider = value('provider');
   const providerInfo = settings.providers.find((p) => p.name === provider);
+  const usesPlan = providerInfo?.sign_in === 'plan';
+  const signedIn = Boolean(
+    providerKeys?.sign_ins.some((s) => s.provider === provider && s.state === 'signed_in')
+  );
+  const planModels = usePlanModels(usesPlan && signedIn);
   const needsBaseURL = providerInfo?.base_url === '';
   const update = buildUpdate(settings, draft);
   const dirty = Object.keys(update).length > 0;
@@ -284,7 +291,8 @@ function AISettingsForm({
         <div className="rounded-[3px] border border-line-strong bg-panel px-3.5 py-2.5">
           <p className="m-0 font-medium text-fg">No model configured</p>
           <p className="m-0 mt-0.5 text-xs text-fg-2">
-            Pick a provider: a hosted model with your API key, or a local endpoint such as Ollama.
+            Pick a provider: a hosted model with your API key or your ChatGPT plan, or a local
+            endpoint such as Ollama.
           </p>
         </div>
       )}
@@ -309,29 +317,38 @@ function AISettingsForm({
 
           {providerInfo ? (
             <>
+              {usesPlan ? (
+                <PlanState signedIn={signedIn} />
+              ) : (
+                <Field
+                  label="Base URL"
+                  note={
+                    envNote('base_url') ??
+                    (needsBaseURL ? `Example: ${BASE_URL_EXAMPLES[provider]}` : undefined)
+                  }
+                  readOnly={baseURLFixed}
+                >
+                  {(control) => (
+                    <input
+                      {...control}
+                      readOnly={baseURLFixed}
+                      required={needsBaseURL}
+                      spellCheck={false}
+                      value={value('base_url')}
+                      onChange={(event) => edit('base_url', event.target.value)}
+                    />
+                  )}
+                </Field>
+              )}
               <Field
-                label="Base URL"
-                note={
-                  envNote('base_url') ??
-                  (needsBaseURL ? `Example: ${BASE_URL_EXAMPLES[provider]}` : undefined)
-                }
-                readOnly={baseURLFixed}
+                label="Model"
+                note={envNote('model') ?? planModels.note}
+                readOnly={locked('model')}
               >
                 {(control) => (
                   <input
                     {...control}
-                    readOnly={baseURLFixed}
-                    required={needsBaseURL}
-                    spellCheck={false}
-                    value={value('base_url')}
-                    onChange={(event) => edit('base_url', event.target.value)}
-                  />
-                )}
-              </Field>
-              <Field label="Model" note={envNote('model')} readOnly={locked('model')}>
-                {(control) => (
-                  <input
-                    {...control}
+                    {...planModels.input}
                     readOnly={locked('model')}
                     spellCheck={false}
                     value={value('model')}
@@ -347,6 +364,7 @@ function AISettingsForm({
                 {(control) => (
                   <input
                     {...control}
+                    {...planModels.input}
                     readOnly={locked('fast_model')}
                     spellCheck={false}
                     value={value('fast_model')}
@@ -354,14 +372,17 @@ function AISettingsForm({
                   />
                 )}
               </Field>
-              <ProviderKeyField
-                baseURL={value('base_url')}
-                data={providerKeys}
-                failed={keysFailed}
-                provider={providerInfo}
-                shared={providerKeys?.env_chat_key}
-                onEdit={() => setKeyOpen(true)}
-              />
+              {planModels.options}
+              {usesPlan ? null : (
+                <ProviderKeyField
+                  baseURL={value('base_url')}
+                  data={providerKeys}
+                  failed={keysFailed}
+                  provider={providerInfo}
+                  shared={providerKeys?.env_chat_key}
+                  onEdit={() => setKeyOpen(true)}
+                />
+              )}
             </>
           ) : null}
         </fieldset>
@@ -442,11 +463,16 @@ function AISettingsForm({
           onSaved={() => setNotice('The key is saved.')}
         />
       ) : null}
+      {consentOpen || busy ? null : <PlanNotice settings={settings} />}
       {consentOpen ? (
         <ConsentDialog
           acceptLabel="Agree and test"
           host={settings.remote_host}
-          keySender={settings.api_key.set ? 'The connection test' : undefined}
+          keySender={
+            settings.api_key.set && settings.api_key.source !== 'sign_in'
+              ? 'The connection test'
+              : undefined
+          }
           projectId={projectId}
           redact={settings.redact}
           onAccept={() => void acceptConsent()}

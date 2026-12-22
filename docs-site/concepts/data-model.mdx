@@ -149,7 +149,9 @@ key and one text value per row: the provider, endpoint and models, the capabilit
 connection test measured for the model and for the fast model, the hosts the user agreed to send data to, the projects that
 turned redaction off, and whether AI runs leave traces. API keys are never in the database: they come from the environment,
 the OS keychain, or `$CONTINUA_HOME/credentials.json` (mode 0600). That file also names the
-providers whose key is in the keychain, with an empty value.
+providers whose key is in the keychain, with an empty value. The tokens of a sign-in with a ChatGPT
+plan are not in the database either: they are in `$CONTINUA_HOME/chatgpt.json` (mode 0600),
+encrypted with a key that is kept as an API key is.
 
 ### AI threads (preview)
 

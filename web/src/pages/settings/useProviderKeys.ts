@@ -10,6 +10,7 @@ import { AI_PROVIDERS_KEY, AI_SETTINGS_KEY } from '../../components/ai/aiSetup';
 import { useAIEnabled } from '../../hooks/useAIEnabled';
 
 const SEMANTIC_KEY = 'ai-semantic';
+const SIGN_IN_POLL_MS = 1000;
 
 /**
  * The model providers and the state of their keys. It waits for the queries of the two forms: the
@@ -34,6 +35,9 @@ export function useProviderKeys(projectId?: string) {
     queryKey: AI_PROVIDERS_KEY,
     queryFn: fetchAIProviders,
     enabled: settings.isFetchedAfterMount && semantic.isFetchedAfterMount,
+    // The provider sends the browser to the server, so only the server knows when that is done.
+    refetchInterval: ({ state }) =>
+      state.data?.sign_ins.some(({ pending }) => pending) ? SIGN_IN_POLL_MS : false,
   });
 }
 

@@ -81,6 +81,12 @@ func (c *continua) stop() error {
 	}
 }
 
+// planLimit is the code of an answer, and the reason of a finished run, when the usage limit of
+// the ChatGPT plan, or the one of Continua in it, is reached.
+const planLimit = "plan_limit"
+
+var errPlanLimit = errors.New("the usage limit in ChatGPT is reached, for the plan or for this app")
+
 // send sends a request with a JSON body, when body is not nil, and returns the response.
 func (c *continua) send(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	var reader io.Reader
@@ -105,6 +111,10 @@ func (c *continua) send(ctx context.Context, method, path string, body any) (*ht
 	if resp.StatusCode >= http.StatusMultipleChoices {
 		defer resp.Body.Close()
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		var refused struct{ Code string }
+		if json.Unmarshal(msg, &refused) == nil && refused.Code == planLimit {
+			return nil, errPlanLimit
+		}
 		return nil, fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, msg)
 	}
 	return resp, nil
@@ -235,6 +245,7 @@ type runEvent struct {
 	Type     string `json:"type"`
 	Text     string `json:"text"`
 	Status   string `json:"status"`
+	Reason   string `json:"reason"`
 	Failed   bool   `json:"failed"`
 	Entities []struct {
 		Kind    string `json:"kind"`
@@ -310,6 +321,9 @@ func (s *serverClient) ask(ctx context.Context, q *question) (answer, error) {
 		case "error":
 			a.Error = event.Text
 		case "run.finished":
+			if event.Reason == planLimit {
+				return answer{}, errPlanLimit
+			}
 			a.Status = event.Status
 			if event.Usage != nil {
 				a.InputTokens, a.OutputTokens, a.ToolCalls = event.Usage.InputTokens, event.Usage.OutputTokens, event.Usage.ToolCalls

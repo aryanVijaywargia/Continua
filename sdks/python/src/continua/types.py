@@ -14,19 +14,20 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 class Source(Enum):
     """
-    Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.
+    Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`. With `sign_in`, the provider takes a sign-in in place of a key.
     """
 
     env = "env"
     keychain = "keychain"
     file = "file"
+    sign_in = "sign_in"
 
 
 class AIKey(BaseModel):
     set: bool
     source: Source | None = Field(
         None,
-        description="Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`.",
+        description="Where the key comes from: an environment variable, the OS keychain, or `$CONTINUA_HOME/credentials.json`. With `sign_in`, the provider takes a sign-in in place of a key.",
     )
     last4: str | None = Field(
         None,
@@ -60,6 +61,15 @@ class AISettingsTest(AICapabilities):
     fast_capabilities: AICapabilities | None = None
 
 
+class SignIn(Enum):
+    """
+    What a sign-in with an account of the provider gives, if it has one. A `plan` pays for the requests, and the provider then has no API key. A `key` is an API key like one that the user typed.
+    """
+
+    plan = "plan"
+    key = "key"
+
+
 class AIProviderInfo(BaseModel):
     name: str
     base_url: str = Field(
@@ -74,6 +84,64 @@ class AIProviderInfo(BaseModel):
         None,
         description="The embedding model that the semantic search uses when none is configured.",
     )
+    sign_in: SignIn | None = Field(
+        None,
+        description="What a sign-in with an account of the provider gives, if it has one. A `plan` pays for the requests, and the provider then has no API key. A `key` is an API key like one that the user typed.",
+    )
+
+
+class State(Enum):
+    """
+    Only for a provider whose sign-in is a `plan`. `no_plan` is an account whose plan the provider does not let Continua use.
+    """
+
+    signed_out = "signed_out"
+    signed_in = "signed_in"
+    expired = "expired"
+    no_plan = "no_plan"
+
+
+class AISignIn(BaseModel):
+    """
+    The sign-in with one provider. It holds no token.
+    """
+
+    provider: str
+    pending: bool = Field(
+        ..., description="Whether a sign-in waits for the user at the provider."
+    )
+    error: str | None = Field(None, description="Why the last sign-in failed.")
+    state: State | None = Field(
+        None,
+        description="Only for a provider whose sign-in is a `plan`. `no_plan` is an account whose plan the provider does not let Continua use.",
+    )
+    email: str | None = Field(None, description="The account.")
+    message: str | None = Field(
+        None, description="Why the state is `expired` or `no_plan`."
+    )
+    registered: bool | None = Field(
+        None,
+        description="Only for a `plan`. Whether the next sign-in is for the account of the last one, unless it has `new_account`. It stays true after a sign-out.",
+    )
+
+
+class AISignInStart(BaseModel):
+    authorize_url: str = Field(
+        ...,
+        description="The page of the provider to open in a browser on this machine.",
+    )
+
+
+class AISignOut(BaseModel):
+    revoked: bool = Field(
+        ...,
+        description="Whether the provider confirmed that the tokens no longer work. If not, the user can end the access in the settings of the account.",
+    )
+
+
+class AIPlanModel(BaseModel):
+    id: str = Field(..., description="The name to set as `model`.")
+    name: str = Field(..., description="The name for people.")
 
 
 class AIProviderKey(BaseModel):
@@ -258,6 +326,7 @@ class Reason(Enum):
     context_window = "context_window"
     time = "time"
     daily_tokens = "daily_tokens"
+    plan_limit = "plan_limit"
 
 
 class AIStepResult(BaseModel):
@@ -2728,6 +2797,17 @@ class AIProviders(BaseModel):
         ...,
         description="Whether `CONTINUA_AI_API_KEY` is set. It is the key of the chat model, whatever its provider, and wins over the other keys there.",
     )
+    sign_ins: list[AISignIn] = Field(
+        ..., description="The state of each provider with a `sign_in`."
+    )
+    sign_in_here: bool = Field(
+        ...,
+        description="Whether this request comes from the machine of the server. A sign-in needs that, because the provider sends the browser back to the loopback address.",
+    )
+
+
+class AIPlanModels(BaseModel):
+    models: list[AIPlanModel]
 
 
 class AISemanticIndex(BaseModel):

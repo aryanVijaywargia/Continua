@@ -52,6 +52,7 @@ const (
 	reasonContextWindow = "context_window"
 	reasonTime          = "time"
 	reasonDailyTokens   = "daily_tokens"
+	reasonPlanLimit     = "plan_limit"
 )
 
 // details is the Data of a step: the fields of its event that have no column. Its names
@@ -216,6 +217,8 @@ func (r *run) finish(ctx context.Context, reason string, err error) string {
 		r.record.Status = statusInterrupted
 	case errors.Is(cause, context.DeadlineExceeded):
 		r.record.Status, reason = statusBudget, reasonTime
+	case errors.Is(err, ai.ErrPlanLimit):
+		r.record.Status, reason = statusBudget, reasonPlanLimit
 	default:
 		r.record.Status, r.record.Error = statusFailed, err.Error()
 		slog.WarnContext(ctx, "AI run failed", "run_id", r.record.ID, "err", err)
