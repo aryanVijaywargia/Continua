@@ -4308,7 +4308,8 @@ paths:
       description: |
         Records the consent of the user for the agents in the body, creates the section's
         file, and starts the import. A second call replaces the list: Continua stops reading
-        an agent that the new list leaves out, and keeps what it has stored of it.
+        an agent that the new list leaves out, and keeps what it has stored of it. The same goes
+        for the `projects` of the status.
       tags:
         - Coding agents
       requestBody:
@@ -4328,6 +4329,38 @@ paths:
           $ref: '#/components/responses/InvalidRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/permissions/{project}:
+    delete:
+      operationId: takeBackCodingPermission
+      summary: Stop reading one project
+      description: |
+        Takes back what the user allowed for one of the `projects` of the status, for all agents.
+        Continua stops reading it at once, also in a check-up that runs, and keeps what it has
+        stored. An agent whose sessions Continua may all read stays allowed.
+      tags:
+        - Coding agents
+      parameters:
+        - name: project
+          in: path
+          required: true
+          description: The id of the project, from the status
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The state of the section after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
   /api/coding/settings:
@@ -4369,7 +4402,9 @@ paths:
       summary: Delete everything that the section has stored
       description: |
         Stops the reader, deletes the section's file with its side files, and withdraws the
-        consent. The agents' own history files stay as they are.
+        consent. The agents' own history files stay as they are. While another program has the
+        file open, it answers `409` with the code `coding_file_in_use`: nothing is deleted, and
+        the consent is gone.
       tags:
         - Coding agents
       responses:
@@ -4377,6 +4412,8 @@ paths:
           description: Nothing of the section is stored any more
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingInUse'
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
   /api/coding/sessions:
@@ -5178,6 +5215,13 @@ components:
             $ref: '#/components/schemas/Error'
     CodingNotFound:
       description: Continua has no such session, step, request or finding
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CodingInUse:
+      description: |
+        Another program has the file of the section open. Code: `coding_file_in_use`.
       content:
         application/json:
           schema:
@@ -10871,6 +10915,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CodingAgentSource'
+        projects:
+          type: array
+          description: |
+            The projects whose sessions the user let Continua read in a check-up, when it may not
+            read all sessions of an agent. A consent for all sessions of an agent takes their
+            place for that agent. Absent without one.
+          items:
+            $ref: '#/components/schemas/CodingRepository'
         import:
           $ref: '#/components/schemas/CodingImport'
         settings:

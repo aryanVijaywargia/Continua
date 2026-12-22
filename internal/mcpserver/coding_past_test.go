@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -132,6 +133,7 @@ func TestCoding_CopyInAnotherProject(t *testing.T) {
 			c.ask(t, "coding_extensions", map[string]any{"scope": scope})
 		}
 		c.ask(t, "coding_suggestions", nil)
+		assert.EqualValues(t, 2, c.ask(t, "coding_checkup", nil)["sessions"], name)
 		assert.NotContains(t, strings.Join(c.said, "\n"), "heliotrope", name)
 	}
 }
@@ -188,6 +190,25 @@ func TestCoding_HiddenPartStillCounts(t *testing.T) {
 	t.Run("it went on in another project", func(t *testing.T) { ask(t, true) })
 }
 
+// The agent can tell the user what to do about a file of another version of Continua.
+func TestCoding_FileOfAnotherVersion(t *testing.T) {
+	path := pastFile(t, pastSession("s", shop, 1, "Look"))
+	c := newCodingClient(t, path, shop)
+	for _, tc := range []struct {
+		shift int
+		says  string
+	}{{1, "update the continua program"}, {-2, "start continua serve one time"}} {
+		db, err := sql.Open("sqlite", path)
+		require.NoError(t, err)
+		_, err = db.Exec("UPDATE schema_versions SET version = version + ?", tc.shift)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+		text, failed := c.call(t, "coding_overview", nil)
+		assert.True(t, failed)
+		assert.Contains(t, text, tc.says)
+	}
+}
+
 // What the user changed already is no suggestion, until the problem comes back.
 func TestCoding_AppliedChange(t *testing.T) {
 	sessions := make([]*past, 0, 5)
@@ -200,6 +221,8 @@ func TestCoding_AppliedChange(t *testing.T) {
 	c := newCodingClient(t, path, shop)
 	found := list(c.ask(t, "coding_suggestions", nil), "suggestions")
 	require.Len(t, found, 1)
+	require.Len(t, list(c.ask(t, "coding_overview", map[string]any{"days": 90}), "claims"), 1)
+	require.Len(t, list(c.ask(t, "coding_checkup", nil), "claims"), 1)
 	assert.Nil(t, found[0]["applied_on"])
 
 	db, err := coding.Open(context.Background(), path)
@@ -208,6 +231,8 @@ func TestCoding_AppliedChange(t *testing.T) {
 	require.NoError(t, db.Decide(context.Background(), []string{id}, &coding.Decision{State: coding.DecisionApplied}))
 	require.NoError(t, db.Close())
 	assert.Empty(t, list(c.ask(t, "coding_suggestions", nil), "suggestions"))
+	assert.Empty(t, list(c.ask(t, "coding_overview", map[string]any{"days": 90}), "claims"))
+	assert.Empty(t, list(c.ask(t, "coding_checkup", nil), "claims"))
 	answer := c.ask(t, "coding_check_command", map[string]any{"command": "npm run ship"})
 	assert.Contains(t, fmt.Sprint(answer), "applied_on")
 }

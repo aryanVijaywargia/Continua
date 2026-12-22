@@ -21,7 +21,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,8 +79,8 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	agents, err := db.Consents(ctx)
-	if err == nil && len(agents) == 0 {
+	allowed, err := db.Permission(ctx)
+	if err == nil && allowed.none() {
 		err = ErrNoConsent
 	}
 	if err != nil {
@@ -92,6 +94,24 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		return nil, err
 	}
 	return openReadOnly(ctx, path, hide...)
+}
+
+// StoredBefore reads the settings of a file that OpenReadOnly does not open without a consent, and
+// whether it has sessions, from the time when there was one. Without a file it returns the defaults.
+func StoredBefore(ctx context.Context, path string) (settings Settings, sessions bool, err error) {
+	db, err := openReadOnly(ctx, path)
+	if errors.Is(err, ErrNoConsent) {
+		return DefaultSettings, false, nil
+	}
+	if err != nil {
+		return Settings{}, false, err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	if settings, err = db.Settings(ctx); err != nil {
+		return settings, false, err
+	}
+	count, err := db.q.CountSessions(ctx)
+	return settings, count > 0, err
 }
 
 func openReadOnly(ctx context.Context, path string, setup ...string) (*DB, error) {
@@ -171,7 +191,105 @@ func (db *DB) Consents(ctx context.Context) ([]agentlog.Agent, error) {
 	return agents, nil
 }
 
-// setConsents records that the user lets Continua read these agents and no others, and
+// Permission says which sessions the user lets Continua read.
+type Permission struct {
+	// Agents has those of which it may read every session.
+	Agents []agentlog.Agent
+	// Projects has the ids of the projects of which it may read the sessions of an agent.
+	Projects map[agentlog.Agent][]string
+}
+
+func (p *Permission) none() bool { return len(p.Agents) == 0 && len(p.Projects) == 0 }
+
+func (p *Permission) covers(agent agentlog.Agent, project string) bool {
+	return slices.Contains(p.Agents, agent) || slices.Contains(p.Projects[agent], project)
+}
+
+// Permission reads what the user allowed.
+func (db *DB) Permission(ctx context.Context) (*Permission, error) {
+	agents, err := db.Consents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.q.ListProjectConsents(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the consents for projects: %w", err)
+	}
+	permission := &Permission{Agents: agents, Projects: map[agentlog.Agent][]string{}}
+	for _, row := range rows {
+		agent := agentlog.Agent(row.Agent)
+		permission.Projects[agent] = append(permission.Projects[agent], row.Project)
+	}
+	return permission, nil
+}
+
+// MayRead reports whether the user lets Continua read the sessions of any agent in a project, which
+// ProjectFolder returned.
+func (db *DB) MayRead(ctx context.Context, project string) (bool, error) {
+	return db.MayTell(ctx, repositoryID(db.folders.named(project)))
+}
+
+// MayTell is MayRead for the id of a project. What was read stays stored after the user took the
+// permission back, but an agent gets nothing of it.
+func (db *DB) MayTell(ctx context.Context, id string) (bool, error) {
+	permission, err := db.Permission(ctx)
+	if err != nil {
+		return false, err
+	}
+	return len(permission.Agents) > 0 || slices.ContainsFunc(slices.Collect(maps.Values(permission.Projects)), func(projects []string) bool {
+		return slices.Contains(projects, id)
+	}), nil
+}
+
+// allowProject records that the user lets Continua read the sessions of these agents in a project,
+// beside what it may read already. It is the project that the user was asked about: it is not
+// looked up here, because its folder can be a part of another one by now.
+func (db *DB) allowProject(ctx context.Context, agents []agentlog.Agent, project string, now int64) error {
+	if project == "" {
+		return ErrNoProject
+	}
+	id := repositoryID(db.folders.named(project))
+	err := db.write(ctx, func(q *codingsqlite.Queries) error {
+		for _, agent := range agents {
+			err := q.AddProjectConsent(ctx, codingsqlite.AddProjectConsentParams{Agent: string(agent), Project: id, GivenAt: now})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("store the consent for a project: %w", err)
+	}
+	return nil
+}
+
+// forbidProject takes back the permission for one project, and fails with ErrNotFound when there is
+// none. What was read of it stays.
+func (db *DB) forbidProject(ctx context.Context, id string) error {
+	removed := int64(0)
+	err := db.write(ctx, func(q *codingsqlite.Queries) (err error) {
+		removed, err = q.DeleteProjectConsent(ctx, id)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("take back the consent for a project: %w", err)
+	}
+	if removed == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// forbidAll takes back all that the user allowed.
+func (db *DB) forbidAll(ctx context.Context) error {
+	return db.write(ctx, func(q *codingsqlite.Queries) error {
+		return errors.Join(q.DeleteConsents(ctx), q.DeleteProjectConsents(ctx))
+	})
+}
+
+// setConsents records that the user lets Continua read all sessions of these agents and of no
+// others. A permission for one project stays for the others. It
 // changes the settings in the same transaction, before anything is read.
 func (db *DB) setConsents(ctx context.Context, agents []agentlog.Agent, change SettingsChange, now int64) error {
 	err := db.write(ctx, func(q *codingsqlite.Queries) error {
@@ -182,6 +300,9 @@ func (db *DB) setConsents(ctx context.Context, agents []agentlog.Agent, change S
 			if err := q.AddConsent(ctx, codingsqlite.AddConsentParams{Agent: string(agent), GivenAt: now}); err != nil {
 				return err
 			}
+		}
+		if err := q.DeleteNeedlessConsents(ctx); err != nil {
+			return err
 		}
 		return changeSettings(ctx, q, change)
 	})
@@ -228,7 +349,7 @@ func changeSettings(ctx context.Context, q *codingsqlite.Queries, change Setting
 		return q.ReadAllAgain(ctx)
 	}
 	// The rebuild cannot be part of this transaction. The flag makes Open do it after a crash.
-	return errors.Join(q.HideTexts(ctx), q.HideCommands(ctx), q.HideRepositories(ctx), q.SetRebuildNeeded(ctx, 1))
+	return errors.Join(q.HideTexts(ctx), q.HideCommands(ctx), q.HideSummaries(ctx), q.HideRepositories(ctx), q.SetRebuildNeeded(ctx, 1))
 }
 
 // finishRemoval rebuilds the file when text was removed from its tables, whose bytes are

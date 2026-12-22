@@ -31,6 +31,9 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 		if err := q.RememberDeletedFiles(ctx, codingsqlite.RememberDeletedFilesParams{DeletedAt: now, Session: session.ID}); err != nil {
 			return err
 		}
+		if err := q.ClearSummariesOfSession(ctx, session.ID); err != nil {
+			return err
+		}
 		if err := q.DeleteSession(ctx, session.ID); err != nil {
 			return err
 		}
@@ -39,7 +42,7 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 				return err
 			}
 		}
-		if err := dropUnused(ctx, q); err != nil {
+		if err := errors.Join(dropUnused(ctx, q), q.DeleteUnusedCheckups(ctx)); err != nil {
 			return err
 		}
 		if err := q.RememberDeleted(ctx, codingsqlite.RememberDeletedParams{
@@ -175,7 +178,7 @@ func expireText(ctx context.Context, q *codingsqlite.Queries, now time.Time) err
 	}
 	removed := int64(0)
 	for _, expire := range []func(context.Context, int64) (int64, error){
-		q.ExpireTexts, q.ExpireCommands, q.ExpireRepositories,
+		q.ExpireTexts, q.ExpireCommands, q.ExpireSummaries, q.ExpireRepositories,
 	} {
 		rows, err := expire(ctx, before.UnixMicro())
 		if err != nil {

@@ -13,7 +13,8 @@ import (
 // when there is none of them. One is too old: the server deletes it once a day, and it may not run.
 // The other is in the histories of two projects, because a session went on in another folder. The
 // histories do not say for certain where it began, so it is hidden in both. When only one of the
-// two sessions is stored, nothing says that there is another project, and its text shows.
+// two sessions is stored, such as when the user lets Continua read only one of the projects, the text
+// shows: it is in the history of this project too, which the agent can read itself.
 func (db *DB) hiding(ctx context.Context, now time.Time) ([]string, error) {
 	settings, err := db.Settings(ctx)
 	if err != nil {
@@ -72,6 +73,9 @@ func (db *DB) hiding(ctx context.Context, now time.Time) ([]string, error) {
 				AND `+isOld("s.started_at")+`) AS old, EXISTS (SELECT 1 FROM main.steps AS s WHERE s.source = c.source AND s.seq = c.seq
 				AND `+isShared("s.message")+`) AS shared FROM main.commands AS c)`,
 		none("command", "program", "subcommand", "normalized", "evidence"))
+	if isOld("at") != "0" {
+		view("checkups", "main.checkups", map[string]string{"summary": "iif(" + isOld("at") + ", NULL, summary)"})
+	}
 	if shared != 0 {
 		// These names can come from the setup of the other project, when this one does not have them.
 		foreign := func(kind, isIt string) string {

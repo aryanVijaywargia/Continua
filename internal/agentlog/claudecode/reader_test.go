@@ -2,6 +2,8 @@ package claudecode
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -241,13 +243,47 @@ func TestReader_SkillsWithoutACall(t *testing.T) {
 	}
 }
 
-// A fork can have the folder of the other session in what it copied.
+// A fork can have the folder of the other session in what it copied. What the user let Continua
+// read goes by Where, so it has to say the same.
 func TestReader_FolderOfAFork(t *testing.T) {
 	t.Parallel()
-	copied := `"cwd":"/home/dev/other","forkedFrom":{"sessionId":"o","messageUuid":"u1"},`
-	batch := readLines(t, mainFile, user(1, "Plan it", copied), user(2, "Go on", `"cwd":"/home/dev/shop",`))
+	copied := user(1, "Plan it", `"cwd":"/home/dev/other","forkedFrom":{"sessionId":"o","messageUuid":"u1"},`)
+	long := strings.Replace(copied, "Plan it", strings.Repeat("Plan it. ", maxWhere/8), 1)
+	for _, tc := range []struct {
+		lines       []string
+		want, where string
+	}{
+		{[]string{copied, user(2, "Go on", `"cwd":"/home/dev/shop",`)}, "/home/dev/shop", "/home/dev/shop"},
+		{[]string{copied}, "/home/dev/other", ""},
+		{[]string{copied, long, user(2, "Go on", `"cwd":"/home/dev/shop",`)}, "/home/dev/shop", ""},
+	} {
+		assert.Equal(t, tc.want, readLines(t, mainFile, tc.lines...).Folder)
+		path := filepath.Join(t.TempDir(), "s.jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(strings.Join(tc.lines, "\n")+"\n"), 0o600))
+		where, err := NewHistory("").Where(&agentlog.File{Path: path})
+		require.NoError(t, err)
+		assert.Equal(t, tc.where, where)
+	}
+
+	first, err := newReader(mainFile, "", nil)
+	require.NoError(t, err)
+	first.Line([]byte(copied))
+	batch, state, err := first.Batch()
+	require.NoError(t, err)
+	assert.False(t, batch.Moved)
+	second, err := newReader(mainFile, state, nil)
+	require.NoError(t, err)
+	second.Line([]byte(user(2, "Go on", `"cwd":"/home/dev/shop",`)))
+	batch, state, err = second.Batch()
+	require.NoError(t, err)
 	assert.Equal(t, "/home/dev/shop", batch.Folder)
-	assert.Equal(t, "/home/dev/other", readLines(t, mainFile, user(1, "Plan it", copied)).Folder)
+	assert.True(t, batch.Moved)
+	third, err := newReader(mainFile, state, nil)
+	require.NoError(t, err)
+	third.Line([]byte(user(3, "Go on", `"cwd":"/home/dev/shop/web",`)))
+	batch, _, err = third.Batch()
+	require.NoError(t, err)
+	assert.False(t, batch.Moved)
 }
 
 func TestReader_Title(t *testing.T) {

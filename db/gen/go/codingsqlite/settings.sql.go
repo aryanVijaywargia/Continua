@@ -23,6 +23,21 @@ func (q *Queries) AddConsent(ctx context.Context, arg AddConsentParams) error {
 	return err
 }
 
+const addProjectConsent = `-- name: AddProjectConsent :exec
+INSERT INTO project_consents (agent, project, given_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING
+`
+
+type AddProjectConsentParams struct {
+	Agent   string
+	Project string
+	GivenAt int64
+}
+
+func (q *Queries) AddProjectConsent(ctx context.Context, arg AddProjectConsentParams) error {
+	_, err := q.exec(ctx, q.addProjectConsentStmt, addProjectConsent, arg.Agent, arg.Project, arg.GivenAt)
+	return err
+}
+
 const answersToPrice = `-- name: AnswersToPrice :many
 SELECT source, seq, name, input_tokens, cache_write_tokens, cache_write_long_tokens, cache_read_tokens, output_tokens, fast
 FROM steps
@@ -92,6 +107,37 @@ func (q *Queries) DeleteConsents(ctx context.Context) error {
 	return err
 }
 
+const deleteNeedlessConsents = `-- name: DeleteNeedlessConsents :exec
+DELETE FROM project_consents WHERE agent IN (SELECT agent FROM consents)
+`
+
+// Those for a project of an agent of which Continua may read all sessions.
+func (q *Queries) DeleteNeedlessConsents(ctx context.Context) error {
+	_, err := q.exec(ctx, q.deleteNeedlessConsentsStmt, deleteNeedlessConsents)
+	return err
+}
+
+const deleteProjectConsent = `-- name: DeleteProjectConsent :execrows
+DELETE FROM project_consents WHERE project = ?
+`
+
+func (q *Queries) DeleteProjectConsent(ctx context.Context, project string) (int64, error) {
+	result, err := q.exec(ctx, q.deleteProjectConsentStmt, deleteProjectConsent, project)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteProjectConsents = `-- name: DeleteProjectConsents :exec
+DELETE FROM project_consents
+`
+
+func (q *Queries) DeleteProjectConsents(ctx context.Context) error {
+	_, err := q.exec(ctx, q.deleteProjectConsentsStmt, deleteProjectConsents)
+	return err
+}
+
 const getSettings = `-- name: GetSettings :one
 SELECT id, hide_text, keep_text_days, rebuild_needed, last_source, price_version, totals_version FROM settings
 `
@@ -140,6 +186,15 @@ func (q *Queries) HideRepositories(ctx context.Context) error {
 	return err
 }
 
+const hideSummaries = `-- name: HideSummaries :exec
+UPDATE checkups SET summary = NULL
+`
+
+func (q *Queries) HideSummaries(ctx context.Context) error {
+	_, err := q.exec(ctx, q.hideSummariesStmt, hideSummaries)
+	return err
+}
+
 const hideTexts = `-- name: HideTexts :exec
 UPDATE texts SET state = 'hidden', text = NULL, cut = 0, masked = 0 WHERE state = 'stored'
 `
@@ -147,6 +202,41 @@ UPDATE texts SET state = 'hidden', text = NULL, cut = 0, masked = 0 WHERE state 
 func (q *Queries) HideTexts(ctx context.Context) error {
 	_, err := q.exec(ctx, q.hideTextsStmt, hideTexts)
 	return err
+}
+
+const listAllowedProjects = `-- name: ListAllowedProjects :many
+SELECT DISTINCT project_consents.project, repositories.name, repositories.path
+FROM project_consents LEFT JOIN repositories ON repositories.id = project_consents.project
+ORDER BY project_consents.project
+`
+
+type ListAllowedProjectsRow struct {
+	Project string
+	Name    *string
+	Path    *string
+}
+
+func (q *Queries) ListAllowedProjects(ctx context.Context) ([]ListAllowedProjectsRow, error) {
+	rows, err := q.query(ctx, q.listAllowedProjectsStmt, listAllowedProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllowedProjectsRow{}
+	for rows.Next() {
+		var i ListAllowedProjectsRow
+		if err := rows.Scan(&i.Project, &i.Name, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listConsents = `-- name: ListConsents :many
@@ -163,6 +253,33 @@ func (q *Queries) ListConsents(ctx context.Context) ([]Consent, error) {
 	for rows.Next() {
 		var i Consent
 		if err := rows.Scan(&i.Agent, &i.GivenAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectConsents = `-- name: ListProjectConsents :many
+SELECT agent, project, given_at FROM project_consents ORDER BY agent, project
+`
+
+func (q *Queries) ListProjectConsents(ctx context.Context) ([]ProjectConsent, error) {
+	rows, err := q.query(ctx, q.listProjectConsentsStmt, listProjectConsents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProjectConsent{}
+	for rows.Next() {
+		var i ProjectConsent
+		if err := rows.Scan(&i.Agent, &i.Project, &i.GivenAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -201,6 +318,24 @@ func (q *Queries) ListSessionIDs(ctx context.Context) ([]int64, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const mayRead = `-- name: MayRead :one
+SELECT CAST(EXISTS (SELECT 1 FROM consents WHERE consents.agent = ?1)
+    OR EXISTS (SELECT 1 FROM project_consents WHERE project_consents.agent = ?1 AND project_consents.project = ?2) AS INTEGER) AS may
+`
+
+type MayReadParams struct {
+	Agent   string
+	Project string
+}
+
+// The project is ” when nothing says which one it is.
+func (q *Queries) MayRead(ctx context.Context, arg MayReadParams) (int64, error) {
+	row := q.queryRow(ctx, q.mayReadStmt, mayRead, arg.Agent, arg.Project)
+	var may int64
+	err := row.Scan(&may)
+	return may, err
 }
 
 const nameMachine = `-- name: NameMachine :exec

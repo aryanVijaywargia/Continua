@@ -1259,8 +1259,26 @@ describe('the other pages', () => {
     await api.giveConsent({ agents: ['claude_code', 'codex'] });
     const consent = vi.spyOn(api, 'giveConsent');
     const { user } = open('/agents/settings', api);
-    await user.click(await screen.findByRole('button', { name: 'Read these too' }));
+    await user.click(await screen.findByRole('button', { name: 'Read all sessions' }));
     expect(consent).toHaveBeenCalledWith({ agents: ['claude_code', 'codex', 'gemini_cli'] });
+  });
+
+  it('takes back the permission to read one project', async () => {
+    const api = createSampleApi({ onlyProjects: ['quill-parser', 'harbor-api'] });
+    const { user } = open('/agents/settings', api);
+    await user.click(
+      await screen.findByRole('button', { name: 'Take back the permission for quill-parser' })
+    );
+    await waitFor(() =>
+      expect(screen.queryByText('Only the project quill-parser')).not.toBeInTheDocument()
+    );
+    expect(screen.getByText('Only the project harbor-api')).toBeInTheDocument();
+    expect((await api.getStatus()).projects?.map(({ name }) => name)).toEqual(['harbor-api']);
+    await user.click(
+      screen.getByRole('button', { name: 'Take back the permission for harbor-api' })
+    );
+    await waitFor(() => expect(screen.queryByText(/^Only the project/)).not.toBeInTheDocument());
+    expect(screen.getAllByText(/not read\.$/)).toHaveLength(3);
   });
 
   it('deletes everything and is back at the first visit', async () => {

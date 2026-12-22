@@ -261,6 +261,10 @@ func repositoryOf(row *codingsqlite.ListSessionRowsRow) Repository {
 	if id != "" && name == "" { // The name of the folder came back, and the project is gone.
 		name, path = deref(row.FolderName), deref(row.FolderPath)
 	}
+	return repositoryNamed(id, name, path)
+}
+
+func repositoryNamed(id, name, path string) Repository {
 	if name == "" && id != "" {
 		name = "repository-" + id[:min(6, len(id))]
 	}

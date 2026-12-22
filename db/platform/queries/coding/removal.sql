@@ -39,6 +39,20 @@ WHERE command IS NOT NULL
   AND EXISTS (SELECT 1 FROM steps WHERE steps.source = commands.source AND steps.seq = commands.seq
               AND steps.started_at < sqlc.arg(before));
 
+-- name: ClearSummariesOfSession :exec
+-- A summary can be about the session.
+UPDATE checkups SET summary = NULL WHERE checkups.project IN (
+    SELECT coalesce(repositories.project, repositories.id) FROM sessions
+    JOIN repositories ON repositories.id = sessions.repository WHERE sessions.id = ?);
+
+-- name: DeleteUnusedCheckups :exec
+DELETE FROM checkups WHERE checkups.project NOT IN (
+    SELECT coalesce(repositories.project, repositories.id) FROM sessions
+    JOIN repositories ON repositories.id = sessions.repository);
+
+-- name: ExpireSummaries :execrows
+UPDATE checkups SET summary = NULL WHERE summary IS NOT NULL AND at < sqlc.arg(before);
+
 -- name: ExpireRepositories :execrows
 -- The name stays, because a list of projects without names is of no use; only hide_text and
 -- the last session take it away. A project keeps its path while one of its folders does. A

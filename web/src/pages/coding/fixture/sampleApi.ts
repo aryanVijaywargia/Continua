@@ -69,6 +69,8 @@ export interface SampleApiOptions {
   now?: number;
   /** The first visit, before the person lets Continua read the sessions. */
   firstVisit?: boolean;
+  /** The person allowed only these projects, in a check-up, and no agent as a whole. */
+  onlyProjects?: readonly string[];
   /** How long each answer of the import takes. */
   importTickMs?: number;
 }
@@ -84,10 +86,17 @@ class SampleApi implements CodingApi {
   private sessions?: BuiltSession[];
   private status: CodingStatus;
   private importStartedAt = 0;
+  /** The projects whose sessions stay stored after the person took the permission back. */
+  private allowedBefore: string[] = [];
   private readonly decisions = new Map<string, CodingFinding['decision']>();
   private readonly reviews = new Map<string, CodingReview>();
 
-  constructor({ now = Date.now(), firstVisit = false, importTickMs = 90 }: SampleApiOptions) {
+  constructor({
+    now = Date.now(),
+    firstVisit = false,
+    onlyProjects,
+    importTickMs = 90,
+  }: SampleApiOptions) {
     this.now = now;
     this.importTickMs = importTickMs;
     for (const change of APPLIED_CHANGES) {
@@ -128,7 +137,12 @@ class SampleApi implements CodingApi {
       ],
       settings: { hide_text: false, keep_text_days: 90 },
     };
-    if (!firstVisit) {
+    if (onlyProjects) {
+      this.status.projects = Object.values(REPOSITORIES)
+        .filter(({ name }) => onlyProjects.includes(name))
+        .map(({ id, name, path }) => ({ id, name, path }));
+      this.finishImport([]);
+    } else if (!firstVisit) {
       this.finishImport(['claude_code', 'codex', 'gemini_cli']);
     }
   }
@@ -171,6 +185,7 @@ class SampleApi implements CodingApi {
       ...this.status,
       state: 'importing',
       agents,
+      projects: undefined,
       settings: {
         hide_text: body.hide_text ?? this.status.settings.hide_text,
         keep_text_days: body.keep_text_days ?? this.status.settings.keep_text_days,
@@ -185,6 +200,17 @@ class SampleApi implements CodingApi {
         started_at: new Date().toISOString(),
       },
     };
+    return structuredClone(this.status);
+  }
+
+  async takeBackPermission(project: string): Promise<CodingStatus> {
+    const projects = this.status.projects ?? [];
+    const left = projects.filter(({ id }) => id !== project);
+    if (left.length === projects.length) {
+      throw new ApiError(404, 'not_found', 'There is no such project.');
+    }
+    this.allowedBefore = [...this.allowedBefore, project];
+    this.status = { ...this.status, projects: left.length > 0 ? left : undefined };
     return structuredClone(this.status);
   }
 
@@ -554,7 +580,11 @@ class SampleApi implements CodingApi {
 
   private visible(): BuiltSession[] {
     const agents = this.consented();
-    return this.built.filter(({ session }) => agents.includes(session.agent));
+    const projects = [...(this.status.projects ?? []).map(({ id }) => id), ...this.allowedBefore];
+    return this.built.filter(
+      ({ session }) =>
+        agents.includes(session.agent) || projects.includes(session.repository?.id ?? '')
+    );
   }
 
   private finishImport(agents: readonly CodingAgentId[]) {
@@ -576,7 +606,11 @@ class SampleApi implements CodingApi {
         files_done: files,
         files_total: files,
         // From the plans, because building all sessions only to count them takes time.
-        sessions: SESSION_PLANS.filter((plan) => agents.includes(plan.agent)).length,
+        sessions: SESSION_PLANS.filter(
+          (plan) =>
+            agents.includes(plan.agent) ||
+            this.status.projects?.some(({ id }) => id === REPOSITORIES[plan.repository].id)
+        ).length,
         started_at: this.status.import?.started_at ?? finished,
         finished_at: finished,
       },

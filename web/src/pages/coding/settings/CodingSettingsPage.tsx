@@ -12,6 +12,7 @@ import {
   useCodingHealth,
   useCodingStatus,
   useGiveConsent,
+  useTakeBackPermission,
 } from '../queries';
 import { useCodingView } from '../view';
 import { AGENT_MARKS, AGENT_NAMES, plural } from '../words';
@@ -97,6 +98,9 @@ function State({ children }: { children: ReactNode }) {
 function Agents({ status }: { status: CodingStatus }) {
   const healthQuery = useCodingHealth();
   const consent = useGiveConsent();
+  const takeBack = useTakeBackPermission();
+  const allowed = status.projects ?? [];
+  const error = consent.error ?? takeBack.error;
   const found = status.agents.filter((source) => source.found || source.consented);
   const read = status.agents.filter((source) => source.consented).map((source) => source.agent);
   return (
@@ -126,7 +130,9 @@ function Agents({ status }: { status: CodingStatus }) {
               source.consented ? (
                 <span className="font-mono">{source.folder}</span>
               ) : (
-                `${plural(source.files, 'file')} found, ${formatBytes(source.bytes)}, not read.`
+                `${plural(source.files, 'file')} found, ${formatBytes(source.bytes)}, ${
+                  allowed.length > 0 ? 'only the projects below are read.' : 'not read.'
+                }`
               )
             }
             more={health ? <AgentHealth health={health} /> : null}
@@ -136,14 +142,41 @@ function Agents({ status }: { status: CodingStatus }) {
             ) : (
               <Action
                 busy={consent.isPending}
-                onClick={() => consent.mutate({ agents: [...read, source.agent] })}
+                onClick={() => {
+                  takeBack.reset();
+                  consent.mutate({ agents: [...read, source.agent] });
+                }}
               >
-                Read these too
+                Read all sessions
               </Action>
             )}
           </Row>
         );
       })}
+      {allowed.map(({ id, name, path }) => (
+        <Row
+          key={id}
+          title={`Only the project ${name}`}
+          help={
+            <>
+              You allowed this in a check-up. When you take it back, your agents get no answers about
+              this project. What Continua has read stays until you delete it.{' '}
+              {path ? <span className="break-all font-mono">{path}</span> : null}
+            </>
+          }
+        >
+          <Action
+            aria-label={`Take back the permission for ${name}`}
+            busy={takeBack.isPending}
+            onClick={() => {
+              consent.reset();
+              takeBack.mutate(id);
+            }}
+          >
+            Take back
+          </Action>
+        </Row>
+      ))}
       {['Gemini in Antigravity', 'Cursor'].map((name) => (
         <Row key={name} title={name} help="Next on the list.">
           <Planned />
@@ -154,9 +187,9 @@ function Agents({ status }: { status: CodingStatus }) {
           Could not load how much Continua understands: {healthQuery.error.message}
         </p>
       ) : null}
-      {consent.isError ? (
+      {error ? (
         <p role="alert" className="mt-3 text-[13px] text-err">
-          {consent.error.message}
+          {error.message}
         </p>
       ) : null}
     </Group>

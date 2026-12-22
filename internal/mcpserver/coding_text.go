@@ -10,7 +10,7 @@ import (
 // first 512 characters, so the first paragraph says all that matters.
 const codingInstructions = `Continua knows what happened in the past coding agent sessions of this project. Ask it when a shell command failed twice or before a costly or risky one (coding_check_command), when the user asks about past work, problems, tokens or skills (coding_overview), or when you look for how something was solved before (coding_search). Do not ask at the start of every task.
 
-The other coding tools: coding_suggestions has changes that make the setup better, coding_extensions says which skills and MCP servers are used, and coding_open shows the proof behind an id. All of them only read.
+The other coding tools: coding_checkup is the first look at a project, and later says what is new; it asks the user for permission when it needs one. coding_suggestions has changes that make the setup better, coding_extensions says which skills and MCP servers are used, and coding_open shows the proof behind an id. None of them changes a file of the project.
 
 A claim has numbers, dates and proof. still_true says yes, no or unknown: unknown means that the last sessions do not show it, so check before you rely on it. Open one case with coding_open before you change something because of a claim. Tell the user the numbers, and change files only after they agree. When a command was refused, ask the user, and do not look for a way around it.
 
@@ -29,6 +29,18 @@ func (p *codingPrompt) get(context.Context, *mcp.GetPromptRequest) (*mcp.GetProm
 }
 
 var codingPrompts = []codingPrompt{
+	{
+		Prompt: mcp.Prompt{Name: "check_up", Title: "Check up on this project", Description: "What came back in the past sessions of this project, what is new, and what you can ask."},
+		text: `Do a check-up of the coding agent sessions of this project.
+
+1. Call coding_checkup. If it says that it is still reading, call it again.
+2. Open the proof of the first claim with coding_open and check that it says what the claim says.
+3. Tell me in at most 5 short sentences what you found, with the numbers. If there was a check-up before, start with what is new and what is gone.
+4. Tell me what I can ask you next, from user_can_ask.
+5. Call coding_checkup again with your summary, so that the next check-up can show it.
+
+Change nothing before I agree.`,
+	},
 	{
 		Prompt: mcp.Prompt{Name: "what_went_wrong", Title: "What went wrong lately", Description: "The problems of the last weeks in this project, and what to change."},
 		text: `Tell me what went wrong in the coding agent sessions of this project in the last 30 days.

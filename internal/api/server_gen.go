@@ -2735,6 +2735,11 @@ type CodingStatus struct {
 	Import  *CodingImport       `json:"import,omitempty"`
 	Message *string             `json:"message,omitempty"`
 
+	// Projects The projects whose sessions the user let Continua read in a check-up, when it may not
+	// read all sessions of an agent. A consent for all sessions of an agent takes their
+	// place for that agent. Absent without one.
+	Projects *[]CodingRepository `json:"projects,omitempty"`
+
 	// Settings Private text is every prompt, answer, command, path and result, and what is made of
 	// them: titles, tasks of subagents, evidence lines and branch names. Each field that
 	// holds private text is optional. It is absent when `hide_text` is on, and again when the
@@ -5746,6 +5751,9 @@ type AINotFound = Error
 // AIRemoteChange defines model for AIRemoteChange.
 type AIRemoteChange = Error
 
+// CodingInUse defines model for CodingInUse.
+type CodingInUse = Error
+
 // CodingNoConsent defines model for CodingNoConsent.
 type CodingNoConsent = Error
 
@@ -6733,6 +6741,9 @@ type ServerInterface interface {
 	// Read what the coding agents did, what went wrong and what it used
 	// (GET /api/coding/overview)
 	GetCodingOverview(w http.ResponseWriter, r *http.Request, params GetCodingOverviewParams)
+	// Stop reading one project
+	// (DELETE /api/coding/permissions/{project})
+	TakeBackCodingPermission(w http.ResponseWriter, r *http.Request, project string)
 	// Read the whole stored prompt of one request
 	// (GET /api/coding/requests/{id}/text)
 	GetCodingRequestText(w http.ResponseWriter, r *http.Request, id string)
@@ -7159,6 +7170,12 @@ func (_ Unimplemented) GetCodingHealth(w http.ResponseWriter, r *http.Request) {
 // Read what the coding agents did, what went wrong and what it used
 // (GET /api/coding/overview)
 func (_ Unimplemented) GetCodingOverview(w http.ResponseWriter, r *http.Request, params GetCodingOverviewParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Stop reading one project
+// (DELETE /api/coding/permissions/{project})
+func (_ Unimplemented) TakeBackCodingPermission(w http.ResponseWriter, r *http.Request, project string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -8847,6 +8864,37 @@ func (siw *ServerInterfaceWrapper) GetCodingOverview(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCodingOverview(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TakeBackCodingPermission operation middleware
+func (siw *ServerInterfaceWrapper) TakeBackCodingPermission(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", chi.URLParam(r, "project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TakeBackCodingPermission(w, r, project)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12249,6 +12297,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/overview", wrapper.GetCodingOverview)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/coding/permissions/{project}", wrapper.TakeBackCodingPermission)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/requests/{id}/text", wrapper.GetCodingRequestText)

@@ -576,3 +576,94 @@ func TestImporter_ASkillOfAPlugin(t *testing.T) {
 		}
 	}
 }
+
+func sessionIn(t *testing.T, history, name, folder string) {
+	t.Helper()
+	path := filepath.Join(history, strings.ReplaceAll(folder, "/", "-"), name+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	line := strings.ReplaceAll(promptLine("p-"+name, 0), "/home/dev/shop", folder)
+	require.NoError(t, os.WriteFile(path, []byte(`{"type":"summary","summary":"x"}`+"\n"+line+"\n"), 0o600))
+}
+
+// With a yes for one project, the sessions of all others stay unread, also after a restart and in
+// another process. A yes for the whole agent goes further, and takes the other one back.
+func TestService_AllowProject(t *testing.T) {
+	ctx, root, history := context.Background(), realTempDir(t), t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	writeTree(t, root, map[string]string{
+		"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop/web/": "", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix", "shop-other/.git/": "",
+	})
+	for name, folder := range map[string]string{"a": "/shop", "b": "/shop/web", "c": "/shop-fix", "d": "/shop-other", "e": "/home"} {
+		sessionIn(t, history, name, root+folder)
+	}
+	path := filepath.Join(t.TempDir(), "coding.db")
+	server := NewService(path, claudecode.NewHistory(history)) // It runs before the yes.
+	server.round = 10 * time.Millisecond
+	server.Start(ctx)
+	defer func() { require.NoError(t, server.Close()) }()
+	require.ErrorIs(t, server.View(func(*DB) error { return nil }), ErrNoConsent)
+
+	agent := NewService(path, claudecode.NewHistory(history))
+	require.ErrorIs(t, agent.AllowProject(ctx, ProjectFolder(root+"/home")), ErrNoProject)
+	require.NoError(t, agent.AllowProject(ctx, ProjectFolder(root+"/shop/web")))
+	stored := func(s *Service) (ids []string) {
+		require.NoError(t, s.View(func(db *DB) error {
+			all, err := db.allSessions(ctx)
+			for i := range all {
+				ids = append(ids, all[i].ID)
+			}
+			return err
+		}))
+		slices.Sort(ids)
+		return ids
+	}
+	finished := func(s *Service) {
+		require.Eventually(t, func() bool {
+			progress, reads := s.Progress()
+			return reads && !progress.FinishedAt.IsZero()
+		}, 10*time.Second, time.Millisecond)
+	}
+	finished(agent)
+	progress, _ := agent.Progress()
+	assert.Equal(t, 3, progress.FilesTotal)
+	assert.Equal(t, []string{"a", "b", "c"}, stored(agent))
+	require.NoError(t, agent.Close())
+	assert.Equal(t, []string{"a", "b", "c"}, stored(server), "the server finds the new file")
+	finished(server)
+
+	sessionIn(t, history, "f", root+"/shop")
+	sessionIn(t, history, "g", root+"/shop-other")
+	require.Eventually(t, func() bool { return len(stored(server)) == 4 }, 10*time.Second, time.Millisecond)
+	db, err := OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	for folder, may := range map[string]bool{"/shop": true, "/shop-fix": true, "/shop-other": false} {
+		allowed, err := db.MayRead(ctx, ProjectFolder(root+folder))
+		require.NoError(t, err)
+		assert.Equal(t, may, allowed, folder)
+	}
+	require.NoError(t, db.Close())
+	assert.Equal(t, []string{"a", "b", "c", "f"}, stored(server))
+
+	require.NoError(t, server.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{}))
+	require.Eventually(t, func() bool { return len(stored(server)) == 7 }, 10*time.Second, time.Millisecond)
+	permission, err := server.db.Permission(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, permission.Projects)
+}
+
+// A fork belongs to where its own agent works, also when it had only the copy at first.
+func TestImporter_ForkInAnotherFolder(t *testing.T) {
+	ctx := context.Background()
+	db, folder := openTestDB(t), t.TempDir()
+	own := promptLine("p2", 1)
+	copied := strings.Replace(strings.ReplaceAll(promptLine("p1", 0), "/home/dev/shop", "/home/dev/other"),
+		"{", `{"forkedFrom":{"sessionId":"o","messageUuid":"p0"},`, 1)
+	for _, tc := range []struct{ lines, project string }{{copied, "other"}, {copied + "\n" + own, "shop"}} {
+		historyFile(t, folder, tc.lines, "")
+		_, err := db.ReadOnce(ctx, claudecode.NewHistory(folder))
+		require.NoError(t, err)
+		page, err := db.Sessions(ctx, &SessionQuery{Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, tc.project, page.Sessions[0].Repository.Name)
+	}
+}

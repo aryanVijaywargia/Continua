@@ -48,11 +48,23 @@ type state struct {
 	Recent []string `json:"recent,omitempty"`
 	// Skill is the skill that the user started with the last prompt, until the model answers.
 	Skill string `json:"skill,omitempty"`
+	// Folder says where the folder so far comes from.
+	Folder folderFrom `json:"folder,omitempty"`
 }
 
 // recentRecords is how many ids the state keeps. When the agent writes more records again, and
 // a new reader reads them, the text of their answers doubles, but no step and no token.
 const recentRecords = 32
+
+// folderFrom says which records have the folder of a session.
+type folderFrom string
+
+// What a fork copied can have the folder of the other session, so it holds only until the first
+// record of its own.
+const (
+	fromCopy    folderFrom = "copy"
+	fromSession folderFrom = "session"
+)
 
 // titleRank says where a title comes from. A higher one wins.
 type titleRank int
@@ -87,7 +99,12 @@ func (r *reader) Batch() (batch *agentlog.Batch, saved string, err error) {
 	r.Text(agentlog.Branch, 0, r.branchAt, r.branch)
 	r.branch = ""
 	batch = r.Take()
-	batch.Folder = cmp.Or(batch.Folder, r.copied)
+	switch {
+	case batch.Folder != "":
+		batch.Moved, r.state.Folder = r.state.Folder == fromCopy, fromSession
+	case r.copied != "" && r.state.Folder == "":
+		batch.Folder, r.state.Folder = r.copied, fromCopy
+	}
 	r.copied = ""
 	data, err := json.Marshal(&r.state)
 	if err != nil {
