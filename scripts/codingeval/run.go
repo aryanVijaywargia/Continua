@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,10 +159,8 @@ func (s *suite) isTask(name string) bool {
 
 func (r *runner) runOne(ctx context.Context, run spec) error {
 	dir := r.runDir(run)
-	if err := os.RemoveAll(dir); err != nil { // What a run that stopped half way left.
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	remove(dir) // What a run that stopped half way left.
+	if err := errors.Join(os.MkdirAll(filepath.Dir(dir), 0o755), os.Mkdir(dir, 0o755)); err != nil {
 		return err
 	}
 	raw := filepath.Join(dir, "eval.json")
@@ -188,15 +187,25 @@ func (r *runner) runOne(ctx context.Context, run spec) error {
 		return fmt.Errorf("claude plugin eval did not do just one run: %s", last(said.String(), 2_000))
 	}
 	one := result.Cases[0].Arms.With[0]
-	temp := filepath.Dir(filepath.Dir(one.TracePath))
-	if !strings.HasPrefix(filepath.Base(temp), "claude-eval-") {
+	ended := filepath.Dir(filepath.Dir(one.TracePath))
+	if !isRunFolder(ended) {
 		return fmt.Errorf("the run has an unknown folder: %s", one.TracePath)
 	}
+	defer remove(ended)
+	// Another agent can still run. It can't read the results, so the folder goes there first.
+	temp := filepath.Join(dir, "ended")
 	defer remove(temp)
-	if err := os.CopyFS(filepath.Join(dir, "work"), os.DirFS(filepath.Join(temp, "home", "cwd"))); err != nil {
+	if err := errors.Join(os.Chmod(ended, 0o700), os.Rename(ended, temp)); err != nil { //nolint:gosec // A folder needs the x bit.
+		return fmt.Errorf("move the folder of the run: %w", err)
+	}
+	agentHome, err := homeOf(temp)
+	if err != nil {
+		return fmt.Errorf("open the folder of the run: %w", err)
+	}
+	if err := os.CopyFS(filepath.Join(dir, "work"), os.DirFS(filepath.Join(agentHome, "cwd"))); err != nil {
 		return fmt.Errorf("keep the working folder: %w", err)
 	}
-	trace, err := os.ReadFile(one.TracePath)
+	trace, err := os.ReadFile(filepath.Join(temp, "out", filepath.Base(one.TracePath)))
 	if err != nil {
 		return fmt.Errorf("the run did not start: %s: %w", one.Error, err)
 	}
@@ -234,6 +243,27 @@ func also(s string) string {
 		return ""
 	}
 	return "  (" + strings.TrimSpace(s) + ")"
+}
+
+// isRunFolder reports whether claude plugin eval made this folder for a run. Everything else stays
+// where it is, because the folder of a run is deleted in the end.
+func isRunFolder(dir string) bool {
+	name := filepath.Base(dir)
+	return strings.HasPrefix(name, "claude-eval-") ||
+		strings.HasPrefix(name, "e-") && filepath.Dir(dir) == "/private/tmp" // On a Mac.
+}
+
+// homeOf returns the home folder that the agent had in a run that ended. On a Mac the runner moves
+// it to a folder that nobody can open.
+func homeOf(temp string) (string, error) {
+	sealed := filepath.Join(temp, "sealed")
+	switch err := os.Chmod(sealed, 0o700); { //nolint:gosec // A folder needs the x bit.
+	case errors.Is(err, fs.ErrNotExist):
+		return filepath.Join(temp, "home"), nil
+	case err != nil:
+		return "", err
+	}
+	return filepath.Join(sealed, "home"), nil
 }
 
 // remove deletes the folder of a run, parts of which the runner made read-only.

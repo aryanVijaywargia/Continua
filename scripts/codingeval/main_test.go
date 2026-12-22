@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path"
@@ -354,4 +355,25 @@ func TestRunAll(t *testing.T) {
 	require.ErrorContains(t, err, plan[1].String())
 	assert.NotContains(t, err.Error(), plan[2].String())
 	assert.Contains(t, said.String(), "71 of 72 runs are left, and 5 start now.")
+}
+
+// Only folders that the runner made are deleted, and one that it closed can be read.
+func TestRunFolder(t *testing.T) {
+	assert.True(t, isRunFolder("/home/dev/.agent-eval/claude-eval-abc"))
+	assert.True(t, isRunFolder("/private/tmp/e-abc"))
+	for _, dir := range []string{".", "/", "/private/tmp", "/home/dev/e-commerce"} {
+		assert.False(t, isRunFolder(dir), dir)
+	}
+	open, closed := t.TempDir(), filepath.Join(t.TempDir(), "run")
+	home, err := homeOf(open)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(open, "home"), home)
+	sealed := filepath.Join(closed, "sealed")
+	require.NoError(t, writeFile(filepath.Join(sealed, "home", "cwd", "a.txt"), []byte("a")))
+	require.NoError(t, errors.Join(os.Chmod(sealed, 0), os.Chmod(closed, 0o500)))
+	home, err = homeOf(closed)
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(home, "cwd", "a.txt"))
+	remove(closed)
+	assert.NoDirExists(t, closed)
 }
