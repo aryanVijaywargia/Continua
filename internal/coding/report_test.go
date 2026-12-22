@@ -72,6 +72,39 @@ func TestReportRepeated_AfterARefusal(t *testing.T) {
 	assert.Contains(t, out.String(), "12 after a refusal (9 of them ran and are only a check, a commit or git add, some with a build)")
 }
 
+// The report plays a reminder before refused commands on the past, and counts both kinds of mistakes.
+func TestReportRefused(t *testing.T) {
+	db := openTestDB(t)
+	const no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
+	storeAll(t, db,
+		day(20, "Post it").sh("./dev post --all", no, agentlog.Denied).sh("./dev post north", "posted", agentlog.OK),
+		day(19, "Post it").sh("./dev check && ./dev post --all", no, agentlog.Denied),
+		day(18, "Post it").sh("./dev post north", "posted", agentlog.OK), // It is less than what was refused.
+		day(17, "Post it").sh("./dev post --all --quiet", no, agentlog.Denied).prompt("No").answer(2).sh("./dev post --all", no, agentlog.Denied),
+		day(16, "Post it to all").sh("./dev post --all", "posted", agentlog.OK), // Now the user wants it.
+		day(15, "Post it").sh("./dev post --all", "posted", agentlog.OK),
+		day(14, "Merge").sh("gh pr merge 11", no, agentlog.Denied),
+		day(13, "Merge").sh("gh pr merge 12", no, agentlog.Denied),
+		day(12, "Merge").sh("gh pr merge 13", "Permission to use Bash has been denied.", agentlog.Denied),
+	)
+	var out strings.Builder
+	require.NoError(t, db.WriteReport(context.Background(), &out))
+	report := out.String()
+	assert.Contains(t, report, "refused commands: 6 of 11 in 9 sessions by a person, 1 by a rule or the agent, 0 by a hook, 0 unknown\n")
+	for _, says := range []string{
+		`at least 2 sessions, the same words and maybe more: 2 stops in 2 sessions of 1 projects
+    of these: 1 refused again, 0 not allowed by something else, 1 ran (at most so many are wrong), 0 ended in another way
+    not stopped: 4 that a person refused, 2 of them with something like it in an earlier session`,
+		`at least 2 sessions, other paths, numbers and texts too: 3 stops in 3 sessions of 1 projects
+    of these: 1 refused again, 1 not allowed by something else, 1 ran`,
+		`at least 1 sessions, the same words and maybe more: 3 stops in 3 sessions of 1 projects
+    of these: 2 refused again, 0 not allowed by something else, 1 ran`,
+		`at least 2 sessions, the same work in any way: 2 stops in 2 sessions of 1 projects`,
+	} {
+		assert.Contains(t, report, says)
+	}
+}
+
 func TestSimilar(t *testing.T) {
 	texts := []string{
 		"Fix the failing tests of the cart", "fix cart tests, they are failing again", "Add a dark mode to the settings page", "go on", "Fix it",
