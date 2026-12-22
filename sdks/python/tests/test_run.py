@@ -535,8 +535,12 @@ def test_nested_calls_count_for_their_outer_call(journal: FakeJournal) -> None:
         return notify(f"refund {order}")
 
     @continua.tool(effect="read")
+    def peek() -> None:
+        ran.append("peek")
+
+    @continua.tool(effect="read")
     def look() -> str:
-        notify("look")
+        peek()
         if attempt == 0:
             raise LookupError("not there yet")
         return "seen"
@@ -553,11 +557,11 @@ def test_nested_calls_count_for_their_outer_call(journal: FakeJournal) -> None:
                 assert look() == "seen"
                 assert notify("new") == "new"
             raise ConnectionError
-    assert ran == ["start a", "refund a", "after a", "start b", "refund b", "look", "new"]
+    assert ran == ["start a", "refund a", "after a", "start b", "refund b", "peek", "new"]
     assert [step["step_key"] for step in journal.steps] == [
         *("refund#1", "refund#1 > notify#1", "refund#1 > notify#2", "notify#1"),
         *("refund#2", "refund#2 > notify#1", "refund#2 > notify#2"),
-        *("look#1", "look#1 > notify#1", "look#1", "notify#2"),
+        *("look#1", "look#1 > peek#1", "look#1", "notify#2"),
     ]
 
 

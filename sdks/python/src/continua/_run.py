@@ -16,7 +16,7 @@ import time
 import uuid
 from collections.abc import Callable
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Literal
 from urllib.parse import quote
@@ -240,16 +240,15 @@ class Pass:
         self._steps: dict[str, tuple[Callable[..., Any], object]] = {}
         self._counts: dict[str, int] = {}
         self._running: set[str] = set()
-        # The steps that the calls of this pass got, each with the number of the first such call,
-        # and with the nested calls of the last one that ran.
-        self._seqs: dict[int, tuple[int, Nested]] = {}
+        # The steps that the calls of this pass got.
+        self._seqs: set[int] = set()
         # For each step that a call of this pass met: the arguments of the first such call.
         self._met: dict[int, str] = {}
-        # The numbers that the next call with the same step name and arguments gets, with the
-        # nested calls that it makes again: those of reads that run again, and of calls that the
-        # program gave up before they ran. A call with other arguments gets a number of its own,
-        # as it does in a resume where the call before it runs.
-        self._again: dict[tuple[str, str], list[tuple[int, Nested]]] = {}
+        # The numbers that the next call with the same step name and arguments gets: those of reads
+        # that raised or broke off, and of calls that the program gave up before they ran. A call
+        # with other arguments gets a number of its own, as it does in a resume where the call
+        # before it runs.
+        self._again: dict[tuple[str, str], list[int]] = {}
         # The begins that got no answer. None of these calls ran.
         self._lost: list[dict[str, Any]] = []
         # The ends of calls that the server does not have yet, or has as delivered.
@@ -557,6 +556,13 @@ class Pass:
             )
         outer = _current_call.get()
         if outer is not None and outer.owner is self:
+            if effect == "write" and outer.effect == "read":
+                raise ContinuaError(
+                    f"The read {outer.step!r} called the write {step!r}, which did not run. A read "
+                    "can run again at any time, and a write must not run twice. If the outer tool "
+                    'changes something, give it effect="write". If the inner one changes nothing, '
+                    'give it effect="read".'
+                )
             step = f"{outer.numbered}{_NESTED}{step}"
         else:
             outer = None
@@ -591,43 +597,18 @@ class Pass:
             call = Call(self, outer, tool, step, effect, arguments)
             again = self._again.get((step, call.arguments_text))
             if again:
-                number, nested = again.pop(min(range(len(again)), key=lambda i: again[i][0]))
-                call.count(number, again=True)
-                self._make_again(nested)
+                call.count(again.pop(again.index(min(again))))
             else:
                 self._counts[step] = self._counts.get(step, 0) + 1
                 call.count(self._counts[step])
             return call
 
-    def _make_again(self, nested: Nested) -> None:
-        """A tool runs again, and makes its calls again. They must not make a write twice."""
-        nested.again = True
-        outcomes, nested.outcomes = nested.outcomes, []
-        for outcome in outcomes:
-            self._keep(nested, outcome)
-
-    def _keep(self, nested: Nested, outcome: Outcome) -> None:
-        """Keep the outcome of a call for the time when its outer tool makes the call again."""
-        if nested.again is None:
-            nested.outcomes.append(outcome)
-        elif nested.again and "write" in (nested.effect, outcome.call.effect):
-            self._unsent.append(outcome.give_back)
-        elif nested.again:
-            # The answer to a read in a read can have changed, so that one runs again too.
-            self._reserve_number(outcome.call, outcome.number)
-
-    def _reserve_number(self, call: Call, number: int) -> None:
-        self._again.setdefault((call.step, call.arguments_text), []).append((number, call.nested))
-
-    def got(self, call: Call, *, runs: bool) -> None:
-        """Note which step the call got, and whether its tool runs."""
+    def is_new(self, seq: int) -> bool:
+        """Return whether no call of this pass got the step before."""
         with self._lock:
-            call.is_new = call.seq not in self._seqs
-            number, nested = self._seqs.get(call.seq, (call.occurrence, call.nested))
-            call.number = number
-            if not runs:
-                call.nested = nested  # the call has the result of the one that ran
-            self._seqs[call.seq] = (number, call.nested)
+            new = seq not in self._seqs
+            self._seqs.add(seq)
+            return new
 
     def met_first(self, seq: int, arguments: dict[str, Any]) -> bool:
         """Return whether the first call of the pass that met the step had these arguments."""
@@ -640,7 +621,7 @@ class Pass:
         call: Call,
         end: Literal["counts", "again", "gone"],
         *,
-        runs_again: bool | None,
+        runs_again: bool,
         give_back: End | None,
         lost: dict[str, Any] | None,
         unsent: list[End],
@@ -654,47 +635,26 @@ class Pass:
         with self._lock:
             self._running.discard(call.step)
             if end != "counts" and call.is_new:
-                self._seqs.pop(call.seq, None)  # a later call that gets the step counts
+                self._seqs.discard(call.seq)  # a later call that gets the step counts
             if end == "gone" and call.occurrence == self._counts[call.step]:
                 self._counts[call.step] -= 1
             elif end != "counts":
-                self._reserve_number(call, call.occurrence)
+                key = (call.step, call.arguments_text)
+                self._again.setdefault(key, []).append(call.occurrence)
             if lost is not None:
                 self._lost.append(lost)
             self._unsent.extend(unsent)
+            # A write that runs again makes its nested calls again. Then they get the outcomes that
+            # they had, and do not run twice.
+            call.runs_again = runs_again
             if runs_again:
-                self._make_again(call.nested)
-            elif runs_again is not None:
-                # The outer tool can be a read that runs again. Then this call does too, if it is a
-                # read.
-                if call.effect == "write" or call.outer is None:
-                    call.nested.again = False
-                    call.nested.outcomes = []
+                self._unsent.extend(call.inner)
+            call.inner = []
             if give_back is not None and call.outer is not None:
-                self._keep(call.outer.nested, Outcome(call, call.number, give_back))
-
-
-@dataclass
-class Nested:
-    """The calls that a tool made and whose outcomes it got.
-
-    When the tool runs again, it makes them again. A nested call can also end after the tool, in
-    a task of its own.
-    """
-
-    effect: Effect
-    outcomes: list[Outcome] = field(default_factory=list)
-    # Whether the tool runs again. None until that is known.
-    again: bool | None = None
-
-
-@dataclass(frozen=True)
-class Outcome:
-    """The outcome of a nested call, and the request that keeps it for the next equal call."""
-
-    call: Call
-    number: int
-    give_back: End
+                if call.outer.runs_again is None:
+                    call.outer.inner.append(give_back)
+                elif call.outer.runs_again:  # the call ended after the outer one, in its own task
+                    self._unsent.append(give_back)
 
 
 def _text(arguments: dict[str, Any]) -> str:
@@ -746,7 +706,10 @@ class Call:
         self.owner = owner
         self.outer = outer
         self._before: Call | None = None
-        self.nested = Nested(effect)
+        # What to send when the tool runs again: it gives the outcomes of the nested calls back.
+        self.inner: list[End] = []
+        # Whether the tool runs again. None until the call ended.
+        self.runs_again: bool | None = None
         self._tool = tool
         self.effect: Effect = effect
         self._arguments = arguments
@@ -757,8 +720,6 @@ class Call:
         self.seq = 0
         # Whether no call of this pass got the step before.
         self.is_new = False
-        # The number of the first call of the pass that got the step.
-        self.number = 0
         self._executes = False
         # True from the moment when the function can have run.
         self.started = False
@@ -767,10 +728,9 @@ class Call:
         self._value: Any = None
         self._error: ContinuaError | None = None
 
-    def count(self, occurrence: int, again: bool = False) -> None:
-        """Set the number of the call. ``again`` is for a read that has the number of another."""
+    def count(self, occurrence: int) -> None:
+        """Set the number of the call."""
         self.occurrence = occurrence
-        self.again = again
         # The key that the nested calls get. For a write it is the key of its step. A read that
         # runs again can have another step, so there it is the key as this pass counts it, and
         # the read finds the calls that it made before.
@@ -812,9 +772,7 @@ class Call:
         self.owner.end(
             self,
             "again" if again else "counts" if self.is_new else "gone",
-            # A write runs again when a user approves it, and a read when the program makes the
-            # same call again.
-            runs_again=True if unknown else None if broken_read else False,
+            runs_again=unknown,  # when a user approves it
             give_back=give_back,
             lost=None if self._answered else self._begin,
             unsent=unsent,
@@ -887,7 +845,7 @@ class Call:
             raise self.owner.refused(error) from error
         self._answered = True
         self.seq = answer["seq"]
-        self.owner.got(self, runs=answer["action"] == "execute")
+        self.is_new = self.owner.is_new(self.seq)
         if answer["action"] == "execute":
             self._executes = True
             if self.effect == "write":

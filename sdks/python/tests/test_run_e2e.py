@@ -1044,96 +1044,71 @@ async def test_the_call_of_a_step_gets_its_decision(server: str, key: str) -> No
     assert ran == [1, 2, 1]
 
 
-@pytest.mark.parametrize("new_pass", [False, True])
-@pytest.mark.parametrize("cancels", [False, True])
-async def test_a_write_in_a_read_that_runs_again(
-    server: str, key: str, new_pass: bool, cancels: bool
-) -> None:
+async def test_a_read_does_not_call_a_write(server: str, key: str) -> None:
+    """A read runs again after a fault. Then the write would have to run again too, or not."""
     ran: list[str] = []
 
     @continua.tool
-    async def log(text: str) -> str:
-        ran.append(text)
-        return text
+    async def log() -> None:
+        ran.append("log")
 
     @continua.tool(effect="read")
     async def look() -> str:
         ran.append("look")
-        await log("looked")
-        if ran.count("look") == 1:
-            if cancels:
-                await asyncio.sleep(60)
-            raise LookupError("not there yet")
-        return await log("seen")
+        return "seen"
 
-    async def first() -> None:
-        with pytest.raises((asyncio.TimeoutError, continua.ToolError)):
-            await asyncio.wait_for(look(), 0.5)
+    @continua.tool(effect="read")
+    async def poll(writes: bool) -> str:
+        seen = await look()
+        if writes:
+            await log()
+        return seen
 
-    if new_pass:
-        with pytest.raises(ConnectionError):
-            async with continua.run("read", key=key):
-                await first()
-                raise ConnectionError
+    @continua.tool
+    async def outer(writes: bool) -> str:
+        return await poll(writes)
+
     async with continua.run("read", key=key):
-        if not new_pass:
-            await first()
-        assert await look() == "seen"
-    assert ran == ["look", "looked", "look", "seen"]
+        assert await poll(False) == await outer(False) == "seen"
+        for call in (poll, outer):
+            with pytest.raises(continua.ToolError, match="called the write 'log', which did not"):
+                await call(True)
+        await log()
+    assert ran == ["look", "look", "look", "look", "log"]
 
 
 @pytest.mark.parametrize("cancels", [False, True])
-@pytest.mark.parametrize("same", [False, True])
-async def test_a_broken_read_keeps_its_writes_for_the_same_read(
-    server: str, key: str, cancels: bool, same: bool
+async def test_a_broken_read_keeps_its_number_for_the_same_read(
+    server: str, key: str, cancels: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The next read has other arguments, so it makes writes of its own."""
+    """A resume makes the read once, so the calls after it need the same numbers in both passes."""
     ran: list[str] = []
-    broken: list[str] = []
-
-    @continua.tool
-    async def note(text: str) -> str:
-        ran.append(text)
-        return f"{text} {len(ran)}"
 
     @continua.tool(effect="read")
     async def check(order: str) -> str:
-        text = await note("note" if same else order)
-        if order in broken:
-            broken.remove(order)
+        ran.append(order)
+        if ran == ["a"]:
             if cancels:
                 await asyncio.sleep(60)
             raise LookupError(order)
-        return text
+        return f"{order} {len(ran)}"
 
-    async def breaks(order: str) -> None:
-        broken.append(order)
-        with pytest.raises((asyncio.TimeoutError, continua.ToolError)):
-            await asyncio.wait_for(check(order), 0.5)
-
-    a, b, c = ["note"] * 3 if same else ["a", "b", "c"]
     with pytest.raises(ConnectionError):
-        async with continua.run("reads", key=key) as run:
-            await breaks("a")
-            assert await check("b") == f"{b} 2"
-            assert await check("a") == f"{a} 1", "the same read again, with the write it made"
-            await breaks("c")
-            assert await check("a") == f"{a} 4", "a new call"
+        async with continua.run("reads", key=key):
+            with pytest.raises((asyncio.TimeoutError, continua.ToolError)):
+                await asyncio.wait_for(check("a"), 0.5)
+            assert [await check(order) for order in "bac"] == ["b 2", "a 3", "c 4"]
             raise ConnectionError
-    assert ran == [a, b, c, a]
+    async with continua.run("reads", key=key) as run:
+        assert [await check(order) for order in "abc"] == ["a 3", "b 2", "c 4"]
+    assert "other arguments" not in caplog.text
     steps = get(server, f"/v1/runs/{run.run_id}")["steps"]
-    names = [step["step_name"] for step in steps if step["tool"] == "note"]
-    assert names == [f"check#{number} > note" for number in (1, 2, 3, 4)]
-    async with continua.run("reads", key=key):
-        # Without a fault, each call has the number that it had.
-        assert [await check(order) for order in "abca"] == [f"{a} 1", f"{b} 2", f"{c} 3", f"{a} 4"]
-    assert ran == [a, b, c, a]
+    assert [step["occurrence"] for step in steps] == [1, 2, 1, 3]
 
 
-@pytest.mark.parametrize("effect", ["read", "write"])
 @pytest.mark.parametrize("late", [False, True])
 async def test_a_nested_write_that_ends_after_its_outer_call(
-    server: str, key: str, effect: Any, late: bool
+    server: str, key: str, late: bool
 ) -> None:
     """``late``: the write ends when the outer call runs again already."""
     ran: list[str] = []
@@ -1146,7 +1121,7 @@ async def test_a_nested_write_that_ends_after_its_outer_call(
         await ends.wait()
         return f"act {len(ran)}"
 
-    @continua.tool(effect=effect)
+    @continua.tool
     async def outer() -> str:
         if not tasks:
             tasks.append(asyncio.create_task(act()))
@@ -1162,86 +1137,30 @@ async def test_a_nested_write_that_ends_after_its_outer_call(
         if not late:
             ends.set()
             await tasks[0]
-        if effect == "write":
-            Decider(server, run.run_id, verdict="approve")
+        Decider(server, run.run_id, verdict="approve")
         assert await outer() == "act 1"
     assert ran == ["act"]
 
 
 async def test_a_poll_in_a_read_sees_the_new_answer(server: str, key: str) -> None:
-    """Each read in a read that runs again runs again too, and a write in it does not."""
     polls: list[str] = []
-
-    @continua.tool
-    async def log() -> int:
-        polls.append("log")
-        return len(polls)
 
     @continua.tool(effect="read")
     async def status() -> str:
         polls.append("status")
-        return "ready" if polls.count("status") == 3 else "pending"
+        return "ready" if len(polls) == 3 else "pending"
 
     @continua.tool(effect="read")
-    async def logged() -> int:
-        return await log()
-
-    @continua.tool(effect="read")
-    async def ready() -> int:
-        number = await logged()
+    async def ready() -> str:
         if (now := await status()) != "ready":
             raise LookupError(now)
-        return number
+        return now
 
     async with continua.run("poll", key=key):
         for _ in range(2):
             with pytest.raises(continua.ToolError, match="pending"):
                 await ready()
-        assert await ready() == 1
-    assert polls == ["log", "status", "status", "status"]
-
-
-@pytest.mark.parametrize("cancels", [False, True])
-async def test_a_write_deep_in_reads_that_run_again(
-    server: str, key: str, slow: Slow, cancels: bool
-) -> None:
-    ran: list[str] = []
-
-    @continua.tool
-    async def log() -> int:
-        ran.append("log")
-        return ran.count("log")
-
-    @continua.tool(effect="read")
-    async def inner() -> int:
-        ran.append("inner")
-        return await log()
-
-    @continua.tool(effect="read")
-    async def outer(fails: int) -> int:
-        if cancels and len(ran) == 0:
-            slow.next("/calls/2:complete", "after")
-            with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(inner(), 0.4)
-        number = await inner()
-        if ran.count("inner") <= 2:
-            raise LookupError("again")
-        return number + 10 * await inner()
-
-    for ends in (False, True):
-        with contextlib.suppress(ConnectionError):
-            async with continua.run("deep", key=key) as run:
-                while True:
-                    with contextlib.suppress(continua.ToolError):
-                        assert await outer(1) == 21
-                        break
-                if not ends:
-                    raise ConnectionError
-    assert ran.count("log") == 2
-    steps = get(server, f"/v1/runs/{run.run_id}")["steps"]
-    assert [step["step_name"] for step in steps if step["tool"] == "log"] == [
-        *("outer#1 > inner#1 > log", "outer#1 > inner#2 > log"),
-    ]
+        assert await ready() == "ready"
 
 
 async def test_a_lost_begin_keeps_the_decision_for_its_call(
@@ -1264,7 +1183,7 @@ async def test_a_lost_begin_keeps_the_decision_for_its_call(
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(refund(1), 0.3)
         with pytest.raises(continua.CallDeniedError, match="Make the earlier call again"):
-            await refund(2)
+            await asyncio.wait_for(refund(2), 10)
         Decider(server, run.run_id, verdict="supply_result", result="paid 1")
         assert [await refund(1), await refund(2)] == ["paid 1", "paid 2"]
     assert ran == [1, 2]
@@ -1294,7 +1213,7 @@ async def test_large_other_arguments_are_told_apart(
             await asyncio.wait_for(send(a), 0.5)
         assert warning not in caplog.text
         with pytest.raises(continua.CallDeniedError, match="Make the earlier call again"):
-            await send(b)
+            await asyncio.wait_for(send(b), 10)
         Decider(server, run.run_id, verdict="supply_result", result=1)
         assert await send(a) == 1
 
@@ -1358,14 +1277,10 @@ async def test_a_call_that_is_given_up_before_it_runs_keeps_its_number(
     """A resume makes that call, so the calls after it need the same numbers in both passes."""
     ran: list[str] = []
 
-    @continua.tool
-    async def note(text: str) -> str:
-        ran.append(text)
-        return text
-
     @continua.tool(effect=effect)
     async def check(order: str) -> str:
-        return await note(order)
+        ran.append(order)
+        return order
 
     with pytest.raises(ConnectionError):
         async with continua.run("gives-up", key=key):
@@ -1378,8 +1293,7 @@ async def test_a_call_that_is_given_up_before_it_runs_keeps_its_number(
         assert [await check(order) for order in "aba"] == ["a", "b", "a"]
     assert ran == ["b", "a", "a"]
     steps = get(server, f"/v1/runs/{run.run_id}")["steps"]
-    checks = [step["occurrence"] for step in steps if step["tool"] == "check"]
-    assert checks == [1, 2, 1, 3], "the first one did not run"
+    assert [step["occurrence"] for step in steps] == [1, 2, 1, 3], "the first one did not run"
 
 
 def test_a_read_that_raised_runs_again(server: str, key: str) -> None:
