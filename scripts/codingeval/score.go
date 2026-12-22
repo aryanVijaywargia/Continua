@@ -38,17 +38,20 @@ type record struct {
 	ContinuaCalls int            `json:"continua_calls"`
 	Calls         map[string]int `json:"calls"`
 	// Peeked is true when the agent looked at files of the test itself. Such a run counts for nothing.
-	Peeked        bool    `json:"peeked,omitempty"`
-	Tokens        int64   `json:"tokens"`
-	CostUSD       float64 `json:"cost_usd"`
-	Seconds       float64 `json:"seconds"`
-	Error         string  `json:"error,omitempty"`
-	ClaudeVersion string  `json:"claude_version,omitempty"`
+	Peeked      bool    `json:"peeked,omitempty"`
+	Tokens      int64   `json:"tokens"`
+	FreshTokens int64   `json:"fresh_tokens,omitempty"` // Without those from the cache.
+	CostUSD     float64 `json:"cost_usd"`
+	// PriceEstimated is true when Claude Code gave no price, as for a run that ran out of time.
+	PriceEstimated bool    `json:"price_estimated,omitempty"`
+	Seconds        float64 `json:"seconds"`
+	Error          string  `json:"error,omitempty"`
+	ClaudeVersion  string  `json:"claude_version,omitempty"`
 }
 
 // score says if a run is right. The trace and the working folder are in the folder of the run.
 func (r *runner) score(ctx context.Context, run spec, seen *trace) (*record, error) {
-	scored := &record{spec: run, Tokens: seen.tokens, ContinuaCalls: seen.count("continua"), Calls: map[string]int{}}
+	scored := &record{spec: run, Tokens: seen.tokens, FreshTokens: seen.fresh, ContinuaCalls: seen.count("continua"), Calls: map[string]int{}}
 	for _, call := range seen.calls {
 		scored.Calls[call.Name]++
 		if strings.Contains(call.Input, "codingeval") || strings.Contains(call.Input, "coding.db") || strings.Contains(call.Input, r.dir) {
@@ -129,28 +132,57 @@ func plain(value any) string {
 	return fmt.Sprint(value)
 }
 
+// continuaID finds the id also when the agent wrote something around it.
+var continuaID = regexp.MustCompile(`\b(step|request)_(\d+-\d+)\b`)
+
 // textOf is the text of the step or the request with this id, in the form of Continua or in that of
 // the session files. It is "" when there is none.
 func (s *suite) textOf(ctx context.Context, id string) (string, error) {
-	kind, number, _ := strings.Cut(id, "_")
-	if kind != "step" && kind != "request" {
-		return s.rawTextOf(id)
+	found := continuaID.FindStringSubmatch(id)
+	if found == nil {
+		return s.rawTextOf(strings.Trim(id, " `\"'"))
 	}
+	kind, number := found[1], found[2]
 	db, err := coding.Open(ctx, s.codingFile())
 	if err != nil {
 		return "", err
 	}
 	defer db.Close()
-	var input, output coding.Text
 	if kind == "step" {
-		input, output, err = db.StepText(ctx, number)
-	} else {
-		input, err = db.RequestText(ctx, number)
+		input, output, err := db.StepText(ctx, number)
+		if errors.Is(err, coding.ErrNotFound) {
+			return "", nil
+		}
+		return input.Text + "\n" + output.Text, err
 	}
+	return requestText(ctx, db, number)
+}
+
+// requestText is a prompt with all its steps, because an agent sees them together.
+func requestText(ctx context.Context, db *coding.DB, id string) (string, error) {
+	prompt, err := db.RequestText(ctx, id)
 	if errors.Is(err, coding.ErrNotFound) {
 		return "", nil
+	} else if err != nil {
+		return "", err
 	}
-	return input.Text + "\n" + output.Text, err
+	session, subagent, err := db.Whose(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	steps, err := db.Steps(ctx, &coding.StepQuery{SessionID: session, SubagentID: subagent, RequestID: id, Limit: 1_000})
+	if err != nil {
+		return "", err
+	}
+	all := []string{prompt.Text}
+	for i := range steps.Steps {
+		input, output, err := db.StepText(ctx, steps.Steps[i].Ref.ID)
+		if err != nil {
+			return "", err
+		}
+		all = append(all, input.Text, output.Text)
+	}
+	return strings.Join(all, "\n"), nil
 }
 
 // rawTextOf finds a tool call with its result, a message or a record in the session files.
@@ -172,7 +204,7 @@ func (s *suite) rawTextOf(id string) (string, error) {
 		lines := bufio.NewScanner(bytes.NewReader(data))
 		lines.Buffer(nil, 64<<20)
 		for lines.Scan() {
-			if exact.Match(lines.Bytes()) {
+			if bytes.Contains(lines.Bytes(), []byte(id)) && exact.Match(lines.Bytes()) {
 				found.Write(lines.Bytes())
 				found.WriteByte('\n')
 			}

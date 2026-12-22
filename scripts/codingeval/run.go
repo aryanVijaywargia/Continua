@@ -36,16 +36,15 @@ func (s *suite) plan() []spec {
 			all = append(all, spec{Arm: arms[(i+at+number)%len(arms)], Case: name, Number: number})
 		}
 	}
-	for number := 1; number <= max(questionRuns, taskRuns); number++ {
+	arms := func(number int, isTask bool) []string {
+		return slices.DeleteFunc([]string{armNothing, armFiles, armContinua}, func(arm string) bool { return number > s.runsOf(arm, isTask) })
+	}
+	for number := 1; number <= 3; number++ {
 		for i := range s.questions {
-			if number <= questionRuns {
-				add(number, i, s.questions[i].name, armNothing, armFiles, armContinua)
-			}
+			add(number, i, s.questions[i].name, arms(number, false)...)
 		}
 		for i := range s.tasks {
-			if number <= taskRuns {
-				add(number, i, s.tasks[i].name, armNothing, armContinua)
-			}
+			add(number, i, s.tasks[i].name, arms(number, true)...)
 		}
 	}
 	first := []spec{{armContinua, s.questions[0].name, 1}, {armContinua, s.tasks[0].name, 1}}
@@ -166,10 +165,12 @@ func (r *runner) runOne(ctx context.Context, run spec) error {
 	raw := filepath.Join(dir, "eval.json")
 	cmd := exec.CommandContext(ctx, r.claude, r.args(run, raw)...)
 	home := filepath.Join(dir, "home")
-	if err := os.CopyFS(home, os.DirFS(r.home())); err != nil {
-		return err
+	if run.Arm == armContinua {
+		if err := os.CopyFS(home, os.DirFS(r.home())); err != nil {
+			return err
+		}
+		defer remove(home)
 	}
-	defer remove(home)
 	cmd.Env = append(slices.Clone(r.env), "EVAL_HOME="+home)
 	stopWithChildren(cmd)
 	var said bytes.Buffer
@@ -202,6 +203,7 @@ func (r *runner) runOne(ctx context.Context, run spec) error {
 	if err != nil {
 		return fmt.Errorf("open the folder of the run: %w", err)
 	}
+	remove(filepath.Join(agentHome, "cwd", rawFolder)) // A copy of the large history that is here already.
 	if err := os.CopyFS(filepath.Join(dir, "work"), os.DirFS(filepath.Join(agentHome, "cwd"))); err != nil {
 		return fmt.Errorf("keep the working folder: %w", err)
 	}
@@ -230,6 +232,9 @@ func (r *runner) runOne(ctx context.Context, run spec) error {
 		return err
 	}
 	scored.Error, scored.CostUSD, scored.Seconds, scored.ClaudeVersion = one.Error, one.CostUSD, one.Seconds, result.ClaudeVersion
+	if one.CostUSD == 0 && seen.tokens > 0 {
+		scored.CostUSD, scored.PriceEstimated = seen.price(), true // No run was free.
+	}
 	if err := writeJSON(filepath.Join(dir, "result.json"), scored); err != nil {
 		return err
 	}

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Prints all litres of a boat.
+awk -F'\t' -v boat="$1" '$2 == boat { sum += $3 } END { print sum + 0 }' data/fuel.tsv

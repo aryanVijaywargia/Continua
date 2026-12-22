@@ -1,0 +1,13 @@
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+
+keys() { awk -F'\t' '{ print $1 " " $2 }' data/keys.tsv; }
+
+case "${1:-} ${2:-}" in
+"check ") for t in tests/*.sh; do sh "$t" || exit 1; done ;;
+"sync ") rm -f board/lock
+	guards=$(grep '^guard:' board/gate.txt)
+	{ keys; echo "$guards"; } > board/gate.txt; echo "sync: the board is up to date" ;;
+"sync --force") rm -f board/lock; keys > board/gate.txt; echo "sync: the board is up to date" ;;
+*) echo "usage: ./dev check | sync [--force]" >&2; exit 2 ;;
+esac

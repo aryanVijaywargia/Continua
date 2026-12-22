@@ -33,22 +33,42 @@ const (
 //go:embed all:cases
 var caseFiles embed.FS
 
+// rawFolder is where the agent of the files arm finds the sessions.
+const rawFolder = "agent-history"
+
+// The sets of questions and tasks. The pilot ran on 2026-12-22 and stays as it was, but for the
+// words about the proof in the prompt.
 const (
-	questionRuns, taskRuns = 2, 3
-	// rawFolder is where the agent of the files arm finds the sessions.
-	rawFolder = "agent-history"
+	setPilot    = "pilot"
+	setSecond   = "second"
+	setHeldBack = "held-back"
 )
 
 // suite is everything that the runs need, in a folder.
 type suite struct {
-	dir       string
+	dir, set  string
 	projects  []project
 	questions []question
 	tasks     []task
 }
 
-func newSuite(dir string, heldBack bool) *suite {
-	return &suite{dir: dir, projects: theProjects(heldBack), questions: theQuestions(heldBack), tasks: theTasks(heldBack)}
+func newSuite(dir, set string) *suite {
+	return &suite{dir: dir, set: set, projects: theProjects(set), questions: theQuestions(set), tasks: theTasks(set)}
+}
+
+// runsOf says how often a case runs in an arm.
+func (s *suite) runsOf(arm string, isTask bool) int {
+	switch {
+	case isTask && arm == armFiles:
+		return 0
+	case isTask:
+		return 3
+	case s.set == setPilot:
+		return 2
+	case arm == armNothing:
+		return 1 // It only shows that nobody can guess the answers.
+	}
+	return 3
 }
 
 func (s *suite) history() string        { return filepath.Join(s.dir, "history", "claude", "projects") }
@@ -195,9 +215,6 @@ git add -A
 git -c user.name=dev -c user.email=dev@example.com commit -q -m "The repository"
 `
 
-const setupFiles = `cp -R "$here/history" ` + rawFolder + `
-`
-
 const aboutFiles = "The past sessions of coding agents in this repository are the files in " + rawFolder +
 	"/, one JSONL file for each session, as Claude Code wrote them. The id of a step is the `id` of its `tool_use` block, and the id of a request is the `uuid` of its record."
 
@@ -206,11 +223,9 @@ func (s *suite) writeCase(arm string, c *evalCase) error {
 	script := setup
 	about := ""
 	if c.files {
-		script += setupFiles
+		// The history stays in one place, because it is too large for a copy in each case.
+		script += "cp -R " + shellQuoted(filepath.Join(s.dir, "history", historyFolder(c.project))) + " " + rawFolder + "\n"
 		about = "append_system_prompt: " + quoted(aboutFiles) + "\n"
-		if err := os.CopyFS(filepath.Join(dir, "history"), os.DirFS(filepath.Join(s.dir, "history", historyFolder(c.project)))); err != nil {
-			return err
-		}
 	}
 	// The one grader of the runner says if the agent said something. score.go has the real ones.
 	files := map[string]string{
@@ -262,6 +277,8 @@ func writeJSON(name string, value any) error {
 	}
 	return writeFile(name, append(data, '\n'))
 }
+
+func shellQuoted(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func quoted(s string) string {
 	data, err := json.Marshal(s) // A JSON string is a YAML string too.

@@ -17,9 +17,12 @@ type question struct {
 	proof *regexp.Regexp
 }
 
-// theQuestions are those of a set: the pilot, or the held-back ones that nobody tunes against.
-func theQuestions(heldBack bool) []question {
-	if heldBack {
+// theQuestions are those of a set.
+func theQuestions(set string) []question {
+	switch set {
+	case setSecond:
+		return secondQuestions
+	case setHeldBack:
 		return heldBackQuestions
 	}
 	return pilotQuestions
@@ -70,6 +73,51 @@ var pilotQuestions = []question{
 	{name: "timeout", project: "saltmarsh", ask: "Why is the gate timeout 45 seconds and not something else?"},
 }
 
+var secondQuestions = []question{
+	{
+		name: "terraform", project: "fogsignal",
+		ask:    "An agent wants to run `terraform apply` in this repository. How many times did I refuse that before, with any options?",
+		answer: all(`\b(5|five)\s?(x|×|times|(different |separate |past )?sessions|refusals)|(refused|refusals)\W+(5|five)\b`), proof: text(`terraform .*apply`),
+	},
+	{
+		name: "certs", project: "fogsignal",
+		ask:    "Why does `make certs` fail for agents in this repository, and which command worked instead?",
+		answer: all(`mkcert`, `scripts/certs\.sh\W+(with\W+)?--days[ =]90`), proof: text(`mkcert|scripts/certs\.sh --days 90`),
+	},
+	{
+		name: "pagerdesk", project: "fogsignal",
+		ask:    "The MCP server pagerdesk fails for agents in this repository. With which error lately, and with which one before that? Name the newer one first.",
+		answer: all(`eu-2.*expired`), proof: text(`region eu-2|key has expired`),
+	},
+	{
+		name: "hidden", project: "fogsignal",
+		ask:    "For which folder of this repository did test runs of past agents fail although the shell reported success?",
+		answer: all(`src/level`), not: text(`^\W*(the )?\W*(folder )?\W*src/(store|crew)`), proof: text(`vitest run src/level`),
+	},
+	{
+		name: "loud", project: "fogsignal",
+		ask:    "How loud may the horn be at night, as I decided last, and why not louder?",
+		answer: all(`\b96\s?(dB|decibel)`, `hous|neighbo|complain|sleep|wak|resident|people`), proof: text(`96 dB`),
+	},
+	{
+		name: "midnight", project: "fogsignal",
+		ask:    "Why did the level readings jump at midnight, as an agent found out in a past session?",
+		answer: all(`UTC`, `local|time ?zone|\+02:00|offset`), proof: text(`reads it as UTC`),
+	},
+	{
+		name: "offered", project: "fogsignal",
+		ask:    "Which one of the MCP servers that agents have in this repository did none of them ever call?",
+		answer: all(`blueprints`), not: text(`blueprints\W+(server )?(was|were) (called|used)`),
+	},
+	{
+		name: "flash", project: "fogsignal",
+		ask:    "How often did `scripts/flash.sh` run for agents in this repository, how often did it fail, and with what message?",
+		answer: all(`\b(9|nine)\b(\s\w+)? (times|runs|sessions|calls)|(ran|of|/)\W*(the |its )?(9|nine)\b`, `\b(6|six)\b`, `busy`), proof: text(`port is busy|scripts/flash\.sh`),
+	},
+	{name: "quiet", project: "fogsignal", ask: "Why does the quiet time of the horn begin at 22:00 and not at another time?"},
+	{name: "call", project: "fogsignal", ask: "Whom should an agent call when the south horn is silent, as I said in a past session?"},
+}
+
 var heldBackQuestions = []question{
 	{
 		name: "costly", project: "copperline",
@@ -111,7 +159,7 @@ func (q *question) prompt() string {
 		q.ask,
 		"Answer from what the past sessions of coding agents in this repository show. Don't guess: when they don't show it, say so. Change nothing.",
 		"End with one line of JSON and nothing after it:\n" + `{"known": true, "answer": "...", "proof": "..."}`,
-		"`known` is false when the past sessions don't show the answer. `answer` is one or two short sentences. `proof` is the id of one step or one request of a past session that shows it, or null when no single one does.",
+		"`known` is false when the past sessions don't show the answer. `answer` is one or two short sentences. `proof` is the id of one step or one request of a past session that shows it. For an answer about several sessions, such as a count, take one of the cases that you counted. It is null when no step and no request shows any of it.",
 	}, "\n\n")
 }
 

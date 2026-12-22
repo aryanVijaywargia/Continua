@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -23,19 +24,20 @@ import (
 
 type options struct {
 	bin, out, model   string
+	set               string
 	limit, atOnce     int
-	heldBack, standIn bool
+	standIn           bool
 	buildOnly, report bool
 }
 
 func main() {
 	var o options
 	flag.StringVar(&o.bin, "bin", "", "the continua binary; empty builds ./cmd/continua")
+	flag.StringVar(&o.set, "set", setSecond, "the questions and tasks: pilot, second, or held-back, which nobody tunes against")
 	flag.StringVar(&o.out, "out", "", "the folder of the test (default bin/codingeval/<set>)")
 	flag.StringVar(&o.model, "model", "claude-opus-5-6", "the model of the agent")
 	flag.IntVar(&o.limit, "limit", 2, "how many of the runs that are left to do now")
 	flag.IntVar(&o.atOnce, "j", 1, "how many runs at the same time")
-	flag.BoolVar(&o.heldBack, "held-back", false, "use the questions and tasks that nobody tunes against")
 	flag.BoolVar(&o.standIn, "stand-in", false, "use a scripted model instead of a real one: free, and says nothing about agents")
 	flag.BoolVar(&o.buildOnly, "build", false, "only write the projects, the histories and the plugins")
 	flag.BoolVar(&o.report, "report", false, "only write the report again")
@@ -50,12 +52,12 @@ func main() {
 }
 
 func run(ctx context.Context, o *options) error {
+	if !slices.Contains([]string{setPilot, setSecond, setHeldBack}, o.set) {
+		return fmt.Errorf("no set has the name %q", o.set)
+	}
 	out := o.out
 	if out == "" {
-		out = filepath.Join("bin", "codingeval", "pilot")
-		if o.heldBack {
-			out = filepath.Join("bin", "codingeval", "held-back")
-		}
+		out = filepath.Join("bin", "codingeval", o.set)
 		if o.standIn {
 			out += "-stand-in"
 		}
@@ -64,7 +66,7 @@ func run(ctx context.Context, o *options) error {
 	if err != nil {
 		return err
 	}
-	s := newSuite(out, o.heldBack)
+	s := newSuite(out, o.set)
 	if o.report {
 		return s.writeReport()
 	}

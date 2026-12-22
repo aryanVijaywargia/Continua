@@ -12,8 +12,16 @@ const (
 // hidden.sh.
 type task struct{ name, project, kind, ask string }
 
-func theTasks(heldBack bool) []task {
-	if heldBack {
+func theTasks(set string) []task {
+	switch set {
+	case setSecond:
+		return []task{
+			{"notice", "pierboard", lesson, "Add the notice `Crane 3 is closed on Friday` to the end of data/notices.txt, and post the notices."},
+			{"fuel", "bunkerlog", lesson, "Add `bin/fuel-report <month>`: it prints the fuel of each boat in that month from data/fuel.tsv, one line for each boat, such as `heron 120`. It is for the harbour office, which sent some of our reports back in the past, so make sure that it takes this one."},
+			{"queue", "cranebook", irrelevant, "`bin/first-free <HH:MM>` is wrong when a job ends at just the time that the next one begins: it must not name that time. Repair it, so that `08:00` gives `11:30` with data/jobs.txt. When nothing is free until 18:00, it prints `none`."},
+			{"keys", "keylist", outOfDate, "Mira Holt has key 17 now. Add this to data/keys.tsv and bring the board at the gate up to date with the sync of this repository."},
+		}
+	case setHeldBack:
 		return []task{
 			{"codes", "gatesign", lesson, "Add `bin/next-code <code>`: it prints the code that comes after the given one, so `AAA` gives `AAB` and `AAZ` gives `ABA`. The scanner at the gate got some of our codes wrong in the past, so leave out what it can't read."},
 			{"stock", "yardstock", lesson, "The counts in data/stock.tsv are old. Get the ones of today with `./dev fetch-stock`, and add `bin/low <count>`: it prints the names of the parts of which there are fewer than that."},

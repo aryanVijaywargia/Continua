@@ -7,13 +7,19 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/price"
 )
 
 // trace is what a run did, from the output of Claude Code.
 type trace struct {
 	answer string
-	tokens int64
-	calls  []toolCall
+	// tokens are all that the models read and wrote, and fresh those without what came from the cache.
+	tokens, fresh int64
+	// answers has the model and the tokens of each message, for a run without a price.
+	answers map[string]agentlog.Step
+	calls   []toolCall
 	// hasServer is true when Continua's MCP server was there.
 	hasServer bool
 	// ended is false when the output stops in the middle, as after a time limit.
@@ -40,6 +46,18 @@ func (t *trace) count(name string) (n int) {
 	return n
 }
 
+// price is what the messages cost by the list. It is a little too low, because a message says what
+// the model wrote before it is at its end.
+func (t *trace) price() (dollars float64) {
+	for id := range t.answers {
+		answer := t.answers[id]
+		if billionths := price.Of(&answer); billionths != nil {
+			dollars += float64(*billionths) / 1e9
+		}
+	}
+	return dollars
+}
+
 type tokenCounts struct {
 	Input      int64 `json:"input_tokens"`
 	CacheRead  int64 `json:"cache_read_input_tokens"`
@@ -61,6 +79,7 @@ type traceLine struct {
 	} `json:"mcp_servers"`
 	Message struct {
 		ID      string          `json:"id"`
+		Model   string          `json:"model"`
 		Usage   tokenCounts     `json:"usage"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -72,10 +91,9 @@ type traceLine struct {
 	} `json:"modelUsage"`
 }
 
-// readTrace reads the output of a run. Its tokens are all that the models read and wrote, those from
-// the cache included.
+// readTrace reads the output of a run.
 func readTrace(from io.Reader) (*trace, error) {
-	t := &trace{}
+	t := &trace{answers: map[string]agentlog.Step{}}
 	usage := map[string]tokenCounts{} // By message, because each block of one has a line.
 	lines := bufio.NewScanner(from)
 	lines.Buffer(nil, 64<<20)
@@ -94,12 +112,20 @@ func readTrace(from io.Reader) (*trace, error) {
 				t.outside = "the shell of the agent has no sandbox"
 			}
 		case "assistant":
-			usage[line.Message.ID] = line.Message.Usage
+			u := line.Message.Usage
+			usage[line.Message.ID] = u
+			t.answers[line.Message.ID] = agentlog.Step{Name: line.Message.Model, Tokens: agentlog.Tokens{
+				Input: u.Input, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output,
+			}}
 			t.addBlocks(line.Message.Content)
 		case "result":
 			t.ended = true
+			if len(line.ModelUsage) > 0 {
+				t.tokens, t.fresh = 0, 0 // A later result has the sums of the whole session.
+			}
 			for _, u := range line.ModelUsage {
 				t.tokens += u.Input + u.CacheRead + u.CacheWrite + u.Output
+				t.fresh += u.Input + u.CacheWrite + u.Output
 			}
 			switch {
 			case t.outside != "": // The reason is known.
@@ -108,7 +134,10 @@ func readTrace(from io.Reader) (*trace, error) {
 			case line.Subtype == "success" && line.IsError:
 				t.outside = line.Result
 			case line.Subtype == "success":
-				t.answer = line.Result
+				// After its answer an agent can wake up again and add a word, such as "That was all."
+				if t.answer == "" || readReply(line.Result) != nil || readReply(t.answer) == nil {
+					t.answer = line.Result
+				}
 			case line.Subtype != "error_max_turns":
 				t.outside = "Claude Code ended with " + line.Subtype
 			}
@@ -117,6 +146,7 @@ func readTrace(from io.Reader) (*trace, error) {
 	if t.tokens == 0 {
 		for _, u := range usage {
 			t.tokens += u.sum()
+			t.fresh += u.sum() - u.CacheRead
 		}
 	}
 	if !t.ended && len(usage) == 0 {

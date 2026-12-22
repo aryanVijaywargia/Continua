@@ -22,6 +22,9 @@ type project struct {
 	// sessions is how many sessions there are, days apart from each other.
 	sessions int
 	apart    time.Duration
+	// spread puts this many sessions in place of each one, and one of them gets the plant. The others
+	// are normal work, where things also go wrong. 0 is for the histories of the pilot.
+	spread int
 	// skills and tools are what each session had.
 	skills, tools []string
 	// plants are the turns that some sessions have beside the normal ones.
@@ -48,29 +51,53 @@ func (p *project) story() samplekit.Story {
 	f := &filler{project: p, rand: rand.New(rand.NewPCG(seed.Sum64(), 1))}
 	story := samplekit.Story{Folder: p.folder()}
 	said := map[string]int{}
-	for i := range p.sessions {
+	planted := p.plants
+	sessions, apart := p.sessions, p.apart
+	if p.spread > 0 {
+		sessions, apart = sessions*p.spread, apart/time.Duration(p.spread)
+		planted = p.scattered(f.rand)
+	}
+	for i := range sessions {
 		var turns []samplekit.StoryTurn
+		if p.spread > 0 {
+			for range 1 + f.rand.IntN(4) {
+				turns = append(turns, f.longTurn())
+			}
+		}
 		for range 2 + f.rand.IntN(3) {
 			turns = append(turns, f.turn())
 		}
-		for _, plant := range p.plants {
+		for _, plant := range planted {
 			if !slices.Contains(plant.in, i) {
 				continue
 			}
-			planted := plant.turn
-			planted.Prompt = openers[said[planted.Prompt]%len(openers)] + planted.Prompt
+			turn := plant.turn
+			turn.Prompt = openers[said[turn.Prompt]%len(openers)] + turn.Prompt
 			said[plant.turn.Prompt]++
 			// Never first, so that no title of a session gives the answer away.
-			turns = slices.Insert(turns, 1+f.rand.IntN(len(turns)), planted)
+			turns = slices.Insert(turns, 1+f.rand.IntN(len(turns)), turn)
 		}
 		story.Sessions = append(story.Sessions, samplekit.StorySession{
 			Name: fmt.Sprintf("%s %d", p.name, i),
 			// A day before the end, so that no session looks like a live one.
-			Before: time.Duration(p.sessions-1-i)*p.apart + 24*time.Hour,
+			Before: time.Duration(sessions-1-i)*apart + 24*time.Hour,
 			Skills: p.skills, Tools: p.tools, Turns: turns,
 		})
 	}
 	return story
+}
+
+// scattered puts each plant into one of the sessions that stand in for its own one.
+func (p *project) scattered(random *rand.Rand) []plant {
+	plants := slices.Clone(p.plants)
+	for i := range plants {
+		in := make([]int, len(plants[i].in))
+		for j, session := range plants[i].in {
+			in[j] = session*p.spread + random.IntN(p.spread)
+		}
+		plants[i].in = in
+	}
+	return plants
 }
 
 // filler writes normal work: an agent reads, searches, edits and tests, and all goes well.
@@ -106,6 +133,40 @@ func (f *filler) turn() samplekit.StoryTurn {
 		word, file, 5+f.rand.IntN(60))
 	return turn
 }
+
+// longTurn is work where something goes wrong on the way, as it does, and is right in the end.
+func (f *filler) longTurn() samplekit.StoryTurn {
+	file, word, other := f.file(), f.word(), f.word()
+	turn := samplekit.StoryTurn{Prompt: fmt.Sprintf(f.pick(actions...)+", "+f.pick(reasons...)+".", word, file, other)}
+	for range 10 + f.rand.IntN(20) {
+		turn.Steps = append(turn.Steps, f.step(file))
+		switch f.rand.IntN(12) {
+		case 0:
+			turn.Steps = append(turn.Steps, failed(f.check, fmt.Sprintf("%s:%d: %s has %d items, want %d\n1 failed", file, 1+f.rand.IntN(300), f.word(), f.rand.IntN(9), 10+f.rand.IntN(9))))
+		case 1:
+			turn.Steps = append(turn.Steps, failed("cat "+f.file(), "cat: no such file or directory"))
+		case 2:
+			turn.Steps = append(turn.Steps, shell("git log --oneline -5 -- "+file, fmt.Sprintf("%07x %s: %s", f.rand.IntN(1<<28), f.word(), f.word())))
+		}
+	}
+	turn.Steps = append(turn.Steps, shell(f.check, f.passed))
+	turn.Answer = fmt.Sprintf("The %s in %s now fit to the %s. The tests failed on the way, and they pass now.", word, file, other)
+	return turn
+}
+
+// actions take a word, a file and another word, and reasons end the same sentence.
+var (
+	actions = []string{
+		"Move the %s out of %s and next to the %s", "Take the old %s out of %s and keep the %s", "Give the %s in %s the same names as the %s",
+		"Load the %s in %s only after the %s", "Let %[2]s write the %[1]s and the %[3]s in one go", "Warn about %s in %s that have no %s",
+		"Count the %s in %s by their %s", "Keep the %s of %s in memory with the %s", "Print the %s from %s below the %s",
+		"Check the %s in %s before the %s", "Merge the two lists of %s in %s into the %s", "Write down in %[2]s how the %[1]s and the %[3]s belong together",
+	}
+	reasons = []string{
+		"it is slow with a full list", "the next change needs it", "nobody understands it now", "two people asked for it last week", "I want to read it on a phone",
+		"it was right before the summer", "the demo is on Thursday", "the review found it", "that part is hard to test", "we forget it each time",
+	}
+)
 
 func (f *filler) step(file string) samplekit.StoryStep {
 	switch f.rand.IntN(6) {
