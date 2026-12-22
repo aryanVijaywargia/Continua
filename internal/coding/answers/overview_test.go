@@ -209,5 +209,12 @@ func TestGrouped(t *testing.T) {
 	assert.Contains(t, groups[0].Change, "`cat 0.json`, `cat 1.json`")
 	assert.Contains(t, groups[0].Change, "`cat 7.json` and 3 more.")
 	assert.Equal(t, groups[0].Change, groups[0].SameChange[9].Change)
-	assert.Contains(t, groups[1].Change, "Do not read all that `cat 11.json` returns")
+	assert.Contains(t, groups[1].Change, "Do not read all that `cat 11.json` returns. Search it")
+
+	// Nobody can search what a tool returns.
+	large[1].habit.Name, large[11] = "mcp__wiki__get_page", ofHabit(&coding.Habit{Kind: coding.HabitLargeOutput, Agent: claude, Repository: blog, Name: "mcp__wiki__get_page"})
+	groups = Grouped(large)
+	assert.Contains(t, groups[0].Change, "ask a tool for less")
+	assert.NotContains(t, groups[1].Change+groups[1].Next, "earch it")
+	assert.Contains(t, groups[1].Next, "Ask for less")
 }

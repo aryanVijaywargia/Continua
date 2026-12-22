@@ -35,4 +35,44 @@ func TestWriteReport(t *testing.T) {
 	assert.Contains(t, report, "  unknown key (record_type): 3 times, first in another version\n")
 	assert.Contains(t, report, "check go test: 3 understood, 0 unknown, 3 failed, 3 of them without a mark\n")
 	assert.Contains(t, report, "finding unmarked_failures (not reviewed): 1\n")
+	assert.Contains(t, report, "repeated work, project 1 (claude_code): ")
+}
+
+func TestReportRepeated(t *testing.T) {
+	db := openTestDB(t)
+	ship := func(daysAgo int, prompt, test string) *history {
+		return day(daysAgo, prompt).sh(test, "", agentlog.OK).sh("git add a.go", "", agentlog.OK).sh("rm -rf ./dist", "", agentlog.OK).
+			sh("npm run build", "", agentlog.OK).sh("npm run ship -- --note 'x'", "", agentlog.OK)
+	}
+	storeAll(t, db, ship(9, "Please ship the web console to staging", "npm run lint"), ship(8, "ship web console to staging now", "make check"),
+		ship(7, "Can you ship the console for the web to staging?", "make other").sh("terraform apply", "", agentlog.Denied))
+	var out strings.Builder
+	require.NoError(t, db.WriteReport(context.Background(), &out))
+	for _, says := range []string{
+		"project 1 (claude_code): 3 sessions, ", "requests: 3 typed, 0 too short", "the same words: 0 in 2 sessions",
+		"similar words: 1 in 2 sessions, 1 in 3, 1 of them on 2 days, the largest in 3 sessions",
+		"3 equal programs in one request, with the rules about refusals: 1 in 2 sessions, 1 in 3, 1 of them",
+	} {
+		assert.Contains(t, out.String(), says)
+	}
+}
+
+func TestSimilar(t *testing.T) {
+	texts := []string{
+		"Fix the failing tests of the cart", "fix cart tests, they are failing again", "Add a dark mode to the settings page", "go on", "Fix it",
+		"The settings page needs a dark mode", "Write release notes for version 12", "release notes for version 13 please",
+	}
+	requests := make([]*run, len(texts))
+	for i, text := range texts {
+		requests[i] = &run{text: text}
+	}
+	groups := make([][]string, 0, len(texts))
+	for _, group := range similar(requests) {
+		var said []string
+		for _, r := range group {
+			said = append(said, r.text)
+		}
+		groups = append(groups, said)
+	}
+	assert.Equal(t, [][]string{{texts[0], texts[1]}, {texts[2], texts[5]}, {texts[6], texts[7]}}, groups)
 }

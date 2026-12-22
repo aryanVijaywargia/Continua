@@ -142,10 +142,12 @@ WHERE instr(commands.command, CAST(sqlc.arg(word) AS TEXT)) > 0 AND steps.mark I
 
 -- name: ListRefusedCommands :many
 -- What was not allowed, also in a session that runs. The text can be one that no answer may have.
-SELECT sources.session, CAST(refused_commands.command AS TEXT) AS command, steps.started_at,
-       CAST(coalesce(steps.mark, '') AS TEXT) AS mark, commands.error_class
+-- shown is NULL then. A copy in a session that went on from another one is the same refusal.
+SELECT sources.session, sources.subagent_id, steps.source, steps.seq, CAST(refused_commands.command AS TEXT) AS command,
+       commands.command AS shown, CAST(messages.counted_in IS NOT NULL AS INTEGER) AS copied, steps.started_at, CAST(coalesce(steps.mark, '') AS TEXT) AS mark, commands.error_class
 FROM refused_commands
 JOIN steps ON steps.source = refused_commands.source AND steps.seq = refused_commands.seq
+JOIN messages ON messages.id = steps.message
 JOIN commands ON commands.source = refused_commands.source AND commands.seq = refused_commands.seq
 JOIN sources ON sources.id = refused_commands.source
 WHERE sources.session IN (sqlc.slice(sessions));

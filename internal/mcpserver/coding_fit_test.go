@@ -28,11 +28,13 @@ func fitted(t *testing.T, result answer, limit int) string {
 func TestFit_CommandWithOddCharacters(t *testing.T) {
 	for _, letter := range []string{"\x01", "语", "🦭", "a"} {
 		long := strings.Repeat(letter, 320)
-		one := claim{ID: "claim_1", Kind: "failing_command", Says: long, Next: long, Proof: []string{"step_1-1", "step_1-2", "step_1-3"}}
-		result := &commandAnswer{Known: true, Says: "It ran 4 times.", Next: "Ask the user.", Claims: []claim{one, one}, LastError: long, Trust: trust}
+		one := claim{ID: "claim_1", Kind: "failing_command", Says: long, Next: long, LastError: long, Proof: []string{"step_1-1", "step_1-2", "step_1-3"}}
+		result := &commandAnswer{Known: true, Says: "It ran 4 times.", Next: "Ask the user.", Claims: []claim{one, one}, LastError: long, LastFailed: "step_1-1", Trust: trust,
+			Refused: &refusedBefore{Command: long, Times: 4, Last: "2026-12-22", Proof: "step_1-9"}}
 		text := fitted(t, result, 1536)
 		assert.Contains(t, text, "claim_1")
 		assert.Contains(t, text, "Ask the user.")
+		assert.Contains(t, text, "step_1-9")
 		assert.True(t, result.More)
 	}
 }

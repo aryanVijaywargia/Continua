@@ -840,8 +840,10 @@ func (g *group) unmarkedFailures() (findings []Finding) {
 	byTool := g.checksByTool()
 	for _, tool := range sortedKeys(byTool) {
 		f := g.finding(FindingUnmarked, tool)
+		// An agent that looks for the failures knows of them.
+		runs := slices.DeleteFunc(byTool[tool], func(r *run) bool { return r.unmarked() && g.project.parse(r.text).LooksForFailures() })
 		var cases []*run
-		for _, r := range byTool[tool] {
+		for _, r := range runs {
 			if r.unmarked() {
 				cases = append(cases, r)
 			}
@@ -850,7 +852,7 @@ func (g *group) unmarkedFailures() (findings []Finding) {
 			continue
 		}
 		f.setCases(cases)
-		before, after := f.split(byTool[tool])
+		before, after := f.split(runs)
 		count := countChecks(before)
 		f.checks = count
 		f.Unmarked = &Unmarked{Check: tool, Failed: count.Failed, Unmarked: count.Unmarked}
@@ -861,8 +863,8 @@ func (g *group) unmarkedFailures() (findings []Finding) {
 		}
 		f.Change = pipefailChange
 		// Only a failure says whether the log still has no mark for one.
-		f.OfSessions = len(sessionsOf(byTool[tool]))
-		f.StillTrue = g.truth(cases, slices.DeleteFunc(slices.Clone(byTool[tool]), func(r *run) bool { return r.verdict != string(shell.Failed) }))
+		f.OfSessions = len(sessionsOf(runs))
+		f.StillTrue = g.truth(cases, slices.DeleteFunc(slices.Clone(runs), func(r *run) bool { return r.verdict != string(shell.Failed) }))
 		if f.Decision.State == DecisionApplied {
 			f.Comparison = compare(before, after)
 		}

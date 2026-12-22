@@ -238,3 +238,35 @@ func TestLimits_OfAProject(t *testing.T) {
 	assert.Equal(t, int64(9), limits.SkippedLines)
 	assert.WithinDuration(t, time.Now().AddDate(0, 0, -200), limits.Oldest, time.Hour)
 }
+
+// The user cannot take away what came with the agent.
+func TestHabits_BuiltInSkillsAreNotUnused(t *testing.T) {
+	db := openTestDB(t)
+	histories := make([]*history, 0, unusedSessions+1)
+	for i := range unusedSessions + 1 {
+		h := newHistory("/home/dev/shop", time.Now().AddDate(0, 0, -2*i-1)).prompt("x").answer(1)
+		for _, name := range []string{"init", "simplify", "security-review", "deploy"} {
+			h.Listed = append(h.Listed, agentlog.Extension{Kind: agentlog.Skill, Name: name})
+		}
+		h.Listed = append(h.Listed, agentlog.Extension{Kind: agentlog.MCPServer, Name: "init"})
+		histories = append(histories, h)
+	}
+	storeAll(t, db, histories...)
+	habits, err := db.Habits(context.Background(), &Filter{})
+	require.NoError(t, err)
+	names := make([]string, 0, len(habits))
+	for i := range habits {
+		names = append(names, string(habits[i].Extension)+" "+habits[i].Name)
+	}
+	assert.ElementsMatch(t, []string{"skill deploy", "mcp_server init"}, names)
+}
+
+func TestHabits_RefusedNamesWhatItDoes(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, day(9, "x").sh("fly deploy --app shop-old", "", agentlog.Denied), day(8, "x").sh("fly deploy --app shop-prod", "", agentlog.Denied),
+		day(7, "x").sh("fly deploy --app shop-prod --now", "", agentlog.Denied))
+	h := theHabit(t, db, HabitRefused)
+	assert.Equal(t, []string{"fly deploy", "fly deploy --app shop-prod --now"}, []string{h.Name, h.Last})
+	store(t, db, mainFile("more"), &day(6, "x").sh("fly secrets set A=1", "", agentlog.Denied).Batch)
+	assert.Equal(t, "fly", theHabit(t, db, HabitRefused).Name)
+}

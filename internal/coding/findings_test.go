@@ -104,6 +104,23 @@ func TestFindings_Unmarked(t *testing.T) {
 	assert.Empty(t, cases)
 }
 
+// An agent that searches the output for the failures knows of them.
+func TestFindings_UnmarkedSearch(t *testing.T) {
+	const search = `go test ./cart 2>&1 | grep -E -- "--- FAIL|^ok"`
+	db := openTestDB(t)
+	storeAll(t, db, day(9, "a").sh(search, failOutput, agentlog.OK), day(8, "b").sh(search, failOutput, agentlog.OK), day(7, "c").sh(search, failOutput, agentlog.OK))
+	assert.Empty(t, findingsOf(t, db, FindingUnmarked))
+	hidden := func(daysAgo int) *history {
+		return day(daysAgo, "d").sh("go test ./cart | tail -5", failOutput, agentlog.OK)
+	}
+	store(t, db, mainFile("d"), &hidden(6).Batch)
+	store(t, db, mainFile("e"), &hidden(5).Batch)
+	store(t, db, mainFile("f"), &hidden(4).sh(search, failOutput, agentlog.OK).Batch)
+	f := theFinding(t, db, FindingUnmarked)
+	assert.Equal(t, &Unmarked{Check: "go test", Failed: 3, Unmarked: 3, FeedsPipe: 3}, f.Unmarked)
+	assert.Equal(t, []int{3, 3}, []int{f.Sessions, f.OfSessions})
+}
+
 // Two cases, or all of them in one session, can be chance.
 func TestFindings_TooFewUnmarked(t *testing.T) {
 	db := openTestDB(t)
@@ -947,7 +964,7 @@ func TestWasRefused_AfterAHookBlock(t *testing.T) {
 		storeAll(t, db, day(9, "y").sh(tc.refused, "", agentlog.HookBlocked), run(8), run(6), run(5))
 		was, err := db.WasRefused(ctx, shop, shell.Parse(tc.asked))
 		require.NoError(t, err)
-		assert.Equal(t, tc.was, was, "%s after %s", tc.asked, tc.refused)
+		assert.Equal(t, tc.was, was != nil && was.Same, "%s after %s", tc.asked, tc.refused)
 	}
 }
 

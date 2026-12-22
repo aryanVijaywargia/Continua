@@ -38,7 +38,7 @@ var classes = []struct {
 	text  *regexp.Regexp
 }{
 	{Timeout, regexp.MustCompile(`(?i)\bcommand timed out\b|\boperation timed out\b|\bconnection timed out\b|\bETIMEDOUT\b`)},
-	{NotFound, regexp.MustCompile(`(?i)command not found|^\S*sh: (\d+: |line \d+: )?\S+: not found$|missing script:|ERR_PNPM_NO_SCRIPT|no rule to make target|unknown command\b|no such command|This is not the tsc command you are looking for|could not determine executable to run|is not a \w+ command|command "[^"]+" not found|no module named`)},
+	{NotFound, regexp.MustCompile(`(?i)command not found|^\S*sh: (\d+: |line \d+: )?\S+: not found$|missing script:|ERR_PNPM_NO_SCRIPT|no rule to make target|unknown command\b|no such command|This is not the tsc command you are looking for|could not determine executable to run|\b(program|executable|executable file) not found\b|is not a \w+ command|command "[^"]+" not found|no module named`)},
 	{UnknownFlag, regexp.MustCompile(`(?i)unknown (shorthand )?(flag|option|argument)|unrecognized (option|argument)|(illegal|invalid) option|no such option|flag provided but not defined|unexpected argument '-`)},
 	{NoMatch, regexp.MustCompile(`(?i)no matches found|did not match any file|no files matching|no tests? (found|matched)`)},
 	{NoSuchFile, regexp.MustCompile(`(?i)no such file or directory|\bENOENT\b|cannot access '|can't open file|\bcd: .*: not a directory|cannot find the (file|path)`)},
@@ -85,17 +85,52 @@ func (r *Result) class() ErrorClass {
 	return class
 }
 
-// ErrorLine returns the line of an output that says why the command failed, or "".
+var (
+	// namesError is a line that starts with the name of an error, as most programs print it.
+	namesError = regexp.MustCompile(`(?i)^\W*([\w.$]*(error|exception)|fatal|panic)\s*:`)
+	// saysWhy is in most other lines that say why a program failed.
+	saysWhy = regexp.MustCompile(`(?i)\b(error|fail(ed|ure)?|fatal|panic|exception|cannot|can't|could not|couldn't|unable|invalid|expired|missing|denied|refused|rejected|required|not|want|expected)\b`)
+	// saysOnly is a line that only says that it failed, or where.
+	saysOnly = regexp.MustCompile(`(?i)^(make(\[\d+\])?: \*\*\*.*|(process exited with |command failed with )?exit (code|status):? \d+\.?|` +
+		`npm (ERR!|error)( (code|errno|syscall|A complete log)\b.*)?|ELIFECYCLE.*|.*Command failed with exit code \d+\.?|` +
+		`error: script "[^"]*" exited with code \d+|</?\w+>|FAIL(ED)?|at \S.*|File ".*", line \d+.*|\W*(\w+:?\s+)?\d+ (passed|failed|passing|failing)\b.*)$`)
+)
+
+// ErrorLine returns the line of the output of a failed command that says why, as far as a line can
+// tell: one of a known class, or else the last one that starts with an error, or with the words of
+// one, or the last one. It is "" when there is none.
 func ErrorLine(output string) string {
-	_, line := errorLine(output)
-	return line
+	if _, line := errorLine(output); line != "" {
+		return line
+	}
+	telling := slices.DeleteFunc(outputEnds(output), func(line string) bool {
+		line = strings.TrimSpace(line)
+		return line == "" || saysOnly.MatchString(line)
+	})
+	for _, says := range []*regexp.Regexp{namesError, saysWhy} {
+		for _, line := range slices.Backward(telling) {
+			if line = strings.TrimSpace(line); says.MatchString(line) {
+				return line
+			}
+		}
+	}
+	if len(telling) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(telling[len(telling)-1])
 }
 
-func errorLine(output string) (class ErrorClass, line string) {
+// outputEnds returns the first and the last lines.
+func outputEnds(output string) []string {
 	lines := strings.Split(strings.TrimSpace(colors.ReplaceAllString(output, "")), "\n")
 	if len(lines) > 2*classLines {
 		lines = append(lines[:classLines:classLines], lines[len(lines)-classLines:]...)
 	}
+	return lines
+}
+
+func errorLine(output string) (class ErrorClass, line string) {
+	lines := outputEnds(output)
 	for _, known := range classes {
 		for _, line := range lines {
 			if line = strings.TrimSpace(line); known.text.MatchString(line) {

@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// CheckVersion changes when Check can give another answer for the same command. Counts of
+// CheckVersion changes when Check or ErrorClass can give another answer for the same command. Counts of
 // two versions cannot be compared.
-const CheckVersion = 8
+const CheckVersion = 9
 
 // Verdict is what the output of a check shows.
 type Verdict string
@@ -454,6 +454,21 @@ func (l *Line) canHideFailure(check *Command, output string) bool {
 		return c.readsPipe || l.readsFileOf(&c, check)
 	})
 	return bareFail.MatchString(output) && !isWhole
+}
+
+var (
+	// failureWord is a word of a failure in a pattern, and not a part of another word.
+	failureWord = regexp.MustCompile(`(?i)(^|[^a-z])(fail\w*|errors?|panic|not ok)([^a-z]|$)|✗|✖|×`)
+	inverted    = regexp.MustCompile(`^(-[a-zA-Z]*v[a-zA-Z]*|--invert-match)$`)
+)
+
+// LooksForFailures is true when a filter of the line searches what it reads for the words of a
+// failure, as in `go test ./... | grep FAIL`.
+func (l *Line) LooksForFailures() bool {
+	return slices.ContainsFunc(l.Commands, func(c Command) bool {
+		return c.readsPipe && slices.Contains([]string{"egrep", "fgrep", "grep", "rg"}, c.Program) &&
+			slices.ContainsFunc(c.Args, failureWord.MatchString) && !slices.ContainsFunc(c.Args, inverted.MatchString)
+	})
 }
 
 // decidesAlone is true when no other command can be why the line failed.

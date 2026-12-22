@@ -351,3 +351,46 @@ func TestCoding_Pages(t *testing.T) {
 	}
 	assert.Len(t, names, 45)
 }
+
+// An agent that asks only about its own command has to hear of a refusal with other options.
+func TestCoding_RefusedWithOtherOptions(t *testing.T) {
+	const refused = "fly deploy --app saltmarsh-prod"
+	denied := pastSession("a", shop, 5, "Ship").run(refused, "", agentlog.Denied)
+	c := newCodingClient(t, pastFile(t, denied, pastSession("b", shop, 4, "Look").run("fly status", "ok", agentlog.OK)), shop)
+	answer := c.ask(t, "coding_check_command", map[string]any{"command": "fly deploy"})
+	assert.Equal(t, true, answer["known"])
+	assert.Contains(t, answer["next"], "Ask the user before you run it")
+	last := answer["refused"].(map[string]any)
+	assert.Equal(t, refused, last["command"])
+	assert.Contains(t, c.ask(t, "coding_open", map[string]any{"id": last["proof"]})["text"], refused)
+
+	similar := c.ask(t, "coding_check_command", map[string]any{"command": "fly"})
+	assert.Contains(t, similar["next"], "If yours could do the same, ask the user")
+	assert.NotContains(t, c.ask(t, "coding_check_command", map[string]any{"command": "fly status"}), "refused", "it went well before")
+
+	// The text is in the history of another project too, so only the number of refusals shows.
+	c = newCodingClient(t, pastFile(t, denied, denied.goesOn("copy", "/home/dev/other").ask("More")), shop)
+	answer = c.ask(t, "coding_check_command", map[string]any{"command": "fly deploy"})
+	assert.Contains(t, answer["next"], "Ask the user before you run it")
+	assert.NotContains(t, answer["refused"], "command")
+	assert.NotContains(t, strings.Join(c.said, "\n"), "saltmarsh")
+}
+
+// The missing program is an error of a known class, so a claim says what worked instead.
+func TestCoding_ProgramNotFound(t *testing.T) {
+	sessions := make([]*past, 0, 3)
+	for i := range 3 {
+		s := pastSession(fmt.Sprint("s", i), shop, 9-i, "Make them").
+			run("make protos", "protoc-gen-go: program not found or is not executable\nmake: *** [protos] Error 1", agentlog.Failed).
+			run("tools/protos.sh --pinned", "protos: 4 files written", agentlog.OK)
+		s.Commands[0].ErrorClass = string(shell.Parse("make protos").ErrorClass(shell.Result{Output: "protoc-gen-go: program not found", Marked: true}))
+		sessions = append(sessions, s)
+	}
+	c := newCodingClient(t, pastFile(t, sessions...), shop)
+	answer := c.ask(t, "coding_check_command", map[string]any{"command": "make protos"})
+	assert.Equal(t, "protoc-gen-go: program not found or is not executable", answer["last_error"])
+	claims := list(answer, "claims")
+	require.NotEmpty(t, claims)
+	assert.Contains(t, claims[0]["says"], "`tools/protos.sh --pinned` worked soon after it")
+	assert.NotContains(t, claims[0], "last_error", "the answer has it already")
+}
