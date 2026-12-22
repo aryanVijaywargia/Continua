@@ -121,8 +121,9 @@ in the same pass.
 
 A tool can call another tool. The step name of the inner call starts with the key of the outer
 one, such as `process#1 > notify`, so the two levels have numbers of their own. When the outer
-call has a recorded result, a later pass runs neither of them. When the outer call runs again,
-the inner calls that finished return their recorded results.
+call has a recorded result, a later pass runs neither of them. When a write runs again, or a new
+pass runs a read again, the inner calls that finished return their recorded results. A read that
+your code calls again in the same pass reads everything again.
 
 A read can call other reads, but not a write: the write does not run, and the call raises an
 error. A read runs again after a fault, so it must not change anything. Give a tool that calls a

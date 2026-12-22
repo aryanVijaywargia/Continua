@@ -57,7 +57,7 @@ def tool(
 
     Args:
         effect: "write" when the function changes something, or "read". A read that broke off
-            runs again. A write that broke off never does without a decision of the user
+            runs again. A write that broke off never does without a decision of the user.
             A read cannot call a write
         name: The name of the tool. Defaults to the name of the function
         step: The step name, which can use arguments: "refund-{order_id}". Defaults to the

@@ -597,7 +597,9 @@ class Pass:
             call = Call(self, outer, tool, step, effect, arguments)
             again = self._again.get((step, call.arguments_text))
             if again:
-                call.count(again.pop(again.index(min(again))))
+                number = min(again)
+                again.remove(number)
+                call.count(number)
             else:
                 self._counts[step] = self._counts.get(step, 0) + 1
                 call.count(self._counts[step])
