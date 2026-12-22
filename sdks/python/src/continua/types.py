@@ -3261,6 +3261,140 @@ class CodingFindingCase(BaseModel):
     )
 
 
+class CodingTotals(BaseModel):
+    """
+    What some sessions add up to in the period
+    """
+
+    sessions: int
+    with_problems: int = Field(
+        ..., description="How many of the sessions have a problem"
+    )
+    active_ms: int = Field(
+        ..., description="How long the main agents worked on requests"
+    )
+    tokens: CodingTokens
+
+
+class Spent(BaseModel):
+    tokens: CodingTokens
+    sessions_without_tokens: int = Field(
+        ...,
+        description="How many sessions have no token count in their history. They are not in the sum.",
+    )
+
+
+class CodingProblemCount(BaseModel):
+    kind: CodingFactKind
+    sessions: int
+    times: int = Field(
+        ...,
+        description="How often it happened in these sessions, also outside the period",
+    )
+
+
+class CodingWeek(BaseModel):
+    from_: AwareDatetime = Field(..., alias="from")
+    to: AwareDatetime
+    sessions: int
+    with_problems: int
+
+
+class CodingAgentPart(BaseModel):
+    agent: CodingAgentId
+    totals: CodingTotals
+
+
+class CodingProjectPart(BaseModel):
+    repository: CodingRepository
+    totals: CodingTotals
+
+
+class CodingModelPart(BaseModel):
+    model: str
+    first_seen_at: AwareDatetime = Field(
+        ...,
+        description="When the model first answered in the sessions of the filters, also before the period",
+    )
+    totals: CodingTotals
+
+
+class CodingDayPart(BaseModel):
+    day: date = Field(..., description="The day in the time zone of the server")
+    totals: CodingTotals
+
+
+class CodingClaimKind(Enum):
+    """
+    - `worked_instead`, `unmarked_failures`, `repeated` and `not_seen_again`: a finding of
+      that kind. The user can decide about it.
+    - `failing_command`: a command fails in many of the sessions that run it, and the
+      histories show none that worked instead.
+    - `refused_command`: the user, a rule or a hook refused a command again and again.
+    - `large_output`: the same call put a large result into the context again and again.
+    - `repeated_compactions`: sessions filled their context more than one time.
+    - `unused_extension`: a skill or an MCP server that many sessions had and none used.
+    - `failing_extension`: many calls of a skill or an MCP server fail.
+
+    """
+
+    worked_instead = "worked_instead"
+    unmarked_failures = "unmarked_failures"
+    repeated = "repeated"
+    not_seen_again = "not_seen_again"
+    failing_command = "failing_command"
+    refused_command = "refused_command"
+    large_output = "large_output"
+    repeated_compactions = "repeated_compactions"
+    unused_extension = "unused_extension"
+    failing_extension = "failing_extension"
+
+
+class Scope(Enum):
+    """
+    Whether it is about one project or about the whole setup of the user
+    """
+
+    project = "project"
+    setup = "setup"
+
+
+class StillTrue(Enum):
+    """
+    - `yes`: it came back in the last sessions.
+    - `no`: the last sessions that could have had it did not.
+    - `unknown`: the last sessions do not say it.
+
+    """
+
+    yes = "yes"
+    no = "no"
+    unknown = "unknown"
+
+
+class CodingProof(BaseModel):
+    session_id: str
+    step: CodingStepRef | None = Field(
+        None, description="Absent when the whole session is the case"
+    )
+    at: AwareDatetime
+
+
+class CodingClaimCase(BaseModel):
+    session_id: str
+    step: CodingStepRef | None = Field(
+        None, description="Absent when the whole session is the case"
+    )
+    session_title: str | None = Field(None, description="Private text")
+    at: AwareDatetime
+    command: str | None = Field(
+        None, description="The command, the call or the prompt. Private text."
+    )
+    evidence: str | None = Field(
+        None, description="The line of the output that shows the failure. Private text."
+    )
+
+
 class Kind6(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
@@ -4130,6 +4264,94 @@ class CodingComparison(BaseModel):
     after: CodingCheckCount
 
 
+class Wrong(BaseModel):
+    sessions: int = Field(..., description="How many sessions have a problem")
+    kinds: list[CodingProblemCount] = Field(
+        ...,
+        description="The kinds of problems that some session has. A session can have several.",
+    )
+
+
+class CodingDone(BaseModel):
+    """
+    What the agents did. The parts of `by_agent` and `by_project` add up to the total. A
+    session is in the part of each day on which it did something, and of each model that
+    answered in it, so `sessions` of these parts can add up to more.
+
+    """
+
+    total: CodingTotals
+    by_agent: list[CodingAgentPart]
+    by_project: list[CodingProjectPart]
+    by_model: list[CodingModelPart] = Field(
+        ...,
+        description="The histories do not say how long each model worked, so its `active_ms` is 0",
+    )
+    by_day: list[CodingDayPart] = Field(
+        ..., description="The days on which an agent did something, the oldest first"
+    )
+
+
+class CodingClaim(BaseModel):
+    id: str = Field(
+        ..., description="Stays the same while the claim is about the same thing"
+    )
+    kind: CodingClaimKind
+    says: str = Field(
+        ...,
+        description="What the sessions show, with the numbers. Commands are in backticks. It can have private\ntext.\n",
+    )
+    agent: CodingAgentId
+    scope: Scope = Field(
+        ...,
+        description="Whether it is about one project or about the whole setup of the user",
+    )
+    repository: CodingRepository | None = Field(
+        None, description="The project. Absent when `scope` is `setup`."
+    )
+    times: int = Field(..., description="How often it was seen")
+    sessions: int = Field(..., description="In how many sessions it was seen")
+    of_sessions: int = Field(
+        ...,
+        description="How many sessions could have had it: those that ran the command or used the\nextension, or all of the agent in the project\n",
+    )
+    first_seen_at: AwareDatetime
+    last_seen_at: AwareDatetime
+    still_true: StillTrue = Field(
+        ...,
+        description="- `yes`: it came back in the last sessions.\n- `no`: the last sessions that could have had it did not.\n- `unknown`: the last sessions do not say it.\n",
+    )
+    proof: list[CodingProof] = Field(
+        ..., description="The newest case of each of the last sessions, at most three"
+    )
+    next: str = Field(..., description="What an agent does now")
+    change: str | None = Field(
+        None,
+        description="What makes it better for good. Absent when the histories do not show it.",
+    )
+    where: str | None = Field(
+        None,
+        description="The file of the repository where `change` belongs, such as `CLAUDE.md`",
+    )
+    finding_id: str | None = Field(
+        None,
+        description="The finding to decide about, or to draft from. Absent when there is none.",
+    )
+
+
+class CodingClaimList(BaseModel):
+    claims: list[CodingClaim]
+    total: int = Field(
+        ..., description="How many claims match, also those after `limit`"
+    )
+
+
+class CodingClaimDetail(BaseModel):
+    claim: CodingClaim
+    cases: list[CodingClaimCase]
+    case_total: int
+
+
 class CodingExtension(BaseModel):
     kind: Kind6
     name: str
@@ -4440,6 +4662,31 @@ class CodingFindingDetail(BaseModel):
     finding: CodingFinding
     cases: list[CodingFindingCase]
     case_total: int
+
+
+class CodingOverview(BaseModel):
+    done: CodingDone
+    wrong: Wrong
+    spent: Spent
+    previous: CodingTotals | None = Field(
+        None,
+        description="The equally long period before. Absent when the period has no `from`, or when no\nsession is that old.\n",
+    )
+    weeks: list[CodingWeek] = Field(
+        ...,
+        description="The four weeks before `to`, or before now, the oldest first. They follow the filters,\nbut not `from`.\n",
+    )
+    claims: list[CodingClaim] = Field(
+        ..., description="The first claims, in the order of `/api/coding/claims`"
+    )
+    claim_total: int
+    not_covered: list[str] = Field(
+        ..., description="What the numbers leave out, in plain sentences"
+    )
+    read_up_to: AwareDatetime | None = Field(
+        None,
+        description="The time of the newest step that Continua has read. Absent without one.",
+    )
 
 
 class CodingExtensionList(BaseModel):

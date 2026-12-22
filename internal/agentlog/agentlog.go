@@ -220,6 +220,16 @@ type Tokens struct {
 	Input, CacheWrite, CacheRead, Output int64
 }
 
+// Add returns the sum of t and other.
+func (t Tokens) Add(other Tokens) Tokens {
+	return Tokens{
+		Input:      t.Input + other.Input,
+		CacheWrite: t.CacheWrite + other.CacheWrite,
+		CacheRead:  t.CacheRead + other.CacheRead,
+		Output:     t.Output + other.Output,
+	}
+}
+
 // Role says what a text is.
 type Role string
 

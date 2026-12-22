@@ -761,7 +761,7 @@ func TestFindings_AreKept(t *testing.T) {
 
 	_, _, writes := db.found.get(settings)
 	db.found.drop()
-	db.found.put([]Finding{*f}, settings, writes)
+	db.found.put(foundAll{findings: []Finding{*f}}, settings, writes)
 	_, kept, _ = db.found.get(settings)
 	assert.False(t, kept, "a search that began before a write must not be kept")
 }
