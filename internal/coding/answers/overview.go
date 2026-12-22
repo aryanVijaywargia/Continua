@@ -311,7 +311,7 @@ func (o *Overview) addPast(ctx context.Context, db *coding.DB, filter *coding.Fi
 				w.NewModels = append(w.NewModels, ModelUse{model, at})
 			}
 		}
-		slices.SortFunc(w.NewModels, func(a, b ModelUse) int { return cmp.Or(a.FirstAt.Compare(b.FirstAt), cmp.Compare(a.Model, b.Model)) })
+		sortUses(w.NewModels)
 		o.Weeks = append(o.Weeks, w)
 	}
 	return nil

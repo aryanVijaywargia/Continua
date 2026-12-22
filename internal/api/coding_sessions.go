@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/answers"
 )
 
 const (
@@ -57,6 +58,8 @@ func writeCodingError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "coding_text_missing", "Continua has no text of these sessions any more.")
 	case errors.Is(err, coding.ErrInUse):
 		writeError(w, http.StatusConflict, "coding_file_in_use", "Another program has the sessions open, such as the check-up of a coding agent. Try again in a minute.")
+	case errors.Is(err, answers.ErrTooManySlots):
+		writeError(w, http.StatusBadRequest, "invalid_request", "The period is too long for this step. Take a longer step or a later from.")
 	default:
 		slog.Error("coding_request_failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read the sessions of your coding agents")
@@ -74,7 +77,7 @@ func (s *Server) ListCodingSessions(w http.ResponseWriter, r *http.Request, para
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		page, err := db.Sessions(r.Context(), &coding.SessionQuery{
 			Filter: codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To),
-			Fact:   coding.FactKind(valueOf(params.Fact)), Problem: valueOf(params.Problem), Text: valueOf(params.Q),
+			Fact:   coding.FactKind(valueOf(params.Fact)), Problem: valueOf(params.Problem), Model: valueOf(params.Model), Text: valueOf(params.Q),
 			Sort:   coding.Sort(valueOf(params.Sort)),
 			Limit:  int(normalizeLimit(params.Limit, defaultCodingSessions, maxCodingSessions)),
 			Offset: max(0, valueOf(params.Offset)),

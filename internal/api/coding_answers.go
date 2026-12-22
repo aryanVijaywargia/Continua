@@ -93,9 +93,7 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 		Weeks: mapAll(overview.Weeks, func(week *answers.Week) CodingWeek {
 			return CodingWeek{
 				From: week.From, To: week.To, Sessions: week.Sessions, WithProblems: week.WithProblems,
-				NewModels: mapAll(week.NewModels, func(use *answers.ModelUse) CodingModelUse {
-					return CodingModelUse{Model: use.Model, FirstSeenAt: use.FirstAt}
-				}),
+				NewModels: mapAll(week.NewModels, codingModelUse),
 			}
 		}),
 		Claims: mapAll(overview.Claims, codingClaim), ClaimTotal: overview.ClaimTotal,
