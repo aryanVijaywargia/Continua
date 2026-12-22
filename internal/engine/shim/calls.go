@@ -301,14 +301,9 @@ func (c *call) wasRepeated() bool {
 	return c.repeated
 }
 
-// crossingWait is how long after the answer to a call its cancellation still means that the agent
-// did not take the answer: the two crossed. An MCP client can also send one for a call that ended
-// long ago, when its user stops it.
-const crossingWait = 2 * time.Second
-
 // openCall returns the call with this id that the agent can still cancel, or nil: one in
 // flight, one whose result goes to continua before the agent gets it, or one whose answer went to
-// the agent less than crossingWait ago.
+// the agent less than calls.CrossingWait ago.
 func (s *shim) openCall(id string) *call {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -366,7 +361,7 @@ func (s *shim) finish(c *call) {
 		forget()
 		return
 	}
-	time.AfterFunc(crossingWait, forget)
+	time.AfterFunc(calls.CrossingWait, forget)
 }
 
 // decide asks continua what to do with the call, and does it.

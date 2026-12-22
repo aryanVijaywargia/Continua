@@ -22,6 +22,16 @@ describe('safeJson', () => {
     );
   });
 
+  it('keeps the digits of large integers, also in a deep value', () => {
+    const id = 9007199254740993n;
+    expect(compactJson({ id })).toBe('{"id":9007199254740993}');
+    expect(indentedJson({ id })).toBe('{\n  "id": 9007199254740993\n}');
+    const deep = JSON.parse('['.repeat(20_000) + ']'.repeat(20_000));
+    expect(compactJson([id, deep])).toBe(
+      `[9007199254740993,${'['.repeat(20_000)}${']'.repeat(20_000)}]`
+    );
+  });
+
   it('does not loop on a cycle', () => {
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;

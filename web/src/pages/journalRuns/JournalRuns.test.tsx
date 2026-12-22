@@ -407,6 +407,41 @@ describe('the panel of the selected run', () => {
     expect(showAll).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('polls the run without the values of its steps', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    serve();
+
+    renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+    await screen.findByRole('list', { name: 'Run steps' });
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+    const reads = getRequests(fetchMock, `/v1/runs/${RUN_ID}`);
+    expect(reads.length).toBeGreaterThan(1);
+    expect(reads.every((url) => url.searchParams.get('include_values') === 'false')).toBe(true);
+  });
+
+  it('scrolls the pane to where it was when the user comes back from a step', async () => {
+    setMatchMediaMatches(true);
+    const user = userEvent.setup();
+    serve();
+    const pane = async () => {
+      const steps = await screen.findByRole('list', { name: 'Run steps' });
+      return steps.closest('aside')!.firstElementChild!;
+    };
+
+    const { router } = renderTraceRoutes([`/engine/runs?run=${RUN_ID}`]);
+    (await pane()).scrollTop = 420;
+    await user.click(await screen.findByRole('link', { name: /get_issue/ }));
+    await screen.findByRole('button', { name: 'Load full output' });
+    await act(() => router.navigate(-1));
+
+    expect((await pane()).scrollTop).toBe(420);
+    await act(() => router.navigate(`/engine/runs?run=${RUN_ID}&offset=0`));
+    await act(() => router.navigate('/traces'));
+    await act(() => router.navigate(`/engine/runs?run=${RUN_ID}`));
+    expect((await pane()).scrollTop, 'a new visit starts at the top').toBe(0);
+  });
+
   it('returns the focus to the row of the run when it closes', async () => {
     const user = userEvent.setup();
     serve();
@@ -602,6 +637,30 @@ describe('a journal run on its trace page', () => {
       'Full output from the run journal, 100.0 KB.'
     );
     expect(getRequests(fetchMock, `/v1/payloads/${FULL_SHA}`)).toHaveLength(1);
+  });
+
+  it('shows the stored digits of a large integer in the full payload', async () => {
+    const user = userEvent.setup();
+    serve({ payload: () => new Response('{"id":9007199254740993}') });
+
+    renderTraceRoutes([`/traces/${TRACE_DETAIL.id}?span=span-1`]);
+    await user.click(await screen.findByRole('button', { name: 'Load full output' }));
+
+    expect(await within(inspector()).findByText('9007199254740993')).toBeInTheDocument();
+    await user.click(within(inspector()).getByRole('button', { name: 'Raw JSON' }));
+    expect(within(inspector()).getByText('9007199254740993')).toBeInTheDocument();
+  });
+
+  it('shows an error for a stored payload that does not match its hash', async () => {
+    const user = userEvent.setup();
+    const message = 'The stored value does not match its hash.';
+    serve({ payload: () => jsonResponse({ code: 'payload_damaged', message }, 500) });
+
+    renderTraceRoutes([`/traces/${TRACE_DETAIL.id}?span=span-1`]);
+    await user.click(await screen.findByRole('button', { name: 'Load full output' }));
+
+    expect(await within(inspector()).findByRole('alert')).toHaveTextContent(message);
+    expect(within(inspector()).queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('says when the journal has only the start of the original', async () => {

@@ -1,6 +1,9 @@
+import { stringifyExactJson } from './exactJson';
+
 /**
- * JSON text of recorded data. JSON.stringify runs out of stack on a payload that nests
- * thousands of levels deep, and an error while rendering takes the whole page down.
+ * JSON text of recorded data, with all digits of large integers. JSON.stringify runs out of
+ * stack on a payload that nests thousands of levels deep, and an error while rendering takes
+ * the whole page down.
  */
 
 const MAX_INDENTED_DEPTH = 200;
@@ -13,7 +16,7 @@ export function indentedJson(value: unknown): string {
   if (isDeeperThan(value, MAX_INDENTED_DEPTH)) {
     return compactJson(value);
   }
-  return JSON.stringify(value, null, 2) ?? 'null';
+  return stringifyExactJson(value, 2) || 'null';
 }
 
 function isDeeperThan(root: unknown, limit: number): boolean {
@@ -32,7 +35,7 @@ function isDeeperThan(root: unknown, limit: number): boolean {
 /** On one line. */
 export function compactJson(value: unknown): string {
   try {
-    return JSON.stringify(value) ?? 'null';
+    return stringifyExactJson(value) || 'null';
   } catch (error) {
     // The stack ran out. Any other value that has no JSON text, such as a cycle, is a TypeError.
     return error instanceof RangeError ? deepJson(value) : String(value);
@@ -49,7 +52,7 @@ function deepJson(root: unknown): string {
     }
     const { value } = item;
     if (value === null || typeof value !== 'object') {
-      parts.push(JSON.stringify(value) ?? 'null');
+      parts.push(stringifyExactJson(value) || 'null');
       continue;
     }
     const isArray = Array.isArray(value);

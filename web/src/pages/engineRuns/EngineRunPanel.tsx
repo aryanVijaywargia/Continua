@@ -69,12 +69,15 @@ export function EngineRunPanel({
     },
   });
   const trace = row ?? detailQuery.data;
+  const historyQuery = useRunHistory(trace?.engine);
 
   return (
-    <SelectedRunFrame selectedId={traceId}>
+    <SelectedRunFrame
+      ready={trace?.engine ? !historyQuery.isPending : !detailQuery.isPending}
+      selectedId={traceId}
+    >
       {trace?.engine ? (
         <RunDetails
-          key={traceId}
           engine={trace.engine}
           failure={detailQuery.data?.engine?.failure}
           projectId={projectId}
@@ -99,6 +102,17 @@ export function EngineRunPanel({
   );
 }
 
+function useRunHistory(engine: EngineTraceInfo | undefined) {
+  const live = Boolean(engine?.status && !isTerminalEngineStatus(engine.status));
+  return useQuery({
+    queryKey: ['engineRunHistory', engine?.run_id, 'panel'],
+    queryFn: () => fetchEngineRunHistory(engine!.run_id, { limit: HISTORY_PAGE_LIMIT }),
+    enabled: engine !== undefined,
+    refetchInterval: (query) =>
+      live && !stopsEnginePolling(query.state.error) ? ENGINE_RUNS_POLL_MS : false,
+  });
+}
+
 function RunDetails({
   engine,
   failure,
@@ -119,12 +133,7 @@ function RunDetails({
   const status = engine.status;
   const live = Boolean(status && !isTerminalEngineStatus(status));
   const pendingWork = useEnginePendingWork(live ? engine.run_id : undefined, status);
-  const historyQuery = useQuery({
-    queryKey: ['engineRunHistory', engine.run_id, 'panel'],
-    queryFn: () => fetchEngineRunHistory(engine.run_id, { limit: HISTORY_PAGE_LIMIT }),
-    refetchInterval: (query) =>
-      live && !stopsEnginePolling(query.state.error) ? ENGINE_RUNS_POLL_MS : false,
-  });
+  const historyQuery = useRunHistory(engine);
   const waitState = live ? (pendingWork.data?.current_wait ?? engine.wait_state) : undefined;
   const openTrace = (
     <Link

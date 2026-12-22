@@ -2,11 +2,11 @@ import type { RunStep } from '../../api/client';
 import { compactJson } from '../../utils/safeJson';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { argumentDiff } from './argumentDiff';
-import { usePayloadValue } from './usePayloadValue';
+import { useStepValue } from './usePayloadValue';
 
 /** Where the arguments of a call differ from those of a recorded step. */
 export function ArgumentDiffTable({ callArgs, step }: { callArgs: unknown; step: RunStep }) {
-  const recorded = usePayloadValue(step.input);
+  const recorded = useStepValue(step, 'input');
   if (callArgs === undefined || recorded.loading) {
     return <p className="m-0 text-xs text-fg-2">Loading the arguments…</p>;
   }

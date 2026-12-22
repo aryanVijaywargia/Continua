@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"time"
 
@@ -794,20 +795,15 @@ func parseJSON(data []byte, v interface{}) error {
 	return json.Unmarshal(data, v)
 }
 
+// parseJSONValue returns the stored JSON as it is, because a decoded number loses digits.
 func parseJSONValue(data []byte) (interface{}, bool) {
-	if len(data) == 0 {
+	if !json.Valid(data) {
 		return nil, false
 	}
-
-	var value interface{}
-	if err := parseJSON(data, &value); err != nil {
-		return nil, false
-	}
-	if value == nil {
+	if string(bytes.TrimSpace(data)) == "null" {
 		return jsonNull{}, true
 	}
-
-	return value, true
+	return json.RawMessage(data), true
 }
 
 type jsonNull struct{}

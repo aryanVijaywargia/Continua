@@ -310,6 +310,7 @@ func TestServerWithoutEngineV2(t *testing.T) {
 		{http.MethodPost, "/v1/runs"},
 		{http.MethodGet, "/v1/runs"},
 		{http.MethodGet, run},
+		{http.MethodGet, run + "/steps/7"},
 		{http.MethodGet, run + "/digest"},
 		{http.MethodPost, run + "/finish"},
 		{http.MethodPost, run + "/cancel"},

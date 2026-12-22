@@ -34,7 +34,8 @@ export interface PrimitiveNode extends PayloadTreeNodeBase {
   type: 'primitive';
   /** The value is the JSON text of an object or array below MAX_TREE_DEPTH. */
   isJsonText?: boolean;
-  value: string | number | boolean | null;
+  /** A bigint is an integer that a number cannot hold (exactJson.ts). */
+  value: string | number | bigint | boolean | null;
 }
 
 export type TreeNode = ObjectNode | ArrayNode | PrimitiveNode;
@@ -192,6 +193,7 @@ function normalizePrimitive(value: unknown): PrimitiveNode['value'] {
     value === null ||
     typeof value === 'string' ||
     typeof value === 'number' ||
+    typeof value === 'bigint' ||
     typeof value === 'boolean'
   ) {
     return value;

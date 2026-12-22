@@ -2316,6 +2316,10 @@ type Gate struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	Input *PayloadRef `json:"input,omitempty"`
 
 	// Kind `approval`: the policy asks for an approval. `divergence`: a write of a replay that
@@ -2378,6 +2382,10 @@ type GateDecision struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	EditedArgs *PayloadRef `json:"edited_args,omitempty"`
 
 	// Result A full, untruncated JSON value of the journal. A value up to 16 KiB comes inline
@@ -2389,6 +2397,10 @@ type GateDecision struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	Result *PayloadRef `json:"result,omitempty"`
 
 	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
@@ -2620,6 +2632,10 @@ type IngestTraceInputStatus string
 // has `truncated`, and its value is an object in place of the original:
 // `_truncated` is true, `original_size_bytes` is the size of the original, and
 // `preview` is the start of its JSON text.
+//
+// The server checks a value that is stored by hash when it reads it. An operation that
+// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+// request fails again, until a call records the same value again.
 type PayloadRef struct {
 	// Sha256 The SHA-256 of the value's bytes in lowercase hex, when it is stored by hash
 	Sha256 *string `json:"sha256,omitempty"`
@@ -2630,7 +2646,8 @@ type PayloadRef struct {
 	// Truncated True when the original was over 8 MiB, and the value has only its start
 	Truncated *bool `json:"truncated,omitempty"`
 
-	// Value The value (any valid JSON), when it is stored inline
+	// Value The value (any valid JSON), when it is stored inline. getRun leaves it out when
+	// `include_values` is false.
 	Value interface{} `json:"value,omitempty"`
 }
 
@@ -2947,6 +2964,10 @@ type Run struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	Output    *PayloadRef    `json:"output,omitempty"`
 	Overrides *[]RunOverride `json:"overrides,omitempty"`
 
@@ -2980,6 +3001,10 @@ type Run struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	ToolCatalogRef *PayloadRef `json:"tool_catalog_ref,omitempty"`
 
 	// TraceId The run's trace (`traces.id`)
@@ -3017,6 +3042,10 @@ type RunDetail struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	Output    *PayloadRef    `json:"output,omitempty"`
 	Overrides *[]RunOverride `json:"overrides,omitempty"`
 
@@ -3051,6 +3080,10 @@ type RunDetail struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	ToolCatalogRef *PayloadRef `json:"tool_catalog_ref,omitempty"`
 
 	// TraceId The run's trace (`traces.id`)
@@ -3302,6 +3335,10 @@ type RunOverride struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	Output PayloadRef `json:"output"`
 	Seq    int64      `json:"seq"`
 }
@@ -3341,6 +3378,10 @@ type RunStep struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	EffectiveInput *PayloadRef `json:"effective_input,omitempty"`
 	EndedAt        *time.Time  `json:"ended_at,omitempty"`
 	Error          *string     `json:"error,omitempty"`
@@ -3356,6 +3397,10 @@ type RunStep struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	Input   *PayloadRef `json:"input,omitempty"`
 	IsError bool        `json:"is_error"`
 
@@ -3372,6 +3417,10 @@ type RunStep struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	Output        *PayloadRef `json:"output,omitempty"`
 	PassId        *string     `json:"pass_id,omitempty"`
 	PolicyRule    *string     `json:"policy_rule,omitempty"`
@@ -4218,6 +4267,10 @@ type UndoSpec struct {
 	// has `truncated`, and its value is an object in place of the original:
 	// `_truncated` is true, `original_size_bytes` is the size of the original, and
 	// `preview` is the start of its JSON text.
+	//
+	// The server checks a value that is stored by hash when it reads it. An operation that
+	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+	// request fails again, until a call records the same value again.
 	Args *PayloadRef `json:"args,omitempty"`
 
 	// Idempotent True when the policy says that the compensator is safe to send again
@@ -4695,10 +4748,22 @@ type ListRunsParams struct {
 type GetRunParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// IncludeValues False leaves out the values of the arguments and results: each `PayloadRef` then
+	// has the size, and the `sha256` of a value that is stored by hash, but no `value`.
+	// A client that polls a run sends it, and gets the values of one step from
+	// getRunStep and those of one gate from getGate.
+	IncludeValues *bool `form:"include_values,omitempty" json:"include_values,omitempty"`
 }
 
 // GetRunDigestParams defines parameters for GetRunDigest.
 type GetRunDigestParams struct {
+	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
+	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// GetRunStepParams defines parameters for GetRunStep.
+type GetRunStepParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
@@ -5259,6 +5324,9 @@ type ServerInterface interface {
 	// Drop the rest of a run's replay set
 	// (POST /v1/runs/{id}/release)
 	ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId)
+	// Get one step of a run
+	// (GET /v1/runs/{id}/steps/{seq})
+	GetRunStep(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq, params GetRunStepParams)
 	// Get a server's tool catalog for a run
 	// (GET /v1/runs/{id}/tool-catalogs/{server})
 	GetRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName, params GetRunToolCatalogParams)
@@ -5808,6 +5876,12 @@ func (_ Unimplemented) ForkRun(w http.ResponseWriter, r *http.Request, id RunId)
 // Drop the rest of a run's replay set
 // (POST /v1/runs/{id}/release)
 func (_ Unimplemented) ReleaseRun(w http.ResponseWriter, r *http.Request, id RunId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get one step of a run
+// (GET /v1/runs/{id}/steps/{seq})
+func (_ Unimplemented) GetRunStep(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq, params GetRunStepParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -8847,6 +8921,14 @@ func (siw *ServerInterfaceWrapper) GetRun(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// ------------- Optional query parameter "include_values" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "include_values", r.URL.Query(), &params.IncludeValues)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include_values", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetRun(w, r, id, params)
 	}))
@@ -9197,6 +9279,57 @@ func (siw *ServerInterfaceWrapper) ReleaseRun(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReleaseRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRunStep operation middleware
+func (siw *ServerInterfaceWrapper) GetRunStep(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id RunId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "seq" -------------
+	var seq StepSeq
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seq", chi.URLParam(r, "seq"), &seq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seq", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRunStepParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project_id", r.URL.Query(), &params.ProjectId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRunStep(w, r, id, seq, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9806,6 +9939,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/runs/{id}/release", wrapper.ReleaseRun)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/runs/{id}/steps/{seq}", wrapper.GetRunStep)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/v1/runs/{id}/tool-catalogs/{server}", wrapper.GetRunToolCatalog)

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -21,7 +22,9 @@ import (
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/proc"
 	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/continua-ai/continua/internal/testutil"
 )
 
 // callsFixture is a server with engine v2, whose executor shim-1 is attached.
@@ -504,6 +507,78 @@ func TestCompleteCallWithALargeResult(t *testing.T) {
 	denied := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c2", `{"pr":2}`))
 	assert.Equal(t, CallActionDeny, denied.Action)
 	assert.Equal(t, "the result is over 64 MiB", *denied.Reason)
+}
+
+// A client that polls a run can leave out the values, and gets those of one step or one
+// payload when it needs them.
+func TestValuesOfARun(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	runPath := "/v1/runs/" + run.Id.String()
+	const small = `{"id":9007199254740993}`
+	large := `"` + strings.Repeat("x", journal.InlineLimit) + `"`
+	for i, result := range []string{small, large, "null"} {
+		id := fmt.Sprintf("c%d", i+1)
+		postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody(id, fmt.Sprintf(`{"pr":%d}`, i)))
+		postOK[RunStep](t, f, fmt.Sprintf("%s/calls/%d:complete", runPath, i+1),
+			fmt.Sprintf(`{"client_call_id":%q,"result":%s}`, id, result))
+	}
+	postOK[Run](t, f, runPath+"/finish", `{"status":"completed","output":"done"}`)
+
+	full := call(f.router, http.MethodGet, runPath, "").Body.String()
+	assert.Contains(t, full, small)
+	assert.Contains(t, full, `{"size_bytes":4,"value":null}`)
+	assert.Contains(t, full, `"done"`)
+	outline := call(f.router, http.MethodGet, runPath+"?include_values=false", "").Body.String()
+	assert.NotContains(t, outline, `"value"`)
+	var detail RunDetail
+	require.NoError(t, json.Unmarshal([]byte(outline), &detail))
+	require.Len(t, detail.Steps, 3)
+	assert.EqualValues(t, len(small), detail.Steps[0].Output.SizeBytes)
+	hash := detail.Steps[1].Output.Sha256
+	require.NotNil(t, hash)
+
+	step := call(f.router, http.MethodGet, runPath+"/steps/1", "")
+	require.Equal(t, http.StatusOK, step.Code)
+	assert.Contains(t, step.Body.String(), small)
+	assert.Equal(t, http.StatusNotFound, call(f.router, http.MethodGet, runPath+"/steps/4", "").Code)
+	other := testutil.CreateProject(t, f.server.store)
+	assert.Equal(t, http.StatusNotFound,
+		call(f.router, http.MethodGet, runPath+"/steps/1?project_id="+other.ID.String(), "").Code)
+
+	payload := "/v1/payloads/" + *hash
+	assert.Equal(t, large, call(f.router, http.MethodGet, payload, "").Body.String())
+	require.NoError(t, f.server.store.(*sqlite.Store).WithEngineTx(context.Background(), func(tx *sql.Tx, _ store.Tx) error {
+		_, err := tx.Exec(`UPDATE engine_payloads SET body = CAST(replace(body, 'xx', 'xy') AS BLOB) WHERE sha256 = ?`, *hash)
+		return err
+	}))
+	rec := call(f.router, http.MethodGet, payload, "")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Equal(t, "payload_damaged", decodeJSONBody[Error](t, rec).Code)
+
+	span := getOK[SpanList](t, f, "/api/traces/"+run.TraceId.String()+"/spans").Spans[0]
+	assert.Contains(t, call(f.router, http.MethodGet,
+		"/api/traces/"+run.TraceId.String()+"/spans/"+span.Id.String()+"/payload", "").Body.String(), small)
+}
+
+// The catalogs of many runs are one payload. A damaged one does not stop a shim that lists the
+// tools of its server again.
+func TestADamagedToolCatalog(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	catalogPath := "/v1/runs/" + run.Id.String() + "/tool-catalogs/github"
+	catalog := `{"tools":["` + strings.Repeat("x", journal.InlineLimit) + `"]}`
+	require.Equal(t, http.StatusNoContent, call(f.router, http.MethodPut, catalogPath, catalog).Code)
+	require.NoError(t, f.server.store.(*sqlite.Store).WithEngineTx(context.Background(), func(tx *sql.Tx, _ store.Tx) error {
+		_, err := tx.Exec(`UPDATE engine_payloads SET body = CAST(replace(body, 'xx', 'xy') AS BLOB)`)
+		return err
+	}))
+	require.Equal(t, http.StatusInternalServerError, call(f.router, http.MethodGet, catalogPath, "").Code)
+
+	require.Equal(t, http.StatusNoContent, call(f.router, http.MethodPut, catalogPath, catalog).Code)
+	assert.Equal(t, catalog, call(f.router, http.MethodGet, catalogPath, "").Body.String())
 }
 
 // A lost answer, a call that did not go upstream and the catalog of the tools, over HTTP.

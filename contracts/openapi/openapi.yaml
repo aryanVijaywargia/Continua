@@ -1197,6 +1197,16 @@ paths:
       parameters:
         - $ref: '#/components/parameters/RunId'
         - $ref: '#/components/parameters/SelectedProjectId'
+        - name: include_values
+          in: query
+          description: |
+            False leaves out the values of the arguments and results: each `PayloadRef` then
+            has the size, and the `sha256` of a value that is stored by hash, but no `value`.
+            A client that polls a run sends it, and gets the values of one step from
+            getRunStep and those of one gate from getGate.
+          schema:
+            type: boolean
+            default: true
       responses:
         '200':
           description: The run, its steps in `seq` order, and its gates
@@ -1204,6 +1214,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/EngineConflict'
+        '501':
+          $ref: '#/components/responses/JournalUnavailable'
+        '503':
+          $ref: '#/components/responses/EngineBusy'
+
+  /v1/runs/{id}/steps/{seq}:
+    get:
+      operationId: getRunStep
+      summary: Get one step of a run
+      description: Returns the step as getRun does, with its values.
+      tags: [Runs]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/StepSeq'
+        - $ref: '#/components/parameters/SelectedProjectId'
+      responses:
+        '200':
+          description: The step
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStep'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -2083,6 +2121,9 @@ paths:
         the full value, never truncated. Spans keep only a truncated copy. The hash alone
         selects the payload, whatever project its run is in: Continua has one trusted
         operator.
+
+        The server checks the bytes against the hash. If they do not match, the file is
+        damaged, and the answer is `500 payload_damaged` in place of a wrong value.
       tags: [Runs]
       parameters:
         - name: sha256
@@ -8230,10 +8271,16 @@ components:
         has `truncated`, and its value is an object in place of the original:
         `_truncated` is true, `original_size_bytes` is the size of the original, and
         `preview` is the start of its JSON text.
+
+        The server checks a value that is stored by hash when it reads it. An operation that
+        needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+        request fails again, until a call records the same value again.
       required: [size_bytes]
       properties:
         value:
-          description: The value (any valid JSON), when it is stored inline
+          description: |
+            The value (any valid JSON), when it is stored inline. getRun leaves it out when
+            `include_values` is false.
         sha256:
           type: string
           pattern: '^[0-9a-f]{64}$'

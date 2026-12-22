@@ -1,9 +1,10 @@
+import { parseExactJson } from '../../utils/exactJson';
 import { indentedJson } from '../../utils/safeJson';
 
 /** The JSON value of text, or undefined when it is not JSON. */
 export function parseJson(text: string): { value: unknown } | undefined {
   try {
-    return { value: JSON.parse(text) as unknown };
+    return { value: parseExactJson(text) };
   } catch {
     return undefined;
   }

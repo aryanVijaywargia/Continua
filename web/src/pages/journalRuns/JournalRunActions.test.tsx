@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Gate, Run, RunDetail, RunStep } from '../../api/client';
 import {
   TRACE_DETAIL,
+  answerRunRead,
   buildFetchHandler,
   getRequests,
   jsonResponse,
@@ -130,12 +131,15 @@ function serve({
   armed = [],
   decide = () => jsonResponse(gate({ status: 'approved' })),
   fork = () => jsonResponse({ run: ARMED }),
+  payload = () => jsonResponse({ title: 'Bug' }),
   runs = [SOURCE],
   started = [],
 }: {
   armed?: Run[];
   decide?: Handler;
   fork?: Handler;
+  /** The answer for the output of step 1 of SOURCE. */
+  payload?: () => Response;
   runs?: RunDetail[];
   /** The forks of SOURCE, in any status. */
   started?: Run[];
@@ -165,13 +169,9 @@ function serve({
       return decide(url, init);
     }
     if (path === `/v1/payloads/${OUTPUT_SHA}`) {
-      return jsonResponse({ title: 'Bug' });
+      return payload();
     }
-    const run = runs.find((candidate) => path === `/v1/runs/${candidate.id}`);
-    if (run) {
-      return jsonResponse(run);
-    }
-    return platform(input, init);
+    return answerRunRead(url, runs) ?? platform(input, init);
   });
 }
 
@@ -258,6 +258,41 @@ describe('fork actions on the steps of a run', () => {
 
     await user.click(armed.getByRole('link', { name: 'Open the fork' }));
     expect(router.state.location.search).toBe(`?run=${ARMED_ID}`);
+  });
+
+  it('keeps the digits of a large integer in an output that the user edits', async () => {
+    const user = userEvent.setup();
+    serve({ payload: () => new Response('{"id":9007199254740993,"title":"Bug"}') });
+
+    renderTraceRoutes([`/engine/runs?run=${SOURCE_ID}`]);
+    const panel = await findPanel();
+    await user.click(
+      await panel.findByRole('button', { name: 'Edit the output of step 1 and fork' })
+    );
+    const field = screen.getByLabelText<HTMLTextAreaElement>(/^Output of step 1/);
+    await waitFor(() => expect(field.value).toContain('"id": 9007199254740993,'));
+    await user.click(screen.getByRole('button', { name: 'Arm fork' }));
+
+    await screen.findByRole('dialog', { name: 'Fork armed' });
+    const call = fetchMock.mock.calls.find(([input]) => String(input).includes('/fork'));
+    expect((call?.[1] as RequestInit).body).toContain('{"id":9007199254740993,"title":"Bug"}');
+  });
+
+  it('lets the user write an output that does not load', async () => {
+    const user = userEvent.setup();
+    serve({ payload: () => jsonResponse({ code: 'payload_damaged', message: 'It is damaged.' }, 500) });
+
+    renderTraceRoutes([`/engine/runs?run=${SOURCE_ID}`]);
+    const panel = await findPanel();
+    await user.click(
+      await panel.findByRole('button', { name: 'Edit the output of step 1 and fork' })
+    );
+    expect(await screen.findByText(/It is damaged/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^Output of step 1/), '7');
+    await user.click(screen.getByRole('button', { name: 'Arm fork' }));
+
+    await screen.findByRole('dialog', { name: 'Fork armed' });
+    expect(postedBody(`/v1/runs/${SOURCE_ID}/fork`)).toMatchObject({ overrides: [{ seq: 1, output: 7 }] });
   });
 
   it('shows why the server refused a fork', async () => {
@@ -358,6 +393,19 @@ describe('the gate dialog', () => {
     await user.click(dialog.getByRole('radio', { name: 'Step 3 github/create_issue' }));
     expect(within(dialog.getByRole('table', { name: 'Argument diff' })).getAllByRole('row')[1]).toHaveTextContent(
       '$.title"Fix it now""Docs"'
+    );
+  });
+
+  it('shows two large integers that differ only in the last digit', async () => {
+    const source = structuredClone(SOURCE);
+    source.steps[1].input = { value: { id: 9007199254740992n }, size_bytes: 23 };
+    const input = { value: { id: 9007199254740993n }, size_bytes: 23 };
+    serve({ runs: [source, forkRun([gate({ input })])] });
+    const { dialog } = await openGate([gate()]);
+
+    const diff = await dialog.findByRole('table', { name: 'Argument diff' });
+    expect(within(diff).getAllByRole('row')[1]).toHaveTextContent(
+      '$.id90071992547409939007199254740992'
     );
   });
 

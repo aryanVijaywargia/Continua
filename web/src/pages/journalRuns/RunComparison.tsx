@@ -3,7 +3,6 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Link, useLocation, useNavigate, type To } from 'react-router-dom';
 import {
   isRecordNotFoundError,
-  type PayloadRef,
   type RunDetail,
   type RunStep,
 } from '../../api/client';
@@ -26,7 +25,7 @@ import {
 } from './compareRuns';
 import { runStepName } from './journalRunsView';
 import { RunStepSummary } from './RunStepParts';
-import { usePayloadValue } from './usePayloadValue';
+import { useStepValue } from './usePayloadValue';
 import { useStepCosts, type StepCosts } from './useStepCosts';
 
 const FIRST_DIVERGENCE_ID = 'first-divergence';
@@ -425,7 +424,7 @@ function StepCell({
 }
 
 function StepPayloads({ row }: { row: CompareRow }) {
-  const forkInput = usePayloadValue(row.fork?.input);
+  const forkInput = useStepValue(row.fork, 'input');
   const changed = row.source && row.fork && row.source.args_hash !== row.fork.args_hash;
   return (
     <div className="grid gap-3">
@@ -437,8 +436,8 @@ function StepPayloads({ row }: { row: CompareRow }) {
           <div key={index} className="grid min-w-0 content-start gap-2">
             {step ? (
               <>
-                <RecordedValue label="Arguments" payload={step.input} />
-                <RecordedValue label="Result" payload={step.output} />
+                <RecordedValue field="input" label="Arguments" step={step} />
+                <RecordedValue field="output" label="Result" step={step} />
                 {step.error ? (
                   <p className="m-0 text-err [overflow-wrap:anywhere]">{step.error}</p>
                 ) : null}
@@ -451,8 +450,17 @@ function StepPayloads({ row }: { row: CompareRow }) {
   );
 }
 
-function RecordedValue({ label, payload }: { label: string; payload: PayloadRef | undefined }) {
-  const { error, loading, value } = usePayloadValue(payload);
+function RecordedValue({
+  field,
+  label,
+  step,
+}: {
+  field: 'input' | 'output';
+  label: string;
+  step: RunStep;
+}) {
+  const payload = step[field];
+  const { error, loading, value } = useStepValue(step, field);
   return (
     <div className="grid gap-1">
       <h3 className="m-0 text-[11px] uppercase tracking-[0.04em] text-fg-3">{label}</h3>

@@ -16,7 +16,7 @@ import { ActionDialog, JsonField } from './ActionDialog';
 import { formatJson, parseJson } from './jsonText';
 import { forkCommandPrefix, runStepName } from './journalRunsView';
 import { ForkStartHint } from './RunForks';
-import { usePayloadValue } from './usePayloadValue';
+import { useStepValue } from './usePayloadValue';
 
 /**
  * "Fork from here" and "Edit output and fork" for one step (design 3.6): arms a replay run of
@@ -37,7 +37,7 @@ export function ForkDialog({
   step: RunStep;
 }) {
   const queryClient = useQueryClient();
-  const recorded = usePayloadValue(editOutput ? step.output : undefined);
+  const recorded = useStepValue(editOutput ? step : undefined, 'output');
   const [outputText, setOutputText] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const mutation = useMutation({
@@ -94,27 +94,27 @@ export function ForkDialog({
         its recorded result, and nothing goes upstream. Calls after that run live.
       </p>
       {editOutput ? (
-        recorded.error ? (
-          <p className="m-0 text-err">
-            Could not load the output of step {step.seq}: {queryErrorMessage(recorded.error)}
-          </p>
-        ) : (
-          <>
-            {step.output?.truncated ? (
-              <p className="m-0 text-warn">
-                The recorded output is over 8 MiB and the journal kept only its start. Write the
-                whole output.
-              </p>
-            ) : null}
-            <JsonField
-              error={fieldError}
-              label={`Output of step ${step.seq} ${runStepName(step)} (JSON)`}
-              help="The fork serves this output in place of the recorded one, once."
-              value={text}
-              onChange={setOutputText}
-            />
-          </>
-        )
+        <>
+          {recorded.error ? (
+            <p className="m-0 text-err">
+              Could not load the output of step {step.seq}: {queryErrorMessage(recorded.error)}{' '}
+              You can write the whole output yourself.
+            </p>
+          ) : null}
+          {step.output?.truncated ? (
+            <p className="m-0 text-warn">
+              The recorded output is over 8 MiB and the journal kept only its start. Write the
+              whole output.
+            </p>
+          ) : null}
+          <JsonField
+            error={fieldError}
+            label={`Output of step ${step.seq} ${runStepName(step)} (JSON)`}
+            help="The fork serves this output in place of the recorded one, once."
+            value={text}
+            onChange={setOutputText}
+          />
+        </>
       ) : null}
       {laterWrites.length > 0 ? (
         <section

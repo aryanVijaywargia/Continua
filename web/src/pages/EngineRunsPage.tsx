@@ -325,6 +325,7 @@ function EngineRuns() {
 
       {selectedTraceId ? (
         <EngineRunPanel
+          key={selectedTraceId}
           projectId={projectId}
           returnTo={returnTo}
           row={traces.find((trace) => trace.id === selectedTraceId)}
