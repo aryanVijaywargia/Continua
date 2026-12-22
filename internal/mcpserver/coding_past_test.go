@@ -394,3 +394,49 @@ func TestCoding_ProgramNotFound(t *testing.T) {
 	assert.Contains(t, claims[0]["says"], "`tools/protos.sh --pinned` worked soon after it")
 	assert.NotContains(t, claims[0], "last_error", "the answer has it already")
 }
+
+// When no work came back, the answers say it in words. The user cannot see that Continua looked.
+func TestCoding_NoRepeatedWork(t *testing.T) {
+	const prompt = "Update the changelog for the next release"
+	const none = "came back in at least 3 sessions of one agent, on at least 2 days"
+	file := func(daysAgo ...int) string {
+		sessions := make([]*past, len(daysAgo))
+		for i, days := range daysAgo {
+			sessions[i] = pastSession(fmt.Sprint("s", i), shop, days, prompt)
+		}
+		return pastFile(t, sessions...)
+	}
+
+	c := newCodingClient(t, file(4, 4, 4), shop) // One task for three agents.
+	assert.Contains(t, c.ask(t, "coding_overview", map[string]any{"focus": "skills"})["repeated_work"], none)
+	assert.NotContains(t, c.ask(t, "coding_overview", nil), "repeated_work", "only where the user asks for skills")
+	next := c.ask(t, "coding_suggestions", map[string]any{"kind": "repeated"})["next"]
+	assert.Contains(t, next, none)
+	assert.Contains(t, next, "do not make up a suggestion")
+	assert.Contains(t, c.ask(t, "coding_checkup", nil)["repeated_work"], none)
+
+	path := file(6, 5, 4)
+	c = newCodingClient(t, path, shop)
+	assertSilent := func() {
+		t.Helper()
+		for _, days := range []int{30, 2} { // Also when it came back before the period.
+			assert.NotContains(t, c.ask(t, "coding_overview", map[string]any{"focus": "skills", "days": days}), "repeated_work")
+		}
+		assert.NotContains(t, c.ask(t, "coding_checkup", nil), "repeated_work")
+	}
+	assertSilent()
+	found := list(c.ask(t, "coding_suggestions", map[string]any{"kind": "repeated"}), "suggestions")
+	require.Len(t, found, 1)
+
+	// What the user rejected came back all the same.
+	ctx := context.Background()
+	db, err := coding.Open(ctx, path)
+	require.NoError(t, err)
+	id := strings.TrimPrefix(found[0]["id"].(string), "claim_")
+	require.NoError(t, db.Decide(ctx, []string{id}, &coding.Decision{State: coding.DecisionRejected, Reason: "I like to type"}))
+	require.NoError(t, db.Close())
+	assertSilent()
+	answer := c.ask(t, "coding_suggestions", map[string]any{"kind": "repeated"})
+	assert.Empty(t, answer["suggestions"])
+	assert.Contains(t, answer["next"], "Nothing that is still open")
+}

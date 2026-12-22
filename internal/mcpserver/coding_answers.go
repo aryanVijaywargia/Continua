@@ -460,6 +460,8 @@ type overviewAnswer struct {
 	Weeks      []weekCount `json:"weeks,omitempty"`
 	Claims     []claim     `json:"claims"`
 	ClaimTotal int         `json:"claims_total"`
+	// RepeatedWork says that there is none, only with the focus skills.
+	RepeatedWork string `json:"repeated_work,omitempty"`
 	// Checkup is the last check-up, only with the focus all.
 	Checkup    *checkupSeen `json:"last_checkup,omitempty"`
 	NotCovered []string     `json:"not_covered,omitempty"`
@@ -535,10 +537,16 @@ func overview(ctx context.Context, q *question, args json.RawMessage) (answer, e
 	if err != nil {
 		return nil, err
 	}
+	repeated := ""
+	if in.Focus == "skills" {
+		if repeated, err = answers.NoRepeatedWork(ctx, q.db, q.project.ID); err != nil {
+			return nil, err
+		}
+	}
 	claims = answers.Grouped(slices.DeleteFunc(claims, changed))
 	result := &overviewAnswer{
 		Project: q.project.Name, Scope: in.Scope, From: date(filter.From), Done: totalsOf(&o.Total), Claims: []claim{},
-		ClaimTotal: len(claims), NotCovered: o.NotCovered, ReadUpTo: moment(o.ReadUpTo), URL: q.agents, Trust: trust,
+		ClaimTotal: len(claims), RepeatedWork: repeated, NotCovered: o.NotCovered, ReadUpTo: moment(o.ReadUpTo), URL: q.agents, Trust: trust,
 	}
 	if in.Scope == "setup" {
 		result.OtherProjects = len(slices.DeleteFunc(slices.Clone(o.ByProject), func(p answers.Part) bool {
@@ -662,6 +670,12 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 	if err != nil {
 		return nil, err
 	}
+	repeated := ""
+	if in.Kind == string(coding.FindingRepeated) {
+		if repeated, err = answers.NoRepeatedWork(ctx, q.db, q.project.ID); err != nil {
+			return nil, err
+		}
+	}
 	claims = answers.Grouped(slices.DeleteFunc(claims, changed))
 	result := &suggestionsAnswer{
 		Project: q.project.Name, Suggestions: []claim{}, URL: q.agents + "/suggestions", Trust: trust, rest: rest{offset: in.Offset},
@@ -691,7 +705,7 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 	}
 	result.page(len(result.Suggestions), result.Total)
 	if result.Total == 0 {
-		result.Next = "Nothing came back often enough to change something. Say so, and do not make up a suggestion."
+		result.Next = cmp.Or(repeated, "Nothing that is still open came back often enough to change something.") + " Say so, and do not make up a suggestion."
 	}
 	return result, nil
 }

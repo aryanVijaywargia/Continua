@@ -581,3 +581,23 @@ func tokens(bytes int64) string {
 	}
 	return fmt.Sprint(n / 100 * 100)
 }
+
+// NoRepeatedWork says in sentences that no work came back in a project, at any time. Without it an
+// answer shows nothing, and the user cannot know that Continua looked. It is "" when some did,
+// also when the user is done with it.
+func NoRepeatedWork(ctx context.Context, db *coding.DB, project string) (string, error) {
+	settings, err := db.Settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	if settings.HideText {
+		return "Continua cannot say if work repeats, because the user's settings store no text.", nil
+	}
+	findings, err := db.FindingsOf(ctx, &coding.Filter{Projects: []string{project}})
+	if err != nil || slices.ContainsFunc(findings, func(f coding.Finding) bool { return f.Kind == coding.FindingRepeated }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+		return "", err
+	}
+	return fmt.Sprintf("No repeated work found in this project: in the text that is still stored, no request and no row of commands "+
+		"came back in at least %d sessions of one agent, on at least %d days. Short requests, commands that only read, and what only "+
+		"followed a refused command do not count.", coding.RepeatedSessions, coding.RepeatedDays), nil
+}

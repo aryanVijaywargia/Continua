@@ -26,6 +26,10 @@ const (
 	// The other kinds need this many sessions, on this many days.
 	findingSessions = 3
 	findingDays     = 2
+	// RepeatedSessions is in how many sessions work has to come back to be a finding.
+	RepeatedSessions = findingSessions
+	// RepeatedDays is on how many days.
+	RepeatedDays = findingDays
 	// soon is how many shell calls after a failure can have worked instead.
 	soon = 3
 	// moreCommon is how much more common a command has to be soon after the failure than soon
