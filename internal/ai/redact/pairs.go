@@ -64,8 +64,9 @@ func findPairs(p *patterns, text string) [][2]int {
 			end = s.encodedEnd(start, end)
 			head := text[start:min(end, start+maxHead)]
 			_, _, isName := s.assigned(start, end)
-			if isName || urlInside.MatchString(head) || quoted && strings.Contains(head, pemBegin) {
-				continue // No part of an encoded query: the later rules read all of it.
+			isPEM := quoted && strings.Contains(head, pemBegin) || !quoted && strings.HasSuffix(head, pemBegin)
+			if isName || isPEM || urlInside.MatchString(head) || p.placeholder.MatchString(head) {
+				continue // No part of an encoded query: the later rules read all of it, or did.
 			}
 		}
 		at = start
@@ -88,7 +89,7 @@ func findPairs(p *patterns, text string) [][2]int {
 const pemBegin = "-----BEGIN"
 
 // pemHead matches a first line of a PEM block with nothing after it.
-var pemHead = regexp.MustCompile(`^-----BEGIN [A-Z0-9 ]+-----\s*$`)
+var pemHead = regexp.MustCompile(`^-{5}BEGIN [A-Z0-9 ]+-{5}\s*$`)
 
 // urlInside matches a URL with a password after another character than those of a name.
 var urlInside = regexp.MustCompile(`\W[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s/:@"\\]+:[^\s/@"\\]`)

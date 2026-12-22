@@ -130,6 +130,7 @@ var Corpus = []Case{
 	{"PEM block over lines as a name and a value", "- name: TLS_PRIVATE_KEY\n  value: \"" + pem + "\"\n- {name: 'private_key', value: `" + pem + "`}", "- name: TLS_PRIVATE_KEY\n  value: \"[SECRET_1]\"\n- {name: 'private_key', value: `[SECRET_1]`}"},
 	{"PEM block with a wrong indent in a YAML block", "tls_secret: |\n  " + pem + "\nport: 1", "tls_secret: |\n  [SECRET_1]\nport: 1"},
 	{"URL with a comma in the password, after a flag", "run --credentials postgres://ann:pa,hunter2@db/app --password\tredis://:x;hunter3@h", "run --credentials postgres://ann:[SECRET_1]@db/app --password\t[SECRET_2];hunter3@h"},
+	{"PEM block after an encoded sign", "private_key%3D%20" + pem, "private_key%3D%20[SECRET_1]"},
 	{"PEM block in backticks", "password: `" + pem + "`", "password: `[SECRET_1]`"},
 	{"PGP block cut on its line", `{"private_key":"-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2 (Linux)\n\nlQOYBFabcdef0123` + "\nport: 1", `{"private_key":"[SECRET_1]` + "\nport: 1"},
 	{"private key cut on its line", `{"private_key":"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQE` + "\nINFO server started, ann logged in", `{"private_key":"[SECRET_1]` + "\nINFO server started, ann logged in"},
