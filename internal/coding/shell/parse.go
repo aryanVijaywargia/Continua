@@ -43,6 +43,12 @@ type Command struct {
 	pipeline int
 	// writesTo is the file that gets the output.
 	writesTo string
+	// hidesErrors is true when the errors go to a file too.
+	hidesErrors bool
+	// readsFrom is the file that the shell gives as the input.
+	readsFrom string
+	// inline is the script of an interpreter that is in the line itself.
+	inline string
 }
 
 // Line is one command line, as an agent gives it to the shell.
@@ -73,7 +79,10 @@ type place struct {
 	decides, background, feedsPipe, readsPipe bool
 	pipeline                                  int
 	// writesTo is the file that gets the output of a group.
-	writesTo string
+	writesTo    string
+	hidesErrors bool
+	// input is the here-document that the statement reads, and readsFrom the file.
+	input, readsFrom string
 }
 
 // options are the settings of the shell that change which commands decide.
@@ -111,6 +120,14 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 	}
 	if file := p.outputFile(stmt.Redirs); file != "" {
 		at.writesTo = file
+	}
+	at.hidesErrors = p.errorsGoToFile(stmt.Redirs, at)
+	for _, redirect := range stmt.Redirs {
+		if redirect.Hdoc != nil {
+			at.input = p.word(redirect.Hdoc)
+		} else if redirect.Op == syntax.RdrIn {
+			at.readsFrom = p.word(redirect.Word)
+		}
 	}
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.CallExpr:
@@ -194,15 +211,18 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 	}
 	program, args := pythonModule(program, words[1:])
 	p.commands = append(p.commands, Command{
-		Program:    program,
-		Subcommand: subcommandOf(program, args),
-		Args:       args,
-		feedsPipe:  at.feedsPipe && !set.pipefail,
-		readsPipe:  at.readsPipe,
-		decides:    at.decides,
-		background: at.background,
-		pipeline:   at.pipeline,
-		writesTo:   at.writesTo,
+		Program:     program,
+		Subcommand:  subcommandOf(program, args),
+		Args:        args,
+		feedsPipe:   at.feedsPipe && !set.pipefail,
+		readsPipe:   at.readsPipe,
+		decides:     at.decides,
+		background:  at.background,
+		pipeline:    at.pipeline,
+		writesTo:    at.writesTo,
+		hidesErrors: at.hidesErrors,
+		readsFrom:   at.readsFrom,
+		inline:      inlineScript(program, args, at.input),
 	})
 }
 
@@ -216,6 +236,7 @@ func (p *parser) nested(script string, pipefail bool, at place) {
 		if command.writesTo == "" {
 			command.writesTo = at.writesTo
 		}
+		command.hidesErrors = command.hidesErrors || at.hidesErrors
 		if at.feedsPipe || at.readsPipe {
 			command.pipeline = at.pipeline
 			command.feedsPipe = command.feedsPipe || at.feedsPipe
@@ -299,6 +320,36 @@ func (p *parser) outputFile(redirects []*syntax.Redirect) string {
 		}
 	}
 	return ""
+}
+
+// errorsGoToFile follows the redirects from the left: `2>&1` means the place that the output
+// has at that point.
+func (p *parser) errorsGoToFile(redirects []*syntax.Redirect, at place) bool {
+	output, errors := false, at.hidesErrors
+	for _, redirect := range redirects {
+		if redirect.Word == nil {
+			continue
+		}
+		number, target := "", p.word(redirect.Word)
+		if redirect.N != nil {
+			number = redirect.N.Value
+		}
+		switch redirect.Op {
+		case syntax.RdrAll, syntax.AppAll:
+			output, errors = isFile(target), isFile(target)
+		case syntax.RdrOut, syntax.AppOut, syntax.ClbOut:
+			if number == "2" {
+				errors = isFile(target)
+			} else {
+				output = isFile(target)
+			}
+		case syntax.DplOut:
+			if number == "2" && target == "1" {
+				errors = output
+			}
+		}
+	}
+	return errors
 }
 
 // Main is the command that the line is there for: the first one that does more than prepare

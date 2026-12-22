@@ -76,6 +76,7 @@ func TestReader_Marks(t *testing.T) {
 		{name: "stopped", output: "half", fields: `"toolUseResult":{"interrupted":true},`, want: agentlog.Interrupted},
 		{name: "too slow", output: "Command timed out after 2m", isError: true, fields: `"toolUseResult":{"interrupted":true},`, want: agentlog.Failed},
 		{name: "a hook", output: "PreToolUse:Bash hook error: [guard.sh]: no", isError: true, want: agentlog.HookBlocked},
+		{name: "a hook, with a kind", output: "PreToolUse:Bash hook error: [guard.sh]: no", isError: true, fields: `"toolDenialKind":"permission-rule",`, want: agentlog.HookBlocked},
 		{name: "an output that quotes a rule", output: "Permission to use Bash has been denied.", want: agentlog.OK},
 		{name: "a result that is a list", output: "ok", fields: `"toolUseResult":[{"type":"text"}],`, want: agentlog.OK},
 	}

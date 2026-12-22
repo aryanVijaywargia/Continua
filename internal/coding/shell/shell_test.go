@@ -120,6 +120,97 @@ func TestCheck_Structure(t *testing.T) {
 	}
 }
 
+// Agents put a check in one line with other commands. The output counts as that of the check
+// when the others cannot print something like it.
+func TestCheck_OtherCommandsOfTheLine(t *testing.T) {
+	for line, want := range map[string]Verdict{
+		"sed -i 's/a/b/' row.go && go test ./... | tail":                                                  Failed,
+		"sed -n '/FAIL/p' old.log; go test ./... | tail":                                                  Unknown,
+		"perl -0pi -e 's/a/b/' row.go; go test ./... | tail":                                              Failed,
+		"perl -ne 'print' old.log; go test ./... | tail":                                                  Unknown,
+		"./seed > seed.txt 2>&1; go test ./... | tail":                                                    Failed,
+		"./seed > /dev/stderr; go test ./... | tail":                                                      Unknown,
+		"./seed; go test ./... | tail":                                                                    Unknown,
+		"go test ./a > all.txt; ./seed >> all.txt; tail all.txt":                                          Unknown,
+		"python3 - <<'EOF'\np = 'row.go'\nprint('changed', len(p))\nEOF\ngo test ./... | tail":            Failed,
+		"python3 -c 'print(len(\"abc\"))' && go test ./... | tail":                                        Failed,
+		"python3 - <<'EOF'\nprint(open('row.go').read())\nEOF\ngo test ./... | tail":                      Unknown,
+		"python3 - <<'EOF'\nprint(f'{text}')\nEOF\ngo test ./... | tail":                                  Unknown,
+		"python3 - <<'EOF'\nprint('old:', open('old.log').read())\nEOF\ngo test ./... | tail":             Unknown,
+		"python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['x'])\nEOF\ngo test ./... | tail":          Unknown,
+		"python2 -c 'print text'; go test ./... | tail":                                                   Unknown,
+		"python3 seed.py; go test ./... | tail":                                                           Unknown,
+		"node -e 'console.log(\"done\")'; go test ./... | tail":                                           Failed,
+		"node -p 'text'; go test ./... | tail":                                                            Unknown,
+		"cat row.go; go test ./... | tail":                                                                Failed,
+		"head -n 20 row.go table.ts; go test ./... | tail":                                                Failed,
+		"cat row.go old.log; go test ./... | tail":                                                        Unknown,
+		"cat \"$file\"; go test ./... | tail":                                                             Unknown,
+		"cat /tmp/copy.go; go test ./... | tail":                                                          Unknown,
+		"cat <<'EOF'\n--- FAIL: TestA\nEOF\ngo test ./... | tail":                                         Unknown,
+		"grep -rn --include '*.go' FAIL . ; go test ./... | tail":                                         Failed,
+		"grep -c FAIL old.go; go test ./... | tail":                                                       Failed,
+		"grep FAIL notes; go test ./... | tail":                                                           Unknown,
+		"grep -n FAIL old.log; go test ./... | tail":                                                      Failed,
+		"grep -n FAIL old.log | cut -d: -f2-; go test ./... | tail":                                       Unknown,
+		"ls | xargs grep -n FAIL | sed 's/^[^:]*://'; go test ./... | tail":                               Unknown,
+		"grep -n FAIL old.log | head -3; go test ./... | tail":                                            Failed,
+		"cat old.log > a.txt; go test ./... > b.txt 2>&1; cat a.txt b.txt":                                Unknown,
+		"go vet ./... > a.txt 2>&1; go test ./... > b.txt 2>&1; tail -n 5 a.txt b.txt":                    Failed,
+		"node -e \"require('fs/promises').readFile('old.log').then(console.log)\"; go test ./... | tail":  Unknown,
+		"ls *.go | while read f; do gofmt -w $f; done && go test ./... | tail":                            Failed,
+		"ls | while read f; do tail -3 < \"$f\"; done; go test ./... | tail":                              Unknown,
+		"git ls-files '*.go' | xargs sed -i 's/a/b/' && go test ./... | tail":                             Failed,
+		"ls | xargs git add; go test ./... | tail":                                                        Failed,
+		"ls | xargs git show; go test ./... | tail":                                                       Unknown,
+		"ls | xargs go test; go test ./... | tail":                                                        Unknown,
+		"printf x | patch -p1 && go test ./... | tail":                                                    Failed,
+		"ls | perl -pe 's/a/b/'; go test ./... | tail":                                                    Failed,
+		"ls | perl -e 'print <F>'; go test ./... | tail":                                                  Unknown,
+		"ls | perl -pe 's/a/b/' old.log; go test ./... | tail":                                            Unknown,
+		"python3 -c 'from scripts.report import main; main()'; go test ./... | tail":                      Unknown,
+		"python3 -c 'import re, report'; go test ./... | tail":                                            Unknown,
+		"python3 -c 'import re, json as j; j.dump({}, open(\"a.json\", \"w\"))'; go test ./... | tail":    Failed,
+		"node -e \"require('./scripts/report').run()\"; go test ./... | tail":                             Unknown,
+		"node -e \"const fs = require('fs'); fs.rmSync('a'); console.log('gone')\"; go test ./... | tail": Failed,
+		"python3 -c 'print(\"\".join(open(\"a.go\").readlines()))'; go test ./... | tail":                 Unknown,
+		"python3 -c 'print(\"last:\", text)'; go test ./... | tail":                                       Unknown,
+		"python3 -c 'print(\"last: %s\" % text)'; go test ./... | tail":                                   Unknown,
+		"python3 -c 'list(map(print, rows))'; go test ./... | tail":                                       Unknown,
+		"find . -name '*.log' -print0 | xargs -0 cat; go test ./... | tail":                               Unknown,
+		"find . -name '*.log' | xargs rm; go test ./... | tail":                                           Failed,
+		"find logs | while read f; do cat \"$f\"; done; go test ./... | tail":                             Unknown,
+		"cat report.py | python3; go test ./... | tail":                                                   Unknown,
+		"cat run.go | sh; go test ./... | tail":                                                           Unknown,
+		"ls | grep -v old | head -n 3; go test ./... | tail":                                              Failed,
+		"ls | grep -v old notes; go test ./... | tail":                                                    Unknown,
+		"./seed > seed.txt; go test ./... | tail":                                                         Unknown,
+		"./seed 2>&1 > seed.txt; go test ./... | tail":                                                    Unknown,
+		"./seed &> seed.txt; go test ./... | tail":                                                        Failed,
+		"./seed > /dev/null 2>&1; go test ./... | tail":                                                   Failed,
+		"(./seed; ./sow) > seed.txt 2>&1; go test ./... | tail":                                           Failed,
+		"./seed > >(tee seed.txt) 2>&1; go test ./... | tail":                                             Unknown,
+		"./seed > ./all.txt 2>&1; go test ./... >> all.txt; cat all.txt":                                  Unknown,
+		"./seed > $A 2>&1; go test ./... >> $B; cat $B":                                                   Unknown,
+		"./seed > a.txt 2>&1; go test ./... > b.txt; cat b.txt":                                           Failed,
+		"sed -n '/x/p' old.log > all.txt; go test ./... >> all.txt; cat all.txt":                          Unknown,
+		"cat old.log > copy.log; go test ./... | tail":                                                    Failed,
+		"sed -n 1,60p row_test.go; go test ./... | tail":                                                  Unknown,
+		"cat testdata/row.go; go test ./... | tail":                                                       Unknown,
+		"cat output.html; go test ./... | tail":                                                           Unknown,
+		"tail -n 5 row.go; go test ./... | tail":                                                          Failed,
+		"sed -n -e 1,5p row.go; go test ./... | tail":                                                     Failed,
+		"sed -n -e 1,5p old; go test ./... | tail":                                                        Unknown,
+		"find . -name '*.go'; go test ./... | tail":                                                       Failed,
+		"find . -name old -exec cat {} +; go test ./... | tail":                                           Unknown,
+	} {
+		check := Parse(line).Check(Result{Output: goFailed})
+		if assert.NotNil(t, check, line) {
+			assert.Equal(t, want, check.Verdict, line)
+		}
+	}
+}
+
 func TestCheck_Tools(t *testing.T) {
 	tests := []struct {
 		line, tool string
@@ -168,11 +259,12 @@ func TestCheck_Tools(t *testing.T) {
 		})
 	}
 	for line, output := range map[string]string{
-		"npx eslint src":          "✖ 1 problem (0 errors, 1 warning)",
-		"ruff check --fix":        "Found 3 errors (3 fixed, 0 remaining).",
-		"npx tsc --noEmit":        "",
-		"go build ./...":          "go: downloading example.com/quill v1.2.0",
-		"pytest | grep -c passed": "8",
+		"npx eslint src":                      "✖ 1 problem (0 errors, 1 warning)",
+		"ruff check --fix":                    "Found 3 errors (3 fixed, 0 remaining).",
+		"npx tsc --noEmit":                    "",
+		"grep -rn 'TS' src; npx tsc --noEmit": "src/row.ts:12:const line = 'src/a.ts(18,7): error TS2322: Type';",
+		"go build ./...":                      "go: downloading example.com/quill v1.2.0",
+		"pytest | grep -c passed":             "8",
 	} {
 		got := Parse(line).Check(Result{Output: output})
 		if assert.NotNil(t, got, line) {
@@ -190,6 +282,16 @@ func TestCheck_Tools(t *testing.T) {
 		got := Parse(test.line).Check(Result{Output: test.output})
 		if assert.NotNil(t, got, test.line) {
 			assert.Equal(t, [2]string{test.tool, string(Passed)}, [2]string{got.Tool, string(got.Verdict)}, test.line)
+		}
+	}
+	for line, output := range map[string]string{
+		"npx tsc --noEmit | grep -n 'error TS'": "12:src/a.ts(18,7): error TS2322: Type",
+		"yarn typecheck":                        "[@acme/web]: src/a.ts(18,7): error TS2322: Type",
+		"grep -n row a.go; go vet ./...":        "7:row := 1\na.go:12:2: unreachable code",
+	} {
+		check := Parse(line).Check(Result{Output: output})
+		if assert.NotNil(t, check, line) {
+			assert.Equal(t, Failed, check.Verdict, line)
 		}
 	}
 	assert.Nil(t, Parse("npm run check").Check(Result{Output: "port 4000 is in use", Marked: true}))

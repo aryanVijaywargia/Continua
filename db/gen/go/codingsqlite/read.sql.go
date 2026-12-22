@@ -370,7 +370,7 @@ SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessi
        repositories.name AS repository_name,
        repositories.path AS repository_path,
        CAST(coalesce(title.text, (
-           SELECT substr(texts.text, 1, 500) FROM requests
+           SELECT substr(texts.text, 1, 2000) FROM requests
            JOIN messages ON messages.id = requests.message
            JOIN texts ON texts.source = requests.source AND texts.role = 'prompt' AND texts.n = requests.number
            WHERE requests.source = main.id
@@ -595,13 +595,22 @@ func (q *Queries) ListSubagentRows(ctx context.Context, session int64) ([]ListSu
 const listSubagentStarts = `-- name: ListSubagentStarts :many
 SELECT sources.id, steps.source AS parent_source, steps.seq AS parent_seq, steps.request AS parent_request
 FROM sources
-JOIN sources AS parent ON parent.session = sources.session AND parent.id <> sources.id
-JOIN steps ON steps.source = parent.id AND (
-    steps.source_id = sources.started_by
-    OR (sources.started_by IS NULL AND steps.started_subagent = sources.subagent_id))
+CROSS JOIN steps ON steps.source_id = sources.started_by
+JOIN sources AS parent ON parent.id = steps.source AND parent.session = sources.session AND parent.id <> sources.id
 JOIN messages ON messages.id = steps.message
 LEFT JOIN sources AS owner ON owner.id = messages.counted_in
-WHERE sources.session = ? AND sources.subagent_id <> '' AND (owner.id IS NULL OR owner.session <> sources.session)
+WHERE sources.session = ?1 AND sources.subagent_id <> ''
+  AND (owner.id IS NULL OR owner.session <> sources.session)
+UNION ALL
+SELECT sources.id, steps.source, steps.seq, steps.request
+FROM sources AS parent
+CROSS JOIN steps ON steps.source = parent.id AND steps.started_subagent IS NOT NULL
+JOIN sources ON sources.session = parent.session AND sources.subagent_id = steps.started_subagent
+    AND sources.subagent_id <> '' AND sources.started_by IS NULL AND sources.id <> parent.id
+JOIN messages ON messages.id = steps.message
+LEFT JOIN sources AS owner ON owner.id = messages.counted_in
+WHERE parent.session = ?1
+  AND (owner.id IS NULL OR owner.session <> sources.session)
 `
 
 type ListSubagentStartsRow struct {
@@ -613,7 +622,9 @@ type ListSubagentStartsRow struct {
 
 // The step that started each subagent. In old versions only the result of the call names the
 // subagent. A subagent that starts with a copy of its parent has the step too, and did not
-// start itself or another one with it.
+// start itself or another one with it. The two ways to find the step are two queries, because
+// one with OR reads every step of the session for each subagent. CROSS JOIN keeps the order
+// of the tables.
 func (q *Queries) ListSubagentStarts(ctx context.Context, session int64) ([]ListSubagentStartsRow, error) {
 	rows, err := q.query(ctx, q.listSubagentStartsStmt, listSubagentStarts, session)
 	if err != nil {

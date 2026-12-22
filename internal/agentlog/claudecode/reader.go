@@ -577,14 +577,15 @@ func markOf(rec *record, isError, interrupted bool, output string) agentlog.Mark
 	switch {
 	case rec.ToolDenialKind == "interrupted", strings.HasPrefix(output, "[Request interrupted by user"):
 		return agentlog.Interrupted
+	// The agent gives such a call the same kind as one that a rule of the user refused.
+	case isError && strings.HasPrefix(output, "PreToolUse:") && strings.Contains(output, "hook error"):
+		return agentlog.HookBlocked
 	case rec.ToolDenialKind != "":
 		return agentlog.Denied
 	case !isError && interrupted:
 		return agentlog.Interrupted
 	case !isError:
 		return agentlog.OK
-	case strings.HasPrefix(output, "PreToolUse:") && strings.Contains(output, "hook error"):
-		return agentlog.HookBlocked
 	case textOf(rec.ToolUseResult) == "User rejected tool use",
 		strings.HasPrefix(output, "The user doesn't want to proceed with this tool use"),
 		strings.HasPrefix(output, "Permission to use ") && strings.Contains(output, "has been denied"),

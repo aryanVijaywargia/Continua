@@ -2,6 +2,7 @@ package coding
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -36,6 +37,9 @@ func clean(role agentlog.Role, text string) cleanText {
 	text = strings.ToValidUTF8(text, "\uFFFD")
 	switch role {
 	case agentlog.Title, agentlog.StepTitle:
+		if role == agentlog.Title {
+			text = insideTags(text)
+		}
 		// The first line with something in it; the rest is no part of a title.
 		line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 		c := maskAndCut(line, dataLimit)
@@ -45,6 +49,36 @@ func clean(role agentlog.Role, text string) cleanText {
 		return maskAndCut(text, proseLimit)
 	default:
 		return maskAndCut(text, dataLimit)
+	}
+}
+
+// aboutTag is the size from which a text is about more than the tag at its start.
+const aboutTag = 1000
+
+var openingTag = regexp.MustCompile(`^<([A-Za-z][\w:.-]*)(\s[^<>]*)?>`)
+
+// insideTags returns the text in the first tag that has some. Programs that start an agent put
+// their prompt between tags such as `<task>`, and those say nothing in a title. A short text
+// that starts with a tag and does not close it is about the tag, and stays as it is. The end
+// of a long one can be cut.
+func insideTags(text string) string {
+	for {
+		text = strings.TrimSpace(text)
+		tag := openingTag.FindStringSubmatch(text)
+		if tag == nil {
+			return text
+		}
+		inside, after, closed := strings.Cut(text[len(tag[0]):], "</"+tag[1]+">")
+		switch {
+		case !closed && len(inside) < aboutTag:
+			return text
+		case strings.TrimSpace(inside) != "":
+			text = inside
+		case strings.TrimSpace(after) != "":
+			text = after
+		default:
+			return text
+		}
 	}
 }
 

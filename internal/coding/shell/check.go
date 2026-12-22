@@ -8,7 +8,7 @@ import (
 
 // CheckVersion changes when Check can give another answer for the same command. Counts of
 // two versions cannot be compared.
-const CheckVersion = 1
+const CheckVersion = 2
 
 // Verdict is what the output of a check shows.
 type Verdict string
@@ -245,7 +245,7 @@ func (l *Line) Check(result Result) *Check {
 	var last, failed *Check
 	for i := range l.Commands {
 		command := &l.Commands[i]
-		known, text := toolOf(command, output)
+		known, text := toolOf(command, l.withoutNumbered(command, output))
 		if known == nil {
 			continue
 		}
@@ -320,43 +320,47 @@ func (t *tool) failure(output string) string {
 // the check, or another command of the line prints text that this package does not know.
 func (l *Line) hidesOutput(check *Command) bool {
 	return check.background || slices.ContainsFunc(l.Commands, func(c Command) bool {
-		if c.pipeline == check.pipeline || c.readsPipe || c.isQuiet() {
+		if c.pipeline == check.pipeline || c.writesElsewhere(check) || c.isQuiet() && !l.losesNumbers(&c) {
 			return false
 		}
-		return !readsFileOf(&c, check)
+		return !l.readsFileOf(&c, check)
 	})
 }
 
-// readsFileOf is true for a command that shows the file with the output of the check.
-func readsFileOf(c, check *Command) bool {
-	return check.writesTo != "" && slices.Contains(c.Args, check.writesTo)
+// losesNumbers is true when a later command of the pipeline can cut the numbers of `grep -n`
+// from its lines. Then they look like the lines of the file.
+func (l *Line) losesNumbers(grep *Command) bool {
+	return grep.numbersLines() && slices.ContainsFunc(l.Commands, func(c Command) bool {
+		return c.pipeline == grep.pipeline && slices.Contains([]string{"awk", "cut", "jq", "perl", "sed", "tr"}, c.Program)
+	})
 }
 
-var (
-	quietPrograms = []string{
-		"chmod", "cp", "date", "echo", "git", "gofmt", "kill", "ln", "ls", "mkdir", "mv", "pip", "pkill",
-		"printf", "pwd", "rm", "touch", "wc", "which",
-	}
-	quietSubcommands = []string{"clean", "ci", "download", "fetch", "generate", "i", "install", "mod", "sync", "tidy"}
-)
+// numberedLine is a line of `grep -n`, and not the place of an error with a line and a column.
+var numberedLine = regexp.MustCompile(`(?m)^([^\s:]+:)?\d+[:-]([^\d\n].*)?$`)
 
-// isQuiet is true for a command that prints nothing that can be taken for the output of a
-// check, and for a check itself.
-func (c *Command) isQuiet() bool {
-	if c.Program == "git" {
-		return !slices.Contains([]string{"diff", "grep", "log", "show"}, c.Subcommand) ||
-			slices.Contains(c.Args, "--stat") || slices.Contains(c.Args, "--oneline")
+// withoutNumbered removes the lines of another `grep -n`: they can be from an old log.
+func (l *Line) withoutNumbered(check *Command, output string) string {
+	if slices.ContainsFunc(l.Commands, func(c Command) bool { return c.pipeline != check.pipeline && c.numbersLines() }) {
+		return numberedLine.ReplaceAllString(output, "")
 	}
-	script := c.script()
-	return c.prepares() || slices.Contains(quietPrograms, c.Program) || directTool(c) != nil ||
-		slices.Contains(quietSubcommands, c.Subcommand) ||
-		script != "" && (checkScript.MatchString(script) || quietScript.MatchString(script))
+	return output
+}
+
+// readsFileOf is true for a command that shows the file with the output of the check, and no
+// file but those of checks.
+func (l *Line) readsFileOf(c, check *Command) bool {
+	files := c.files()
+	return check.writesTo != "" && slices.Contains(files, check.writesTo) && !slices.ContainsFunc(files, func(file string) bool {
+		return !slices.ContainsFunc(l.Commands, func(writer Command) bool {
+			return writer.writesTo == file && directTool(&writer) != nil
+		}) && file != check.writesTo
+	})
 }
 
 // showsEnd is true when the end of the output of the check, which says how it went, is there.
 func (l *Line) showsEnd(check *Command) bool {
 	return !slices.ContainsFunc(l.Commands, func(c Command) bool {
-		reads := c.pipeline == check.pipeline && c.readsPipe || readsFileOf(&c, check)
+		reads := c.pipeline == check.pipeline && c.readsPipe || l.readsFileOf(&c, check)
 		return reads && !slices.Contains([]string{"cat", "tail", "tee"}, c.Program)
 	})
 }
