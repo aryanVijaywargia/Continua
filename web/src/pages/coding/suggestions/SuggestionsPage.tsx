@@ -32,6 +32,7 @@ import {
   findingPath,
   findingTitle,
   plainSentence,
+  PATHS,
   plural,
   proofPath,
   sinceChangeText,
@@ -85,8 +86,11 @@ export function SuggestionsPage() {
           </span>
           <PlannedAction>Full access</PlannedAction>
           <span className="min-w-0 flex-[1_1_300px] text-[13px] leading-[1.45] text-fg-2">
-            Today you make the change yourself, from a draft. Later you say yes here or in your
-            coding agent.
+            Today you make the change yourself, from a draft, or ask your{' '}
+            <Link to={PATHS.connect} className={TEXT_LINK}>
+              connected agent
+            </Link>{' '}
+            to make it. Later you say yes here.
           </span>
         </div>
         {failed?.error ? (

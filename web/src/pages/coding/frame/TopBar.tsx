@@ -9,7 +9,8 @@ import { AGENT_MARKS, AGENT_NAMES, PATHS } from '../words';
 const ALL_AGENTS = 'all';
 /** What comes back does so over weeks, so these pages look at all the time. */
 const ALL_TIME = [PATHS.suggestions, PATHS.evals];
-const NO_TIME = [PATHS.connect, PATHS.settings];
+/** No number on these pages is about the chosen projects, period or agent. */
+const NO_FILTERS = [PATHS.connect, PATHS.settings];
 
 /** Says what every number on the page is about, and changes it. */
 export function TopBar() {
@@ -19,6 +20,8 @@ export function TopBar() {
   const scopeName = useScopeName();
   const agents = (useCodingFacets().data?.agents ?? []).map(({ value }) => value as CodingAgentId);
 
+  if (NO_FILTERS.some(isHere)) return null;
+
   return (
     <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-b border-line bg-ground px-4 py-2.5 md:px-8">
       <p className="m-0 mr-auto min-w-0 text-fg-2">
@@ -26,7 +29,7 @@ export function TopBar() {
       </p>
       {ALL_TIME.some(isHere) ? (
         <p className="m-0 font-semibold text-fg-2">All time</p>
-      ) : NO_TIME.some(isHere) ? null : (
+      ) : (
         <Segmented
           label="Period"
           value={period}

@@ -133,6 +133,13 @@ describe('Home', () => {
     expect(screen.queryByText(/Gemini CLI too/)).not.toBeInTheDocument();
   });
 
+  it('says that Continua reads only some projects', async () => {
+    open('/agents', createSampleApi({ onlyProjects: ['harbor-api'] }));
+    expect(
+      await screen.findByRole('link', { name: 'Continua reads only some projects of Claude Code' })
+    ).toBeInTheDocument();
+  });
+
   it('counts the chosen time and compares it with the time before', async () => {
     keepView({ advanced: false, period: '7d' });
     const { user } = open('/agents');
@@ -1207,10 +1214,22 @@ describe('the other pages', () => {
     );
   });
 
-  it('marks what is not built yet, with nothing to click', async () => {
-    open(PATHS.connect);
-    expect(await screen.findByText('This is not built yet.')).toBeInTheDocument();
-    expect(within(screen.getByRole('main')).queryByRole('button')).not.toBeInTheDocument();
+  it('has the command for each agent, and says that Continua does not ask again', async () => {
+    const { user } = open(PATHS.connect);
+    expect(await screen.findByText(/^claude mcp add --scope user/)).toHaveTextContent(
+      /-- continua mcp serve --tools coding/
+    );
+    expect(screen.getByText('/mcp__continua__check_up')).toBeInTheDocument();
+    expect(await screen.findByText(/so it does not ask again/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Codex' }));
+    expect(screen.getByText(/^codex mcp add continua -- continua mcp serve/)).toBeInTheDocument();
+    expect(screen.queryByText(/mcp__continua__/)).not.toBeInTheDocument();
+  });
+
+  it('says that Continua asks first, when it may read only some projects', async () => {
+    open(PATHS.connect, createSampleApi({ onlyProjects: ['harbor-api'] }));
+    expect(await screen.findByRole('heading', { name: 'Say yes or no' })).toBeInTheDocument();
+    expect(screen.getByText(/Without your yes it reads nothing/)).toBeInTheDocument();
   });
 
   it('says what no page has', async () => {
