@@ -194,10 +194,14 @@ func (r *Redactor) redactText(text string) string {
 	}
 	apply(p.first)
 	if hasAny(folded, keyWords) {
-		text = r.replace(text, secret, p.forms.find(p, maskEscapes(text)))
 		text = r.replace(text, secret, findPairs(p, maskEscapes(text)))
 	}
 	apply(p.rest)
+	if hasAny(folded, keyWords) {
+		// Last: a form knows only where a value starts. Before the other rules it would cut off
+		// the start of a key, of a URL or of KEY="...", which they need to find the rest.
+		text = r.replace(text, secret, p.forms.find(p, maskEscapes(text)))
+	}
 	return text
 }
 

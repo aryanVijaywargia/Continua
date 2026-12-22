@@ -83,7 +83,8 @@ func spanLevel(attrs map[string]any) *string {
 // whose keys are those of Langfuse or of the response of the model provider. The LangChain
 // handler of Langfuse takes the cached and the reasoning tokens out of input and output, into
 // keys such as input_cache_read and output_reasoning. They are added here, as every other
-// source counts them.
+// source counts them. Those of Anthropic, such as cache_read_input_tokens, are no part of
+// input either.
 func langfuseUsage(attrs map[string]any) (input, output, total *int64) {
 	details := jsonObjectAttr(attrs, attrLangfuseUsage)
 	input = tokenCount(details, "input", "input_tokens", "prompt_tokens")
@@ -92,7 +93,7 @@ func langfuseUsage(attrs map[string]any) (input, output, total *int64) {
 	if input != nil && output != nil && total != nil && *input+*output == *total {
 		return input, output, total
 	}
-	return addParts(details, "input", input, "input_", "cached_modality_"), addParts(details, "output", output, "output_"), total
+	return addParts(details, "input", input, "input_", "cached_modality_", "cache_read_input", "cache_creation_input"), addParts(details, "output", output, "output_"), total
 }
 
 // addParts adds the parts of the count under key to it: the counts whose keys start with one

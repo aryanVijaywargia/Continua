@@ -15,6 +15,8 @@ type Case struct {
 	Want string
 }
 
+const pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQE\nAASCBKcwggSjAgEA\n-----END PRIVATE KEY-----"
+
 // Corpus has a case of each kind of secret. The placeholders count from 1.
 var Corpus = []Case{
 	{"Anthropic key", "key sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx-yz012345 here", "key [SECRET_1] here"},
@@ -120,6 +122,14 @@ var Corpus = []Case{
 	{"flag with a slash", "aws --secret-access-key /bPx/RfiCYEXAMPLEKEY1", "aws --secret-access-key [SECRET_1]"},
 	{"pairs of tokens", `[["X-Api-Key","tok_8f2a9c3b1d"],["X-Api-Key","abcdefghijklmnopqrstuvwx"]]`, `[["X-Api-Key","[SECRET_1]"],["X-Api-Key","[SECRET_2]"]]`},
 	{"secrets with a dollar", `[('password', '$2b$12$abcdefgh'), {'name': 'DB_PASSWORD', 'value': '$ecret123'}]`, `[('password', '[SECRET_1]'), {'name': 'DB_PASSWORD', 'value': '[SECRET_2]'}]`},
+	{"NAME=\"...\" after a flag", "docker build --secret DB_PWD=\"hunter2 x\" --secret id=\"npmrc\" --secret other='hunter3' .", "docker build --secret DB_PWD=\"[SECRET_1]\" --secret id=\"npmrc\" --secret other='[SECRET_2]' ."},
+	{"NAME=\"...\" on the line after a flag", "Flags: --api-key\nS3_SECRET_KEY='hunter2x9y8'", "Flags: --api-key\nS3_SECRET_KEY='[SECRET_1]'"},
+	{"padding before the quote of a string", `log "--password aHVudGVyMg=" "b"`, `log "--password [SECRET_1]" "b"`},
+	{"words with an email after a flag", `app --password "hunter2 ann@a.dev"`, `app --password "[SECRET_1]"`},
+	{"PEM block over lines in a .env file", "PRIVATE_KEY=\"" + pem + "\"\nTLS_PRIVATE_KEY=" + pem + "x\nPORT=1", "PRIVATE_KEY=\"[SECRET_1]\"\nTLS_PRIVATE_KEY=[SECRET_1]x\nPORT=1"},
+	{"PEM block over lines as a name and a value", "- name: TLS_PRIVATE_KEY\n  value: \"" + pem + "\"\n- {name: 'private_key', value: `" + pem + "`}", "- name: TLS_PRIVATE_KEY\n  value: \"[SECRET_1]\"\n- {name: 'private_key', value: `[SECRET_1]`}"},
+	{"PEM block with a wrong indent in a YAML block", "tls_secret: |\n  " + pem + "\nport: 1", "tls_secret: |\n  [SECRET_1]\nport: 1"},
+	{"URL with a comma in the password, after a flag", "run --credentials postgres://ann:pa,hunter2@db/app --password\tredis://:x;hunter3@h", "run --credentials postgres://ann:[SECRET_1]@db/app --password\t[SECRET_2];hunter3@h"},
 	{"cut GitHub token", "ghp_Ab3dEf6hIj9kLm2nOp...[truncated]", "[SECRET_1]...[truncated]"},
 }
 

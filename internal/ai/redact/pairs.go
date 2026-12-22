@@ -43,7 +43,11 @@ func findPairs(p *patterns, text string) [][2]int {
 		}
 		if start, end, ok := s.block(at); ok {
 			// A block that is no secret can hold keys, such as the file under config-secret: |
-			if p.isSecret(c, text[start:end]) {
+			// A PEM block with another indent goes on after the YAML block: leave it to its rule.
+			if i := strings.LastIndex(text[start:end], pemBegin); i > strings.LastIndex(text[start:end], "-----END") {
+				end = start + i
+			}
+			if p.isSecret(c, text[start:end]) && strings.ContainsFunc(text[start:end], func(r rune) bool { return !isPunct(r) }) {
 				s.found = append(s.found, [2]int{start, end})
 				at = end
 			}
@@ -57,9 +61,17 @@ func findPairs(p *patterns, text string) [][2]int {
 		}
 		start, end, quoted := s.value(at)
 		if sign[0] == '%' {
+			value, after := text[start:end], text[end:min(end+1, len(text))]
+			if quoted && after == "\n" || strings.Contains(value, "://") ||
+				strings.IndexAny(after, `\"'`) == 0 && p.forms.assigned.MatchString(value) {
+				continue // No part of an encoded query: the later rules read all of it.
+			}
 			end = s.encodedEnd(start, end)
 		}
 		at = start
+		if s.opensPEM(start, end) {
+			continue // The rule for PEM blocks reads all its lines.
+		}
 		if end < len(text) && text[end] == ' ' && p.startsRedacted(text[end+1:]) {
 			continue // The scheme of an Authorization header.
 		}
@@ -71,6 +83,15 @@ func findPairs(p *patterns, text string) [][2]int {
 	}
 	// A key inside a list finds its value for the second time.
 	return apart(s.found)
+}
+
+const pemBegin = "-----BEGIN"
+
+// opensPEM reports whether the value from start to end is only the start of a PEM block with
+// more lines.
+func (s *pairs) opensPEM(start, end int) bool {
+	value := strings.TrimLeft(s.text[start:min(end, start+maxHead)], " `(")
+	return value == pemBegin || strings.HasPrefix(value, pemBegin) && end < len(s.text) && s.text[end] == '\n'
 }
 
 // apart sorts found and removes each position that overlaps the one before it.

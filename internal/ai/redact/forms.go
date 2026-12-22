@@ -20,6 +20,8 @@ type forms struct {
 	metavar *regexp.Regexp
 	// variable matches a variable that a shell or Kubernetes reads in quotes too.
 	variable *regexp.Regexp
+	// assigned matches a name and its sign, before a value in quotes.
+	assigned *regexp.Regexp
 	// listed matches the end of a text before a list of names, such as "required": in a schema.
 	listed *regexp.Regexp
 	// nameOf and valueOf match the keys of an object that is a name and a value.
@@ -35,12 +37,14 @@ func compileForms() forms {
 		pair:      regexp.MustCompile(`(?i)[(\[]\s*` + open + key + closed + `\s*,\s*`),
 		flagAlone: regexp.MustCompile(`^--[\w.\-]+$`),
 		about:     regexp.MustCompile(`_(?:file|path|name|id|stdin|env|var|arn|dir|store|manager|type|policy|length|url|fd|command|cmd)$|^(?:no|ask|use)_`),
-		where:     regexp.MustCompile(`^(?:(?:~|\.\.?)/|/(?:app|certs|data|dev|etc|home|keys|mnt|opt|private|proc|root|run|secrets|srv|tmp|usr|Users|var|workspace)/|(?:id|type)=)`),
-		metavar:   regexp.MustCompile(`^(?:[(\[]\D*$|(?:[A-Z]+[_\-])*(?:CREDENTIALS|FILE|ID|KEY|NAME|PASS|PASSWORD|PATH|SECRET|STR|STRING|TEXT|TOKEN|VALUE|VAR)\W*$)`),
-		variable:  regexp.MustCompile(`^\$(?:[A-Z_][A-Z0-9_]*$|[({])`),
-		listed:    regexp.MustCompile(`(?:` + strings.Join(listKeys, "|") + `)\\*["']?\s*[:=]\s*$`),
-		nameOf:    regexp.MustCompile(`(?i)^(?:name|key)$`),
-		valueOf:   regexp.MustCompile(`(?i)^value$`),
+		where: regexp.MustCompile(`^(?:(?:~|\.\.?)/|/(?:app|certs|config|data|dev|etc|home|keys|mnt|opt|private|proc|root|run|secrets|srv|tmp|usr|Users|var|workspace)/|` +
+			`/[\w.\-/]+\.(?:cfg|conf|crt|env|ini|json|key|pem|toml|txt|ya?ml)$|(?:id|type)=)`),
+		metavar:  regexp.MustCompile(`^(?:[(\[]\D*$|(?:[A-Z]+[_\-])*(?:ARG|CREDENTIALS|FILE|ID|KEY|NAME|PASS|PASSWORD|PATH|PW|PWD|SECRET|STR|STRING|TEXT|TOKEN|VALUE|VAR)\W*$)`),
+		variable: regexp.MustCompile(`^\$(?:[A-Z_][A-Z0-9_]*$|[({])`),
+		listed:   regexp.MustCompile(`(?:` + strings.Join(listKeys, "|") + `)\\*["']?\s*[:=]\s*$`),
+		assigned: regexp.MustCompile("^[`(]*[A-Za-z_][\\w.\\-]*[=:]$"),
+		nameOf:   regexp.MustCompile(`(?i)^(?:name|key)$`),
+		valueOf:  regexp.MustCompile(`(?i)^value$`),
 	}
 }
 
@@ -62,10 +66,26 @@ func (f *forms) find(p *patterns, text string) [][2]int {
 			if !quoted && isScheme(text[start:end]) && end < len(text) && text[end] == ' ' {
 				start, end, quoted = s.value(end + 1) // Authorization, and then Bearer and the token.
 			}
+			if !quoted && f.assigned.MatchString(text[start:end]) && !f.where.MatchString(text[start:end]) {
+				// --secret NAME="...", and not the quote that closes a string: "--secret Zm9v="
+				from, to, ok := s.quoted(end)
+				if ok && from < to && strings.IndexByte(" \t\r\n\f,;:)]}", text[from]) < 0 {
+					start, end, quoted = from, to, true
+				}
+			}
+			value, key := text[start:end], text[at[2]:at[3]]
+			head := value[:min(len(value), maxHead)]
+			if s.opensPEM(start, end) || p.holdsRedacted(head) {
+				continue
+			}
+			if !strings.HasSuffix(normalKey(key), "authorization") {
+				// Only there the text before a placeholder is no secret, but a scheme.
+				value = p.placeholder.ReplaceAllString(head, "redacted1") + value[len(head):]
+			}
+			isVariable := f.variable.MatchString(head) || strings.HasPrefix(head, "$") && normalKey(head[1:]) == normalKey(key)
 			if isSecret(&match{
-				before: text[:at[0]], key: text[at[2]:at[3]], between: text[at[3]:at[1]],
-				value: text[start:end], after: text[end:],
-				quoted: quoted && !f.variable.MatchString(text[start:min(end, start+maxHead)]),
+				before: text[:at[0]], key: key, between: text[at[3]:at[1]],
+				value: value, after: text[end:], quoted: quoted && !isVariable,
 			}) {
 				found = append(found, [2]int{start, end})
 			}
@@ -79,7 +99,7 @@ func (f *forms) find(p *patterns, text string) [][2]int {
 			return true
 		case strings.Contains(m.between, ","):
 			return false // A list in code: "--password", pw.
-		case strings.ContainsAny(m.between, "\n\f") && !strings.ContainsAny(m.value[:min(len(m.value), maxHead)], digits):
+		case strings.ContainsAny(m.between, "\n\f") && (len(m.value) < 6 || !strings.ContainsAny(m.value[:min(len(m.value), maxHead)], digits)):
 			return false // The next line of a text.
 		}
 		return !p.isCode(m.key, m.value) && !f.metavar.MatchString(m.value[:min(len(m.value), maxHead)])
@@ -91,7 +111,7 @@ func (f *forms) find(p *patterns, text string) [][2]int {
 		// Go code: {name: "secret", value: applicationSecret}.
 		head := m.value[:min(len(m.value), maxHead)]
 		isField := strings.Contains(m.between, ",") && strings.ContainsAny(m.between[:1], `\"'`) &&
-			p.path.MatchString(strings.TrimRight(head, ")]}")) && !strings.ContainsAny(head, digits)
+			p.path.MatchString(strings.TrimRight(head, ")]}.`")) && !strings.ContainsAny(head, digits)
 		return m.quoted || !isField && !p.isCode(m.key, m.value)
 	})
 	each(f.pair, func(m *match) bool {
@@ -100,6 +120,17 @@ func (f *forms) find(p *patterns, text string) [][2]int {
 			!f.listed.MatchString(m.before[max(0, len(m.before)-maxHead):])
 	})
 	return apart(found)
+}
+
+// holdsRedacted reports whether another rule found the secret in value: the value is a
+// placeholder, or one stands after a name or in a URL.
+func (p *patterns) holdsRedacted(value string) bool {
+	at := p.placeholder.FindStringIndex(value)
+	if at == nil {
+		return false
+	}
+	before := strings.TrimLeft(value[:at[0]], "`(<")
+	return before == "" || strings.HasSuffix(before, "=") || strings.Contains(before, "://")
 }
 
 // isScheme reports whether value is a scheme that stands before the token in the value of an
@@ -126,7 +157,7 @@ func (p *patterns) classOfName(key string) class {
 func (p *patterns) isFlagSecret(key, value string) bool {
 	switch strings.ToLower(value) {
 	case "is", "to", "or", "and", "for", "in", "with", "if", "as", "was", "are", "can", "must", "will", "instead",
-		"when", "from", "by", "on", "at", "be", "not", "via", "without", "which", "that", "then", "you", "force",
+		"it", "a", "an", "the", "this", "should", "has", "may", "takes", "arg", "args", "when", "from", "by", "on", "at", "be", "not", "via", "without", "which", "that", "then", "you", "force",
 		"flag", "flags", "option", "options", "argument", "value", "requires", "required", "optional":
 		return false
 	}
@@ -143,8 +174,8 @@ func (p *patterns) isPairSecret(key, value string) bool {
 	return c >= authTokenKey && p.isSecret(c, value) && (p.isSecret(tokenKey, token) && !isName || strings.Contains(value, "="))
 }
 
-// columnName matches a name of short words, such as s3_bucket or line_2.
-var columnName = regexp.MustCompile(`^[a-z]{1,12}\d?(?:_(?:[a-z]{1,12}\d?|\d))+$`)
+// columnName matches a name of short words, such as s3_bucket, line_2 or emailVerified.
+var columnName = regexp.MustCompile(`^(?:[a-z]{1,12}\d?(?:_(?:[a-z]{1,12}\d?|\d))+|[a-z]{2,14}(?:[A-Z][a-z]{2,14})+)$`)
 
 // blockHead matches the start of a block of text in YAML, up to its first line, and the
 // indent of that line. A form feed is an escaped line break.
