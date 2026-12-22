@@ -1,5 +1,5 @@
 -- name: ListCommandRuns :many
--- The shell commands without inherited ones, in the order in which each agent ran them.
+-- The shell commands of these sessions without inherited ones, in the order in which each agent ran them.
 SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.request, steps.started_at,
        CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
        commands.command, commands.program, commands.subcommand, commands.normalized, commands.evidence,
@@ -9,7 +9,7 @@ FROM commands
 JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = commands.source
-WHERE messages.counted_in IS NULL
+WHERE messages.counted_in IS NULL AND sources.session IN (sqlc.slice(sessions))
 ORDER BY steps.source, steps.seq;
 
 -- name: ListBlocks :many
@@ -18,7 +18,7 @@ SELECT sources.session, steps.source, steps.request, steps.seq, steps.started_at
 FROM steps
 JOIN sources ON sources.id = steps.source
 LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
-WHERE steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission'
+WHERE sources.session IN (sqlc.slice(sessions)) AND (steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission')
 ORDER BY steps.source, steps.seq;
 
 -- name: ListRequestStarts :many
@@ -26,7 +26,7 @@ ORDER BY steps.source, steps.seq;
 SELECT sources.session, requests.started_at
 FROM requests
 JOIN sources ON sources.id = requests.source
-WHERE sources.subagent_id = '' AND requests.typed = 1
+WHERE sources.subagent_id = '' AND requests.typed = 1 AND sources.session IN (sqlc.slice(sessions))
 ORDER BY sources.session, requests.started_at;
 
 -- name: ListTypedRequests :many
@@ -38,14 +38,14 @@ JOIN messages ON messages.id = requests.message
 JOIN sources ON sources.id = requests.source
 JOIN texts ON texts.source = requests.source AND texts.role = 'prompt' AND texts.n = requests.number
 WHERE requests.typed = 1 AND messages.counted_in IS NULL AND sources.subagent_id = '' AND texts.state = 'stored'
-  AND requests.first_seq IS NOT NULL
+  AND requests.first_seq IS NOT NULL AND sources.session IN (sqlc.slice(sessions))
 ORDER BY requests.started_at;
 
 -- name: ListSkillUses :many
 SELECT sources.session, steps.skill, steps.started_at FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
-WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL;
+WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL AND sources.session IN (sqlc.slice(sessions));
 
 -- name: ListAnswers :many
 SELECT * FROM finding_answers;

@@ -44,7 +44,9 @@ type DB struct {
 	// connection.
 	q, writeQ *codingsqlite.Queries
 	found     foundCache
-	folders   folders
+	// only is the project whose findings and habits are looked for, or "" for all.
+	only    string
+	folders folders
 }
 
 // Open opens the file at path, and creates it when it does not exist. It finishes a removal
@@ -140,6 +142,10 @@ func (db *DB) nameMachine(ctx context.Context) error {
 	}
 	return db.write(ctx, func(q *codingsqlite.Queries) error { return q.NameMachine(ctx, strings.TrimSuffix(host, ".local")) })
 }
+
+// Only makes the findings and the habits those of one project, and those of the whole setup. It is
+// for a DB that answers about no other project: looking for all of them takes longer.
+func (db *DB) Only(project string) { db.only = project }
 
 // Close closes the file.
 func (db *DB) Close() error { return db.file.Close() }

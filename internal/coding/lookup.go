@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/bits"
 	"slices"
 	"strings"
@@ -138,17 +139,23 @@ func (db *DB) History(ctx context.Context, project string, line *shell.Line) (*C
 			sessions[s.row.ID] = s
 		}
 	}
-	rows, err := db.q.ListRunsOfProgram(ctx, codingsqlite.ListRunsOfProgramParams{Program: &main.Program, Subcommand: main.Subcommand})
+	ids := slices.Sorted(maps.Keys(sessions))
+	rows, err := inParts(ctx, "runs of a command", ids, func(ctx context.Context, part []int64) ([]codingsqlite.ListRunsOfProgramRow, error) {
+		return db.q.ListRunsOfProgram(ctx, codingsqlite.ListRunsOfProgramParams{Program: &main.Program, Subcommand: main.Subcommand, Sessions: part})
+	})
 	if err != nil {
-		return nil, fmt.Errorf("read the runs of a command: %w", err)
+		return nil, err
 	}
-	blocks, err := db.blocks(ctx)
+	slices.SortStableFunc(rows, func(a, b codingsqlite.ListRunsOfProgramRow) int {
+		return cmp.Or(cmp.Compare(b.StartedAt, a.StartedAt), cmp.Compare(a.Source, b.Source))
+	})
+	blocks, err := db.blocks(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	work, reads := workOf(line), line.ReadsOnly()
 	var exact, alike []*run
-	words := 0
+	words, lines := 0, map[string]*shell.Line{}
 	for i := range rows {
 		row := &rows[i]
 		s := sessions[row.Session]
@@ -164,7 +171,10 @@ func (db *DB) History(ctx context.Context, project string, line *shell.Line) (*C
 		same := deref(row.Normalized) == work
 		var before *shell.Line
 		if same || reads {
-			before = shell.Parse(deref(row.Command))
+			if before = lines[deref(row.Command)]; before == nil {
+				before = shell.Parse(deref(row.Command))
+				lines[deref(row.Command)] = before
+			}
 			same = same && !reads || reads && workOf(before) == work
 		}
 		if same {
@@ -263,15 +273,16 @@ func (db *DB) SearchWords(ctx context.Context, filter *Filter, words []string, l
 		*at.word, *at.escaped = &word.plain, word.escaped
 	}
 	hits := map[int64][]codingsqlite.SearchWordsRow{}
-	for chunk := range slices.Chunk(ids, maxIDs) {
-		params.Sessions = chunk
-		rows, err := db.q.SearchWords(ctx, params)
-		if err != nil {
-			return nil, 0, fmt.Errorf("search the texts: %w", err)
-		}
-		for i := range rows {
-			hits[rows[i].Session] = append(hits[rows[i].Session], rows[i])
-		}
+	texts, err := inParts(ctx, "texts", ids, func(ctx context.Context, part []int64) ([]codingsqlite.SearchWordsRow, error) {
+		params := params
+		params.Sessions = part
+		return db.q.SearchWords(ctx, params)
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range texts {
+		hits[texts[i].Session] = append(hits[texts[i].Session], texts[i])
 	}
 	type found struct {
 		session *Session

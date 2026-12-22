@@ -110,7 +110,7 @@ SELECT sources.session, steps.name, CAST(min(steps.started_at) AS INTEGER) AS fi
 FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
-WHERE messages.counted_in IS NULL AND steps.kind = 'LLM'
+WHERE messages.counted_in IS NULL AND steps.kind = 'LLM' AND sources.session IN (/*SLICE:sessions*/?)
 GROUP BY sources.session, steps.name
 `
 
@@ -120,9 +120,19 @@ type ListFirstModelUsesRow struct {
 	FirstAt int64
 }
 
-// When each session first got an answer of each model.
-func (q *Queries) ListFirstModelUses(ctx context.Context) ([]ListFirstModelUsesRow, error) {
-	rows, err := q.query(ctx, q.listFirstModelUsesStmt, listFirstModelUses)
+// When each of these sessions first got an answer of each model.
+func (q *Queries) ListFirstModelUses(ctx context.Context, sessions []int64) ([]ListFirstModelUsesRow, error) {
+	query := listFirstModelUses
+	var queryParams []interface{}
+	if len(sessions) > 0 {
+		for _, v := range sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -154,9 +164,14 @@ JOIN sources ON sources.id = steps.source
 LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
 LEFT JOIN texts AS title ON title.source = steps.source AND title.role = 'step_title' AND title.n = steps.seq
 WHERE texts.role = 'output' AND texts.original_bytes >= ?1 AND steps.kind = 'TOOL'
-  AND messages.counted_in IS NULL
+  AND messages.counted_in IS NULL AND sources.session IN (/*SLICE:sessions*/?)
 ORDER BY steps.started_at, steps.source, steps.seq
 `
+
+type ListLargeOutputsParams struct {
+	LeastBytes int64
+	Sessions   []int64
+}
 
 type ListLargeOutputsRow struct {
 	Session       int64
@@ -173,8 +188,19 @@ type ListLargeOutputsRow struct {
 }
 
 // The calls whose result has at least so many bytes, without inherited ones.
-func (q *Queries) ListLargeOutputs(ctx context.Context, leastBytes int64) ([]ListLargeOutputsRow, error) {
-	rows, err := q.query(ctx, q.listLargeOutputsStmt, listLargeOutputs, leastBytes)
+func (q *Queries) ListLargeOutputs(ctx context.Context, arg ListLargeOutputsParams) ([]ListLargeOutputsRow, error) {
+	query := listLargeOutputs
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.LeastBytes)
+	if len(arg.Sessions) > 0 {
+		for _, v := range arg.Sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(arg.Sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -248,6 +274,7 @@ FROM refused_commands
 JOIN steps ON steps.source = refused_commands.source AND steps.seq = refused_commands.seq
 JOIN commands ON commands.source = refused_commands.source AND commands.seq = refused_commands.seq
 JOIN sources ON sources.id = refused_commands.source
+WHERE sources.session IN (/*SLICE:sessions*/?)
 `
 
 type ListRefusedCommandsRow struct {
@@ -259,8 +286,18 @@ type ListRefusedCommandsRow struct {
 }
 
 // What was not allowed, also in a session that runs. The text can be one that no answer may have.
-func (q *Queries) ListRefusedCommands(ctx context.Context) ([]ListRefusedCommandsRow, error) {
-	rows, err := q.query(ctx, q.listRefusedCommandsStmt, listRefusedCommands)
+func (q *Queries) ListRefusedCommands(ctx context.Context, sessions []int64) ([]ListRefusedCommandsRow, error) {
+	query := listRefusedCommands
+	var queryParams []interface{}
+	if len(sessions) > 0 {
+		for _, v := range sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -343,13 +380,14 @@ JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = commands.source
 WHERE commands.program = ?1 AND coalesce(commands.subcommand, '') = CAST(?2 AS TEXT)
-  AND messages.counted_in IS NULL
+  AND messages.counted_in IS NULL AND sources.session IN (/*SLICE:sessions*/?)
 ORDER BY steps.started_at DESC, steps.source, steps.seq DESC
 `
 
 type ListRunsOfProgramParams struct {
 	Program    *string
 	Subcommand string
+	Sessions   []int64
 }
 
 type ListRunsOfProgramRow struct {
@@ -371,7 +409,19 @@ type ListRunsOfProgramRow struct {
 
 // The runs of a program with its subcommand, without inherited ones, the newest first.
 func (q *Queries) ListRunsOfProgram(ctx context.Context, arg ListRunsOfProgramParams) ([]ListRunsOfProgramRow, error) {
-	rows, err := q.query(ctx, q.listRunsOfProgramStmt, listRunsOfProgram, arg.Program, arg.Subcommand)
+	query := listRunsOfProgram
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Program)
+	queryParams = append(queryParams, arg.Subcommand)
+	if len(arg.Sessions) > 0 {
+		for _, v := range arg.Sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(arg.Sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +466,13 @@ JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = commands.source
 WHERE instr(commands.command, CAST(?1 AS TEXT)) > 0 AND steps.mark IN ('ok', 'error') AND messages.counted_in IS NULL
+  AND sources.session IN (/*SLICE:sessions*/?)
 `
+
+type ListRunsWithParams struct {
+	Word     string
+	Sessions []int64
+}
 
 type ListRunsWithRow struct {
 	Session    int64
@@ -430,8 +486,19 @@ type ListRunsWithRow struct {
 }
 
 // The lines with this word in them that ran to their end, without inherited ones.
-func (q *Queries) ListRunsWith(ctx context.Context, word string) ([]ListRunsWithRow, error) {
-	rows, err := q.query(ctx, q.listRunsWithStmt, listRunsWith, word)
+func (q *Queries) ListRunsWith(ctx context.Context, arg ListRunsWithParams) ([]ListRunsWithRow, error) {
+	query := listRunsWith
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Word)
+	if len(arg.Sessions) > 0 {
+		for _, v := range arg.Sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(arg.Sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -714,6 +781,8 @@ JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
 WHERE messages.counted_in IS NULL
   AND steps.started_at >= CAST(?4 AS INTEGER) AND steps.started_at < CAST(?5 AS INTEGER)
+  -- The list comes last: sqlc gives the parameters after one wrong numbers.
+  AND sources.session IN (/*SLICE:sessions*/?)
 GROUP BY sources.session, steps.started_at / 60000000, in_period, model
 ORDER BY sources.session, started_at
 `
@@ -724,6 +793,7 @@ type SumActivityParams struct {
 	LongestUs  int64
 	Since      int64
 	Before     int64
+	Sessions   []int64
 }
 
 type SumActivityRow struct {
@@ -740,18 +810,27 @@ type SumActivityRow struct {
 	UnpricedAnswers  int64
 }
 
-// What each session and its subagents did in each minute, by the model. The model is ” for what is
+// What each of these sessions and its subagents did in each minute, by the model. The model is ” for what is
 // no answer. in_period is 0 for the steps before and after the period, which only say when the
 // agent worked. A step counts for at most longest_us of work, and a question or a refused call only
 // for its start, because the agent waited.
 func (q *Queries) SumActivity(ctx context.Context, arg SumActivityParams) ([]SumActivityRow, error) {
-	rows, err := q.query(ctx, q.sumActivityStmt, sumActivity,
-		arg.PeriodFrom,
-		arg.PeriodTo,
-		arg.LongestUs,
-		arg.Since,
-		arg.Before,
-	)
+	query := sumActivity
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.PeriodFrom)
+	queryParams = append(queryParams, arg.PeriodTo)
+	queryParams = append(queryParams, arg.LongestUs)
+	queryParams = append(queryParams, arg.Since)
+	queryParams = append(queryParams, arg.Before)
+	if len(arg.Sessions) > 0 {
+		for _, v := range arg.Sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(arg.Sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
