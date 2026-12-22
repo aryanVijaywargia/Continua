@@ -88,7 +88,7 @@ type Chart struct {
 
 // Draw answers for the sessions that the query picks. The period of the query counts in quarters
 // of an hour. Without an end it goes to the end of today, and without a start it begins with the
-// first session.
+// first session, or as early as maxSlots allows.
 func Draw(ctx context.Context, db *coding.DB, query *ChartQuery) (*Chart, error) {
 	quarters, err := db.Quarters(ctx, &query.Filter)
 	if err != nil {
@@ -125,7 +125,11 @@ func slotsOf(query *ChartQuery, quarters []coding.Quarter, now time.Time) ([]Cha
 		if len(quarters) == 0 {
 			return nil, nil
 		}
-		from = slices.MinFunc(quarters, func(a, b coding.Quarter) int { return a.At.Compare(b.At) }).At
+		// One wrong clock must not make a chart impossible, so an old history loses its start.
+		from = later(slices.MinFunc(quarters, func(a, b coding.Quarter) int { return a.At.Compare(b.At) }).At, longestAgo(query.Step, to))
+	}
+	if !from.Before(to) {
+		return nil, nil
 	}
 	from, to = from.In(query.Zone), to.In(query.Zone)
 	var slots []ChartSlot
@@ -155,6 +159,18 @@ func slotsOf(query *ChartQuery, quarters []coding.Quarter, now time.Time) ([]Cha
 		from = end
 	}
 	return slots, nil
+}
+
+// longestAgo returns a start that leaves less than maxSlots before the end.
+func longestAgo(step Step, to time.Time) time.Time {
+	switch step {
+	case Hourly:
+		return to.Add(-(maxSlots - 1) * time.Hour)
+	case Weekly:
+		return to.AddDate(0, 0, -7*(maxSlots-1))
+	default:
+		return to.AddDate(0, 0, -(maxSlots - 1))
+	}
 }
 
 func later(a, b time.Time) time.Time {
@@ -209,12 +225,17 @@ type seriesLine struct {
 
 func (c *Chart) add(split Split, quarters []coding.Quarter) {
 	all, series := newLine(len(c.Slots)), map[SeriesOf]*seriesLine{}
+	// The folders of a project can have names of their own when the project has none.
+	repositories := map[string]coding.Repository{}
 	for len(quarters) > 0 {
 		s, end := quarters[0].Session, 1
 		for end < len(quarters) && quarters[end].Session == s {
 			end++
 		}
-		about := aboutSession(split, s)
+		if _, ok := repositories[s.Repository.ID]; !ok {
+			repositories[s.Repository.ID] = s.Repository
+		}
+		about := aboutSession(split, s, repositories)
 		// What each model wrote in each slot.
 		wrote := map[int]map[string]int64{}
 		for i := range quarters[:end] {
@@ -271,10 +292,10 @@ func (c *Chart) add(split Split, quarters []coding.Quarter) {
 
 // aboutSession returns the series that a session is in, the main one first. For ByModel each
 // answer says it.
-func aboutSession(split Split, s *coding.Session) (about []SeriesOf) {
+func aboutSession(split Split, s *coding.Session, repositories map[string]coding.Repository) (about []SeriesOf) {
 	switch split {
 	case ByProject:
-		return []SeriesOf{{Repository: s.Repository}}
+		return []SeriesOf{{Repository: repositories[s.Repository.ID]}}
 	case ByAgent:
 		return []SeriesOf{{Agent: s.Agent}}
 	case ByProblem:
@@ -299,7 +320,7 @@ func mostOf(models map[string]int64) (most string) {
 // slotAt returns the slot of a quarter, or -1. The quarter in which the first slot starts is in it.
 func (c *Chart) slotAt(at time.Time) int {
 	slot := sort.Search(len(c.Slots), func(i int) bool { return at.Before(c.Slots[i].To) })
-	if slot == len(c.Slots) {
+	if slot == len(c.Slots) || !at.Add(coding.QuarterLength).After(c.Slots[0].From) {
 		return -1
 	}
 	return slot

@@ -614,6 +614,11 @@ func TestSessions_Live(t *testing.T) {
 	require.Len(t, page.Sessions, 2)
 	assert.True(t, page.Sessions[0].Live)
 	assert.False(t, page.Sessions[1].Live)
+	quarters, err := db.Quarters(context.Background(), &Filter{})
+	require.NoError(t, err)
+	for _, quarter := range quarters {
+		assert.Equal(t, quarter.Session.ID == "now", quarter.Session.Live, "a check that failed is no problem yet")
+	}
 }
 
 // A program can wrap the prompt that it sends. The list of requests shows what is inside.

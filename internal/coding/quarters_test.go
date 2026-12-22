@@ -95,6 +95,12 @@ func TestQuarters(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, early, 4, "the one in which it ends is not")
 
+	for _, filter := range []Filter{{Agents: []agentlog.Agent{agentlog.Codex}}, {Machines: []string{"other"}}, {Projects: []string{NoProject}}} {
+		none, err := db.Quarters(ctx, &filter)
+		require.NoError(t, err)
+		assert.Empty(t, none, filter)
+	}
+
 	uses, err := db.FirstUses(ctx, &Filter{From: time.Now()})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]time.Time{"claude-opus-5-6": at, "model": at.Add(30 * time.Minute)}, uses, "whatever the period is")

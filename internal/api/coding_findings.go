@@ -22,7 +22,7 @@ var codingSkillName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // ListCodingFindings handles GET /api/coding/findings.
 func (s *Server) ListCodingFindings(w http.ResponseWriter, r *http.Request, params ListCodingFindingsParams) {
-	if refusesProblem(w, r) {
+	if refusesListFilter(w, r) {
 		return
 	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {

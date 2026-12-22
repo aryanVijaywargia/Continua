@@ -64,6 +64,15 @@ func TestSlotsOf(t *testing.T) {
 	_, err = slotsOf(&ChartQuery{Filter: coding.Filter{From: time.Time{}.Add(time.Hour)}, Step: Weekly, Zone: berlin}, nil, time.Now())
 	require.ErrorIs(t, err, ErrTooManySlots)
 
+	for _, step := range []Step{Hourly, Daily, Weekly} {
+		none, err := slotsOf(&ChartQuery{Filter: coding.Filter{From: day, To: day.Add(-time.Hour)}, Step: step, Zone: berlin}, nil, day)
+		require.NoError(t, err)
+		assert.Empty(t, none, "%s: a period that ends before it starts", step)
+		long, err := slotsOf(&ChartQuery{Step: step, Zone: berlin}, []coding.Quarter{{At: time.Unix(0, 0)}, {At: day}}, day)
+		require.NoError(t, err)
+		assert.InDelta(t, maxSlots, len(long), 1, "%s: a wrong clock", step)
+	}
+
 	now := time.Date(2026, 12, 22, 9, 30, 0, 0, berlin)
 	open, err := slotsOf(&ChartQuery{Step: Daily, Zone: berlin}, []coding.Quarter{{At: now.AddDate(0, 0, -1)}}, now)
 	require.NoError(t, err)
@@ -120,6 +129,10 @@ func TestDraw(t *testing.T) {
 		}
 	}
 
+	old, err := Draw(ctx, db, &ChartQuery{Filter: coding.Filter{From: all.ByModel[0].FirstSeen.AddDate(0, 0, -9), To: all.ByModel[0].FirstSeen.AddDate(0, 0, -1)}, Step: Daily, Zone: time.Local})
+	require.NoError(t, err)
+	assert.Empty(t, old.NewModels, "it came later")
+
 	none, err := Draw(ctx, db, &ChartQuery{Filter: coding.Filter{Projects: []string{"gone"}}, Step: Daily, Zone: time.Local})
 	require.NoError(t, err)
 	assert.Equal(t, &Chart{}, none)
@@ -145,7 +158,7 @@ func TestChart_Models(t *testing.T) {
 		return coding.Quarter{Session: s, At: day.Add(time.Duration(hours) * time.Hour), Model: model, Tokens: agentlog.Tokens{Input: 1000, Output: output}}
 	}
 	chart.add(ByModel, []coding.Quarter{
-		quarter(one, 1, "large", 5), quarter(one, 2, "small", 6), quarter(one, 3, "large", 5), quarter(one, 30, "small", 1),
+		quarter(one, -1, "large", 500), quarter(one, 1, "large", 5), quarter(one, 2, "small", 6), quarter(one, 3, "large", 5), quarter(one, 30, "small", 1),
 		{Session: two, At: day.Add(time.Hour)}, quarter(two, 5, "small", 9), quarter(two, 60, "small", 9),
 	})
 	assert.Equal(t, []coding.Count{{Sessions: 2}, {Sessions: 1}}, []coding.Count{chart.Points[0].Count, chart.Points[1].Count})
@@ -156,7 +169,19 @@ func TestChart_Models(t *testing.T) {
 	assert.Equal(t, []coding.Count{{Sessions: 1}, {Sessions: 1}}, small.Stacked)
 	assert.Equal(t, []coding.Count{{Sessions: 1}, {}}, large.Stacked, "it wrote more in the first session")
 	assert.Equal(t, Point{Count: coding.Count{Sessions: 1}, Tokens: 2010}, large.Total)
-	assert.Equal(t, Point{Count: coding.Count{Sessions: 2}, Tokens: 3016}, small.Total, "what is after the last slot is left out")
+	assert.Equal(t, Point{Count: coding.Count{Sessions: 2}, Tokens: 3016}, small.Total, "what is outside the slots is left out")
+	assert.Zero(t, chart.Unpriced)
+
+	chart = &Chart{Slots: chart.Slots}
+	unpriced := quarter(one, 1, "large", 5)
+	unpriced.Spent.Unpriced = 2
+	main, folder := *one, *two
+	main.Repository, folder.Repository = coding.Repository{ID: "p", Name: "shop"}, coding.Repository{ID: "p", Name: "shop-fix"}
+	unpriced.Session = &main
+	chart.add(ByProject, []coding.Quarter{unpriced, quarter(&folder, 2, "large", 5)})
+	assert.Equal(t, int64(2), chart.Unpriced)
+	require.Len(t, chart.Series, 1, "one project whose folders have other names")
+	assert.Equal(t, coding.Count{Sessions: 2}, chart.Series[0].Stacked[0])
 }
 
 func TestHoursOfWeek(t *testing.T) {

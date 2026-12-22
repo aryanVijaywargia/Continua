@@ -14,7 +14,7 @@ import (
 //nolint:gocritic // hugeParam: ServerInterface takes the parameters by value.
 func (s *Server) GetCodingActivity(w http.ResponseWriter, r *http.Request, params GetCodingActivityParams) {
 	zone, ok := codingZone(w, params.TimeZone)
-	if !ok || refusesProblem(w, r) {
+	if !ok || refusesListFilter(w, r) {
 		return
 	}
 	query := answers.ChartQuery{
@@ -54,7 +54,7 @@ func (s *Server) GetCodingActivity(w http.ResponseWriter, r *http.Request, param
 // GetCodingHours handles GET /api/coding/activity/hours.
 func (s *Server) GetCodingHours(w http.ResponseWriter, r *http.Request, params GetCodingHoursParams) {
 	zone, ok := codingZone(w, params.TimeZone)
-	if !ok || refusesProblem(w, r) {
+	if !ok || refusesListFilter(w, r) {
 		return
 	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {

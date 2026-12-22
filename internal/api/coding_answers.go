@@ -16,7 +16,7 @@ const (
 
 // GetCodingOverview handles GET /api/coding/overview.
 func (s *Server) GetCodingOverview(w http.ResponseWriter, r *http.Request, params GetCodingOverviewParams) {
-	if refusesProblem(w, r) {
+	if refusesListFilter(w, r) {
 		return
 	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
@@ -33,7 +33,7 @@ func (s *Server) GetCodingOverview(w http.ResponseWriter, r *http.Request, param
 //
 //nolint:gocritic // hugeParam: ServerInterface takes the parameters by value.
 func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params ListCodingClaimsParams) {
-	if refusesProblem(w, r) {
+	if refusesListFilter(w, r) {
 		return
 	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {

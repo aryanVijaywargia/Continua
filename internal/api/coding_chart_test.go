@@ -80,7 +80,8 @@ func TestCodingActivity(t *testing.T) {
 
 	for _, target := range []string{
 		"/api/coding/activity?time_zone=Mars/Base", "/api/coding/activity/hours?time_zone=../passwd", "/api/coding/activity?step=year",
-		"/api/coding/activity?split=color", "/api/coding/activity?step=hour&from=2020-01-01T00:00:00Z",
+		"/api/coding/activity?split=color", "/api/coding/activity?model=other", "/api/coding/sessions/latest?problem=true",
+		"/api/coding/activity?step=hour&from=2020-01-01T00:00:00Z",
 	} {
 		assert.Equal(t, http.StatusBadRequest, codingRequestTo(router, http.MethodGet, target, "").Code, target)
 	}

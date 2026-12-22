@@ -10,8 +10,8 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
-// quarter is how much time a row of the table activity has.
-const quarter = 15 * time.Minute
+// QuarterLength is how much time a row of the table activity has.
+const QuarterLength = 15 * time.Minute
 
 // Quarter is what a session and its subagents did in a quarter of an hour. Model is "" for what
 // is no answer.
@@ -37,10 +37,10 @@ func (u *Update) setActivity(session int64) error {
 func (f *Filter) quarters() (since, before int64) {
 	since, before = math.MinInt64, math.MaxInt64
 	if !f.From.IsZero() {
-		since = f.From.UnixMicro() / quarter.Microseconds()
+		since = f.From.UnixMicro() / QuarterLength.Microseconds()
 	}
 	if !f.To.IsZero() {
-		before = (f.To.UnixMicro() + quarter.Microseconds() - 1) / quarter.Microseconds()
+		before = (f.To.UnixMicro() + QuarterLength.Microseconds() - 1) / QuarterLength.Microseconds()
 	}
 	return since, before
 }
@@ -66,7 +66,7 @@ func (db *DB) Quarters(ctx context.Context, filter *Filter) ([]Quarter, error) {
 			continue
 		}
 		quarters = append(quarters, Quarter{
-			Session: s, At: timeOf(row.Quarter * quarter.Microseconds()), Model: row.Model,
+			Session: s, At: timeOf(row.Quarter * QuarterLength.Microseconds()), Model: row.Model,
 			Tokens: agentlog.Tokens{
 				Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,
 			},

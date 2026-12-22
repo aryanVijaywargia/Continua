@@ -2489,7 +2489,10 @@ export interface paths {
          *     agent or kind of problem.
          *
          *     A session is in each slot in which it did something, so the slots can add up to more
-         *     sessions than there are. The times of the filters count in quarters of an hour.
+         *     sessions than there are. A session did something where it started and where a step
+         *     started, so `by_day` of the overview, which counts the days on which it worked, can differ
+         *     by a session that went on over midnight. The times of the filters count in quarters of an
+         *     hour.
          *
          */
         get: operations["getCodingActivity"];
@@ -11076,7 +11079,9 @@ export interface operations {
                  *     A long wait or a compaction is none.
                  *      */
                 problem?: boolean;
-                /** @description Only the sessions with an answer of this model in the period */
+                /** @description Only the sessions with an answer of this model in the period. The period counts in
+                 *     quarters of an hour here, as in `/api/coding/activity`.
+                 *      */
                 model?: string;
                 /** @description Only the sessions that contain this text: in the title, the repository, the branch or
                  *     the id, or in a stored prompt, answer, or input or output of a tool. The case of the
@@ -11395,7 +11400,8 @@ export interface operations {
                  *      */
                 time_zone?: components["parameters"]["CodingTimeZone"];
                 /** @description How long a slot is. A week has seven days, and the last one ends with the day of `to`,
-                 *     or with today. An answer has at most 1,000 slots.
+                 *     or with today. An answer has at most 1,000 slots: a longer period is an error, and
+                 *     without `from` it begins with the first session or 1,000 slots ago.
                  *      */
                 step?: components["schemas"]["CodingActivityStep"];
                 /** @description What `series` has one of each for. Without it, `series` is empty. */
