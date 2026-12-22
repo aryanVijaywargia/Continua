@@ -123,6 +123,22 @@ func removeIfExists(path string) error {
 	return nil
 }
 
+// NeedsMigration reports whether an earlier version wrote the component in the SQLite file at path,
+// so that opening it applies migrations, which can take minutes. A file that does not exist, or
+// does not have the component yet, needs none that takes long.
+func NeedsMigration(ctx context.Context, path string, component Component) (bool, error) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	migrations, err := fs.Glob(component.Migrations, "*.sql")
+	if err != nil {
+		return false, fmt.Errorf("list %s migrations: %w", component.Name, err)
+	}
+	versions, err := SchemaVersions(ctx, path)
+	version := versions[component.Name]
+	return version > 0 && version < len(migrations), err
+}
+
 // SchemaVersions returns the schema version that Migrate recorded for each component in
 // the SQLite file at path, and no version for a file that Migrate has not run on, such
 // as an empty one. It neither creates nor migrates the file. A read-only connection
