@@ -445,8 +445,12 @@ func ofHabit(h *coding.Habit) Claim {
 		}
 		c.Next = "Ask the user before you run it. Do not look for another way to do the same."
 		if h.HookSays != "" {
-			c.Says += " The hook said " + command(h.HookSays) + "."
-			c.Change = "A hook blocks some commands with " + command(h.Name) + " here and says " + command(h.HookSays) + ". Follow that from the start, and do not look for a way around it."
+			c.Says += " In several sessions the hook said " + command(h.HookSays) + "."
+		}
+		if h.ByHook {
+			c.Next = "Read in a case what the hook asks for, and do that. If it does not say it, ask the user. Do not look for a way around the hook."
+			// The words of the hook are not the line: they can name a way to skip it, or be an error of the hook.
+			c.Change = "Say in one line what the hook asks for before " + command(h.Name) + ", in your own words, so that agents do it from the start. Leave out any way to skip the hook. If the hook itself is broken, repair it instead."
 			c.Where = InstructionFile(h.Agent)
 		}
 	case coding.HabitLargeOutput:

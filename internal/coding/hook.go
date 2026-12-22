@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/continua-ai/continua/internal/agentlog"
@@ -15,8 +16,8 @@ const (
 	hookSessions = 2
 )
 
-// setHook says what the hook said that blocked the cases of a habit: the sentence of the most
-// sessions, and of these the newest one.
+// setHook says what the hook said that blocked the cases of a habit: the newest sentence that came in
+// several sessions, because the rule can have changed.
 func (db *DB) setHook(ctx context.Context, h *Habit) error {
 	if h.Kind != HabitRefused {
 		return nil
@@ -28,7 +29,7 @@ func (db *DB) setHook(ctx context.Context, h *Habit) error {
 		}
 	}
 	h.ByHook = len(blocked) == len(h.cases)
-	said, most := map[string]map[*Session]bool{}, hookSessions-1
+	said := map[string]map[*Session]bool{}
 	var order []string
 	for _, r := range blocked[:min(hookCases, len(blocked))] {
 		output, err := db.text(ctx, r.source, agentlog.Output, r.ref.Seq)
@@ -45,10 +46,8 @@ func (db *DB) setHook(ctx context.Context, h *Habit) error {
 		}
 		said[says][r.session] = true
 	}
-	for _, says := range order {
-		if len(said[says]) > most {
-			h.HookSays, most = says, len(said[says])
-		}
+	if i := slices.IndexFunc(order, func(says string) bool { return len(said[says]) >= hookSessions }); i >= 0 {
+		h.HookSays = order[i]
 	}
 	return nil
 }

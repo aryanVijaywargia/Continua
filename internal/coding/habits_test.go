@@ -286,6 +286,13 @@ func TestHabits_WhatTheHookSays(t *testing.T) {
 			[]*history{push(9, guard+"force push is off\nAsk first.", agentlog.HookBlocked), push(8, guard+"not on Friday", agentlog.HookBlocked), push(7, guard+"force push is off", agentlog.HookBlocked)},
 			"force push is off", true,
 		},
+		"a rule that changed": {
+			[]*history{
+				push(9, guard+"ask first", agentlog.HookBlocked), push(8, guard+"ask first", agentlog.HookBlocked), push(7, guard+"ask first", agentlog.HookBlocked),
+				push(6, guard+"force push is off", agentlog.HookBlocked), push(5, guard+"force push is off", agentlog.HookBlocked),
+			},
+			"force push is off", true,
+		},
 		"another sentence each time": {
 			[]*history{push(9, guard+"no 1", agentlog.HookBlocked), push(8, guard+"no 2", agentlog.HookBlocked), push(7, guard+"no 3", agentlog.HookBlocked)}, "", true,
 		},
