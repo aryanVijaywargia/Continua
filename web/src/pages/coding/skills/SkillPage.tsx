@@ -18,8 +18,8 @@ import {
 import { NotHere } from '../NotHere';
 import { useCodingExtensions } from '../queries';
 import { periodTitle, useCodingView } from '../view';
-import { AGENT_MARKS, AGENT_NAMES, modelName, PATHS, whenText } from '../words';
-import { usedInText, verdictOf } from './verdict';
+import { AGENT_MARKS, AGENT_NAMES, modelName, PATHS } from '../words';
+import { lastUseText, usedInText, verdictOf } from './verdict';
 
 export function SkillPage() {
   const { name = '' } = useParams();
@@ -56,11 +56,11 @@ export function SkillPage() {
 
 function SkillContent({ skill }: { skill: CodingExtension }) {
   const { advanced, period } = useCodingView();
-  const verdict = verdictOf(skill);
+  const verdict = verdictOf(skill, period);
   const figures = [
     ['Used in', usedInText(skill)],
     ['Times used', skill.uses.toLocaleString('en-US')],
-    ['Last use', skill.last_used_at ? whenText(skill.last_used_at) : 'not seen'],
+    ['Last use', lastUseText(skill)],
   ];
   return (
     <div className={PAGE}>

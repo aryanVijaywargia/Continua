@@ -1,15 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link, Outlet, useLocation, useNavigationType } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import type { CodingStatus } from '../../../api/coding';
 import { BrandMark } from '../../../components/BrandMark';
 import { ThemeMenu } from '../../../components/ThemeMenu';
 import { PageErrorBoundary } from '../../../components/ui/PageErrorBoundary';
+import { useElementHeight } from '../../../hooks/useElementWidth';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { ConsentPage } from '../ConsentPage';
-import { LoadError, PAGE, PageTitle } from '../kit';
-import { useCodingStatus, useRefreshCoding } from '../queries';
-import { CodingViewContext, useCodingViewState } from '../view';
+import { LoadError, MAIN_ACTION, PAGE, PageTitle } from '../kit';
+import { useCodingFacets, useCodingStatus, useRefreshCoding } from '../queries';
+import { CodingViewContext, useCodingViewState, type CodingView } from '../view';
 import { plural } from '../words';
 import { SideMenu } from './SideMenu';
 import { TopBar } from './TopBar';
@@ -81,8 +82,22 @@ function useTopOfNewPage() {
   }, [pathname, type]);
 }
 
+/** Drops a project or an agent from the filters when Continua has no session of it any more. */
+function useKnownScope({ agent, projects, setAgent, setProjects }: CodingView) {
+  const { data } = useCodingFacets();
+  useEffect(() => {
+    if (!data) return;
+    const known = projects.filter((id) => data.repositories.some(({ value }) => value === id));
+    if (known.length < projects.length) setProjects(known);
+    if (agent && !data.agents.some(({ value }) => value === agent)) setAgent(undefined);
+  }, [agent, data, projects, setAgent, setProjects]);
+}
+
 function Section({ status }: { status: CodingStatus }) {
   const view = useCodingViewState();
+  useKnownScope(view);
+  const [topBarHeight, topBar] = useElementHeight<HTMLDivElement>();
+  const content = useRef<HTMLElement>(null);
   const location = useLocation();
   const isWide = useMediaQuery(WIDE);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -92,6 +107,13 @@ function Section({ status }: { status: CodingStatus }) {
   return (
     <CodingViewContext.Provider value={view}>
       <div className={`logbook min-h-screen ${isWide ? 'flex items-start' : ''}`}>
+        <button
+          type="button"
+          onClick={() => content.current?.focus()}
+          className={`sr-only focus:not-sr-only focus:!fixed focus:left-3 focus:top-3 focus:z-50 ${MAIN_ACTION}`}
+        >
+          Skip to the page
+        </button>
         <aside
           className={
             isWide
@@ -121,12 +143,18 @@ function Section({ status }: { status: CodingStatus }) {
           </div>
           {isWide || menuOpen ? <SideMenu /> : null}
         </aside>
-        <div className="min-w-0 flex-1 [--top:0px] min-[920px]:[--top:61px]">
-          <TopBar />
+        <div
+          className="min-w-0 flex-1"
+          // What sticks to the top of a page stands below the bar, which can have two lines.
+          style={{ '--top': `${isWide ? topBarHeight : 0}px` } as CSSProperties}
+        >
+          <div ref={topBar} className="z-30 min-[920px]:sticky min-[920px]:top-0">
+            <TopBar />
+          </div>
           {status.state === 'importing' && status.import ? (
             <ImportStrip progress={status.import} />
           ) : null}
-          <main>
+          <main ref={content} tabIndex={-1} className="outline-none">
             <PageErrorBoundary key={location.pathname} resetKey={location.pathname}>
               <Outlet context={status} />
             </PageErrorBoundary>

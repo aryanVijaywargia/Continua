@@ -16,9 +16,9 @@ import {
   WaitingRows,
 } from '../kit';
 import { useCodingExtensions } from '../queries';
-import { usedInText, verdictOf } from '../skills/verdict';
-import { periodTitle, useCodingView } from '../view';
-import { AGENT_NAMES, modelName, plural, whenText } from '../words';
+import { lastUseText, usedInText, verdictOf } from '../skills/verdict';
+import { periodTitle, useCodingView, type Period } from '../view';
+import { AGENT_NAMES, modelName, plural } from '../words';
 
 /** The MCP servers that the agents could use, and which of their tools they did use. */
 export function ToolsPage() {
@@ -76,7 +76,7 @@ export function ToolsPage() {
               </thead>
               <tbody>
                 {servers.map((server) => {
-                  const verdict = verdictOf(server);
+                  const verdict = verdictOf(server, period);
                   return (
                     <tr key={server.name} className={server === open ? 'bg-soft' : 'hover:bg-soft'}>
                       <th scope="row" className={`${TD} text-left !pl-2.5`}>
@@ -98,14 +98,14 @@ export function ToolsPage() {
                       <td className={`${TD} ${NUMBER} max-md:hidden`}>{usedInText(server)}</td>
                       <td className={`${TD} ${NUMBER} max-md:hidden`}>{server.uses}</td>
                       <td className={`${TD} whitespace-nowrap text-fg-2 max-md:hidden`}>
-                        {server.last_used_at ? whenText(server.last_used_at) : 'not seen'}
+                        {lastUseText(server)}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-            {open ? <Server server={open} /> : null}
+            {open ? <Server period={period} server={open} /> : null}
           </>
         )}
       </section>
@@ -124,9 +124,9 @@ export function ToolsPage() {
   );
 }
 
-function Server({ server }: { server: CodingExtension }) {
+function Server({ period, server }: { period: Period; server: CodingExtension }) {
   const { listed_sessions, name, tools = [], used_by, used_sessions } = server;
-  const verdict = verdictOf(server);
+  const verdict = verdictOf(server, period);
   const most = Math.max(1, ...tools.map(({ count }) => count));
   const unused = listed_sessions - used_sessions;
   return (

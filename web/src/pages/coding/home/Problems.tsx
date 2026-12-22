@@ -1,17 +1,18 @@
 import { Link } from 'react-router-dom';
-import type { CodingOverview, CodingProblemGroup } from '../../../api/coding';
+import type { CodingOverview } from '../../../api/coding';
 import { MAIN_ACTION, SECOND_ACTION, SectionTitle, TEXT_LINK } from '../kit';
-import { FINDING_OF } from '../problemFinding';
+import { findingFor } from '../problemFinding';
 import { useSomeCodingSessions } from '../queries';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { useCodingView } from '../view';
 import {
   draftPath,
   findingPath,
-  isProblemFact,
+  findingTitle,
   PATHS,
   plural,
   PROBLEM_WORDS,
+  problemsByCount,
   sessionPath,
   stepPath,
   UNTITLED_SESSION,
@@ -39,11 +40,9 @@ export function Problems({ overview: { wrong } }: { overview: CodingOverview }) 
             back in a project, Continua can write a skill or an eval against it.
           </p>
           <div className="mt-3.5">
-            {wrong.kinds.map((group) =>
-              isProblemFact(group.kind) ? (
-                <Group key={group.kind} group={group} kind={group.kind} />
-              ) : null
-            )}
+            {problemsByCount(wrong.kinds).map(({ kind, sessions }) => (
+              <Group key={kind} count={sessions} kind={kind} />
+            ))}
           </div>
         </>
       )}
@@ -51,7 +50,7 @@ export function Problems({ overview: { wrong } }: { overview: CodingOverview }) 
   );
 }
 
-function Group({ group, kind }: { group: CodingProblemGroup; kind: ProblemFact }) {
+function Group({ count, kind }: { count: number; kind: ProblemFact }) {
   const { advanced, projects, query } = useCodingView();
   const { data } = useSomeCodingSessions({
     ...query,
@@ -65,20 +64,20 @@ function Group({ group, kind }: { group: CodingProblemGroup; kind: ProblemFact }
   );
   const latest = data?.sessions[0];
   const step = latest?.facts.find((fact) => fact.kind === kind)?.step;
-  const finding = open.find(
-    (suggestion) => suggestion.finding && suggestion.finding.kind === FINDING_OF[kind]
-  )?.finding;
+  const findings = open.flatMap((suggestion) => suggestion.finding ?? []);
+  const [finding] = (data?.sessions ?? []).flatMap((session) => {
+    const fact = session.facts.find((each) => each.kind === kind);
+    return (fact && findingFor(fact, session, findings)) ?? [];
+  });
   const drafts = finding && !finding.drafts_off ? finding.drafts : [];
 
   return (
     <article className="flex flex-wrap gap-x-[26px] gap-y-2.5 border-t border-line py-[22px]">
       <div className="w-[92px]">
         <div className="text-[40px] font-extrabold leading-none tracking-[-0.025em] tabular-nums text-err">
-          {group.sessions}
+          {count}
         </div>
-        <div className="mt-1 text-[12.5px] text-fg-3">
-          {group.sessions === 1 ? 'session' : 'sessions'}
-        </div>
+        <div className="mt-1 text-[12.5px] text-fg-3">{count === 1 ? 'session' : 'sessions'}</div>
       </div>
       <div className="min-w-0 flex-[1_1_300px]">
         <h3 className="m-0 text-[17px] font-bold leading-[1.3]">{title}</h3>
@@ -112,7 +111,7 @@ function Group({ group, kind }: { group: CodingProblemGroup; kind: ProblemFact }
             ))}
             <li>
               <Link to={`${PATHS.sessions}?fact=${kind}`} className={`text-[13px] ${TEXT_LINK}`}>
-                See {group.sessions === 1 ? 'the session' : `all ${group.sessions} sessions`}
+                See {count === 1 ? 'the session' : `all ${count} sessions`}
               </Link>
             </li>
           </ul>
@@ -127,8 +126,11 @@ function Group({ group, kind }: { group: CodingProblemGroup; kind: ProblemFact }
         ) : null}
         {finding ? (
           <div className="mt-4 flex flex-wrap items-center gap-2">
+            <p className="m-0 mb-0.5 w-full text-fg-2">
+              This comes back in {finding.repository.name}: {findingTitle(finding)}.
+            </p>
             <Link to={findingPath(finding.id)} className={MAIN_ACTION}>
-              What to change in {finding.repository.name}
+              What to change
             </Link>
             {drafts.map((draft) => (
               <Link key={draft} to={draftPath(finding.id, draft)} className={SECOND_ACTION}>

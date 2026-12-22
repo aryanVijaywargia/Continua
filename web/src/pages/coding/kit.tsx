@@ -3,6 +3,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { Link, type To } from 'react-router-dom';
+import { sentenceParts } from './words';
 
 const ACTION =
   'inline-flex min-h-[36px] items-center justify-center gap-2 whitespace-nowrap rounded-[7px] border px-[13px] py-1.5 text-sm font-semibold max-md:min-h-[40px] disabled:cursor-not-allowed disabled:opacity-50';
@@ -108,6 +109,17 @@ export function Chip({ children, tone = 'plain' }: { children: ReactNode; tone?:
     >
       {children}
     </span>
+  );
+}
+
+export function Code({ children }: { children: string }) {
+  return <code className="break-words font-mono text-[0.92em] text-fg">{children}</code>;
+}
+
+/** A sentence of the server, with its commands as code. */
+export function Sentence({ children }: { children: string }) {
+  return sentenceParts(children).map(({ isCommand, text }, index) =>
+    isCommand ? <Code key={index}>{text}</Code> : text
   );
 }
 

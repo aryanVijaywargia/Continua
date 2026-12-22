@@ -1,10 +1,10 @@
-import type { CodingCost, CodingOverview } from '../../../api/coding';
+import type { CodingOverview, CodingTotals } from '../../../api/coding';
 import { formatTokens } from '../../../utils/format';
 import { Bar, NUMBER, SectionTitle, TD, TH } from '../kit';
 import { useSomeCodingSessions } from '../queries';
 import { SessionsTable } from '../SessionsTable';
 import { useCodingView } from '../view';
-import { costText, modelName, plural } from '../words';
+import { allTokens, costText, modelName, plural } from '../words';
 import { CHART_HEIGHT, ColumnChart, Tooltip } from './ColumnChart';
 import { columnsOf } from './columns';
 
@@ -16,7 +16,8 @@ const AMOUNTS = 10;
 /** What the sessions cost by list prices, or their tokens when no price is known. */
 export function Cost({ overview: { done, spent } }: { overview: CodingOverview }) {
   const { advanced, period, query } = useCodingView();
-  const priced = Boolean(spent.estimated_cost);
+  const { estimated_cost } = done.total;
+  const priced = estimated_cost !== undefined;
   const costly = useSomeCodingSessions(
     {
       ...query,
@@ -25,16 +26,16 @@ export function Cost({ overview: { done, spent } }: { overview: CodingOverview }
     },
     advanced
   ).data;
-  const value = (row: { estimated_cost?: CodingCost | null; tokens: number }) =>
-    priced ? (row.estimated_cost?.usd ?? 0) : row.tokens;
-  const text = (row: { estimated_cost?: CodingCost | null; tokens: number }) =>
-    priced ? costText(row.estimated_cost) : formatTokens(row.tokens);
-  const total = Math.max(1e-9, priced ? spent.estimated_cost!.usd : spent.tokens);
-  const share = (row: { estimated_cost?: CodingCost | null; tokens: number }) =>
-    priced && !row.estimated_cost ? null : value(row) / total;
+  const value = (part: CodingTotals) =>
+    priced ? (part.estimated_cost?.usd ?? 0) : allTokens(part.tokens);
+  const text = (part: CodingTotals) =>
+    priced ? costText(part.estimated_cost) : formatTokens(allTokens(part.tokens));
+  const total = Math.max(1e-9, value(done.total));
+  const share = (part: CodingTotals) =>
+    priced && !part.estimated_cost ? null : value(part) / total;
   const by = priced ? 'Est. cost' : 'Tokens';
-  const models = [...done.by_model].sort((a, b) => value(b) - value(a));
-  const projects = [...done.by_project].sort((a, b) => value(b) - value(a));
+  const models = [...done.by_model].sort((a, b) => value(b.totals) - value(a.totals));
+  const projects = [...done.by_project].sort((a, b) => value(b.totals) - value(a.totals));
 
   return (
     <>
@@ -56,11 +57,11 @@ export function Cost({ overview: { done, spent } }: { overview: CodingOverview }
           <ShareTable
             by={by}
             first="Model"
-            rows={models.map((row) => ({
-              key: row.model,
-              name: modelName(row.model),
-              value: text(row),
-              share: share(row),
+            rows={models.map(({ model, totals }) => ({
+              key: model,
+              name: modelName(model),
+              value: text(totals),
+              share: share(totals),
             }))}
           />
         </section>
@@ -69,11 +70,11 @@ export function Cost({ overview: { done, spent } }: { overview: CodingOverview }
           <ShareTable
             by={by}
             first="Project"
-            rows={projects.map((row) => ({
-              key: row.id,
-              name: row.name,
-              value: text(row),
-              share: share(row),
+            rows={projects.map(({ repository, totals }) => ({
+              key: repository.id,
+              name: repository.name,
+              value: text(totals),
+              share: share(totals),
             }))}
           />
         </section>

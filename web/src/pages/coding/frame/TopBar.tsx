@@ -14,7 +14,7 @@ export function TopBar() {
   const agents = (useCodingFacets().data?.agents ?? []).map(({ value }) => value as CodingAgentId);
 
   return (
-    <div className="z-30 flex flex-wrap items-center gap-x-3.5 gap-y-2 border-b border-line bg-ground px-4 py-2.5 md:px-8 min-[920px]:sticky min-[920px]:top-0">
+    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-b border-line bg-ground px-4 py-2.5 md:px-8">
       <p className="m-0 mr-auto min-w-0 text-fg-2">
         Showing <strong className="font-bold text-fg">{scopeName}</strong> on this computer
       </p>

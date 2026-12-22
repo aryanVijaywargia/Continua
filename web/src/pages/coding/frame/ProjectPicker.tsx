@@ -20,8 +20,7 @@ export function ProjectPicker() {
     setProjects(all.every((id) => ids.includes(id)) ? [] : ids);
   const toggle = (id: string) =>
     choose(isOn(id) ? all.filter((other) => other !== id && isOn(other)) : [...chosen, id]);
-  const showOnly = (id: string) =>
-    setProjects(chosen.length === 1 && chosen[0] === id ? [] : [id]);
+  const showOnly = (id: string) => setProjects(chosen.length === 1 && chosen[0] === id ? [] : [id]);
 
   if (known.length === 0) return null;
   const text = filter.trim().toLowerCase();
@@ -61,7 +60,7 @@ export function ProjectPicker() {
                   aria-label={`Include ${name}`}
                   checked={isOn(value)}
                   onChange={() => toggle(value)}
-                  className="h-4 w-4 cursor-pointer appearance-none rounded-[4px] border border-line-strong bg-raised checked:border-accent checked:bg-accent"
+                  className="h-4 w-4 cursor-pointer appearance-none rounded-[4px] border border-fg-3 bg-raised checked:border-accent checked:bg-accent"
                 />
                 <Check
                   aria-hidden="true"

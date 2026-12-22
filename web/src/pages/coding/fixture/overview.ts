@@ -4,27 +4,29 @@ import type {
   CodingClaim,
   CodingClaimList,
   CodingCost,
-  CodingExtension,
   CodingFilter,
   CodingFinding,
   CodingOverview,
   CodingSession,
+  CodingTokens,
   CodingTotals,
 } from '../../../api/coding';
-import { findingTitle, isOpen, plural, problemOf, PROBLEM_FACTS } from '../words';
+import { allTokens, isOpen, plural, problemOf, PROBLEM_FACTS } from '../words';
 import type { FoundCase } from './findings';
-import { stepRef } from './sessionBuilder';
+import { LISTED_EXTENSIONS } from './plans';
+import { stepRef, type BuiltSession } from './sessionBuilder';
 
 const WEEKS = 4;
+const WEEK_MS = 7 * 24 * 3_600_000;
 const CLAIMS_SHOWN = 5;
 /** A server that no session used is worth a word after so many sessions. */
 const UNUSED_SESSIONS = 10;
 
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
-function addCosts(costs: ReadonlyArray<CodingCost | null | undefined>): CodingCost | null {
+function addCosts(costs: ReadonlyArray<CodingCost | undefined>): CodingCost | undefined {
   const known = costs.flatMap((cost) => cost ?? []);
-  if (known.length === 0) return null;
+  if (known.length === 0) return undefined;
   return {
     usd: sum(known.map(({ usd }) => usd)),
     partial: known.length < costs.length || known.some(({ partial }) => partial),
@@ -32,8 +34,12 @@ function addCosts(costs: ReadonlyArray<CodingCost | null | undefined>): CodingCo
   };
 }
 
-const tokensOf = ({ tokens }: CodingSession) =>
-  tokens.input + tokens.cache_write + tokens.cache_read + tokens.output;
+const addTokens = (all: readonly CodingTokens[]): CodingTokens => ({
+  input: sum(all.map(({ input }) => input)),
+  cache_write: sum(all.map(({ cache_write }) => cache_write)),
+  cache_read: sum(all.map(({ cache_read }) => cache_read)),
+  output: sum(all.map(({ output }) => output)),
+});
 const withProblems = (sessions: readonly CodingSession[]) =>
   sessions.filter((session) => problemOf(session) !== undefined).length;
 
@@ -42,7 +48,7 @@ function totalsOf(sessions: readonly CodingSession[]): CodingTotals {
     sessions: sessions.length,
     with_problems: withProblems(sessions),
     active_ms: sum(sessions.map(({ length_ms }) => length_ms)),
-    tokens: sum(sessions.map(tokensOf)),
+    tokens: addTokens(sessions.map(({ tokens }) => tokens)),
     estimated_cost: addCosts(sessions.map(({ estimated_cost }) => estimated_cost)),
   };
 }
@@ -55,9 +61,6 @@ function groupBy(sessions: readonly CodingSession[], key: (session: CodingSessio
   }
   return [...groups].sort(([, a], [, b]) => b.length - a.length);
 }
-
-const addDays = (date: Date, days: number) =>
-  new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 
 function dayOf(time: string): string {
   const date = new Date(time);
@@ -83,8 +86,7 @@ export function writeOverview({
   const inTime = (start: string | undefined, end: string | undefined) =>
     known.filter((session) => matches(session, { from: start, to: end }));
   const chosen = inTime(from, to);
-  const tomorrow = addDays(new Date(now), 1);
-  const length = from ? tomorrow.getTime() - Date.parse(from) : 0;
+  const length = from ? now - Date.parse(from) : 0;
   const before = from
     ? known.filter(
         ({ last_activity_at }) =>
@@ -94,31 +96,25 @@ export function writeOverview({
 
   return {
     done: {
-      sessions: chosen.length,
-      active_ms: totalsOf(chosen).active_ms,
+      total: totalsOf(chosen),
       by_agent: groupBy(chosen, ({ agent }) => agent).map(([, group]) => ({
         agent: group[0].agent,
-        ...totalsOf(group),
+        totals: totalsOf(group),
       })),
-      by_project: groupBy(chosen, ({ repository }) => repository.id).map(([id, group]) => ({
-        id,
-        name: group[0].repository.name,
-        ...totalsOf(group),
+      by_project: groupBy(chosen, ({ repository }) => repository.id).map(([, group]) => ({
+        repository: group[0].repository,
+        totals: totalsOf(group),
       })),
       by_model: groupBy(chosen, ({ models }) => models[0]).map(([model, group]) => {
-        const { estimated_cost, sessions: count, tokens } = totalsOf(group);
-        const uses = sessions.filter(({ models }) => models.includes(model));
-        const first_seen_at = uses.map(({ started_at }) => started_at).sort()[0];
+        const uses = known.filter(({ models }) => models.includes(model));
         return {
           model,
-          sessions: count,
-          tokens,
-          estimated_cost,
-          first_seen_at,
+          first_seen_at: uses.map(({ started_at }) => started_at).sort()[0],
+          totals: { ...totalsOf(group), active_ms: 0 },
         };
       }),
       by_day: groupBy(chosen, ({ last_activity_at }) => dayOf(last_activity_at))
-        .map(([day, group]) => ({ day, ...totalsOf(group) }))
+        .map(([day, group]) => ({ day, totals: totalsOf(group) }))
         .sort((a, b) => a.day.localeCompare(b.day)),
     },
     wrong: {
@@ -132,19 +128,16 @@ export function writeOverview({
           sessions: facts.length,
           times: sum(facts.map(({ count = 1 }) => count)),
         };
-      })
-        .filter((group) => group.sessions > 0)
-        .sort((a, b) => b.sessions - a.sessions),
+      }).filter((group) => group.sessions > 0),
     },
     spent: {
-      tokens: sum(chosen.map(tokensOf)),
-      estimated_cost: addCosts(chosen.map(({ estimated_cost }) => estimated_cost)),
-      sessions_without_tokens: chosen.filter((session) => tokensOf(session) === 0).length,
+      tokens: addTokens(chosen.map(({ tokens }) => tokens)),
+      sessions_without_tokens: chosen.filter(({ tokens }) => allTokens(tokens) === 0).length,
     },
     ...(before.length > 0 ? { previous: totalsOf(before) } : {}),
     weeks: Array.from({ length: WEEKS }, (_, index) => {
-      const start = addDays(tomorrow, -7 * (WEEKS - index)).toISOString();
-      const end = addDays(tomorrow, -7 * (WEEKS - index - 1)).toISOString();
+      const start = new Date(now - WEEK_MS * (WEEKS - index)).toISOString();
+      const end = new Date(now - WEEK_MS * (WEEKS - index - 1)).toISOString();
       const week = known.filter(
         ({ last_activity_at }) => last_activity_at >= start && last_activity_at < end
       );
@@ -165,57 +158,104 @@ export function writeOverview({
   };
 }
 
+/** The numbers of a finding as the server says them, with the commands in backticks. */
+function saysOf(finding: CodingFinding): string {
+  const { repeated, unmarked_failures, worked_instead } = finding;
+  if (worked_instead) {
+    const { failed_command, failed_sessions, worked_command, worked_sessions } = worked_instead;
+    return `\`${failed_command}\` failed in ${plural(failed_sessions, 'session')}. In ${worked_sessions} of them, \`${worked_command}\` worked soon after it.`;
+  }
+  if (unmarked_failures) {
+    const { check, failed, unmarked } = unmarked_failures;
+    return `\`${check}\` failed ${plural(failed, 'time')}, and the shell reported no error for ${unmarked} of them.`;
+  }
+  const commands = (repeated?.commands ?? []).map((command) => `\`${command}\``);
+  return `The same ${commands.length} commands ran in a row ${plural(repeated?.times ?? 0, 'time')}, in ${plural(finding.session_count, 'session')}: ${commands.join(', ')}.`;
+}
+
+function claimOfFinding(
+  finding: CodingFinding,
+  cases: readonly FoundCase[],
+  sessions: readonly BuiltSession[]
+): CodingClaim {
+  const { agent, change, first_seen_at, id, kind, last_seen_at, repository } = finding;
+  return {
+    id: `claim-${id}`,
+    kind,
+    says: saysOf(finding),
+    agent,
+    scope: 'project',
+    repository,
+    times: cases.length,
+    sessions: finding.session_count,
+    of_sessions: sessions.filter(
+      ({ session }) => session.agent === agent && session.repository.id === repository.id
+    ).length,
+    first_seen_at,
+    last_seen_at,
+    still_true: 'unknown',
+    proof: cases
+      .slice(-3)
+      .reverse()
+      .map(({ step }) => ({
+        session_id: step.session_id,
+        step: stepRef(step),
+        at: step.started_at,
+      })),
+    next: change?.text ?? 'Offer the user to make a skill or a script from it.',
+    ...(change ? { change: change.text, where: change.put_in } : {}),
+    finding_id: id,
+  };
+}
+
+/** The MCP servers that an agent had in many sessions and never used. */
+function unusedServers(sessions: readonly BuiltSession[]): CodingClaim[] {
+  return groupBy(
+    sessions.map(({ session }) => session),
+    ({ agent }) => agent
+  ).flatMap(([, group]) => {
+    const { agent } = group[0];
+    const names = LISTED_EXTENSIONS[agent].flatMap((key) => {
+      const [kind, name] = key.split(':');
+      return kind === 'Skill' ? [] : name;
+    });
+    const steps = sessions.flatMap((built) => (built.session.agent === agent ? built.steps : []));
+    const times = group.map(({ started_at }) => started_at).sort();
+    const newest = group.reduce((a, b) => (a.started_at > b.started_at ? a : b));
+    if (group.length < UNUSED_SESSIONS) return [];
+    return names
+      .filter((name) => !steps.some((step) => step.name.startsWith(`mcp__${name}__`)))
+      .map(
+        (name): CodingClaim => ({
+          id: `claim-unused-${agent}-${name}`,
+          kind: 'unused_extension',
+          says: `The MCP server \`${name}\` was there in ${plural(group.length, 'session')}, and no session used it.`,
+          agent,
+          scope: 'setup',
+          times: group.length,
+          sessions: group.length,
+          of_sessions: group.length,
+          first_seen_at: times[0],
+          last_seen_at: times.at(-1)!,
+          still_true: 'yes',
+          proof: [{ session_id: newest.id, at: newest.started_at }],
+          next: 'Ask the user whether they still need it.',
+          change: `Switch off the MCP server \`${name}\`, unless you still need it.`,
+        })
+      );
+  });
+}
+
 export function listClaims(
+  sessions: readonly BuiltSession[],
   findings: readonly CodingFinding[],
-  extensions: readonly CodingExtension[],
   cases: ReadonlyMap<string, readonly FoundCase[]>
 ): CodingClaimList {
-  const claims: CodingClaim[] = [
+  const claims = [
     ...findings
       .filter((finding) => finding.kind !== 'not_seen_again' && isOpen(finding))
-      .map(
-        (finding): CodingClaim => ({
-          id: `claim-${finding.id}`,
-          kind: finding.kind,
-          says: `${findingTitle(finding)}.`,
-          scope: 'project',
-          repository: finding.repository,
-          seen: {
-            times: cases.get(finding.id)?.length ?? finding.session_count,
-            sessions: finding.session_count,
-          },
-          last_seen_at: finding.last_seen_at,
-          still_true: 'unknown',
-          proof: (cases.get(finding.id) ?? [])
-            .slice(-3)
-            .reverse()
-            .map(({ step }) => stepRef(step)),
-          ...(finding.change ? { change: finding.change.text, where: finding.change.put_in } : {}),
-          finding_id: finding.id,
-        })
-      ),
-    ...extensions
-      .filter(
-        ({ kind, listed_sessions, uses }) =>
-          kind === 'mcp_server' && uses === 0 && listed_sessions >= UNUSED_SESSIONS
-      )
-      .map(
-        ({ listed_sessions, name }): CodingClaim => ({
-          id: `claim-unused-${name}`,
-          kind: 'unused_server',
-          says: `The MCP server ${name} was loaded in ${plural(listed_sessions, 'session')} and used in none.`,
-          scope: 'setup',
-          seen: {
-            times: listed_sessions,
-            sessions: listed_sessions,
-            of_sessions: listed_sessions,
-          },
-          still_true: 'yes',
-          proof: [],
-          change: `Take the server \`${name}\` out of your setup, or load it only in the projects that need it.`,
-          where: 'the MCP settings of your agent',
-        })
-      ),
+      .map((finding) => claimOfFinding(finding, cases.get(finding.id) ?? [], sessions)),
+    ...unusedServers(sessions),
   ];
   return { claims, total: claims.length };
 }

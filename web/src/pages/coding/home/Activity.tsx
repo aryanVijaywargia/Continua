@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { CodingOverview, CodingSession } from '../../../api/coding';
-import { Bar, NUMBER, Planned, SectionTitle, TD, TEXT_LINK, TH } from '../kit';
+import { Bar, LoadError, NUMBER, Planned, SectionTitle, TD, TEXT_LINK, TH } from '../kit';
 import { MAX_LIMIT, useSomeCodingSessions } from '../queries';
 import { OutcomeMark, SessionsTable } from '../SessionsTable';
 import { useCodingView, type Period } from '../view';
@@ -30,9 +30,9 @@ const MAX_BLOCKS = Math.floor(CHART_HEIGHT / (MIN_BLOCK + GAP));
 /** What the agents did: each session as a block, and the totals of the projects and agents. */
 export function Activity({ overview }: { overview: CodingOverview }) {
   const { advanced, period, query } = useCodingView();
-  const isSmall = overview.done.sessions <= MAX_LIMIT;
+  const isSmall = overview.done.total.sessions <= MAX_LIMIT;
   const sessionsQuery = useSomeCodingSessions({ ...query, limit: MAX_LIMIT }, isSmall);
-  const sessions = isSmall ? sessionsQuery.data?.sessions : [];
+  const sessions = sessionsQuery.data?.sessions;
   const columns = columnsOf(period, overview.done.by_day);
 
   return (
@@ -49,8 +49,23 @@ export function Activity({ overview }: { overview: CodingOverview }) {
             </span>
           </div>
         </div>
-        {sessions ? (
+        {!isSmall ? (
+          period === 'today' ? (
+            <p className="m-0 mt-3 text-fg-2">
+              There are too many sessions today to show them by hour.
+            </p>
+          ) : (
+            <Bars columns={columns} />
+          )
+        ) : sessions ? (
           <Chart columns={columns} sessions={sessions} />
+        ) : sessionsQuery.isError ? (
+          <LoadError
+            title="Could not load the sessions."
+            error={sessionsQuery.error}
+            onRetry={() => void sessionsQuery.refetch()}
+            retrying={sessionsQuery.isFetching}
+          />
         ) : (
           <div style={{ height: CHART_HEIGHT + 76 }} />
         )}
@@ -90,7 +105,14 @@ function Chart({
 }) {
   const byColumn = sessionsByColumn(columns, sessions);
   const most = Math.max(...[...byColumn.values()].map((group) => group.length));
-  if (sessions.length === 0 || most > MAX_BLOCKS) return <Bars columns={columns} />;
+  if (most > MAX_BLOCKS) {
+    // Counted from the sessions, because the server has no totals for each hour.
+    const counted = columns.map((column) => {
+      const group = byColumn.get(column.key)!;
+      return { ...column, sessions: group.length, withProblems: group.filter(hasProblem).length };
+    });
+    return <Bars columns={counted} />;
+  }
   const longest = Math.max(
     1,
     ...[...byColumn.values()].map((group) =>
@@ -181,7 +203,7 @@ function Bars({ columns }: { columns: readonly Column[] }) {
 
 function ByProject({ overview: { done } }: { overview: CodingOverview }) {
   const { setProjects } = useCodingView();
-  const most = Math.max(1, ...done.by_project.map(({ sessions }) => sessions));
+  const most = Math.max(1, ...done.by_project.map(({ totals }) => totals.sessions));
   return (
     <section aria-labelledby="by-project" className="min-w-0">
       <SectionTitle id="by-project">By project</SectionTitle>
@@ -206,35 +228,33 @@ function ByProject({ overview: { done } }: { overview: CodingOverview }) {
           </tr>
         </thead>
         <tbody>
-          {done.by_project.map((project) => (
-            <tr key={project.id}>
+          {done.by_project.map(({ repository, totals }) => (
+            <tr key={repository.id}>
               <th scope="row" className={`${TD} text-left`}>
                 <button
                   type="button"
-                  title={`Show only ${project.name}`}
-                  onClick={() => setProjects([project.id])}
+                  title={`Show only ${repository.name}`}
+                  onClick={() => setProjects([repository.id])}
                   className="text-left font-semibold hover:underline"
                 >
-                  {project.name}
+                  {repository.name}
                 </button>
               </th>
               <td className={TD}>
                 <span className="flex items-center gap-2">
-                  <span className="min-w-6 text-right tabular-nums">{project.sessions}</span>
-                  <Bar share={project.sessions / most} />
+                  <span className="min-w-6 text-right tabular-nums">{totals.sessions}</span>
+                  <Bar share={totals.sessions / most} />
                 </span>
               </td>
               <td className={`${TD} ${NUMBER} text-fg-2 max-md:hidden`}>
-                {longDuration(project.active_ms)}
+                {longDuration(totals.active_ms)}
               </td>
               <td
-                className={`${TD} ${NUMBER} ${project.with_problems > 0 ? 'font-bold text-err' : 'text-fg-3'}`}
+                className={`${TD} ${NUMBER} ${totals.with_problems > 0 ? 'font-bold text-err' : 'text-fg-3'}`}
               >
-                {project.with_problems}
+                {totals.with_problems}
               </td>
-              <td className={`${TD} ${NUMBER} max-md:hidden`}>
-                {costText(project.estimated_cost)}
-              </td>
+              <td className={`${TD} ${NUMBER} max-md:hidden`}>{costText(totals.estimated_cost)}</td>
             </tr>
           ))}
         </tbody>
@@ -267,20 +287,20 @@ function ByAgent({ overview: { done } }: { overview: CodingOverview }) {
           </tr>
         </thead>
         <tbody>
-          {done.by_agent.map((row) => (
-            <tr key={row.agent}>
+          {done.by_agent.map(({ agent, totals }) => (
+            <tr key={agent}>
               <th scope="row" className={`${TD} text-left font-semibold`}>
                 <span aria-hidden="true" className="inline-block w-[18px] text-fg-3">
-                  {AGENT_MARKS[row.agent]}
+                  {AGENT_MARKS[agent]}
                 </span>
-                {AGENT_NAMES[row.agent]}
+                {AGENT_NAMES[agent]}
               </th>
-              <td className={`${TD} ${NUMBER}`}>{row.sessions}</td>
-              <td className={`${TD} ${NUMBER} text-fg-2`}>{longDuration(row.active_ms)}</td>
+              <td className={`${TD} ${NUMBER}`}>{totals.sessions}</td>
+              <td className={`${TD} ${NUMBER} text-fg-2`}>{longDuration(totals.active_ms)}</td>
               <td
-                className={`${TD} ${NUMBER} ${row.with_problems > 0 ? 'font-bold text-err' : 'text-fg-3'}`}
+                className={`${TD} ${NUMBER} ${totals.with_problems > 0 ? 'font-bold text-err' : 'text-fg-3'}`}
               >
-                {row.with_problems}
+                {totals.with_problems}
               </td>
             </tr>
           ))}

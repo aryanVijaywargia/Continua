@@ -1,8 +1,8 @@
 /** The columns of the charts on Home: an hour, a day, a week or a month each. */
 
-import type { CodingDayTotals, CodingSession } from '../../../api/coding';
+import type { CodingDayPart, CodingSession } from '../../../api/coding';
 import { periodStart, type Period } from '../view';
-import { dayText, problemOf } from '../words';
+import { allTokens, dayText, problemOf } from '../words';
 
 const DAY_MS = 24 * 3_600_000;
 /** With more columns than this, only every seventh has its name. */
@@ -117,7 +117,7 @@ export function columnOf<T extends { start: Date }>(columns: readonly T[], time:
 /** The totals of the days, put into the columns of the period. Hours have no totals. */
 export function columnsOf(
   period: Period,
-  days: readonly CodingDayTotals[],
+  days: readonly CodingDayPart[],
   now = new Date()
 ): Column[] {
   const first = days.map(({ day }) => day).sort()[0];
@@ -132,13 +132,13 @@ export function columnsOf(
     })
   );
   if (period === 'today') return columns;
-  for (const day of days) {
-    const column = columnOf(columns, dayStart(day.day));
+  for (const { day, totals } of days) {
+    const column = columnOf(columns, dayStart(day));
     if (!column) continue;
-    column.sessions += day.sessions;
-    column.withProblems += day.with_problems;
-    column.usd += day.estimated_cost?.usd ?? 0;
-    column.tokens += day.tokens;
+    column.sessions += totals.sessions;
+    column.withProblems += totals.with_problems;
+    column.usd += totals.estimated_cost?.usd ?? 0;
+    column.tokens += allTokens(totals.tokens);
   }
   return columns;
 }

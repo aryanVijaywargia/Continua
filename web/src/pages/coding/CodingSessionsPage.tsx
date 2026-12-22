@@ -26,6 +26,12 @@ export function CodingSessionsPage() {
   const pages = sessionsQuery.data?.pages ?? [];
   const sessions = pages.flatMap((page) => page.sessions);
   const { facets, total } = pages.at(-1) ?? {};
+  const facts = facets?.facts ?? [];
+  // The chosen one stays in the list, also when no session has it now.
+  const shownFacts =
+    own.fact && !facts.some(({ value }) => value === own.fact)
+      ? [...facts, { value: own.fact, count: 0 }]
+      : facts;
   const filtered = Boolean(own.fact || own.problem || own.q);
 
   const change = (values: Record<string, string | undefined>) =>
@@ -66,7 +72,7 @@ export function CodingSessionsPage() {
           }
           options={[
             { value: PROBLEM, label: 'With a problem' },
-            ...(facets?.facts ?? []).map(({ count, value }) => ({
+            ...shownFacts.map(({ count, value }) => ({
               value,
               count,
               label: FACT_FILTERS[value as CodingFactKind],
@@ -86,8 +92,10 @@ export function CodingSessionsPage() {
       <p role="status" className="m-0 mb-1 mt-5 text-[13px] font-semibold text-fg-2">
         {total === undefined
           ? ' '
-          : sessionsQuery.isPlaceholderData && own.q
-            ? 'Searching'
+          : sessionsQuery.isPlaceholderData
+            ? own.q
+              ? 'Searching'
+              : 'Loading'
             : `${plural(total, 'session')}${filtered ? ' found' : ''}`}
       </p>
       {sessionsQuery.isError && sessions.length === 0 ? (
@@ -116,13 +124,15 @@ export function CodingSessionsPage() {
           ) : null}
         </div>
       ) : (
-        <SessionsTable
-          keys
-          byWait={own.sort === 'longest_wait'}
-          label="Sessions"
-          q={own.q}
-          sessions={sessions}
-        />
+        <div aria-busy={sessionsQuery.isPlaceholderData} className="aria-busy:opacity-50">
+          <SessionsTable
+            keys
+            byWait={own.sort === 'longest_wait'}
+            label="Sessions"
+            q={own.q}
+            sessions={sessions}
+          />
+        </div>
       )}
       {sessionsQuery.hasNextPage ? (
         <div className="flex items-center gap-3 py-4">

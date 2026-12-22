@@ -206,9 +206,11 @@ function WhatWentWrong({
   kind: ProblemFact;
 }) {
   const findings = useCodingFindings().data?.findings;
-  const finding = findings && findingFor(kind, session, findings);
+  const finding = findings && findingFor(fact, session, findings, problems);
   const drafts = finding && !finding.drafts_off ? finding.drafts : [];
-  const proofs = proofsOf(kind, fact, problems);
+  const proofs = proofsOf(fact, problems);
+  // What was blocked can be any tool. The other problems are of shell commands.
+  const prompt = kind === 'blocked_calls' ? '' : '$ ';
   return (
     <section
       aria-label={PROBLEM_WORDS[kind].title}
@@ -234,7 +236,7 @@ function WhatWentWrong({
                   </span>
                   <span className="min-w-0 flex-1 rounded-[7px] border border-line bg-soft px-3 py-2 font-mono text-[12.5px] leading-[1.5] text-fg">
                     <span className="line-clamp-3 break-words">
-                      {title ? `$ ${title}` : `Step ${step.seq}`}
+                      {title ? `${prompt}${title}` : `Step ${step.seq}`}
                     </span>
                   </span>
                 </Link>
@@ -268,16 +270,19 @@ function WhatWentWrong({
 }
 
 /** The steps that show a problem, the first ones of them. */
-function proofsOf(
-  kind: ProblemFact,
-  { label, step }: CodingFact,
-  all: CodingSessionDetail['problems']
-) {
+function proofsOf({ kind, label, step }: CodingFact, all: CodingSessionDetail['problems']) {
   const steps = all.filter((problem) => {
     if (kind === 'unmarked_failures') return problem.kind === 'unmarked_failure';
     if (kind === 'blocked_calls') return problem.kind === 'blocked';
-    if (kind === 'failed_again' && label)
-      return problem.kind === 'error' && problem.title === label;
+    if (kind === 'failed_again' && label && step) {
+      // The fact names the first failure of the row. An earlier one is not a part of it.
+      return (
+        problem.kind === 'error' &&
+        problem.title === label &&
+        problem.step.subagent_id === step.subagent_id &&
+        problem.step.seq >= step.seq
+      );
+    }
     return problem.step.step_id === step?.step_id;
   });
   return steps.slice(0, PROOFS_SHOWN);

@@ -5,9 +5,6 @@
 
 import { fetchAPI, requestAPI } from './client';
 import type { components } from '@continua/contracts/generated/typescript/api';
-import type { CodingClaimList, CodingFilter, CodingOverview } from './codingOverview';
-
-export type * from './codingOverview';
 
 type Schemas = components['schemas'];
 
@@ -15,8 +12,12 @@ export type CodingAgentId = Schemas['CodingAgentId'];
 export type CodingAgentHealth = Schemas['CodingAgentHealth'];
 export type CodingAgentSource = Schemas['CodingAgentSource'];
 export type CodingCheckCount = Schemas['CodingCheckCount'];
+export type CodingClaim = Schemas['CodingClaim'];
+export type CodingClaimList = Schemas['CodingClaimList'];
 export type CodingComparison = Schemas['CodingComparison'];
 export type CodingConsentRequest = Schemas['CodingConsentRequest'];
+export type CodingCost = Schemas['CodingCost'];
+export type CodingDayPart = Schemas['CodingDayPart'];
 export type CodingDecisionRequest = Schemas['CodingDecisionRequest'];
 export type CodingDraft = Schemas['CodingDraft'];
 export type CodingDraftKind = Schemas['CodingDraftKind'];
@@ -33,8 +34,11 @@ export type CodingFindingList = Schemas['CodingFindingList'];
 export type CodingHealth = Schemas['CodingHealth'];
 export type CodingMatch = Schemas['CodingMatch'];
 export type CodingMatchList = Schemas['CodingMatchList'];
+export type CodingOverview = Schemas['CodingOverview'];
 export type CodingProblem = Schemas['CodingProblem'];
+export type CodingProblemCount = Schemas['CodingProblemCount'];
 export type CodingProblemKind = Schemas['CodingProblemKind'];
+export type CodingProof = Schemas['CodingProof'];
 export type CodingRequest = Schemas['CodingRequest'];
 export type CodingReview = Schemas['CodingReview'];
 export type CodingReviewRequest = Schemas['CodingReviewRequest'];
@@ -51,6 +55,18 @@ export type CodingStepText = Schemas['CodingStepText'];
 export type CodingSubagent = Schemas['CodingSubagent'];
 export type CodingText = Schemas['CodingText'];
 export type CodingTokens = Schemas['CodingTokens'];
+export type CodingTotals = Schemas['CodingTotals'];
+export type CodingWeek = Schemas['CodingWeek'];
+
+/** What the person looks at: some projects and agents, in a time. Without a list, all of them. */
+export interface CodingFilter {
+  project?: string[];
+  agent?: CodingAgentId[];
+  machine?: string[];
+  /** The first moment, and the moment after the last one. */
+  from?: string;
+  to?: string;
+}
 
 export type CodingSessionSort =
   | 'last_activity'

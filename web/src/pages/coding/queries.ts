@@ -87,7 +87,6 @@ export function useProjectCounts({ agent, from }: CodingFilter) {
   const { data } = useQuery({
     queryKey: [...CODING_KEY, 'facets', query],
     queryFn: async () => (await api.listSessions({ ...query, limit: 1 })).facets,
-    placeholderData: keepPreviousData,
     refetchInterval: LIST_POLL_MS,
   });
   return data && new Map(data.repositories.map(({ count, value }) => [value, count]));
@@ -98,7 +97,6 @@ export function useCodingOverview(query: CodingFilter) {
   return useQuery({
     queryKey: [...CODING_KEY, 'overview', query],
     queryFn: () => api.getOverview(query),
-    placeholderData: keepPreviousData,
     refetchInterval: LIST_POLL_MS,
   });
 }
@@ -110,7 +108,6 @@ export function useSomeCodingSessions(query: CodingSessionsQuery, enabled = true
     queryKey: [...CODING_KEY, 'some-sessions', query],
     queryFn: () => api.listSessions(query),
     enabled,
-    placeholderData: keepPreviousData,
     refetchInterval: LIST_POLL_MS,
   });
 }
@@ -120,7 +117,6 @@ export function useCodingClaims(query: CodingFilter) {
   return useQuery({
     queryKey: [...CODING_KEY, 'claims', query],
     queryFn: () => api.listClaims(query),
-    placeholderData: keepPreviousData,
   });
 }
 
@@ -209,7 +205,6 @@ export function useCodingFindings(query: CodingFilter = {}) {
   return useQuery({
     queryKey: [...CODING_KEY, 'findings', query],
     queryFn: () => api.listFindings(query),
-    placeholderData: keepPreviousData,
   });
 }
 
@@ -251,7 +246,6 @@ export function useCodingExtensions(query: CodingFilter) {
   return useQuery({
     queryKey: [...CODING_KEY, 'extensions', query],
     queryFn: () => api.listExtensions(query),
-    placeholderData: keepPreviousData,
   });
 }
 

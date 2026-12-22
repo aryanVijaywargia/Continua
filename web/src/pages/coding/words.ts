@@ -10,10 +10,13 @@ import type {
   CodingFinding,
   CodingFindingKind,
   CodingMatch,
+  CodingProblemCount,
   CodingProblemKind,
+  CodingProof,
   CodingSession,
   CodingStep,
   CodingStepRef,
+  CodingTokens,
 } from '../../api/coding';
 import { formatDuration } from '../../utils/format';
 
@@ -67,6 +70,12 @@ export const isProblemFact = (kind: CodingFactKind): kind is ProblemFact =>
 
 export const problemOf = ({ facts }: Pick<CodingSession, 'facts'>) =>
   facts.find(({ kind }) => isProblemFact(kind));
+
+/** The kinds of problems that some session has, the most common first. */
+export const problemsByCount = (kinds: readonly CodingProblemCount[]) =>
+  kinds
+    .flatMap(({ kind, sessions }) => (isProblemFact(kind) ? { kind, sessions } : []))
+    .sort((a, b) => b.sessions - a.sessions);
 
 /** What a problem is, for a person who has never seen a log. */
 export const PROBLEM_WORDS: Record<ProblemFact, { title: string; short: string; why: string }> = {
@@ -222,6 +231,10 @@ export function stepPath(ref: CodingStepRef): string {
   return `${sessionPath(ref.session_id)}?step=${ref.seq}${agent}`;
 }
 
+/** The page that shows a case of a claim. */
+export const proofPath = ({ session_id, step }: CodingProof) =>
+  step ? stepPath(step) : sessionPath(session_id);
+
 /** The page of a session, open at the place of a found text, with the search. */
 export function matchPath(sessionId: string, match: CodingMatch, q: string): string {
   const place = match.step
@@ -240,6 +253,31 @@ export const sessionPath = (id: string) => `${PATHS.sessions}/${encodeURICompone
 export const skillPath = (name: string) => `${PATHS.skills}/${encodeURIComponent(name)}`;
 export const findingPath = (id: string) => `${PATHS.suggestions}/${encodeURIComponent(id)}`;
 export const draftPath = (id: string, kind: CodingDraftKind) => `${findingPath(id)}/${kind}`;
+
+/** All kinds of tokens together. */
+export const allTokens = ({ cache_read, cache_write, input, output }: CodingTokens) =>
+  input + cache_write + cache_read + output;
+
+/** Commands in the sentences of the server are in backticks, more of them when the command has some. */
+const COMMAND = /(`+)(.+?)\1(?!`)/g;
+
+/** A sentence of the server in parts, each a command or plain text. */
+export function sentenceParts(text: string): Array<{ text: string; isCommand: boolean }> {
+  const parts: Array<{ text: string; isCommand: boolean }> = [];
+  let end = 0;
+  for (const found of text.matchAll(COMMAND)) {
+    parts.push({ text: text.slice(end, found.index), isCommand: false });
+    parts.push({ text: found[1].length > 1 ? found[2].trim() : found[2], isCommand: true });
+    end = found.index + found[0].length;
+  }
+  return [...parts, { text: text.slice(end), isCommand: false }].filter((part) => part.text);
+}
+
+/** A sentence of the server for a place that takes only text. */
+export const plainSentence = (text: string) =>
+  sentenceParts(text)
+    .map((part) => part.text)
+    .join('');
 
 /** A length in words, as in "3 h 16 min". */
 export function longDuration(ms: number): string {
@@ -290,7 +328,7 @@ export function modelName(model: string | undefined): string {
   return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ''}`;
 }
 
-export const NO_COST = 'not recorded';
+export const NO_COST = 'no known price';
 
 /** A cost from list prices. Without a known price it says so, and never 0. */
 export function costText(cost: CodingCost | null | undefined): string {

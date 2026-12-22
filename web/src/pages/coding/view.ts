@@ -6,6 +6,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import type { CodingAgentId, CodingFilter } from '../../api/coding';
+import { AGENT_NAMES } from './words';
 
 export const PERIODS = [
   { id: 'today', label: 'Today', title: 'today', days: 1 },
@@ -36,12 +37,24 @@ const SCOPE_KEY = 'continua_coding_scope';
 const ADVANCED_KEY = 'continua_coding_advanced';
 const ALL: Scope = { projects: [], period: '7d' };
 
-/** The scope lasts as long as the browser tab, so no filter surprises the next day. */
+const isPeriod = (value: unknown): value is Period => PERIODS.some(({ id }) => id === value);
+const isAgent = (value: unknown): value is CodingAgentId =>
+  typeof value === 'string' && Object.hasOwn(AGENT_NAMES, value);
+
+/**
+ * The scope lasts as long as the browser tab, so no filter surprises the next day. Another
+ * version of Continua can have written it, so each part is checked.
+ */
 function readScope(): Scope {
   try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(SCOPE_KEY) ?? '{}');
+    const { agent, period, projects } = { ...(kept as Partial<Record<keyof Scope, unknown>>) };
     return {
-      ...ALL,
-      ...(JSON.parse(sessionStorage.getItem(SCOPE_KEY) ?? '{}') as Scope),
+      projects: Array.isArray(projects)
+        ? projects.filter((project) => typeof project === 'string')
+        : ALL.projects,
+      period: isPeriod(period) ? period : ALL.period,
+      ...(isAgent(agent) ? { agent } : {}),
     };
   } catch {
     return ALL;

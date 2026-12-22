@@ -82,7 +82,7 @@ function HomeContent({ overview }: { overview: CodingOverview }) {
         </div>
         <DoNext overview={overview} />
       </div>
-      {overview.done.sessions === 0 ? (
+      {overview.done.total.sessions === 0 ? (
         <p className="mt-7 text-fg-2">
           No sessions here. Choose a longer period at the top, or more projects.
         </p>

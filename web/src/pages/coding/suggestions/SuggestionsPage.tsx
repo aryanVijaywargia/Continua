@@ -1,11 +1,12 @@
-import { useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import type { CodingClaim, CodingFinding, CodingFindingKind } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { ReasonForm } from '../findings/ReasonForm';
 import {
   Chip,
+  Code,
   LoadError,
   MAIN_ACTION,
   PAGE,
@@ -14,6 +15,7 @@ import {
   QUIET_ACTION,
   SECOND_ACTION,
   SectionTitle,
+  Sentence,
   TEXT_LINK,
   WaitingRows,
   type ChipTone,
@@ -26,8 +28,8 @@ import {
   findingPath,
   findingTitle,
   plural,
+  proofPath,
   sinceChangeText,
-  stepPath,
   whenInSentence,
 } from '../words';
 import { ScopeChip } from './ScopeChip';
@@ -43,6 +45,15 @@ const KIND_CHIPS: Partial<Record<CodingFindingKind, { text: string; tone: ChipTo
 export function SuggestionsPage() {
   useDocumentTitle('Suggestions');
   const { claimsQuery, findings, findingsQuery, open } = useSuggestions();
+  const { hash } = useLocation();
+  const linked = open.find(({ id }) => `#${id}` === hash)?.id;
+  // The browser looks for the place of a link before the suggestions are here.
+  useEffect(() => {
+    if (!linked) return;
+    const place = document.getElementById(linked);
+    place?.scrollIntoView();
+    place?.focus({ preventScroll: true });
+  }, [linked]);
 
   return (
     <div className={PAGE}>
@@ -96,6 +107,7 @@ function SuggestionItem({ suggestion }: { suggestion: Suggestion }) {
   return (
     <article
       id={id}
+      tabIndex={-1}
       aria-labelledby={`${id}-title`}
       className="scroll-mt-[calc(var(--top)+16px)] border-b border-line py-7"
     >
@@ -112,7 +124,7 @@ function SuggestionItem({ suggestion }: { suggestion: Suggestion }) {
             {title}
           </Link>
         ) : (
-          title
+          <Sentence>{title}</Sentence>
         )}
       </h2>
       {finding ? <FindingBody finding={finding} /> : claim ? <ClaimBody claim={claim} /> : null}
@@ -247,28 +259,35 @@ function SawText({
     : null;
 }
 
-function Code({ children }: { children: string }) {
-  return <code className="break-words font-mono text-[0.92em] text-fg">{children}</code>;
-}
-
 function ClaimBody({
-  claim: { change, last_seen_at, next, proof, seen, where },
+  claim: { agent, change = '', last_seen_at, of_sessions, proof, sessions, where },
 }: {
   claim: CodingClaim;
 }) {
   return (
-    <Body change={change ? <Draft file={where}>{change}</Draft> : null}>
+    <Body
+      change={
+        where ? (
+          <Draft file={where}>+ {change}</Draft>
+        ) : (
+          <Part title="What would help">
+            <Sentence>{change}</Sentence>
+          </Part>
+        )
+      }
+    >
       <Part title="What Continua saw">
-        {seen.times === seen.sessions ? 'In' : `${plural(seen.times, 'time')} in`}{' '}
-        {plural(seen.sessions, 'session')}
-        {last_seen_at ? `, most recently ${whenInSentence(last_seen_at)}` : ''}.{' '}
+        Seen in{' '}
+        {sessions === of_sessions
+          ? plural(sessions, 'session')
+          : `${sessions} of ${plural(of_sessions, 'session')}`}{' '}
+        of {AGENT_NAMES[agent]}, most recently {whenInSentence(last_seen_at)}.{' '}
         {proof[0] ? (
-          <Link to={stepPath(proof[0])} className={TEXT_LINK}>
+          <Link to={proofPath(proof[0])} className={TEXT_LINK}>
             Show the proof
           </Link>
         ) : null}
       </Part>
-      {next ? <Part title="What would help">{next}</Part> : null}
     </Body>
   );
 }

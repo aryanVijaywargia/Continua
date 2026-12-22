@@ -386,13 +386,10 @@ class SampleApi implements CodingApi {
   }
 
   async listClaims(query: CodingFilter) {
-    const [{ extensions }, { findings }] = await Promise.all([
-      this.listExtensions(query),
-      this.listFindings(query),
-    ]);
+    const { findings } = await this.listFindings(query);
     return listClaims(
+      this.visible().filter(({ session }) => matches(session, query)),
       findings,
-      extensions,
       new Map(this.found().map(({ cases, finding }) => [finding.id, cases]))
     );
   }

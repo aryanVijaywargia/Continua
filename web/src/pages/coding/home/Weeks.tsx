@@ -1,4 +1,4 @@
-import type { CodingOverview, CodingWeekTotals } from '../../../api/coding';
+import type { CodingOverview, CodingWeek } from '../../../api/coding';
 import { Label } from '../kit';
 import { modelName } from '../words';
 
@@ -9,10 +9,11 @@ const FULL_SHARE = 0.4;
 const dayMonth = (date: Date) =>
   `${date.getDate()} ${date.toLocaleDateString('en-US', { month: 'short' })}`;
 
-function weekName({ from, to }: CodingWeekTotals): string {
+/** The weeks end now, so the last one is not over at the end of a day. */
+function weekName({ from, to }: CodingWeek, isLast: boolean): string {
   const first = new Date(from);
-  // The end is the start of the day after.
-  const last = new Date(Date.parse(to) - 1);
+  if (isLast) return `since ${dayMonth(first)}`;
+  const last = new Date(to);
   const start = first.getMonth() === last.getMonth() ? `${first.getDate()}` : dayMonth(first);
   return `${start} to ${dayMonth(last)}`;
 }
@@ -24,7 +25,7 @@ export function Weeks({ overview: { done, weeks } }: { overview: CodingOverview 
   const full = Math.max(FULL_SHARE, ...shares);
   /** In the first week that Continua knows, every model would be a new one. */
   const firstWeek = weeks.findIndex(({ sessions }) => sessions > 0);
-  const newModels = (week: CodingWeekTotals, index: number) =>
+  const newModels = (week: CodingWeek, index: number) =>
     index <= firstWeek
       ? []
       : done.by_model.filter(
@@ -61,7 +62,7 @@ export function Weeks({ overview: { done, weeks } }: { overview: CodingOverview 
                 />
               </div>
               <div className="border-t border-line-strong pt-[5px] text-xs leading-[1.35] text-fg-2">
-                {weekName(week)}
+                {weekName(week, isLast)}
               </div>
               <div className="text-xs leading-[1.35] text-fg-3">
                 {week.sessions === 0

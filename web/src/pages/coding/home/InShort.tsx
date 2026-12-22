@@ -1,10 +1,19 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingOverview, CodingSessionsQuery } from '../../../api/coding';
-import { Label, Planned } from '../kit';
+import { Label, Planned, Sentence } from '../kit';
 import { useSomeCodingSessions } from '../queries';
 import { useCodingView, type Period } from '../view';
-import { longDuration, plural, problemOf, sessionPath, stepPath, type ProblemFact } from '../words';
+import {
+  longDuration,
+  plural,
+  problemOf,
+  problemsByCount,
+  proofPath,
+  sessionPath,
+  stepPath,
+  type ProblemFact,
+} from '../words';
 import { BEFORE } from './compare';
 
 const OPENINGS: Record<Period, string> = {
@@ -18,8 +27,9 @@ const OPENINGS: Record<Period, string> = {
 export function InShort({ overview }: { overview: CodingOverview }) {
   const { period } = useCodingView();
   const { claims, done, previous, wrong } = overview;
-  const kind = wrong.kinds[0]?.kind as ProblemFact | undefined;
-  const claim = claims.find(({ proof }) => proof.length > 0);
+  const { active_ms, sessions } = done.total;
+  const kind = problemsByCount(wrong.kinds)[0]?.kind;
+  const claim = claims.find(({ proof, still_true }) => proof.length > 0 && still_true !== 'no');
   const before = BEFORE[period];
 
   return (
@@ -28,12 +38,12 @@ export function InShort({ overview }: { overview: CodingOverview }) {
         <span id="in-short">In short</span>
       </Label>
       <p className="m-0 mt-2 max-w-[58ch] text-[17px] leading-[1.5] text-fg">
-        {done.sessions === 0 ? (
+        {sessions === 0 ? (
           `${OPENINGS[period]} your agents did not work here.`
         ) : (
           <>
-            {OPENINGS[period]} your agents worked in {plural(done.sessions, 'session')} for{' '}
-            {longDuration(done.active_ms)}
+            {OPENINGS[period]} your agents worked in {plural(sessions, 'session')} for{' '}
+            {longDuration(active_ms)}
             {done.by_project.length > 1 ? `, in ${done.by_project.length} projects` : ''}.{' '}
             {wrong.sessions === 0 ? (
               'Continua saw no problem in them.'
@@ -54,7 +64,8 @@ export function InShort({ overview }: { overview: CodingOverview }) {
             )}
             {claim ? (
               <>
-                {claim.says} <Proof to={stepPath(claim.proof[0])}>proof</Proof>
+                Over all time: <Sentence>{claim.says}</Sentence>{' '}
+                <Proof to={proofPath(claim.proof[0])}>proof</Proof>
               </>
             ) : null}
           </>

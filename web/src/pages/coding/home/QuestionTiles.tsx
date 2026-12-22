@@ -2,12 +2,13 @@ import type { CodingOverview } from '../../../api/coding';
 import { formatTokens } from '../../../utils/format';
 import { useCodingView, type Period } from '../view';
 import {
+  allTokens,
   costText,
   longDuration,
   modelName,
   plural,
   PROBLEM_WORDS,
-  type ProblemFact,
+  problemsByCount,
 } from '../words';
 import { BEFORE, differenceText } from './compare';
 import { QUESTIONS, type Question } from './question';
@@ -20,25 +21,27 @@ interface Tile {
   difference?: string;
 }
 
-const dollars = (difference: number) => costText({ usd: difference, partial: false, prices_from: '' });
+const dollars = (difference: number) =>
+  costText({ usd: difference, partial: false, prices_from: '' });
 
 function tilesOf({ done, previous, spent, wrong }: CodingOverview, period: Period) {
-  const noHistory = BEFORE[period] ? 'Not enough history yet to compare' : undefined;
-  const { estimated_cost } = spent;
+  const before = BEFORE[period];
+  const noHistory = before ? 'Not enough history yet to compare' : undefined;
+  const { active_ms, estimated_cost, sessions } = done.total;
   const [mostSpent] = [...done.by_model].sort(
-    (a, b) => (b.estimated_cost?.usd ?? 0) - (a.estimated_cost?.usd ?? 0)
+    (a, b) => (b.totals.estimated_cost?.usd ?? 0) - (a.totals.estimated_cost?.usd ?? 0)
   );
   const share = estimated_cost?.usd
-    ? Math.round((100 * (mostSpent?.estimated_cost?.usd ?? 0)) / estimated_cost.usd)
+    ? Math.round((100 * (mostSpent?.totals.estimated_cost?.usd ?? 0)) / estimated_cost.usd)
     : 0;
-  const kind = wrong.kinds[0]?.kind as ProblemFact | undefined;
+  const kind = problemsByCount(wrong.kinds)[0]?.kind;
   return {
     done: {
       question: 'What did they do?',
-      value: done.sessions.toLocaleString('en-US'),
-      unit: done.sessions === 1 ? 'session' : 'sessions',
-      note: `${longDuration(done.active_ms)} of agent work in ${plural(done.by_project.length, 'project')}`,
-      difference: previous ? differenceText(done.sessions, previous.sessions, period) : noHistory,
+      value: sessions.toLocaleString('en-US'),
+      unit: sessions === 1 ? 'session' : 'sessions',
+      note: `${longDuration(active_ms)} of agent work in ${plural(done.by_project.length, 'project')}`,
+      difference: previous ? differenceText(sessions, previous.sessions, period) : noHistory,
     },
     wrong: {
       question: 'What went wrong?',
@@ -62,15 +65,22 @@ function tilesOf({ done, previous, spent, wrong }: CodingOverview, period: Perio
                 period,
                 dollars
               )
-            : noHistory,
+            : previous && before
+              ? `No known price for ${before}`
+              : noHistory,
         }
       : {
           question: 'What did it cost?',
-          value: formatTokens(spent.tokens),
+          value: formatTokens(allTokens(spent.tokens)),
           unit: 'tokens',
           note: 'No price is known for these sessions',
           difference: previous
-            ? differenceText(spent.tokens, previous.tokens, period, formatTokens)
+            ? differenceText(
+                allTokens(spent.tokens),
+                allTokens(previous.tokens),
+                period,
+                formatTokens
+              )
             : noHistory,
         },
   } satisfies Record<Question, Tile>;

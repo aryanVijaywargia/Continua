@@ -3,8 +3,8 @@ import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { Chip, LoadError, NUMBER, PAGE, PageTitle, Planned, TD, TH, WaitingRows } from '../kit';
 import { useCodingExtensions } from '../queries';
 import { periodTitle, useCodingView } from '../view';
-import { modelName, skillPath, whenText } from '../words';
-import { usedInText, verdictOf } from './verdict';
+import { modelName, skillPath } from '../words';
+import { lastUseText, usedInText, verdictOf } from './verdict';
 
 /** The skills that the agents could use, and whether they did. */
 export function SkillsPage() {
@@ -61,7 +61,7 @@ export function SkillsPage() {
           </thead>
           <tbody>
             {skills.map((skill) => {
-              const verdict = verdictOf(skill);
+              const verdict = verdictOf(skill, period);
               return (
                 <tr key={skill.name} className="hover:bg-soft">
                   <th scope="row" className={`${TD} text-left`}>
@@ -85,7 +85,7 @@ export function SkillsPage() {
                       .join(', ')}
                   </td>
                   <td className={`${TD} whitespace-nowrap text-fg-2 max-md:hidden`}>
-                    {skill.last_used_at ? whenText(skill.last_used_at) : 'not seen'}
+                    {lastUseText(skill)}
                   </td>
                   <td className={`${TD} text-fg-3 max-md:hidden`}>not tested</td>
                 </tr>
