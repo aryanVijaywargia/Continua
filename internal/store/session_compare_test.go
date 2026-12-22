@@ -188,8 +188,9 @@ func TestBuildSessionComparison_HeuristicAlignsRepeatedSteps(t *testing.T) {
 				}
 				return span.SpanID
 			}
-			var got []string
-			for _, row := range compareSteps(t, test.baseline, test.candidate).SpanDiffs {
+			diffs := compareSteps(t, test.baseline, test.candidate).SpanDiffs
+			got := make([]string, 0, len(diffs))
+			for _, row := range diffs {
 				got = append(got, spanID(row.BaselineSpan)+"/"+spanID(row.CandidateSpan))
 			}
 			assert.Equal(t, test.want, got)
