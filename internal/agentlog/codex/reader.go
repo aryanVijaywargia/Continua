@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -63,19 +64,38 @@ type state struct {
 	Records bool  `json:"records,omitempty"`
 	Total   int64 `json:"total,omitempty"`
 
-	// Programs has the calls whose only tool call has no result yet, the last one last.
-	// Running and Cells have the calls of the commands and programs that still run, by the
-	// name that Codex gave them, and Waits the call that a waiting one waits for.
-	Programs []string          `json:"programs,omitempty"`
-	Running  map[string]string `json:"running,omitempty"`
-	Cells    map[string]string `json:"cells,omitempty"`
-	Waits    map[string]string `json:"waits,omitempty"`
+	// Programs has those whose only tool call has no result yet, the last one last. Running
+	// and Cells have the calls of the commands and programs that still run, by the name that
+	// Codex gave them, and Waits the call that a waiting one waits for.
+	Programs []programCall         `json:"programs,omitempty"`
+	Running  map[string]string     `json:"running,omitempty"`
+	Cells    map[string]waitingFor `json:"cells,omitempty"`
+	Waits    map[string]waitingFor `json:"waits,omitempty"`
 	// Stopped is a program that the user interrupted, until the next turn.
 	Stopped string `json:"stopped,omitempty"`
 	// Forms has the forms in which the last prompt came.
 	Forms []promptForm `json:"forms,omitempty"`
 	// Skill is the skill that the user named in the last prompt, until the model answers.
 	Skill string `json:"skill,omitempty"`
+}
+
+// programCall is the only call of a program.
+type programCall struct {
+	ID    string `json:"id"`
+	Proof proof  `json:"proof"`
+	// Shared is true when another one ran the same command at the same time, so that nothing
+	// says which item belongs to which. Taken is true when it has an item.
+	Shared bool `json:"shared,omitempty"`
+	Taken  bool `json:"taken,omitempty"`
+}
+
+// waitingFor is a call that still runs. Proof is that of the program whose output comes, or
+// nothing when it is no program.
+type waitingFor struct {
+	Call  string `json:"call"`
+	Proof proof  `json:"proof"`
+	// Polls is true when that program did not make the call, and only looks after it.
+	Polls bool `json:"polls,omitempty"`
 }
 
 // promptForm is a kind of record that has a prompt. Some versions write two for one prompt.
@@ -99,9 +119,12 @@ func newReader(source *agentlog.Source, saved string, stored agentlog.Stored) (*
 			return nil, fmt.Errorf("read the state of a reader: %w", err)
 		}
 	}
-	for _, m := range []*map[string]string{&r.state.Running, &r.state.Cells, &r.state.Waits} {
+	if r.state.Running == nil {
+		r.state.Running = map[string]string{}
+	}
+	for _, m := range []*map[string]waitingFor{&r.state.Cells, &r.state.Waits} {
 		if *m == nil {
-			*m = map[string]string{}
+			*m = map[string]waitingFor{}
 		}
 	}
 	return r, nil
@@ -449,13 +472,18 @@ func (r *reader) request(form promptForm, id, text string, at time.Time) {
 
 // forget removes a call from those that wait for a result.
 func (r *reader) forget(id string) {
-	r.state.Programs = slices.DeleteFunc(r.state.Programs, func(call string) bool { return call == id })
-	for _, waiting := range []map[string]string{r.state.Running, r.state.Cells} {
-		for name, call := range waiting {
-			if call == id {
-				delete(waiting, name)
-			}
+	r.state.Programs = slices.DeleteFunc(r.state.Programs, func(p programCall) bool { return p.ID == id })
+	maps.DeleteFunc(r.state.Running, func(_, call string) bool { return call == id })
+	maps.DeleteFunc(r.state.Cells, func(_ string, w waitingFor) bool { return w.Call == id })
+	delete(r.printed, id)
+}
+
+// proofOf returns what the end of the program with this call proves.
+func (r *reader) proofOf(call string) proof {
+	for i := range r.state.Programs {
+		if r.state.Programs[i].ID == call {
+			return r.state.Programs[i].Proof
 		}
 	}
-	delete(r.printed, id)
+	return proof{}
 }

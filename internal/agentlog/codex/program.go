@@ -1,7 +1,10 @@
 package codex
 
 import (
+	"cmp"
+	"encoding/json"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -21,38 +24,56 @@ type program struct {
 	title string
 	// session is the running command that the call writes to or waits for, or "".
 	session string
+	proof   proof
+}
+
+// proof is what the end of a program says about its only call. The zero value is that it says
+// nothing.
+type proof struct {
+	// Prints is true when the program prints what the call returned, whole and unchanged.
+	// Another printed text can look the same and be from the command.
+	Prints bool `json:"prints,omitempty"`
+	// Returns is true when a program without an error made the call, and got a result from it.
+	Returns bool `json:"returns,omitempty"`
+	// Fails is true when no error comes from the program's own words.
+	Fails bool `json:"fails,omitempty"`
 }
 
 var (
 	toolCall = regexp.MustCompile(`\btools\s*\.\s*((?:[A-Za-z_$][\w$]*\s*\.\s*)*)([A-Za-z_$][\w$]*)\s*\(`)
-	// A loop can make the same call several times, and other uses hide which tool it is.
-	manyCalls = regexp.MustCompile(`\b(for|while)\s*\(|\.(map|forEach|flatMap|reduce)\s*\(|\btools\s*(\[|[^\s.\w])|[=,(]\s*tools\b\s*[^\s.]`)
-	property  = regexp.MustCompile(`^\s*["']?([A-Za-z_]\w*)["']?\s*:\s*`)
-	sessionID = regexp.MustCompile(`\bsession_id\s*:\s*(\d+)`)
+	anyTools = regexp.MustCompile(`\btools\b`)
+	// loop can make the call after it several times.
+	loop     = regexp.MustCompile(`\b(?:for|while|do)\b`)
+	property = regexp.MustCompile(`^\s*["']?([A-Za-z_]\w*)["']?\s*:\s*`)
+	// unnamed is a part of an object that can set any field of it.
+	unnamed = regexp.MustCompile(`^\s*(?:\.{3}|\[)`)
+	number  = regexp.MustCompile(`^(\d+)\s*[,}]`)
 )
 
 func parseProgram(source string) program {
 	code, texts := splitTexts(source)
 	calls := toolCall.FindAllStringSubmatchIndex(code, -1)
-	if len(calls) != 1 || manyCalls.MatchString(code) {
+	// Any other use of the tools can be a second call.
+	if len(calls) != 1 || len(anyTools.FindAllStringIndex(code, 2)) != 1 {
 		return program{}
 	}
 	call := calls[0]
+	if loop.MatchString(code[:call[0]]) || inFunction(code, call[0]) {
+		return program{}
+	}
 	group := strings.TrimRight(code[call[2]:call[3]], " \t\r\n.")
-	p := program{tool: toolName(group, code[call[4]:call[5]])}
+	p := program{tool: toolName(group, code[call[4]:call[5]]), proof: proofOf(code, call[0], callEnd(code, call[1], texts))}
+	args := argumentsOf(source, code, call[1], texts)
 	switch p.tool {
 	case "exec_command":
-		p.line = argumentsOf(source, code, call[1], texts).Cmd
+		p.line = args.Cmd
 	case "apply_patch":
 		if len(texts) > 0 {
 			p.title = patchTitle(texts[0].value)
 		}
 	case "write_stdin":
-		if id := sessionID.FindStringSubmatch(code[call[1]:]); id != nil {
-			p.session = id[1]
-		}
+		p.session = numberOf(args.SessionID)
 	default:
-		args := argumentsOf(source, code, call[1], texts)
 		p.title = args.title()
 	}
 	return p
@@ -90,10 +111,20 @@ func argumentsOf(source, code string, from int, texts []text) arguments {
 	for i := len(code) - len(rest) + 1; i < len(code); i++ {
 		if first && depth == 0 {
 			first = false
+			if unnamed.MatchString(code[i:]) {
+				return arguments{}
+			}
 			// The name can be quoted, and code has no quoted text.
 			if key := property.FindStringSubmatch(source[i:]); key != nil {
+				at := i + len(key[0])
 				if to := named[key[1]]; to != nil {
-					*to = literalAt(code, i+len(key[0]), texts)
+					*to = literalAt(code, at, texts)
+				}
+				if key[1] == "session_id" {
+					args.SessionID = nil
+					if id := number.FindStringSubmatch(code[at:]); id != nil {
+						args.SessionID = json.RawMessage(id[1])
+					}
 				}
 			}
 		}
@@ -114,16 +145,15 @@ func argumentsOf(source, code string, from int, texts []text) arguments {
 
 // literalAt returns the literal at the offset, when it is the whole value.
 func literalAt(code string, at int, texts []text) string {
-	for i := range texts {
-		if texts[i].start != at {
-			continue
-		}
-		rest := strings.TrimLeft(code[texts[i].end:], " \t\r\n")
-		if texts[i].ok && (strings.HasPrefix(rest, ",") || strings.HasPrefix(rest, "}")) {
-			return texts[i].value
-		}
+	i, found := slices.BinarySearchFunc(texts, at, func(t text, at int) int { return cmp.Compare(t.start, at) })
+	if !found || !texts[i].ok {
+		return ""
 	}
-	return ""
+	rest := strings.TrimLeft(code[texts[i].end:], " \t\r\n")
+	if !strings.HasPrefix(rest, ",") && !strings.HasPrefix(rest, "}") {
+		return ""
+	}
+	return texts[i].value
 }
 
 // splitTexts returns the program with spaces in the place of its string literals and its
@@ -140,7 +170,8 @@ func splitTexts(source string) (code string, texts []text) {
 	for i := 0; i < len(source); {
 		switch c := source[i]; {
 		case strings.HasPrefix(source[i:], "//"):
-			end := i + strings.IndexByte(source[i:]+"\n", '\n')
+			line, _, _ := strings.Cut(source[i:], "\n")
+			end := i + len(line)
 			blank(i, end)
 			i = end
 		case strings.HasPrefix(source[i:], "/*"):

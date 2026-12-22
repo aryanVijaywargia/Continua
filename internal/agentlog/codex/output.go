@@ -32,6 +32,8 @@ var (
 	wallTime = regexp.MustCompile(`^Wall time:? [\d.]+ seconds\n(?:Output:\n?)?`)
 	// rejected is in the error of a command that a rule or a person refused.
 	rejected = regexp.MustCompile(`\bRejected\(\\?"`)
+	// errorWord is at the start of a text that may tell of an error.
+	errorWord = regexp.MustCompile(`^[Ee]rror: `)
 	// cut is where Codex left out a part of an output.
 	cut = regexp.MustCompile(`…\d+ (?:tokens|chars) truncated…|(?m:^\.\.\. command output truncated for persistence \.\.\.$|^Warning: truncated output )|^Total output lines: \d+\n`)
 )
@@ -196,7 +198,7 @@ func refusal(text string) (agentlog.Mark, bool) {
 func failed(text string) bool {
 	for _, start := range []string{
 		"unsupported call", "unsupported custom tool call", "failed to parse function arguments", "apply_patch verification failed",
-		"exec_command failed", "write_stdin failed", "tool call error", "tool call failed", "Error: ", "error: ",
+		"exec_command failed", "write_stdin failed", "tool call error", "tool call failed",
 	} {
 		if strings.HasPrefix(text, start) {
 			return true

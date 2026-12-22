@@ -71,13 +71,16 @@ type fileState struct {
 	// name, startedBy and task are those of a subagent. The agent can write them after the file.
 	name, startedBy, task string
 	agent                 agentlog.Agent
-	failed                bool
+	// session is the MainKey of the session of a subagent.
+	session string
+	failed  bool
 }
 
 func stateOf(file *agentlog.File) fileState {
 	state := fileState{size: file.Size, modTime: file.ModTime, agent: file.Source.Agent}
 	if subagent := file.Source.Subagent; subagent != nil {
 		state.name, state.startedBy, state.task = subagent.Name, subagent.StartedBy, subagent.Task
+		state.session = file.Source.MainKey
 	}
 	return state
 }
@@ -249,13 +252,35 @@ func (im *importer) changed(ctx context.Context, history agentlog.History, file 
 			size: source.FileSize, modTime: time.UnixMicro(source.ModifiedAt),
 			name: orEmpty(source.SubagentName), startedBy: orEmpty(source.StartedBy),
 		}
+		if file.Source.Subagent != nil {
+			session, err := im.db.q.GetSession(ctx, source.Session)
+			if err != nil {
+				return false, fmt.Errorf("read the session of a subagent: %w", err)
+			}
+			state.session = session.MainKey
+		}
 		im.done[file.Source.Key] = state
 	}
 	if full && state.failed {
 		return true, nil
 	}
 	now := stateOf(file)
+	if state.session != now.session {
+		elsewhere, err := im.belongsElsewhere(ctx, file)
+		if elsewhere || err != nil {
+			return elsewhere, err
+		}
+	}
 	return state.size != now.size || !state.modTime.Equal(now.modTime) || state.name != now.name || state.startedBy != now.startedBy || state.task != now.task, nil
+}
+
+// belongsElsewhere reports whether the store has a subagent in a session that is not its own.
+func (im *importer) belongsElsewhere(ctx context.Context, file *agentlog.File) (bool, error) {
+	elsewhere, err := im.db.q.BelongsElsewhere(ctx, codingsqlite.BelongsElsewhereParams{FileKey: file.Source.Key, MainKey: file.Source.MainKey})
+	if err != nil {
+		return false, fmt.Errorf("look for the session of a subagent: %w", err)
+	}
+	return elsewhere != 0, nil
 }
 
 // storedTask returns the task that is stored for a subagent, or task itself when the store
@@ -368,6 +393,11 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 	isNew := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !isNew {
 		return fmt.Errorf("read the position in a history file: %w", err)
+	}
+	if !isNew && file.Source.Subagent != nil && !again {
+		if again, err = im.belongsElsewhere(ctx, file); err != nil {
+			return err
+		}
 	}
 	position := positionOf(&source)
 	f, err := folder.Open(file.Path)
@@ -524,7 +554,7 @@ func (s stored) Output(sourceID string) (output string, size int64, err error) {
 	if err != nil {
 		return "", 0, fmt.Errorf("read the output of a step: %w", err)
 	}
-	if row.Text == nil {
+	if row.Text == nil || row.Masked > 0 { // Without its secrets it has another length.
 		return "", 0, errTextLost
 	}
 	return *row.Text, row.OriginalBytes, nil

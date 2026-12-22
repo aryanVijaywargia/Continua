@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io/fs"
 	"os"
@@ -237,6 +238,11 @@ func TestImporter_PartsOfARunningCommand(t *testing.T) {
 			meta, event, call("c1", "exec_command", `{"cmd":"pytest | tee log"}`), output("c1", runs+"=== 1 failed, 2 passed in 0.1s ===\n"),
 			call("c2", "write_stdin", wait), output("c2", "Process exited with code 0\nOutput:\n"),
 		},
+		"a secret in the first part": {
+			meta, event, call("c1", "exec_command", `{"cmd":"go test ./..."}`),
+			output("c1", runs+"key sk-ant-api03-"+strings.Repeat("abcdefghij", 9)+"abc-AA\nok  \tshop/a\t0.1s\n"),
+			call("c2", "write_stdin", wait), output("c2", "Process exited with code 0\nOutput:\nok  \tshop\t0.1s\n"),
+		},
 		"programs that wait": {
 			meta, event, program("c1", prints), output("c1", result(`"session_id":4,"output":"--- FAIL: TestCart (0.00s)\n"`)),
 			program("c2", printsOutput), output("c2", done+"more"),
@@ -306,4 +312,139 @@ func TestImporter_ADamagedFileOfCodex(t *testing.T) {
 	var missing int
 	require.NoError(t, db.file.ReadDB().QueryRow("SELECT count(*) FROM sources WHERE missing = 1").Scan(&missing))
 	assert.Equal(t, 1, missing)
+}
+
+// writeThread writes the file of a thread, with the time of now.
+func writeThread(t *testing.T, folder, id string, lines ...string) {
+	t.Helper()
+	path := filepath.Join(folder, "sessions", "2026", "03", "14", "rollout-"+id+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "")), 0o600))
+}
+
+// The file of a subagent names only the thread that started it, and that one can be a subagent
+// too. It goes to the right session as soon as the other files are there, and it stays there
+// when they are gone.
+func TestImporter_ASubagentBeforeTheOthers(t *testing.T) {
+	t.Parallel()
+	thread := func(id, parent string) func(string) {
+		about := ""
+		if parent != "" {
+			about = fmt.Sprintf(`,"parent_thread_id":%q`, parent)
+		}
+		return func(folder string) {
+			writeThread(t, folder, id, codexLines(`{"id":"`+id+`","cwd":"/home/dev/shop"`+about+`}`, `{"type":"user_message","message":"do `+id+`"}`,
+				`{"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{\"cmd\":\"ls\"}"}`)...)
+		}
+	}
+	threads := map[string]func(string){"a": thread("a", ""), "b": thread("b", "a"), "c": thread("c", "b"), "d": thread("d", "c")}
+	sessions := func(db *DB) (got []string) {
+		query(t, db, func(scan func(...any) error) error {
+			var session string
+			err := scan(&session)
+			got = append(got, session)
+			return err
+		}, `SELECT s.public_id || ' ' || group_concat(f.subagent_id, ',') || ' ' || s.step_count FROM sessions s
+			JOIN (SELECT * FROM sources ORDER BY subagent_id) f ON f.session = s.id GROUP BY s.id ORDER BY 1`)
+		return got
+	}
+	for _, restart := range []bool{false, true} {
+		folder, db := t.TempDir(), openTestDB(t)
+		im := newImporter(db, []agentlog.History{codex.NewHistory(folder)})
+		look := func() []string {
+			importOnce(t, im)
+			if restart {
+				im = newImporter(db, []agentlog.History{codex.NewHistory(folder)})
+			}
+			importOnce(t, im)
+			require.Zero(t, im.state().FilesFailed)
+			return sessions(db)
+		}
+		threads["d"](folder)
+		require.Equal(t, []string{"c d 2"}, look(), "all that the file says")
+		threads["c"](folder)
+		look()
+		threads["b"](folder)
+		look()
+		threads["a"](folder)
+		require.Equal(t, []string{"a ,b,c,d 8"}, look(), "restart %t", restart)
+
+		fresh := openTestDB(t)
+		importOnce(t, newImporter(fresh, []agentlog.History{codex.NewHistory(folder)}))
+		assert.Equal(t, stepFacts(t, fresh), stepFacts(t, db))
+		require.NoError(t, os.Remove(filepath.Join(folder, "sessions", "2026", "03", "14", "rollout-b.jsonl")))
+		threads["c"](folder) // With another time.
+		assert.Equal(t, []string{"a ,b,c,d 8"}, look(), "restart %t", restart)
+	}
+}
+
+// The first look can find a file with only its first line, and it also removes old text. The
+// line of an old file is old too.
+func TestImporter_TheRepositoryOfANewFile(t *testing.T) {
+	t.Parallel()
+	lines := codexLines(`{"id":"a","cwd":"/home/dev/shop","cli_version":"0.179.0"}`)
+	for name, tt := range map[string]struct {
+		age  time.Duration
+		want []string
+	}{"new": {0, []string{"shop"}}, "old": {1000 * 24 * time.Hour, nil}} {
+		folder, db := t.TempDir(), openTestDB(t)
+		writeThread(t, folder, "a", lines...)
+		im := newImporter(db, []agentlog.History{codex.NewHistory(folder)})
+		importOnce(t, im)
+		if tt.age > 0 {
+			require.NoError(t, db.file.WithSQLTx(context.Background(), func(tx *sql.Tx) error {
+				_, err := tx.Exec("UPDATE sources SET modified_at = ?", time.Now().Add(-tt.age).UnixMicro())
+				return err
+			}))
+			require.NoError(t, db.ExpireText(context.Background()))
+		}
+		var names []string
+		query(t, db, func(scan func(...any) error) error {
+			var name string
+			err := scan(&name)
+			names = append(names, name)
+			return err
+		}, "SELECT name FROM repositories WHERE name IS NOT NULL")
+		assert.Equal(t, tt.want, names, name)
+	}
+}
+
+// A first line that is damaged can be repaired later, without a new start of the server.
+func TestImporter_ARepairedFirstLine(t *testing.T) {
+	t.Parallel()
+	folder, db := t.TempDir(), openTestDB(t)
+	lines := codexLines(`{"id":"a","cwd":"/home/dev/shop"}`, `{"type":"user_message","message":"go"}`)
+	writeThread(t, folder, "a", "{damaged\n", lines[1])
+	im := newImporter(db, []agentlog.History{codex.NewHistory(folder)})
+	importOnce(t, im)
+	require.Zero(t, countRequests(t, db))
+	writeThread(t, folder, "a", lines...)
+	importOnce(t, im)
+	assert.Equal(t, 1, countRequests(t, db))
+}
+
+// The health page shows the names of what the reader does not know, and a new version can put
+// any text there. The name of a skill can be a secret.
+func TestImporter_NamesArePlain(t *testing.T) {
+	t.Parallel()
+	folder, db := t.TempDir(), openTestDB(t)
+	keepText(t, db)
+	key := "sk-ant-api03-" + strings.Repeat("abcdefghij", 9) + "abc-AA"
+	unknown := func(kind string) string { return fmt.Sprintf(`{"type":%q}`, kind) }
+	writeThread(t, folder, "a", codexLines(`{"id":"a","cwd":"/home/dev/shop"}`, `{"type":"user_message","message":"go"}`,
+		unknown("new_part/v2"), unknown("Jane Roe said"), unknown(strings.Repeat("x", 65)), unknown(key),
+		fmt.Sprintf(`{"type":"function_call","call_id":"c1","name":"exec_command","arguments":%q}`, `{"cmd":"cat /s/skills/`+key+`/SKILL.md /s/skills/pdf/SKILL.md"}`))...)
+	importOnce(t, newImporter(db, []agentlog.History{codex.NewHistory(folder)}))
+	names := map[string]int{}
+	query(t, db, func(scan func(...any) error) error {
+		var name string
+		var count int
+		err := scan(&name, &count)
+		names[name] = count
+		return err
+	}, "SELECT name, count FROM unknowns")
+	assert.Equal(t, map[string]int{"new_part/v2": 1, "(not a name)": 3}, names)
+	rows := strings.Join(dump(t, db), "\n")
+	assert.NotContains(t, rows, key)
+	assert.Contains(t, rows, "pdf")
 }

@@ -101,6 +101,28 @@ func (q *Queries) AddVersion(ctx context.Context, arg AddVersionParams) error {
 	return err
 }
 
+const belongsElsewhere = `-- name: BelongsElsewhere :one
+SELECT EXISTS (
+    SELECT 1 FROM sources JOIN sessions ON sessions.id = sources.session
+    WHERE sources.file_key = ?1 AND sessions.main_key <> ?2
+      AND NOT EXISTS (SELECT 1 FROM sources AS main WHERE main.session = sessions.id AND main.subagent_id = '')
+      AND EXISTS (SELECT 1 FROM sessions AS other WHERE other.main_key = ?2))
+`
+
+type BelongsElsewhereParams struct {
+	FileKey string
+	MainKey string
+}
+
+// Whether a subagent was read before the history said which session it belongs to. It is then
+// in a session without a main file, and the right one is there now.
+func (q *Queries) BelongsElsewhere(ctx context.Context, arg BelongsElsewhereParams) (int64, error) {
+	row := q.queryRow(ctx, q.belongsElsewhereStmt, belongsElsewhere, arg.FileKey, arg.MainKey)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const clearSource = `-- name: ClearSource :exec
 UPDATE sources
 SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_version = NULL,
@@ -111,6 +133,17 @@ WHERE id = ?
 func (q *Queries) ClearSource(ctx context.Context, id int64) error {
 	_, err := q.exec(ctx, q.clearSourceStmt, clearSource, id)
 	return err
+}
+
+const countSources = `-- name: CountSources :one
+SELECT count(*) FROM sources WHERE session = ?
+`
+
+func (q *Queries) CountSources(ctx context.Context, session int64) (int64, error) {
+	row := q.queryRow(ctx, q.countSourcesStmt, countSources, session)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const deleteRequest = `-- name: DeleteRequest :one
@@ -127,6 +160,15 @@ func (q *Queries) DeleteRequest(ctx context.Context, arg DeleteRequestParams) (i
 	var message int64
 	err := row.Scan(&message)
 	return message, err
+}
+
+const deleteSource = `-- name: DeleteSource :exec
+DELETE FROM sources WHERE id = ?
+`
+
+func (q *Queries) DeleteSource(ctx context.Context, id int64) error {
+	_, err := q.exec(ctx, q.deleteSourceStmt, deleteSource, id)
+	return err
 }
 
 const deleteSourceCommands = `-- name: DeleteSourceCommands :exec
@@ -298,6 +340,45 @@ func (q *Queries) GetOutput(ctx context.Context, arg GetOutputParams) (Text, err
 		&i.OriginalBytes,
 		&i.Cut,
 		&i.Masked,
+	)
+	return i, err
+}
+
+const getSession = `-- name: GetSession :one
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key FROM sessions WHERE id = ?
+`
+
+func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
+	row := q.queryRow(ctx, q.getSessionStmt, getSession, id)
+	var i Session
+	err := row.Scan(
+		&i.ID,
+		&i.Agent,
+		&i.PublicID,
+		&i.MainKey,
+		&i.FileName,
+		&i.Repository,
+		&i.AgentVersion,
+		&i.FirstUnsharedAt,
+		&i.LastMessageAt,
+		&i.SharesMessages,
+		&i.StartedAt,
+		&i.LastActivityAt,
+		&i.LengthUs,
+		&i.LongestCommandUs,
+		&i.InputTokens,
+		&i.CacheWriteTokens,
+		&i.CacheReadTokens,
+		&i.OutputTokens,
+		&i.RequestCount,
+		&i.StepCount,
+		&i.UnmarkedFailures,
+		&i.BlockedCalls,
+		&i.Compactions,
+		&i.SubagentOutputTokens,
+		&i.ContinuedFrom,
+		&i.InheritedSteps,
+		&i.FollowsKey,
 	)
 	return i, err
 }

@@ -4,6 +4,24 @@ SELECT * FROM sources WHERE file_key = ?;
 -- name: GetSessionByMainKey :one
 SELECT * FROM sessions WHERE main_key = ?;
 
+-- name: GetSession :one
+SELECT * FROM sessions WHERE id = ?;
+
+-- name: BelongsElsewhere :one
+-- Whether a subagent was read before the history said which session it belongs to. It is then
+-- in a session without a main file, and the right one is there now.
+SELECT EXISTS (
+    SELECT 1 FROM sources JOIN sessions ON sessions.id = sources.session
+    WHERE sources.file_key = sqlc.arg(file_key) AND sessions.main_key <> sqlc.arg(main_key)
+      AND NOT EXISTS (SELECT 1 FROM sources AS main WHERE main.session = sessions.id AND main.subagent_id = '')
+      AND EXISTS (SELECT 1 FROM sessions AS other WHERE other.main_key = sqlc.arg(main_key)));
+
+-- name: DeleteSource :exec
+DELETE FROM sources WHERE id = ?;
+
+-- name: CountSources :one
+SELECT count(*) FROM sources WHERE session = ?;
+
 -- name: PublicIDTaken :one
 SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ?);
 

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/folder"
@@ -40,7 +41,8 @@ type History struct {
 	mu sync.Mutex
 	// last is what the last look of Files found, and counted that of Count.
 	last, counted folder.Seen
-	// headers has the first record of each file, by its path. It never changes.
+	// headers has the first record of each file, by its path. It changes only when somebody
+	// repairs a damaged one.
 	headers map[string]header
 }
 
@@ -110,7 +112,7 @@ func (h *History) Files(all bool) ([]agentlog.File, error) {
 	for i := range found {
 		name := found[i].Path
 		about, ok := h.headers[name]
-		if !ok {
+		if !ok || about.ID == "" && (about.size != found[i].Size || !about.modTime.Equal(found[i].ModTime)) {
 			var err error
 			if about, err = readHeader(name); errors.Is(err, fs.ErrNotExist) {
 				continue // Codex has moved or deleted it.
@@ -123,6 +125,7 @@ func (h *History) Files(all bool) ([]agentlog.File, error) {
 			if about.ID == "" && !about.complete {
 				continue // The agent is writing the line.
 			}
+			about.size, about.modTime = found[i].Size, found[i].ModTime
 		}
 		headers[name] = about
 		if about.ID == "" {
@@ -218,7 +221,11 @@ type header struct {
 		ThreadID string `json:"thread_id"`
 	} `json:"history_base"`
 
+	// complete is false when the end of the line was not there yet.
 	complete bool
+	// size and modTime are those of the file when it was read.
+	size    int64
+	modTime time.Time
 }
 
 type subagentSource struct {

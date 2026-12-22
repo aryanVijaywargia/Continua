@@ -37,10 +37,13 @@ const expireRepositories = `-- name: ExpireRepositories :execrows
 UPDATE repositories SET name = NULL, path = NULL
 WHERE path IS NOT NULL AND repositories.id NOT IN (
     SELECT sessions.repository FROM sessions
-    WHERE sessions.repository IS NOT NULL AND sessions.last_activity_at >= ?1)
+    WHERE sessions.repository IS NOT NULL AND coalesce(
+        sessions.last_activity_at,
+        (SELECT max(sources.modified_at) FROM sources WHERE sources.session = sessions.id)) >= CAST(?1 AS INTEGER))
 `
 
-func (q *Queries) ExpireRepositories(ctx context.Context, before *int64) (int64, error) {
+// A session without activity yet has only the start of its file, and that is as old as the file.
+func (q *Queries) ExpireRepositories(ctx context.Context, before int64) (int64, error) {
 	result, err := q.exec(ctx, q.expireRepositoriesStmt, expireRepositories, before)
 	if err != nil {
 		return 0, err

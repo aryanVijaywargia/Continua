@@ -114,10 +114,26 @@ func TestReader_Marks(t *testing.T) {
 		{"an item, then the output", []string{command, ended(`,"exit_code":1`), returns(3, 1, "x")}, agentlog.Failed},
 		{"a program says nothing about its command", []string{program, returns(2, 1, scriptOutput("completed", "all good"))}, agentlog.NoResult},
 		{"a program that prints the result", []string{program, returns(2, 1, scriptOutput("completed", `{"wall_time_seconds":1,"exit_code":2,"output":"x"}`))}, agentlog.Failed},
+		{"a program that prints only the output", []string{runs(1, `const r = await tools.exec_command({cmd:"cat old.json"}); text(r.output)`), returns(2, 1, scriptOutput("completed", `{"wall_time_seconds":1,"exit_code":2,"output":"x"}`))}, agentlog.NoResult},
+		{"a patch in a program", []string{runs(1, `await tools.apply_patch("x")`), returns(2, 1, scriptOutput("completed", ""))}, agentlog.OK},
+		{"a patch whose error the program catches", []string{runs(1, `try { await tools.apply_patch("x") } catch (e) { text(String(e)) }`), returns(2, 1, scriptOutput("completed", "Error: no"))}, agentlog.NoResult},
+		{"that patch with an item", []string{runs(1, `try { await tools.apply_patch("x") } catch (e) { text(String(e)) }`), itemOf(2, `"type":"FileChange","id":"e1","status":"completed","changes":{}`), returns(3, 1, scriptOutput("completed", ""))}, agentlog.OK},
+		{"a program that repeats an error", []string{runs(1, `await tools.apply_patch("x"); throw new Error(log)`), returns(2, 1, scriptOutput("failed", "Script error:\nError: apply_patch verification failed: x"))}, agentlog.NoResult},
+		{"an MCP tool in a program", []string{runs(1, `await tools.mcp__a__b({})`), returns(2, 1, scriptOutput("completed", ""))}, agentlog.NoResult},
+		{"an MCP tool whose result is printed", []string{runs(1, `text(await tools.mcp__a__b({}))`), returns(2, 1, scriptOutput("completed", `{"content":[{"type":"text","text":"x"}]}`))}, agentlog.OK},
+		{"an MCP tool whose error is printed", []string{runs(1, `text(await tools.mcp__a__b({}))`), returns(2, 1, scriptOutput("completed", `{"content":[],"isError":true}`))}, agentlog.Failed},
+		{"an MCP tool that returns such a text", []string{runs(1, `const r = await tools.mcp__a__b({}); text(r.content[0].text)`), returns(2, 1, scriptOutput("completed", `{"content":[],"isError":true}`))}, agentlog.NoResult},
 		{"a program with an item", []string{program, itemOf(2, `"type":"CommandExecution","id":"exec-1","command":["bash","-lc","make"],"exit_code":0,"aggregated_output":"x"`), returns(3, 1, scriptOutput("completed", "x"))}, agentlog.OK},
 		{"refused in a program", []string{program, returns(2, 1, scriptOutput("failed", "Script error:\n"+refused))}, agentlog.Denied},
 		{"a program that failed", []string{runs(1, "boom()"), returns(2, 1, scriptOutput("failed", "Script error:\nboom"))}, agentlog.Failed},
 		{"a refused patch", []string{calls(1, "apply_patch", `{}`), returns(2, 1, "patch rejected by user")}, agentlog.Denied},
+		{"a tool that starts with an error", []string{calls(1, "find_logs", `{}`), returns(2, 1, "Error: disk full (12 times)")}, agentlog.NoResult},
+		{"an MCP tool that starts with an error", []string{calls(1, "find_logs", `{}`), returns(2, 1, "Wall time: 0.1 seconds\nOutput:\nerror: x")}, agentlog.NoResult},
+		{"a tool that has an error later", []string{calls(1, "find_logs", `{}`), returns(2, 1, "1 line\nError: disk full")}, agentlog.OK},
+		{"a tool that prints an exit code", []string{calls(1, "find_logs", `{}`), returns(2, 1, "Exit code: 1\nOutput:\nx")}, agentlog.OK},
+		{"a patch with an exit code", []string{calls(1, "apply_patch", `{}`), returns(2, 1, "Exit code: 1\nWall time: 0 seconds\nOutput:\nx")}, agentlog.Failed},
+		{"a shell whose command is not known", []string{calls(1, "shell", `{}`), returns(2, 1, "Exit code: 1\nWall time: 0 seconds\nOutput:\nx")}, agentlog.Failed},
+		{"Codex cannot make the call", []string{calls(1, "find_logs", `{}`), returns(2, 1, "unsupported call: find_logs")}, agentlog.Failed},
 		{"another tool", []string{calls(1, "update_plan", `{}`), returns(2, 1, "Plan updated")}, agentlog.OK},
 		{"an MCP tool that failed", []string{calls(1, "t", `{}`), itemOf(2, `"type":"McpToolCall","id":"c1","server":"s","tool":"t","status":"completed","result":{"content":[],"isError":true}`)}, agentlog.Failed},
 		{"a refused MCP tool", []string{calls(1, "t", `{}`), itemOf(2, `"type":"McpToolCall","id":"c1","server":"s","tool":"t","status":"failed","error":{"message":"user rejected MCP tool call"}`)}, agentlog.Denied},
@@ -270,6 +286,30 @@ func TestReader_Skills(t *testing.T) {
 	assert.Equal(t, []string{"notes", "pdf", ""}, used)
 }
 
+func TestSkillsOf(t *testing.T) {
+	t.Parallel()
+	for line, want := range map[string][]string{
+		"cat /s/skills/pdf/SKILL.md":                                            {"pdf"},
+		"sed -n '1,200p' '/s/skills/.system/pdf/SKILL.md'":                      {"pdf"},
+		"cat /s/skills/a/SKILL.md /s/skills/b/SKILL.md; head -5 README.md":      {"a", "b"},
+		"nl /s/skills/a/SKILL.md | head -50 && tail -5 $HOME/skills/b/SKILL.md": {"a", "b"},
+		"ls /s/skills/pdf/SKILL.md":                                             nil,
+		"rg name /s/skills/pdf/SKILL.md":                                        nil,
+		"wc -l /s/skills/pdf/SKILL.md":                                          nil,
+		"echo /s/skills/pdf/SKILL.md":                                           nil,
+		"cat README.md # not /s/skills/pdf/SKILL.md":                            nil,
+		"sed -i s/a/b/ /s/skills/pdf/SKILL.md":                                  nil,
+		"cat /s/skills/pdf/SKILL.md.bak":                                        nil,
+		"rm /s/skills/pdf/SKILL.md":                                             nil,
+	} {
+		assert.Equal(t, want, skillsOf(line), line)
+	}
+	batch := readLines(t, mainFile, meta(""), user(0, "go"), calls(1, "exec_command", `{"cmd":"cat /s/skills/a/SKILL.md /s/skills/b/SKILL.md"}`))
+	assert.Equal(t, "a", batch.Steps[1].Skill)
+	require.Len(t, batch.Invoked, 1)
+	assert.Equal(t, "b", batch.Invoked[0].Skill)
+}
+
 func TestReader_KeepsNoReasoningAndNoPictures(t *testing.T) {
 	t.Parallel()
 	batch := readLines(t, mainFile, meta(`,"git":{"repository_url":"SECRET"}`), user(0, "go"),
@@ -298,6 +338,12 @@ func TestReader_OddRecords(t *testing.T) {
 
 func commandItem(n int, id, command string, code int) string {
 	return itemOf(n, fmt.Sprintf(`"type":"CommandExecution","id":%q,"command":["bash","-lc",%q],"exit_code":%d,"aggregated_output":"x"`, id, command, code))
+}
+
+// startedItem is a commandItem with the minute in which the command started.
+func startedItem(from, to int, id, command string, code int) string {
+	started := time.Date(2026, 3, 14, 9, from, 0, 0, time.UTC).UnixMilli()
+	return strings.Replace(commandItem(to, id, command, code), `{"type":"item_completed"`, fmt.Sprintf(`{"type":"item_completed","started_at_ms":%d`, started), 1)
 }
 
 // marksOf returns the mark of each tool call.
@@ -341,8 +387,20 @@ func TestReader_ACallThatWaits(t *testing.T) {
 		"a program that prints the output": {
 			program(2, `text((await tools.write_stdin({session_id: 4})).output)`, scriptOutput("completed", "Error: x")), []string{"exec_command no_result", "write_stdin ok"},
 		},
+		"a program with its own error": {
+			slices.Concat(program(2, pollProgram, scriptOutput("failed", "Script error:\nError: x")), poll(3, ended)), []string{"exec_command ok", "write_stdin no_result", "write_stdin ok"},
+		},
+		"a program that prints another result": {
+			program(2, `const r = await tools.write_stdin({session_id: 4}); text(r.output)`, scriptOutput("completed", `{"wall_time_seconds":1,"exit_code":2,"output":"x"}`)), []string{"exec_command no_result", "write_stdin ok"},
+		},
+		"a program that the model ended": {
+			slices.Concat(program(2, pollProgram, scriptOutput("running with cell ID 7")), []string{calls(3, "wait", `{"cell_id":7}`), returns(3, 3, scriptOutput("terminated"))}), []string{"exec_command no_result", "write_stdin ok", "wait ok"},
+		},
+		"a program that ends later": {
+			slices.Concat(program(2, pollProgram, scriptOutput("running with cell ID 7")), []string{calls(3, "wait", `{"cell_id":7}`), returns(3, 3, scriptOutput("completed", `{"wall_time_seconds":1,"exit_code":2,"output":"x"}`))}), []string{"exec_command error", "write_stdin ok", "wait ok"},
+		},
 		"a program that fails": {
-			slices.Concat(program(2, pollProgram, scriptOutput("failed", "Script error:\nError: x")), poll(3, ended)), []string{"exec_command ok", "write_stdin error", "write_stdin ok"},
+			slices.Concat(program(2, pollProgram, scriptOutput("failed", "Script error:\nError: write_stdin failed: x")), poll(3, ended)), []string{"exec_command ok", "write_stdin error", "write_stdin ok"},
 		},
 	}
 	for name, tt := range tests {
@@ -375,6 +433,9 @@ func TestReader_ProgramsAndTheirCall(t *testing.T) {
 		"a program that the model ended":   {[]string{runs(1, "await tools.mcp__a__b({})"), returns(2, 1, scriptOutput("terminated"))}, []string{"mcp__a__b interrupted"}},
 		"an item of a later program":       {[]string{runs(1, computed), returns(2, 1, scriptOutput("completed", "x")), runs(3, two), commandItem(4, "e1", "make lint", 2), commandItem(4, "e2", "ls", 0), returns(5, 3, scriptOutput("completed", "x"))}, []string{"exec_command no_result", "exec ok", "exec_command error", "exec_command ok"}},
 		"one that computed its command":    {[]string{runs(1, oneCall), runs(2, computed), commandItem(3, "e1", "make", 1)}, []string{"exec_command error", "exec_command no_result"}},
+		"two at once, by the time":         {[]string{runs(1, oneCall), runs(3, oneCall), startedItem(2, 5, "e1", "make", 1), startedItem(3, 6, "e2", "make", 0)}, []string{"exec_command error", "exec_command ok"}},
+		"two at once, without a time":      {[]string{runs(1, oneCall), runs(3, oneCall), commandItem(5, "e1", "make", 1), commandItem(6, "e2", "make", 0)}, []string{"exec_command no_result", "exec_command no_result"}},
+		"two that computed their command":  {[]string{runs(1, computed), runs(3, computed), commandItem(5, "e1", "make lint", 1), commandItem(6, "e2", "make lint", 0)}, []string{"exec_command no_result", "exec_command no_result", "exec_command error", "exec_command ok"}},
 		"a tool that prints a refusal":     {[]string{calls(1, "t", "{}"), returns(2, 1, "Wall time: 0.1 seconds\nOutput:\nThe user rejected the offer")}, []string{"t ok"}},
 		"an MCP call that was not allowed": {[]string{calls(1, "t", "{}"), returns(2, 1, "Wall time: 0.1 seconds\nOutput:\nMCP tool call cancelled: no")}, []string{"t denied"}},
 		"a command that was declined":      {[]string{calls(1, "exec_command", `{"cmd":"make"}`), itemOf(2, `"type":"CommandExecution","id":"c1","command":["bash","-lc","make"],"status":"declined","exit_code":-1`)}, []string{"exec_command denied"}},

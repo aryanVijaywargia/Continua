@@ -54,14 +54,18 @@ func (r *reader) call(p *payload, at time.Time) {
 		s.Line = args.line()
 	}
 	s.Command = s.Line != ""
-	s.Skill = skillOf(s.Line)
+	skills := skillsOf(s.Line)
+	if len(skills) > 0 {
+		s.Skill = skills[0]
+	}
 	switch {
 	case s.Name == "write_stdin" && args.SessionID != nil:
-		r.waitFor(id, r.state.Running[numberOf(args.SessionID)])
+		r.waitFor(id, waitingFor{Call: r.state.Running[numberOf(args.SessionID)]})
 	case s.Name == "wait":
 		r.waitFor(id, r.state.Cells[numberOf(args.CellID)])
 	}
 	r.Add(s)
+	r.alsoUsed(skills, at)
 	r.Text(agentlog.Input, s.Seq, at, input)
 	r.Text(agentlog.StepTitle, s.Seq, at, cmp.Or(s.Line, title, args.title(), patchTitle(input)))
 	if s.Command {
@@ -77,33 +81,55 @@ func (r *reader) program(s *build.Step, source string) string {
 		return ""
 	}
 	s.Name, s.Line = p.tool, p.line
-	r.state.Programs = append(r.state.Programs[max(0, len(r.state.Programs)-maxPrograms+1):], s.SourceID)
-	r.waitFor(s.SourceID, r.state.Running[p.session])
+	r.state.Programs = append(r.state.Programs[max(0, len(r.state.Programs)-maxPrograms+1):], programCall{ID: s.SourceID, Proof: p.proof})
+	r.waitFor(s.SourceID, waitingFor{Call: r.state.Running[p.session], Proof: p.proof})
 	return p.title
 }
 
-func (r *reader) waitFor(call, other string) {
-	if other != "" {
+func (r *reader) waitFor(call string, other waitingFor) {
+	if other.Call != "" {
 		r.state.Waits[call] = other
 	}
 }
 
 var (
 	// skillFile is a skill in a folder of skills. A repository can have such a file elsewhere.
-	skillFile = regexp.MustCompile(`/skills/(?:\.system/)?([\w.-]+)/SKILL\.md\b`)
+	skillFile = regexp.MustCompile(`/skills/(?:\.system/)?([\w.-]+)/SKILL\.md$`)
 	patchFile = regexp.MustCompile(`(?m)^\*{3} (?:Add|Update|Delete) File: (.+)$`)
 )
 
-// skillOf returns the skill whose file a command reads: that is how the model starts one.
-func skillOf(line string) string {
-	name := skillFile.FindStringSubmatch(line)
-	if name == nil {
-		return ""
+// printers are the programs that print a file.
+var printers = setOf("cat", "sed", "head", "tail", "nl", "bat")
+
+// skillsOf returns the skills whose files a line prints: that is how the model starts one.
+func skillsOf(line string) []string {
+	if !strings.Contains(line, "SKILL.md") {
+		return nil
 	}
-	if parsed := shell.Parse(line); len(parsed.Commands) == 0 || !parsed.ReadsOnly() {
-		return ""
+	parsed := shell.Parse(line)
+	if !parsed.ReadsOnly() {
+		return nil
 	}
-	return name[1]
+	var skills []string
+	for i := range parsed.Commands {
+		c := &parsed.Commands[i]
+		if !printers[c.Program] || c.Program == "sed" && !slices.Contains(c.Args, "-n") {
+			continue
+		}
+		for _, arg := range c.Args {
+			if name := skillFile.FindStringSubmatch(arg); len(name) > 0 && !slices.Contains(skills, name[1]) {
+				skills = append(skills, name[1])
+			}
+		}
+	}
+	return skills
+}
+
+// alsoUsed notes the skills of a command after the first one, which is that of its step.
+func (r *reader) alsoUsed(skills []string, at time.Time) {
+	for _, skill := range skills[min(1, len(skills)):] {
+		r.Part.Invoked = append(r.Part.Invoked, agentlog.Invoked{Skill: skill, At: at})
+	}
 }
 
 // patchTitle returns the first file of a patch.
@@ -143,7 +169,7 @@ func (r *reader) end(s *build.Step, e *ending) {
 	r.outputOf(s, e.output, e.size, e.at)
 	switch {
 	case e.mark == agentlog.NoResult:
-	case e.mark == agentlog.Interrupted && slices.Contains(r.state.Programs, s.SourceID):
+	case e.mark == agentlog.Interrupted && slices.ContainsFunc(r.state.Programs, func(p programCall) bool { return p.ID == s.SourceID }):
 		// The item of the call that was stopped still comes.
 		r.state.Stopped = s.SourceID
 	default:
@@ -171,9 +197,9 @@ func (r *reader) output(p *payload, at time.Time) {
 		return
 	}
 	texts := textsOf(p.Output)
-	if other := r.state.Waits[p.CallID]; other != "" {
+	if other, ok := r.state.Waits[p.CallID]; ok {
 		delete(r.state.Waits, p.CallID)
-		r.waited(s, r.Step(other), texts, at)
+		r.waited(s, other, texts, at)
 		return
 	}
 	if id := startedAgent(texts); id != "" && s.Name == "spawn_agent" {
@@ -187,7 +213,8 @@ func (r *reader) output(p *payload, at time.Time) {
 
 // waited reads the output of a call that waits for another one, or writes to it. It can end
 // both. When the call itself was refused or failed, that says nothing about the other one.
-func (r *reader) waited(s, other *build.Step, texts []string, at time.Time) {
+func (r *reader) waited(s *build.Step, waiting waitingFor, texts []string, at time.Time) {
+	other := r.Step(waiting.Call)
 	program, isProgram := parseScript(texts)
 	if isProgram {
 		texts = program.texts
@@ -196,8 +223,12 @@ func (r *reader) waited(s, other *build.Step, texts []string, at time.Time) {
 	mark, stopped := refusal(text)
 	switch {
 	case stopped && (!isProgram || s.Name != "wait"):
-	case !isProgram && failed(text), isProgram && program.status == "failed" && s.Name != "wait":
+	case !isProgram && failed(text):
 		mark, stopped = agentlog.Failed, true
+	case isProgram && s.Name != "wait" && program.status == "failed":
+		mark, stopped = markOfError(program.texts, waiting.Proof), true
+	case isProgram && s.Name != "wait" && program.cell == "" && !waiting.Proof.Returns:
+		mark, stopped = agentlog.NoResult, false
 	default:
 		mark, stopped = agentlog.OK, false
 	}
@@ -208,15 +239,21 @@ func (r *reader) waited(s, other *build.Step, texts []string, at time.Time) {
 		return
 	}
 	switch {
-	case s.Name == "wait" && isProgram: // The output is that of the program.
-		r.settleProgram(other, &program, at)
-	case s.Name == "wait":
-		r.settle(other, texts, at)
-	case isProgram && program.cell != "":
-		r.state.Cells[program.cell] = other.SourceID
-	default:
-		found := parseResult(text)
+	case s.Name == "wait" && !waiting.Polls: // The output is that of the program.
 		if isProgram {
+			r.settleProgram(other, &program, waiting.Proof, at)
+		} else {
+			r.settle(other, texts, at)
+		}
+	case isProgram && program.cell != "":
+		waiting.Polls = true
+		r.state.Cells[program.cell] = waiting
+	default:
+		var found result
+		switch {
+		case !isProgram && s.Name != "wait":
+			found = parseResult(text)
+		case waiting.Proof.Prints:
 			found = parsePrinted(texts)
 		}
 		if found.known {
@@ -242,7 +279,7 @@ func startedAgent(texts []string) string {
 // settle finds in an output how a call ended.
 func (r *reader) settle(s *build.Step, texts []string, at time.Time) {
 	if printed, ok := parseScript(texts); ok {
-		r.settleProgram(s, &printed, at)
+		r.settleProgram(s, &printed, r.proofOf(s.SourceID), at)
 		return
 	}
 	text := strings.Join(texts, "\n")
@@ -251,17 +288,22 @@ func (r *reader) settle(s *build.Step, texts []string, at time.Time) {
 		return
 	}
 	found := parseResult(text)
+	isShell := s.Command || shellTools[s.Name]
 	switch {
-	case s.Command && found.known:
+	case isShell && found.known:
 		r.ran(s, &found, at)
 	case s.Name == "write_stdin" && found.known: // The command that it waits for has its result.
 		r.end(s, &ending{mark: agentlog.OK, at: at, output: text})
-	case failed(text), !s.Command && found.code != nil && *found.code != 0:
+	case failed(text), s.Name == "apply_patch" && found.code != nil && *found.code != 0:
 		r.end(s, &ending{mark: agentlog.Failed, at: at, output: text})
-	case s.Command:
+	case isShell:
 		r.end(s, &ending{mark: agentlog.NoResult, at: at, output: text})
 	default:
-		r.end(s, &ending{mark: agentlog.OK, at: at, output: wallTime.ReplaceAllString(text, "")})
+		e := &ending{mark: agentlog.OK, at: at, output: wallTime.ReplaceAllString(text, "")}
+		if errorWord.MatchString(e.output) { // The tool can have failed, and can have quoted an error.
+			e.mark = agentlog.NoResult
+		}
+		r.end(s, e)
 	}
 }
 
@@ -365,45 +407,67 @@ func (r *reader) isRunning(call string) bool {
 	return false
 }
 
-func (r *reader) settleProgram(s *build.Step, printed *script, at time.Time) {
+// settleProgram reads the output of the program that made the call s.
+func (r *reader) settleProgram(s *build.Step, printed *script, proves proof, at time.Time) {
 	if printed.cell != "" {
-		r.state.Cells[printed.cell] = s.SourceID
+		r.state.Cells[printed.cell] = waitingFor{Call: s.SourceID, Proof: proves}
 		return
 	}
-	e := &ending{mark: agentlog.OK, at: at, output: strings.Join(printed.texts, "\n")}
+	e := &ending{mark: agentlog.NoResult, at: at, output: strings.Join(printed.texts, "\n")}
+	isMCP := strings.HasPrefix(s.Name, "mcp__")
+	if proves.Prints {
+		if found := parsePrinted(printed.texts); s.Name == "exec_command" && found.known {
+			r.ran(s, &found, at)
+			return
+		}
+		if mark, ok := printedMark(printed.texts); isMCP && ok {
+			e.mark = mark
+			r.end(s, e)
+			return
+		}
+	}
 	switch {
 	case printed.status == "terminated":
 		e.mark = agentlog.Interrupted
 	case printed.status == "failed" && s.Name == "exec":
 		e.mark = agentlog.Failed
 	case printed.status == "failed":
-		e.mark = markOfError(printed.texts[len(printed.texts)-1])
-	}
-	if s.Name != "exec_command" {
-		for _, text := range printed.texts {
-			var result toolResult
-			if strings.HasPrefix(s.Name, "mcp__") && json.Unmarshal([]byte(text), &result) == nil && result.failed() {
-				e.mark, _ = refusal(textOf(result.Content))
-				e.mark = cmp.Or(e.mark, agentlog.Failed)
-			}
-		}
-		r.end(s, e)
-		return
-	}
-	if found := parsePrinted(printed.texts); found.known {
-		r.ran(s, &found, at)
-		return
-	}
-	if printed.status != "failed" { // The end of the program says nothing about the command.
-		e.mark = agentlog.NoResult
+		e.mark = markOfError(printed.texts, proves)
+	case s.Name == "exec":
+		e.mark = agentlog.OK
+	case s.Name != "exec_command" && !isMCP && proves.Returns:
+		// The others return also when they failed, and only what they returned says so.
+		e.mark = agentlog.OK
 	}
 	r.end(s, e)
 }
 
-// markOfError returns the mark of the only call of a program that failed with this error. The
-// program can also fail after the call, and then nothing says how that one ended.
-func markOfError(text string) agentlog.Mark {
-	text = strings.TrimPrefix(text, "Error: ")
+// printedMark returns how the call of an MCP tool ended whose result a program printed.
+func printedMark(texts []string) (mark agentlog.Mark, ok bool) {
+	for _, text := range texts {
+		var printed toolResult
+		if json.Unmarshal([]byte(text), &printed) != nil || printed.Content == nil {
+			continue
+		}
+		if ok {
+			return "", false // Nothing says which one is that of the call.
+		}
+		mark, ok = agentlog.OK, true
+		if printed.failed() {
+			mark, _ = refusal(textOf(printed.Content))
+			mark = cmp.Or(mark, agentlog.Failed)
+		}
+	}
+	return mark, ok
+}
+
+// markOfError returns the mark of the only call of a program that failed and printed its error
+// last. The program can also fail after the call, and then nothing says how that one ended.
+func markOfError(texts []string, proves proof) agentlog.Mark {
+	if !proves.Fails {
+		return agentlog.NoResult
+	}
+	text := strings.TrimPrefix(texts[len(texts)-1], "Error: ")
 	if mark, ok := refusal(text); ok {
 		return mark
 	}
@@ -424,9 +488,9 @@ func (r *reader) item(p *payload, at time.Time) {
 	done := itemStep{id: i.ID, start: end, ending: ending{mark: agentlog.OK, at: end}}
 	switch {
 	case p.StartedMS != 0:
-		done.start = time.UnixMilli(p.StartedMS).UTC()
+		done.start, done.started = time.UnixMilli(p.StartedMS).UTC(), true
 	case i.Duration != nil:
-		done.start = end.Add(-time.Duration(i.Duration.Secs)*time.Second - time.Duration(i.Duration.Nanos))
+		done.start, done.started = end.Add(-time.Duration(i.Duration.Secs)*time.Second-time.Duration(i.Duration.Nanos)), true
 	}
 	if i.Status == "failed" {
 		done.mark = agentlog.Failed
@@ -465,7 +529,7 @@ func (r *reader) item(p *payload, at time.Time) {
 			done.mark = agentlog.Denied
 		}
 	case "SubAgentActivity", "CollabAgentToolCall":
-		r.agent(i, done.start)
+		r.agent(i, done.start, done.started)
 		return
 	default:
 		return
@@ -494,8 +558,10 @@ type itemStep struct {
 	ending
 	id, name, input, title string
 	// line is that of a shell command.
-	line  string
-	start time.Time
+	line string
+	// started is false when start is only the end, or less.
+	started bool
+	start   time.Time
 }
 
 // done ends the call that the item belongs to, or adds a step for a call of a program that
@@ -503,7 +569,10 @@ type itemStep struct {
 func (r *reader) done(i *itemStep) {
 	s := r.Step(i.id)
 	if s == nil {
-		s = r.programOf(i)
+		var shared bool
+		if s, shared = r.programOf(i); shared {
+			return
+		}
 	}
 	if s == nil {
 		s = r.Add(&build.Step{
@@ -526,35 +595,70 @@ func (r *reader) done(i *itemStep) {
 		r.Text(agentlog.StepTitle, s.Seq, s.Start, i.line)
 	}
 	if s.Line != "" {
-		s.Command, s.Skill = true, cmp.Or(s.Skill, skillOf(s.Line))
+		s.Command = true
+		if skills := skillsOf(s.Line); s.Skill == "" && len(skills) > 0 {
+			s.Skill = skills[0]
+			r.alsoUsed(skills, s.Start)
+		}
 	}
 	r.end(s, &i.ending)
 }
 
 // programOf returns the last program whose only call can be this one: it ran when the call
-// started. One with the same command comes before one that computed its command.
-func (r *reader) programOf(i *itemStep) *build.Step {
-	var found *build.Step
-	for _, id := range slices.Backward(r.state.Programs) {
-		s := r.Step(id)
-		if s == nil || s.Name != i.name || i.start.Before(s.Start.Add(-time.Second)) {
+// started. One with the same command comes before one that computed its command. shared is
+// true when several had the same command, and nothing says which of them this one is.
+func (r *reader) programOf(i *itemStep) (found *build.Step, shared bool) {
+	var same, computed []*programCall
+	for n := range r.state.Programs {
+		p := &r.state.Programs[n]
+		s := r.Step(p.ID)
+		if p.Taken || s == nil || s.Name != i.name || i.start.Before(s.Start.Add(-time.Second)) {
 			continue
 		}
-		if !s.End.IsZero() && i.start.After(s.End) && id != r.state.Stopped {
+		if !s.End.IsZero() && i.start.After(s.End) && p.ID != r.state.Stopped {
 			continue
 		}
-		if s.Line == i.line {
-			return s
-		}
-		if s.Line == "" && found == nil {
-			found = s
+		switch s.Line {
+		case i.line:
+			same = append(same, p)
+		case "":
+			computed = append(computed, p)
 		}
 	}
-	return found
+	if len(same) == 0 {
+		// The item says what ran, so it is a step also when nothing says which program ran it.
+		return r.pick(computed, i.started), false
+	}
+	found = r.pick(same, i.started)
+	return found, found == nil
+}
+
+// pick returns the call of these programs that an item belongs to, or nil when nothing says
+// which one that is.
+func (r *reader) pick(programs []*programCall, started bool) *build.Step {
+	if len(programs) == 0 {
+		return nil
+	}
+	last := programs[len(programs)-1]
+	if len(programs) > 1 {
+		// Each of them starts its call at once, so the time of a start says which one it was.
+		before := r.Step(programs[len(programs)-2].ID)
+		if !started || r.Step(last.ID).Start.Sub(before.Start) <= time.Second {
+			for _, p := range programs {
+				p.Shared = true
+			}
+		}
+	}
+	if last.Shared {
+		programs[0].Taken = true
+		return nil
+	}
+	last.Taken = true
+	return r.Step(last.ID)
 }
 
 // agent notes which subagent a call started.
-func (r *reader) agent(i *item, at time.Time) {
+func (r *reader) agent(i *item, at time.Time, started bool) {
 	id := i.AgentThreadID
 	switch {
 	case i.Type == "CollabAgentToolCall" && i.Tool == "spawn_agent" && len(i.ReceiverIDs) > 0:
@@ -564,7 +668,7 @@ func (r *reader) agent(i *item, at time.Time) {
 	}
 	s := r.Step(i.ID)
 	if s == nil {
-		s = r.programOf(&itemStep{name: "spawn_agent", start: at})
+		s, _ = r.programOf(&itemStep{name: "spawn_agent", start: at, started: started})
 	}
 	if s != nil && id != "" {
 		s.StartedSubagent = id

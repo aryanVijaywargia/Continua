@@ -51,6 +51,27 @@ func clean(role agentlog.Role, text string) cleanText {
 	}
 }
 
+// maskName returns the name of a skill or an MCP server. Those come from the files of the user
+// or from a command, so a name can be a secret.
+func maskName(name string) string {
+	if name == "" {
+		return ""
+	}
+	return redact.NewSecrets().Redact(name)
+}
+
+// plainName is the form of the names that an agent gives to its records and their fields.
+var plainName = regexp.MustCompile(`^[\w./:-]{0,64}$`)
+
+// nameOfUnknown returns the name of something that the reader does not know. The health page
+// and its report show it, so it must not be a text of the user.
+func nameOfUnknown(name string) string {
+	if !plainName.MatchString(name) || maskName(name) != name {
+		return "(not a name)"
+	}
+	return name
+}
+
 // aboutTag is the size from which a text is about more than the tag at its start.
 const aboutTag = 1000
 
