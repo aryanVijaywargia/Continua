@@ -55,6 +55,18 @@ But that took 14 % more tokens than the raw files (and 16 % less money), and the
 answers. Its question about refused commands asked for a proof that no single step can give, and the prompt now
 says what to cite there. The second set has new questions for what changed in the tools after it.
 
+**The second set passed all 7 rules** (2026-12-22, Claude Opus 5.6, commit 4606ff81). Right answers were equal, 24 of
+24 with Continua and with the raw files, for $3.94 and not $5.69. Nothing was made up, and one task was helped and none
+harmed. What it does not show:
+
+- That answers get better: only the price differs.
+- That tasks get better in general: the help rests on one of the four tasks.
+- Help with a command that the user refused before: that task failed with and without Continua, because no agent
+  asked it.
+
+In both sets Claude Code sent its requests through a local proxy, and not straight to Anthropic. Each answer names
+Claude Opus 5.6 as its model, and all arms went the same way, so the arms can be compared.
+
 A run that ends at its limit of
 turns or time counts as it is. A run that stops for a reason outside the agent, such as a usage limit, has no
 result and runs again. With so few runs, a difference of less than about 25 points can be chance.
