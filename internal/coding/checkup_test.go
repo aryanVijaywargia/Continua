@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 )
@@ -149,6 +151,59 @@ func TestReadAllowed_StopsWithoutThePermission(t *testing.T) {
 	assert.Equal(t, 1, sessionCount(t, db))
 	_, _, err = db.ReadAllowed(ctx, time.Minute, history)
 	require.ErrorIs(t, err, ErrNoConsent)
+}
+
+// Another project whose permission goes away does not stop this one.
+func TestReadAllowed_GoesOnWithTheOthers(t *testing.T) {
+	ctx := context.Background()
+	db, files, root := allowedShop(t, "a", "b")
+	sessionIn(t, files, "c", root+"/blog")
+	require.NoError(t, db.allowProject(ctx, []agentlog.Agent{agentlog.ClaudeCode}, ProjectFolder(root+"/blog"), 1))
+	history := &slowHistory{claudecode.NewHistory(files), func(key string) {
+		if err := db.forbidProject(ctx, repositoryID(ProjectFolder(root+"/blog"))); err != nil {
+			require.ErrorIs(t, err, ErrNotFound)
+		}
+	}}
+	_, more, err := db.ReadAllowed(ctx, time.Minute, history)
+	require.NoError(t, err)
+	assert.False(t, more)
+	assert.Equal(t, 2, sessionCount(t, db))
+}
+
+// What is stored gets too old also when Continua may read nothing any more.
+func TestImporter_ExpiresTextWithoutAPermission(t *testing.T) {
+	ctx := context.Background()
+	db, files, root := allowedShop(t, "a")
+	_, _, err := db.ReadAllowed(ctx, time.Minute, claudecode.NewHistory(files))
+	require.NoError(t, err)
+	require.NoError(t, db.forbidProject(ctx, repositoryID(ProjectFolder(root+"/shop"))))
+	stored := func() (count int) {
+		require.NoError(t, db.file.ReadDB().QueryRow("SELECT count(*) FROM texts WHERE state = 'stored'").Scan(&count))
+		return count
+	}
+	require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error { return q.SetKeepTextDays(ctx, 30) }))
+	require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE texts SET at = 1")
+		return err
+	}))
+	require.Positive(t, stored())
+	im := newImporter(db, []agentlog.History{claudecode.NewHistory(files)})
+	im.ask = true
+	_, err = im.once(ctx, true, time.Now().Add(time.Minute))
+	require.ErrorIs(t, err, ErrNoConsent)
+	assert.Zero(t, stored())
+}
+
+// A yes to all sessions of one agent does not change what the user said about the other.
+func TestSetConsents_KeepsProjectsOfOtherAgents(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	require.NoError(t, db.allowProject(ctx, []agentlog.Agent{agentlog.ClaudeCode, agentlog.Codex}, "/home/dev/shop", 1))
+	require.NoError(t, db.setConsents(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{}, 2))
+	allowed, err := db.Permission(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []agentlog.Agent{agentlog.ClaudeCode}, allowed.Agents)
+	assert.Equal(t, map[agentlog.Agent][]string{agentlog.Codex: {repositoryID("/home/dev/shop")}}, allowed.Projects)
 }
 
 // While a server reads the same file, the file is not done.

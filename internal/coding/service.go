@@ -265,7 +265,7 @@ func (s *Service) DeleteAll(ctx context.Context) error {
 	defer s.mu.Unlock()
 	s.pause()
 	if s.db != nil {
-		if err := s.db.setConsents(ctx, nil, SettingsChange{}, 0); err != nil {
+		if err := s.db.forbidAll(ctx); err != nil {
 			slog.Warn("coding_consent_stays", "err", err) // The file can be damaged, and goes anyway.
 		}
 	}

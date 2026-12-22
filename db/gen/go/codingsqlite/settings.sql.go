@@ -107,6 +107,16 @@ func (q *Queries) DeleteConsents(ctx context.Context) error {
 	return err
 }
 
+const deleteNeedlessConsents = `-- name: DeleteNeedlessConsents :exec
+DELETE FROM project_consents WHERE agent IN (SELECT agent FROM consents)
+`
+
+// Those for a project of an agent of which Continua may read all sessions.
+func (q *Queries) DeleteNeedlessConsents(ctx context.Context) error {
+	_, err := q.exec(ctx, q.deleteNeedlessConsentsStmt, deleteNeedlessConsents)
+	return err
+}
+
 const deleteProjectConsent = `-- name: DeleteProjectConsent :execrows
 DELETE FROM project_consents WHERE project = ?
 `

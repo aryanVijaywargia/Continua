@@ -254,7 +254,7 @@ func TestReader_FolderOfAFork(t *testing.T) {
 		want, where string
 	}{
 		{[]string{copied, user(2, "Go on", `"cwd":"/home/dev/shop",`)}, "/home/dev/shop", "/home/dev/shop"},
-		{[]string{copied}, "/home/dev/other", "/home/dev/other"},
+		{[]string{copied}, "/home/dev/other", ""},
 		{[]string{copied, long, user(2, "Go on", `"cwd":"/home/dev/shop",`)}, "/home/dev/shop", ""},
 	} {
 		assert.Equal(t, tc.want, readLines(t, mainFile, tc.lines...).Folder)
@@ -264,6 +264,26 @@ func TestReader_FolderOfAFork(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tc.where, where)
 	}
+
+	first, err := newReader(mainFile, "", nil)
+	require.NoError(t, err)
+	first.Line([]byte(copied))
+	batch, state, err := first.Batch()
+	require.NoError(t, err)
+	assert.False(t, batch.Moved)
+	second, err := newReader(mainFile, state, nil)
+	require.NoError(t, err)
+	second.Line([]byte(user(2, "Go on", `"cwd":"/home/dev/shop",`)))
+	batch, state, err = second.Batch()
+	require.NoError(t, err)
+	assert.Equal(t, "/home/dev/shop", batch.Folder)
+	assert.True(t, batch.Moved)
+	third, err := newReader(mainFile, state, nil)
+	require.NoError(t, err)
+	third.Line([]byte(user(3, "Go on", `"cwd":"/home/dev/shop/web",`)))
+	batch, _, err = third.Batch()
+	require.NoError(t, err)
+	assert.False(t, batch.Moved)
 }
 
 func TestReader_Title(t *testing.T) {

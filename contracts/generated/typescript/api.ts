@@ -5535,8 +5535,8 @@ export interface components {
             message?: string;
             agents: components["schemas"]["CodingAgentSource"][];
             /** @description The projects whose sessions the user let Continua read in a check-up, when it may not
-             *     read all sessions of an agent. A new consent for agents replaces them. Absent
-             *     without one.
+             *     read all sessions of an agent. A consent for all sessions of an agent takes their
+             *     place for that agent. Absent without one.
              *      */
             projects?: components["schemas"]["CodingRepository"][];
             import?: components["schemas"]["CodingImport"];

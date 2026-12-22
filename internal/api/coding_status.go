@@ -71,7 +71,12 @@ func (s *Server) TakeBackCodingPermission(w http.ResponseWriter, r *http.Request
 		writeCodingUnavailable(w)
 		return
 	}
-	if err := s.coding.ForbidProject(r.Context(), project); err != nil {
+	err := s.coding.ForbidProject(r.Context(), project)
+	if errors.Is(err, coding.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "There is no permission for this project any more.")
+		return
+	}
+	if err != nil {
 		writeCodingError(w, err)
 		return
 	}

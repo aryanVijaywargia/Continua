@@ -105,6 +105,9 @@ func (q *question) claims(ctx context.Context, from time.Time, kinds ...string) 
 	return answers.Claims(ctx, q.db, &coding.Filter{Projects: []string{q.project.ID}, From: from}, kinds...)
 }
 
+// changed is true for a problem that needs nothing more from the user.
+func changed(c answers.Claim) bool { return c.Changed() } //nolint:gocritic // hugeParam: slices.DeleteFunc takes it by value.
+
 func date(at time.Time) string {
 	if at.IsZero() {
 		return ""
@@ -408,7 +411,7 @@ func overview(ctx context.Context, q *question, args json.RawMessage) (answer, e
 	if err != nil {
 		return nil, err
 	}
-	claims = answers.Grouped(claims)
+	claims = answers.Grouped(slices.DeleteFunc(claims, changed))
 	result := &overviewAnswer{
 		Project: q.project.Name, Scope: in.Scope, From: date(filter.From), Done: totalsOf(&o.Total), Claims: []claim{},
 		ClaimTotal: len(claims), NotCovered: o.NotCovered, ReadUpTo: moment(o.ReadUpTo), URL: q.agents, Trust: trust,
@@ -526,15 +529,14 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 	if err != nil {
 		return nil, err
 	}
-	claims = answers.Grouped(claims)
+	claims = answers.Grouped(slices.DeleteFunc(claims, changed))
 	result := &suggestionsAnswer{
 		Project: q.project.Name, Suggestions: []claim{}, URL: q.agents + "/findings", Trust: trust, rest: rest{offset: in.Offset},
 		Next: "Open one proof with coding_open. Then show the user the change, and apply it only after they agree.",
 	}
 	for i := range claims {
 		c := &claims[i]
-		applied := c.Decision.State == coding.DecisionApplied && !c.LastSeen.After(c.Decision.At)
-		if c.Change == "" || c.StillTrue == coding.NoLonger || applied {
+		if c.Change == "" || c.StillTrue == coding.NoLonger {
 			continue
 		}
 		result.Total++

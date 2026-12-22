@@ -135,7 +135,8 @@ func canAsk(client *mcp.ClientCapabilities) bool {
 func (s *server) allowed(ctx context.Context, project string) (settings coding.Settings, allowed bool, err error) {
 	db, err := coding.OpenReadOnly(ctx, s.Coding.Path)
 	if errors.Is(err, coding.ErrNoConsent) {
-		return coding.DefaultSettings, false, nil
+		settings, _, err = coding.StoredBefore(ctx, s.Coding.Path)
+		return settings, false, err
 	}
 	if err != nil {
 		return coding.Settings{}, false, err
@@ -193,7 +194,11 @@ func (s *server) runCheckup(ctx context.Context) (result answer, err error) {
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	progress, more, err := db.ReadAllowed(ctx, readFor, s.Coding.Histories...)
-	if errors.Is(err, coding.ErrNoConsent) {
+	may := false
+	if err == nil {
+		may, err = db.MayRead(ctx, coding.ProjectFolder(s.Coding.Folder))
+	}
+	if errors.Is(err, coding.ErrNoConsent) || err == nil && !may {
 		return &says{
 			Says: "The user took the permission back, so Continua reads nothing more.",
 			Next: "Go on without it, and do not ask again unless the user wants it.",
@@ -208,8 +213,14 @@ func (s *server) runCheckup(ctx context.Context) (result answer, err error) {
 			Next: "Call coding_checkup again to go on. Tell the user that it is still reading.", URL: s.agentsURL(),
 		}, nil
 	}
-	q := &question{db: db, agents: s.agentsURL(), now: time.Now(), limit: checkupLimit}
-	q.project, err = db.ProjectAt(ctx, s.Coding.Folder)
+	// The answer comes from a database that hides what the other tools hide too.
+	shown, err := coding.OpenReadOnly(ctx, s.Coding.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, shown.Close()) }()
+	q := &question{db: shown, agents: s.agentsURL(), now: time.Now(), limit: checkupLimit}
+	q.project, err = shown.ProjectAt(ctx, s.Coding.Folder)
 	if errors.Is(err, coding.ErrNotFound) {
 		return &says{
 			Says: "Continua may read this project now, but there is no past session in it yet.",
@@ -219,11 +230,11 @@ func (s *server) runCheckup(ctx context.Context) (result answer, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return q.checkup(ctx, progress.FilesFailed)
+	return q.checkup(ctx, db, progress.FilesFailed)
 }
 
-// checkup says what the sessions show, compared with the check-up before.
-func (q *question) checkup(ctx context.Context, unread int) (answer, error) {
+// checkup says what the sessions show, compared with the check-up before, which is in file.
+func (q *question) checkup(ctx context.Context, file *coding.DB, unread int) (answer, error) {
 	activity, err := q.db.Activity(ctx, &coding.Filter{Projects: []string{q.project.ID}})
 	if err != nil {
 		return nil, err
@@ -232,12 +243,12 @@ func (q *question) checkup(ctx context.Context, unread int) (answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	claims = slices.DeleteFunc(claims, func(c answers.Claim) bool { return c.StillTrue == coding.NoLonger })
+	claims = slices.DeleteFunc(claims, func(c answers.Claim) bool { return c.StillTrue == coding.NoLonger || c.Changed() })
 	ids := make([]string, len(claims))
 	for i := range claims {
 		ids[i] = claims[i].ID
 	}
-	before, err := q.db.AddCheckup(ctx, q.project.ID, ids, q.now)
+	before, err := file.AddCheckup(ctx, q.project.ID, ids, q.now)
 	if err != nil {
 		return nil, err
 	}

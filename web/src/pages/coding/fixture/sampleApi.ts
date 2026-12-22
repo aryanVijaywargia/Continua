@@ -606,7 +606,11 @@ class SampleApi implements CodingApi {
         files_done: files,
         files_total: files,
         // From the plans, because building all sessions only to count them takes time.
-        sessions: SESSION_PLANS.filter((plan) => agents.includes(plan.agent)).length,
+        sessions: SESSION_PLANS.filter(
+          (plan) =>
+            agents.includes(plan.agent) ||
+            this.status.projects?.some(({ id }) => id === REPOSITORIES[plan.repository].id)
+        ).length,
         started_at: this.status.import?.started_at ?? finished,
         finished_at: finished,
       },

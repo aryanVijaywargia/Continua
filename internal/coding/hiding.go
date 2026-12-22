@@ -13,7 +13,8 @@ import (
 // when there is none of them. One is too old: the server deletes it once a day, and it may not run.
 // The other is in the histories of two projects, because a session went on in another folder. The
 // histories do not say for certain where it began, so it is hidden in both. When only one of the
-// two sessions is stored, nothing says that there is another project, and its text shows.
+// two sessions is stored, such as when the user lets Continua read only one of the projects, the text
+// shows: it is in the history of this project too, which the agent can read itself.
 func (db *DB) hiding(ctx context.Context, now time.Time) ([]string, error) {
 	settings, err := db.Settings(ctx)
 	if err != nil {

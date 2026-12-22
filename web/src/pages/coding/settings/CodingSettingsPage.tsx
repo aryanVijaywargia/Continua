@@ -142,7 +142,10 @@ function Agents({ status }: { status: CodingStatus }) {
             ) : (
               <Action
                 busy={consent.isPending}
-                onClick={() => consent.mutate({ agents: [...read, source.agent] })}
+                onClick={() => {
+                  takeBack.reset();
+                  consent.mutate({ agents: [...read, source.agent] });
+                }}
               >
                 Read all sessions
               </Action>
@@ -156,7 +159,7 @@ function Agents({ status }: { status: CodingStatus }) {
           title={`Only the project ${name}`}
           help={
             <>
-              You allowed this in a check-up.{' '}
+              You allowed this in a check-up. What Continua has read stays until you delete it.{' '}
               {path ? <span className="break-all font-mono">{path}</span> : null}
             </>
           }
@@ -164,7 +167,10 @@ function Agents({ status }: { status: CodingStatus }) {
           <Action
             aria-label={`Take back the permission for ${name}`}
             busy={takeBack.isPending}
-            onClick={() => takeBack.mutate(id)}
+            onClick={() => {
+              consent.reset();
+              takeBack.mutate(id);
+            }}
           >
             Take back
           </Action>

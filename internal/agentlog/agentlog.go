@@ -90,6 +90,8 @@ type Batch struct {
 	// that has one. Both are "" when the part does not say.
 	Folder  string
 	Version string
+	// Moved is true when Folder takes the place of the one in an earlier part of the file.
+	Moved bool
 	// Versions has every version in the part.
 	Versions []string
 
@@ -337,7 +339,8 @@ type History interface {
 	// it can be called before the user lets Continua read them.
 	Count() (files int, bytes int64)
 	// Where returns the folder in which the session of a file started, or "" when the file does not
-	// say it yet. It reads only the start of the file.
+	// say it yet, also when it has only a copy of another session so far. It reads only the start of
+	// the file.
 	Where(file *File) (folder string, err error)
 	// Checked reports whether the reader was compared with real files of this version of the
 	// agent.

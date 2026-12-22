@@ -362,7 +362,7 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 // describe stores what the batch says about the whole file, and through it about the session.
 func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
 	if folder := repositoryFolder(batch.Folder); folder != "" {
-		if u.source.Repository == nil {
+		if u.source.Repository == nil || batch.Moved {
 			id := repositoryID(folder)
 			u.source.Repository = &id
 		}

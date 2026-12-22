@@ -164,6 +164,13 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			return false, err
 		}
 	}
+	if !im.counted {
+		// Not when the file opens: the start of the server would wait for it.
+		if err := im.db.updateTotals(ctx); err != nil {
+			return false, err
+		}
+		im.counted = true
+	}
 	allowed := &Permission{}
 	if im.ask {
 		if allowed, err = im.db.Permission(ctx); err != nil {
@@ -173,15 +180,11 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		im.idle = allowed.none()
 		im.mu.Unlock()
 		if allowed.none() {
-			return false, ErrNoConsent
+			if !im.guest { // What is stored still gets too old. A guest lets go of the file at once.
+				err = im.daily(ctx)
+			}
+			return false, cmp.Or(err, ErrNoConsent)
 		}
-	}
-	if !im.counted {
-		// Not when the file opens: the start of the server would wait for it.
-		if err := im.db.updateTotals(ctx); err != nil {
-			return false, err
-		}
-		im.counted = true
 	}
 	if full || im.projects == nil {
 		im.projects = map[string]string{} // A folder can be a part of another project now.
@@ -266,7 +269,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 				return false, err
 			}
 			if errors.Is(err, ErrNoConsent) {
-				return false, err
+				return true, listErrs // The next call asks what it still may read.
 			}
 			if errors.Is(err, ErrMoved) || errors.Is(err, errRewritten) {
 				im.waiting++
@@ -281,14 +284,23 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		im.done[todo[i].Source.Key] = state
 	}
 	im.report(total, im.waiting)
-	if time.Since(im.expiredAt) >= expireEvery {
-		im.expiredAt = time.Now()
-		if err := errors.Join(im.db.FindProjects(ctx), im.db.ExpireText(ctx)); err != nil {
-			im.expiredAt = im.expiredAt.Add(fullEvery - expireEvery) // Not again in every round.
-			return false, errors.Join(listErrs, err)
-		}
+	if err := im.daily(ctx); err != nil {
+		return false, errors.Join(listErrs, err)
 	}
 	return false, listErrs
+}
+
+// daily does once a day what needs no history file.
+func (im *importer) daily(ctx context.Context) error {
+	if time.Since(im.expiredAt) < expireEvery {
+		return nil
+	}
+	im.expiredAt = time.Now()
+	err := errors.Join(im.db.FindProjects(ctx), im.db.ExpireText(ctx))
+	if err != nil {
+		im.expiredAt = im.expiredAt.Add(fullEvery - expireEvery) // Not again in every round.
+	}
+	return err
 }
 
 // projectOf returns the id of the project in which the session of a file was. It looks only at where

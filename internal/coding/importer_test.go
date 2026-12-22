@@ -650,3 +650,20 @@ func TestService_AllowProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, permission.Projects)
 }
+
+// A fork belongs to where its own agent works, also when it had only the copy at first.
+func TestImporter_ForkInAnotherFolder(t *testing.T) {
+	ctx := context.Background()
+	db, folder := openTestDB(t), t.TempDir()
+	own := promptLine("p2", 1)
+	copied := strings.Replace(strings.ReplaceAll(promptLine("p1", 0), "/home/dev/shop", "/home/dev/other"),
+		"{", `{"forkedFrom":{"sessionId":"o","messageUuid":"p0"},`, 1)
+	for _, tc := range []struct{ lines, project string }{{copied, "other"}, {copied + "\n" + own, "shop"}} {
+		historyFile(t, folder, tc.lines, "")
+		_, err := db.ReadOnce(ctx, claudecode.NewHistory(folder))
+		require.NoError(t, err)
+		page, err := db.Sessions(ctx, &SessionQuery{Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, tc.project, page.Sessions[0].Repository.Name)
+	}
+}

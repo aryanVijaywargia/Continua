@@ -143,6 +143,35 @@ func TestCheckup_TheProjectChanges(t *testing.T) {
 	assert.NoFileExists(t, c.path)
 }
 
+// After the user took everything back, no tool answers, and none offers to ask again.
+func TestCheckup_TakenBack(t *testing.T) {
+	ctx := context.Background()
+	c := newCheckupClient(t, "decline", "")
+	history := claudecode.NewHistory(filepath.Join(filepath.Dir(c.path), "claude", "projects"))
+	section := coding.NewService(c.path, history)
+	require.NoError(t, section.AllowProject(ctx, c.facts.Folder))
+	require.NoError(t, section.ChangeSettings(ctx, coding.SettingsChange{KeepTextDays: new(int)}))
+	require.Eventually(t, func() bool {
+		progress, reads := section.Progress()
+		return reads && !progress.FinishedAt.IsZero()
+	}, 30*time.Second, 5*time.Millisecond)
+	var overview *coding.Overview
+	require.NoError(t, section.View(func(db *coding.DB) (err error) {
+		overview, err = db.Overview(ctx)
+		return err
+	}))
+	require.Len(t, overview.Projects, 1)
+	require.NoError(t, section.ForbidProject(ctx, overview.Projects[0].ID))
+	require.NoError(t, section.Close())
+
+	answer := c.ask(t, "coding_overview", nil)
+	assert.Contains(t, answer["says"], "took back")
+	assert.Contains(t, answer["next"], "do not offer a check-up")
+	assert.Contains(t, c.ask(t, "coding_checkup", nil)["says"], "did not allow it")
+	require.Len(t, c.asked, 1)
+	assert.NotContains(t, c.asked[0], "deletes the text", "the settings say to keep it")
+}
+
 func TestCheckup_NotAllowed(t *testing.T) {
 	for _, action := range []string{"decline", "cancel"} {
 		c := newCheckupClient(t, action, "")

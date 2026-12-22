@@ -38,6 +38,10 @@ SELECT CAST(EXISTS (SELECT 1 FROM consents WHERE consents.agent = sqlc.arg(agent
 -- name: DeleteProjectConsents :exec
 DELETE FROM project_consents;
 
+-- name: DeleteNeedlessConsents :exec
+-- Those for a project of an agent of which Continua may read all sessions.
+DELETE FROM project_consents WHERE agent IN (SELECT agent FROM consents);
+
 -- name: AddProjectConsent :exec
 INSERT INTO project_consents (agent, project, given_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING;
 

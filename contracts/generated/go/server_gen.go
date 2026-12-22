@@ -2736,8 +2736,8 @@ type CodingStatus struct {
 	Message *string             `json:"message,omitempty"`
 
 	// Projects The projects whose sessions the user let Continua read in a check-up, when it may not
-	// read all sessions of an agent. A new consent for agents replaces them. Absent
-	// without one.
+	// read all sessions of an agent. A consent for all sessions of an agent takes their
+	// place for that agent. Absent without one.
 	Projects *[]CodingRepository `json:"projects,omitempty"`
 
 	// Settings Private text is every prompt, answer, command, path and result, and what is made of

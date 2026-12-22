@@ -87,6 +87,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteMessageStmt, err = db.PrepareContext(ctx, deleteMessage); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteMessage: %w", err)
 	}
+	if q.deleteNeedlessConsentsStmt, err = db.PrepareContext(ctx, deleteNeedlessConsents); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteNeedlessConsents: %w", err)
+	}
 	if q.deleteProjectConsentStmt, err = db.PrepareContext(ctx, deleteProjectConsent); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteProjectConsent: %w", err)
 	}
@@ -639,6 +642,11 @@ func (q *Queries) Close() error {
 	if q.deleteMessageStmt != nil {
 		if cerr := q.deleteMessageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteMessageStmt: %w", cerr)
+		}
+	}
+	if q.deleteNeedlessConsentsStmt != nil {
+		if cerr := q.deleteNeedlessConsentsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteNeedlessConsentsStmt: %w", cerr)
 		}
 	}
 	if q.deleteProjectConsentStmt != nil {
@@ -1441,6 +1449,7 @@ type Queries struct {
 	countVersionsStmt            *sql.Stmt
 	deleteConsentsStmt           *sql.Stmt
 	deleteMessageStmt            *sql.Stmt
+	deleteNeedlessConsentsStmt   *sql.Stmt
 	deleteProjectConsentStmt     *sql.Stmt
 	deleteProjectConsentsStmt    *sql.Stmt
 	deleteRequestStmt            *sql.Stmt
@@ -1616,6 +1625,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countVersionsStmt:            q.countVersionsStmt,
 		deleteConsentsStmt:           q.deleteConsentsStmt,
 		deleteMessageStmt:            q.deleteMessageStmt,
+		deleteNeedlessConsentsStmt:   q.deleteNeedlessConsentsStmt,
 		deleteProjectConsentStmt:     q.deleteProjectConsentStmt,
 		deleteProjectConsentsStmt:    q.deleteProjectConsentsStmt,
 		deleteRequestStmt:            q.deleteRequestStmt,

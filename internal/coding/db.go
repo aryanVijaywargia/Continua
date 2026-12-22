@@ -96,6 +96,24 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 	return openReadOnly(ctx, path, hide...)
 }
 
+// StoredBefore reads the settings of a file that OpenReadOnly does not open without a consent, and
+// whether it has sessions, from the time when there was one. Without a file it returns the defaults.
+func StoredBefore(ctx context.Context, path string) (settings Settings, sessions bool, err error) {
+	db, err := openReadOnly(ctx, path)
+	if errors.Is(err, ErrNoConsent) {
+		return DefaultSettings, false, nil
+	}
+	if err != nil {
+		return Settings{}, false, err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	if settings, err = db.Settings(ctx); err != nil {
+		return settings, false, err
+	}
+	count, err := db.q.CountSessions(ctx)
+	return settings, count > 0, err
+}
+
 func openReadOnly(ctx context.Context, path string, setup ...string) (*DB, error) {
 	file, err := sqlite.OpenFileReadOnly(ctx, path, sqlite.Component{Name: SchemaComponent, Migrations: codingschema.Migrations}, setup...)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -258,17 +276,28 @@ func (db *DB) forbidProject(ctx context.Context, id string) error {
 	return nil
 }
 
-// setConsents records that the user lets Continua read these agents and no others, and
+// forbidAll takes back all that the user allowed.
+func (db *DB) forbidAll(ctx context.Context) error {
+	return db.write(ctx, func(q *codingsqlite.Queries) error {
+		return errors.Join(q.DeleteConsents(ctx), q.DeleteProjectConsents(ctx))
+	})
+}
+
+// setConsents records that the user lets Continua read all sessions of these agents and of no
+// others. A permission for one project stays for the others. It
 // changes the settings in the same transaction, before anything is read.
 func (db *DB) setConsents(ctx context.Context, agents []agentlog.Agent, change SettingsChange, now int64) error {
 	err := db.write(ctx, func(q *codingsqlite.Queries) error {
-		if err := errors.Join(q.DeleteConsents(ctx), q.DeleteProjectConsents(ctx)); err != nil {
+		if err := q.DeleteConsents(ctx); err != nil {
 			return err
 		}
 		for _, agent := range agents {
 			if err := q.AddConsent(ctx, codingsqlite.AddConsentParams{Agent: string(agent), GivenAt: now}); err != nil {
 				return err
 			}
+		}
+		if err := q.DeleteNeedlessConsents(ctx); err != nil {
+			return err
 		}
 		return changeSettings(ctx, q, change)
 	})

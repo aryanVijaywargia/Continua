@@ -2,7 +2,6 @@ package claudecode
 
 import (
 	"bufio"
-	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -82,25 +81,17 @@ func (h *History) Where(file *agentlog.File) (string, error) {
 	}
 	defer f.Close()
 	lines := bufio.NewReader(io.LimitReader(f, maxWhere))
-	copied, size := "", 0
 	for {
 		line, err := lines.ReadBytes('\n')
 		var record struct {
 			Cwd        string    `json:"cwd"`
 			ForkedFrom *struct{} `json:"forkedFrom"`
 		}
-		size += len(line)
-		switch known := json.Unmarshal(line, &record) == nil && record.Cwd != ""; {
-		case known && record.ForkedFrom == nil:
+		if json.Unmarshal(line, &record) == nil && record.Cwd != "" && record.ForkedFrom == nil {
 			return record.Cwd, nil
-		case known:
-			copied = cmp.Or(copied, record.Cwd)
 		}
 		if errors.Is(err, io.EOF) {
-			if size == maxWhere {
-				return "", nil // Its own records come later, and can have another folder.
-			}
-			return copied, nil
+			return "", nil
 		}
 		if err != nil {
 			return "", err

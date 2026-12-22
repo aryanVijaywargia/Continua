@@ -159,6 +159,12 @@ func (s *server) answerCoding(ctx context.Context, tool *codingTool, args json.R
 	db, err := coding.OpenReadOnly(ctx, s.Coding.Path)
 	switch {
 	case errors.Is(err, coding.ErrNoConsent):
+		if _, before, storedErr := coding.StoredBefore(ctx, s.Coding.Path); storedErr != nil || before {
+			return &says{
+				Says: "The user took back what Continua may read, so it answers nothing about past sessions.",
+				Next: "Go on with your task without it, and do not offer a check-up. When the user asks for one, coding_checkup asks them for permission.",
+			}, tool.limit, storedErr
+		}
 		return &says{
 			FirstUse: true,
 			Says:     "Continua has read no sessions, because the user has not allowed it yet.",

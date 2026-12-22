@@ -133,6 +133,7 @@ func TestCoding_CopyInAnotherProject(t *testing.T) {
 			c.ask(t, "coding_extensions", map[string]any{"scope": scope})
 		}
 		c.ask(t, "coding_suggestions", nil)
+		assert.EqualValues(t, 2, c.ask(t, "coding_checkup", nil)["sessions"], name)
 		assert.NotContains(t, strings.Join(c.said, "\n"), "heliotrope", name)
 	}
 }
@@ -220,6 +221,8 @@ func TestCoding_AppliedChange(t *testing.T) {
 	c := newCodingClient(t, path, shop)
 	found := list(c.ask(t, "coding_suggestions", nil), "suggestions")
 	require.Len(t, found, 1)
+	require.Len(t, list(c.ask(t, "coding_overview", map[string]any{"days": 90}), "claims"), 1)
+	require.Len(t, list(c.ask(t, "coding_checkup", nil), "claims"), 1)
 	assert.Nil(t, found[0]["applied_on"])
 
 	db, err := coding.Open(context.Background(), path)
@@ -228,6 +231,8 @@ func TestCoding_AppliedChange(t *testing.T) {
 	require.NoError(t, db.Decide(context.Background(), []string{id}, &coding.Decision{State: coding.DecisionApplied}))
 	require.NoError(t, db.Close())
 	assert.Empty(t, list(c.ask(t, "coding_suggestions", nil), "suggestions"))
+	assert.Empty(t, list(c.ask(t, "coding_overview", map[string]any{"days": 90}), "claims"))
+	assert.Empty(t, list(c.ask(t, "coding_checkup", nil), "claims"))
 	answer := c.ask(t, "coding_check_command", map[string]any{"command": "npm run ship"})
 	assert.Contains(t, fmt.Sprint(answer), "applied_on")
 }

@@ -264,6 +264,11 @@ func (c *Claim) Question() string {
 	return ""
 }
 
+// Changed reports whether the user made the change and the problem did not come back since.
+func (c *Claim) Changed() bool {
+	return c.Decision.State == coding.DecisionApplied && !c.LastSeen.After(c.Decision.At)
+}
+
 // Since says what came after the user applied a change, or is nil.
 func (c *Claim) Since() *coding.SinceChange {
 	if c.finding == nil {
