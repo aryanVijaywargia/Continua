@@ -2,7 +2,8 @@ import type { CodingStep } from '../../../api/coding';
 
 export type StepGroup =
   | { kind: 'step'; step: CodingStep }
-  | { kind: 'folded'; steps: CodingStep[]; summary: string };
+  /** `tools` are the calls among the steps; the others are silent answers. */
+  | { kind: 'folded'; steps: CodingStep[]; tools: CodingStep[]; summary: string };
 
 /** A tool call with nothing to look at: no problem, no check, no subagent, and it has ended. */
 const isQuiet = (step: CodingStep) =>
@@ -12,21 +13,29 @@ const isQuiet = (step: CodingStep) =>
   !step.problem &&
   !step.started_subagent_id;
 
-/** Puts two or more quiet tool calls in a row into one line, such as "Read ×5, Edit ×2". */
+/** An answer that only called tools. The page leaves it out until all steps are asked for. */
+export const isSilent = (step: CodingStep) =>
+  step.kind === 'LLM' && !step.title && !step.has_output;
+
+/**
+ * Puts two or more quiet tool calls in a row into one line, such as "Read ×5, Edit ×2", with the
+ * silent answers between them.
+ */
 export function foldSteps(steps: readonly CodingStep[]): StepGroup[] {
   const groups: StepGroup[] = [];
-  let quiet: CodingStep[] = [];
+  let run: CodingStep[] = [];
   const close = () => {
-    if (quiet.length > 1) {
-      groups.push({ kind: 'folded', steps: quiet, summary: summarize(quiet) });
+    const tools = run.filter(isQuiet);
+    if (tools.length > 1) {
+      groups.push({ kind: 'folded', steps: run, tools, summary: summarize(tools) });
     } else {
-      groups.push(...quiet.map((step) => ({ kind: 'step' as const, step })));
+      groups.push(...run.map((step) => ({ kind: 'step', step }) as const));
     }
-    quiet = [];
+    run = [];
   };
   for (const step of steps) {
-    if (isQuiet(step)) {
-      quiet.push(step);
+    if (isQuiet(step) || isSilent(step)) {
+      run.push(step);
     } else {
       close();
       groups.push({ kind: 'step', step });

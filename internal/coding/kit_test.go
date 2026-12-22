@@ -29,6 +29,12 @@ func read(t *testing.T, db *DB, dir string) {
 	require.Zero(t, im.state().FilesFailed)
 }
 
+// keepText keeps the text for ever: the sample kit's sessions are always of the same days.
+func keepText(t *testing.T, db *DB) {
+	t.Helper()
+	require.NoError(t, db.ChangeSettings(context.Background(), SettingsChange{KeepTextDays: ptr(0)}))
+}
+
 // query runs a query and passes each row to scan.
 func query(t *testing.T, db *DB, scan func(func(...any) error) error, sql string, args ...any) {
 	t.Helper()
@@ -201,6 +207,7 @@ func TestImporter_TheSampleKit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "coding.db")
 	db, err := Open(context.Background(), path)
 	require.NoError(t, err)
+	keepText(t, db)
 	read(t, db, dir)
 	assertKit(t, db, answers)
 	for _, text := range answers.MustNotStore {
@@ -219,6 +226,7 @@ func TestImporter_TheSampleKit(t *testing.T) {
 	read(t, db, dir)
 	assertKit(t, db, answers)
 	once := openTestDB(t)
+	keepText(t, once)
 	read(t, once, dir)
 	assert.Equal(t, dump(t, once), dump(t, db), "what changed was read later")
 	require.NoError(t, db.Close())
@@ -243,6 +251,7 @@ func TestImporter_GrowingFiles(t *testing.T) {
 	}))
 	require.NotEmpty(t, paths)
 	db := openTestDB(t)
+	keepText(t, db)
 	const rounds = 12
 	for i := 1; i <= rounds; i++ {
 		for _, path := range paths {
@@ -259,6 +268,7 @@ func TestImporter_GrowingFiles(t *testing.T) {
 		read(t, db, dir)
 	}
 	whole := openTestDB(t)
+	keepText(t, whole)
 	read(t, whole, dir)
 	assert.Equal(t, dump(t, whole), dump(t, db))
 }

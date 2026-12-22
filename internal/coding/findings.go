@@ -1,0 +1,645 @@
+package coding
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding/shell"
+)
+
+const (
+	// A failed check is a finding when it came back this often, in this many sessions.
+	unmarkedCases    = 3
+	unmarkedSessions = 2
+	// The other kinds need this many sessions, on this many days.
+	findingSessions = 3
+	findingDays     = 2
+	// soon is how many shell calls after a failure can have worked instead.
+	soon = 3
+	// moreCommon is how much more common a command has to be soon after the failure than soon
+	// after anything else. A command that is common everywhere follows every failure.
+	moreCommon = 2
+	// comparedChecks is how many failed checks after the change a comparison needs, and
+	// comparedShare how far the understood parts of both sides can differ.
+	comparedChecks = 20
+	comparedShare  = 0.05
+	// A failure was not seen again after quietFor, with quietSessions that used its command.
+	quietFor      = 14 * 24 * time.Hour
+	quietSessions = 8
+	// maxQuietSessions is how many sessions such a finding shows.
+	maxQuietSessions = 40
+	// A kind of finding is proven when this part of at least so many reviews says "right".
+	provenReviews = 10
+	provenShare   = 0.7
+)
+
+// FindingKind is a kind of Finding, as in the contract.
+type FindingKind string
+
+// The kinds.
+const (
+	FindingUnmarked      FindingKind = "unmarked_failures"
+	FindingWorkedInstead FindingKind = "worked_instead"
+	FindingRepeated      FindingKind = "repeated"
+	FindingNotSeenAgain  FindingKind = "not_seen_again"
+)
+
+// DecisionState is what the user did with a finding, as in the contract.
+type DecisionState string
+
+// The states.
+const (
+	DecisionOpen     DecisionState = "open"
+	DecisionApplied  DecisionState = "applied"
+	DecisionRejected DecisionState = "rejected"
+)
+
+// Decision is what the user did with a finding.
+type Decision struct {
+	State  DecisionState
+	Reason string
+	// Skill is the skill that the user made, or "".
+	Skill string
+	// At is zero while the state is DecisionOpen.
+	At time.Time
+}
+
+// Review says whether a finding is right. Verdict is "" without a review.
+type Review struct {
+	Verdict, Reason string
+}
+
+// Finding is something that came back in one repository with one agent. The field of its
+// kind is set and the other three are nil.
+type Finding struct {
+	ID         string
+	Kind       FindingKind
+	Trial      bool
+	Agent      agentlog.Agent
+	Repository Repository
+	Sessions   int
+	FirstSeen  time.Time
+	LastSeen   time.Time
+
+	Unmarked      *Unmarked
+	WorkedInstead *WorkedInstead
+	Repeated      *Repeated
+	NotSeenAgain  *NotSeenAgain
+
+	Decision Decision
+	Review   Review
+	// Change is the text for the user to copy, or "".
+	Change string
+	// Comparison is only there for an applied Unmarked, and Since for an applied
+	// WorkedInstead or Repeated.
+	Comparison *Comparison
+	Since      *SinceChange
+	// DraftsOff says why no draft can be written, as in the contract, or is "".
+	DraftsOff string
+
+	// cases has the newest first.
+	cases []*run
+	hint  string
+}
+
+// Unmarked counts the failed runs of a check.
+type Unmarked struct {
+	Check                       string
+	Failed, Unmarked, FeedsPipe int
+}
+
+// WorkedInstead is a command that failed, and the one that worked soon after it.
+type WorkedInstead struct {
+	Failed, Worked                 string
+	FailedSessions, WorkedSessions int
+	Within                         int
+}
+
+// Repeated has either Commands or Request.
+type Repeated struct {
+	Commands []string
+	Request  string
+	Times    int
+}
+
+// NotSeenAgain is a command that stopped failing.
+type NotSeenAgain struct {
+	Command       string
+	Failed        int
+	Sessions      []SessionUse
+	SessionsSince int
+}
+
+// SessionUse is a session that used a command.
+type SessionUse struct {
+	SessionID string
+	At        time.Time
+	Failed    int
+}
+
+// SinceChange is what came after the user applied a change.
+type SinceChange struct {
+	Sessions, Again int
+	// WithSkill is nil when the decision names no skill.
+	WithSkill *int
+}
+
+// CheckCount counts the runs of a check.
+type CheckCount struct {
+	Failed, Unmarked, Understood, Unknown int
+}
+
+// Comparison has a check before and after a change. Result is as in the contract.
+type Comparison struct {
+	Result        string
+	Before, After CheckCount
+}
+
+// run is a shell command that an agent ran, or a prompt that a person typed.
+type run struct {
+	session *Session
+	ref     StepRef
+	source  int64
+	request int64
+	at      time.Time
+	mark    agentlog.Mark
+	// text is "" when it is hidden or deleted, and so are program and what comes from it.
+	text, program, subcommand, normalized, evidence string
+	class                                           shell.ErrorClass
+	tool, verdict                                   string
+	feedsPipe, readsOnly                            bool
+	checkVersion                                    int64
+	// afterBlock is true for a call that was refused and for what the agent did after it in the
+	// same request, which can be a way around the refusal. It teaches nothing.
+	afterBlock bool
+	// next has the shell commands that the same agent ran after it.
+	next []*run
+}
+
+func (r *run) worked() bool { return r.mark == agentlog.OK && r.verdict != string(shell.Failed) }
+
+func (r *run) unmarked() bool { return r.mark == agentlog.OK && r.verdict == string(shell.Failed) }
+
+func (r *run) blocked() bool {
+	return r.mark == agentlog.Denied || r.mark == agentlog.HookBlocked || r.class == shell.Permission
+}
+
+// failure names what went wrong, or is "" for a run that no finding may use: one that
+// worked, a check, an error of no known class, and above all a call that was blocked or not
+// permitted. A finding about such a call would teach an agent a way around a safety rule.
+func (r *run) failure() string {
+	if r.mark != agentlog.Failed || r.blocked() || r.class == "" || r.program == "" || r.tool != "" {
+		return ""
+	}
+	return r.what() + " " + string(r.class)
+}
+
+// what names the command without its arguments.
+func (r *run) what() string { return strings.TrimSpace(r.program + " " + r.subcommand) }
+
+// skillUse is one call of a skill.
+type skillUse struct {
+	session *Session
+	skill   string
+	at      time.Time
+}
+
+// group is what one agent did in one repository.
+type group struct {
+	agent      agentlog.Agent
+	repository Repository
+	sessions   []*Session
+	// lanes has the commands of each history file in their order.
+	lanes    [][]*run
+	requests []*run
+	skills   []skillUse
+	answers  map[string]answer
+	now      time.Time
+}
+
+type answer struct {
+	decision Decision
+	review   Review
+}
+
+// foundCache keeps the findings until the next write, because a page asks for them again and
+// again and finding them reads every command.
+type foundCache struct {
+	// finding is held while one caller finds them, and the others wait for its result.
+	finding sync.Mutex
+	// mu guards the fields below. A write never waits for a search.
+	mu       sync.Mutex
+	writes   int
+	at       time.Time
+	findings []Finding
+}
+
+// maxFoundAge bounds how old the findings can be: time changes them too, and so can another
+// process that has the file open.
+const maxFoundAge = time.Minute
+
+func (c *foundCache) drop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writes++
+	c.at, c.findings = time.Time{}, nil
+}
+
+// get returns the findings when they are still good, and else the number of writes so far.
+func (c *foundCache) get() (findings []Finding, ok bool, writes int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.findings), time.Since(c.at) < maxFoundAge, c.writes
+}
+
+// put keeps the findings, unless something was written since get returned writes.
+func (c *foundCache) put(findings []Finding, writes int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.writes == writes {
+		c.at, c.findings = time.Now(), slices.Clone(findings)
+	}
+}
+
+// Findings finds what came back, the open findings first and then by the last case.
+func (db *DB) Findings(ctx context.Context) ([]Finding, error) {
+	db.found.finding.Lock()
+	defer db.found.finding.Unlock()
+	findings, ok, writes := db.found.get()
+	if ok {
+		return findings, nil
+	}
+	findings, err := db.find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	db.found.put(findings, writes)
+	return findings, nil
+}
+
+func (db *DB) find(ctx context.Context) ([]Finding, error) {
+	answers, trial, err := db.answers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := db.groups(ctx, answers)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := db.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var findings []Finding
+	for _, g := range groups {
+		findings = append(findings, g.unmarkedFailures()...)
+		findings = append(findings, g.failures()...)
+		findings = append(findings, g.repeated()...)
+		// The findings keep their cases, and without this each case keeps all commands after it.
+		for _, lane := range g.lanes {
+			for _, r := range lane {
+				r.next = nil
+			}
+		}
+	}
+	for i := range findings {
+		findings[i].Trial = trial[findings[i].Kind]
+		if settings.HideText {
+			findings[i].DraftsOff = "text_hidden"
+		}
+	}
+	slices.SortStableFunc(findings, func(a, b Finding) int {
+		closed := func(f *Finding) int { return int(flag(f.Decision.State != DecisionOpen)) }
+		return cmp.Or(cmp.Compare(closed(&a), closed(&b)), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
+	})
+	return findings, nil
+}
+
+// Finding finds one finding again.
+func (db *DB) Finding(ctx context.Context, id string) (*Finding, error) {
+	findings, err := db.Findings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(findings, func(f Finding) bool { return f.ID == id })
+	if i < 0 {
+		return nil, ErrNotFound
+	}
+	return &findings[i], nil
+}
+
+// answers reads what the user said, and which kinds of findings are not proven yet.
+func (db *DB) answers(ctx context.Context) (answers map[string]answer, trial map[FindingKind]bool, err error) {
+	rows, err := db.q.ListAnswers(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the answers to the findings: %w", err)
+	}
+	answers = make(map[string]answer, len(rows))
+	reviews, right := map[FindingKind]int{}, map[FindingKind]int{}
+	for i := range rows {
+		row := &rows[i]
+		a := answer{
+			decision: Decision{State: DecisionState(row.State), Reason: deref(row.Reason), Skill: deref(row.Skill)},
+			review:   Review{Verdict: deref(row.Verdict), Reason: deref(row.ReviewReason)},
+		}
+		if row.DecidedAt != nil {
+			a.decision.At = timeOf(*row.DecidedAt)
+		}
+		answers[row.Finding] = a
+		if row.Verdict != nil {
+			reviews[FindingKind(row.Kind)]++
+			right[FindingKind(row.Kind)] += int(flag(*row.Verdict == "right"))
+		}
+	}
+	trial = map[FindingKind]bool{}
+	for _, kind := range []FindingKind{FindingUnmarked, FindingWorkedInstead, FindingRepeated, FindingNotSeenAgain} {
+		trial[kind] = reviews[kind] < provenReviews || float64(right[kind]) < provenShare*float64(reviews[kind])
+	}
+	return answers, trial, nil
+}
+
+// groups reads the commands and the typed requests, without inherited ones.
+func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, error) {
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var groups []*group
+	byKey, bySession := map[[2]string]*group{}, map[int64]*group{}
+	sessions := make(map[int64]*Session, len(all))
+	for i := range all {
+		session := &all[i]
+		if session.Repository.ID == "" {
+			continue
+		}
+		key := [2]string{session.Repository.ID, string(session.Agent)}
+		g := byKey[key]
+		if g == nil {
+			g = &group{agent: session.Agent, repository: session.Repository, answers: answers, now: time.Now()}
+			byKey[key] = g
+			groups = append(groups, g)
+		}
+		g.sessions = append(g.sessions, session)
+		sessions[session.row.ID], bySession[session.row.ID] = session, g
+	}
+	if err := db.addRuns(ctx, sessions, bySession); err != nil {
+		return nil, err
+	}
+	requests, err := db.q.ListTypedRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the typed requests: %w", err)
+	}
+	for i := range requests {
+		row := &requests[i]
+		if g := bySession[row.Session]; g != nil {
+			session := sessions[row.Session]
+			g.requests = append(g.requests, &run{
+				session: session, source: row.Source, request: row.Number, at: timeOf(row.StartedAt), text: row.Prompt,
+				ref: StepRef{ID: publicID(row.Source, *row.FirstSeq), SessionID: session.ID, Seq: *row.FirstSeq},
+			})
+		}
+	}
+	skills, err := db.q.ListSkillUses(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the uses of skills: %w", err)
+	}
+	for _, row := range skills {
+		if g := bySession[row.Session]; g != nil {
+			g.skills = append(g.skills, skillUse{session: sessions[row.Session], skill: deref(row.Skill), at: timeOf(row.StartedAt)})
+		}
+	}
+	return groups, nil
+}
+
+func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups map[int64]*group) error {
+	rows, err := db.q.ListCommandRuns(ctx)
+	if err != nil {
+		return fmt.Errorf("read the commands: %w", err)
+	}
+	blocks, err := db.q.ListFirstBlocks(ctx)
+	if err != nil {
+		return fmt.Errorf("read the refused calls: %w", err)
+	}
+	blocked := make(map[[2]int64]int64, len(blocks))
+	for _, block := range blocks {
+		blocked[[2]int64{block.Source, block.Request}] = block.Seq
+	}
+	for start := 0; start < len(rows); {
+		end := start + 1
+		for end < len(rows) && rows[end].Source == rows[start].Source {
+			end++
+		}
+		if g := groups[rows[start].Session]; g != nil {
+			lane := make([]*run, 0, end-start)
+			for i := start; i < end; i++ {
+				row, session := &rows[i], sessions[rows[i].Session]
+				block, refused := blocked[[2]int64{row.Source, row.Request}]
+				lane = append(lane, &run{
+					session: session, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), mark: agentlog.Mark(row.Mark),
+					ref:  StepRef{ID: publicID(row.Source, row.Seq), SessionID: session.ID, SubagentID: row.SubagentID, Seq: row.Seq},
+					text: deref(row.Command), program: deref(row.Program), subcommand: deref(row.Subcommand),
+					normalized: deref(row.Normalized), evidence: deref(row.Evidence), class: shell.ErrorClass(deref(row.ErrorClass)),
+					tool: deref(row.CheckTool), verdict: deref(row.CheckVerdict), feedsPipe: row.FeedsPipe == 1,
+					readsOnly: row.ReadsOnly == 1, checkVersion: row.CheckVersion,
+					afterBlock: refused && row.Seq >= block,
+				})
+			}
+			for i := range lane {
+				lane[i].next = lane[i+1:]
+			}
+			g.lanes = append(g.lanes, lane)
+		}
+		start = end
+	}
+	return nil
+}
+
+// finding returns a finding with what all kinds have. key says what came back.
+func (g *group) finding(kind FindingKind, key ...string) Finding {
+	parts := append([]string{g.repository.ID, string(g.agent), string(kind)}, key...)
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	f := Finding{ID: hex.EncodeToString(sum[:8]), Kind: kind, Agent: g.agent, Repository: g.repository}
+	f.Decision, f.Review = g.answers[f.ID].decision, g.answers[f.ID].review
+	if f.Decision.State == "" {
+		f.Decision.State = DecisionOpen
+	}
+	return f
+}
+
+// Counts reports whether a case at this time came before the user applied a change, which
+// ends the counting.
+func (f *Finding) counts(at time.Time) bool {
+	return f.Decision.State != DecisionApplied || !at.After(f.Decision.At)
+}
+
+// split returns the runs before and after the change.
+func (f *Finding) split(runs []*run) (before, after []*run) {
+	for _, r := range runs {
+		if f.counts(r.at) {
+			before = append(before, r)
+		} else {
+			after = append(after, r)
+		}
+	}
+	return before, after
+}
+
+// setCases describes the finding from all its cases, also those after the change.
+func (f *Finding) setCases(cases []*run) {
+	f.cases = slices.Clone(cases)
+	slices.SortStableFunc(f.cases, func(a, b *run) int { return b.at.Compare(a.at) })
+	f.Sessions = len(sessionsOf(cases))
+	f.FirstSeen, f.LastSeen = f.cases[len(f.cases)-1].at, f.cases[0].at
+	if !slices.ContainsFunc(f.cases, func(r *run) bool { return r.text != "" }) {
+		f.DraftsOff = "text_deleted"
+	}
+}
+
+func (g *group) sinceChange(f *Finding, chances map[*Session]bool, again []*run) {
+	if f.Decision.State != DecisionApplied {
+		return
+	}
+	f.Since = &SinceChange{Sessions: len(chances), Again: len(sessionsOf(again))}
+	if f.Decision.Skill == "" {
+		return
+	}
+	with := map[*Session]bool{}
+	for _, use := range g.skills {
+		if use.skill == f.Decision.Skill && !f.counts(use.at) && chances[use.session] {
+			with[use.session] = true
+		}
+	}
+	count := len(with)
+	f.Since.WithSkill = &count
+}
+
+func sessionsOf(runs []*run) map[*Session]bool {
+	sessions := map[*Session]bool{}
+	for _, r := range runs {
+		sessions[r.session] = true
+	}
+	return sessions
+}
+
+// cameBack reports whether the runs are in enough sessions on enough days.
+func cameBack(runs []*run) bool {
+	days := map[string]bool{}
+	for _, r := range runs {
+		days[r.at.Local().Format(time.DateOnly)] = true
+	}
+	return len(days) >= findingDays && len(sessionsOf(runs)) >= findingSessions
+}
+
+// shown is the text for commands that are equal but for paths, numbers and names: the
+// command itself when it was the same each time.
+func shown(runs []*run) string {
+	text := oneLine(runs[0].text)
+	for _, r := range runs {
+		if r.text != runs[0].text {
+			return r.normalized
+		}
+	}
+	if text == "" || text != strings.TrimSpace(runs[0].text) {
+		return runs[0].normalized // It has several lines.
+	}
+	return text
+}
+
+const pipefailChange = "For tests, builds and lint: start the command with `set -o pipefail`, put no other command after it, " +
+	"and shorten the output only with `tail`."
+
+// unmarkedFailures finds the checks that failed without an error mark.
+func (g *group) unmarkedFailures() (findings []Finding) {
+	byTool := map[string][]*run{}
+	for _, lane := range g.lanes {
+		for _, r := range lane {
+			if r.tool != "" {
+				byTool[r.tool] = append(byTool[r.tool], r)
+			}
+		}
+	}
+	for _, tool := range sortedKeys(byTool) {
+		f := g.finding(FindingUnmarked, tool)
+		var cases []*run
+		for _, r := range byTool[tool] {
+			if r.unmarked() {
+				cases = append(cases, r)
+			}
+		}
+		if counted, _ := f.split(cases); len(counted) < unmarkedCases || len(sessionsOf(counted)) < unmarkedSessions {
+			continue
+		}
+		f.setCases(cases)
+		before, after := f.split(byTool[tool])
+		count := countChecks(before)
+		f.Unmarked = &Unmarked{Check: tool, Failed: count.Failed, Unmarked: count.Unmarked}
+		for _, r := range before {
+			if r.unmarked() && r.feedsPipe {
+				f.Unmarked.FeedsPipe++
+			}
+		}
+		f.Change = pipefailChange
+		if f.Decision.State == DecisionApplied {
+			f.Comparison = compare(before, after)
+		}
+		findings = append(findings, f)
+	}
+	return findings
+}
+
+func countChecks(runs []*run) (count CheckCount) {
+	for _, r := range runs {
+		switch shell.Verdict(r.verdict) {
+		case shell.Failed:
+			count.Failed++
+			count.Understood++
+			count.Unmarked += int(flag(r.unmarked()))
+		case shell.Passed:
+			count.Understood++
+		default:
+			count.Unknown++
+		}
+	}
+	return count
+}
+
+func compare(runsBefore, runsAfter []*run) *Comparison {
+	c := &Comparison{Before: countChecks(runsBefore), After: countChecks(runsAfter)}
+	share := func(count CheckCount) float64 {
+		return float64(count.Understood) / float64(max(1, count.Understood+count.Unknown))
+	}
+	// Rounded, so that 5 points are not a little more than 5.
+	difference := math.Round(math.Abs(share(c.Before)-share(c.After))*1000) / 1000
+	version := runsBefore[0].checkVersion
+	otherVersion := func(r *run) bool { return r.checkVersion != version }
+	switch {
+	case c.After.Failed < comparedChecks:
+		c.Result = "still_measuring"
+	case difference > comparedShare,
+		slices.ContainsFunc(runsBefore, otherVersion), slices.ContainsFunc(runsAfter, otherVersion):
+		c.Result = "cannot_compare"
+	case c.After.Unmarked > 0:
+		c.Result = "seen_again"
+	default:
+		c.Result = "not_seen"
+	}
+	return c
+}
+
+func sortedKeys[V any](values map[string]V) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}

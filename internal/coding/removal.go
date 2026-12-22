@@ -1,0 +1,106 @@
+package coding
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
+)
+
+// DeleteSession deletes what is stored of a session and its subagents, also from the free
+// pages of the file, and remembers that it is deleted: Import does not take it again. The
+// messages that other sessions share with it count in one of those from now on. The history
+// files stay.
+func (db *DB) DeleteSession(ctx context.Context, id string) error {
+	err := db.write(ctx, func(q *codingsqlite.Queries) error {
+		session, err := q.GetSessionByPublicID(ctx, id)
+		if err != nil {
+			return notFound(err)
+		}
+		u := &Update{ctx: ctx, q: q, session: session}
+		if err := u.removing(); err != nil {
+			return err
+		}
+		u.affected = slices.DeleteFunc(u.affected, func(other int64) bool { return other == session.ID })
+		if err := q.DeleteSession(ctx, session.ID); err != nil {
+			return err
+		}
+		if len(u.affected) > 0 {
+			if err := u.setOwners(unique(u.affected)); err != nil {
+				return err
+			}
+		}
+		if err := q.DeleteUnusedRepositories(ctx); err != nil {
+			return err
+		}
+		if err := q.RememberDeleted(ctx, codingsqlite.RememberDeletedParams{
+			MainKey: session.MainKey, DeletedAt: time.Now().UnixMicro(),
+		}); err != nil {
+			return err
+		}
+		return q.SetRebuildNeeded(ctx, 1)
+	})
+	if err != nil {
+		return fmt.Errorf("delete the session %s: %w", id, err)
+	}
+	return db.finishRemoval(ctx)
+}
+
+// DeletedSessions returns the MainKey of each session that the user deleted, so the reader
+// can leave out their files.
+func (db *DB) DeletedSessions(ctx context.Context) (map[string]bool, error) {
+	keys, err := db.q.ListDeleted(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the deleted sessions: %w", err)
+	}
+	deleted := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		deleted[key] = true
+	}
+	return deleted, nil
+}
+
+// expiry returns the time before which text is too old, or zero to keep all of it.
+func expiry(keepTextDays int64, now time.Time) time.Time {
+	if keepTextDays == 0 {
+		return time.Time{}
+	}
+	return now.AddDate(0, 0, -int(keepTextDays))
+}
+
+// ExpireText removes the text that is older than the setting keep_text_days, also from the
+// free pages of the file. The numbers stay.
+func (db *DB) ExpireText(ctx context.Context) error {
+	if err := db.write(ctx, func(q *codingsqlite.Queries) error { return expireText(ctx, q, time.Now()) }); err != nil {
+		return fmt.Errorf("remove the old text: %w", err)
+	}
+	return db.finishRemoval(ctx)
+}
+
+func expireText(ctx context.Context, q *codingsqlite.Queries, now time.Time) error {
+	settings, err := q.GetSettings(ctx)
+	if err != nil {
+		return err
+	}
+	before := expiry(settings.KeepTextDays, now)
+	if before.IsZero() {
+		return nil
+	}
+	removed := int64(0)
+	for _, expire := range []func(context.Context, int64) (int64, error){
+		q.ExpireTexts, q.ExpireCommands,
+		func(ctx context.Context, before int64) (int64, error) { return q.ExpireRepositories(ctx, &before) },
+	} {
+		rows, err := expire(ctx, before.UnixMicro())
+		if err != nil {
+			return err
+		}
+		removed += rows
+	}
+	if removed == 0 {
+		return nil
+	}
+	return q.SetRebuildNeeded(ctx, 1)
+}

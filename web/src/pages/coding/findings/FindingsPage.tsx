@@ -50,7 +50,7 @@ export function FindingsPage() {
         title="Findings"
         description="What came back in your sessions, and what you can change or make from it."
       />
-      {findingsQuery.isError ? (
+      {findingsQuery.isError && !findings ? (
         <LoadErrorState onRetry={() => void findingsQuery.refetch()}>
           Could not load the findings: {findingsQuery.error.message}
         </LoadErrorState>

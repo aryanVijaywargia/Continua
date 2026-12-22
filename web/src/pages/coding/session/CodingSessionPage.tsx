@@ -207,6 +207,7 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
                 <SubagentSteps
                   key={subagent.id}
                   sessionId={session.id}
+                  folder={session.repository.path}
                   showAll={showAll}
                   subagent={subagent}
                   subagents={detail.subagents}
@@ -280,8 +281,8 @@ function SessionHeader({ detail: { session } }: { detail: CodingSessionDetail })
       )}
       {session.source_missing ? (
         <p className="m-0 max-w-prose text-[13px] text-fg-2">
-          {AGENT_NAMES[session.agent]} has deleted its own file of this session. This is Continua’s
-          copy.
+          The file of this session is no longer in the folder of {AGENT_NAMES[session.agent]}. This
+          is Continua’s copy.
         </p>
       ) : null}
       <PageHeaderStats
@@ -395,9 +396,11 @@ function RequestSteps({
         <StepLane
           key={request.id}
           sessionId={detail.session.id}
+          folder={detail.session.repository.path}
           lane={{ request_id: request.id }}
           startedAt={request.started_at}
           lengthMs={request.length_ms}
+          stepCount={request.step_count}
           showAll={showAll}
           subagents={detail.subagents}
           view={view}

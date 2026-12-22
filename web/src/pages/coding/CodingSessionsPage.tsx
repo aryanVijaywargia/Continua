@@ -31,7 +31,7 @@ export function CodingSessionsPage() {
   const sessionsQuery = useCodingSessions(query, status.import?.sessions);
   const pages = sessionsQuery.data?.pages ?? [];
   const sessions = pages.flatMap((page) => page.sessions);
-  const { facets, total = 0 } = pages.at(-1) ?? {};
+  const { facets, total } = pages.at(-1) ?? {};
   const filtered = Boolean(query.agent || query.repository || query.fact || query.q);
 
   const setFilter = (key: string, value: string | undefined) => {
@@ -56,7 +56,7 @@ export function CodingSessionsPage() {
           Coding agents
         </h1>
         <span className="font-mono text-xs text-fg-3" role="status">
-          {filtered ? `${plural(total, 'session')} found` : plural(total, 'session')}
+          {total === undefined ? null : `${plural(total, 'session')}${filtered ? ' found' : ''}`}
         </span>
       </header>
 

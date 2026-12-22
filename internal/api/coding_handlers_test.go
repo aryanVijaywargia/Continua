@@ -13,44 +13,52 @@ import (
 	"github.com/continua-ai/continua/internal/api/middleware"
 )
 
-// Every coding route reaches its own handler, which says that it is not built yet.
-func TestCodingRoutes_AnswerNotImplemented(t *testing.T) {
+// Every coding route reaches its own handler. Without the section, on Postgres, only the status
+// answers.
+func TestCodingRoutes_WithoutTheSection(t *testing.T) {
 	router, _ := newIngestRouter(t, "")
 
-	tests := []struct{ method, target, body, operationID string }{
-		{http.MethodGet, "/api/coding/status", "", "getCodingStatus"},
-		{http.MethodPost, "/api/coding/consent", `{"agents":["claude_code"]}`, "giveCodingConsent"},
-		{http.MethodPut, "/api/coding/settings", `{"hide_text":true}`, "updateCodingSettings"},
-		{http.MethodDelete, "/api/coding/data", "", "deleteCodingData"},
-		{http.MethodGet, "/api/coding/sessions", "", "listCodingSessions"},
-		{http.MethodGet, "/api/coding/sessions/s1", "", "getCodingSession"},
-		{http.MethodDelete, "/api/coding/sessions/s1", "", "deleteCodingSession"},
-		{http.MethodGet, "/api/coding/sessions/s1/steps", "", "listCodingSteps"},
-		{http.MethodGet, "/api/coding/steps/s1.1/text", "", "getCodingStepText"},
-		{http.MethodGet, "/api/coding/requests/s1.1/text", "", "getCodingRequestText"},
-		{http.MethodGet, "/api/coding/findings", "", "listCodingFindings"},
-		{http.MethodGet, "/api/coding/findings/f1", "", "getCodingFinding"},
-		{http.MethodPut, "/api/coding/findings/f1/decision", `{"state":"applied"}`, "decideCodingFinding"},
-		{http.MethodPut, "/api/coding/findings/f1/review", `{"verdict":"right"}`, "reviewCodingFinding"},
-		{http.MethodGet, "/api/coding/findings/f1/drafts/skill", "", "getCodingDraft"},
-		{http.MethodGet, "/api/coding/extensions", "", "listCodingExtensions"},
-		{http.MethodGet, "/api/coding/health", "", "getCodingHealth"},
+	tests := []struct{ method, target, body string }{
+		{http.MethodPost, "/api/coding/consent", `{"agents":["claude_code"]}`},
+		{http.MethodPut, "/api/coding/settings", `{"hide_text":true}`},
+		{http.MethodDelete, "/api/coding/data", ""},
+		{http.MethodGet, "/api/coding/sessions", ""},
+		{http.MethodGet, "/api/coding/sessions/s1", ""},
+		{http.MethodDelete, "/api/coding/sessions/s1", ""},
+		{http.MethodGet, "/api/coding/sessions/s1/steps", ""},
+		{http.MethodGet, "/api/coding/steps/1-1/text", ""},
+		{http.MethodGet, "/api/coding/requests/1-1/text", ""},
+		{http.MethodGet, "/api/coding/findings", ""},
+		{http.MethodGet, "/api/coding/findings/f1", ""},
+		{http.MethodPut, "/api/coding/findings/f1/decision", `{"state":"applied"}`},
+		{http.MethodPut, "/api/coding/findings/f1/review", `{"verdict":"right"}`},
+		{http.MethodGet, "/api/coding/findings/f1/drafts/skill", ""},
+		{http.MethodGet, "/api/coding/extensions", ""},
+		{http.MethodGet, "/api/coding/health", ""},
 	}
 	for _, tt := range tests {
-		t.Run(tt.operationID, func(t *testing.T) {
-			req := httptest.NewRequest(tt.method, tt.target, strings.NewReader(tt.body))
-			if tt.body != "" {
-				req.Header.Set("Content-Type", "application/json")
-			}
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, req)
-
+		t.Run(tt.method+tt.target, func(t *testing.T) {
+			rec := codingRequestTo(router, tt.method, tt.target, tt.body)
 			require.Equal(t, http.StatusNotImplemented, rec.Code, rec.Body.String())
-			body := decodeJSONBody[Error](t, rec)
-			assert.Equal(t, errNotImplemented, body.Code)
-			assert.Contains(t, body.Message, tt.operationID)
+			assert.Equal(t, "coding_unavailable", decodeJSONBody[Error](t, rec).Code)
 		})
 	}
+
+	rec := codingRequestTo(router, http.MethodGet, "/api/coding/status", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	status := decodeJSONBody[CodingStatus](t, rec)
+	assert.Equal(t, CodingStatusStateUnavailable, status.State)
+	assert.NotNil(t, status.Message)
+}
+
+func codingRequestTo(router http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
 }
 
 // The coding agents section belongs to no project: a request for it that names a project
@@ -69,7 +77,7 @@ func TestCodingRoutes_ResolveNoProject(t *testing.T) {
 		req.Header.Set(middleware.ProjectHeader, "a-new-project")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
-		assert.Equal(t, http.StatusNotImplemented, rec.Code, "%s: %s", target, rec.Body.String())
+		assert.Equal(t, http.StatusOK, rec.Code, "%s: %s", target, rec.Body.String())
 	}
 
 	after, err := platformStore.ListProjects(t.Context(), 100, 0)

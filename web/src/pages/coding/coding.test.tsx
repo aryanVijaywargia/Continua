@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   createMemoryRouter,
@@ -26,16 +26,15 @@ function open(path: string, api: CodingApi = createSampleApi()) {
     ),
     { initialEntries: [path] }
   );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <CodingApiContext.Provider value={api}>
         <RouterProvider router={router} />
       </CodingApiContext.Provider>
     </QueryClientProvider>
   );
-  return { api, router, user: userEvent.setup() };
+  return { api, client, router, user: userEvent.setup() };
 }
 
 const rowTitles = () =>
@@ -294,6 +293,22 @@ describe('a session', () => {
     await waitFor(() => expect(orphans.querySelector('[aria-current]')).toHaveTextContent('Grep'));
   });
 
+  it('closes a folded line over the open step', async () => {
+    const api = createSampleApi();
+    const { user } = open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);
+    const [fold] = await screen.findAllByRole('button', { name: /^\d+ steps:/ });
+    await user.click(fold);
+    expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('j');
+    await user.keyboard('j');
+    const inspector = await screen.findByRole('region', { name: 'Open step' });
+    await user.click(fold);
+    expect(fold).toHaveAttribute('aria-expanded', 'false');
+    expect(inspector).toBeInTheDocument();
+    await user.click(fold);
+    expect(fold).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('moves through folded steps with J and K without filling the history', async () => {
     const api = createSampleApi();
     const { router, user } = open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);
@@ -427,6 +442,18 @@ describe('the other kinds of findings', () => {
 });
 
 describe('a draft', () => {
+  it('keeps the changes of the user when text is only kept for longer', async () => {
+    const api = createSampleApi();
+    const { id } = await findingOf(api, 'harbor-api', 'repeated');
+    const { router, user } = open(`/agents/findings/${id}/skill`, api);
+    const file = await screen.findByLabelText('.agents/skills/start-work/SKILL.md');
+    fireEvent.change(file, { target: { value: '---\nname: begin\n---\n' } });
+    await act(() => router.navigate('/agents/reader'));
+    await user.click(await screen.findByRole('button', { name: 'For ever' }));
+    await act(() => router.navigate(`/agents/findings/${id}/skill`));
+    expect(await screen.findByLabelText('.agents/skills/begin/SKILL.md')).toBeInTheDocument();
+  });
+
   it('goes away with the session that it quotes', async () => {
     const api = createSampleApi();
     const { id } = await findingOf(api, 'quill-parser');
@@ -559,5 +586,65 @@ describe('the other pages', () => {
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete all sessions' })
     );
     expect(await screen.findByRole('button', { name: 'Read my sessions' })).toBeInTheDocument();
+  });
+});
+
+describe('while an agent works', () => {
+  it('reads the output of the open step when it comes', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'nested tables');
+    const listSteps = api.listSteps.bind(api);
+    let running = true;
+    api.listSteps = async (...args) => {
+      const page = await listSteps(...args);
+      return {
+        ...page,
+        steps: page.steps.map((step) =>
+          running && step.seq === 2
+            ? { ...step, mark: undefined, ended_at: undefined, has_output: false }
+            : step
+        ),
+      };
+    };
+    const getStepText = vi.spyOn(api, 'getStepText');
+    const { client } = open(`/agents/sessions/${id}?step=2`, api);
+    const inspector = await screen.findByRole('region', { name: 'Open step' });
+    expect(await within(inspector).findByText('still running')).toBeInTheDocument();
+    await waitFor(() => expect(getStepText).toHaveBeenCalledTimes(1));
+    running = false;
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'steps'] }));
+    await waitFor(() => expect(getStepText).toHaveBeenCalledTimes(2));
+    expect(within(inspector).queryByText('still running')).not.toBeInTheDocument();
+  });
+
+  it('keeps what it shows when a later request fails', async () => {
+    const api = createSampleApi();
+    const { client } = open('/agents/findings', api);
+    await screen.findByRole('heading', { name: 'Findings' });
+    await screen.findAllByRole('link', { name: /sessions/ });
+    vi.spyOn(api, 'getStatus').mockRejectedValue(new Error('gone'));
+    vi.spyOn(api, 'listFindings').mockRejectedValue(new Error('gone'));
+    await act(() => client.refetchQueries({ queryKey: ['coding'] }));
+    expect(screen.getAllByRole('link', { name: /sessions/ })).not.toHaveLength(0);
+    expect(screen.queryByText(/Could not load/)).not.toBeInTheDocument();
+  });
+
+  it('shows a new step of the open request', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, '');
+    const { client } = open(`/agents/sessions/${id}`, api);
+    await screen.findAllByRole('listitem');
+
+    const detail = await api.getSession(id);
+    const listSteps = vi.spyOn(api, 'listSteps');
+    const last = detail.requests.find((request) => !request.inherited)!;
+    vi.spyOn(api, 'getSession').mockResolvedValue({
+      ...detail,
+      requests: detail.requests.map((request) =>
+        request === last ? { ...request, step_count: request.step_count + 1 } : request
+      ),
+    });
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'session'] }));
+    await waitFor(() => expect(listSteps).toHaveBeenCalled());
   });
 });

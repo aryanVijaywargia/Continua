@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { CodingRequest, CodingSession } from '../../../api/coding';
 import { formatDuration } from '../../../utils/format';
 import { FactLine } from '../parts';
@@ -20,6 +21,17 @@ export function RequestList({
   showInherited: boolean;
 }) {
   const shown = requests.filter((request) => showInherited || !request.inherited);
+  const selectedRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // Not scrollIntoView, which also moves the page.
+    const selected = selectedRef.current;
+    const list = selected?.offsetParent;
+    if (!selected || !list) return;
+    const top = selected.offsetTop;
+    const bottom = top + selected.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+  }, [selectedId]);
   return (
     <nav aria-label="Requests">
       {continuedFrom ? (
@@ -39,6 +51,7 @@ export function RequestList({
         {shown.map((request) => (
           <li key={request.id}>
             <button
+              ref={request.id === selectedId ? selectedRef : undefined}
               type="button"
               aria-current={request.id === selectedId ? 'true' : undefined}
               onClick={() => onSelect(request.number)}

@@ -1,0 +1,450 @@
+package coding
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+)
+
+// history builds the batch of one file step by step.
+type history struct {
+	agentlog.Batch
+	at      time.Time
+	message string
+}
+
+func newHistory(folder string, at time.Time) *history {
+	return &history{Batch: agentlog.Batch{Folder: folder, Version: "1.0.0", Versions: []string{"1.0.0"}}, at: at}
+}
+
+func (h *history) prompt(text string) *history {
+	number := len(h.Requests) + 1
+	key := fmt.Sprintf("%s-prompt-%d", h.at, number)
+	h.Requests = append(h.Requests, agentlog.Request{
+		Number: number, RecordID: key, CopyKey: key, Typed: true, Start: h.at, End: h.at, FirstSeq: int64(len(h.Steps) + 1),
+	})
+	h.Texts = append(h.Texts, agentlog.Text{Role: agentlog.Prompt, N: int64(number), At: h.at, Text: text})
+	return h
+}
+
+// step adds a step that takes this long, and lets the caller change it.
+func (h *history) step(kind agentlog.Kind, name string, took time.Duration, change func(*agentlog.Step)) *history {
+	seq := int64(len(h.Steps) + 1)
+	id := fmt.Sprintf("%s-%d", h.at, seq)
+	if kind != agentlog.Tool {
+		h.message = id
+	}
+	step := agentlog.Step{
+		Seq: seq, Request: len(h.Requests), SourceID: id, Kind: kind, Name: name, Message: h.message, Start: h.at, End: h.at.Add(took),
+	}
+	if kind == agentlog.Tool {
+		step.Mark = agentlog.OK
+	}
+	if change != nil {
+		change(&step)
+	}
+	h.Steps = append(h.Steps, step)
+	h.at = h.at.Add(took)
+	if len(h.Requests) > 0 {
+		h.Requests[len(h.Requests)-1].End = h.at
+	}
+	return h
+}
+
+func (h *history) answer(output int64) *history {
+	return h.step(agentlog.Answer, "model", time.Second, func(step *agentlog.Step) { step.Tokens.Output = output })
+}
+
+func (h *history) command(command *agentlog.Command, mark agentlog.Mark, took time.Duration) *history {
+	h.step(agentlog.Tool, "Bash", took, func(step *agentlog.Step) { step.Command, step.Mark = true, mark })
+	command.Seq = int64(len(h.Steps))
+	h.Commands = append(h.Commands, *command)
+	h.Texts = append(h.Texts,
+		agentlog.Text{Role: agentlog.StepTitle, N: command.Seq, At: h.at, Text: command.Text},
+		agentlog.Text{Role: agentlog.Input, N: command.Seq, At: h.at, Text: command.Text},
+		agentlog.Text{Role: agentlog.Output, N: command.Seq, At: h.at, Text: "output of " + command.Text})
+	return h
+}
+
+func failedCheck() *agentlog.Command {
+	return &agentlog.Command{
+		Text: "go test ./... | tail", CheckTool: "go test", CheckVerdict: "failed",
+		Evidence: "--- FAIL: TestCart", FeedsPipe: true,
+	}
+}
+
+func kindsOf(facts []Fact) (kinds []FactKind) {
+	for _, fact := range facts {
+		kinds = append(kinds, fact.Kind)
+	}
+	return kinds
+}
+
+func idsOf(sessions []Session) (ids []string) {
+	for i := range sessions {
+		ids = append(ids, sessions[i].ID)
+	}
+	return ids
+}
+
+// storeWorkday stores a session with a problem of each kind and a tree of subagents, and a
+// quiet one in another repository.
+func storeWorkday(t *testing.T, db *DB) {
+	t.Helper()
+	busy := newHistory("/home/dev/shop", start).
+		prompt("Fix the cart\nand its tests").answer(100).
+		command(failedCheck(), agentlog.OK, time.Second).
+		command(&agentlog.Command{Text: "sleep 400"}, agentlog.OK, 400*time.Second).
+		step(agentlog.Tool, "Task", time.Minute, func(step *agentlog.Step) { step.SourceID = "call-1" }).
+		prompt("Go on").answer(100).
+		command(&agentlog.Command{Text: "make deploy"}, agentlog.Denied, 0).
+		command(&agentlog.Command{Text: "make deploy"}, agentlog.HookBlocked, 0).
+		command(&agentlog.Command{Text: "make deploy"}, agentlog.Denied, 0).
+		command(&agentlog.Command{Text: "cat gone"}, agentlog.Failed, time.Second).
+		step(agentlog.Compaction, "compaction", 0, nil)
+	child := newHistory("/home/dev/shop", start.Add(2*time.Minute)).
+		prompt("Look at the cart").answer(300).
+		// An old version: only the result names the subagent.
+		step(agentlog.Tool, "Task", time.Second, func(step *agentlog.Step) { step.StartedSubagent = "grandchild" })
+	grandchild := newHistory("/home/dev/shop", start.Add(3*time.Minute)).
+		prompt("Look at the tests").answer(200).command(failedCheck(), agentlog.OK, time.Second)
+
+	store(t, db, mainFile("busy"), &busy.Batch)
+	source := subagentFile("busy")
+	source.Subagent = &agentlog.Subagent{ID: "child", Name: "Explore", Task: "look", StartedBy: "call-1"}
+	store(t, db, source, &child.Batch)
+	source = subagentFile("busy")
+	source.Key += "2"
+	source.Subagent = &agentlog.Subagent{ID: "grandchild", Name: "Explore"}
+	store(t, db, source, &grandchild.Batch)
+
+	quiet := newHistory("/home/dev/site", start.Add(time.Hour)).prompt("Say hello").answer(10)
+	store(t, db, mainFile("quiet"), &quiet.Batch)
+}
+
+func TestSessions(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	storeWorkday(t, db)
+
+	page, err := db.Sessions(ctx, &SessionQuery{Limit: 10})
+	require.NoError(t, err)
+	require.Equal(t, []string{"quiet", "busy"}, idsOf(page.Sessions))
+	assert.Equal(t, 2, page.Total)
+	assert.Equal(t, []FacetValue{{Value: string(agentlog.ClaudeCode), Count: 2}}, page.Agents)
+	assert.Len(t, page.Repositories, 2)
+
+	busy := page.Sessions[1]
+	assert.Equal(t, "Fix the cart", busy.Title)
+	assert.Equal(t, "shop", busy.Repository.Name)
+	assert.Equal(t, []string{"1.0.0"}, busy.Versions)
+	assert.Equal(t, []string{"model"}, busy.Models)
+	assert.Equal(t, int64(700), busy.Tokens.Output)
+	assert.Equal(t, int64(2), busy.Requests)
+	assert.Equal(t, int64(2), busy.Subagents)
+	assert.Equal(t, 400*time.Second, *busy.LongestCommand)
+	assert.Equal(t, factKinds, kindsOf(busy.Facts))
+	assert.Equal(t, 2, busy.Facts[0].Count, "one of the main agent, one of a subagent")
+	assert.Equal(t, "sleep 400", busy.Facts[1].Label)
+	assert.Equal(t, int64(3), busy.Facts[1].Step.Seq)
+	assert.Equal(t, 3, busy.Facts[2].Count)
+	assert.InDelta(t, 5.0/7, busy.Facts[3].Share, 0.001)
+
+	quiet := page.Sessions[0]
+	assert.Empty(t, quiet.Facts)
+	assert.Nil(t, quiet.LongestCommand)
+
+	for _, tt := range []struct {
+		name  string
+		query SessionQuery
+		want  []string
+	}{
+		{"fact", SessionQuery{Fact: LongWait}, []string{"busy"}},
+		{"repository", SessionQuery{Repository: quiet.Repository.ID}, []string{"quiet"}},
+		{"text of the title", SessionQuery{Text: "CART"}, []string{"busy"}},
+		{"since", SessionQuery{Since: start.Add(30 * time.Minute)}, []string{"quiet"}},
+		{"sort", SessionQuery{Sort: ByOutputTokens}, []string{"busy", "quiet"}},
+		{"sort without a command", SessionQuery{Sort: ByLongestWait}, []string{"busy", "quiet"}},
+		{"another agent", SessionQuery{Agent: "codex"}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.query.Limit = 10
+			page, err := db.Sessions(ctx, &tt.query)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, idsOf(page.Sessions))
+			assert.Equal(t, len(tt.want), page.Total)
+		})
+	}
+
+	// A filter's own values are counted without it, and a page past the end is empty.
+	page, err = db.Sessions(ctx, &SessionQuery{Repository: quiet.Repository.ID, Limit: 1, Offset: 5})
+	require.NoError(t, err)
+	assert.Len(t, page.Repositories, 2)
+	assert.Empty(t, page.Facts)
+	assert.Empty(t, page.Sessions)
+	assert.Equal(t, 1, page.Total)
+}
+
+// The work of a subagent counts in the request that started it, through every parent.
+func TestSession(t *testing.T) {
+	db := openTestDB(t)
+	storeWorkday(t, db)
+	detail, err := db.Session(context.Background(), "busy")
+	require.NoError(t, err)
+
+	require.Len(t, detail.Requests, 2)
+	first, second := detail.Requests[0], detail.Requests[1]
+	assert.Equal(t, "Fix the cart\nand its tests", first.Prompt)
+	assert.Equal(t, int64(600), first.Tokens.Output)
+	assert.Equal(t, int64(4), first.Steps, "only those of the main agent")
+	assert.Equal(t, []FactKind{UnmarkedFailures, LongWait, SubagentOutput}, kindsOf(first.Facts))
+	assert.Equal(t, 2, first.Facts[0].Count)
+	assert.Equal(t, int64(100), second.Tokens.Output)
+	assert.Equal(t, int64(5), *second.FirstSeq)
+	assert.Equal(t, []FactKind{BlockedCalls, Compacted}, kindsOf(second.Facts))
+
+	require.Len(t, detail.Subagents, 2)
+	child, grandchild := detail.Subagents[0], detail.Subagents[1]
+	assert.Equal(t, "child", child.ID)
+	assert.Equal(t, "look", child.Task)
+	assert.Equal(t, "", child.ParentStep.SubagentID)
+	assert.Equal(t, int64(4), child.ParentStep.Seq)
+	assert.Equal(t, int64(300), child.Tokens.Output)
+	assert.Equal(t, "child", grandchild.ParentStep.SubagentID)
+	assert.Equal(t, []FactKind{UnmarkedFailures}, kindsOf(grandchild.Facts))
+
+	problems := make([]string, 0, len(detail.Problems))
+	for _, problem := range detail.Problems {
+		problems = append(problems, fmt.Sprintf("%s %s%d", problem.Problem, problem.Step.SubagentID, problem.Step.Seq))
+	}
+	assert.Equal(t, []string{
+		"unmarked_failure 2", "long_wait 3", "unmarked_failure grandchild2", "blocked 6", "blocked 7", "blocked 8", "error 9",
+	}, problems)
+	assert.Equal(t, 7, detail.ProblemTotal)
+
+	_, err = db.Session(context.Background(), "gone")
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestSteps(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	storeWorkday(t, db)
+	page, err := db.Steps(ctx, &StepQuery{SessionID: "busy", Limit: 4})
+	require.NoError(t, err)
+	assert.Equal(t, int64(10), page.Total)
+	assert.True(t, page.More)
+	require.Len(t, page.Steps, 4)
+	assert.Equal(t, &Check{Tool: "go test", Verdict: "failed", Evidence: "--- FAIL: TestCart", Unmarked: true, FeedsPipe: true}, page.Steps[1].Check)
+	assert.Equal(t, UnmarkedFailure, page.Steps[1].Problem)
+	assert.True(t, page.Steps[1].HasOutput)
+	assert.False(t, page.Steps[0].HasInput)
+	assert.Equal(t, "child", page.Steps[3].StartedSubagent)
+
+	page, err = db.Steps(ctx, &StepQuery{SessionID: "busy", After: 4, Limit: 6})
+	require.NoError(t, err)
+	assert.False(t, page.More, "the last page is full")
+	assert.Len(t, page.Steps, 6)
+	request := page.Steps[0].RequestID
+
+	page, err = db.Steps(ctx, &StepQuery{SessionID: "busy", RequestID: request, Problem: Blocked, Limit: 2})
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), page.Total)
+	assert.True(t, page.More)
+
+	page, err = db.Steps(ctx, &StepQuery{SessionID: "busy", SubagentID: "child", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Steps, 2)
+	assert.Equal(t, "child", page.Steps[0].Ref.SubagentID)
+	assert.Equal(t, "grandchild", page.Steps[1].StartedSubagent)
+
+	for _, query := range []StepQuery{
+		{SessionID: "gone"}, {SessionID: "busy", SubagentID: "gone"}, {SessionID: "busy", RequestID: "x"},
+		{SessionID: "quiet", RequestID: request},
+	} {
+		_, err = db.Steps(ctx, &query)
+		require.ErrorIs(t, err, ErrNotFound, "%+v", query)
+	}
+}
+
+func TestTexts(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	storeWorkday(t, db)
+	page, err := db.Steps(ctx, &StepQuery{SessionID: "busy", Limit: 2})
+	require.NoError(t, err)
+	answer, command := page.Steps[0], page.Steps[1]
+
+	input, output, err := db.StepText(ctx, command.Ref.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "go test ./... | tail", input.Text)
+	assert.Equal(t, "output of go test ./... | tail", output.Text)
+	input, _, err = db.StepText(ctx, answer.Ref.ID)
+	require.NoError(t, err)
+	assert.Equal(t, Text{State: "none"}, input)
+	prompt, err := db.RequestText(ctx, answer.RequestID)
+	require.NoError(t, err)
+	assert.Equal(t, "Fix the cart\nand its tests", prompt.Text)
+
+	for _, id := range []string{"", "x", "1-", "-1", "1-999", "99-1"} {
+		_, _, err = db.StepText(ctx, id)
+		require.ErrorIs(t, err, ErrNotFound, id)
+		_, err = db.RequestText(ctx, id)
+		require.ErrorIs(t, err, ErrNotFound, id)
+	}
+
+	hide := true
+	require.NoError(t, db.ChangeSettings(ctx, SettingsChange{HideText: &hide}))
+	_, output, err = db.StepText(ctx, command.Ref.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "hidden", output.State)
+	assert.Empty(t, output.Text)
+	detail, err := db.Session(ctx, "busy")
+	require.NoError(t, err)
+	assert.Empty(t, detail.Session.Title)
+	assert.Regexp(t, "^repository-[0-9a-f]{6}$", detail.Session.Repository.Name)
+	assert.Empty(t, detail.Requests[0].Prompt)
+	assert.Empty(t, detail.Subagents[0].Task)
+	assert.Empty(t, detail.Problems[0].Title)
+	assert.Equal(t, 7, detail.ProblemTotal, "the numbers stay")
+}
+
+func TestExtensions(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	call := func(h *history, name, skill string) *history {
+		return h.step(agentlog.Tool, name, time.Second, func(step *agentlog.Step) { step.Skill = skill })
+	}
+	one := newHistory("/home/dev/shop", start).prompt("a").answer(1)
+	call(call(call(one, "mcp__tracker__get_issue", ""), "mcp__tracker__get_issue", ""), "mcp__tracker__add_note", "")
+	call(one, "Skill", "deploy")
+	one.Listed = []agentlog.Extension{{Kind: agentlog.Skill, Name: "deploy"}, {Kind: agentlog.Skill, Name: "review"}, {Kind: agentlog.MCPServer, Name: "tracker"}}
+	two := newHistory("/home/dev/site", start.Add(time.Hour)).prompt("b").answer(1)
+	call(two, "mcp__tracker__get_issue", "") // It lists nothing, but used it.
+	store(t, db, mainFile("one"), &one.Batch)
+	store(t, db, mainFile("two"), &two.Batch)
+
+	extensions, sessions, err := db.Extensions(ctx, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, 2, sessions)
+	require.Len(t, extensions, 3)
+	tracker, deploy, review := extensions[0], extensions[1], extensions[2]
+	assert.Equal(t, []any{"tracker", 2, 2, int64(4)}, []any{tracker.Name, tracker.ListedSessions, tracker.UsedSessions, tracker.Uses})
+	assert.Equal(t, []FacetValue{{Value: "get_issue", Count: 3}, {Value: "add_note", Count: 1}}, tracker.Tools)
+	assert.Equal(t, []ExtensionUse{{Agent: agentlog.ClaudeCode, Model: "model", Uses: 4}}, tracker.UsedBy)
+	assert.Equal(t, start.Add(time.Hour+time.Second), tracker.LastUsed)
+	assert.Equal(t, []any{"deploy", 1, 1, int64(1)}, []any{deploy.Name, deploy.ListedSessions, deploy.UsedSessions, deploy.Uses})
+	assert.Equal(t, []any{"review", 1, 0, int64(0)}, []any{review.Name, review.ListedSessions, review.UsedSessions, review.Uses})
+	assert.True(t, review.LastUsed.IsZero())
+}
+
+func TestHealth(t *testing.T) {
+	db := openTestDB(t)
+	batch := newHistory("/home/dev/shop", start).prompt("a").answer(1)
+	batch.Records, batch.KnownRecords, batch.SkippedLines = 10, 8, 1
+	batch.Unknowns = []agentlog.Unknown{{Level: "record_type", Name: "new-thing", Count: 2, Version: "1.0.0"}}
+	store(t, db, mainFile("one"), &batch.Batch)
+	later := newHistory("/home/dev/shop", start.Add(time.Hour)).prompt("b").answer(1)
+	later.Unknowns = []agentlog.Unknown{{Level: "record_type", Name: "new-thing", Count: 1, Version: "0.9.0"}}
+	later.Versions = []string{"0.10.0", "0.9.0"}
+	store(t, db, mainFile("two"), &later.Batch)
+	agents, err := db.Health(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []AgentHealth{{
+		Agent: agentlog.ClaudeCode, Files: 2, Records: 10, KnownRecords: 8, SkippedLines: 1,
+		Unknown:  []Unknown{{Level: "record_type", Name: "new-thing", Count: 3, FirstVersion: "0.9.0"}},
+		Versions: []VersionUse{{Version: "1.0.0", Sessions: 1}, {Version: "0.10.0", Sessions: 1}, {Version: "0.9.0", Sessions: 1}},
+	}}, agents)
+}
+
+// A long session is read in pages, with no step lost between two of them.
+func TestSteps_TenThousand(t *testing.T) {
+	t.Parallel()
+	db, ctx := openTestDB(t), context.Background()
+	long := newHistory("/home/dev/shop", start)
+	for range 100 {
+		long.prompt("next")
+		for range 50 {
+			long.answer(1).command(&agentlog.Command{Text: "ls"}, agentlog.OK, time.Second)
+		}
+	}
+	store(t, db, mainFile("long"), &long.Batch)
+
+	seen := int64(0)
+	for query := (StepQuery{SessionID: "long", Limit: 3_000}); ; {
+		page, err := db.Steps(ctx, &query)
+		require.NoError(t, err)
+		require.Equal(t, int64(10_000), page.Total)
+		for i := range page.Steps {
+			seen++
+			require.Equal(t, seen, page.Steps[i].Ref.Seq)
+		}
+		if !page.More {
+			break
+		}
+		query.After = seen
+	}
+	assert.Equal(t, int64(10_000), seen)
+	detail, err := db.Session(ctx, "long")
+	require.NoError(t, err)
+	assert.Len(t, detail.Requests, 100)
+}
+
+// A subagent can start with a copy of its parent. Its session counts each step once.
+func TestSession_SubagentsWithACopyOfTheirParent(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	parent := func() *history {
+		return newHistory("/home/dev/shop", start).prompt("a").answer(100).command(failedCheck(), agentlog.OK, time.Second).
+			step(agentlog.Tool, "Task", time.Minute, func(step *agentlog.Step) { step.SourceID = "call-t1" })
+	}
+	store(t, db, mainFile("one"), &parent().Batch)
+	for i, id := range []string{"sub", "sub2"} {
+		source, h := subagentFile("one"), parent()
+		source.Key, source.Subagent.ID = "key-"+id, id
+		h.at = h.at.Add(time.Duration(i) * time.Second) // The answers are no copies of each other.
+		store(t, db, source, &h.answer(10).Batch)
+	}
+	detail, err := db.Session(ctx, "one")
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), detail.Requests[0].Steps)
+	assert.Equal(t, 1, detail.ProblemTotal)
+	require.Len(t, detail.Subagents, 2)
+	for _, subagent := range detail.Subagents {
+		assert.Equal(t, int64(1), subagent.Steps)
+		require.NotNil(t, subagent.ParentStep)
+		assert.Empty(t, subagent.ParentStep.SubagentID)
+	}
+	page, err := db.Steps(ctx, &StepQuery{SessionID: "one", Limit: 10})
+	require.NoError(t, err)
+	assert.Len(t, page.Steps, 3, "a step that started two subagents is one step")
+}
+
+// A call without a result can still run while its session is live.
+func TestSteps_StillRunning(t *testing.T) {
+	db := openTestDB(t)
+	for id, at := range map[string]time.Time{"now": time.Now(), "before": time.Now().Add(-time.Hour)} {
+		h := newHistory("/home/dev/shop", at).prompt("a").answer(1).
+			step(agentlog.Tool, "Bash", 0, func(step *agentlog.Step) { step.Mark, step.End = agentlog.NoResult, time.Time{} })
+		store(t, db, mainFile(id), &h.Batch)
+	}
+	for id, want := range map[string]agentlog.Mark{"now": "", "before": agentlog.NoResult} {
+		page, err := db.Steps(context.Background(), &StepQuery{SessionID: id, Limit: 10})
+		require.NoError(t, err)
+		assert.Equal(t, want, page.Steps[1].Mark, id)
+		assert.Nil(t, page.Steps[1].EndedAt, id)
+	}
+}
+
+// A session is live while the agent adds records to it, whenever Continua read the file.
+func TestSessions_Live(t *testing.T) {
+	db := openTestDB(t)
+	store(t, db, mainFile("now"), &newHistory("/home/dev/shop", time.Now()).prompt("a").answer(1).Batch)
+	store(t, db, mainFile("before"), &newHistory("/home/dev/shop", time.Now().Add(-time.Hour)).prompt("b").answer(1).Batch)
+	page, err := db.Sessions(context.Background(), &SessionQuery{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	assert.True(t, page.Sessions[0].Live)
+	assert.False(t, page.Sessions[1].Live)
+}

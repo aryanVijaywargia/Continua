@@ -10,6 +10,9 @@ const PROBLEM_TONES: Record<CodingProblemKind, string> = {
   long_wait: 'bg-warn',
 };
 
+/** With more requests than this, the marks are on top of the numbers. */
+const MAX_NUMBERED = 20;
+
 /**
  * The whole session on one line: each request as wide as it was long, with a mark at each step
  * that is worth a look. The time between two requests is left out.
@@ -61,7 +64,7 @@ export function SessionStrip({
                   : 'bg-line text-fg-2 hover:bg-line-strong hover:text-fg'
               }`}
             >
-              {request.number}
+              {requests.length <= MAX_NUMBERED ? request.number : null}
             </button>
             {problems.map((problem) => {
               const left =

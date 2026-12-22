@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -418,4 +419,55 @@ func TestImporter_ForgetsAFailedFileThatIsGone(t *testing.T) {
 	require.NoError(t, os.Remove(path))
 	importOnce(t, im)
 	assert.Zero(t, im.state().FilesFailed)
+}
+
+// A deleted session stays deleted while its file is there and grows, and its subagents too.
+func TestService_ADeletedSessionStaysDeleted(t *testing.T) {
+	t.Parallel()
+	ctx, folder := context.Background(), t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), "")
+	other := filepath.Join(filepath.Dir(path), "b.jsonl")
+	require.NoError(t, os.WriteFile(other, []byte(promptLine("p2", 0)+"\n"), 0o600))
+	s := NewService(filepath.Join(t.TempDir(), "coding.db"), claudecode.NewHistory(folder))
+	s.round = 10 * time.Millisecond
+	t.Cleanup(func() { assert.NoError(t, s.Close()) })
+	require.NoError(t, s.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{}))
+	require.Eventually(t, func() bool { return countRequests(t, s.db) == 2 }, 10*time.Second, time.Millisecond)
+
+	require.NoError(t, s.DeleteSession(ctx, "a"))
+	require.ErrorIs(t, s.DeleteSession(ctx, "a"), ErrNotFound)
+	subagent := filepath.Join(filepath.Dir(path), "a", "subagents", "agent-x.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(subagent), 0o700))
+	require.NoError(t, os.WriteFile(subagent, []byte(promptLine("p3", 1)+"\n"), 0o600))
+	appendTo(t, path, promptLine("p4", 1)+"\n")
+	appendTo(t, other, promptLine("p5", 1)+"\n")
+	require.Eventually(t, func() bool { return countRequests(t, s.db) == 2 }, 10*time.Second, time.Millisecond)
+	page, err := s.db.Sessions(ctx, &SessionQuery{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "b", page.Sessions[0].ID)
+	progress, _ := s.Progress()
+	assert.Equal(t, 1, progress.FilesTotal)
+}
+
+// The importer removes the text that got too old since it was read.
+func TestImporter_RemovesOldText(t *testing.T) {
+	t.Parallel()
+	db, folder := openTestDB(t), t.TempDir()
+	historyFile(t, folder, promptLine("p1", 0), "")
+	im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
+	texts := func() (n int) {
+		_, err := im.once(context.Background(), true, time.Now().Add(time.Hour))
+		require.NoError(t, err)
+		require.NoError(t, db.file.ReadDB().QueryRow("SELECT count(*) FROM texts WHERE state = 'stored'").Scan(&n))
+		return n
+	}
+	require.NotZero(t, texts())
+	require.NoError(t, db.file.WithSQLTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE texts SET at = 0")
+		return err
+	}))
+	assert.NotZero(t, texts(), "it looks once a day")
+	im.expiredAt = time.Now().Add(-expireEvery)
+	assert.Zero(t, texts())
 }

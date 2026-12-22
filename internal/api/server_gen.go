@@ -1780,17 +1780,20 @@ type CodingDecisionRequestState string
 type CodingDraft struct {
 	// Files A skill is one `SKILL.md`. An eval is a task folder of Harbor. What the history does
 	// not say has the words `FILL IN`.
-	Files []struct {
-		// Path The path in the folder
-		Path string `json:"path"`
-
-		// Text Private text
-		Text string `json:"text"`
-	} `json:"files"`
+	Files []CodingDraftFile `json:"files"`
 
 	// Folder Where the files belong in the repository
 	Folder string          `json:"folder"`
 	Kind   CodingDraftKind `json:"kind"`
+}
+
+// CodingDraftFile defines model for CodingDraftFile.
+type CodingDraftFile struct {
+	// Path The path in the folder
+	Path string `json:"path"`
+
+	// Text Private text
+	Text string `json:"text"`
 }
 
 // CodingDraftKind defines model for CodingDraftKind.
@@ -2014,11 +2017,7 @@ type CodingNotSeenAgain struct {
 	Failed int `json:"failed"`
 
 	// Sessions The newest sessions that used the command, the oldest first
-	Sessions []struct {
-		At        time.Time `json:"at"`
-		Failed    int       `json:"failed"`
-		SessionId string    `json:"session_id"`
-	} `json:"sessions"`
+	Sessions []CodingSessionUse `json:"sessions"`
 
 	// SessionsSince How many sessions used the command after the last failure
 	SessionsSince int `json:"sessions_since"`
@@ -2224,6 +2223,15 @@ type CodingSessionList struct {
 	Total int `json:"total"`
 }
 
+// CodingSessionUse defines model for CodingSessionUse.
+type CodingSessionUse struct {
+	At time.Time `json:"at"`
+
+	// Failed How many times the command failed in the session
+	Failed    int    `json:"failed"`
+	SessionId string `json:"session_id"`
+}
+
 // CodingSettings Private text is every prompt, answer, command, path and result, and what is made of
 // them: titles, tasks of subagents, evidence lines and branch names. Each field that
 // holds private text is optional. It is absent when `hide_text` is on, and again when the
@@ -2322,10 +2330,8 @@ type CodingStep struct {
 	// when the log has no result.
 	LatencyMs *int64 `json:"latency_ms,omitempty"`
 
-	// Mark What the log says about a tool call. `ok` means only that the result has no error mark;
-	// `CodingCheck` says what the output shows. `denied`: the user or a permission rule
-	// refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
-	// it. `no_result`: the log ends without a result.
+	// Mark What the log says about the call. Absent for an answer, for a compaction, and for a
+	// call that can still run: it has no result yet, and its session is live.
 	Mark  *CodingMark `json:"mark,omitempty"`
 	Model *string     `json:"model,omitempty"`
 

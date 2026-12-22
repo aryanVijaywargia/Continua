@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"path"
 	"time"
 
@@ -19,6 +20,9 @@ import (
 
 // ErrMoved reports that another process has read the history file further meanwhile.
 var ErrMoved = errors.New("coding: another process reads this history file")
+
+// ErrDeleted reports that the user deleted the session of this history file.
+var ErrDeleted = errors.New("coding: the user deleted this session")
 
 // Position is how far the reader is in a history file.
 type Position struct {
@@ -57,9 +61,11 @@ func positionOf(source *codingsqlite.Source) Position {
 
 // Update is a write transaction that changes what is stored of one history file.
 type Update struct {
-	ctx     context.Context
-	q       *codingsqlite.Queries
-	hide    bool
+	ctx  context.Context
+	q    *codingsqlite.Queries
+	hide bool
+	// expired is the time before which text is too old to store. It is zero to store all.
+	expired time.Time
 	from    *agentlog.Source
 	source  codingsqlite.Source
 	session codingsqlite.Session
@@ -74,7 +80,8 @@ type Update struct {
 	removed  bool
 }
 
-// Import runs fn in one transaction that changes what is stored of source, and then computes
+// Import fails with ErrDeleted for a file of a session that the user deleted. Otherwise it
+// runs fn in one transaction that changes what is stored of source, and then computes
 // the owners and the totals of the sessions that this touches.
 func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Update) error) error {
 	return db.write(ctx, func(q *codingsqlite.Queries) error {
@@ -82,7 +89,17 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 		if err != nil {
 			return fmt.Errorf("read the settings: %w", err)
 		}
-		u := &Update{ctx: ctx, q: q, hide: settings.HideText == 1, from: source, messages: map[string]int64{}}
+		deleted, err := q.IsDeleted(ctx, source.MainKey)
+		if err != nil {
+			return fmt.Errorf("look for a deleted session: %w", err)
+		}
+		if deleted != 0 {
+			return ErrDeleted
+		}
+		u := &Update{
+			ctx: ctx, q: q, hide: settings.HideText == 1, expired: expiry(settings.KeepTextDays, time.Now()),
+			from: source, messages: map[string]int64{},
+		}
 		if err := u.open(); err != nil {
 			return fmt.Errorf("open a history file: %w", err)
 		}
@@ -145,6 +162,14 @@ func (u *Update) Reset() error {
 	if err := u.removing(); err != nil {
 		return err
 	}
+	// Expiry looks only at the stored rows, and these are gone before it comes.
+	if old, err := u.q.HasOldText(u.ctx, codingsqlite.HasOldTextParams{Source: u.source.ID, Before: u.expiredBefore()}); err != nil {
+		return fmt.Errorf("look for old text of a history file: %w", err)
+	} else if old != 0 {
+		if err := u.q.SetRebuildNeeded(u.ctx, 1); err != nil {
+			return err
+		}
+	}
 	clear(u.messages)
 	u.source.ReadOffset, u.source.Repository, u.source.AgentVersion = 0, nil, nil
 	for _, remove := range []func(context.Context, int64) error{
@@ -156,6 +181,14 @@ func (u *Update) Reset() error {
 		}
 	}
 	return u.q.DescribeSession(u.ctx, u.session.ID)
+}
+
+// expiredBefore is expired as the store has it, before every text when all is kept.
+func (u *Update) expiredBefore() int64 {
+	if u.expired.IsZero() {
+		return math.MinInt64
+	}
+	return u.expired.UnixMicro()
 }
 
 // removing notes the sessions that share messages with this one, before some of its messages
@@ -205,8 +238,14 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 	if err := u.extendRequests(batch); err != nil {
 		return err
 	}
+	starts := make(map[int64]time.Time, len(batch.Commands))
+	for i := range batch.Steps {
+		if step := &batch.Steps[i]; step.Command {
+			starts[step.Seq] = step.Start
+		}
+	}
 	for i := range batch.Commands {
-		if err := u.command(&batch.Commands[i]); err != nil {
+		if err := u.command(&batch.Commands[i], starts[batch.Commands[i].Seq]); err != nil {
 			return err
 		}
 	}
@@ -248,10 +287,15 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 
 // describe stores what the batch says about the whole file, and through it about the session.
 func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
-	if batch.Folder != "" && u.source.Repository == nil {
+	if batch.Folder != "" {
 		sum := sha256.Sum256([]byte(batch.Folder))
 		repository := codingsqlite.UpsertRepositoryParams{ID: hex.EncodeToString(sum[:8])}
-		if !u.hide {
+		if u.source.Repository != nil {
+			repository.ID = *u.source.Repository
+		}
+		// The name can have expired with the older sessions, and a new part brings it back.
+		isOfFolder := repository.ID == hex.EncodeToString(sum[:8])
+		if isOfFolder && !u.hide && !to.ModTime.Before(u.expired) {
 			folder := clean(agentlog.Branch, batch.Folder).text
 			name := path.Base(folder)
 			repository.Name, repository.Path = &name, &folder
@@ -304,7 +348,7 @@ func (u *Update) step(step *agentlog.Step) error {
 	})
 }
 
-func (u *Update) command(command *agentlog.Command) error {
+func (u *Update) command(command *agentlog.Command, start time.Time) error {
 	row := codingsqlite.UpsertCommandParams{
 		Source: u.source.ID, Seq: command.Seq, ErrorClass: orNull(command.ErrorClass),
 		CheckTool: orNull(command.CheckTool), CheckVerdict: orNull(command.CheckVerdict), FeedsPipe: flag(command.FeedsPipe),
@@ -314,7 +358,7 @@ func (u *Update) command(command *agentlog.Command) error {
 		code := int64(*command.ExitCode)
 		row.ExitCode = &code
 	}
-	if !u.hide {
+	if !u.hide && (start.IsZero() || !start.Before(u.expired)) {
 		row.Command = orNull(clean(agentlog.Input, command.Text).text)
 		row.Evidence = orNull(clean(agentlog.StepTitle, command.Evidence).text)
 		// The secrets go first: with other digits they are no known pattern any more.
@@ -424,7 +468,10 @@ func (u *Update) text(text *agentlog.Text) error {
 			return err
 		}
 	}
-	if u.hide {
+	if u.hide || text.At.Before(u.expired) {
+		if !u.hide {
+			row.State = "expired"
+		}
 		row.OriginalBytes += old.OriginalBytes
 		return u.q.UpsertText(u.ctx, row)
 	}
@@ -447,7 +494,10 @@ func (u *Update) stepTitle(text *agentlog.Text) error {
 	row := codingsqlite.AddStepTitleParams{
 		Source: u.source.ID, N: text.N, At: text.At.UnixMicro(), State: "hidden", OriginalBytes: int64(len(text.Text)),
 	}
-	if !u.hide {
+	if !u.hide && text.At.Before(u.expired) {
+		row.State = "expired"
+	}
+	if !u.hide && !text.At.Before(u.expired) {
 		c := clean(text.Role, text.Text)
 		row.State, row.Text, row.OriginalBytes = "stored", &c.text, c.originalBytes
 		row.Cut, row.Masked = flag(c.cut), int64(c.masked)

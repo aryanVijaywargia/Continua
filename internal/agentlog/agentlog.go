@@ -260,6 +260,9 @@ type History interface {
 	// for use by several goroutines. The files that it returns with an error are good: the
 	// error says what else could not be read.
 	Files(all bool) ([]File, error)
+	// Count returns how many files Files would list, and their size. It opens none of them, so
+	// it can be called before the user lets Continua read them.
+	Count() (files int, bytes int64)
 	// Checked reports whether the reader was compared with real files of this version of the
 	// agent.
 	Checked(version string) bool

@@ -268,7 +268,7 @@ func (q *Queries) ExtendRequest(ctx context.Context, arg ExtendRequestParams) er
 }
 
 const getSessionByMainKey = `-- name: GetSessionByMainKey :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, continued_from, inherited_steps FROM sessions WHERE main_key = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps FROM sessions WHERE main_key = ?
 `
 
 func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Session, error) {
@@ -295,6 +295,10 @@ func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Sess
 		&i.OutputTokens,
 		&i.RequestCount,
 		&i.StepCount,
+		&i.UnmarkedFailures,
+		&i.BlockedCalls,
+		&i.Compactions,
+		&i.SubagentOutputTokens,
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 	)
@@ -436,7 +440,7 @@ func (q *Queries) HasRequest(ctx context.Context, arg HasRequestParams) (int64, 
 }
 
 const insertSession = `-- name: InsertSession :one
-INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, continued_from, inherited_steps
+INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps
 `
 
 type InsertSessionParams struct {
@@ -475,6 +479,10 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 		&i.OutputTokens,
 		&i.RequestCount,
 		&i.StepCount,
+		&i.UnmarkedFailures,
+		&i.BlockedCalls,
+		&i.Compactions,
+		&i.SubagentOutputTokens,
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 	)

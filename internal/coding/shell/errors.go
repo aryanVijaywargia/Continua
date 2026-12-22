@@ -81,16 +81,27 @@ func (r *Result) class() ErrorClass {
 			return NotFound
 		}
 	}
-	lines := strings.Split(strings.TrimSpace(colors.ReplaceAllString(r.Output, "")), "\n")
+	class, _ := errorLine(r.Output)
+	return class
+}
+
+// ErrorLine returns the line of an output that says why the command failed, or "".
+func ErrorLine(output string) string {
+	_, line := errorLine(output)
+	return line
+}
+
+func errorLine(output string) (class ErrorClass, line string) {
+	lines := strings.Split(strings.TrimSpace(colors.ReplaceAllString(output, "")), "\n")
 	if len(lines) > 2*classLines {
 		lines = append(lines[:classLines:classLines], lines[len(lines)-classLines:]...)
 	}
 	for _, known := range classes {
 		for _, line := range lines {
-			if known.text.MatchString(strings.TrimSpace(line)) {
-				return known.class
+			if line = strings.TrimSpace(line); known.text.MatchString(line) {
+				return known.class, line
 			}
 		}
 	}
-	return ""
+	return "", ""
 }

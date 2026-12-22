@@ -19,7 +19,8 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
-var start = time.Date(2026, time.March, 14, 9, 0, 0, 0, time.UTC)
+// start is recent, because old text is not stored.
+var start = time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -7)
 
 // turn is a prompt and its answer, which calls one command. Two sessions with an equal turn
 // have a copy of each other's.

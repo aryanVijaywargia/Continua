@@ -37,7 +37,8 @@ const (
 )
 
 func doctorCmd() *cobra.Command {
-	return &cobra.Command{
+	var report bool
+	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check the version, the data, the port and the engine",
 		Long: `Print the version, where the data is and its size, the schema versions, whether
@@ -50,12 +51,40 @@ server, the engine or that section from starting.
 doctor writes no data: it does not create the SQLite file and applies no migration. When
 no program has the file open and a crash left its WAL file behind, SQLite moves that WAL
 into the file as doctor's check closes it, as the next start would. The data stays the
-same.`,
+same.
+
+With --report it prints something else: how well Continua reads the session histories of your
+coding agents, for a bug report. It has only counts and version numbers, and no text, path or
+name from a history.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if report {
+				return runCodingReport(cmd.Context(), cmd.OutOrStdout())
+			}
 			return runDoctor(cmd.Context(), cmd.OutOrStdout())
 		},
 	}
+	cmd.Flags().BoolVar(&report, "report", false, "print only counts about the coding agents section, safe to share")
+	return cmd
+}
+
+// runCodingReport prints the report of the coding agents section. It opens the section's file
+// as the server does, and creates none.
+func runCodingReport(ctx context.Context, out io.Writer) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	path := cfg.Database.CodingFile()
+	if _, err := os.Stat(path); path == "" || errors.Is(err, fs.ErrNotExist) {
+		return errors.New("there are no session histories of coding agents yet: start continua and open Coding agents")
+	}
+	db, err := coding.Open(ctx, path)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Continua %s (commit %s)\n", version, commit)
+	return errors.Join(db.WriteReport(ctx, out), db.Close())
 }
 
 // doctorReport prints the checks' lines and counts the problems.

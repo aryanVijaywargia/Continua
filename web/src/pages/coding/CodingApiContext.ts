@@ -1,11 +1,7 @@
 import { createContext, useContext } from 'react';
-import type { CodingApi } from '../../api/coding';
-import { createSampleApi } from './fixture/sampleApi';
+import { codingServerApi, type CodingApi } from '../../api/coding';
 
-/**
- * Where the coding agents pages read their data. Until the server answers `/api/coding`,
- * this is made-up data, and it starts at the first visit.
- */
-export const CodingApiContext = createContext<CodingApi>(createSampleApi({ firstVisit: true }));
+/** Where the coding agents pages read their data. Tests and the design put made-up data here. */
+export const CodingApiContext = createContext<CodingApi>(codingServerApi);
 
 export const useCodingApi = () => useContext(CodingApiContext);

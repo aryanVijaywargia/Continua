@@ -24,6 +24,8 @@ const (
 	fullEvery  = time.Minute
 	// waitForResult is how long after the last change of its file a command can get a result.
 	waitForResult = 24 * time.Hour
+	// expireEvery is the time between two removals of the text that got too old.
+	expireEvery = 24 * time.Hour
 )
 
 // Progress says how far the importer is.
@@ -46,6 +48,8 @@ type importer struct {
 	// round is the time between two looks at the live files.
 	round time.Duration
 
+	// expiredAt is when the importer last removed the text that got too old.
+	expiredAt time.Time
 	// done has the size and the time of each file at its last import, by its key, also when
 	// that failed.
 	done map[string]fileState
@@ -137,12 +141,17 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			return false, err
 		}
 	}
+	deleted, err := im.db.DeletedSessions(ctx)
+	if err != nil {
+		return false, err
+	}
 	var todo []work
 	var listErrs error
 	total := 0
 	listed := map[string]bool{}
 	for _, history := range im.histories {
 		files, listErr := history.Files(full)
+		files = slices.DeleteFunc(files, func(file agentlog.File) bool { return deleted[file.Source.MainKey] })
 		listErrs = errors.Join(listErrs, listErr)
 		total += len(files)
 		if full && listErr == nil {
@@ -181,7 +190,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			if ctx.Err() != nil {
 				return false, err
 			}
-			if errors.Is(err, ErrMoved) || errors.Is(err, errRewritten) {
+			if errors.Is(err, ErrMoved) || errors.Is(err, ErrDeleted) || errors.Is(err, errRewritten) {
 				continue // The next round looks again.
 			}
 			state.failed = true
@@ -191,6 +200,13 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		im.done[todo[i].Source.Key] = state
 	}
 	im.report(total, 0)
+	if time.Since(im.expiredAt) >= expireEvery {
+		im.expiredAt = time.Now()
+		if err := im.db.ExpireText(ctx); err != nil {
+			im.expiredAt = im.expiredAt.Add(fullEvery - expireEvery) // Not again in every round.
+			return false, errors.Join(listErrs, err)
+		}
+	}
 	return false, listErrs
 }
 

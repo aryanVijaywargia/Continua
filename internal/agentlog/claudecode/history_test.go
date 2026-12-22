@@ -57,6 +57,14 @@ func TestHistory_Files(t *testing.T) {
 	assert.Equal(t, map[string]int64{"live": 2, "old": 1, "new": 1, "first": 1, "live/b": 1}, sizes(false))
 	assert.Equal(t, int64(2), sizes(true)["old"])
 
+	// Count finds the same files and opens nothing, also not what a subagent is for.
+	count, bytes := h.Count()
+	assert.Equal(t, 5, count)
+	assert.Equal(t, int64(7), bytes)
+	require.NoError(t, os.MkdirAll(filepath.Join(folder, "shop", "live", "subagents", "deep", "agent-b.meta.json"), 0o700))
+	count, _ = NewHistory(folder).Count()
+	assert.Equal(t, 5, count)
+
 	none, err := NewHistory(filepath.Join(folder, "none")).Files(true)
 	require.NoError(t, err)
 	assert.Empty(t, none)

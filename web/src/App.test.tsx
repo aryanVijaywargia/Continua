@@ -74,9 +74,11 @@ function pageLocation(): string {
   return `${window.location.pathname}${window.location.search}`;
 }
 
-/** Every request but the project list, which names no project. */
+/** Every request but those that belong to no project: the project list and the coding agents. */
 function pageRequests(from = 0): SeenRequest[] {
-  return requests.slice(from).filter((request) => request.url.pathname !== '/api/projects');
+  return requests
+    .slice(from)
+    .filter(({ url }) => url.pathname !== '/api/projects' && !url.pathname.startsWith('/api/coding/'));
 }
 
 beforeEach(() => {
@@ -99,7 +101,10 @@ describe('App', () => {
 
     expect(await screen.findByRole('heading', { name: 'Traces' })).toBeInTheDocument();
     expect(pageLocation()).toBe(`/traces?project_id=${PRIMARY_PROJECT_ID}`);
-    expect(requests[0]?.url.pathname).toBe('/api/projects');
+    // The start page also asks whether to open the coding agents, which belong to no project.
+    expect(
+      requests.map(({ url }) => url.pathname).find((path) => path !== '/api/coding/status')
+    ).toBe('/api/projects');
     await waitFor(() => {
       expect(pageRequests().some((request) => request.url.pathname === '/api/traces')).toBe(true);
     });

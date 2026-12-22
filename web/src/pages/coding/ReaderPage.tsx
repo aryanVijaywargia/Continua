@@ -11,7 +11,10 @@ import { formatBytes } from '../../utils/format';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SectionTitle } from './parts';
 import {
+  isShorter,
+  LIST_POLL_MS,
   useCodingHealth,
+  useCodingStatus,
   useDeleteCodingData,
   useGiveConsent,
   useUpdateCodingSettings,
@@ -32,6 +35,7 @@ const UNKNOWN_LEVELS: Record<CodingAgentHealth['unknown'][number]['level'], stri
 export function ReaderPage() {
   useDocumentTitle('Reader');
   const status = useOutletContext<CodingStatus>();
+  useCodingStatus(LIST_POLL_MS);
   const healthQuery = useCodingHealth();
   const consent = useGiveConsent();
   const read = status.agents.filter((source) => source.consented).map((source) => source.agent);
@@ -49,7 +53,7 @@ export function ReaderPage() {
         }
       />
       <div className="max-w-[920px] px-5 pb-16 pt-2">
-        {healthQuery.isError ? (
+        {healthQuery.isError && !healthQuery.data ? (
           <LoadErrorState className="py-4" onRetry={() => void healthQuery.refetch()}>
             Could not load the state of the reader: {healthQuery.error.message}
           </LoadErrorState>
@@ -166,9 +170,7 @@ function StoredText({ status }: { status: CodingStatus }) {
   const [nextDays, setNextDays] = useState<KeepDays>(keep_text_days);
   const close = () => setAsking(null);
   const keepFor = (days: KeepDays) => {
-    // 0 keeps the text for ever, so every other choice is shorter.
-    const shorter = days !== 0 && (keep_text_days === 0 || days < keep_text_days);
-    if (!shorter) {
+    if (!isShorter(days, keep_text_days)) {
       update.mutate({ keep_text_days: days });
       return;
     }

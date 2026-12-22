@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -112,13 +113,16 @@ func (s *Service) pause() *importer {
 	return last
 }
 
+// missing says why there is no open file.
+func (s *Service) missing() error { return cmp.Or(s.openErr, ErrNoConsent) }
+
 // View runs fn on the open file, which stays open and keeps its settings until fn returns. It
 // fails with ErrNoConsent while there is no file. fn must not call the Service.
 func (s *Service) View(fn func(*DB) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.db == nil {
-		return errors.Join(ErrNoConsent, s.openErr)
+		return s.missing()
 	}
 	return fn(s.db)
 }
@@ -183,7 +187,7 @@ func (s *Service) ChangeSettings(ctx context.Context, change SettingsChange) err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
-		return errors.Join(ErrNoConsent, s.openErr)
+		return s.missing()
 	}
 	defer s.read(context.WithoutCancel(ctx), s.pause())
 	return s.db.ChangeSettings(ctx, change)
@@ -205,4 +209,16 @@ func (s *Service) DeleteAll(ctx context.Context) error {
 	}
 	s.openErr = nil
 	return nil
+}
+
+// DeleteSession deletes one session, as DB.DeleteSession does.
+func (s *Service) DeleteSession(ctx context.Context, id string) error {
+	ctx = context.WithoutCancel(ctx) // The text must not stay in the file.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return s.missing()
+	}
+	defer s.read(ctx, s.pause())
+	return s.db.DeleteSession(ctx, id)
 }

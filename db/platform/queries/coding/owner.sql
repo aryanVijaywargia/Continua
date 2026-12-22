@@ -79,7 +79,10 @@ SELECT count(*) AS steps,
        CAST(coalesce(sum(steps.input_tokens), 0) AS INTEGER) AS input_tokens,
        CAST(coalesce(sum(steps.cache_write_tokens), 0) AS INTEGER) AS cache_write_tokens,
        CAST(coalesce(sum(steps.cache_read_tokens), 0) AS INTEGER) AS cache_read_tokens,
-       CAST(coalesce(sum(steps.output_tokens), 0) AS INTEGER) AS output_tokens
+       CAST(coalesce(sum(steps.output_tokens), 0) AS INTEGER) AS output_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id <> '' THEN steps.output_tokens END), 0) AS INTEGER) AS subagent_output_tokens,
+       CAST(coalesce(sum(steps.kind = 'COMPACTION'), 0) AS INTEGER) AS compactions,
+       CAST(coalesce(sum(steps.mark IN ('denied', 'hook_blocked')), 0) AS INTEGER) AS blocked_calls
 FROM sources
 JOIN steps ON steps.source = sources.id
 JOIN messages ON messages.id = steps.message
@@ -92,6 +95,13 @@ FROM sources
 JOIN steps ON steps.source = sources.id
 JOIN messages ON messages.id = steps.message
 WHERE sources.session = ? AND messages.counted_in IS NULL AND steps.is_command = 1;
+
+-- name: CountUnmarkedFailures :one
+SELECT count(*) FROM sources
+JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_verdict = 'failed' AND steps.mark = 'ok';
 
 -- name: RequestTotals :one
 -- The prompts of the main file that count in the session, and the time from each to the end
@@ -134,6 +144,10 @@ SET started_at = coalesce(sqlc.narg(started_at), (SELECT min(at) FROM messages W
     output_tokens = sqlc.arg(output_tokens),
     request_count = sqlc.arg(request_count),
     step_count = sqlc.arg(step_count),
+    unmarked_failures = sqlc.arg(unmarked_failures),
+    blocked_calls = sqlc.arg(blocked_calls),
+    compactions = sqlc.arg(compactions),
+    subagent_output_tokens = sqlc.arg(subagent_output_tokens),
     continued_from = sqlc.narg(continued_from),
     inherited_steps = sqlc.arg(inherited_steps)
 WHERE sessions.id = sqlc.arg(id);

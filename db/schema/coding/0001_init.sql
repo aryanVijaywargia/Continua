@@ -28,6 +28,28 @@ CREATE TABLE consents (
     given_at INTEGER NOT NULL
 ) STRICT;
 
+-- The sessions that the user deleted here while the agent's own file is still there. The
+-- reader does not read them again.
+CREATE TABLE deleted_sessions (
+    main_key   TEXT    NOT NULL PRIMARY KEY,
+    deleted_at INTEGER NOT NULL
+) STRICT;
+
+-- What the user said about a finding. A finding is not stored: it is found again from the
+-- steps at each look.
+CREATE TABLE finding_answers (
+    -- A hash of the repository, the agent and what came back.
+    finding       TEXT    NOT NULL PRIMARY KEY,
+    kind          TEXT    NOT NULL,
+    state         TEXT    NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'applied', 'rejected')),
+    reason        TEXT,
+    -- The skill that the user made.
+    skill         TEXT,
+    decided_at    INTEGER,
+    verdict       TEXT    CHECK (verdict IN ('right', 'wrong')),
+    review_reason TEXT
+) STRICT;
+
 CREATE TABLE repositories (
     -- A hash of the folder.
     id   TEXT NOT NULL PRIMARY KEY,
@@ -68,6 +90,11 @@ CREATE TABLE sessions (
     output_tokens      INTEGER NOT NULL DEFAULT 0,
     request_count      INTEGER NOT NULL DEFAULT 0,
     step_count         INTEGER NOT NULL DEFAULT 0,
+    unmarked_failures  INTEGER NOT NULL DEFAULT 0,
+    blocked_calls      INTEGER NOT NULL DEFAULT 0,
+    compactions        INTEGER NOT NULL DEFAULT 0,
+    -- The part of output_tokens that subagents wrote.
+    subagent_output_tokens INTEGER NOT NULL DEFAULT 0,
     -- The session that the last inherited message of the main file counts in.
     continued_from     INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
     inherited_steps    INTEGER NOT NULL DEFAULT 0
@@ -231,6 +258,26 @@ CREATE TABLE commands (
 ) STRICT;
 
 CREATE INDEX idx_commands_program ON commands (program, subcommand);
+
+-- A step with what the pages show of it. The problem is '' for a quiet step, and the first one
+-- that fits for the others: a failed check without a mark, a call that did not run, a marked
+-- error, or a command of 5 minutes or more.
+CREATE VIEW step_details AS
+SELECT steps.*,
+       CAST(CASE
+           WHEN steps.mark = 'ok' AND commands.check_verdict = 'failed' THEN 'unmarked_failure'
+           WHEN steps.mark IN ('denied', 'hook_blocked') THEN 'blocked'
+           WHEN steps.mark = 'error' THEN 'error'
+           WHEN steps.is_command = 1 AND steps.ended_at - steps.started_at >= 300000000 THEN 'long_wait'
+           ELSE ''
+       END AS TEXT) AS problem,
+       messages.counted_in,
+       commands.check_tool, commands.check_verdict, commands.evidence, commands.feeds_pipe,
+       title.text AS title
+FROM steps
+JOIN messages ON messages.id = steps.message
+LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+LEFT JOIN texts AS title ON title.source = steps.source AND title.role = 'step_title' AND title.n = steps.seq;
 
 -- The skills and MCP servers that the agent could use. The uses are in steps: skill, and a
 -- name mcp__<server>__<tool>.
