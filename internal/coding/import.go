@@ -216,7 +216,7 @@ func (u *Update) Reset() error {
 	clear(u.messages)
 	u.source.ReadOffset, u.source.Repository, u.source.AgentVersion = 0, nil, nil
 	for _, remove := range []func(context.Context, int64) error{
-		u.q.DeleteSourceTexts, u.q.DeleteSourceCommands, u.q.DeleteSourceListed, u.q.DeleteSourceSteps, u.q.DeleteSourceRequests,
+		u.q.DeleteSourceTexts, u.q.DeleteSourceSaid, u.q.DeleteSourceCommands, u.q.DeleteSourceListed, u.q.DeleteSourceSteps, u.q.DeleteSourceRequests,
 		u.q.DeleteSourceMessages, u.q.DeleteSourceUnknowns, u.q.DeleteSourceVersions, u.q.ClearSource,
 	} {
 		if err := remove(u.ctx, u.source.ID); err != nil {
@@ -560,8 +560,8 @@ func (u *Update) command(command *agentlog.Command, start time.Time) error {
 	row := codingsqlite.UpsertCommandParams{
 		Source: u.source.ID, Seq: command.Seq, ErrorClass: orNull(command.ErrorClass),
 		CheckTool: orNull(command.CheckTool), CheckVerdict: orNull(command.CheckVerdict), FeedsPipe: flag(command.FeedsPipe),
-		CheckByMain: flag(command.CheckByMain),
-		ReadsOnly:   flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
+		CheckByMain: flag(command.CheckByMain), RanNothing: flag(command.RanNothing),
+		ReadsOnly: flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
 	}
 	if command.ExitCode != nil {
 		code := int64(*command.ExitCode)

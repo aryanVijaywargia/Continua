@@ -112,11 +112,13 @@ const maxSameIDs = 100
 
 type caseSeen struct {
 	// place is its place in all cases.
-	place       int
-	ID          string `json:"id"`
-	At          string `json:"at"`
-	Session     string `json:"session,omitempty"`
-	Command     string `json:"command,omitempty"`
+	place   int
+	ID      string `json:"id"`
+	At      string `json:"at"`
+	Session string `json:"session,omitempty"`
+	Command string `json:"command,omitempty"`
+	// Said is the sentence of the agent, for a claim about what it said.
+	Said        string `json:"said,omitempty"`
 	Evidence    string `json:"evidence,omitempty"`
 	AfterChange bool   `json:"after_change,omitempty"`
 }
@@ -131,7 +133,7 @@ func (a *claimAnswer) shorten() bool {
 	}
 	last := &a.Cases[len(a.Cases)-1]
 	if len(a.Cases) == 1 {
-		return cutLongest(&last.Session, &last.Command, &last.Evidence, &a.Claim.Says, &a.Claim.Next, &a.Claim.Change)
+		return cutLongest(&last.Session, &last.Command, &last.Said, &last.Evidence, &a.Claim.Says, &a.Claim.Next, &a.Claim.Change)
 	}
 	// The next page starts with the case that this one has no room for.
 	a.Elsewhere = last.place - a.offset - len(a.Cases) + 1
@@ -176,10 +178,14 @@ func (q *question) openClaim(ctx context.Context, in *opening) (answer, error) {
 			continue
 		}
 		proof := coding.Proof{Step: seen.Step}
-		result.Cases = append(result.Cases, caseSeen{
+		mapped := caseSeen{
 			place: in.Offset + i, ID: proofID(&proof), At: moment(seen.At), Session: cut(seen.SessionTitle, 80), Command: cut(seen.Command, 300),
 			Evidence: cut(seen.Evidence, 200), AfterChange: seen.AfterChange,
-		})
+		}
+		if seen.Said != "" {
+			mapped.Command, mapped.Said = "", mapped.Command
+		}
+		result.Cases = append(result.Cases, mapped)
 	}
 	result.page(in.Offset, len(cases), total)
 	return result, nil

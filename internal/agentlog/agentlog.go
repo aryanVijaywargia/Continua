@@ -199,7 +199,9 @@ type Command struct {
 	// CheckVersion is that of the code which found all this.
 	CheckTool, CheckVerdict, Evidence string
 	FeedsPipe, CheckByMain            bool
-	CheckVersion                      int
+	// RanNothing is true for a test run that ran no test.
+	RanNothing   bool
+	CheckVersion int
 }
 
 // ExtensionKind is the kind of an Extension, as in the contract.

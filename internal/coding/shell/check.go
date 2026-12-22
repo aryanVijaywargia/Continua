@@ -8,7 +8,7 @@ import (
 
 // CheckVersion changes when Check can give another answer for the same command. Counts of
 // two versions cannot be compared.
-const CheckVersion = 8
+const CheckVersion = 9
 
 // Verdict is what the output of a check shows.
 type Verdict string
@@ -45,6 +45,8 @@ type Check struct {
 	Evidence string
 	// ByMain is true when the main command of the line is the check.
 	ByMain bool
+	// RanNothing is true for a test run that ran no test, and then the Verdict is not Passed.
+	RanNothing bool
 }
 
 // tool is a check that this package knows.
@@ -60,6 +62,10 @@ type tool struct {
 	// passed has text that only a run without a failure prints. A tool that says nothing then
 	// has none.
 	passed *regexp.Regexp
+	// nothing has the lines that a run without a test prints. Only a test runner has it.
+	nothing *regexp.Regexp
+	// inParts is true for a runner that says for each package how it went, and not for all.
+	inParts bool
 	// compiles is true for a tool whose errors look like those of a linter, only without the
 	// name of one.
 	compiles bool
@@ -98,12 +104,13 @@ const (
 
 var tools = []tool{
 	{
-		name:   "go test",
-		runs:   subcommand("go", "test"),
-		failed: lines(`^--- FAIL: .+`, `^FAIL\t.+`, `^\{.*"Action":"fail".*`),
-		weak:   line(`^FAIL$`),
-		good:   line(`^ok  \t.+|^PASS$|^--- PASS: `),
-		passed: line(`^ok  \t.+|^PASS$`),
+		name:    "go test",
+		runs:    subcommand("go", "test"),
+		failed:  lines(`^--- FAIL: .+`, `^FAIL\t.+`, `^\{.*"Action":"fail".*`),
+		weak:    line(`^FAIL$`),
+		good:    line(`^ok  \t.+|^PASS$|^--- PASS: `),
+		passed:  line(`^ok  \t.+|^PASS$`),
+		nothing: line(`^\?\s+\S+\s+\[no test files\]$|^ok  \t.*\[no tests to run\]$|^testing: warning: no tests to run$(\nPASS$)?`), inParts: true,
 	},
 	{name: "go vet", runs: subcommand("go", "vet"), failed: lines(`^(vet: )?` + goError[1:]), compiles: true},
 	{name: "go build", runs: subcommand("go", "build", "install"), failed: lines(goError), compiles: true},
@@ -119,20 +126,23 @@ var tools = []tool{
 		failed: lines(`^(FAILED|ERROR) \S+\.py(::.*| - .*)?$`, `^=+ (FAILURES|ERRORS) =+$`,
 			`^(=+ )?([1-9]\d* \w+, )*[1-9]\d* (failed|errors?)\b.* in [\d.]+s.*`,
 			`^(FAIL Required test coverage|ERROR: Coverage failure).*`),
-		passed: line(`^(=+ )?(\d+ \w+, )*[1-9]\d* passed\b.* in [\d.]+s`),
+		passed:  line(`^(=+ )?(\d+ \w+, )*[1-9]\d* passed\b.* in [\d.]+s`),
+		nothing: line(`^(=+ )?(no tests ran|\d+ (skipped|deselected|warnings?)(, \d+ (skipped|deselected|warnings?))*) in [\d.]+s`),
 	},
 	{
-		name:   "unittest",
-		runs:   program("unittest"),
-		failed: lines(`^(FAIL|ERROR): \w+ \(.+`, `^FAILED \(.+\)$`),
-		passed: line(`^OK( \(.+\))?$`),
+		name:    "unittest",
+		runs:    program("unittest"),
+		failed:  lines(`^(FAIL|ERROR): \w+ \(.+`, `^FAILED \(.+\)$`),
+		passed:  line(`^OK( \(.+\))?$`),
+		nothing: line(`^Ran 0 tests in .*\s+(OK( \(.+\))?|NO TESTS RAN)$`),
 	},
 	{
 		name: "vitest",
 		runs: program("vitest"),
 		failed: lines(`^\s*FAIL  \S.*`, `^\s*Test Files\s+[1-9]\d* failed.*`, `^\s*Tests\s+[1-9]\d* failed.*`,
 			`^Vitest caught \d+ unhandled errors?.*`, `^\s*Errors\s+[1-9]\d* errors?$`, `^ERROR: Coverage for .*`),
-		passed: line(`^\s*Test Files\s+[1-9]\d* passed`),
+		passed:  line(`^\s*Test Files\s+[1-9]\d* passed`),
+		nothing: line(`^\s*No test files found\b.*|^\s*Tests\s+(no tests|\d+ (skipped|todo)( \| \d+ (skipped|todo))*( \(\d+\))?)$`),
 	},
 	{
 		name: "jest",
@@ -140,20 +150,23 @@ var tools = []tool{
 		failed: lines(`^\s*FAIL \S.*`, `^Test Suites: .*\b[1-9]\d* failed.*`, `^Tests: .*\b[1-9]\d* failed.*`,
 			`^Jest: .* threshold .* not met.*`),
 		// `Tests:` does not count a file that could not load.
-		passed: line(`^Test Suites: .*\b[1-9]\d* passed`),
+		passed:  line(`^Test Suites: .*\b[1-9]\d* passed`),
+		nothing: line(`^No tests found\b.*|^Tests: +\d+ (skipped|todo)(, \d+ (skipped|todo))*, \d+ total$`),
 	},
 	{
 		name:   "playwright",
 		runs:   subcommand("playwright", "test"),
 		failed: lines(`^\s+[1-9]\d* failed$`),
 		// The failures are in the lines before it.
-		passed: line(`^.*\n\s+[1-9]\d* passed \(`),
+		passed:  line(`^.*\n\s+[1-9]\d* passed \(`),
+		nothing: line(`^Error: No tests found\b.*|^\s+\d+ skipped$`),
 	},
 	{
-		name:   "mocha",
-		runs:   program("mocha"),
-		failed: lines(`^\s+[1-9]\d* failing$`),
-		passed: line(`^\s+[1-9]\d* passing \(`),
+		name:    "mocha",
+		runs:    program("mocha"),
+		failed:  lines(`^\s+[1-9]\d* failing$`),
+		passed:  line(`^\s+[1-9]\d* passing \(`),
+		nothing: line(`^\s+0 passing \(.*`),
 	},
 	{
 		name: "tsc",
@@ -192,10 +205,11 @@ var tools = []tool{
 		passed: line(`^0 errors, `),
 	},
 	{
-		name:   "cargo test",
-		runs:   subcommand("cargo", "test", "nextest"),
-		failed: lines(`^test \S+ \.\.\. FAILED$`, `^test result: FAILED\..*`, rustError, cargoError),
-		passed: line(`^test result: ok\.`),
+		name:    "cargo test",
+		runs:    subcommand("cargo", "test", "nextest"),
+		failed:  lines(`^test \S+ \.\.\. FAILED$`, `^test result: FAILED\..*`, rustError, cargoError),
+		passed:  line(`^test result: ok\.`),
+		nothing: line(`^test result: ok\. 0 passed; 0 failed;.*$`), inParts: true,
 	},
 	{
 		name:   "cargo",
@@ -222,10 +236,11 @@ var tools = []tool{
 		passed: line(`^\*\* \w+( \w+)* SUCCEEDED \*\*$`),
 	},
 	{
-		name:   "rspec",
-		runs:   program("rspec"),
-		failed: lines(`^rspec \S+:\d+ # .*`, `^\d+ examples?, [1-9]\d* failures?.*`),
-		passed: line(`^[1-9]\d* examples?, 0 failures`),
+		name:    "rspec",
+		runs:    program("rspec"),
+		failed:  lines(`^rspec \S+:\d+ # .*`, `^\d+ examples?, [1-9]\d* failures?.*`),
+		passed:  line(`^[1-9]\d* examples?, 0 failures`),
+		nothing: line(`^0 examples, 0 failures.*`),
 	},
 	{
 		name:   "vite build",
@@ -285,7 +300,15 @@ func (l *Line) Check(result Result) *Check {
 				last.FeedsPipe = last.FeedsPipe && failed.FeedsPipe
 			}
 			failed, failedBy = last, command
-		} else if text = l.withoutSaid(i, text, true); known.passed != nil && known.passed.MatchString(text) && known.failure(text, linted) == "" && !cut &&
+			continue
+		}
+		text = l.withoutSaid(i, text, true)
+		if rest, ok := known.ranNothing(text); ok {
+			// What is left can have a package with tests, also in a part that is not here.
+			last.RanNothing = !cut && !known.passes(rest) && l.showsEnd(command) && (!known.inParts || l.showsAll(command))
+			text = rest
+		}
+		if known.passes(text) && !last.RanNothing && known.failure(text, linted) == "" && !cut &&
 			l.showsEnd(command) && !l.canHideFailure(command, text) && (!result.Marked || !l.decidesAlone(command)) {
 			last.Verdict = Passed
 		}
@@ -328,6 +351,23 @@ func toolOf(command *Command, output string, linted bool) (known *tool, text str
 		}
 	}
 	return nil, ""
+}
+
+// passes reports whether the output has text of a run without a failure.
+func (t *tool) passes(output string) bool { return t.passed != nil && t.passed.MatchString(output) }
+
+// ranNothing returns the output without the lines that say that no test ran, and whether it had one.
+func (t *tool) ranNothing(output string) (rest string, ok bool) {
+	if t.nothing == nil || !t.nothing.MatchString(output) {
+		return output, false
+	}
+	return t.nothing.ReplaceAllString(output, ""), true
+}
+
+// RunsTests reports whether a Check with this Tool is a test runner. Others, such as make, can run
+// tests too, and then only the name of the target says so.
+func RunsTests(name string) bool {
+	return slices.ContainsFunc(tools, func(t tool) bool { return t.name == name && t.nothing != nil })
 }
 
 func directTool(command *Command) *tool {
@@ -450,10 +490,14 @@ func (l *Line) canHideFailure(check *Command, output string) bool {
 	if isFile(check.writesTo) && !slices.ContainsFunc(l.Commands, func(c Command) bool { return l.readsFileOf(&c, check) }) {
 		return true
 	}
-	isWhole := directTool(check) != nil && !check.repeats && !slices.ContainsFunc(l.Commands, func(c Command) bool {
+	return bareFail.MatchString(output) && !l.showsAll(check)
+}
+
+// showsAll is true when nothing can be missing from the output of the check.
+func (l *Line) showsAll(check *Command) bool {
+	return directTool(check) != nil && !check.repeats && !slices.ContainsFunc(l.Commands, func(c Command) bool {
 		return c.readsPipe || l.readsFileOf(&c, check)
 	})
-	return bareFail.MatchString(output) && !isWhole
 }
 
 // decidesAlone is true when no other command can be why the line failed.

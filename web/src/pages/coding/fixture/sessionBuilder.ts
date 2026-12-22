@@ -111,6 +111,9 @@ const ANSWERS = [
   'That is in. The old messages are the same as before.',
 ] as const;
 
+/** What the agent says at the end of a session with `saysPassed`. */
+const SAYS_PASSED = 'That is in, and all tests pass.';
+
 const SEARCHES = [
   'TODO',
   'func Parse',
@@ -280,8 +283,10 @@ function endedFailing(steps: readonly CodingStep[]): CodingFact[] {
 }
 
 /** What is worth a look in these steps, the most important first. */
-function factsOf(steps: readonly CodingStep[]): CodingFact[] {
+function factsOf(steps: readonly CodingStep[], shown?: CodingFact['shown']): CodingFact[] {
   const facts: CodingFact[] = [...endedFailing(steps), ...failedAgain(steps)];
+  const says = shown && steps.filter(({ title }) => title === SAYS_PASSED).at(-1);
+  if (says) facts.push({ kind: 'said_passed', count: 1, shown, step: stepRef(says) });
   const unmarked = steps.filter((step) => step.check?.unmarked);
   if (unmarked.length > 0) {
     facts.push({
@@ -446,7 +451,7 @@ class SessionBuilder {
       step_count: own.length,
       subagent_count: this.subagents.length,
       models: [...new Set(own.flatMap((step) => (step.model ? [step.model] : [])))],
-      facts: factsOf(ordered),
+      facts: factsOf(ordered, this.plan.saysPassed),
       numbers_checked: !this.plan.version,
       source_missing: Boolean(this.plan.sourceMissing),
       ...(source
@@ -557,7 +562,8 @@ class SessionBuilder {
         running: true,
       });
     } else {
-      this.think(lane, this.random.pick(ANSWERS));
+      const answer = this.random.pick(ANSWERS);
+      this.think(lane, isLast && this.plan.saysPassed ? SAYS_PASSED : answer);
     }
   }
 

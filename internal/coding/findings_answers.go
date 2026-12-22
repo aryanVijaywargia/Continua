@@ -23,6 +23,9 @@ type Case struct {
 	// FeedsPipe is nil for a case that is no check.
 	FeedsPipe   *bool
 	AfterChange bool
+	// Said is what the last test run showed, when Command is a sentence of the agent that says that
+	// the tests pass. It is "" for another case.
+	Said Shown
 	// Project is as in Proof.
 	Project string
 }
@@ -42,9 +45,14 @@ func (db *DB) casesOf(ctx context.Context, all []*run, limit, offset int) (cases
 	first := min(offset, len(all))
 	for _, r := range all[first:min(first+limit, len(all))] {
 		c := Case{Step: r.ref, SessionTitle: r.session.Title, At: r.at, Command: shorten(r.text, maxPrompt), Evidence: r.evidence, Project: r.session.Repository.ID}
-		if r.tool != "" {
+		switch {
+		case r.said != "":
+			if err := db.describeSaid(ctx, r, &c); err != nil {
+				return nil, 0, err
+			}
+		case r.tool != "":
 			c.FeedsPipe = &r.feedsPipe
-		} else if r.class != "" || r.extension != "" {
+		case r.class != "" || r.extension != "":
 			output, err := db.text(ctx, r.source, agentlog.Output, r.ref.Seq)
 			if err != nil {
 				return nil, 0, err

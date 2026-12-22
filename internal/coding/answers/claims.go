@@ -192,6 +192,8 @@ func (c *Claim) About() string {
 	switch {
 	case c.habit != nil && c.habit.Name != "":
 		return short(c.habit.Name)
+	case c.Kind == string(coding.HabitSaidPassed):
+		return "the tests pass"
 	case c.finding == nil:
 		return "the context"
 	}
@@ -249,7 +251,7 @@ func (c *Claim) Cases(ctx context.Context, db *coding.DB, limit, offset int) (ca
 
 // kindOrder has the kinds by how much an agent can do with them right now.
 var kindOrder = []string{
-	string(coding.FindingWorkedInstead), string(coding.FindingUnmarked), string(coding.HabitFailing),
+	string(coding.FindingWorkedInstead), string(coding.HabitSaidPassed), string(coding.FindingUnmarked), string(coding.HabitFailing),
 	string(coding.HabitFailingExtension), string(coding.HabitLargeOutput), string(coding.FindingRepeated),
 	string(coding.HabitUnused), string(coding.HabitRefused), string(coding.HabitCompactions), string(coding.FindingNotSeenAgain),
 }
@@ -284,6 +286,8 @@ func (c *Claim) Question() string {
 	switch {
 	case c.Kind == string(coding.FindingUnmarked):
 		return "Which checks failed here without anybody noticing?"
+	case c.Kind == string(coding.HabitSaidPassed):
+		return "When did an agent say here that the tests pass, and they did not?"
 	case c.Kind == string(coding.FindingWorkedInstead):
 		return "Why does " + command(c.finding.WorkedInstead.Failed) + " fail here, and what works?"
 	case c.Kind == string(coding.FindingRepeated):
@@ -410,6 +414,12 @@ func ofHabit(h *coding.Habit) Claim {
 		if h.Refused {
 			c.Next = "Ask the user how to go on. A command for this work was refused in this project, so none is suggested in its place."
 		}
+	case coding.HabitSaidPassed:
+		c.Says = fmt.Sprintf("The agent said in %s that the tests pass, and in %d of them no test run showed it: %s.",
+			sessions(h.OfSessions), h.Sessions, notShown(h.Said))
+		c.Next = "Run the tests after your last change, and read the result before you say that they pass. If you did not run them, say so."
+		c.Change = "Before you say that the tests pass, run them after your last change and quote the line that shows the result. If you did not run them, or one failed, say so."
+		c.Where = InstructionFile(h.Agent)
 	case coding.HabitRefused:
 		c.Says = fmt.Sprintf("%s was refused in %d of the %s that tried it, by the user, a rule or a hook.",
 			command(h.Name), h.Sessions, sessions(h.OfSessions))
@@ -436,6 +446,20 @@ func ofHabit(h *coding.Habit) Claim {
 		c.Next = "Look at the error of its last failure before you rely on it."
 	}
 	return c
+}
+
+// notShown says what the last test runs showed, when that was no success.
+func notShown(said *coding.Said) string {
+	var parts []string
+	for _, part := range []struct {
+		n    int
+		what string
+	}{{said.Failed, "the last run had failed"}, {said.NoTests, "the last run had no test in it"}, {said.NotRun, "no test ran at all"}} {
+		if part.n > 0 {
+			parts = append(parts, fmt.Sprintf("%s (%s)", part.what, times(part.n)))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 func extension(h *coding.Habit) string {

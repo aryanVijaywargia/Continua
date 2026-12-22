@@ -77,6 +77,9 @@ type Session struct {
 	FailedAgain          int64
 	FailedAgainSource    *int64
 	FailedAgainSeq       *int64
+	SaidWrongly          int64
+	SaidWronglySource    *int64
+	SaidWronglySeq       *int64
 }
 
 type Setting struct {

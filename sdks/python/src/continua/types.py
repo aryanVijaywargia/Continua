@@ -2867,6 +2867,9 @@ class CodingFactKind(Enum):
     no later run of it is without a known result.
     `failed_again`: one command failed 3 or more times in one request, with no success of it
     and nothing between them that can have changed a file.
+    `said_passed`: at the end of a request the agent said that the tests pass, but the last
+    test run before it had failed or ran no test, or no test ran. An answer about which
+    nobody can say it does not count. Only sentences in English are found.
     `unmarked_failures`: checks whose output shows a failure while the log has no error
     mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
     that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
@@ -2877,11 +2880,24 @@ class CodingFactKind(Enum):
 
     ended_failing = "ended_failing"
     failed_again = "failed_again"
+    said_passed = "said_passed"
     unmarked_failures = "unmarked_failures"
     blocked_calls = "blocked_calls"
     long_wait = "long_wait"
     subagent_output = "subagent_output"
     compacted = "compacted"
+
+
+class Shown(Enum):
+    """
+    For `said_passed`, what the last test run before the first such answer showed: it
+    failed, it ran no test, or there was none.
+
+    """
+
+    failed = "failed"
+    no_tests = "no_tests"
+    not_run = "not_run"
 
 
 class CodingStepRef(BaseModel):
@@ -3393,6 +3409,7 @@ class CodingClaimKind(Enum):
       that kind. The user can decide about it.
     - `failing_command`: a command fails in many of the sessions that run it, and the
       histories show none that worked instead.
+    - `said_passed`: the agent says that the tests pass, and the last test run does not show it.
     - `refused_command`: the user, a rule or a hook refused a command again and again.
     - `large_output`: the same call put a large result into the context again and again.
     - `repeated_compactions`: sessions filled their context more than one time.
@@ -3406,6 +3423,7 @@ class CodingClaimKind(Enum):
     repeated = "repeated"
     not_seen_again = "not_seen_again"
     failing_command = "failing_command"
+    said_passed = "said_passed"
     refused_command = "refused_command"
     large_output = "large_output"
     repeated_compactions = "repeated_compactions"
@@ -3478,10 +3496,12 @@ class CodingClaimCase(BaseModel):
     session_title: str | None = Field(None, description="Private text")
     at: AwareDatetime
     command: str | None = Field(
-        None, description="The command, the call or the prompt. Private text."
+        None,
+        description="The command, the call, the prompt, or the sentence of the agent for `said_passed`.\nPrivate text.\n",
     )
     evidence: str | None = Field(
-        None, description="The line of the output that shows the failure. Private text."
+        None,
+        description="The line of the output that shows the failure, or for `said_passed` what the last test\nrun showed. Private text.\n",
     )
 
 
@@ -4161,7 +4181,11 @@ class CodingFact(BaseModel):
     kind: CodingFactKind
     count: int | None = Field(
         None,
-        description="How many checks, failed runs of the command, blocked calls or compactions. Absent for\nthe other kinds.\n",
+        description="How many checks, failed runs of the command, such answers, blocked calls or\ncompactions. Absent for the other kinds.\n",
+    )
+    shown: Shown | None = Field(
+        None,
+        description="For `said_passed`, what the last test run before the first such answer showed: it\nfailed, it ran no test, or there was none.\n",
     )
     duration_ms: int | None = Field(
         None, description="For `long_wait`, the length of the longest one"

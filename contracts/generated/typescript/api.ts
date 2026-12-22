@@ -2444,8 +2444,8 @@ export interface paths {
          *     part of its tokens and of its time.
          *
          *     A session has a problem when it ended with a failed check, when one command failed again
-         *     and again, when a check failed in it without an error mark, or when several calls were
-         *     refused. Every count with `with_problems`, and the `problem` filter
+         *     and again, when the agent said that the tests pass and no test run showed it, when a check
+         *     failed in it without an error mark, or when several calls were refused. Every count with `with_problems`, and the `problem` filter
          *     of the list of sessions, go by that.
          *
          */
@@ -5684,6 +5684,9 @@ export interface components {
          *     no later run of it is without a known result.
          *     `failed_again`: one command failed 3 or more times in one request, with no success of it
          *     and nothing between them that can have changed a file.
+         *     `said_passed`: at the end of a request the agent said that the tests pass, but the last
+         *     test run before it had failed or ran no test, or no test ran. An answer about which
+         *     nobody can say it does not count. Only sentences in English are found.
          *     `unmarked_failures`: checks whose output shows a failure while the log has no error
          *     mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
          *     that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
@@ -5692,13 +5695,20 @@ export interface components {
          *
          * @enum {string}
          */
-        CodingFactKind: "ended_failing" | "failed_again" | "unmarked_failures" | "blocked_calls" | "long_wait" | "subagent_output" | "compacted";
+        CodingFactKind: "ended_failing" | "failed_again" | "said_passed" | "unmarked_failures" | "blocked_calls" | "long_wait" | "subagent_output" | "compacted";
         CodingFact: {
             kind: components["schemas"]["CodingFactKind"];
-            /** @description How many checks, failed runs of the command, blocked calls or compactions. Absent for
-             *     the other kinds.
+            /** @description How many checks, failed runs of the command, such answers, blocked calls or
+             *     compactions. Absent for the other kinds.
              *      */
             count?: number;
+            /**
+             * @description For `said_passed`, what the last test run before the first such answer showed: it
+             *     failed, it ran no test, or there was none.
+             *
+             * @enum {string}
+             */
+            shown?: "failed" | "no_tests" | "not_run";
             /**
              * Format: int64
              * @description For `long_wait`, the length of the longest one
@@ -6385,6 +6395,7 @@ export interface components {
          *       that kind. The user can decide about it.
          *     - `failing_command`: a command fails in many of the sessions that run it, and the
          *       histories show none that worked instead.
+         *     - `said_passed`: the agent says that the tests pass, and the last test run does not show it.
          *     - `refused_command`: the user, a rule or a hook refused a command again and again.
          *     - `large_output`: the same call put a large result into the context again and again.
          *     - `repeated_compactions`: sessions filled their context more than one time.
@@ -6393,7 +6404,7 @@ export interface components {
          *
          * @enum {string}
          */
-        CodingClaimKind: "worked_instead" | "unmarked_failures" | "repeated" | "not_seen_again" | "failing_command" | "refused_command" | "large_output" | "repeated_compactions" | "unused_extension" | "failing_extension";
+        CodingClaimKind: "worked_instead" | "unmarked_failures" | "repeated" | "not_seen_again" | "failing_command" | "said_passed" | "refused_command" | "large_output" | "repeated_compactions" | "unused_extension" | "failing_extension";
         CodingClaim: {
             /** @description Stays the same while the claim is about the same thing */
             id: string;
@@ -6489,9 +6500,13 @@ export interface components {
             session_title?: string;
             /** Format: date-time */
             at: string;
-            /** @description The command, the call or the prompt. Private text. */
+            /** @description The command, the call, the prompt, or the sentence of the agent for `said_passed`.
+             *     Private text.
+             *      */
             command?: string;
-            /** @description The line of the output that shows the failure. Private text. */
+            /** @description The line of the output that shows the failure, or for `said_passed` what the last test
+             *     run showed. Private text.
+             *      */
             evidence?: string;
         };
         CodingExtensionList: {
@@ -10905,8 +10920,8 @@ export interface operations {
                 /** @description Only the sessions that have this fact, whether or not it is their first one */
                 fact?: components["schemas"]["CodingFactKind"];
                 /** @description True keeps only the sessions with a problem: at least one fact of the kind
-                 *     `ended_failing`, `failed_again`, `unmarked_failures` or `blocked_calls`. A long wait or
-                 *     a compaction is none.
+                 *     `ended_failing`, `failed_again`, `said_passed`, `unmarked_failures` or `blocked_calls`.
+                 *     A long wait or a compaction is none.
                  *      */
                 problem?: boolean;
                 /** @description Only the sessions that contain this text: in the title, the repository, the branch or

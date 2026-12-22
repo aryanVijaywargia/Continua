@@ -136,6 +136,9 @@ DELETE FROM messages WHERE source = ?;
 -- name: DeleteSourceTexts :exec
 DELETE FROM texts WHERE source = ?;
 
+-- name: DeleteSourceSaid :exec
+DELETE FROM said_passed WHERE source = ?;
+
 -- name: DeleteSourceCommands :exec
 DELETE FROM commands WHERE source = ?;
 
@@ -172,8 +175,8 @@ SET name = excluded.name,
 -- name: UpsertCommand :exec
 INSERT INTO commands (
     source, seq, command, program, subcommand, normalized, evidence, reads_only, exit_code, error_class,
-    check_tool, check_verdict, feeds_pipe, check_version, check_by_main
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    check_tool, check_verdict, feeds_pipe, check_version, check_by_main, ran_nothing
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET evidence = excluded.evidence,
     exit_code = excluded.exit_code,
@@ -182,7 +185,8 @@ SET evidence = excluded.evidence,
     check_verdict = excluded.check_verdict,
     feeds_pipe = excluded.feeds_pipe,
     check_version = excluded.check_version,
-    check_by_main = excluded.check_by_main;
+    check_by_main = excluded.check_by_main,
+    ran_nothing = excluded.ran_nothing;
 
 -- name: AddListed :exec
 INSERT INTO listed_extensions (source, kind, name, invoked_at) VALUES (?, ?, ?, ?)

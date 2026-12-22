@@ -195,8 +195,9 @@ func TestClaims_HiddenText(t *testing.T) {
 	require.NotEmpty(t, claims)
 	said, err := json.Marshal(claims)
 	require.NoError(t, err)
+	withoutText := []string{string(coding.HabitFailingExtension), string(coding.FindingUnmarked), string(coding.HabitSaidPassed)}
 	for _, fact := range facts.Facts {
-		if fact.Proof != "" && fact.Kind != string(coding.HabitFailingExtension) && fact.Kind != string(coding.FindingUnmarked) {
+		if fact.Proof != "" && !slices.Contains(withoutText, fact.Kind) {
 			assert.NotContains(t, string(said), fact.About)
 		}
 	}

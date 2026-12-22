@@ -14,6 +14,7 @@ const MAX_SQUARES = 40;
 const FACT_TONES: Record<CodingFactKind, string> = {
   ended_failing: 'bg-alarm',
   failed_again: 'bg-alarm',
+  said_passed: 'bg-alarm',
   unmarked_failures: 'bg-alarm',
   long_wait: 'bg-warn',
   blocked_calls: 'bg-alarm',
