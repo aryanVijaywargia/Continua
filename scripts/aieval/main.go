@@ -337,7 +337,8 @@ func (r *report) summarize() {
 		// untested: it counts as not answered, and fails the run.
 		r.Pass = cited && r.Unfinished == 0
 	default:
-		r.Pass = true
+		// Without one answer there is no record, as when claude is not signed in.
+		r.Pass = r.Unfinished < r.Questions
 	}
 	r.Verdict = fmt.Sprintf("%s (requires %s): %d of %d correct (%.0f %%, the mark is %.0f %%), %d unverified citations shown as evidence (the mark is %d), %d unfinished",
 		passWord(r.Pass), r.Require, r.Correct, r.Questions, 100*r.CorrectRate, 100*passCorrect, r.UnverifiedShown, passUnverifiedShow, r.Unfinished)
