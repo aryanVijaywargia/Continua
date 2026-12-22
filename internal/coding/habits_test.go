@@ -151,9 +151,10 @@ func TestHabits_NoUsedServerIsUnused(t *testing.T) {
 		histories[0].Listed = histories[0].Listed[:1]
 		histories[0].call(call, agentlog.OK)
 		storeAll(t, db, histories...)
-		unused := []string{}
-		for _, habit := range habitsOf(t, db, HabitUnused) {
-			unused = append(unused, habit.Name)
+		habits := habitsOf(t, db, HabitUnused)
+		unused := make([]string, 0, len(habits))
+		for i := range habits {
+			unused = append(unused, habits[i].Name)
 		}
 		assert.ElementsMatch(t, want, unused, call)
 	}
