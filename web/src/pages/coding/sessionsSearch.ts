@@ -11,6 +11,7 @@ export const SORT_NAMES: Record<CodingSessionSort, string> = {
   length: 'Longest first',
   longest_wait: 'Longest wait first',
   output_tokens: 'Most output first',
+  estimated_cost: 'Highest cost first',
 };
 
 const oneOf = <T extends string>(names: Record<T, string>, value: string | null) =>

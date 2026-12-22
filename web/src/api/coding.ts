@@ -27,6 +27,7 @@ export type CodingFindingCase = Schemas['CodingFindingCase'];
 export type CodingFindingDetail = Schemas['CodingFindingDetail'];
 export type CodingFindingKind = Schemas['CodingFindingKind'];
 export type CodingFindingList = Schemas['CodingFindingList'];
+export type CodingCost = Schemas['CodingCost'];
 export type CodingHealth = Schemas['CodingHealth'];
 export type CodingMatch = Schemas['CodingMatch'];
 export type CodingMatchList = Schemas['CodingMatchList'];
@@ -49,7 +50,12 @@ export type CodingSubagent = Schemas['CodingSubagent'];
 export type CodingText = Schemas['CodingText'];
 export type CodingTokens = Schemas['CodingTokens'];
 
-export type CodingSessionSort = 'last_activity' | 'length' | 'output_tokens' | 'longest_wait';
+export type CodingSessionSort =
+  | 'last_activity'
+  | 'length'
+  | 'output_tokens'
+  | 'longest_wait'
+  | 'estimated_cost';
 
 export interface CodingSessionsQuery {
   agent?: CodingAgentId;

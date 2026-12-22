@@ -116,8 +116,9 @@ DELETE FROM source_versions WHERE source = ?;
 -- name: UpsertStep :exec
 INSERT INTO steps (
     source, seq, request, source_id, kind, name, message, started_at, ended_at, mark, is_command,
-    input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, started_subagent, skill
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, started_subagent, skill,
+    cache_write_long_tokens, fast, cost_nanos
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET name = excluded.name,
     ended_at = excluded.ended_at,
@@ -128,7 +129,10 @@ SET name = excluded.name,
     cache_write_tokens = excluded.cache_write_tokens,
     cache_read_tokens = excluded.cache_read_tokens,
     output_tokens = excluded.output_tokens,
-    started_subagent = excluded.started_subagent;
+    started_subagent = excluded.started_subagent,
+    cache_write_long_tokens = excluded.cache_write_long_tokens,
+    fast = excluded.fast,
+    cost_nanos = excluded.cost_nanos;
 
 -- name: UpsertCommand :exec
 INSERT INTO commands (

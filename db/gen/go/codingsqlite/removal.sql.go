@@ -64,7 +64,7 @@ func (q *Queries) ExpireTexts(ctx context.Context, before int64) (int64, error) 
 }
 
 const getSessionByPublicID = `-- name: GetSessionByPublicID :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key FROM sessions WHERE public_id = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, cost_nanos, unpriced_answers FROM sessions WHERE public_id = ?
 `
 
 func (q *Queries) GetSessionByPublicID(ctx context.Context, publicID string) (Session, error) {
@@ -98,6 +98,8 @@ func (q *Queries) GetSessionByPublicID(ctx context.Context, publicID string) (Se
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 		&i.FollowsKey,
+		&i.CostNanos,
+		&i.UnpricedAnswers,
 	)
 	return i, err
 }

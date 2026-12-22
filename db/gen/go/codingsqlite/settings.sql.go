@@ -23,6 +23,66 @@ func (q *Queries) AddConsent(ctx context.Context, arg AddConsentParams) error {
 	return err
 }
 
+const answersToPrice = `-- name: AnswersToPrice :many
+SELECT source, seq, name, input_tokens, cache_write_tokens, cache_write_long_tokens, cache_read_tokens, output_tokens, fast
+FROM steps
+WHERE kind = 'LLM' AND (source, seq) > (?1, ?2)
+ORDER BY source, seq
+LIMIT ?3
+`
+
+type AnswersToPriceParams struct {
+	Source  int64
+	Seq     int64
+	MaxRows int64
+}
+
+type AnswersToPriceRow struct {
+	Source               int64
+	Seq                  int64
+	Name                 string
+	InputTokens          int64
+	CacheWriteTokens     int64
+	CacheWriteLongTokens int64
+	CacheReadTokens      int64
+	OutputTokens         int64
+	Fast                 int64
+}
+
+// The answers after this one, for a new price.
+func (q *Queries) AnswersToPrice(ctx context.Context, arg AnswersToPriceParams) ([]AnswersToPriceRow, error) {
+	rows, err := q.query(ctx, q.answersToPriceStmt, answersToPrice, arg.Source, arg.Seq, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnswersToPriceRow{}
+	for rows.Next() {
+		var i AnswersToPriceRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.Seq,
+			&i.Name,
+			&i.InputTokens,
+			&i.CacheWriteTokens,
+			&i.CacheWriteLongTokens,
+			&i.CacheReadTokens,
+			&i.OutputTokens,
+			&i.Fast,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteConsents = `-- name: DeleteConsents :exec
 DELETE FROM consents
 `
@@ -33,7 +93,7 @@ func (q *Queries) DeleteConsents(ctx context.Context) error {
 }
 
 const getSettings = `-- name: GetSettings :one
-SELECT id, hide_text, keep_text_days, rebuild_needed, last_source FROM settings
+SELECT id, hide_text, keep_text_days, rebuild_needed, last_source, price_version FROM settings
 `
 
 func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
@@ -45,6 +105,7 @@ func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
 		&i.KeepTextDays,
 		&i.RebuildNeeded,
 		&i.LastSource,
+		&i.PriceVersion,
 	)
 	return i, err
 }
@@ -103,6 +164,33 @@ func (q *Queries) ListConsents(ctx context.Context) ([]Consent, error) {
 	return items, nil
 }
 
+const listSessionIDs = `-- name: ListSessionIDs :many
+SELECT id FROM sessions ORDER BY id
+`
+
+func (q *Queries) ListSessionIDs(ctx context.Context) ([]int64, error) {
+	rows, err := q.query(ctx, q.listSessionIDsStmt, listSessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readAllAgain = `-- name: ReadAllAgain :exec
 UPDATE sources SET reader_version = 0, read_offset = 0
 `
@@ -111,6 +199,21 @@ UPDATE sources SET reader_version = 0, read_offset = 0
 // part of a file that a reader found before this no longer fits the offset.
 func (q *Queries) ReadAllAgain(ctx context.Context) error {
 	_, err := q.exec(ctx, q.readAllAgainStmt, readAllAgain)
+	return err
+}
+
+const setCost = `-- name: SetCost :exec
+UPDATE steps SET cost_nanos = ? WHERE source = ? AND seq = ?
+`
+
+type SetCostParams struct {
+	CostNanos *int64
+	Source    int64
+	Seq       int64
+}
+
+func (q *Queries) SetCost(ctx context.Context, arg SetCostParams) error {
+	_, err := q.exec(ctx, q.setCostStmt, setCost, arg.CostNanos, arg.Source, arg.Seq)
 	return err
 }
 
@@ -129,6 +232,15 @@ UPDATE settings SET keep_text_days = ?1
 
 func (q *Queries) SetKeepTextDays(ctx context.Context, days int64) error {
 	_, err := q.exec(ctx, q.setKeepTextDaysStmt, setKeepTextDays, days)
+	return err
+}
+
+const setPriceVersion = `-- name: SetPriceVersion :exec
+UPDATE settings SET price_version = ? WHERE id = 1
+`
+
+func (q *Queries) SetPriceVersion(ctx context.Context, priceVersion int64) error {
+	_, err := q.exec(ctx, q.setPriceVersionStmt, setPriceVersion, priceVersion)
 	return err
 }
 

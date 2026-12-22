@@ -9,12 +9,14 @@ import (
 	"testing"
 	"time"
 
+	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/codex"
+	"github.com/continua-ai/continua/internal/agentlog/price"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/testutil"
@@ -42,7 +44,7 @@ func storeCodingSession(t *testing.T, section *coding.Service, id string) {
 		Folder: "/home/dev/shop", Version: "1.0.0", Versions: []string{"1.0.0"}, Records: 4, KnownRecords: 4,
 		Requests: []agentlog.Request{{Number: 1, RecordID: "p" + id, CopyKey: "p" + id, Typed: true, Start: at, End: at.Add(3 * time.Second), FirstSeq: 1}},
 		Steps: []agentlog.Step{
-			{Seq: 1, Request: 1, SourceID: "a" + id, Kind: agentlog.Answer, Name: "model", Message: "a" + id, Start: at, End: at.Add(time.Second), Tokens: agentlog.Tokens{Output: 7}},
+			{Seq: 1, Request: 1, SourceID: "a" + id, Kind: agentlog.Answer, Name: "claude-opus-5-6", Message: "a" + id, Start: at, End: at.Add(time.Second), Tokens: agentlog.Tokens{Output: 7}},
 			{Seq: 2, Request: 1, SourceID: "c" + id, Kind: agentlog.Tool, Name: "Bash", Message: "a" + id, Command: true, Mark: agentlog.OK, Start: at.Add(time.Second), End: at.Add(3 * time.Second)},
 		},
 		Commands: []agentlog.Command{{Seq: 2, Text: "go test ./...", CheckTool: "go test", CheckVerdict: "failed", Evidence: "--- FAIL: TestCart"}},
@@ -77,6 +79,8 @@ func TestCodingSessions(t *testing.T) {
 	assert.Equal(t, "Fix the <cart>", *session.Title)
 	assert.Equal(t, CodingRepository{Id: session.Repository.Id, Name: "shop", Path: present("/home/dev/shop")}, session.Repository)
 	assert.Equal(t, int64(2000), *session.LongestWaitMs)
+	cost := &CodingCost{Usd: 0.00014, PricesFrom: openapi_types.Date{Time: price.Date}}
+	assert.Equal(t, cost, session.EstimatedCost)
 	assert.False(t, session.NumbersChecked, "the reader was not checked with this version")
 	require.Len(t, session.Facts, 1)
 	assert.Equal(t, CodingFactKindUnmarkedFailures, session.Facts[0].Kind)
@@ -106,6 +110,8 @@ func TestCodingSessions(t *testing.T) {
 	steps := getCoding[CodingStepList](t, router, "/api/coding/sessions/s1/steps?limit=1")
 	require.Len(t, steps.Steps, 1)
 	assert.Equal(t, int64(7), steps.Steps[0].Tokens.Output)
+	assert.Equal(t, cost, steps.Steps[0].EstimatedCost)
+	assert.True(t, codingCost(&coding.Cost{Dollars: 1, Partial: true}).Partial)
 	assert.Equal(t, int64(1), *steps.NextAfter)
 	steps = getCoding[CodingStepList](t, router, "/api/coding/sessions/s1/steps?only=unmarked_failure")
 	require.Len(t, steps.Steps, 1)

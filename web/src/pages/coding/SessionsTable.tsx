@@ -6,9 +6,11 @@ import { formatDuration, formatTokens } from '../../utils/format';
 import { isTypingTarget } from '../traces/keyboard';
 import { AgentName, FactLine, MatchText } from './parts';
 import {
+  COST_EXPLAINED,
   matchName,
   matchPath,
   plural,
+  sessionCost,
   sessionPath,
   uncheckedText,
   UNTITLED_SESSION,
@@ -21,10 +23,19 @@ const TD = 'overflow-hidden border-b border-line px-2.5 py-[7px] align-middle fi
 const NUMBER = 'text-right font-mono text-xs tabular-nums';
 /** On a phone the row keeps the task, the fact and the time; the numbers are on the session's page. */
 const WIDE_ONLY = 'hidden lg:table-cell';
+const WIDEST_ONLY = 'hidden xl:table-cell';
 const FROM_TABLET = 'hidden md:table-cell';
 const FROM_LARGE_PHONE = 'hidden sm:table-cell';
 /** When each column after the task shows. */
-const OTHER_COLUMNS = [FROM_TABLET, '', WIDE_ONLY, WIDE_ONLY, WIDE_ONLY, FROM_LARGE_PHONE];
+const OTHER_COLUMNS = [
+  FROM_TABLET,
+  '',
+  WIDEST_ONLY,
+  WIDEST_ONLY,
+  WIDE_ONLY,
+  WIDE_ONLY,
+  FROM_LARGE_PHONE,
+];
 
 const DAY = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 
@@ -81,9 +92,10 @@ export function SessionsTable({
         <col />
         <col className="hidden w-[25%] md:table-column" />
         <col className="w-[104px] lg:w-[116px]" />
-        <col className="hidden w-[86px] lg:table-column" />
-        <col className="hidden w-[90px] lg:table-column" />
+        <col className="hidden w-[86px] xl:table-column" />
+        <col className="hidden w-[90px] xl:table-column" />
         <col className="hidden w-[78px] lg:table-column" />
+        <col className="hidden w-[84px] lg:table-column" />
         <col className="hidden w-[104px] sm:table-column" />
       </colgroup>
       <thead>
@@ -97,14 +109,17 @@ export function SessionsTable({
           <th scope="col" className={`${TH} text-right`}>
             {byWait ? 'Longest wait' : 'Length'}
           </th>
-          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>
+          <th scope="col" className={`${TH} ${WIDEST_ONLY} text-right`}>
             New input
           </th>
-          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>
+          <th scope="col" className={`${TH} ${WIDEST_ONLY} text-right`}>
             Cache read
           </th>
           <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>
             Output
+          </th>
+          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`} title={COST_EXPLAINED}>
+            Est. cost
           </th>
           <th scope="col" className={`${TH} ${FROM_LARGE_PHONE} text-right`}>
             Last activity
@@ -230,15 +245,16 @@ function SessionRow({
           />
         </span>
       </td>
-      <td className={`${TD} ${WIDE_ONLY} ${NUMBER} text-fg-2`}>
+      <td className={`${TD} ${WIDEST_ONLY} ${NUMBER} text-fg-2`}>
         {formatTokens(session.tokens.input + session.tokens.cache_write)}
       </td>
-      <td className={`${TD} ${WIDE_ONLY} ${NUMBER} text-fg-3`}>
+      <td className={`${TD} ${WIDEST_ONLY} ${NUMBER} text-fg-3`}>
         {formatTokens(session.tokens.cache_read)}
       </td>
       <td className={`${TD} ${WIDE_ONLY} ${NUMBER} text-fg`}>
         {formatTokens(session.tokens.output)}
       </td>
+      <td className={`${TD} ${WIDE_ONLY} ${NUMBER} text-fg-2`}>{sessionCost(session)}</td>
       <td className={`${TD} ${NUMBER} ${FROM_LARGE_PHONE} text-fg-2`}>
         <DateTime relative value={session.last_activity_at} />
       </td>

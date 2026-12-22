@@ -39,6 +39,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addVersionStmt, err = db.PrepareContext(ctx, addVersion); err != nil {
 		return nil, fmt.Errorf("error preparing query AddVersion: %w", err)
 	}
+	if q.answersToPriceStmt, err = db.PrepareContext(ctx, answersToPrice); err != nil {
+		return nil, fmt.Errorf("error preparing query AnswersToPrice: %w", err)
+	}
 	if q.belongsElsewhereStmt, err = db.PrepareContext(ctx, belongsElsewhere); err != nil {
 		return nil, fmt.Errorf("error preparing query BelongsElsewhere: %w", err)
 	}
@@ -231,6 +234,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listRequestsStmt, err = db.PrepareContext(ctx, listRequests); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRequests: %w", err)
 	}
+	if q.listSessionIDsStmt, err = db.PrepareContext(ctx, listSessionIDs); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSessionIDs: %w", err)
+	}
 	if q.listSessionRowsStmt, err = db.PrepareContext(ctx, listSessionRows); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionRows: %w", err)
 	}
@@ -288,6 +294,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.searchSessionsStmt, err = db.PrepareContext(ctx, searchSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query SearchSessions: %w", err)
 	}
+	if q.setCostStmt, err = db.PrepareContext(ctx, setCost); err != nil {
+		return nil, fmt.Errorf("error preparing query SetCost: %w", err)
+	}
 	if q.setDecisionStmt, err = db.PrepareContext(ctx, setDecision); err != nil {
 		return nil, fmt.Errorf("error preparing query SetDecision: %w", err)
 	}
@@ -314,6 +323,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setOwnerStmt, err = db.PrepareContext(ctx, setOwner); err != nil {
 		return nil, fmt.Errorf("error preparing query SetOwner: %w", err)
+	}
+	if q.setPriceVersionStmt, err = db.PrepareContext(ctx, setPriceVersion); err != nil {
+		return nil, fmt.Errorf("error preparing query SetPriceVersion: %w", err)
 	}
 	if q.setRebuildNeededStmt, err = db.PrepareContext(ctx, setRebuildNeeded); err != nil {
 		return nil, fmt.Errorf("error preparing query SetRebuildNeeded: %w", err)
@@ -394,6 +406,11 @@ func (q *Queries) Close() error {
 	if q.addVersionStmt != nil {
 		if cerr := q.addVersionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addVersionStmt: %w", cerr)
+		}
+	}
+	if q.answersToPriceStmt != nil {
+		if cerr := q.answersToPriceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing answersToPriceStmt: %w", cerr)
 		}
 	}
 	if q.belongsElsewhereStmt != nil {
@@ -716,6 +733,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listRequestsStmt: %w", cerr)
 		}
 	}
+	if q.listSessionIDsStmt != nil {
+		if cerr := q.listSessionIDsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSessionIDsStmt: %w", cerr)
+		}
+	}
 	if q.listSessionRowsStmt != nil {
 		if cerr := q.listSessionRowsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSessionRowsStmt: %w", cerr)
@@ -811,6 +833,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing searchSessionsStmt: %w", cerr)
 		}
 	}
+	if q.setCostStmt != nil {
+		if cerr := q.setCostStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setCostStmt: %w", cerr)
+		}
+	}
 	if q.setDecisionStmt != nil {
 		if cerr := q.setDecisionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setDecisionStmt: %w", cerr)
@@ -854,6 +881,11 @@ func (q *Queries) Close() error {
 	if q.setOwnerStmt != nil {
 		if cerr := q.setOwnerStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setOwnerStmt: %w", cerr)
+		}
+	}
+	if q.setPriceVersionStmt != nil {
+		if cerr := q.setPriceVersionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setPriceVersionStmt: %w", cerr)
 		}
 	}
 	if q.setRebuildNeededStmt != nil {
@@ -985,6 +1017,7 @@ type Queries struct {
 	addStepTitleStmt             *sql.Stmt
 	addUnknownStmt               *sql.Stmt
 	addVersionStmt               *sql.Stmt
+	answersToPriceStmt           *sql.Stmt
 	belongsElsewhereStmt         *sql.Stmt
 	clearSourceStmt              *sql.Stmt
 	continuedFromStmt            *sql.Stmt
@@ -1049,6 +1082,7 @@ type Queries struct {
 	listNotableStepsStmt         *sql.Stmt
 	listRequestStartsStmt        *sql.Stmt
 	listRequestsStmt             *sql.Stmt
+	listSessionIDsStmt           *sql.Stmt
 	listSessionRowsStmt          *sql.Stmt
 	listSkillUsesStmt            *sql.Stmt
 	listSourcesStmt              *sql.Stmt
@@ -1068,6 +1102,7 @@ type Queries struct {
 	sameFirstMessageStmt         *sql.Stmt
 	searchSessionStmt            *sql.Stmt
 	searchSessionsStmt           *sql.Stmt
+	setCostStmt                  *sql.Stmt
 	setDecisionStmt              *sql.Stmt
 	setFollowedStmt              *sql.Stmt
 	setFollowsStmt               *sql.Stmt
@@ -1077,6 +1112,7 @@ type Queries struct {
 	setMessageRangeStmt          *sql.Stmt
 	setMissingStmt               *sql.Stmt
 	setOwnerStmt                 *sql.Stmt
+	setPriceVersionStmt          *sql.Stmt
 	setRebuildNeededStmt         *sql.Stmt
 	setReviewStmt                *sql.Stmt
 	setSharedMessageRangeStmt    *sql.Stmt
@@ -1105,6 +1141,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		addStepTitleStmt:             q.addStepTitleStmt,
 		addUnknownStmt:               q.addUnknownStmt,
 		addVersionStmt:               q.addVersionStmt,
+		answersToPriceStmt:           q.answersToPriceStmt,
 		belongsElsewhereStmt:         q.belongsElsewhereStmt,
 		clearSourceStmt:              q.clearSourceStmt,
 		continuedFromStmt:            q.continuedFromStmt,
@@ -1169,6 +1206,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listNotableStepsStmt:         q.listNotableStepsStmt,
 		listRequestStartsStmt:        q.listRequestStartsStmt,
 		listRequestsStmt:             q.listRequestsStmt,
+		listSessionIDsStmt:           q.listSessionIDsStmt,
 		listSessionRowsStmt:          q.listSessionRowsStmt,
 		listSkillUsesStmt:            q.listSkillUsesStmt,
 		listSourcesStmt:              q.listSourcesStmt,
@@ -1188,6 +1226,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		sameFirstMessageStmt:         q.sameFirstMessageStmt,
 		searchSessionStmt:            q.searchSessionStmt,
 		searchSessionsStmt:           q.searchSessionsStmt,
+		setCostStmt:                  q.setCostStmt,
 		setDecisionStmt:              q.setDecisionStmt,
 		setFollowedStmt:              q.setFollowedStmt,
 		setFollowsStmt:               q.setFollowsStmt,
@@ -1197,6 +1236,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setMessageRangeStmt:          q.setMessageRangeStmt,
 		setMissingStmt:               q.setMissingStmt,
 		setOwnerStmt:                 q.setOwnerStmt,
+		setPriceVersionStmt:          q.setPriceVersionStmt,
 		setRebuildNeededStmt:         q.setRebuildNeededStmt,
 		setReviewStmt:                q.setReviewStmt,
 		setSharedMessageRangeStmt:    q.setSharedMessageRangeStmt,

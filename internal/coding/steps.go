@@ -47,8 +47,9 @@ type Step struct {
 	Mark    agentlog.Mark
 	Check   *Check
 	Problem Problem
-	// Tokens are zero for an inherited step.
+	// Tokens are zero for an inherited step, and Cost is nil.
 	Tokens agentlog.Tokens
+	Cost   *Cost
 	// StartedSubagent is the subagent that the call started, or "".
 	StartedSubagent string
 	Inherited       bool
@@ -135,6 +136,9 @@ func stepOf(row *codingsqlite.ListStepsRow, query *StepQuery) Step {
 	if !step.Inherited {
 		step.Tokens = agentlog.Tokens{
 			Input: detail.InputTokens, CacheWrite: detail.CacheWriteTokens, CacheRead: detail.CacheReadTokens, Output: detail.OutputTokens,
+		}
+		if row.CostNanos != nil {
+			step.Cost = costOf(*row.CostNanos, 0)
 		}
 	}
 	if detail.CheckTool != nil {

@@ -3,6 +3,7 @@
 import type {
   CodingAgentId,
   CodingComparison,
+  CodingCost,
   CodingFact,
   CodingFactKind,
   CodingDraftKind,
@@ -14,7 +15,7 @@ import type {
   CodingStep,
   CodingStepRef,
 } from '../../api/coding';
-import { formatDuration } from '../../utils/format';
+import { formatCost, formatDuration } from '../../utils/format';
 
 export const AGENT_NAMES: Record<CodingAgentId, string> = {
   claude_code: 'Claude Code',
@@ -163,6 +164,21 @@ export function matchName({ in: place, name }: CodingMatch): string {
   if (place === 'prompt') return 'Prompt';
   if (place === 'answer') return 'Answer';
   return place === 'output' ? `${name}, output` : (name ?? 'Tool');
+}
+
+export const COST_EXPLAINED =
+  "What the tokens would cost at the API's list prices. A subscription does not charge per token.";
+
+/** An estimate, with a + when it leaves out answers whose model has no known price. */
+export function costText({ usd, partial }: CodingCost): string {
+  const text = usd > 0 && usd < 0.0001 ? '<$0.0001' : formatCost(usd);
+  return partial ? `${text}+` : text;
+}
+
+/** The cost of a session, which is never 0 because a price is missing. */
+export function sessionCost({ estimated_cost: cost, tokens }: CodingSession): string | null {
+  if (cost) return costText(cost);
+  return tokens.output > 0 ? 'No price' : null;
 }
 
 export const sessionPath = (id: string) => `/agents/sessions/${encodeURIComponent(id)}`;

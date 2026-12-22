@@ -530,6 +530,7 @@ func (s stored) Step(sourceID string) (step *agentlog.Step, command string, err 
 			Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,
 		},
 		Mark: agentlog.Mark(orEmpty(row.Mark)), StartedSubagent: orEmpty(row.StartedSubagent), Skill: orEmpty(row.Skill),
+		CacheWriteLong: row.CacheWriteLongTokens, Fast: row.Fast == 1,
 	}
 	if row.EndedAt != nil {
 		step.End = time.UnixMicro(*row.EndedAt).UTC()

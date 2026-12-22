@@ -3,7 +3,10 @@ package api
 import (
 	"slices"
 
+	openapi_types "github.com/oapi-codegen/runtime/types"
+
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/price"
 	"github.com/continua-ai/continua/internal/coding"
 )
 
@@ -45,6 +48,13 @@ func codingTokens(tokens agentlog.Tokens) CodingTokens {
 	return CodingTokens{Input: tokens.Input, CacheWrite: tokens.CacheWrite, CacheRead: tokens.CacheRead, Output: tokens.Output}
 }
 
+func codingCost(cost *coding.Cost) *CodingCost {
+	if cost == nil {
+		return nil
+	}
+	return &CodingCost{Usd: cost.Dollars, Partial: cost.Partial, PricesFrom: openapi_types.Date{Time: price.Date}}
+}
+
 func codingStepRef(ref *coding.StepRef) *CodingStepRef {
 	if ref == nil {
 		return nil
@@ -65,7 +75,7 @@ func (s *Server) codingSession(session *coding.Session) CodingSession {
 		Title: present(session.Title), Branch: present(session.Branch),
 		Repository: codingRepository(session.Repository),
 		StartedAt:  session.StartedAt, LastActivityAt: session.LastActivity, Live: session.Live,
-		LengthMs: session.Length.Milliseconds(), Tokens: codingTokens(session.Tokens),
+		LengthMs: session.Length.Milliseconds(), Tokens: codingTokens(session.Tokens), EstimatedCost: codingCost(session.Cost),
 		RequestCount: int(session.Requests), StepCount: int(session.Steps), SubagentCount: int(session.Subagents),
 		Models: append([]string{}, session.Models...), Facts: mapAll(session.Facts, codingFact),
 		NumbersChecked: s.codingChecked(session.Agent, session.Versions...), SourceMissing: present(session.SourceMissing),
@@ -142,7 +152,7 @@ func codingStep(step *coding.Step) CodingStep {
 	}
 	if step.Kind == agentlog.Answer {
 		tokens := codingTokens(step.Tokens)
-		mapped.Tokens, mapped.Model = &tokens, present(step.Name)
+		mapped.Tokens, mapped.Model, mapped.EstimatedCost = &tokens, present(step.Name), codingCost(step.Cost)
 	}
 	if check := step.Check; check != nil {
 		mapped.Check = &CodingCheck{

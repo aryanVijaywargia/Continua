@@ -232,7 +232,7 @@ func TestReader_Tokens(t *testing.T) {
 	}
 	record := func(n int, id string) string {
 		return line(n, "token_usage_record", fmt.Sprintf(
-			`{"response_id":%q,"model":"m2","usage":{"input_tokens":100,"cached_input_tokens":60,"cache_write_input_tokens":30,"output_tokens":5}}`, id))
+			`{"response_id":%q,"model":"gpt-6.2-sol","usage":{"input_tokens":100,"cached_input_tokens":60,"cache_write_input_tokens":30,"output_tokens":5}}`, id))
 	}
 	sum := func(batch *agentlog.Batch) (steps int, tokens agentlog.Tokens) {
 		for i := range batch.Steps {
@@ -252,7 +252,7 @@ func TestReader_Tokens(t *testing.T) {
 	batch := readLines(t, mainFile, meta(""), user(0, "go"), calls(1, "x", "{}"), record(1, "r1"), count(1, 100, 30), record(2, "r2"), count(2, 200, 40))
 	require.Len(t, batch.Steps, 3)
 	assert.Equal(t, agentlog.Tokens{Input: 10, CacheWrite: 30, CacheRead: 60, Output: 5}, batch.Steps[0].Tokens)
-	assert.Equal(t, []string{"m2", "answer:r2"}, []string{batch.Steps[2].Name, batch.Steps[2].SourceID}, "an answer with only reasoning")
+	assert.Equal(t, []string{"gpt-6.2-sol", "answer:r2"}, []string{batch.Steps[2].Name, batch.Steps[2].SourceID}, "an answer with only reasoning")
 }
 
 func TestReader_ForksHaveCopies(t *testing.T) {

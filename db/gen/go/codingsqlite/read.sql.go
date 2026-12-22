@@ -412,7 +412,7 @@ func (q *Queries) ListRequests(ctx context.Context, source int64) ([]ListRequest
 }
 
 const listSessionRows = `-- name: ListSessionRows :many
-SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessions.file_name, sessions.repository, sessions.agent_version, sessions.first_unshared_at, sessions.last_message_at, sessions.shares_messages, sessions.started_at, sessions.last_activity_at, sessions.length_us, sessions.longest_command_us, sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens, sessions.request_count, sessions.step_count, sessions.unmarked_failures, sessions.blocked_calls, sessions.compactions, sessions.subagent_output_tokens, sessions.continued_from, sessions.inherited_steps, sessions.follows_key,
+SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessions.file_name, sessions.repository, sessions.agent_version, sessions.first_unshared_at, sessions.last_message_at, sessions.shares_messages, sessions.started_at, sessions.last_activity_at, sessions.length_us, sessions.longest_command_us, sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens, sessions.request_count, sessions.step_count, sessions.unmarked_failures, sessions.blocked_calls, sessions.compactions, sessions.subagent_output_tokens, sessions.continued_from, sessions.inherited_steps, sessions.follows_key, sessions.cost_nanos, sessions.unpriced_answers,
        main.missing AS main_missing,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
        repositories.name AS repository_name,
@@ -482,6 +482,8 @@ func (q *Queries) ListSessionRows(ctx context.Context) ([]ListSessionRowsRow, er
 			&i.Session.ContinuedFrom,
 			&i.Session.InheritedSteps,
 			&i.Session.FollowsKey,
+			&i.Session.CostNanos,
+			&i.Session.UnpricedAnswers,
 			&i.MainMissing,
 			&i.Subagents,
 			&i.RepositoryName,
@@ -504,6 +506,7 @@ func (q *Queries) ListSessionRows(ctx context.Context) ([]ListSessionRowsRow, er
 
 const listSteps = `-- name: ListSteps :many
 SELECT step_details.source, step_details.seq, step_details.request, step_details.source_id, step_details.kind, step_details.name, step_details.message, step_details.started_at, step_details.ended_at, step_details.mark, step_details.is_command, step_details.input_tokens, step_details.cache_write_tokens, step_details.cache_read_tokens, step_details.output_tokens, step_details.started_subagent, step_details.skill, step_details.problem, step_details.counted_in, step_details.check_tool, step_details.check_verdict, step_details.evidence, step_details.feeds_pipe, step_details.title,
+       (SELECT steps.cost_nanos FROM steps WHERE steps.source = step_details.source AND steps.seq = step_details.seq) AS cost_nanos,
        owner_session.public_id AS owner,
        CAST(coalesce((SELECT started.subagent_id FROM sources AS started
         WHERE started.session = sources.session AND started.id <> sources.id AND started.started_by = step_details.source_id
@@ -531,6 +534,7 @@ type ListStepsParams struct {
 
 type ListStepsRow struct {
 	StepDetail StepDetail
+	CostNanos  *int64
 	Owner      *string
 	Starts     string
 	HasInput   int64
@@ -577,6 +581,7 @@ func (q *Queries) ListSteps(ctx context.Context, arg ListStepsParams) ([]ListSte
 			&i.StepDetail.Evidence,
 			&i.StepDetail.FeedsPipe,
 			&i.StepDetail.Title,
+			&i.CostNanos,
 			&i.Owner,
 			&i.Starts,
 			&i.HasInput,

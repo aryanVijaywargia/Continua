@@ -165,6 +165,32 @@ export function sumTokens(all: ReadonlyArray<CodingTokens | undefined>): CodingT
   return total;
 }
 
+/** Dollars for a million tokens. The sample has no price for the other models. */
+const PRICES: Record<string, CodingTokens> = {
+  'claude-opus-5-6': { input: 4, cache_write: 5, cache_read: 0.2, output: 20 },
+  'claude-sonnet-5-6': { input: 2, cache_write: 2.5, cache_read: 0.1, output: 10 },
+  'claude-haiku-5-5': { input: 0.1, cache_write: 0.125, cache_read: 0.01, output: 0.5 },
+  'gpt-6.2-sol': { input: 2, cache_write: 2.5, cache_read: 0.1, output: 10 },
+};
+
+function costOf(steps: readonly CodingStep[]): Pick<CodingSession, 'estimated_cost'> {
+  const answers = steps.flatMap(({ model = '', tokens }) => (tokens ? [{ model, tokens }] : []));
+  const priced = answers.filter(({ model }) => model in PRICES);
+  if (priced.length === 0) return {};
+  const usd = priced.reduce((sum, { model, tokens }) => {
+    const price = PRICES[model];
+    const dollars =
+      tokens.input * price.input +
+      tokens.cache_write * price.cache_write +
+      tokens.cache_read * price.cache_read +
+      tokens.output * price.output;
+    return sum + dollars / 1_000_000;
+  }, 0);
+  return {
+    estimated_cost: { usd, partial: priced.length < answers.length, prices_from: '2026-12-22' },
+  };
+}
+
 export function stepRef(step: CodingStep): CodingStepRef {
   return {
     step_id: step.id,
@@ -333,6 +359,7 @@ class SessionBuilder {
       length_ms: requests.reduce((total, request) => total + request.length_ms, 0),
       longest_wait_ms: longest(commands)?.latency_ms,
       tokens: sumTokens(own.map((step) => step.tokens)),
+      ...costOf(own),
       request_count: requests.length,
       step_count: own.length,
       subagent_count: this.subagents.length,
@@ -496,6 +523,7 @@ class SessionBuilder {
       has_input: false,
       has_output: true,
     });
+    Object.assign(step, costOf([step]));
     this.texts.set(step.id, { input: { state: 'none' }, output: stored(title) });
     lane.clock += latency;
     lane.context += written + output;
@@ -756,7 +784,7 @@ class SessionBuilder {
           request_id: `${this.short}-c-${step.request_id}`,
           inherited: true,
           counted_in: source.session.id,
-          ...(step.tokens ? { tokens: NO_TOKENS } : {}),
+          ...(step.tokens ? { tokens: NO_TOKENS, estimated_cost: undefined } : {}),
         };
       });
     const requests = source.requests.map((request): CodingRequest => {

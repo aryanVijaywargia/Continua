@@ -369,6 +369,8 @@ func (r *reader) assistant(rec *record, at time.Time) {
 			Input: max(answer.Tokens.Input, u.Input), CacheWrite: max(answer.Tokens.CacheWrite, u.CacheWrite),
 			CacheRead: max(answer.Tokens.CacheRead, u.CacheRead), Output: max(answer.Tokens.Output, u.Output),
 		}
+		answer.CacheWriteLong = max(answer.CacheWriteLong, u.CacheCreation.Long)
+		answer.Fast = answer.Fast || u.Speed == "fast"
 	}
 	r.Change(answer)
 	for i := range parts {
