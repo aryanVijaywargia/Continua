@@ -1,0 +1,73 @@
+package coding
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+var (
+	// webAddress is https://user:token@host:443/owner/name.git, also with ssh:// or git://.
+	webAddress = regexp.MustCompile(`^(?:https?|ssh|git|git\+ssh)://(?:[^/@]*@)?([^/:]+)(?::\d*)?/(.+)$`)
+	// shortAddress is git@host:owner/name.git.
+	shortAddress = regexp.MustCompile(`^(?:[^/@:]+@)?([^/:]+\.[^/:]+):(.+)$`)
+	remoteHeader = regexp.MustCompile(`^\[\s*remote\s+"(.*)"\s*\]`)
+)
+
+// remoteID returns a hash of the address of a repository on a server, the same for each way to write
+// it, or "" for an address that names no server. The address itself can have a password, and the
+// name of a customer, so it is never stored.
+func remoteID(address string) string {
+	address = strings.TrimSpace(address)
+	parts := webAddress.FindStringSubmatch(address)
+	if parts == nil {
+		parts = shortAddress.FindStringSubmatch(address)
+	}
+	if parts == nil {
+		return ""
+	}
+	host := strings.ToLower(parts[1])
+	if host == "ssh.github.com" { // Its SSH for networks that allow only port 443.
+		host = "github.com"
+	}
+	name := strings.TrimSuffix(strings.Trim(strings.ToLower(parts[2]), "/"), ".git")
+	if name == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(host + "/" + name))
+	return hex.EncodeToString(sum[:8])
+}
+
+// remoteOf returns the remoteID of the repository in a project folder, or "". Of several remotes it
+// takes origin, and without that one none: two copies can have the same second one, such as the
+// project that both are a fork of.
+func remoteOf(project string) string {
+	for _, config := range []string{".git/config", "config", ".bare/config"} {
+		if text, err := readShort(filepath.Join(project, config)); err == nil {
+			if id := remoteID(originIn(text)); id != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+func originIn(config string) string {
+	inOrigin := false
+	lines := bufio.NewScanner(strings.NewReader(config))
+	for lines.Scan() {
+		line := strings.TrimSpace(lines.Text())
+		if strings.HasPrefix(line, "[") {
+			header := remoteHeader.FindStringSubmatch(line)
+			inOrigin = len(header) == 2 && header[1] == "origin"
+			continue
+		}
+		if key, value, ok := strings.Cut(line, "="); ok && inOrigin && strings.EqualFold(strings.TrimSpace(key), "url") {
+			return strings.Trim(strings.TrimSpace(value), `"`)
+		}
+	}
+	return ""
+}

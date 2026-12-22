@@ -94,7 +94,7 @@ func codingActivitySeries(series *answers.Series) CodingActivitySeries {
 		Values: codingActivityValues(series.Points),
 	}
 	if mapped.Model == nil && mapped.Agent == nil && mapped.Problem == nil {
-		repository := codingRepository(series.Repository)
+		repository := codingRepository(&series.Repository)
 		mapped.Repository = &repository
 	}
 	mapped.StackedSessions, mapped.StackedWithProblems = codingCounts(series.Stacked)

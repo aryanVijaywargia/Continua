@@ -88,7 +88,7 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 				return CodingAgentPart{Agent: CodingAgentId(part.Agent), Totals: codingTotals(&part.Totals)}
 			}),
 			ByProject: mapAll(overview.ByProject, func(part *answers.Part) CodingProjectPart {
-				return CodingProjectPart{Repository: codingRepository(part.Repository), Totals: codingTotals(&part.Totals)}
+				return CodingProjectPart{Repository: codingRepository(&part.Repository), Totals: codingTotals(&part.Totals)}
 			}),
 			ByModel: mapAll(overview.ByModel, func(part *answers.Part) CodingModelPart {
 				return CodingModelPart{Model: part.Model, FirstSeenAt: part.FirstSeen, Totals: codingTotals(&part.Totals)}
@@ -168,7 +168,7 @@ func codingClaim(claim *answers.Claim) CodingClaim {
 		mapped.Decision = &decision
 	}
 	if !claim.Setup {
-		repository := codingRepository(claim.Repository)
+		repository := codingRepository(&claim.Repository)
 		mapped.Scope, mapped.Repository = CodingClaimScopeProject, &repository
 	}
 	return mapped

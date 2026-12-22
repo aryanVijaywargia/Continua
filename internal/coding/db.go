@@ -272,14 +272,19 @@ func (db *DB) MayRead(ctx context.Context, project string) (bool, error) {
 }
 
 // MayTell is MayRead for the id of a project. What was read stays stored after the user took the
-// permission back, but an agent gets nothing of it.
+// permission back, but an agent gets nothing of it. Of joined projects it needs the permission for
+// each, and what the user says about one of them counts for all.
 func (db *DB) MayTell(ctx context.Context, id string) (bool, error) {
 	permission, err := db.Permission(ctx)
 	if err != nil {
 		return false, err
 	}
-	return len(permission.Agents) > 0 || slices.ContainsFunc(slices.Collect(maps.Values(permission.Projects)), func(projects []string) bool {
-		return slices.Contains(projects, id)
+	ids, err := db.group(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return len(permission.Agents) > 0 || !slices.ContainsFunc(ids, func(id string) bool {
+		return !slices.ContainsFunc(slices.Collect(maps.Values(permission.Projects)), func(projects []string) bool { return slices.Contains(projects, id) })
 	}), nil
 }
 
@@ -290,12 +295,17 @@ func (db *DB) allowProject(ctx context.Context, agents []agentlog.Agent, project
 	if project == "" {
 		return ErrNoProject
 	}
-	id := repositoryID(db.folders.named(project))
-	err := db.write(ctx, func(q *codingsqlite.Queries) error {
+	ids, err := db.group(ctx, repositoryID(db.folders.named(project)))
+	if err != nil {
+		return err
+	}
+	err = db.write(ctx, func(q *codingsqlite.Queries) error {
 		for _, agent := range agents {
-			err := q.AddProjectConsent(ctx, codingsqlite.AddProjectConsentParams{Agent: string(agent), Project: id, GivenAt: now})
-			if err != nil {
-				return err
+			for _, id := range ids {
+				err := q.AddProjectConsent(ctx, codingsqlite.AddProjectConsentParams{Agent: string(agent), Project: id, GivenAt: now})
+				if err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -309,10 +319,20 @@ func (db *DB) allowProject(ctx context.Context, agents []agentlog.Agent, project
 // forbidProject takes back the permission for one project, and fails with ErrNotFound when there is
 // none. What was read of it stays.
 func (db *DB) forbidProject(ctx context.Context, id string) error {
-	removed := int64(0)
-	err := db.write(ctx, func(q *codingsqlite.Queries) (err error) {
-		removed, err = q.DeleteProjectConsent(ctx, id)
+	ids, err := db.group(ctx, id)
+	if err != nil {
 		return err
+	}
+	removed := int64(0)
+	err = db.write(ctx, func(q *codingsqlite.Queries) error {
+		for _, id := range ids {
+			rows, err := q.DeleteProjectConsent(ctx, id)
+			if err != nil {
+				return err
+			}
+			removed += rows
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("take back the consent for a project: %w", err)

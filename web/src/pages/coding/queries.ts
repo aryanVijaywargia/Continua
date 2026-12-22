@@ -18,6 +18,7 @@ import type {
   CodingFinding,
   CodingFindingList,
   CodingReviewRequest,
+  CodingSameProject,
   CodingFilter,
   CodingSessionList,
   CodingSessionsQuery,
@@ -83,6 +84,17 @@ export function useCodingFacets() {
   return useQuery({
     queryKey: [...CODING_KEY, 'facets'],
     queryFn: async ({ signal }) => (await api.listSessions({ limit: 1 }, signal)).facets,
+    staleTime: FRESH_MS,
+    refetchInterval: LIST_POLL_MS,
+  });
+}
+
+/** Every project with a session, and which of them look like one. */
+export function useCodingProjects() {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'projects'],
+    queryFn: ({ signal }) => api.listProjects(signal),
     staleTime: FRESH_MS,
     refetchInterval: LIST_POLL_MS,
   });
@@ -311,6 +323,14 @@ export const useGiveConsent = () =>
 
 export const useTakeBackPermission = () =>
   useCodingMutation((api, project: string) => api.takeBackPermission(project));
+
+export const useAnswerProject = () =>
+  useCodingMutation((api, { project, ...body }: CodingSameProject & { project: string }) =>
+    api.answerProject(project, body)
+  );
+
+export const useSeparateProject = () =>
+  useCodingMutation((api, project: string) => api.separateProject(project));
 
 /** Whether text goes away when it is kept for `next` days instead of `now`. 0 is for ever. */
 export const isShorter = (next: number, now = 0) => next !== 0 && (now === 0 || next < now);

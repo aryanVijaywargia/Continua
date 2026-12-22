@@ -2219,6 +2219,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the projects
+         * @description Every project with a session, the last used one first, and which of them look like one: two
+         *     copies of the same repository, or a folder that was moved. Only the user can say so, with
+         *     `answerCodingProject`.
+         *
+         */
+        get: operations["listCodingProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/projects/{project}/same": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a project, from the list */
+                project: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say whether two projects are one
+         * @description With `same: true` all sessions of the project count as sessions of the `other` one, also those
+         *     that come later, and the project is in no list any more. Its folder and its files stay as they
+         *     are, and `separateCodingProject` undoes it. With `same: false` they stay two projects, and the
+         *     list does not ask again.
+         *
+         */
+        put: operations["answerCodingProject"];
+        post?: never;
+        /**
+         * Undo the joining of two projects
+         * @description Makes a folder in `joined` a project of its own again. What the user decided about a finding
+         *     while the two were one stays with the other project. The summaries of its check-ups go,
+         *     because they can be about both.
+         *
+         */
+        delete: operations["separateCodingProject"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/permissions/{project}": {
         parameters: {
             query?: never;
@@ -5702,6 +5759,51 @@ export interface components {
              *     text of its sessions.
              *      */
             path?: string;
+            /** @description Only when another project has the same name: the end of the path above the folder, as long
+             *     as it takes to tell them apart
+             *      */
+            parent?: string;
+            /**
+             * Format: date-time
+             * @description Only when another project has the same name and the `path` of this one is not known any
+             *     more: the time of its last session
+             *
+             */
+            last_used_at?: string;
+        };
+        CodingProject: {
+            repository: components["schemas"]["CodingRepository"];
+            sessions: number;
+            /** Format: date-time */
+            last_activity_at: string;
+            /** @description The folders that the user said are this project too */
+            joined: components["schemas"]["CodingRepository"][];
+        };
+        /** @description A question to the user: are these two one project? With a yes, `project` joins `other`, which was
+         *     used last.
+         *      */
+        CodingAlikeProjects: {
+            /** @description The id of a project in the list */
+            project: string;
+            /** @description The id of a project in the list */
+            other: string;
+            /**
+             * @description `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
+             *     the same name, and the folder of `project` is gone and was last used before `other` was.
+             *     Nobody asks this about a folder whose path is not known any more.
+             *
+             * @enum {string}
+             */
+            because: "same_address" | "moved";
+        };
+        CodingProjectList: {
+            projects: components["schemas"]["CodingProject"][];
+            alike: components["schemas"]["CodingAlikeProjects"][];
+        };
+        CodingSameProject: {
+            /** @description The id of the other project */
+            other: string;
+            same: boolean;
         };
         /** @description Token counts from the usage that the agent recorded. They are apart, because a token
          *     read from the cache costs a small part of a new one. A message that several session
@@ -11021,6 +11123,88 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The projects */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingProjectList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    answerCodingProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a project, from the list */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingSameProject"];
+            };
+        };
+        responses: {
+            /** @description The projects after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingProjectList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    separateCodingProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a project, from the list */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The projects after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingProjectList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
             501: components["responses"]["CodingNotImplemented"];
         };
     };

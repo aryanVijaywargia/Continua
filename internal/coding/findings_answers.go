@@ -94,11 +94,14 @@ func hasAll(all map[string]known, ids []string) bool {
 }
 
 // moveAnswer moves what the user said about a finding to the id of now.
-func moveAnswer(ctx context.Context, q *codingsqlite.Queries, id, answeredAs string) error {
-	if answeredAs == id {
+func moveAnswer(ctx context.Context, q *codingsqlite.Queries, id string, answeredAs storedAs) error {
+	switch {
+	case answeredAs.id == id:
 		return nil
+	case answeredAs.stays:
+		return q.CopyAnswer(ctx, codingsqlite.CopyAnswerParams{Before: answeredAs.id, Finding: id})
 	}
-	return q.MoveAnswer(ctx, codingsqlite.MoveAnswerParams{Before: answeredAs, Finding: id})
+	return q.MoveAnswer(ctx, codingsqlite.MoveAnswerParams{Before: answeredAs.id, Finding: id})
 }
 
 // Decide stores what the user did with these findings and habits, with all of them or with none.

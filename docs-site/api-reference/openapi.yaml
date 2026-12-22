@@ -4331,6 +4331,94 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/projects:
+    get:
+      operationId: listCodingProjects
+      summary: List the projects
+      description: |
+        Every project with a session, the last used one first, and which of them look like one: two
+        copies of the same repository, or a folder that was moved. Only the user can say so, with
+        `answerCodingProject`.
+      tags:
+        - Coding agents
+      responses:
+        '200':
+          description: The projects
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingProjectList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/projects/{project}/same:
+    parameters:
+      - name: project
+        in: path
+        required: true
+        description: The id of a project, from the list
+        schema:
+          type: string
+    put:
+      operationId: answerCodingProject
+      summary: Say whether two projects are one
+      description: |
+        With `same: true` all sessions of the project count as sessions of the `other` one, also those
+        that come later, and the project is in no list any more. Its folder and its files stay as they
+        are, and `separateCodingProject` undoes it. With `same: false` they stay two projects, and the
+        list does not ask again.
+      tags:
+        - Coding agents
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodingSameProject'
+      responses:
+        '200':
+          description: The projects after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingProjectList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+    delete:
+      operationId: separateCodingProject
+      summary: Undo the joining of two projects
+      description: |
+        Makes a folder in `joined` a project of its own again. What the user decided about a finding
+        while the two were one stays with the other project. The summaries of its check-ups go,
+        because they can be about both.
+      tags:
+        - Coding agents
+      responses:
+        '200':
+          description: The projects after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingProjectList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
   /api/coding/permissions/{project}:
     delete:
       operationId: takeBackCodingPermission
@@ -11217,6 +11305,87 @@ components:
           description: |
             The folder, with `~` for the home folder. Private text, which goes away with the old
             text of its sessions.
+        parent:
+          type: string
+          description: |
+            Only when another project has the same name: the end of the path above the folder, as long
+            as it takes to tell them apart
+        last_used_at:
+          type: string
+          format: date-time
+          description: |
+            Only when another project has the same name and the `path` of this one is not known any
+            more: the time of its last session
+    CodingProject:
+      type: object
+      required:
+        - repository
+        - sessions
+        - last_activity_at
+        - joined
+      properties:
+        repository:
+          $ref: '#/components/schemas/CodingRepository'
+        sessions:
+          type: integer
+        last_activity_at:
+          type: string
+          format: date-time
+        joined:
+          type: array
+          description: The folders that the user said are this project too
+          items:
+            $ref: '#/components/schemas/CodingRepository'
+    CodingAlikeProjects:
+      type: object
+      description: |
+        A question to the user: are these two one project? With a yes, `project` joins `other`, which was
+        used last.
+      required:
+        - project
+        - other
+        - because
+      properties:
+        project:
+          type: string
+          description: The id of a project in the list
+        other:
+          type: string
+          description: The id of a project in the list
+        because:
+          type: string
+          enum:
+            - same_address
+            - moved
+          description: |
+            `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
+            the same name, and the folder of `project` is gone and was last used before `other` was.
+            Nobody asks this about a folder whose path is not known any more.
+    CodingProjectList:
+      type: object
+      required:
+        - projects
+        - alike
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingProject'
+        alike:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingAlikeProjects'
+    CodingSameProject:
+      type: object
+      required:
+        - other
+        - same
+      properties:
+        other:
+          type: string
+          description: The id of the other project
+        same:
+          type: boolean
     CodingTokens:
       type: object
       description: |

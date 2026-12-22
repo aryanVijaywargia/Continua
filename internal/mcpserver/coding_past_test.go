@@ -94,6 +94,25 @@ func (p *past) goesOn(id, folder string) *past {
 
 const shop = "/home/dev/shop"
 
+// The user can say that the two folders are one project. Then the first part is about it too.
+func TestCoding_CopyInAJoinedProject(t *testing.T) {
+	origin := pastSession("origin", "/home/dev/old/shop", 9, "Plan the heliotrope").run("make heliotrope", "heliotrope", agentlog.Failed)
+	fork := origin.goesOn("fork", shop)
+	fork.ask("Now the cart").run("make cart", "done", agentlog.OK)
+	path, ctx := pastFile(t, origin, fork), context.Background()
+	db, err := coding.Open(ctx, path)
+	require.NoError(t, err)
+	projects, _, err := db.Projects(ctx)
+	require.NoError(t, err)
+	require.Len(t, projects, 2)
+	require.NoError(t, db.AnswerSame(ctx, projects[1].Repository.ID, projects[0].Repository.ID, true))
+	require.NoError(t, db.Close())
+	c := newCodingClient(t, path, shop)
+	requests := list(c.ask(t, "coding_open", map[string]any{"id": "session_fork"}), "requests")
+	require.Len(t, requests, 2)
+	assert.Equal(t, "Plan the heliotrope", requests[0]["prompt"])
+}
+
 // A session can go on in the folder of another project, with a copy of what was before. No text of
 // that part is in an answer, whichever of the two went on first.
 func TestCoding_CopyInAnotherProject(t *testing.T) {

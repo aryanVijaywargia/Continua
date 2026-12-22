@@ -12,12 +12,17 @@ import (
 const clearSummariesOfSession = `-- name: ClearSummariesOfSession :exec
 UPDATE checkups SET summary = NULL WHERE checkups.project IN (
     SELECT coalesce(repositories.project, repositories.id) FROM sessions
-    JOIN repositories ON repositories.id = sessions.repository WHERE sessions.id = ?)
+    JOIN repositories ON repositories.id = sessions.repository WHERE sessions.id = ?1
+    UNION
+    SELECT joined_projects.other FROM sessions
+    JOIN repositories ON repositories.id = sessions.repository
+    JOIN joined_projects ON joined_projects.project = coalesce(repositories.project, repositories.id)
+    WHERE sessions.id = ?1)
 `
 
-// A summary can be about the session.
-func (q *Queries) ClearSummariesOfSession(ctx context.Context, id int64) error {
-	_, err := q.exec(ctx, q.clearSummariesOfSessionStmt, clearSummariesOfSession, id)
+// A summary can be about the session, also that of a project which the user joined with its own.
+func (q *Queries) ClearSummariesOfSession(ctx context.Context, session int64) error {
+	_, err := q.exec(ctx, q.clearSummariesOfSessionStmt, clearSummariesOfSession, session)
 	return err
 }
 

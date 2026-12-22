@@ -127,9 +127,19 @@ func (db *DB) Overview(ctx context.Context) (*Overview, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the allowed projects: %w", err)
 	}
+	joined, err := db.joined(ctx)
+	if err != nil {
+		return nil, err
+	}
 	overview := &Overview{Settings: settings, Consents: consents, Sessions: int(sessions)}
 	for _, row := range projects {
-		overview.Projects = append(overview.Projects, repositoryNamed(row.Project, deref(row.Name), deref(row.Path)))
+		project, ok := joined[row.Project]
+		if !ok {
+			project = repositoryNamed(row.Project, deref(row.Name), deref(row.Path))
+		}
+		if !slices.ContainsFunc(overview.Projects, func(r Repository) bool { return r.ID == project.ID }) {
+			overview.Projects = append(overview.Projects, project)
+		}
 	}
 	for _, suffix := range []string{"", "-wal"} {
 		if info, err := os.Stat(db.path + suffix); err == nil {

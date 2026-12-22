@@ -67,7 +67,10 @@ type textState struct {
 }
 
 // known is under which id finding_answers has a finding or a habit, and its kind.
-type known struct{ answeredAs, kind string }
+type known struct {
+	answeredAs storedAs
+	kind       string
+}
 
 // searchStart says when a search began.
 type searchStart struct {

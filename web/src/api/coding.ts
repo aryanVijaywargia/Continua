@@ -40,10 +40,12 @@ export type CodingSpentOn = Schemas['CodingSpentOn'];
 export type CodingProblem = Schemas['CodingProblem'];
 export type CodingProblemCount = Schemas['CodingProblemCount'];
 export type CodingProblemKind = Schemas['CodingProblemKind'];
+export type CodingProjectList = Schemas['CodingProjectList'];
 export type CodingProof = Schemas['CodingProof'];
 export type CodingRequest = Schemas['CodingRequest'];
 export type CodingReview = Schemas['CodingReview'];
 export type CodingReviewRequest = Schemas['CodingReviewRequest'];
+export type CodingSameProject = Schemas['CodingSameProject'];
 export type CodingSession = Schemas['CodingSession'];
 export type CodingSessionDetail = Schemas['CodingSessionDetail'];
 export type CodingSessionList = Schemas['CodingSessionList'];
@@ -113,6 +115,11 @@ export interface CodingApi {
   giveConsent(body: CodingConsentRequest): Promise<CodingStatus>;
   /** Stops reading one of the projects of the status, and keeps what is stored. */
   takeBackPermission(project: string): Promise<CodingStatus>;
+  /** The projects, and which of them look like one. */
+  listProjects(signal?: AbortSignal): Promise<CodingProjectList>;
+  /** Whether two projects are one. `separateProject` undoes a yes. */
+  answerProject(project: string, body: CodingSameProject): Promise<CodingProjectList>;
+  separateProject(project: string): Promise<CodingProjectList>;
   updateSettings(body: CodingSettingsUpdate): Promise<CodingStatus>;
   deleteData(): Promise<void>;
   listSessions(query: CodingSessionsQuery, signal?: AbortSignal): Promise<CodingSessionList>;
@@ -170,6 +177,10 @@ export const codingServerApi: CodingApi = {
   giveConsent: (body) => send('POST', 'consent', body),
   takeBackPermission: (project) =>
     fetchAPI(`/api/coding/permissions/${id(project)}`, { method: 'DELETE' }),
+  listProjects: (signal) => get('projects', {}, signal),
+  answerProject: (project, body) => send('PUT', `projects/${id(project)}/same`, body),
+  separateProject: (project) =>
+    fetchAPI(`/api/coding/projects/${id(project)}/same`, { method: 'DELETE' }),
   updateSettings: (body) => send('PUT', 'settings', body),
   deleteData: () => remove('data'),
   listSessions: (query, signal) => get('sessions', query, signal),

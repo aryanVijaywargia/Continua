@@ -396,12 +396,13 @@ func TestSkillsOf(t *testing.T) {
 
 func TestReader_KeepsNoReasoningAndNoPictures(t *testing.T) {
 	t.Parallel()
-	batch := readLines(t, mainFile, meta(`,"git":{"repository_url":"SECRET"}`), user(0, "go"),
+	batch := readLines(t, mainFile, meta(`,"git":{"commit_hash":"SECRET","repository_url":"https://git.example.com/a/b.git"}`), user(0, "go"),
 		line(1, "response_item", `{"type":"reasoning","summary":[{"type":"summary_text","text":"SECRET"}],"encrypted_content":"SECRET"}`),
 		line(1, "event_msg", `{"type":"agent_reasoning","text":"SECRET"}`), itemOf(1, `"type":"Reasoning","id":"r","summary_text":["SECRET"]`),
 		calls(1, "view_image", `{"path":"a.png"}`), returns(2, 1, []map[string]string{{"type": "input_image", "image_url": "data:SECRET"}}),
 		line(2, "event_msg", `{"type":"token_count","info":null,"rate_limits":{"plan_type":"SECRET"}}`))
 	assert.NotContains(t, fmt.Sprintf("%+v", batch), "SECRET")
+	assert.Equal(t, "https://git.example.com/a/b.git", batch.Remote)
 	assert.Contains(t, textsWith(batch, agentlog.Output), "[image]")
 	assert.Empty(t, batch.Unknowns)
 }

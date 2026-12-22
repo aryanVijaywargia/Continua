@@ -392,6 +392,9 @@ func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
 		if err := u.folder(folder, *u.source.Repository, keep); err != nil {
 			return err
 		}
+		if err := u.remote(folder, batch.Remote, keep); err != nil {
+			return err
+		}
 	}
 	if batch.Version != "" {
 		u.source.AgentVersion = &batch.Version
@@ -442,6 +445,23 @@ func (u *Update) folder(folder, id string, keep keeps) error {
 		}
 	}
 	return linkProject(u.ctx, u.q, id, project, keep)
+}
+
+// remote stores the address that a history gave for the repository of a folder.
+func (u *Update) remote(folder, address string, keep keeps) error {
+	remote := remoteID(address)
+	if remote == "" || keep == nothing {
+		return nil
+	}
+	stored, err := u.q.ProjectOf(u.ctx, *u.source.Repository)
+	if err != nil || stored == nil {
+		return err
+	}
+	// What was done in a deleted folder stays in its project, also when another repository is there now.
+	if project, there := u.folders.projectOf(folder); there && repositoryID(project) != *stored {
+		return nil
+	}
+	return u.q.AddRemote(u.ctx, codingsqlite.AddRemoteParams{Remote: &remote, ID: *stored})
 }
 
 // linkProject stores the project of a folder, or that it has none. The project of a project is
@@ -502,7 +522,7 @@ func (db *DB) FindProjects(ctx context.Context) error {
 		}
 	}
 	db.folders.learnNames(projects, sameFolder)
-	found := map[string]string{}
+	found, remotes := map[string]string{}, map[string]string{}
 	for _, row := range rows {
 		// A path with a hidden secret in it is not the folder.
 		if folder := deref(row.Path); repositoryID(folder) == row.ID {
@@ -511,6 +531,22 @@ func (db *DB) FindProjects(ctx context.Context) error {
 			if there && changed && db.folders.left(folder, deref(row.Project)) {
 				found[row.ID] = project
 			}
+			if remote := db.folders.remoteOf(folder); project == folder && remote != "" && remote != deref(row.Remote) {
+				remotes[row.ID] = remote
+			}
+		}
+	}
+	if len(remotes) > 0 {
+		err := db.add(ctx, func(q *codingsqlite.Queries) error {
+			for id, remote := range remotes {
+				if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{Remote: &remote, ID: id}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("store the addresses of the repositories: %w", err)
 		}
 	}
 	if len(found) == 0 {
@@ -539,7 +575,7 @@ func (db *DB) FindProjects(ctx context.Context) error {
 
 // dropUnused removes the folders without sessions.
 func dropUnused(ctx context.Context, q *codingsqlite.Queries) error {
-	return errors.Join(q.ClearUnusedRepositories(ctx), q.DeleteUnusedRepositories(ctx))
+	return errors.Join(q.ClearUnusedRepositories(ctx), q.DeleteUnusedRepositories(ctx), q.DeleteUnusedAnswers(ctx))
 }
 
 func repositoryID(folder string) string {

@@ -113,10 +113,9 @@ type Finding struct {
 	DraftsOff string
 
 	// cases has the newest first.
-	cases []*run
-	hint  string
-	// answeredAs is the id that finding_answers has for it.
-	answeredAs string
+	cases      []*run
+	hint       string
+	answeredAs storedAs
 	// checks counts the runs of the check of an Unmarked until the change.
 	checks CheckCount
 }
@@ -265,23 +264,32 @@ type answers struct {
 	byID map[string]answer
 	// folders has the ids of the other folders that are or were a part of each project.
 	folders map[string][]string
+	// joined has those of them that the user can make a project of their own again.
+	joined map[string]bool
+}
+
+// storedAs is the id that finding_answers has for what the user said about a finding. The row stays
+// when it is about a project that the user joined with another one, for the time after they undo it.
+type storedAs struct {
+	id    string
+	stays bool
 }
 
 // find returns what the user said about something in a project, its id, and the id that
 // finding_answers has for it: the user can have answered before the folder became a part of
 // this project.
-func (a *answers) find(repository string, key ...string) (id, answeredAs string, said answer) {
+func (a *answers) find(repository string, key ...string) (id string, answeredAs storedAs, said answer) {
 	id = idOf(append([]string{repository}, key...)...)
 	if said, ok := a.byID[id]; ok {
-		return id, id, said
+		return id, storedAs{id: id}, said
 	}
 	for _, folder := range a.folders[repository] {
 		before := idOf(append([]string{folder}, key...)...)
 		if said := a.byID[before]; said.decision.State != "" {
-			return id, before, said
+			return id, storedAs{before, a.joined[folder]}, said
 		}
 	}
-	return id, id, answer{}
+	return id, storedAs{id: id}, answer{}
 }
 
 // foundAll is what one reading of all commands finds.
@@ -307,7 +315,7 @@ func (all foundAll) decided(ids []string, decision Decision) (found foundAll, ok
 	found = foundAll{slices.Clone(all.findings), slices.Clone(all.habits)}
 	for i := range found.habits {
 		if slices.Contains(ids, found.habits[i].ID) {
-			found.habits[i].Decision, found.habits[i].answeredAs = decision, found.habits[i].ID
+			found.habits[i].Decision, found.habits[i].answeredAs = decision, storedAs{id: found.habits[i].ID}
 		}
 	}
 	for i := range found.findings {
@@ -318,7 +326,7 @@ func (all foundAll) decided(ids []string, decision Decision) (found foundAll, ok
 		if f.Decision.State == DecisionApplied {
 			return foundAll{}, false
 		}
-		f.Decision, f.answeredAs = decision, f.ID
+		f.Decision, f.answeredAs = decision, storedAs{id: f.ID}
 		if decision.State != DecisionApplied {
 			continue
 		}
@@ -343,7 +351,7 @@ func (all foundAll) reviewed(id string, review Review, trial map[FindingKind]boo
 		f := &found.findings[i]
 		f.Trial = trial[f.Kind]
 		if f.ID == id {
-			f.Review, f.answeredAs = review, id
+			f.Review, f.answeredAs = review, storedAs{id: id}
 		}
 	}
 	return found
@@ -453,9 +461,19 @@ func (db *DB) answers(ctx context.Context) (said *answers, trial map[FindingKind
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the folders of the projects: %w", err)
 	}
-	said = &answers{byID: make(map[string]answer, len(rows)), folders: map[string][]string{}}
+	said = &answers{byID: make(map[string]answer, len(rows)), folders: map[string][]string{}, joined: map[string]bool{}}
 	for _, row := range former {
 		said.folders[*row.Project] = append(said.folders[*row.Project], row.ID)
+	}
+	joined, err := db.joined(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, project := range slices.Sorted(maps.Keys(joined)) {
+		other := joined[project].ID
+		for _, folder := range append([]string{project}, said.folders[project]...) {
+			said.folders[other], said.joined[folder] = append(said.folders[other], folder), true
+		}
 	}
 	reviews, right := map[FindingKind]int{}, map[FindingKind]int{}
 	for i := range rows {

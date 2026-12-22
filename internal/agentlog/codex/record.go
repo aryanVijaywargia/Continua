@@ -32,6 +32,7 @@ type payload struct {
 	Timestamp  string `json:"timestamp"`
 	Git        struct {
 		Branch string `json:"branch"`
+		Remote string `json:"repository_url"`
 	} `json:"git"`
 	OwnStart *int64 `json:"subagent_history_start_ordinal"`
 

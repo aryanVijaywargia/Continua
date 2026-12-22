@@ -32,8 +32,8 @@ func (db *DB) ProjectAt(ctx context.Context, folder string) (*Repository, error)
 	if err != nil {
 		return nil, err
 	}
-	for i := range all {
-		if s := &all[i]; s.Repository.ID == repositoryID(project) {
+	for i := range all { // Also one that the user joined with another.
+		if s := &all[i]; s.own.ID == repositoryID(project) || s.Repository.ID == repositoryID(project) {
 			return &s.Repository, nil
 		}
 	}
@@ -41,9 +41,9 @@ func (db *DB) ProjectAt(ctx context.Context, folder string) (*Repository, error)
 		// A Mac finds a folder also by a name in another case. Only the server learned these names.
 		looked := map[string]bool{}
 		for i := range all {
-			r := &all[i].Repository
+			r := &all[i].own
 			if r.Path != "" && !looked[r.Path] && sameFolder(r.Path, project) {
-				return r, nil
+				return &all[i].Repository, nil
 			}
 			looked[r.Path] = true
 		}

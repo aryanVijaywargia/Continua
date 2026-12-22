@@ -59,5 +59,10 @@ SET state = excluded.state, reason = excluded.reason, skill = excluded.skill, de
 INSERT INTO finding_answers (finding, kind, verdict, review_reason) VALUES (?, ?, ?, ?)
 ON CONFLICT (finding) DO UPDATE SET verdict = excluded.verdict, review_reason = excluded.review_reason;
 
+-- name: CopyAnswer :exec
+INSERT INTO finding_answers (finding, kind, state, reason, skill, decided_at, verdict, review_reason)
+SELECT CAST(sqlc.arg(finding) AS TEXT), kind, state, reason, skill, decided_at, verdict, review_reason
+FROM finding_answers AS said WHERE said.finding = sqlc.arg(before);
+
 -- name: MoveAnswer :exec
 UPDATE finding_answers SET finding = sqlc.arg(finding) WHERE finding = sqlc.arg(before);
