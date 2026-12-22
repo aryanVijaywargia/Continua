@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -11,6 +12,7 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,6 +82,8 @@ type Update struct {
 	// affected has the sessions that shared a message which this Update removed.
 	affected []int64
 	removed  bool
+	// moved is true when the file went to another session.
+	moved bool
 }
 
 // Import fails with ErrDeleted for a file of a session that the user deleted. Otherwise it
@@ -118,6 +122,21 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 // open finds the rows of the file and of its session, and creates them for a new one.
 func (u *Update) open() error {
 	var err error
+	u.source, err = u.q.GetSource(u.ctx, u.from.Key)
+	if err == nil {
+		if u.session, err = u.q.GetSession(u.ctx, u.source.Session); err != nil {
+			return err
+		}
+		elsewhere, err := u.q.BelongsElsewhere(u.ctx, codingsqlite.BelongsElsewhereParams{FileKey: u.from.Key, MainKey: u.from.MainKey})
+		if err != nil || elsewhere == 0 {
+			return err
+		}
+		if err := u.leave(); err != nil {
+			return fmt.Errorf("take a subagent out of its session: %w", err)
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	u.session, err = u.q.GetSessionByMainKey(u.ctx, u.from.MainKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = u.newSession()
@@ -125,9 +144,10 @@ func (u *Update) open() error {
 	if err != nil {
 		return err
 	}
-	u.source, err = u.q.GetSource(u.ctx, u.from.Key)
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
+	if follows := u.from.GoesOnFrom; follows != "" && deref(u.session.FollowsKey) != follows {
+		if err := u.q.SetFollows(u.ctx, codingsqlite.SetFollowsParams{ID: u.session.ID, FollowsKey: &follows}); err != nil {
+			return err
+		}
 	}
 	subagent := ""
 	if u.from.Subagent != nil {
@@ -137,6 +157,28 @@ func (u *Update) open() error {
 		Session: u.session.ID, FileKey: u.from.Key, SubagentID: subagent,
 	})
 	return err
+}
+
+// leave removes what is stored of the file from a session that is not its own, and that
+// session too when it had nothing else.
+func (u *Update) leave() error {
+	if err := errors.Join(u.removing(), u.noteOldText()); err != nil {
+		return err
+	}
+	u.moved = true
+	if err := u.q.DeleteSource(u.ctx, u.source.ID); err != nil {
+		return err
+	}
+	left, err := u.q.CountSources(u.ctx, u.session.ID)
+	if err != nil {
+		return err
+	}
+	if left > 0 {
+		u.affected = append(u.affected, u.session.ID)
+		return u.q.DescribeSession(u.ctx, u.session.ID)
+	}
+	u.affected = slices.DeleteFunc(u.affected, func(id int64) bool { return id == u.session.ID })
+	return u.q.DeleteSession(u.ctx, u.session.ID)
 }
 
 // newSession adds the session. Its id is the name of its file. The same name can be in two
@@ -155,7 +197,10 @@ func (u *Update) newSession() error {
 	u.session, err = u.q.InsertSession(u.ctx, codingsqlite.InsertSessionParams{
 		Agent: string(u.from.Agent), PublicID: id, MainKey: u.from.MainKey, FileName: u.from.SessionID,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	return u.q.SetFollowed(u.ctx, codingsqlite.SetFollowedParams{ID: &u.session.ID, MainKey: &u.from.MainKey})
 }
 
 // Reset removes everything that is stored of the file, before Apply stores the file from its
@@ -164,13 +209,8 @@ func (u *Update) Reset() error {
 	if err := u.removing(); err != nil {
 		return err
 	}
-	// Expiry looks only at the stored rows, and these are gone before it comes.
-	if old, err := u.q.HasOldText(u.ctx, codingsqlite.HasOldTextParams{Source: u.source.ID, Before: u.expiredBefore()}); err != nil {
-		return fmt.Errorf("look for old text of a history file: %w", err)
-	} else if old != 0 {
-		if err := u.q.SetRebuildNeeded(u.ctx, 1); err != nil {
-			return err
-		}
+	if err := u.noteOldText(); err != nil {
+		return err
 	}
 	clear(u.messages)
 	u.source.ReadOffset, u.source.Repository, u.source.AgentVersion = 0, nil, nil
@@ -183,6 +223,19 @@ func (u *Update) Reset() error {
 		}
 	}
 	return u.q.DescribeSession(u.ctx, u.session.ID)
+}
+
+// noteOldText asks for a rebuild when the rows of the file that go now have text that is too
+// old: expiry looks only at the rows that are there when it comes.
+func (u *Update) noteOldText() error {
+	old, err := u.q.HasOldText(u.ctx, codingsqlite.HasOldTextParams{Source: u.source.ID, Before: u.expiredBefore()})
+	if err != nil {
+		return fmt.Errorf("look for old text of a history file: %w", err)
+	}
+	if old == 0 {
+		return nil
+	}
+	return u.q.SetRebuildNeeded(u.ctx, 1)
 }
 
 // expiredBefore is expired as the store has it, before every text when all is kept.
@@ -253,7 +306,7 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 	}
 	for _, listed := range batch.Listed {
 		if err := u.q.AddListed(u.ctx, codingsqlite.AddListedParams{
-			Source: u.source.ID, Kind: string(listed.Kind), Name: listed.Name,
+			Source: u.source.ID, Kind: string(listed.Kind), Name: maskName(listed.Name),
 		}); err != nil {
 			return err
 		}
@@ -261,7 +314,7 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 	for _, invoked := range batch.Invoked {
 		at := invoked.At.UnixMicro()
 		if err := u.q.AddListed(u.ctx, codingsqlite.AddListedParams{
-			Source: u.source.ID, Kind: string(agentlog.Skill), Name: invoked.Skill, InvokedAt: &at,
+			Source: u.source.ID, Kind: string(agentlog.Skill), Name: maskName(invoked.Skill), InvokedAt: &at,
 		}); err != nil {
 			return err
 		}
@@ -286,7 +339,7 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 	}
 	for _, unknown := range batch.Unknowns {
 		if err := u.q.AddUnknown(u.ctx, codingsqlite.AddUnknownParams{
-			Source: u.source.ID, Level: string(unknown.Level), Name: unknown.Name,
+			Source: u.source.ID, Level: string(unknown.Level), Name: nameOfUnknown(unknown.Name),
 			Count: unknown.Count, FirstVersion: unknown.Version,
 		}); err != nil {
 			return err
@@ -382,7 +435,7 @@ func (u *Update) step(step *agentlog.Step) error {
 		StartedAt: step.Start.UnixMicro(), EndedAt: ended, Mark: orNull(string(step.Mark)), IsCommand: flag(step.Command),
 		InputTokens: step.Tokens.Input, CacheWriteTokens: step.Tokens.CacheWrite,
 		CacheReadTokens: step.Tokens.CacheRead, OutputTokens: step.Tokens.Output,
-		StartedSubagent: orNull(step.StartedSubagent), Skill: orNull(step.Skill),
+		StartedSubagent: orNull(step.StartedSubagent), Skill: orNull(maskName(step.Skill)),
 	})
 }
 
@@ -498,7 +551,7 @@ func (u *Update) text(text *agentlog.Text) error {
 	key := codingsqlite.GetTextParams{Source: u.source.ID, Role: string(text.Role), N: text.N}
 	row := codingsqlite.UpsertTextParams{
 		Source: key.Source, Role: key.Role, N: key.N, At: text.At.UnixMicro(),
-		State: "hidden", OriginalBytes: int64(len(text.Text)),
+		State: "hidden", OriginalBytes: cmp.Or(text.Size, int64(len(text.Text))),
 	}
 	var old codingsqlite.Text
 	if text.Append {
@@ -519,6 +572,9 @@ func (u *Update) text(text *agentlog.Text) error {
 		c = cleanAnswer(text.Text)
 	} else {
 		c = clean(text.Role, text.Text)
+	}
+	if text.Size > 0 {
+		c.originalBytes, c.cut = text.Size, true
 	}
 	if old.Text != nil {
 		c = cleanText{text: *old.Text, originalBytes: old.OriginalBytes, cut: old.Cut == 1, masked: int(old.Masked)}.

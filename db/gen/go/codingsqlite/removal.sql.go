@@ -37,10 +37,13 @@ const expireRepositories = `-- name: ExpireRepositories :execrows
 UPDATE repositories SET name = NULL, path = NULL
 WHERE path IS NOT NULL AND repositories.id NOT IN (
     SELECT sessions.repository FROM sessions
-    WHERE sessions.repository IS NOT NULL AND sessions.last_activity_at >= ?1)
+    WHERE sessions.repository IS NOT NULL AND coalesce(
+        sessions.last_activity_at,
+        (SELECT max(sources.modified_at) FROM sources WHERE sources.session = sessions.id)) >= CAST(?1 AS INTEGER))
 `
 
-func (q *Queries) ExpireRepositories(ctx context.Context, before *int64) (int64, error) {
+// A session without activity yet has only the start of its file, and that is as old as the file.
+func (q *Queries) ExpireRepositories(ctx context.Context, before int64) (int64, error) {
 	result, err := q.exec(ctx, q.expireRepositoriesStmt, expireRepositories, before)
 	if err != nil {
 		return 0, err
@@ -61,7 +64,7 @@ func (q *Queries) ExpireTexts(ctx context.Context, before int64) (int64, error) 
 }
 
 const getSessionByPublicID = `-- name: GetSessionByPublicID :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps FROM sessions WHERE public_id = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key FROM sessions WHERE public_id = ?
 `
 
 func (q *Queries) GetSessionByPublicID(ctx context.Context, publicID string) (Session, error) {
@@ -94,6 +97,7 @@ func (q *Queries) GetSessionByPublicID(ctx context.Context, publicID string) (Se
 		&i.SubagentOutputTokens,
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
+		&i.FollowsKey,
 	)
 	return i, err
 }

@@ -116,7 +116,7 @@ func (l *look) files() {
 			return agentlog.Source{Agent: agentlog.ClaudeCode, SessionID: session, Key: key, MainKey: key}, ok
 		})
 		for _, session := range sessions {
-			l.subagents([]string{project, session, "subagents"}, agentlog.Source{
+			l.subagents([]string{project, session, "subagents"}, &agentlog.Source{
 				Agent: agentlog.ClaudeCode, SessionID: session, MainKey: keyOf(project, session+".jsonl"),
 			})
 		}
@@ -127,7 +127,7 @@ func noSource(string) (agentlog.Source, bool) { return agentlog.Source{}, false 
 
 // subagents finds the files of the subagents of a session in the folder at place, and in
 // those below it.
-func (l *look) subagents(place []string, session agentlog.Source) {
+func (l *look) subagents(place []string, session *agentlog.Source) {
 	folders := l.In(place, func(name string) (agentlog.Source, bool) {
 		id, isAgent := strings.CutPrefix(name, "agent-")
 		id, isFile := strings.CutSuffix(id, ".jsonl")
@@ -135,10 +135,10 @@ func (l *look) subagents(place []string, session agentlog.Source) {
 			return agentlog.Source{}, false
 		}
 		if l.onlyCount {
-			return session, true
+			return *session, true
 		}
 		about := l.meta(append(slices.Clone(place), "agent-"+id+".meta.json"))
-		source := session
+		source := *session
 		source.Key = keyOf(append(slices.Clone(place), name)...)
 		source.Subagent = &agentlog.Subagent{ID: id, Name: about.AgentType, Task: about.Description, StartedBy: about.ToolUseID}
 		return source, true

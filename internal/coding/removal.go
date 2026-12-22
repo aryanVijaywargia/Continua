@@ -90,8 +90,7 @@ func expireText(ctx context.Context, q *codingsqlite.Queries, now time.Time) err
 	}
 	removed := int64(0)
 	for _, expire := range []func(context.Context, int64) (int64, error){
-		q.ExpireTexts, q.ExpireCommands,
-		func(ctx context.Context, before int64) (int64, error) { return q.ExpireRepositories(ctx, &before) },
+		q.ExpireTexts, q.ExpireCommands, q.ExpireRepositories,
 	} {
 		rows, err := expire(ctx, before.UnixMicro())
 		if err != nil {

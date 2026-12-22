@@ -24,7 +24,7 @@ func (u *Update) finish() error {
 	if err != nil {
 		return err
 	}
-	if !shared && u.session.SharesMessages == 0 {
+	if !shared && !u.moved && u.session.SharesMessages == 0 {
 		if err := u.q.SetMessageRange(u.ctx, u.session.ID); err != nil {
 			return err
 		}
@@ -157,6 +157,9 @@ func (u *Update) totals(session int64) error {
 		row.LastActivityAt = &last
 	}
 	from, err := u.q.ContinuedFrom(u.ctx, session)
+	if errors.Is(err, sql.ErrNoRows) {
+		from, err = u.q.Follows(u.ctx, session)
+	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

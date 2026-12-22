@@ -7,6 +7,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/agentlog/codex"
 	"github.com/continua-ai/continua/internal/config"
 )
 
@@ -19,6 +20,11 @@ func newModuleService(lc fx.Lifecycle, cfg *config.Config) *Service {
 		slog.Warn("coding_no_history", "err", err) // The rest of the server works without a home folder.
 	} else {
 		histories = append(histories, claudecode.NewHistory(folder))
+	}
+	if folder, err := codex.DefaultFolder(); err != nil {
+		slog.Warn("coding_no_history", "err", err)
+	} else {
+		histories = append(histories, codex.NewHistory(folder))
 	}
 	s := NewService(cfg.Database.CodingFile(), histories...)
 	lc.Append(fx.StartStopHook(s.Start, s.Close))

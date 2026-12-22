@@ -4,11 +4,37 @@ SELECT * FROM sources WHERE file_key = ?;
 -- name: GetSessionByMainKey :one
 SELECT * FROM sessions WHERE main_key = ?;
 
+-- name: GetSession :one
+SELECT * FROM sessions WHERE id = ?;
+
+-- name: BelongsElsewhere :one
+-- Whether a subagent was read before the history said which session it belongs to. It is then
+-- in a session without a main file, and the right one is there now.
+SELECT EXISTS (
+    SELECT 1 FROM sources JOIN sessions ON sessions.id = sources.session
+    WHERE sources.file_key = sqlc.arg(file_key) AND sessions.main_key <> sqlc.arg(main_key)
+      AND NOT EXISTS (SELECT 1 FROM sources AS main WHERE main.session = sessions.id AND main.subagent_id = '')
+      AND EXISTS (SELECT 1 FROM sessions AS other WHERE other.main_key = sqlc.arg(main_key)));
+
+-- name: DeleteSource :exec
+DELETE FROM sources WHERE id = ?;
+
+-- name: CountSources :one
+SELECT count(*) FROM sources WHERE session = ?;
+
 -- name: PublicIDTaken :one
 SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ?);
 
 -- name: InsertSession :one
 INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING *;
+
+-- name: SetFollows :exec
+UPDATE sessions SET follows_key = sqlc.arg(follows_key) WHERE id = sqlc.arg(id);
+
+-- name: SetFollowed :exec
+-- The new session is the one that these sessions go on from.
+UPDATE sessions SET continued_from = sqlc.arg(id)
+WHERE follows_key = sqlc.arg(main_key) AND continued_from IS NULL AND sessions.id <> sqlc.arg(id);
 
 -- name: InsertSource :one
 -- SQLite would give the highest id again after its row is gone.
@@ -96,6 +122,8 @@ ON CONFLICT (source, seq) DO UPDATE
 SET name = excluded.name,
     ended_at = excluded.ended_at,
     mark = excluded.mark,
+    is_command = excluded.is_command,
+    skill = excluded.skill,
     input_tokens = excluded.input_tokens,
     cache_write_tokens = excluded.cache_write_tokens,
     cache_read_tokens = excluded.cache_read_tokens,
@@ -169,6 +197,11 @@ DELETE FROM requests WHERE source = ? AND number = ? RETURNING message;
 
 -- name: GetText :one
 SELECT * FROM texts WHERE source = ? AND role = ? AND n = ?;
+
+-- name: GetOutput :one
+SELECT texts.* FROM texts
+JOIN steps ON steps.source = texts.source AND steps.seq = texts.n
+WHERE texts.source = sqlc.arg(source) AND texts.role = 'output' AND steps.source_id = sqlc.arg(source_id);
 
 -- name: AddStepTitle :exec
 -- The first text of an answer is its title.

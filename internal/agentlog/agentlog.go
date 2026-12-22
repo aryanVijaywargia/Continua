@@ -3,13 +3,21 @@
 // claudecode, turns that agent's files into it, and internal/coding stores it.
 package agentlog
 
-import "time"
+import (
+	"fmt"
+	"regexp"
+	"time"
+	"unicode/utf8"
+)
 
 // Agent names a coding agent, as in the contract.
 type Agent string
 
-// ClaudeCode is the agent whose histories package claudecode reads.
-const ClaudeCode Agent = "claude_code"
+// The agents whose histories the packages claudecode and codex read.
+const (
+	ClaudeCode Agent = "claude_code"
+	Codex      Agent = "codex"
+)
 
 // Source is one history file: the main file of a session, or the file of a subagent.
 type Source struct {
@@ -20,6 +28,9 @@ type Source struct {
 	// also when only the files of its subagents are left.
 	SessionID string
 	MainKey   string
+	// GoesOnFrom is the MainKey of the session that this one goes on from, when the history
+	// says so and has no copy of the earlier steps, or "".
+	GoesOnFrom string
 	// Subagent is nil for a main file.
 	Subagent *Subagent
 }
@@ -50,6 +61,9 @@ type Stored interface {
 	// Step returns nil when there is no step with this SourceID. command is the text of a
 	// shell command, as far as it is stored.
 	Step(sourceID string) (step *Step, command string, err error)
+	// Output returns the output that earlier batches gave a step, and its size before it was
+	// cut.
+	Output(sourceID string) (text string, size int64, err error)
 	HasRequest(recordID string) (bool, error)
 	HasListed(extension Extension) (bool, error)
 }
@@ -116,7 +130,8 @@ const (
 	Compaction Kind = "COMPACTION"
 )
 
-// Mark is what the log says about a tool call, as in the contract.
+// Mark is what the log says about a tool call, as in the contract. A call with NoResult and an
+// End has ended, and the log does not say how.
 type Mark string
 
 // The marks of a tool call.
@@ -229,6 +244,34 @@ type Text struct {
 	Text string
 	// Append adds the text to the one that is there. Otherwise it takes its place.
 	Append bool
+	// Size is the length of a text that the reader has cut with LeaveOut, or 0.
+	Size int64
+}
+
+// LeaveOut returns the start and the end of a text of this size, and says between them how much
+// is not there. Each can be cut inside a character.
+func LeaveOut(first, last string, size int64) string {
+	for first != "" {
+		if r, n := utf8.DecodeLastRuneInString(first); r != utf8.RuneError || n != 1 {
+			break
+		}
+		first = first[:len(first)-1]
+	}
+	for last != "" && !utf8.RuneStart(last[0]) {
+		last = last[1:]
+	}
+	return fmt.Sprintf("%s\n[... %d bytes left out ...]\n%s", first, size-int64(len(first)+len(last)), last)
+}
+
+var leftOut = regexp.MustCompile(`\n\[\.{3} \d+ bytes left out \.{3}\]\n`)
+
+// SplitLeftOut returns the two parts that LeaveOut put together.
+func SplitLeftOut(text string) (first, last string) {
+	at := leftOut.FindStringIndex(text)
+	if at == nil {
+		return text, ""
+	}
+	return text[:at[0]], text[at[1]:]
 }
 
 // Level says what a reader did not know, as in the contract.
@@ -259,6 +302,9 @@ type File struct {
 	Path    string
 	Size    int64
 	ModTime time.Time
+	// Err is why nothing of the file can be read, or nil. Its Source can lack the rest of what
+	// the file says about itself then.
+	Err error
 }
 
 // History finds and reads the history files of one agent.

@@ -5768,7 +5768,7 @@ export interface components {
          * @description What the log says about a tool call. `ok` means only that the result has no error mark;
          *     `CodingCheck` says what the output shows. `denied`: the user or a permission rule
          *     refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
-         *     it. `no_result`: the log ends without a result.
+         *     it. `no_result`: the log ends without a result, or does not say how the call ended.
          *
          * @enum {string}
          */

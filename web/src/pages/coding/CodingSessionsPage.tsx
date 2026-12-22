@@ -32,6 +32,10 @@ export function CodingSessionsPage() {
   const pages = sessionsQuery.data?.pages ?? [];
   const sessions = pages.flatMap((page) => page.sessions);
   const { facets, total } = pages.at(-1) ?? {};
+  // An agent that Continua learned to read after the person gave the consent.
+  const unread = status.agents.some((source) => source.consented)
+    ? status.agents.filter((source) => source.found && !source.consented)
+    : [];
   const filtered = Boolean(query.agent || query.repository || query.fact || query.q);
 
   const setFilter = (key: string, value: string | undefined) => {
@@ -58,6 +62,15 @@ export function CodingSessionsPage() {
         <span className="font-mono text-xs text-fg-3" role="status">
           {total === undefined ? null : `${plural(total, 'session')}${filtered ? ' found' : ''}`}
         </span>
+        {unread.map(({ agent }) => (
+          <Link
+            key={agent}
+            to="/agents/reader"
+            className="ml-auto text-xs text-accent hover:underline"
+          >
+            Continua can read {AGENT_NAMES[agent]} too
+          </Link>
+        ))}
       </header>
 
       {filtered ? null : <FoundInSessions />}

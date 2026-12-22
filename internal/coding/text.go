@@ -1,7 +1,6 @@
 package coding
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -50,6 +49,27 @@ func clean(role agentlog.Role, text string) cleanText {
 	default:
 		return maskAndCut(text, dataLimit)
 	}
+}
+
+// maskName returns the name of a skill or an MCP server. Those come from the files of the user
+// or from a command, so a name can be a secret.
+func maskName(name string) string {
+	if name == "" {
+		return ""
+	}
+	return redact.NewSecrets().Redact(name)
+}
+
+// plainName is the form of the names that an agent gives to its records and their fields.
+var plainName = regexp.MustCompile(`^[\w./:-]{0,64}$`)
+
+// nameOfUnknown returns the name of something that the reader does not know. The health page
+// and its report show it, so it must not be a text of the user.
+func nameOfUnknown(name string) string {
+	if !plainName.MatchString(name) || maskName(name) != name {
+		return "(not a name)"
+	}
+	return name
 }
 
 // aboutTag is the size from which a text is about more than the tag at its start.
@@ -115,7 +135,7 @@ func maskAndCut(text string, limit int) cleanText {
 		c.text = redactor.Redact(text)
 		c.masked = redactor.Count()
 		if len(c.text) > limit {
-			c.text, c.cut = join(c.text[:head], c.text[len(c.text)-tail:], len(c.text)), true
+			c.text, c.cut = agentlog.LeaveOut(c.text[:head], c.text[len(c.text)-tail:], int64(len(c.text))), true
 		}
 		return c
 	}
@@ -123,7 +143,7 @@ func maskAndCut(text string, limit int) cleanText {
 	first = first[:max(0, min(head, len(first)-cutMargin))]
 	last := redactor.Redact(text[len(text)-tail-cutMargin:])
 	last = last[max(min(cutMargin, len(last)), len(last)-tail):]
-	c.text, c.cut, c.masked = join(first, last, len(text)), true, redactor.Count()
+	c.text, c.cut, c.masked = agentlog.LeaveOut(first, last, int64(len(text))), true, redactor.Count()
 	return c
 }
 
@@ -134,24 +154,9 @@ func (c cleanText) add(next cleanText, limit int) cleanText {
 		cut: c.cut || next.cut, masked: c.masked + next.masked,
 	}
 	if len(sum.text) > limit {
-		sum.text, sum.cut = join(sum.text[:limit-limit/4], sum.text[len(sum.text)-limit/4:], len(sum.text)), true
+		sum.text, sum.cut = agentlog.LeaveOut(sum.text[:limit-limit/4], sum.text[len(sum.text)-limit/4:], int64(len(sum.text))), true
 	}
 	return sum
-}
-
-// join puts a line between the two ends of a text of size bytes that says how much is not
-// there. An end can start or stop inside a character.
-func join(first, last string, size int) string {
-	for first != "" {
-		if r, n := utf8.DecodeLastRuneInString(first); r != utf8.RuneError || n != 1 {
-			break
-		}
-		first = first[:len(first)-1]
-	}
-	for last != "" && !utf8.RuneStart(last[0]) {
-		last = last[1:]
-	}
-	return fmt.Sprintf("%s\n[... %d bytes left out ...]\n%s", first, size-len(first)-len(last), last)
 }
 
 // shorten returns the first limit characters of a line.

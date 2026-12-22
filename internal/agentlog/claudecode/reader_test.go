@@ -180,9 +180,10 @@ func TestReader_CommandsOfThePrompt(t *testing.T) {
 
 type nothingStored struct{}
 
-func (nothingStored) Step(string) (*agentlog.Step, string, error) { return nil, "", nil }
-func (nothingStored) HasRequest(string) (bool, error)             { return false, nil }
-func (nothingStored) HasListed(agentlog.Extension) (bool, error)  { return false, nil }
+func (nothingStored) Step(string) (*agentlog.Step, string, error)        { return nil, "", nil }
+func (nothingStored) HasRequest(string) (bool, error)                    { return false, nil }
+func (nothingStored) Output(string) (text string, size int64, err error) { return "", 0, nil }
+func (nothingStored) HasListed(agentlog.Extension) (bool, error)         { return false, nil }
 
 // The user starts a skill with its name, and the model then gets it without a call. The agent's
 // own commands look the same, but it does not list them.
@@ -315,8 +316,9 @@ func (s storedSteps) Step(id string) (step *agentlog.Step, command string, err e
 	}
 	return nil, "", nil
 }
-func (storedSteps) HasRequest(string) (bool, error)            { return false, nil }
-func (storedSteps) HasListed(agentlog.Extension) (bool, error) { return false, nil }
+func (storedSteps) HasRequest(string) (bool, error)                    { return false, nil }
+func (storedSteps) Output(string) (text string, size int64, err error) { return "", 0, nil }
+func (storedSteps) HasListed(agentlog.Extension) (bool, error)         { return false, nil }
 
 // After a crash the agent can write the last records again. They count once, also when the
 // first ones were in a batch before.

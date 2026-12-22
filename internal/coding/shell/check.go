@@ -254,6 +254,8 @@ var (
 	// What agents put in the place of a part of a long output.
 	cutOutput = regexp.MustCompile(`(?mi)^<persisted-output>|^Output too large \(|\[\d+ (lines|characters|chars|bytes|tokens) truncated\]|\[output truncated`)
 	bareFail  = line(`^FAIL$`)
+	// saysFailure is a text that a line can print itself, and that a failed check could print.
+	saysFailure = regexp.MustCompile(`(?i)fail|err|not ok|✗|✖|×`)
 )
 
 // Check finds the check that the line ran and what its output shows. It is nil when the line
@@ -282,7 +284,7 @@ func (l *Line) Check(result Result) *Check {
 				last.FeedsPipe = last.FeedsPipe && failed.FeedsPipe
 			}
 			failed = last
-		} else if text = l.withoutSaid(i, text, true); known.passed != nil && known.passed.MatchString(text) && !cut &&
+		} else if text = l.withoutSaid(i, text, true); known.passed != nil && known.passed.MatchString(text) && known.failure(text, linted) == "" && !cut &&
 			l.showsEnd(command) && !l.canHideFailure(command, text) && (!result.Marked || !l.decidesAlone(command)) {
 			last.Verdict = Passed
 		}
@@ -389,7 +391,7 @@ func (l *Line) withoutSaid(check int, output string, all bool) string {
 			if text = strings.TrimSpace(text); text == "" {
 				continue
 			}
-			if all && c.repeats && bareFail.MatchString(text) {
+			if all && c.repeats && saysFailure.MatchString(text) {
 				continue // In a loop nothing says which of these lines are from the check.
 			}
 			places := regexp.MustCompile(`(?m)^[ \t]*`+regexp.QuoteMeta(text)+`[ \t]*$`).FindAllStringIndex(output, -1)

@@ -39,6 +39,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addVersionStmt, err = db.PrepareContext(ctx, addVersion); err != nil {
 		return nil, fmt.Errorf("error preparing query AddVersion: %w", err)
 	}
+	if q.belongsElsewhereStmt, err = db.PrepareContext(ctx, belongsElsewhere); err != nil {
+		return nil, fmt.Errorf("error preparing query BelongsElsewhere: %w", err)
+	}
 	if q.clearSourceStmt, err = db.PrepareContext(ctx, clearSource); err != nil {
 		return nil, fmt.Errorf("error preparing query ClearSource: %w", err)
 	}
@@ -50,6 +53,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.countSessionsStmt, err = db.PrepareContext(ctx, countSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query CountSessions: %w", err)
+	}
+	if q.countSourcesStmt, err = db.PrepareContext(ctx, countSources); err != nil {
+		return nil, fmt.Errorf("error preparing query CountSources: %w", err)
 	}
 	if q.countStepsStmt, err = db.PrepareContext(ctx, countSteps); err != nil {
 		return nil, fmt.Errorf("error preparing query CountSteps: %w", err)
@@ -71,6 +77,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deleteSessionStmt, err = db.PrepareContext(ctx, deleteSession); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSession: %w", err)
+	}
+	if q.deleteSourceStmt, err = db.PrepareContext(ctx, deleteSource); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteSource: %w", err)
 	}
 	if q.deleteSourceCommandsStmt, err = db.PrepareContext(ctx, deleteSourceCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSourceCommands: %w", err)
@@ -120,8 +129,17 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.extendRequestStmt, err = db.PrepareContext(ctx, extendRequest); err != nil {
 		return nil, fmt.Errorf("error preparing query ExtendRequest: %w", err)
 	}
+	if q.followsStmt, err = db.PrepareContext(ctx, follows); err != nil {
+		return nil, fmt.Errorf("error preparing query Follows: %w", err)
+	}
 	if q.getMessageStmt, err = db.PrepareContext(ctx, getMessage); err != nil {
 		return nil, fmt.Errorf("error preparing query GetMessage: %w", err)
+	}
+	if q.getOutputStmt, err = db.PrepareContext(ctx, getOutput); err != nil {
+		return nil, fmt.Errorf("error preparing query GetOutput: %w", err)
+	}
+	if q.getSessionStmt, err = db.PrepareContext(ctx, getSession); err != nil {
+		return nil, fmt.Errorf("error preparing query GetSession: %w", err)
 	}
 	if q.getSessionByMainKeyStmt, err = db.PrepareContext(ctx, getSessionByMainKey); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSessionByMainKey: %w", err)
@@ -267,6 +285,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setDecisionStmt, err = db.PrepareContext(ctx, setDecision); err != nil {
 		return nil, fmt.Errorf("error preparing query SetDecision: %w", err)
 	}
+	if q.setFollowedStmt, err = db.PrepareContext(ctx, setFollowed); err != nil {
+		return nil, fmt.Errorf("error preparing query SetFollowed: %w", err)
+	}
+	if q.setFollowsStmt, err = db.PrepareContext(ctx, setFollows); err != nil {
+		return nil, fmt.Errorf("error preparing query SetFollows: %w", err)
+	}
 	if q.setHideTextStmt, err = db.PrepareContext(ctx, setHideText); err != nil {
 		return nil, fmt.Errorf("error preparing query SetHideText: %w", err)
 	}
@@ -366,6 +390,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing addVersionStmt: %w", cerr)
 		}
 	}
+	if q.belongsElsewhereStmt != nil {
+		if cerr := q.belongsElsewhereStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing belongsElsewhereStmt: %w", cerr)
+		}
+	}
 	if q.clearSourceStmt != nil {
 		if cerr := q.clearSourceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing clearSourceStmt: %w", cerr)
@@ -384,6 +413,11 @@ func (q *Queries) Close() error {
 	if q.countSessionsStmt != nil {
 		if cerr := q.countSessionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countSessionsStmt: %w", cerr)
+		}
+	}
+	if q.countSourcesStmt != nil {
+		if cerr := q.countSourcesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countSourcesStmt: %w", cerr)
 		}
 	}
 	if q.countStepsStmt != nil {
@@ -419,6 +453,11 @@ func (q *Queries) Close() error {
 	if q.deleteSessionStmt != nil {
 		if cerr := q.deleteSessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteSessionStmt: %w", cerr)
+		}
+	}
+	if q.deleteSourceStmt != nil {
+		if cerr := q.deleteSourceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteSourceStmt: %w", cerr)
 		}
 	}
 	if q.deleteSourceCommandsStmt != nil {
@@ -501,9 +540,24 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing extendRequestStmt: %w", cerr)
 		}
 	}
+	if q.followsStmt != nil {
+		if cerr := q.followsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing followsStmt: %w", cerr)
+		}
+	}
 	if q.getMessageStmt != nil {
 		if cerr := q.getMessageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getMessageStmt: %w", cerr)
+		}
+	}
+	if q.getOutputStmt != nil {
+		if cerr := q.getOutputStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getOutputStmt: %w", cerr)
+		}
+	}
+	if q.getSessionStmt != nil {
+		if cerr := q.getSessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getSessionStmt: %w", cerr)
 		}
 	}
 	if q.getSessionByMainKeyStmt != nil {
@@ -746,6 +800,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setDecisionStmt: %w", cerr)
 		}
 	}
+	if q.setFollowedStmt != nil {
+		if cerr := q.setFollowedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setFollowedStmt: %w", cerr)
+		}
+	}
+	if q.setFollowsStmt != nil {
+		if cerr := q.setFollowsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setFollowsStmt: %w", cerr)
+		}
+	}
 	if q.setHideTextStmt != nil {
 		if cerr := q.setHideTextStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setHideTextStmt: %w", cerr)
@@ -905,10 +969,12 @@ type Queries struct {
 	addStepTitleStmt             *sql.Stmt
 	addUnknownStmt               *sql.Stmt
 	addVersionStmt               *sql.Stmt
+	belongsElsewhereStmt         *sql.Stmt
 	clearSourceStmt              *sql.Stmt
 	continuedFromStmt            *sql.Stmt
 	countInheritedStepsStmt      *sql.Stmt
 	countSessionsStmt            *sql.Stmt
+	countSourcesStmt             *sql.Stmt
 	countStepsStmt               *sql.Stmt
 	countUnmarkedFailuresStmt    *sql.Stmt
 	countVersionsStmt            *sql.Stmt
@@ -916,6 +982,7 @@ type Queries struct {
 	deleteMessageStmt            *sql.Stmt
 	deleteRequestStmt            *sql.Stmt
 	deleteSessionStmt            *sql.Stmt
+	deleteSourceStmt             *sql.Stmt
 	deleteSourceCommandsStmt     *sql.Stmt
 	deleteSourceListedStmt       *sql.Stmt
 	deleteSourceMessagesStmt     *sql.Stmt
@@ -932,7 +999,10 @@ type Queries struct {
 	expireRepositoriesStmt       *sql.Stmt
 	expireTextsStmt              *sql.Stmt
 	extendRequestStmt            *sql.Stmt
+	followsStmt                  *sql.Stmt
 	getMessageStmt               *sql.Stmt
+	getOutputStmt                *sql.Stmt
+	getSessionStmt               *sql.Stmt
 	getSessionByMainKeyStmt      *sql.Stmt
 	getSessionByPublicIDStmt     *sql.Stmt
 	getSettingsStmt              *sql.Stmt
@@ -981,6 +1051,8 @@ type Queries struct {
 	requestTotalsStmt            *sql.Stmt
 	sameFirstMessageStmt         *sql.Stmt
 	setDecisionStmt              *sql.Stmt
+	setFollowedStmt              *sql.Stmt
+	setFollowsStmt               *sql.Stmt
 	setHideTextStmt              *sql.Stmt
 	setKeepTextDaysStmt          *sql.Stmt
 	setLastMessageStmt           *sql.Stmt
@@ -1015,10 +1087,12 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		addStepTitleStmt:             q.addStepTitleStmt,
 		addUnknownStmt:               q.addUnknownStmt,
 		addVersionStmt:               q.addVersionStmt,
+		belongsElsewhereStmt:         q.belongsElsewhereStmt,
 		clearSourceStmt:              q.clearSourceStmt,
 		continuedFromStmt:            q.continuedFromStmt,
 		countInheritedStepsStmt:      q.countInheritedStepsStmt,
 		countSessionsStmt:            q.countSessionsStmt,
+		countSourcesStmt:             q.countSourcesStmt,
 		countStepsStmt:               q.countStepsStmt,
 		countUnmarkedFailuresStmt:    q.countUnmarkedFailuresStmt,
 		countVersionsStmt:            q.countVersionsStmt,
@@ -1026,6 +1100,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteMessageStmt:            q.deleteMessageStmt,
 		deleteRequestStmt:            q.deleteRequestStmt,
 		deleteSessionStmt:            q.deleteSessionStmt,
+		deleteSourceStmt:             q.deleteSourceStmt,
 		deleteSourceCommandsStmt:     q.deleteSourceCommandsStmt,
 		deleteSourceListedStmt:       q.deleteSourceListedStmt,
 		deleteSourceMessagesStmt:     q.deleteSourceMessagesStmt,
@@ -1042,7 +1117,10 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		expireRepositoriesStmt:       q.expireRepositoriesStmt,
 		expireTextsStmt:              q.expireTextsStmt,
 		extendRequestStmt:            q.extendRequestStmt,
+		followsStmt:                  q.followsStmt,
 		getMessageStmt:               q.getMessageStmt,
+		getOutputStmt:                q.getOutputStmt,
+		getSessionStmt:               q.getSessionStmt,
 		getSessionByMainKeyStmt:      q.getSessionByMainKeyStmt,
 		getSessionByPublicIDStmt:     q.getSessionByPublicIDStmt,
 		getSettingsStmt:              q.getSettingsStmt,
@@ -1091,6 +1169,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		requestTotalsStmt:            q.requestTotalsStmt,
 		sameFirstMessageStmt:         q.sameFirstMessageStmt,
 		setDecisionStmt:              q.setDecisionStmt,
+		setFollowedStmt:              q.setFollowedStmt,
+		setFollowsStmt:               q.setFollowsStmt,
 		setHideTextStmt:              q.setHideTextStmt,
 		setKeepTextDaysStmt:          q.setKeepTextDaysStmt,
 		setLastMessageStmt:           q.setLastMessageStmt,

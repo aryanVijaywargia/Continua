@@ -2,8 +2,9 @@
 // answer sheet that says what a reader must find in them. Tests of the reader and of the
 // store use it, so that no real session is ever needed in this repository.
 //
-// Every name, path, prompt and output in it is invented. The record shapes come from public
-// descriptions of the Claude Code history format:
+// Every name, path, prompt and output in it is invented. The record shapes of Codex are those
+// that it writes with a made-up model, and those of Claude Code come from public descriptions
+// of its history format:
 //
 //   - https://docs.rs/crate/claude-code-transcripts/0.1.11/source/src/types.rs
 //   - https://lin-guanguo.github.io/llm-memory-research/agent-cli/claude-session-file-schema/
@@ -12,7 +13,8 @@
 //   - https://dev.to/tznthou/parsing-claude-codes-jsonl-patterns-for-a-schema-that-keeps-moving-2dcj
 //
 // The same Options give the same bytes: each id comes from a hash of the place where it is
-// used, and each time is a fixed distance from Options.End.
+// used, and each time is a fixed distance from Options.End. The ids of Codex start with their
+// time, so other Options give other ones.
 package samplekit
 
 import (
@@ -203,11 +205,26 @@ func Write(dir string, options Options) (*Answers, error) {
 	return kit.answers, writeFiles(dir, kit.files)
 }
 
+// WriteCodex writes made-up sessions of Codex to dir, which it creates, and returns their
+// answer sheet. The home folder of Codex is dir/codex.
+func WriteCodex(dir string, options Options) (*Answers, error) {
+	kit := buildCodex(options, false)
+	return kit.answers, writeFiles(dir, kit.files)
+}
+
 // Advance changes the files that Write wrote, as a running agent does: it ends a line that
 // was half written, and writes one file again with other, shorter content. It returns the
 // answer sheet for the kit after the change.
 func Advance(dir string, options Options) (*Answers, error) {
-	before, after := build(options, false), build(options, true)
+	return advance(dir, build(options, false), build(options, true))
+}
+
+// AdvanceCodex ends the line that WriteCodex left half written, and adds what comes after it.
+func AdvanceCodex(dir string, options Options) (*Answers, error) {
+	return advance(dir, buildCodex(options, false), buildCodex(options, true))
+}
+
+func advance(dir string, before, after *builder) (*Answers, error) {
 	old := make(map[string][]byte, len(before.files))
 	for _, f := range before.files {
 		old[f.path] = f.data
