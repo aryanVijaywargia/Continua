@@ -220,10 +220,10 @@ func (r *Redactor) apply(p *patterns, rule *rule, text string) string {
 	return r.replace(text, rule.kind, found)
 }
 
-// startsRedacted reports whether value starts with a placeholder. A text can pass through a
+// startsRedacted reports whether value starts with a placeholder, also in backticks. A text can pass through a
 // Redactor twice, and no rule replaces a placeholder.
 func (p *patterns) startsRedacted(value string) bool {
-	at := p.placeholder.FindStringIndex(value[:min(len(value), maxHead)])
+	at := p.placeholder.FindStringIndex(strings.TrimLeft(value[:min(len(value), maxHead)], "`("))
 	return len(at) > 0 && at[0] == 0
 }
 

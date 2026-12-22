@@ -44,7 +44,7 @@ func findPairs(p *patterns, text string) [][2]int {
 		if start, end, ok := s.block(at); ok {
 			// A block that is no secret can hold keys, such as the file under config-secret: |
 			// A PEM block with another indent goes on after the YAML block: leave it to its rule.
-			if i := strings.LastIndex(text[start:end], pemBegin); i > strings.LastIndex(text[start:end], "-----END") {
+			if i := strings.LastIndex(text[start:end], pemBegin); i >= 0 && pemHead.MatchString(text[start+i:end]) {
 				end = start + i
 			}
 			if p.isSecret(c, text[start:end]) && strings.ContainsFunc(text[start:end], func(r rune) bool { return !isPunct(r) }) {
@@ -61,12 +61,12 @@ func findPairs(p *patterns, text string) [][2]int {
 		}
 		start, end, quoted := s.value(at)
 		if sign[0] == '%' {
-			value, after := text[start:end], text[end:min(end+1, len(text))]
-			if quoted && after == "\n" || strings.Contains(value, "://") ||
-				strings.IndexAny(after, `\"'`) == 0 && p.forms.assigned.MatchString(value) {
+			end = s.encodedEnd(start, end)
+			head := text[start:min(end, start+maxHead)]
+			_, _, isName := s.assigned(start, end)
+			if isName || urlInside.MatchString(head) || quoted && strings.Contains(head, pemBegin) {
 				continue // No part of an encoded query: the later rules read all of it.
 			}
-			end = s.encodedEnd(start, end)
 		}
 		at = start
 		if s.opensPEM(start, end) {
@@ -87,11 +87,27 @@ func findPairs(p *patterns, text string) [][2]int {
 
 const pemBegin = "-----BEGIN"
 
+// pemHead matches a first line of a PEM block with nothing after it.
+var pemHead = regexp.MustCompile(`^-----BEGIN [A-Z0-9 ]+-----\s*$`)
+
+// urlInside matches a URL with a password after another character than those of a name.
+var urlInside = regexp.MustCompile(`\W[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s/:@"\\]+:[^\s/@"\\]`)
+
+// assigned returns the position of the value in quotes after the name from start to end, as in
+// --secret NAME="...". It takes no quote that closes a string, as in "--secret Zm9v=".
+func (s *pairs) assigned(start, end int) (from, to int, ok bool) {
+	if end-start > maxHead || !s.p.forms.assigned.MatchString(s.text[start:end]) {
+		return 0, 0, false
+	}
+	from, to, ok = s.quoted(end)
+	return from, to, ok && from < to && strings.IndexByte(" \t\r\n\f,;:)]}", s.text[from]) < 0
+}
+
 // opensPEM reports whether the value from start to end is only the start of a PEM block with
-// more lines.
+// more lines. One that is cut short on its line is a value like others.
 func (s *pairs) opensPEM(start, end int) bool {
 	value := strings.TrimLeft(s.text[start:min(end, start+maxHead)], " `(")
-	return value == pemBegin || strings.HasPrefix(value, pemBegin) && end < len(s.text) && s.text[end] == '\n'
+	return value == pemBegin || end < len(s.text) && s.text[end] == '\n' && pemHead.MatchString(value)
 }
 
 // apart sorts found and removes each position that overlaps the one before it.

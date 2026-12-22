@@ -2,6 +2,7 @@ package redact
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -66,19 +67,15 @@ func (f *forms) find(p *patterns, text string) [][2]int {
 			if !quoted && isScheme(text[start:end]) && end < len(text) && text[end] == ' ' {
 				start, end, quoted = s.value(end + 1) // Authorization, and then Bearer and the token.
 			}
-			if !quoted && f.assigned.MatchString(text[start:end]) && !f.where.MatchString(text[start:end]) {
-				// --secret NAME="...", and not the quote that closes a string: "--secret Zm9v="
-				from, to, ok := s.quoted(end)
-				if ok && from < to && strings.IndexByte(" \t\r\n\f,;:)]}", text[from]) < 0 {
-					start, end, quoted = from, to, true
-				}
+			if from, to, ok := s.assigned(start, end); ok && !quoted && !f.where.MatchString(text[start:end]) {
+				start, end, quoted = from, to, true
 			}
 			value, key := text[start:end], text[at[2]:at[3]]
 			head := value[:min(len(value), maxHead)]
 			if s.opensPEM(start, end) || p.holdsRedacted(head) {
 				continue
 			}
-			if !strings.HasSuffix(normalKey(key), "authorization") {
+			if p.placeholder.MatchString(head) && !strings.HasSuffix(normalKey(key), "authorization") {
 				// Only there the text before a placeholder is no secret, but a scheme.
 				value = p.placeholder.ReplaceAllString(head, "redacted1") + value[len(head):]
 			}
@@ -136,11 +133,7 @@ func (p *patterns) holdsRedacted(value string) bool {
 // isScheme reports whether value is a scheme that stands before the token in the value of an
 // Authorization header.
 func isScheme(value string) bool {
-	switch strings.ToLower(value) {
-	case "bearer", "basic", "token":
-		return true
-	}
-	return false
+	return len(value) <= len("bearer") && slices.Contains([]string{"bearer", "basic", "token"}, strings.ToLower(value))
 }
 
 // classOfName returns the class of key as the name in a name and a value: a variable such as
@@ -155,7 +148,7 @@ func (p *patterns) classOfName(key string) class {
 // isFlagSecret reports whether value, the argument after the flag --key, is a secret. In a
 // sentence such as "--password is required" a word of English follows the flag.
 func (p *patterns) isFlagSecret(key, value string) bool {
-	switch strings.ToLower(value) {
+	switch strings.ToLower(value[:min(len(value), maxHead)]) {
 	case "is", "to", "or", "and", "for", "in", "with", "if", "as", "was", "are", "can", "must", "will", "instead",
 		"it", "a", "an", "the", "this", "should", "has", "may", "takes", "arg", "args", "when", "from", "by", "on", "at", "be", "not", "via", "without", "which", "that", "then", "you", "force",
 		"flag", "flags", "option", "options", "argument", "value", "requires", "required", "optional":
