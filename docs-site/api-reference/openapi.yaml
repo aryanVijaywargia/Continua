@@ -4275,6 +4275,518 @@ paths:
           $ref: '#/components/responses/AIRemoteChange'
         '404':
           $ref: '#/components/responses/AINotFound'
+  /api/coding/status:
+    get:
+      operationId: getCodingStatus
+      summary: Read the state of the coding agents section
+      description: |
+        Tells whether the user has let Continua read the session histories of their coding
+        agents, what is on this machine, and how far the import is.
+
+        Before the consent, the server only counts the history files and their size. It
+        opens none of them.
+
+        No `/api/coding` route reads `project_id` or `X-Continua-Project`: a value there is
+        ignored, and a new project name creates no project.
+      tags:
+        - Coding agents
+      responses:
+        '200':
+          description: The state of the section
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/consent:
+    post:
+      operationId: giveCodingConsent
+      summary: Let Continua read the session histories
+      description: |
+        Records the consent of the user for the agents in the body, creates the section's
+        file, and starts the import. A second call replaces the list: Continua stops reading
+        an agent that the new list leaves out, and keeps what it has stored of it.
+      tags:
+        - Coding agents
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodingConsentRequest'
+      responses:
+        '200':
+          description: The state of the section after the consent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingStatus'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/settings:
+    put:
+      operationId: updateCodingSettings
+      summary: Change the privacy settings of the section
+      description: |
+        Changes the fields that the body names; a field left out stays as it is.
+
+        `hide_text: true` also removes the text that is already stored, and that cannot be
+        undone: the numbers stay, and a later `false` brings back only the text that is
+        still in the agents' own files. A shorter `keep_text_days` removes the older text.
+      tags:
+        - Coding agents
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodingSettingsUpdate'
+      responses:
+        '200':
+          description: The state of the section after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingStatus'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/data:
+    delete:
+      operationId: deleteCodingData
+      summary: Delete everything that the section has stored
+      description: |
+        Stops the reader, deletes the section's file with its side files, and withdraws the
+        consent. The agents' own history files stay as they are.
+      tags:
+        - Coding agents
+      responses:
+        '204':
+          description: Nothing of the section is stored any more
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/sessions:
+    get:
+      operationId: listCodingSessions
+      summary: List the sessions of all coding agents
+      description: |
+        Returns the sessions that match every given filter, with one page of rows and the
+        values that the filters can take.
+      tags:
+        - Coding agents
+      parameters:
+        - name: agent
+          in: query
+          description: Only the sessions of this agent
+          schema:
+            $ref: '#/components/schemas/CodingAgentId'
+        - name: repository
+          in: query
+          description: Only the sessions of this repository, by `CodingRepository.id`
+          schema:
+            type: string
+        - name: fact
+          in: query
+          description: Only the sessions that have this fact, whether or not it is their first one
+          schema:
+            $ref: '#/components/schemas/CodingFactKind'
+        - name: since
+          in: query
+          description: Only the sessions with activity at or after this time
+          schema:
+            type: string
+            format: date-time
+        - name: q
+          in: query
+          description: Only the sessions whose title, repository, branch or id contains this text; case does not matter
+          schema:
+            type: string
+            maxLength: 200
+        - name: sort
+          in: query
+          description: |
+            `last_activity` puts the newest activity first; the others put the largest value
+            first. Equal values are in the order of `last_activity`, then of `id`.
+          schema:
+            type: string
+            enum:
+              - last_activity
+              - length
+              - output_tokens
+              - longest_wait
+            default: last_activity
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: One page of sessions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingSessionList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/sessions/{id}:
+    get:
+      operationId: getCodingSession
+      summary: Read one session with its requests and subagents
+      description: |
+        Returns the session, each request of the user in order, and each subagent. The steps
+        come from listCodingSteps, because a session can have thousands.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingSessionId'
+      responses:
+        '200':
+          description: The session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingSessionDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+    delete:
+      operationId: deleteCodingSession
+      summary: Delete one session from Continua
+      description: |
+        Deletes the session with its subagents, and remembers its id, so a later scan does
+        not bring it back. The agent's own history file stays as it is.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingSessionId'
+      responses:
+        '204':
+          description: The session is deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/sessions/{id}/steps:
+    get:
+      operationId: listCodingSteps
+      summary: List the steps of a session, page by page
+      description: |
+        Returns steps in the order of `seq`, without their text. Without `subagent_id` they
+        are the steps of the main agent; a subagent has its own steps, with its own `seq`.
+
+        To open the list at one step, ask for `after` = its `seq` minus the rows to show
+        before it.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingSessionId'
+        - name: subagent_id
+          in: query
+          description: The steps of this subagent, by `CodingSubagent.id`
+          schema:
+            type: string
+        - name: request_id
+          in: query
+          description: Only the steps of this request, by `CodingRequest.id`
+          schema:
+            type: string
+        - name: only
+          in: query
+          description: |
+            Only the steps with this problem: `unmarked_failure` is a check whose output shows
+            a failure while the log has no error mark, `error` is a result that the log marks
+            as an error, `blocked` is a call that was denied or that a hook stopped, and
+            `long_wait` is a step of 5 minutes or more.
+          schema:
+            type: string
+            enum:
+              - unmarked_failure
+              - error
+              - blocked
+              - long_wait
+        - name: after
+          in: query
+          description: Only the steps with a larger `seq`
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+      responses:
+        '200':
+          description: One page of steps
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingStepList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/steps/{id}/text:
+    get:
+      operationId: getCodingStepText
+      summary: Read the stored text of one step
+      description: |
+        Returns what went into the step and what came out. For a tool call these are its
+        arguments and its result; an answer of the model has only an output.
+      tags:
+        - Coding agents
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The step id
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The text of the step
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingStepText'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/requests/{id}/text:
+    get:
+      operationId: getCodingRequestText
+      summary: Read the whole stored prompt of one request
+      tags:
+        - Coding agents
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The request id
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The prompt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingText'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/findings:
+    get:
+      operationId: listCodingFindings
+      summary: List the findings
+      description: |
+        Returns every finding, the open ones first and then by the time of the last case.
+      tags:
+        - Coding agents
+      responses:
+        '200':
+          description: The findings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingFindingList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/findings/{id}:
+    get:
+      operationId: getCodingFinding
+      summary: Read one finding with its cases
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingFindingId'
+        - name: limit
+          in: query
+          description: How many cases to return, the newest first
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: The finding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingFindingDetail'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/findings/{id}/decision:
+    put:
+      operationId: decideCodingFinding
+      summary: Record what the user did with a finding
+      description: |
+        `applied` says that the user made the change; the comparison of before and after
+        starts at this time. `rejected` hides the finding from the front page and needs a
+        `reason`. `open` takes the last decision back. Continua changes no file of the user.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingFindingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodingDecisionRequest'
+      responses:
+        '200':
+          description: The finding after the decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingFinding'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/extensions:
+    get:
+      operationId: listCodingExtensions
+      summary: List the skills and MCP servers that the sessions listed or used
+      description: |
+        Counts what the session histories show. Continua reads no configuration file of an
+        agent, because those can hold keys, so a skill or a server that no session listed is
+        not here.
+      tags:
+        - Coding agents
+      parameters:
+        - name: agent
+          in: query
+          description: Only the sessions of this agent
+          schema:
+            $ref: '#/components/schemas/CodingAgentId'
+        - name: repository
+          in: query
+          description: Only the sessions of this repository, by `CodingRepository.id`
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The skills and servers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingExtensionList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/health:
+    get:
+      operationId: getCodingHealth
+      summary: Read how well the reader understands the histories
+      description: |
+        Tells, for each agent, how many records the reader knew, which it did not, and which
+        versions of the agent it has been checked with. An unknown record never stops the
+        import; it is counted here.
+      tags:
+        - Coding agents
+      responses:
+        '200':
+          description: The health of the reader
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingHealth'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
 components:
   responses:
     AIEventStream:
@@ -4399,6 +4911,31 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    CodingNotFound:
+      description: Continua has no such session, step, request or finding
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CodingNoConsent:
+      description: |
+        The user has not let Continua read the session histories, with code
+        `coding_consent_needed`. Only `GET /api/coding/status`, `POST /api/coding/consent`
+        and `DELETE /api/coding/data` work before that.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CodingNotImplemented:
+      description: |
+        This server cannot answer. Code `coding_unavailable` means that it stores its data in
+        Postgres (`DATABASE_URL` is set), and the coding agents section needs the SQLite
+        store; only `GET /api/coding/status` answers there. Code `not_implemented` means
+        that the endpoint is in the contract and not built yet.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
   parameters:
     SelectedProjectId:
       name: project_id
@@ -4459,6 +4996,20 @@ components:
       in: path
       required: true
       description: The MCP server name
+      schema:
+        type: string
+    CodingSessionId:
+      name: id
+      in: path
+      required: true
+      description: The session id, from `CodingSession.id`
+      schema:
+        type: string
+    CodingFindingId:
+      name: id
+      in: path
+      required: true
+      description: The finding id
       schema:
         type: string
   securitySchemes:
@@ -9976,3 +10527,1009 @@ components:
           $ref: '#/components/schemas/UndoDoneOutcome'
         note:
           type: string
+    CodingAgentId:
+      type: string
+      enum:
+        - claude_code
+        - codex
+        - gemini_cli
+      description: A coding agent whose session histories Continua can read
+    CodingStatus:
+      type: object
+      required:
+        - state
+        - agents
+        - settings
+      properties:
+        state:
+          type: string
+          enum:
+            - unavailable
+            - consent_needed
+            - importing
+            - ready
+            - failed
+          description: |
+            `unavailable`: this server cannot have the section, because it stores its data in
+            Postgres. `consent_needed`: nothing was read yet. `importing`: the first import
+            runs, and the sessions that it has read are in the list already. `ready`: the
+            import is done, and new activity is read as it comes. `failed`: the section's file
+            cannot be opened; `message` tells why.
+        message:
+          type: string
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingAgentSource'
+        import:
+          $ref: '#/components/schemas/CodingImport'
+        settings:
+          $ref: '#/components/schemas/CodingSettings'
+        stored_bytes:
+          type: integer
+          format: int64
+          description: The size of the section's file on disk. Absent before the consent.
+    CodingAgentSource:
+      type: object
+      required:
+        - agent
+        - found
+        - consented
+        - files
+        - bytes
+      properties:
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        found:
+          type: boolean
+          description: Whether this machine has a history folder of the agent
+        consented:
+          type: boolean
+          description: Whether the user lets Continua read this agent
+        folder:
+          type: string
+          description: The history folder, with `~` for the home folder
+        files:
+          type: integer
+          description: How many history files the folder has
+        bytes:
+          type: integer
+          format: int64
+          description: The size of these files together
+        deletes_after_days:
+          type: integer
+          description: |
+            After how many days the agent deletes its own history by default. Absent when it
+            keeps the history.
+    CodingImport:
+      type: object
+      required:
+        - files_done
+        - files_total
+        - sessions
+      properties:
+        files_done:
+          type: integer
+        files_total:
+          type: integer
+        sessions:
+          type: integer
+          description: How many sessions the import has stored
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+          description: Absent while the import runs
+    CodingSettings:
+      type: object
+      required:
+        - hide_text
+      properties:
+        hide_text:
+          type: boolean
+          description: |
+            True when Continua stores no prompt, command, path or result text, only numbers and
+            names of tools. False by default, because the data never leaves this machine.
+        keep_text_days:
+          type: integer
+          description: After how many days the text goes away. Absent when it is kept for ever.
+    CodingConsentRequest:
+      type: object
+      required:
+        - agents
+      properties:
+        agents:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/CodingAgentId'
+    CodingSettingsUpdate:
+      type: object
+      properties:
+        hide_text:
+          type: boolean
+        keep_text_days:
+          type: integer
+          enum:
+            - 0
+            - 30
+            - 90
+          description: The days to keep text; 0 keeps it for ever
+    CodingRepository:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          description: Stable for one folder on this machine
+        name:
+          type: string
+          description: The last part of the folder's path
+        path:
+          type: string
+          description: The folder, with `~` for the home folder. Absent when text is hidden.
+    CodingTokens:
+      type: object
+      description: |
+        Token counts from the usage that the agent recorded. They are apart, because a token
+        read from the cache costs a small part of a new one. A message that several session
+        files hold counts once, in the session that owns it.
+      required:
+        - input
+        - cache_write
+        - cache_read
+        - output
+      properties:
+        input:
+          type: integer
+          format: int64
+          description: New input that did not go into the cache
+        cache_write:
+          type: integer
+          format: int64
+          description: New input that went into the cache
+        cache_read:
+          type: integer
+          format: int64
+          description: Input that came from the cache
+        output:
+          type: integer
+          format: int64
+    CodingFactKind:
+      type: string
+      enum:
+        - unmarked_failures
+        - long_wait
+        - blocked_calls
+        - subagent_output
+        - compacted
+      description: |
+        `unmarked_failures`: checks whose output shows a failure while the log has no error
+        mark, the subagents' checks included. `long_wait`: a command that took 5 minutes or
+        more until it returned. `blocked_calls`: 3 or more calls that were denied or that a
+        hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+        `compacted`: the agent shortened its context.
+    CodingFact:
+      type: object
+      required:
+        - kind
+      properties:
+        kind:
+          $ref: '#/components/schemas/CodingFactKind'
+        count:
+          type: integer
+          description: How many checks, blocked calls or compactions. Absent for the other kinds.
+        duration_ms:
+          type: integer
+          format: int64
+          description: For `long_wait`, the length of the longest one
+        share:
+          type: number
+          description: For `subagent_output`, the subagents' part of the output tokens, from 0 to 1
+        label:
+          type: string
+          description: For `long_wait`, the command. Absent when text is hidden.
+        step:
+          $ref: '#/components/schemas/CodingStepRef'
+    CodingStepRef:
+      type: object
+      description: Where a step is, so a page can open its session at this step
+      required:
+        - step_id
+        - session_id
+        - seq
+      properties:
+        step_id:
+          type: string
+        session_id:
+          type: string
+        subagent_id:
+          type: string
+          description: Absent for a step of the main agent
+        seq:
+          type: integer
+          format: int64
+    CodingSession:
+      type: object
+      required:
+        - id
+        - agent
+        - repository
+        - started_at
+        - last_activity_at
+        - live
+        - length_ms
+        - tokens
+        - request_count
+        - step_count
+        - subagent_count
+        - models
+        - facts
+        - numbers_checked
+      properties:
+        id:
+          type: string
+          description: The name of the history file. The id inside its records can be another one.
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        agent_version:
+          type: string
+          description: The newest agent version in the session
+        title:
+          type: string
+          description: |
+            The task: the title that the agent or the user gave, else the first prompt in one
+            line. Absent when text is hidden or the session has neither.
+        repository:
+          $ref: '#/components/schemas/CodingRepository'
+        branch:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        last_activity_at:
+          type: string
+          format: date-time
+        live:
+          type: boolean
+          description: True when the history file changed in the last 2 minutes
+        length_ms:
+          type: integer
+          format: int64
+          description: |
+            How long the agent worked: the lengths of the requests together. The time between
+            an answer and the next prompt does not count.
+        longest_wait_ms:
+          type: integer
+          format: int64
+          description: The longest time that one command took until it returned
+        tokens:
+          $ref: '#/components/schemas/CodingTokens'
+        request_count:
+          type: integer
+        step_count:
+          type: integer
+          description: The steps of the main agent and its subagents, without inherited ones
+        subagent_count:
+          type: integer
+        models:
+          type: array
+          items:
+            type: string
+        facts:
+          type: array
+          description: What is worth a look, the most important first. A list shows the first one.
+          items:
+            $ref: '#/components/schemas/CodingFact'
+        continued_from:
+          $ref: '#/components/schemas/CodingSessionLink'
+        numbers_checked:
+          type: boolean
+          description: |
+            False when the session has an agent version that the reader was not checked with, so
+            its numbers can be wrong
+        source_missing:
+          type: boolean
+          description: True when the agent has deleted its own history file. Continua keeps its copy.
+    CodingSessionLink:
+      type: object
+      required:
+        - session_id
+        - inherited_steps
+      properties:
+        session_id:
+          type: string
+        title:
+          type: string
+        inherited_steps:
+          type: integer
+          description: How many steps at the start are copies from that session
+    CodingFacetValue:
+      type: object
+      required:
+        - value
+        - count
+      properties:
+        value:
+          type: string
+        label:
+          type: string
+          description: The text to show, when it is not the value
+        count:
+          type: integer
+    CodingSessionList:
+      type: object
+      required:
+        - sessions
+        - total
+        - facets
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingSession'
+        total:
+          type: integer
+          description: How many sessions match the filters
+        facets:
+          type: object
+          description: |
+            The values of each filter with their number of sessions. A filter's own values are
+            counted without that filter, so the other choices stay visible.
+          required:
+            - agents
+            - repositories
+            - facts
+          properties:
+            agents:
+              type: array
+              items:
+                $ref: '#/components/schemas/CodingFacetValue'
+            repositories:
+              type: array
+              items:
+                $ref: '#/components/schemas/CodingFacetValue'
+            facts:
+              type: array
+              items:
+                $ref: '#/components/schemas/CodingFacetValue'
+    CodingSessionDetail:
+      type: object
+      required:
+        - session
+        - requests
+        - subagents
+      properties:
+        session:
+          $ref: '#/components/schemas/CodingSession'
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingRequest'
+        subagents:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingSubagent'
+    CodingRequest:
+      type: object
+      description: One prompt of the user, and what the agent did until the next one
+      required:
+        - id
+        - number
+        - started_at
+        - length_ms
+        - tokens
+        - step_count
+        - inherited
+        - facts
+      properties:
+        id:
+          type: string
+        number:
+          type: integer
+          description: 1 for the first request of the session
+        prompt:
+          type: string
+          description: |
+            The start of the prompt, at most 500 characters. Absent when text is hidden or its
+            time is over.
+        prompt_cut:
+          type: boolean
+          description: True when getCodingRequestText has more
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        length_ms:
+          type: integer
+          format: int64
+          description: From the prompt to the end of the request's last step
+        tokens:
+          $ref: '#/components/schemas/CodingTokens'
+        step_count:
+          type: integer
+          description: The steps of the main agent in this request
+        first_seq:
+          type: integer
+          format: int64
+          description: The `seq` of its first step. Absent when it has none.
+        inherited:
+          type: boolean
+          description: True when the request is a copy from the session that this one continues
+        facts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingFact'
+    CodingSubagent:
+      type: object
+      required:
+        - id
+        - started_at
+        - length_ms
+        - tokens
+        - step_count
+        - facts
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          description: The type of the subagent, such as `Explore`
+        task:
+          type: string
+          description: The short description that the parent agent gave
+        parent_step:
+          $ref: '#/components/schemas/CodingStepRef'
+        parent_subagent_id:
+          type: string
+          description: The subagent that started this one. Absent when the main agent did.
+        model:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        length_ms:
+          type: integer
+          format: int64
+        tokens:
+          $ref: '#/components/schemas/CodingTokens'
+        step_count:
+          type: integer
+        facts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingFact'
+    CodingStep:
+      type: object
+      description: |
+        One answer of the model, one tool call with its result, or one compaction. The names
+        that a platform `Span` also has mean the same here.
+      required:
+        - id
+        - session_id
+        - seq
+        - kind
+        - name
+        - started_at
+        - inherited
+        - has_input
+        - has_output
+      properties:
+        id:
+          type: string
+        session_id:
+          type: string
+        subagent_id:
+          type: string
+          description: Absent for a step of the main agent
+        request_id:
+          type: string
+        seq:
+          type: integer
+          format: int64
+          description: The place of the step among the steps of its agent, from 1
+        kind:
+          type: string
+          enum:
+            - LLM
+            - TOOL
+            - COMPACTION
+        name:
+          type: string
+          description: The tool, such as `Bash` or `mcp__tracker__get_issue`; for an answer, the model
+        title:
+          type: string
+          description: |
+            One line that says what the step did: the command, the file, or the start of the
+            answer. Absent when text is hidden or its time is over.
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        latency_ms:
+          type: integer
+          format: int64
+          description: |
+            From the call to its result, with the time that a person needed to allow it. Absent
+            when the log has no result.
+        mark:
+          $ref: '#/components/schemas/CodingMark'
+        check:
+          $ref: '#/components/schemas/CodingCheck'
+        model:
+          type: string
+        tokens:
+          $ref: '#/components/schemas/CodingTokens'
+        started_subagent_id:
+          type: string
+          description: The subagent that this call started
+        inherited:
+          type: boolean
+          description: True when the step is a copy from the session that this one continues
+        counted_in:
+          type: string
+          description: |
+            The session that owns the step, when that is another one. Its tokens count there, and
+            `tokens` is zero here.
+        has_input:
+          type: boolean
+        has_output:
+          type: boolean
+    CodingMark:
+      type: string
+      enum:
+        - ok
+        - error
+        - denied
+        - hook_blocked
+        - interrupted
+        - no_result
+      description: |
+        What the log says about a tool call. `ok` means only that the result has no error mark;
+        `CodingCheck` says what the output shows. `denied`: the user or a permission rule
+        refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
+        it. `no_result`: the log ends without a result.
+    CodingCheck:
+      type: object
+      description: |
+        What the output of a test, build, lint or type check shows. Only a command that the
+        reader knows has one.
+      required:
+        - tool
+        - verdict
+        - unmarked
+      properties:
+        tool:
+          type: string
+          description: The check that ran, such as `go test`, `pytest` or `tsc`
+        verdict:
+          type: string
+          enum:
+            - passed
+            - failed
+            - unknown
+          description: |
+            `failed` needs text that only a failed run of the tool prints. `unknown`: the output
+            has no text that decides it.
+        evidence:
+          type: string
+          description: The line of the output that shows the failure. Absent when text is hidden.
+        unmarked:
+          type: boolean
+          description: True when the output shows a failure and the log has no error mark
+        feeds_pipe:
+          type: boolean
+          description: |
+            True when the check itself writes into a pipe, so the shell returned the result of
+            the next command
+    CodingStepList:
+      type: object
+      required:
+        - steps
+        - total
+      properties:
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingStep'
+        total:
+          type: integer
+          description: How many steps match the filters, on all pages
+        next_after:
+          type: integer
+          format: int64
+          description: The `after` of the next page. Absent on the last page.
+    CodingText:
+      type: object
+      required:
+        - state
+      properties:
+        state:
+          type: string
+          enum:
+            - stored
+            - none
+            - hidden
+            - expired
+          description: |
+            `none`: the history has no text here. `hidden`: the setting `hide_text` was on when
+            the text came, or has removed it. `expired`: the text was older than
+            `keep_text_days`.
+        text:
+          type: string
+          description: The text. It is untrusted; show it as text and never as markup.
+        original_bytes:
+          type: integer
+          format: int64
+          description: The size before Continua cut it
+        cut:
+          type: boolean
+          description: |
+            True when the middle or the end was cut. A long result keeps its start and its end,
+            with a line between them that says how much is missing.
+        masked:
+          type: integer
+          description: How many secrets were replaced before the text was stored
+    CodingStepText:
+      type: object
+      required:
+        - input
+        - output
+      properties:
+        input:
+          $ref: '#/components/schemas/CodingText'
+        output:
+          $ref: '#/components/schemas/CodingText'
+    CodingFinding:
+      type: object
+      description: |
+        One problem that came back in the same repository, with the same agent and the same
+        check, and one change that can stop it.
+      required:
+        - id
+        - kind
+        - trial
+        - agent
+        - repository
+        - check
+        - failed
+        - unmarked
+        - feeds_pipe
+        - session_count
+        - first_seen_at
+        - last_seen_at
+        - change
+        - decision
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+            - unmarked_failures
+        trial:
+          type: boolean
+          description: True while it is not proven that the change helps
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        repository:
+          $ref: '#/components/schemas/CodingRepository'
+        check:
+          type: string
+          description: The check, as in `CodingCheck.tool`
+        failed:
+          type: integer
+          description: How many runs of the check failed, by their output
+        unmarked:
+          type: integer
+          description: How many of them have no error mark in the log
+        feeds_pipe:
+          type: integer
+          description: How many of the unmarked ones write into a pipe
+        session_count:
+          type: integer
+        first_seen_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        change:
+          $ref: '#/components/schemas/CodingChange'
+        decision:
+          $ref: '#/components/schemas/CodingDecision'
+        comparison:
+          $ref: '#/components/schemas/CodingComparison'
+    CodingChange:
+      type: object
+      required:
+        - text
+        - put_in
+      properties:
+        text:
+          type: string
+          description: The exact text for the user to copy
+        put_in:
+          type: string
+          description: The file of the repository where it belongs, such as `CLAUDE.md`
+    CodingDecision:
+      type: object
+      required:
+        - state
+      properties:
+        state:
+          type: string
+          enum:
+            - open
+            - applied
+            - rejected
+        reason:
+          type: string
+          description: Why the user rejected the finding
+        decided_at:
+          type: string
+          format: date-time
+    CodingDecisionRequest:
+      type: object
+      required:
+        - state
+      properties:
+        state:
+          type: string
+          enum:
+            - open
+            - applied
+            - rejected
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Needed for `rejected`
+    CodingComparison:
+      type: object
+      description: |
+        The check before and after the user applied the change, for the same repository, agent,
+        check and detector version
+      required:
+        - result
+        - before
+        - after
+      properties:
+        result:
+          type: string
+          enum:
+            - still_measuring
+            - seen_again
+            - not_seen
+            - cannot_compare
+          description: |
+            `still_measuring`: under 20 failed checks since the change, and none without a mark.
+            `seen_again`: at least one failed check since the change has no mark. `not_seen`: 20
+            or more failed checks since the change, and all have a mark. `cannot_compare`: the
+            reader understood a clearly different part of the checks on the two sides.
+        before:
+          $ref: '#/components/schemas/CodingCheckCount'
+        after:
+          $ref: '#/components/schemas/CodingCheckCount'
+    CodingCheckCount:
+      type: object
+      required:
+        - failed
+        - unmarked
+        - understood
+        - unknown
+      properties:
+        failed:
+          type: integer
+        unmarked:
+          type: integer
+        understood:
+          type: integer
+          description: Runs of the check whose output shows whether they passed
+        unknown:
+          type: integer
+          description: Runs whose output does not decide it
+    CodingFindingList:
+      type: object
+      required:
+        - findings
+      properties:
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingFinding'
+    CodingFindingDetail:
+      type: object
+      required:
+        - finding
+        - cases
+        - case_total
+      properties:
+        finding:
+          $ref: '#/components/schemas/CodingFinding'
+        cases:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingFindingCase'
+        case_total:
+          type: integer
+    CodingFindingCase:
+      type: object
+      required:
+        - step
+        - at
+        - feeds_pipe
+        - after_change
+      properties:
+        step:
+          $ref: '#/components/schemas/CodingStepRef'
+        session_title:
+          type: string
+        at:
+          type: string
+          format: date-time
+        command:
+          type: string
+          description: Absent when text is hidden
+        evidence:
+          type: string
+          description: The line of the output that shows the failure. Absent when text is hidden.
+        feeds_pipe:
+          type: boolean
+        after_change:
+          type: boolean
+          description: True when it ran after the user applied the change
+    CodingExtensionList:
+      type: object
+      required:
+        - extensions
+        - session_count
+      properties:
+        extensions:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingExtension'
+        session_count:
+          type: integer
+          description: How many sessions the filters match, so a count has a whole
+    CodingExtension:
+      type: object
+      required:
+        - kind
+        - name
+        - listed_sessions
+        - used_sessions
+        - uses
+        - used_by
+      properties:
+        kind:
+          type: string
+          enum:
+            - skill
+            - mcp_server
+        name:
+          type: string
+        listed_sessions:
+          type: integer
+          description: In how many sessions the agent could use it
+        used_sessions:
+          type: integer
+        uses:
+          type: integer
+          description: How many calls
+        last_used_at:
+          type: string
+          format: date-time
+          description: Absent when no use was seen
+        used_by:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingExtensionUse'
+        tools:
+          type: array
+          description: For an MCP server, the tools that were called, the most used first
+          items:
+            $ref: '#/components/schemas/CodingFacetValue'
+    CodingExtensionUse:
+      type: object
+      required:
+        - agent
+        - uses
+      properties:
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        model:
+          type: string
+        uses:
+          type: integer
+    CodingHealth:
+      type: object
+      required:
+        - agents
+      properties:
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingAgentHealth'
+        last_read_at:
+          type: string
+          format: date-time
+    CodingAgentHealth:
+      type: object
+      required:
+        - agent
+        - records
+        - known_records
+        - files_read
+        - files_failed
+        - versions
+        - unknown
+      properties:
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        records:
+          type: integer
+          format: int64
+        known_records:
+          type: integer
+          format: int64
+        files_read:
+          type: integer
+        files_failed:
+          type: integer
+          description: Files that could not be opened or read to the end
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingAgentVersion'
+        unknown:
+          type: array
+          description: What the reader did not know, the most frequent first
+          items:
+            $ref: '#/components/schemas/CodingUnknown'
+    CodingAgentVersion:
+      type: object
+      required:
+        - version
+        - checked
+        - session_count
+      properties:
+        version:
+          type: string
+        checked:
+          type: boolean
+          description: Whether the reader was checked with this version
+        session_count:
+          type: integer
+    CodingUnknown:
+      type: object
+      required:
+        - level
+        - name
+        - count
+      properties:
+        level:
+          type: string
+          enum:
+            - record_type
+            - subtype
+            - block_type
+            - missing_field
+        name:
+          type: string
+          description: |
+            The name of the type or field, when it is on the reader's own list of names. Any
+            other name shows as `unknown key`, because it can hold private text.
+        count:
+          type: integer
+        first_version:
+          type: string
+          description: The oldest agent version that had it

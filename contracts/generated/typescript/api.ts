@@ -2167,6 +2167,325 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the state of the coding agents section
+         * @description Tells whether the user has let Continua read the session histories of their coding
+         *     agents, what is on this machine, and how far the import is.
+         *
+         *     Before the consent, the server only counts the history files and their size. It
+         *     opens none of them.
+         *
+         *     No `/api/coding` route reads `project_id` or `X-Continua-Project`: a value there is
+         *     ignored, and a new project name creates no project.
+         *
+         */
+        get: operations["getCodingStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let Continua read the session histories
+         * @description Records the consent of the user for the agents in the body, creates the section's
+         *     file, and starts the import. A second call replaces the list: Continua stops reading
+         *     an agent that the new list leaves out, and keeps what it has stored of it.
+         *
+         */
+        post: operations["giveCodingConsent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the privacy settings of the section
+         * @description Changes the fields that the body names; a field left out stays as it is.
+         *
+         *     `hide_text: true` also removes the text that is already stored, and that cannot be
+         *     undone: the numbers stay, and a later `false` brings back only the text that is
+         *     still in the agents' own files. A shorter `keep_text_days` removes the older text.
+         *
+         */
+        put: operations["updateCodingSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete everything that the section has stored
+         * @description Stops the reader, deletes the section's file with its side files, and withdraws the
+         *     consent. The agents' own history files stay as they are.
+         *
+         */
+        delete: operations["deleteCodingData"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the sessions of all coding agents
+         * @description Returns the sessions that match every given filter, with one page of rows and the
+         *     values that the filters can take.
+         *
+         */
+        get: operations["listCodingSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one session with its requests and subagents
+         * @description Returns the session, each request of the user in order, and each subagent. The steps
+         *     come from listCodingSteps, because a session can have thousands.
+         *
+         */
+        get: operations["getCodingSession"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete one session from Continua
+         * @description Deletes the session with its subagents, and remembers its id, so a later scan does
+         *     not bring it back. The agent's own history file stays as it is.
+         *
+         */
+        delete: operations["deleteCodingSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/sessions/{id}/steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the steps of a session, page by page
+         * @description Returns steps in the order of `seq`, without their text. Without `subagent_id` they
+         *     are the steps of the main agent; a subagent has its own steps, with its own `seq`.
+         *
+         *     To open the list at one step, ask for `after` = its `seq` minus the rows to show
+         *     before it.
+         *
+         */
+        get: operations["listCodingSteps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/steps/{id}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the stored text of one step
+         * @description Returns what went into the step and what came out. For a tool call these are its
+         *     arguments and its result; an answer of the model has only an output.
+         *
+         */
+        get: operations["getCodingStepText"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/requests/{id}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the whole stored prompt of one request */
+        get: operations["getCodingRequestText"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the findings
+         * @description Returns every finding, the open ones first and then by the time of the last case.
+         *
+         */
+        get: operations["listCodingFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/findings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one finding with its cases */
+        get: operations["getCodingFinding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/findings/{id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record what the user did with a finding
+         * @description `applied` says that the user made the change; the comparison of before and after
+         *     starts at this time. `rejected` hides the finding from the front page and needs a
+         *     `reason`. `open` takes the last decision back. Continua changes no file of the user.
+         *
+         */
+        put: operations["decideCodingFinding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/extensions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the skills and MCP servers that the sessions listed or used
+         * @description Counts what the session histories show. Continua reads no configuration file of an
+         *     agent, because those can hold keys, so a skill or a server that no session listed is
+         *     not here.
+         *
+         */
+        get: operations["listCodingExtensions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read how well the reader understands the histories
+         * @description Tells, for each agent, how many records the reader knew, which it did not, and which
+         *     versions of the agent it has been checked with. An unknown record never stops the
+         *     import; it is counted here.
+         *
+         */
+        get: operations["getCodingHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5024,6 +5343,547 @@ export interface components {
             outcome: components["schemas"]["UndoDoneOutcome"];
             note?: string;
         };
+        /**
+         * @description A coding agent whose session histories Continua can read
+         * @enum {string}
+         */
+        CodingAgentId: "claude_code" | "codex" | "gemini_cli";
+        CodingStatus: {
+            /**
+             * @description `unavailable`: this server cannot have the section, because it stores its data in
+             *     Postgres. `consent_needed`: nothing was read yet. `importing`: the first import
+             *     runs, and the sessions that it has read are in the list already. `ready`: the
+             *     import is done, and new activity is read as it comes. `failed`: the section's file
+             *     cannot be opened; `message` tells why.
+             *
+             * @enum {string}
+             */
+            state: "unavailable" | "consent_needed" | "importing" | "ready" | "failed";
+            message?: string;
+            agents: components["schemas"]["CodingAgentSource"][];
+            import?: components["schemas"]["CodingImport"];
+            settings: components["schemas"]["CodingSettings"];
+            /**
+             * Format: int64
+             * @description The size of the section's file on disk. Absent before the consent.
+             */
+            stored_bytes?: number;
+        };
+        CodingAgentSource: {
+            agent: components["schemas"]["CodingAgentId"];
+            /** @description Whether this machine has a history folder of the agent */
+            found: boolean;
+            /** @description Whether the user lets Continua read this agent */
+            consented: boolean;
+            /** @description The history folder, with `~` for the home folder */
+            folder?: string;
+            /** @description How many history files the folder has */
+            files: number;
+            /**
+             * Format: int64
+             * @description The size of these files together
+             */
+            bytes: number;
+            /** @description After how many days the agent deletes its own history by default. Absent when it
+             *     keeps the history.
+             *      */
+            deletes_after_days?: number;
+        };
+        CodingImport: {
+            files_done: number;
+            files_total: number;
+            /** @description How many sessions the import has stored */
+            sessions: number;
+            /** Format: date-time */
+            started_at?: string;
+            /**
+             * Format: date-time
+             * @description Absent while the import runs
+             */
+            finished_at?: string;
+        };
+        CodingSettings: {
+            /** @description True when Continua stores no prompt, command, path or result text, only numbers and
+             *     names of tools. False by default, because the data never leaves this machine.
+             *      */
+            hide_text: boolean;
+            /** @description After how many days the text goes away. Absent when it is kept for ever. */
+            keep_text_days?: number;
+        };
+        CodingConsentRequest: {
+            agents: components["schemas"]["CodingAgentId"][];
+        };
+        CodingSettingsUpdate: {
+            hide_text?: boolean;
+            /**
+             * @description The days to keep text; 0 keeps it for ever
+             * @enum {integer}
+             */
+            keep_text_days?: 0 | 30 | 90;
+        };
+        CodingRepository: {
+            /** @description Stable for one folder on this machine */
+            id: string;
+            /** @description The last part of the folder's path */
+            name: string;
+            /** @description The folder, with `~` for the home folder. Absent when text is hidden. */
+            path?: string;
+        };
+        /** @description Token counts from the usage that the agent recorded. They are apart, because a token
+         *     read from the cache costs a small part of a new one. A message that several session
+         *     files hold counts once, in the session that owns it.
+         *      */
+        CodingTokens: {
+            /**
+             * Format: int64
+             * @description New input that did not go into the cache
+             */
+            input: number;
+            /**
+             * Format: int64
+             * @description New input that went into the cache
+             */
+            cache_write: number;
+            /**
+             * Format: int64
+             * @description Input that came from the cache
+             */
+            cache_read: number;
+            /** Format: int64 */
+            output: number;
+        };
+        /**
+         * @description `unmarked_failures`: checks whose output shows a failure while the log has no error
+         *     mark, the subagents' checks included. `long_wait`: a command that took 5 minutes or
+         *     more until it returned. `blocked_calls`: 3 or more calls that were denied or that a
+         *     hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+         *     `compacted`: the agent shortened its context.
+         *
+         * @enum {string}
+         */
+        CodingFactKind: "unmarked_failures" | "long_wait" | "blocked_calls" | "subagent_output" | "compacted";
+        CodingFact: {
+            kind: components["schemas"]["CodingFactKind"];
+            /** @description How many checks, blocked calls or compactions. Absent for the other kinds. */
+            count?: number;
+            /**
+             * Format: int64
+             * @description For `long_wait`, the length of the longest one
+             */
+            duration_ms?: number;
+            /** @description For `subagent_output`, the subagents' part of the output tokens, from 0 to 1 */
+            share?: number;
+            /** @description For `long_wait`, the command. Absent when text is hidden. */
+            label?: string;
+            step?: components["schemas"]["CodingStepRef"];
+        };
+        /** @description Where a step is, so a page can open its session at this step */
+        CodingStepRef: {
+            step_id: string;
+            session_id: string;
+            /** @description Absent for a step of the main agent */
+            subagent_id?: string;
+            /** Format: int64 */
+            seq: number;
+        };
+        CodingSession: {
+            /** @description The name of the history file. The id inside its records can be another one. */
+            id: string;
+            agent: components["schemas"]["CodingAgentId"];
+            /** @description The newest agent version in the session */
+            agent_version?: string;
+            /** @description The task: the title that the agent or the user gave, else the first prompt in one
+             *     line. Absent when text is hidden or the session has neither.
+             *      */
+            title?: string;
+            repository: components["schemas"]["CodingRepository"];
+            branch?: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            last_activity_at: string;
+            /** @description True when the history file changed in the last 2 minutes */
+            live: boolean;
+            /**
+             * Format: int64
+             * @description How long the agent worked: the lengths of the requests together. The time between
+             *     an answer and the next prompt does not count.
+             *
+             */
+            length_ms: number;
+            /**
+             * Format: int64
+             * @description The longest time that one command took until it returned
+             */
+            longest_wait_ms?: number;
+            tokens: components["schemas"]["CodingTokens"];
+            request_count: number;
+            /** @description The steps of the main agent and its subagents, without inherited ones */
+            step_count: number;
+            subagent_count: number;
+            models: string[];
+            /** @description What is worth a look, the most important first. A list shows the first one. */
+            facts: components["schemas"]["CodingFact"][];
+            continued_from?: components["schemas"]["CodingSessionLink"];
+            /** @description False when the session has an agent version that the reader was not checked with, so
+             *     its numbers can be wrong
+             *      */
+            numbers_checked: boolean;
+            /** @description True when the agent has deleted its own history file. Continua keeps its copy. */
+            source_missing?: boolean;
+        };
+        CodingSessionLink: {
+            session_id: string;
+            title?: string;
+            /** @description How many steps at the start are copies from that session */
+            inherited_steps: number;
+        };
+        CodingFacetValue: {
+            value: string;
+            /** @description The text to show, when it is not the value */
+            label?: string;
+            count: number;
+        };
+        CodingSessionList: {
+            sessions: components["schemas"]["CodingSession"][];
+            /** @description How many sessions match the filters */
+            total: number;
+            /** @description The values of each filter with their number of sessions. A filter's own values are
+             *     counted without that filter, so the other choices stay visible.
+             *      */
+            facets: {
+                agents: components["schemas"]["CodingFacetValue"][];
+                repositories: components["schemas"]["CodingFacetValue"][];
+                facts: components["schemas"]["CodingFacetValue"][];
+            };
+        };
+        CodingSessionDetail: {
+            session: components["schemas"]["CodingSession"];
+            requests: components["schemas"]["CodingRequest"][];
+            subagents: components["schemas"]["CodingSubagent"][];
+        };
+        /** @description One prompt of the user, and what the agent did until the next one */
+        CodingRequest: {
+            id: string;
+            /** @description 1 for the first request of the session */
+            number: number;
+            /** @description The start of the prompt, at most 500 characters. Absent when text is hidden or its
+             *     time is over.
+             *      */
+            prompt?: string;
+            /** @description True when getCodingRequestText has more */
+            prompt_cut?: boolean;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /**
+             * Format: int64
+             * @description From the prompt to the end of the request's last step
+             */
+            length_ms: number;
+            tokens: components["schemas"]["CodingTokens"];
+            /** @description The steps of the main agent in this request */
+            step_count: number;
+            /**
+             * Format: int64
+             * @description The `seq` of its first step. Absent when it has none.
+             */
+            first_seq?: number;
+            /** @description True when the request is a copy from the session that this one continues */
+            inherited: boolean;
+            facts: components["schemas"]["CodingFact"][];
+        };
+        CodingSubagent: {
+            id: string;
+            /** @description The type of the subagent, such as `Explore` */
+            name?: string;
+            /** @description The short description that the parent agent gave */
+            task?: string;
+            parent_step?: components["schemas"]["CodingStepRef"];
+            /** @description The subagent that started this one. Absent when the main agent did. */
+            parent_subagent_id?: string;
+            model?: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: int64 */
+            length_ms: number;
+            tokens: components["schemas"]["CodingTokens"];
+            step_count: number;
+            facts: components["schemas"]["CodingFact"][];
+        };
+        /** @description One answer of the model, one tool call with its result, or one compaction. The names
+         *     that a platform `Span` also has mean the same here.
+         *      */
+        CodingStep: {
+            id: string;
+            session_id: string;
+            /** @description Absent for a step of the main agent */
+            subagent_id?: string;
+            request_id?: string;
+            /**
+             * Format: int64
+             * @description The place of the step among the steps of its agent, from 1
+             */
+            seq: number;
+            /** @enum {string} */
+            kind: "LLM" | "TOOL" | "COMPACTION";
+            /** @description The tool, such as `Bash` or `mcp__tracker__get_issue`; for an answer, the model */
+            name: string;
+            /** @description One line that says what the step did: the command, the file, or the start of the
+             *     answer. Absent when text is hidden or its time is over.
+             *      */
+            title?: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /**
+             * Format: int64
+             * @description From the call to its result, with the time that a person needed to allow it. Absent
+             *     when the log has no result.
+             *
+             */
+            latency_ms?: number;
+            mark?: components["schemas"]["CodingMark"];
+            check?: components["schemas"]["CodingCheck"];
+            model?: string;
+            tokens?: components["schemas"]["CodingTokens"];
+            /** @description The subagent that this call started */
+            started_subagent_id?: string;
+            /** @description True when the step is a copy from the session that this one continues */
+            inherited: boolean;
+            /** @description The session that owns the step, when that is another one. Its tokens count there, and
+             *     `tokens` is zero here.
+             *      */
+            counted_in?: string;
+            has_input: boolean;
+            has_output: boolean;
+        };
+        /**
+         * @description What the log says about a tool call. `ok` means only that the result has no error mark;
+         *     `CodingCheck` says what the output shows. `denied`: the user or a permission rule
+         *     refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
+         *     it. `no_result`: the log ends without a result.
+         *
+         * @enum {string}
+         */
+        CodingMark: "ok" | "error" | "denied" | "hook_blocked" | "interrupted" | "no_result";
+        /** @description What the output of a test, build, lint or type check shows. Only a command that the
+         *     reader knows has one.
+         *      */
+        CodingCheck: {
+            /** @description The check that ran, such as `go test`, `pytest` or `tsc` */
+            tool: string;
+            /**
+             * @description `failed` needs text that only a failed run of the tool prints. `unknown`: the output
+             *     has no text that decides it.
+             *
+             * @enum {string}
+             */
+            verdict: "passed" | "failed" | "unknown";
+            /** @description The line of the output that shows the failure. Absent when text is hidden. */
+            evidence?: string;
+            /** @description True when the output shows a failure and the log has no error mark */
+            unmarked: boolean;
+            /** @description True when the check itself writes into a pipe, so the shell returned the result of
+             *     the next command
+             *      */
+            feeds_pipe?: boolean;
+        };
+        CodingStepList: {
+            steps: components["schemas"]["CodingStep"][];
+            /** @description How many steps match the filters, on all pages */
+            total: number;
+            /**
+             * Format: int64
+             * @description The `after` of the next page. Absent on the last page.
+             */
+            next_after?: number;
+        };
+        CodingText: {
+            /**
+             * @description `none`: the history has no text here. `hidden`: the setting `hide_text` was on when
+             *     the text came, or has removed it. `expired`: the text was older than
+             *     `keep_text_days`.
+             *
+             * @enum {string}
+             */
+            state: "stored" | "none" | "hidden" | "expired";
+            /** @description The text. It is untrusted; show it as text and never as markup. */
+            text?: string;
+            /**
+             * Format: int64
+             * @description The size before Continua cut it
+             */
+            original_bytes?: number;
+            /** @description True when the middle or the end was cut. A long result keeps its start and its end,
+             *     with a line between them that says how much is missing.
+             *      */
+            cut?: boolean;
+            /** @description How many secrets were replaced before the text was stored */
+            masked?: number;
+        };
+        CodingStepText: {
+            input: components["schemas"]["CodingText"];
+            output: components["schemas"]["CodingText"];
+        };
+        /** @description One problem that came back in the same repository, with the same agent and the same
+         *     check, and one change that can stop it.
+         *      */
+        CodingFinding: {
+            id: string;
+            /** @enum {string} */
+            kind: "unmarked_failures";
+            /** @description True while it is not proven that the change helps */
+            trial: boolean;
+            agent: components["schemas"]["CodingAgentId"];
+            repository: components["schemas"]["CodingRepository"];
+            /** @description The check, as in `CodingCheck.tool` */
+            check: string;
+            /** @description How many runs of the check failed, by their output */
+            failed: number;
+            /** @description How many of them have no error mark in the log */
+            unmarked: number;
+            /** @description How many of the unmarked ones write into a pipe */
+            feeds_pipe: number;
+            session_count: number;
+            /** Format: date-time */
+            first_seen_at: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            change: components["schemas"]["CodingChange"];
+            decision: components["schemas"]["CodingDecision"];
+            comparison?: components["schemas"]["CodingComparison"];
+        };
+        CodingChange: {
+            /** @description The exact text for the user to copy */
+            text: string;
+            /** @description The file of the repository where it belongs, such as `CLAUDE.md` */
+            put_in: string;
+        };
+        CodingDecision: {
+            /** @enum {string} */
+            state: "open" | "applied" | "rejected";
+            /** @description Why the user rejected the finding */
+            reason?: string;
+            /** Format: date-time */
+            decided_at?: string;
+        };
+        CodingDecisionRequest: {
+            /** @enum {string} */
+            state: "open" | "applied" | "rejected";
+            /** @description Needed for `rejected` */
+            reason?: string;
+        };
+        /** @description The check before and after the user applied the change, for the same repository, agent,
+         *     check and detector version
+         *      */
+        CodingComparison: {
+            /**
+             * @description `still_measuring`: under 20 failed checks since the change, and none without a mark.
+             *     `seen_again`: at least one failed check since the change has no mark. `not_seen`: 20
+             *     or more failed checks since the change, and all have a mark. `cannot_compare`: the
+             *     reader understood a clearly different part of the checks on the two sides.
+             *
+             * @enum {string}
+             */
+            result: "still_measuring" | "seen_again" | "not_seen" | "cannot_compare";
+            before: components["schemas"]["CodingCheckCount"];
+            after: components["schemas"]["CodingCheckCount"];
+        };
+        CodingCheckCount: {
+            failed: number;
+            unmarked: number;
+            /** @description Runs of the check whose output shows whether they passed */
+            understood: number;
+            /** @description Runs whose output does not decide it */
+            unknown: number;
+        };
+        CodingFindingList: {
+            findings: components["schemas"]["CodingFinding"][];
+        };
+        CodingFindingDetail: {
+            finding: components["schemas"]["CodingFinding"];
+            cases: components["schemas"]["CodingFindingCase"][];
+            case_total: number;
+        };
+        CodingFindingCase: {
+            step: components["schemas"]["CodingStepRef"];
+            session_title?: string;
+            /** Format: date-time */
+            at: string;
+            /** @description Absent when text is hidden */
+            command?: string;
+            /** @description The line of the output that shows the failure. Absent when text is hidden. */
+            evidence?: string;
+            feeds_pipe: boolean;
+            /** @description True when it ran after the user applied the change */
+            after_change: boolean;
+        };
+        CodingExtensionList: {
+            extensions: components["schemas"]["CodingExtension"][];
+            /** @description How many sessions the filters match, so a count has a whole */
+            session_count: number;
+        };
+        CodingExtension: {
+            /** @enum {string} */
+            kind: "skill" | "mcp_server";
+            name: string;
+            /** @description In how many sessions the agent could use it */
+            listed_sessions: number;
+            used_sessions: number;
+            /** @description How many calls */
+            uses: number;
+            /**
+             * Format: date-time
+             * @description Absent when no use was seen
+             */
+            last_used_at?: string;
+            used_by: components["schemas"]["CodingExtensionUse"][];
+            /** @description For an MCP server, the tools that were called, the most used first */
+            tools?: components["schemas"]["CodingFacetValue"][];
+        };
+        CodingExtensionUse: {
+            agent: components["schemas"]["CodingAgentId"];
+            model?: string;
+            uses: number;
+        };
+        CodingHealth: {
+            agents: components["schemas"]["CodingAgentHealth"][];
+            /** Format: date-time */
+            last_read_at?: string;
+        };
+        CodingAgentHealth: {
+            agent: components["schemas"]["CodingAgentId"];
+            /** Format: int64 */
+            records: number;
+            /** Format: int64 */
+            known_records: number;
+            files_read: number;
+            /** @description Files that could not be opened or read to the end */
+            files_failed: number;
+            versions: components["schemas"]["CodingAgentVersion"][];
+            /** @description What the reader did not know, the most frequent first */
+            unknown: components["schemas"]["CodingUnknown"][];
+        };
+        CodingAgentVersion: {
+            version: string;
+            /** @description Whether the reader was checked with this version */
+            checked: boolean;
+            session_count: number;
+        };
+        CodingUnknown: {
+            /** @enum {string} */
+            level: "record_type" | "subtype" | "block_type" | "missing_field";
+            /** @description The name of the type or field, when it is on the reader's own list of names. Any
+             *     other name shows as `unknown key`, because it can hold private text.
+             *      */
+            name: string;
+            count: number;
+            /** @description The oldest agent version that had it */
+            first_version?: string;
+        };
     };
     responses: {
         /** @description Server-sent events. Each one has its type in `event` and an `AIRunEvent` in `data`.
@@ -5190,6 +6050,40 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Continua has no such session, step, request or finding */
+        CodingNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The user has not let Continua read the session histories, with code
+         *     `coding_consent_needed`. Only `GET /api/coding/status`, `POST /api/coding/consent`
+         *     and `DELETE /api/coding/data` work before that.
+         *      */
+        CodingNoConsent: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description This server cannot answer. Code `coding_unavailable` means that it stores its data in
+         *     Postgres (`DATABASE_URL` is set), and the coding agents section needs the SQLite
+         *     store; only `GET /api/coding/status` answers there. Code `not_implemented` means
+         *     that the endpoint is in the contract and not built yet.
+         *      */
+        CodingNotImplemented: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
     };
     parameters: {
         /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
@@ -5208,6 +6102,10 @@ export interface components {
         ExecutorId: string;
         /** @description The MCP server name */
         ServerName: string;
+        /** @description The session id, from `CodingSession.id` */
+        CodingSessionId: string;
+        /** @description The finding id */
+        CodingFindingId: string;
     };
     requestBodies: never;
     headers: never;
@@ -9161,6 +10059,431 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["AIRemoteChange"];
             404: components["responses"]["AINotFound"];
+        };
+    };
+    getCodingStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state of the section */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    giveCodingConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingConsentRequest"];
+            };
+        };
+        responses: {
+            /** @description The state of the section after the consent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingStatus"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    updateCodingSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The state of the section after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingStatus"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    deleteCodingData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Nothing of the section is stored any more */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingSessions: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of this agent */
+                agent?: components["schemas"]["CodingAgentId"];
+                /** @description Only the sessions of this repository, by `CodingRepository.id` */
+                repository?: string;
+                /** @description Only the sessions that have this fact, whether or not it is their first one */
+                fact?: components["schemas"]["CodingFactKind"];
+                /** @description Only the sessions with activity at or after this time */
+                since?: string;
+                /** @description Only the sessions whose title, repository, branch or id contains this text; case does not matter */
+                q?: string;
+                /** @description `last_activity` puts the newest activity first; the others put the largest value
+                 *     first. Equal values are in the order of `last_activity`, then of `id`.
+                 *      */
+                sort?: "last_activity" | "length" | "output_tokens" | "longest_wait";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingSessionList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The session id, from `CodingSession.id` */
+                id: components["parameters"]["CodingSessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingSessionDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    deleteCodingSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The session id, from `CodingSession.id` */
+                id: components["parameters"]["CodingSessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session is deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingSteps: {
+        parameters: {
+            query?: {
+                /** @description The steps of this subagent, by `CodingSubagent.id` */
+                subagent_id?: string;
+                /** @description Only the steps of this request, by `CodingRequest.id` */
+                request_id?: string;
+                /** @description Only the steps with this problem: `unmarked_failure` is a check whose output shows
+                 *     a failure while the log has no error mark, `error` is a result that the log marks
+                 *     as an error, `blocked` is a call that was denied or that a hook stopped, and
+                 *     `long_wait` is a step of 5 minutes or more.
+                 *      */
+                only?: "unmarked_failure" | "error" | "blocked" | "long_wait";
+                /** @description Only the steps with a larger `seq` */
+                after?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The session id, from `CodingSession.id` */
+                id: components["parameters"]["CodingSessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of steps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingStepList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingStepText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The step id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The text of the step */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingStepText"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingRequestText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The prompt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingText"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingFindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The findings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingFindingList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingFinding: {
+        parameters: {
+            query?: {
+                /** @description How many cases to return, the newest first */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The finding id */
+                id: components["parameters"]["CodingFindingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The finding */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingFindingDetail"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    decideCodingFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The finding id */
+                id: components["parameters"]["CodingFindingId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description The finding after the decision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingFinding"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingExtensions: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of this agent */
+                agent?: components["schemas"]["CodingAgentId"];
+                /** @description Only the sessions of this repository, by `CodingRepository.id` */
+                repository?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skills and servers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingExtensionList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The health of the reader */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingHealth"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
         };
     };
 }
