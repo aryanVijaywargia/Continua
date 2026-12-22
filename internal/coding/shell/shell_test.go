@@ -134,6 +134,13 @@ func TestCheck_Structure(t *testing.T) {
 		"echo of another":      {"go test ./... | tail -3; test -z \"$x\" || echo FAIL", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed, FeedsPipe: true}},
 		"echo of two others":   {"go test ./... | tail -3; test -f x && echo PASS || echo FAIL", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed, FeedsPipe: true}},
 		"echo in a group":      {"(go test ./...; echo FAIL) | tail -3", Result{Output: goPassed + "\nFAIL"}, &Check{Verdict: Passed, FeedsPipe: true}},
+		"has to fail":          {"go test ./... 2>&1 | tail; test ${PIPESTATUS[0]} -ne 0", Result{Output: goFailed}, &Check{Verdict: Unknown, FeedsPipe: true}},
+		"has to fail with 1":   {"go test ./...; [ $? = 1 ]", Result{Output: goFailed}, &Check{Verdict: Unknown}},
+		"must not pass":        {"! go test ./...", Result{Output: goFailed}, &Check{Verdict: Unknown}},
+		"must not pass, piped": {"! go test ./... | tail -3", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"has to pass":          {"go test ./... 2>&1 | tail; test ${PIPESTATUS[0]} -eq 0", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"has to fail, then ls": {"go test ./... | tail; test $? -ne 0; ls", Result{Output: goFailed}, &Check{Verdict: Failed, FeedsPipe: true}},
+		"says that it failed":  {"go test ./... > /dev/stdout; [ $? -ne 0 ] && echo bad", Result{Output: goFailed + "\nbad"}, &Check{Verdict: Failed}},
 		"echo of its code":     {"go test ./... > /dev/null; if [ $? -ne 0 ]; then echo FAIL; fi", Result{Output: "FAIL"}, &Check{Verdict: Failed}},
 		"echo of its else":     {"if go test ./... > /dev/null; then echo PASS; else echo FAIL; fi", Result{Output: "FAIL"}, &Check{Verdict: Failed}},
 		"echo of its not":      {"if ! go test ./... > /dev/null; then echo FAIL; fi", Result{Output: "FAIL"}, &Check{Verdict: Failed}},
@@ -186,6 +193,33 @@ func TestCheck_Structure(t *testing.T) {
 
 // Agents put a check in one line with other commands. The output counts as that of the check
 // when the others cannot print something like it.
+// A line can prove that a check finds a fault. Then its failure is no news.
+func TestCheck_HasToFail(t *testing.T) {
+	for line, want := range map[string]Verdict{
+		"go test ./...; [[ $? -ne 0 ]]":                                      Unknown,
+		"go test ./... | tail; [[ ${PIPESTATUS[0]} -ne 0 ]]":                 Unknown,
+		"go test ./...; (( $? != 0 ))":                                       Unknown,
+		"go test ./...; test $? -ge 1":                                       Unknown,
+		"go test ./...; test \"$?\" -eq 01":                                  Unknown,
+		"go test ./...; rc=$?; echo \"exit $rc\"; test $rc -ne 0":            Unknown,
+		"go test ./... | tail; rc=${PIPESTATUS[0]}; git stash pop; ((rc>0))": Unknown,
+		"set -e; ! go test ./...; ls":                                        Unknown,
+		"go test ./...; false; test $? -ne 0":                                Failed,
+		"go test ./...; rc=$?; false; rc=$?; test $rc -ne 0":                 Failed,
+		"go test ./...; test $? -eq 0":                                       Failed,
+		"go test ./...; [[ $? -ne 0 ]]; ls":                                  Failed,
+		"go test ./...; [[ $? -ne 0 ]] && echo bad":                          Failed,
+		"go test ./...; [[ $? -eq 0 ]] || echo bad":                          Failed,
+		"go test ./...; test $n -ne 0":                                       Failed,
+		"go test ./...; (( n != 0 ))":                                        Failed,
+		"test $? -ne 0; go test ./... | tail":                                Failed,
+	} {
+		check := Parse(line).Check(Result{Output: goFailed})
+		require.NotNil(t, check, line)
+		assert.Equal(t, want, check.Verdict, line)
+	}
+}
+
 func TestCheck_OtherCommandsOfTheLine(t *testing.T) {
 	for line, want := range map[string]Verdict{
 		"sed -i 's/a/b/' row.go && go test ./... | tail":                                                  Failed,

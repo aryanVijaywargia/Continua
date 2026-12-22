@@ -126,6 +126,7 @@ WHERE sources.session IN (sqlc.slice(sessions));
 
 -- name: ListSteps :many
 SELECT sqlc.embed(step_details),
+       (SELECT steps.cost_nanos FROM steps WHERE steps.source = step_details.source AND steps.seq = step_details.seq) AS cost_nanos,
        owner_session.public_id AS owner,
        CAST(coalesce((SELECT started.subagent_id FROM sources AS started
         WHERE started.session = sources.session AND started.id <> sources.id AND started.started_by = step_details.source_id

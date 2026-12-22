@@ -8,6 +8,7 @@ package shell
 
 import (
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -37,6 +38,8 @@ type Command struct {
 	readsPipe bool
 	// decides is true when the shell returns an error if this command fails.
 	decides bool
+	// hasToFail is true when the shell returns an error if this command does not fail.
+	hasToFail bool
 	// background is true when the shell does not wait for the command.
 	background bool
 	// after is the last condition under which the command runs, or nil.
@@ -72,7 +75,7 @@ type Line struct {
 
 // Parse reads a line.
 func Parse(line string) *Line {
-	p := parser{printer: syntax.NewPrinter()}
+	p := parser{printer: syntax.NewPrinter(), codes: map[string]int{}}
 	if len(line) <= maxLine {
 		p.script(line, place{decides: true}, false)
 	}
@@ -84,13 +87,17 @@ type parser struct {
 	commands  []Command
 	pipelines int
 	depth     int
+	// codes has the pipelines whose result is in a variable.
+	codes map[string]int
 }
 
 // place is where a statement is in its line.
 type place struct {
-	decides, background, feedsPipe, readsPipe, repeats, hidesErrors bool
-	pipeline                                                        int
-	after                                                           *condition
+	decides, hasToFail, background, feedsPipe, readsPipe, repeats, hidesErrors bool
+	// guards is true on the left of `&&` and `||`.
+	guards   bool
+	pipeline int
+	after    *condition
 	// writesTo is the file that gets the output of a group.
 	writesTo string
 	// input is the here-document that the statement reads, and readsFrom the file.
@@ -123,8 +130,11 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 	if stmt.Background {
 		at.background, at.decides = true, false
 	}
+	if at.decides && !stmt.Negated && !at.guards {
+		p.expectFailure(stmt.Cmd)
+	}
 	if stmt.Negated {
-		at.decides = false
+		at.hasToFail, at.decides = at.decides, false
 	}
 	if at.pipeline == 0 {
 		p.pipelines++
@@ -177,10 +187,12 @@ func (p *parser) binary(cmd *syntax.BinaryCmd, at place, set *options) {
 	isPipe := cmd.Op == syntax.Pipe || cmd.Op == syntax.PipeAll
 	if isPipe {
 		left.feedsPipe, left.decides = true, at.decides && set.pipefail
+		left.hasToFail = at.hasToFail && set.pipefail
 		right.readsPipe = true
 	} else {
 		left.decides = at.decides && cmd.Op != syntax.OrStmt
 		left.pipeline, right.pipeline = p.splitPipeline(at)
+		left.guards = true
 	}
 	first := len(p.commands)
 	p.statement(cmd.X, left, set)
@@ -219,7 +231,61 @@ func (p *parser) branches(cmd *syntax.IfClause, at place, set *options) {
 	}
 }
 
+// codeOf is an exit code: that of the last command, or a variable. A failureTest is true only
+// when that code says that something failed.
+var (
+	codeOf      = regexp.MustCompile(`^"?\$\{?(\?|\w+)(?:\[\w+\])?\}?"?$`)
+	failureTest = regexp.MustCompile(`^(?:test|\[|\[\[|\(\() ?("?\$?\{?(?:\?|\w+)(?:\[\w+\])?\}?"?) (?:(?:-ne|-gt|!=|>) 0+|(?:-eq|-ge|=|==|>=) 0*[1-9]\d*) ?(?:\]|\]\]|\)\))?$`)
+)
+
+// pipelineOf returns the pipeline that an exit code is from, or 0.
+func (p *parser) pipelineOf(code string) int {
+	name := codeOf.FindStringSubmatch(code)
+	switch {
+	case name == nil || len(p.commands) == 0:
+		return 0
+	case name[1] == "?" || strings.EqualFold(name[1], "PIPESTATUS"):
+		return p.commands[len(p.commands)-1].pipeline
+	default:
+		return p.codes[name[1]]
+	}
+}
+
+// expectFailure notes the commands that have to fail for this last statement to go well, as in
+// a proof that a test finds a bug.
+func (p *parser) expectFailure(cmd syntax.Command) {
+	switch cmd := cmd.(type) {
+	case *syntax.TestClause, *syntax.ArithmCmd:
+	case *syntax.CallExpr:
+		if len(cmd.Args) == 0 {
+			return
+		}
+	default:
+		return
+	}
+	var text strings.Builder
+	_ = p.printer.Print(&text, cmd)
+	test := failureTest.FindStringSubmatch(text.String())
+	if test == nil {
+		return
+	}
+	code := test[1]
+	if !strings.Contains(code, "$") {
+		code = "$" + code // In `(( ))` a variable needs no dollar.
+	}
+	if pipeline := p.pipelineOf(code); pipeline != 0 {
+		for i := range p.commands {
+			p.commands[i].hasToFail = p.commands[i].hasToFail || p.commands[i].pipeline == pipeline
+		}
+	}
+}
+
 func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
+	for _, assign := range call.Assigns {
+		if len(call.Args) == 0 && assign.Name != nil && assign.Value != nil {
+			p.codes[assign.Name.Value] = p.pipelineOf(p.word(assign.Value))
+		}
+	}
 	words := make([]string, 0, len(call.Args))
 	for _, word := range call.Args {
 		words = append(words, p.word(word))
@@ -246,6 +312,7 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 		feedsPipe:   at.feedsPipe && !set.pipefail,
 		readsPipe:   at.readsPipe,
 		decides:     at.decides,
+		hasToFail:   at.hasToFail,
 		background:  at.background,
 		after:       at.after,
 		repeats:     at.repeats,
@@ -398,6 +465,25 @@ func (l *Line) Main() *Command {
 		return &l.Commands[0]
 	}
 	return nil
+}
+
+// Reading returns the commands whose whole pipeline changes nothing.
+func (l *Line) Reading() []Command {
+	changes := map[int]bool{}
+	for i := range l.Commands {
+		if c := &l.Commands[i]; !c.prepares() && !c.readsOnly() {
+			changes[c.pipeline] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(l.Commands), func(c Command) bool { return changes[c.pipeline] })
+}
+
+// Changes is true when a command of the line writes this file, or names it and does more than
+// read.
+func (l *Line) Changes(file string) bool {
+	return slices.ContainsFunc(l.Commands, func(c Command) bool {
+		return c.writesTo == file || !c.prepares() && !c.readsOnly() && slices.Contains(c.Args, file)
+	})
 }
 
 // ReadsOnly is true when no command of the line changes anything.

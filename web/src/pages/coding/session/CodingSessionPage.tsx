@@ -17,7 +17,7 @@ import { isTypingTarget } from '../../traces/keyboard';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { useCodingRequestText, useCodingSession, useDeleteCodingSession } from '../queries';
 import { LiveMark } from '../SessionsTable';
-import { AGENT_NAMES, plural, uncheckedText, UNTITLED_SESSION } from '../words';
+import { AGENT_NAMES, plural, sessionCost, uncheckedText, UNTITLED_SESSION } from '../words';
 import { SearchBox } from '../SearchBox';
 import { findPlace } from './findPlace';
 import { FoundText } from './FoundText';
@@ -30,6 +30,7 @@ import { StepInspector } from './StepInspector';
 import { StepLane, SubagentSteps } from './StepLane';
 
 const WIDE = '(min-width: 1024px)';
+const PRICE_DAY = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' });
 // How many subagents without a start the page shows at first. A session can have hundreds.
 const firstOrphans = 20;
 
@@ -322,6 +323,8 @@ function Sheet({ children }: { children: ReactNode }) {
 }
 
 function SessionHeader({ detail: { session } }: { detail: CodingSessionDetail }) {
+  const cost = session.estimated_cost;
+  const costOfAll = sessionCost(session);
   const navigate = useNavigate();
   const [deleting, setDeleting] = useState(false);
   const deletion = useDeleteCodingSession();
@@ -363,6 +366,7 @@ function SessionHeader({ detail: { session } }: { detail: CodingSessionDetail })
           },
           { label: 'Cache read', value: formatTokens(session.tokens.cache_read) },
           { label: 'Output', value: formatTokens(session.tokens.output) },
+          ...(costOfAll ? [{ label: 'Estimated cost', value: costOfAll }] : []),
           { label: 'Steps', value: session.step_count },
           ...(session.subagent_count > 0
             ? [{ label: 'Subagents', value: session.subagent_count }]
@@ -372,7 +376,11 @@ function SessionHeader({ detail: { session } }: { detail: CodingSessionDetail })
       />
       <p className="m-0 max-w-prose text-xs text-fg-3">
         The tokens are those of the answers in the files of this session. The total that{' '}
-        {AGENT_NAMES[session.agent]} shows can be higher.
+        {AGENT_NAMES[session.agent]} shows can be higher.{' '}
+        {cost
+          ? `The cost is an estimate at the list prices of the API on ${PRICE_DAY.format(new Date(cost.prices_from))}. A subscription does not charge per token.`
+          : null}
+        {cost?.partial ? ' It leaves out the answers of models without a known price.' : null}
       </p>
       {deleting ? (
         <ConfirmDialog

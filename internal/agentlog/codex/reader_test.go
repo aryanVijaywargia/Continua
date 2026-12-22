@@ -232,7 +232,7 @@ func TestReader_Tokens(t *testing.T) {
 	}
 	record := func(n int, id string) string {
 		return line(n, "token_usage_record", fmt.Sprintf(
-			`{"response_id":%q,"model":"m2","usage":{"input_tokens":100,"cached_input_tokens":60,"cache_write_input_tokens":30,"output_tokens":5}}`, id))
+			`{"response_id":%q,"model":"gpt-6.2-sol","usage":{"input_tokens":100,"cached_input_tokens":60,"cache_write_input_tokens":30,"output_tokens":5}}`, id))
 	}
 	sum := func(batch *agentlog.Batch) (steps int, tokens agentlog.Tokens) {
 		for i := range batch.Steps {
@@ -248,11 +248,20 @@ func TestReader_Tokens(t *testing.T) {
 	steps, tokens := sum(readLines(t, mainFile, meta(""), user(0, "go"), calls(1, "x", "{}"), count(1, 100, 30), returns(2, 1, "x"), count(2, 100, 30), calls(3, "x", "{}"), count(3, 200, 40)))
 	assert.Equal(t, 2, steps)
 	assert.Equal(t, agentlog.Tokens{Input: 50, Output: 10}, tokens)
+	// A late copy of a turn of the source has a total of that one.
+	const fork, old, own = "019a0000-0000-7000-8000-000000000000", "01990000-0000-7000-8000-000000000000", "019b0000-0000-7000-8000-000000000000"
+	turn := func(id string) string {
+		return line(1, "event_msg", `{"type":"task_started","turn_id":"`+id+`"}`)
+	}
+	steps, tokens = sum(readLines(t, mainFile, line(0, "session_meta", `{"id":"`+fork+`","forked_from_id":"x"}`), turn(old), count(0, 90, 90),
+		turn(own), user(1, "go"), calls(1, "x", "{}"), count(1, 90, 90), count(1, 120, 30), turn(old), count(1, 70, 70), turn(own), count(1, 120, 30)))
+	assert.Equal(t, 1, steps)
+	assert.Equal(t, agentlog.Tokens{Input: 20, Output: 5}, tokens)
 	// With a record for each answer, the counts say nothing new.
 	batch := readLines(t, mainFile, meta(""), user(0, "go"), calls(1, "x", "{}"), record(1, "r1"), count(1, 100, 30), record(2, "r2"), count(2, 200, 40))
 	require.Len(t, batch.Steps, 3)
 	assert.Equal(t, agentlog.Tokens{Input: 10, CacheWrite: 30, CacheRead: 60, Output: 5}, batch.Steps[0].Tokens)
-	assert.Equal(t, []string{"m2", "answer:r2"}, []string{batch.Steps[2].Name, batch.Steps[2].SourceID}, "an answer with only reasoning")
+	assert.Equal(t, []string{"gpt-6.2-sol", "answer:r2"}, []string{batch.Steps[2].Name, batch.Steps[2].SourceID}, "an answer with only reasoning")
 }
 
 func TestReader_ForksHaveCopies(t *testing.T) {
@@ -265,11 +274,66 @@ func TestReader_ForksHaveCopies(t *testing.T) {
 	lines := append([]string{first}, turn("01990000-0000-7000-8000-000000000000", "old")...)
 	batch := readLines(t, mainFile, append(lines, turn("019b0000-0000-7000-8000-000000000000", "new")...)...)
 	assert.Equal(t, []string{"new"}, textsWith(batch, agentlog.Prompt))
-	// The records after a mark of the version count as its own, also with an old id.
+	// A large source takes longer to copy. Its turns say more than the time.
+	lines = append([]string{first}, turn("01990000-0000-7000-8000-000000000000", "old")...)
+	batch = readLines(t, mainFile, append(lines, line(2, "event_msg", `{"type":"user_message","message":"late copy"}`))...)
+	assert.Empty(t, textsWith(batch, agentlog.Prompt))
+	// The records after a mark of the version count as its own.
 	ordinal := func(n int, record string) string { return fmt.Sprintf(`{"ordinal":%d,%s`, n, record[1:]) }
 	batch = readLines(t, mainFile, ordinal(0, line(1, "session_meta", `{"id":"`+own+`","forked_from_id":"x","subagent_history_start_ordinal":2}`)),
 		ordinal(1, user(1, "old")), ordinal(2, user(2, "new")))
 	assert.Equal(t, []string{"new"}, textsWith(batch, agentlog.Prompt))
+}
+
+// A subagent can have a mark that is behind all its records. Then the ids of the turns decide,
+// and a late record of an old turn is still a copy.
+func TestReader_SubagentWithALateMark(t *testing.T) {
+	t.Parallel()
+	const own, old, new = "019a0000-0000-7000-8000-000000000000", "01990000-0000-7000-8000-000000000000", "019b0000-0000-7000-8000-000000000000"
+	var lines []string
+	add := func(n int, kind, payload string) {
+		lines = append(lines, fmt.Sprintf(`{"ordinal":%d,%s`, len(lines), line(n, kind, payload)[1:]))
+	}
+	turn := func(n int, id string) { add(n, "event_msg", `{"type":"task_started","turn_id":"`+id+`"}`) }
+	command := func(n int, turn, id string) {
+		add(n, "event_msg", `{"type":"item_completed","turn_id":"`+turn+`","item":{"type":"CommandExecution","id":"`+id+`","command":["bash","-lc","ls"],"status":"completed","exit_code":0,"aggregated_output":"a"}}`)
+	}
+	call := func(n int, id string) {
+		add(n, "response_item", `{"type":"function_call","call_id":"`+id+`","name":"look","arguments":"{}"}`)
+	}
+	callOf := func(n int, turn, id string) {
+		add(n, "response_item", `{"type":"function_call","call_id":"`+id+`","name":"look","arguments":"{}","internal_chat_message_metadata_passthrough":{"turn_id":"`+turn+`"}}`)
+	}
+	add(1, "session_meta", `{"id":"`+own+`","timestamp":"2026-03-14T09:01:00Z","forked_from_id":"x","parent_thread_id":"x","subagent_history_start_ordinal":12}`)
+	turn(1, old)
+	call(1, "copied")
+	command(1, old, "exec-1")
+	// Copying took long, so the time says nothing.
+	call(2, "copied-late")
+	turn(3, new)
+	call(3, "own")
+	command(3, old, "exec-2")
+	add(3, "turn_context", `{"turn_id":"`+old+`"}`)
+	callOf(3, old, "copied-too")
+	command(3, new, "exec-3")
+	call(3, "own-too")
+	command(3, old, "exec-4") // After the mark.
+
+	source := &agentlog.Source{Agent: agentlog.Codex, Key: "k2", MainKey: "k", SessionID: "s", Subagent: &agentlog.Subagent{ID: own}}
+	batch := readLines(t, source, lines...)
+	ids := make([]string, len(batch.Steps))
+	for i := range batch.Steps {
+		ids[i] = batch.Steps[i].SourceID
+	}
+	assert.Equal(t, []string{"answer:own", "own", "exec-3", "own-too"}, ids)
+}
+
+func TestReader_PromptOfAProgram(t *testing.T) {
+	t.Parallel()
+	const prompt = "<task>\nLook at the lexer.\n</task>"
+	assert.Equal(t, []string{prompt}, textsWith(readLines(t, mainFile, meta(""), user(1, prompt)), agentlog.Prompt))
+	subagent := &agentlog.Source{Agent: agentlog.Codex, Key: "k2", MainKey: "k", SessionID: "s", Subagent: &agentlog.Subagent{ID: "t1"}}
+	assert.Empty(t, textsWith(readLines(t, subagent, meta(""), user(1, prompt)), agentlog.Prompt))
 }
 
 func TestReader_Skills(t *testing.T) {
@@ -293,6 +357,10 @@ func TestSkillsOf(t *testing.T) {
 		"sed -n '1,200p' '/s/skills/.system/pdf/SKILL.md'":                      {"pdf"},
 		"cat /s/skills/a/SKILL.md /s/skills/b/SKILL.md; head -5 README.md":      {"a", "b"},
 		"nl /s/skills/a/SKILL.md | head -50 && tail -5 $HOME/skills/b/SKILL.md": {"a", "b"},
+		"cat /s/skills/a/SKILL.md; npm test":                                    {"a"},
+		"mkdir x && bat /s/skills/a/SKILL.md":                                   {"a"},
+		"cat /s/skills/a/SKILL.md > /tmp/x; npm test":                           nil,
+		"cat /s/skills/a/SKILL.md | sh":                                         nil,
 		"ls /s/skills/pdf/SKILL.md":                                             nil,
 		"rg name /s/skills/pdf/SKILL.md":                                        nil,
 		"wc -l /s/skills/pdf/SKILL.md":                                          nil,
@@ -300,6 +368,8 @@ func TestSkillsOf(t *testing.T) {
 		"cat README.md # not /s/skills/pdf/SKILL.md":                            nil,
 		"sed -i s/a/b/ /s/skills/pdf/SKILL.md":                                  nil,
 		"cat /s/skills/pdf/SKILL.md.bak":                                        nil,
+		"cat > /s/skills/pdf/SKILL.md <<'E'\na\nE\ncat /s/skills/pdf/SKILL.md":  nil,
+		"sed -i s/a/b/ /s/skills/pdf/SKILL.md && cat /s/skills/pdf/SKILL.md":    nil,
 		"rm /s/skills/pdf/SKILL.md":                                             nil,
 	} {
 		assert.Equal(t, want, skillsOf(line), line)

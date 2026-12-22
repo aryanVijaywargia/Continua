@@ -5558,6 +5558,22 @@ export interface components {
             /** Format: int64 */
             output: number;
         };
+        /** @description What the tokens would cost at the list prices of the provider's API. It is an estimate:
+         *     the agent does not write a bill, and a subscription does not charge per token. It leaves
+         *     out what costs more or less for other reasons, such as a faster service of Codex, a region,
+         *     the fee of a web search, or a discount.
+         *      */
+        CodingCost: {
+            /** Format: double */
+            usd: number;
+            /** @description True when the model of some answers has no known price, so `usd` is too low */
+            partial: boolean;
+            /**
+             * Format: date
+             * @description The day of the prices. Older work has the same prices.
+             */
+            prices_from: string;
+        };
         /**
          * @description `unmarked_failures`: checks whose output shows a failure while the log has no error
          *     mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
@@ -5633,6 +5649,8 @@ export interface components {
              */
             longest_wait_ms?: number;
             tokens: components["schemas"]["CodingTokens"];
+            /** @description Absent when no model of the session has a known price */
+            estimated_cost?: components["schemas"]["CodingCost"];
             /** @description The prompts of the user */
             request_count: number;
             /** @description The steps of the main agent and its subagents */
@@ -5825,6 +5843,8 @@ export interface components {
             problem?: components["schemas"]["CodingProblemKind"];
             model?: string;
             tokens?: components["schemas"]["CodingTokens"];
+            /** @description Of an answer. Absent when its model has no known price, or when it is inherited. */
+            estimated_cost?: components["schemas"]["CodingCost"];
             /** @description The subagent that this call started */
             started_subagent_id?: string;
             /** @description True when the step is a copy from the session that this one continues */
@@ -10504,7 +10524,7 @@ export interface operations {
                 /** @description `last_activity` puts the newest activity first; the others put the largest value
                  *     first. Equal values are in the order of `last_activity`, then of `id`.
                  *      */
-                sort?: "last_activity" | "length" | "output_tokens" | "longest_wait";
+                sort?: "last_activity" | "length" | "output_tokens" | "longest_wait" | "estimated_cost";
                 limit?: number;
                 offset?: number;
             };

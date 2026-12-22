@@ -61,6 +61,10 @@ func TestHistory_Files(t *testing.T) {
 		}
 		return s
 	}
+	grandchild := func(source agentlog.Source) agentlog.Source {
+		source.Parents = []string{keyOf("child")}
+		return source
+	}
 	subagent := func(id string, about agentlog.Subagent) agentlog.Source {
 		about.ID = id
 		return agentlog.Source{Agent: agentlog.Codex, SessionID: "a", Key: keyOf(id), MainKey: keyOf("a"), Subagent: &about}
@@ -69,7 +73,7 @@ func TestHistory_Files(t *testing.T) {
 		"rollout-a-1.jsonl":        main("a", "a", ""),
 		"rollout-b-a.jsonl":        main("a", "rollout-b-a.jsonl", "a"),
 		"rollout-c-1.jsonl":        subagent("child", agentlog.Subagent{Name: "explorer", Task: "look around"}),
-		"rollout-d-1.jsonl":        subagent("grandchild", agentlog.Subagent{}),
+		"rollout-d-1.jsonl":        grandchild(subagent("grandchild", agentlog.Subagent{})),
 		"rollout-e-1.jsonl":        subagent("guard", agentlog.Subagent{Name: "guardian_review"}),
 		"rollout-f-1.jsonl":        main("fork", "fork", "a"),
 		"rollout-put-away-1.jsonl": main("away", "away", ""),

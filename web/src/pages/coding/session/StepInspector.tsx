@@ -7,7 +7,7 @@ import { DateTime } from '../../../components/ui/DateTime';
 import { formatBytes, formatDuration, formatTokens } from '../../../utils/format';
 import { CheckResult } from '../parts';
 import { useCodingFindings, useCodingSteps, useCodingStepText } from '../queries';
-import { findingPath, markText, plural, sessionPath } from '../words';
+import { costText, findingPath, markText, plural, sessionPath } from '../words';
 import { findInInput, findPlace } from './findPlace';
 import { FoundText } from './FoundText';
 import type { StepSelection } from './selection';
@@ -138,6 +138,7 @@ function StepBody({
           ['Output', formatTokens(tokens.output)] as const,
         ]
       : []),
+    ...(step.estimated_cost ? [['Est. cost', costText(step.estimated_cost)] as const] : []),
   ];
 
   return (

@@ -103,6 +103,7 @@ type Session struct {
 	// LongestCommand is nil for a session without a command that returned.
 	LongestCommand *time.Duration
 	Tokens         agentlog.Tokens
+	Cost           *Cost
 	Requests       int64
 	Steps          int64
 	Subagents      int64
@@ -122,6 +123,21 @@ type Session struct {
 // problems goes by it.
 func (s *Session) HasProblem() bool { return slices.ContainsFunc(problemFacts, s.has) }
 
+// Cost is an estimate at the list prices of the APIs.
+type Cost struct {
+	Dollars float64
+	// Partial is true when the model of some answers has no known price.
+	Partial bool
+}
+
+// costOf returns nil without an answer that has a known price.
+func costOf(nanos, unpriced int64) *Cost {
+	if nanos == 0 {
+		return nil
+	}
+	return &Cost{Dollars: float64(nanos) / 1e9, Partial: unpriced > 0}
+}
+
 // Sort is an order of the session list, as in the contract.
 type Sort string
 
@@ -131,6 +147,7 @@ const (
 	ByLength       Sort = "length"
 	ByOutputTokens Sort = "output_tokens"
 	ByLongestWait  Sort = "longest_wait"
+	ByCost         Sort = "estimated_cost"
 )
 
 // SessionQuery picks sessions. An empty field picks all.
@@ -269,6 +286,7 @@ func (db *DB) allSessions(ctx context.Context) ([]Session, error) {
 			Tokens: agentlog.Tokens{
 				Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,
 			},
+			Cost:     costOf(row.CostNanos, row.UnpricedAnswers),
 			Requests: row.RequestCount, Steps: row.StepCount, Subagents: rows[i].Subagents,
 			SourceMissing: rows[i].MainMissing == nil || *rows[i].MainMissing == 1,
 			row:           row,
@@ -364,6 +382,8 @@ func (s *Session) sortValue(by Sort) int64 {
 		return int64(s.Length)
 	case ByOutputTokens:
 		return s.Tokens.Output
+	case ByCost:
+		return s.row.CostNanos
 	case ByLongestWait:
 		if s.LongestCommand != nil {
 			return int64(*s.LongestCommand)

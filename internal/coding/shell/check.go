@@ -8,7 +8,7 @@ import (
 
 // CheckVersion changes when Check can give another answer for the same command. Counts of
 // two versions cannot be compared.
-const CheckVersion = 6
+const CheckVersion = 7
 
 // Verdict is what the output of a check shows.
 type Verdict string
@@ -267,6 +267,7 @@ func (l *Line) Check(result Result) *Check {
 	cut := result.Cut || cutOutput.MatchString(output)
 	main := l.Main()
 	var last, failed *Check
+	var failedBy *Command
 	for i := range l.Commands {
 		command := &l.Commands[i]
 		known, text := toolOf(command, l.withoutNumbered(command, output), linted)
@@ -283,13 +284,16 @@ func (l *Line) Check(result Result) *Check {
 			if failed != nil && failed.Tool == last.Tool {
 				last.FeedsPipe = last.FeedsPipe && failed.FeedsPipe
 			}
-			failed = last
+			failed, failedBy = last, command
 		} else if text = l.withoutSaid(i, text, true); known.passed != nil && known.passed.MatchString(text) && known.failure(text, linted) == "" && !cut &&
 			l.showsEnd(command) && !l.canHideFailure(command, text) && (!result.Marked || !l.decidesAlone(command)) {
 			last.Verdict = Passed
 		}
 	}
 	if failed != nil {
+		if !result.Marked && failedBy.hasToFail {
+			failed.Verdict, failed.Evidence = Unknown, ""
+		}
 		return failed
 	}
 	if last != nil && l.failedAlone(result) {
