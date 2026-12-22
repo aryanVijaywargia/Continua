@@ -88,7 +88,7 @@ func codingStepRef(ref *coding.StepRef) *CodingStepRef {
 func codingFact(fact *coding.Fact) CodingFact {
 	return CodingFact{
 		Kind: CodingFactKind(fact.Kind), Count: present(fact.Count), DurationMs: present(fact.Duration.Milliseconds()),
-		Label: present(fact.Label), Share: present(float32(fact.Share)), Step: codingStepRef(fact.Step),
+		Shown: present(CodingFactShown(fact.Shown)), Label: present(fact.Label), Share: present(float32(fact.Share)), Step: codingStepRef(fact.Step),
 	}
 }
 

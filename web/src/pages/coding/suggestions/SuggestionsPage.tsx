@@ -45,9 +45,10 @@ import { ScopeChip } from './ScopeChip';
 import { SavedContext, useOnSaved } from './saved';
 import { useDecidedClaims, useSuggestions, type Suggestion } from './useSuggestions';
 
-const KIND_CHIPS: Partial<Record<CodingFindingKind, { text: string; tone: ChipTone }>> = {
+const KIND_CHIPS: Partial<Record<CodingClaim['kind'], { text: string; tone: ChipTone }>> = {
   unmarked_failures: { text: 'A problem that comes back', tone: 'bad' },
   worked_instead: { text: 'A problem that comes back', tone: 'bad' },
+  said_passed: { text: 'A problem that comes back', tone: 'bad' },
   repeated: { text: 'Something you repeat', tone: 'accent' },
 };
 
@@ -147,7 +148,7 @@ function SuggestionItem({
 }) {
   const { claim, id, reasons, title } = suggestion;
   const [{ finding }] = reasons;
-  const chip = (finding && KIND_CHIPS[finding.kind]) ?? {
+  const chip = KIND_CHIPS[claim.kind] ?? {
     text: 'Worth a look',
     tone: 'look' as const,
   };

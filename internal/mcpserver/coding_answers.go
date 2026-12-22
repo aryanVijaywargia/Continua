@@ -459,7 +459,7 @@ func (a *overviewAnswer) shorten() bool {
 // focusKinds has the kinds of claims that each focus shows.
 var focusKinds = map[string][]string{
 	"problems": {
-		string(coding.FindingWorkedInstead), string(coding.FindingUnmarked), string(coding.HabitFailing),
+		string(coding.FindingWorkedInstead), string(coding.HabitSaidPassed), string(coding.FindingUnmarked), string(coding.HabitFailing),
 		string(coding.HabitFailingExtension), string(coding.HabitRefused), string(coding.FindingNotSeenAgain),
 	},
 	"cost":   {string(coding.HabitLargeOutput), string(coding.HabitCompactions), string(coding.HabitUnused)},
@@ -598,7 +598,7 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 		return nil, err
 	}
 	kinds := []string{
-		string(coding.FindingWorkedInstead), string(coding.FindingUnmarked), string(coding.HabitLargeOutput),
+		string(coding.FindingWorkedInstead), string(coding.HabitSaidPassed), string(coding.FindingUnmarked), string(coding.HabitLargeOutput),
 		string(coding.FindingRepeated), string(coding.HabitUnused),
 	}
 	if in.Kind != "" {

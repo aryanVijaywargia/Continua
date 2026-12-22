@@ -24,7 +24,7 @@ func sh(text, output string, mark agentlog.Mark) *agentlog.Command {
 	command.ErrorClass = string(line.ErrorClass(result))
 	if check := line.Check(result); check != nil {
 		command.CheckTool, command.CheckVerdict, command.Evidence, command.FeedsPipe = check.Tool, string(check.Verdict), check.Evidence, check.FeedsPipe
-		command.CheckByMain = check.ByMain
+		command.CheckByMain, command.RanNothing = check.ByMain, check.RanNothing
 	}
 	return command
 }

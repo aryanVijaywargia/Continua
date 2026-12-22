@@ -80,6 +80,7 @@ export function InShort({ overview }: { overview: CodingOverview }) {
 const IN_SENTENCE: Record<ProblemFact, string> = {
   ended_failing: 'ended on a check that still failed',
   failed_again: 'kept running a command that failed',
+  said_passed: 'said that the tests pass, and no test run showed it',
   unmarked_failures: 'got no error for a check that failed',
   blocked_calls: 'was stopped again and again',
 };

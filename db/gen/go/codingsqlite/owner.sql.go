@@ -698,9 +698,12 @@ SET started_at = coalesce(?1, (SELECT min(at) FROM messages WHERE messages.sessi
     failed_again = ?19,
     failed_again_source = ?20,
     failed_again_seq = ?21,
-    continued_from = ?22,
-    inherited_steps = ?23
-WHERE sessions.id = ?24
+    said_wrongly = ?22,
+    said_wrongly_source = ?23,
+    said_wrongly_seq = ?24,
+    continued_from = ?25,
+    inherited_steps = ?26
+WHERE sessions.id = ?27
 `
 
 type SetTotalsParams struct {
@@ -725,6 +728,9 @@ type SetTotalsParams struct {
 	FailedAgain          int64
 	FailedAgainSource    *int64
 	FailedAgainSeq       *int64
+	SaidWrongly          int64
+	SaidWronglySource    *int64
+	SaidWronglySeq       *int64
 	ContinuedFrom        *int64
 	InheritedSteps       int64
 	ID                   int64
@@ -755,6 +761,9 @@ func (q *Queries) SetTotals(ctx context.Context, arg SetTotalsParams) error {
 		arg.FailedAgain,
 		arg.FailedAgainSource,
 		arg.FailedAgainSeq,
+		arg.SaidWrongly,
+		arg.SaidWronglySource,
+		arg.SaidWronglySeq,
 		arg.ContinuedFrom,
 		arg.InheritedSteps,
 		arg.ID,

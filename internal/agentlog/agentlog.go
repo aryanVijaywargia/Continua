@@ -85,6 +85,9 @@ type Batch struct {
 	// Invoked has the skills that the agent says it has in use. It can have started them long
 	// before, also in a step that the history has.
 	Invoked []Invoked
+	// Elsewhere has the times at which something ran that no step shows: a command that the user
+	// ran in the prompt of the agent, or the work before a file that starts with a summary.
+	Elsewhere []time.Time
 
 	// Folder is where the agent worked, and Version the agent's version in the last record
 	// that has one. Both are "" when the part does not say.
@@ -199,7 +202,9 @@ type Command struct {
 	// CheckVersion is that of the code which found all this.
 	CheckTool, CheckVerdict, Evidence string
 	FeedsPipe, CheckByMain            bool
-	CheckVersion                      int
+	// RanNothing is true for a test run that ran no test.
+	RanNothing   bool
+	CheckVersion int
 }
 
 // ExtensionKind is the kind of an Extension, as in the contract.

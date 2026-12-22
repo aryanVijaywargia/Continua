@@ -175,6 +175,7 @@ const (
 	CodingClaimKindRefusedCommand      CodingClaimKind = "refused_command"
 	CodingClaimKindRepeated            CodingClaimKind = "repeated"
 	CodingClaimKindRepeatedCompactions CodingClaimKind = "repeated_compactions"
+	CodingClaimKindSaidPassed          CodingClaimKind = "said_passed"
 	CodingClaimKindUnmarkedFailures    CodingClaimKind = "unmarked_failures"
 	CodingClaimKindUnusedExtension     CodingClaimKind = "unused_extension"
 	CodingClaimKindWorkedInstead       CodingClaimKind = "worked_instead"
@@ -221,6 +222,13 @@ const (
 	Skill     CodingExtensionKind = "skill"
 )
 
+// Defines values for CodingFactShown.
+const (
+	CodingFactShownFailed  CodingFactShown = "failed"
+	CodingFactShownNoTests CodingFactShown = "no_tests"
+	CodingFactShownNotRun  CodingFactShown = "not_run"
+)
+
 // Defines values for CodingFactKind.
 const (
 	CodingFactKindBlockedCalls     CodingFactKind = "blocked_calls"
@@ -228,6 +236,7 @@ const (
 	CodingFactKindEndedFailing     CodingFactKind = "ended_failing"
 	CodingFactKindFailedAgain      CodingFactKind = "failed_again"
 	CodingFactKindLongWait         CodingFactKind = "long_wait"
+	CodingFactKindSaidPassed       CodingFactKind = "said_passed"
 	CodingFactKindSubagentOutput   CodingFactKind = "subagent_output"
 	CodingFactKindUnmarkedFailures CodingFactKind = "unmarked_failures"
 )
@@ -933,16 +942,16 @@ const (
 
 // Defines values for ListTracesParamsEngineRunStatus.
 const (
-	Cancelled      ListTracesParamsEngineRunStatus = "cancelled"
-	Completed      ListTracesParamsEngineRunStatus = "completed"
-	ContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
-	Failed         ListTracesParamsEngineRunStatus = "failed"
-	Quarantined    ListTracesParamsEngineRunStatus = "quarantined"
-	Queued         ListTracesParamsEngineRunStatus = "queued"
-	Running        ListTracesParamsEngineRunStatus = "running"
-	Suspended      ListTracesParamsEngineRunStatus = "suspended"
-	Terminated     ListTracesParamsEngineRunStatus = "terminated"
-	Waiting        ListTracesParamsEngineRunStatus = "waiting"
+	ListTracesParamsEngineRunStatusCancelled      ListTracesParamsEngineRunStatus = "cancelled"
+	ListTracesParamsEngineRunStatusCompleted      ListTracesParamsEngineRunStatus = "completed"
+	ListTracesParamsEngineRunStatusContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
+	ListTracesParamsEngineRunStatusFailed         ListTracesParamsEngineRunStatus = "failed"
+	ListTracesParamsEngineRunStatusQuarantined    ListTracesParamsEngineRunStatus = "quarantined"
+	ListTracesParamsEngineRunStatusQueued         ListTracesParamsEngineRunStatus = "queued"
+	ListTracesParamsEngineRunStatusRunning        ListTracesParamsEngineRunStatus = "running"
+	ListTracesParamsEngineRunStatusSuspended      ListTracesParamsEngineRunStatus = "suspended"
+	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
+	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
 
 // AICapabilities defines model for AICapabilities.
@@ -1787,6 +1796,7 @@ type CodingClaim struct {
 	//   that kind. The user can decide about it.
 	// - `failing_command`: a command fails in many of the sessions that run it, and the
 	//   histories show none that worked instead.
+	// - `said_passed`: the agent says that the tests pass, and the last test run does not show it.
 	// - `refused_command`: the user, a rule or a hook refused a command again and again.
 	// - `large_output`: the same call put a large result into the context again and again.
 	// - `repeated_compactions`: sessions filled their context more than one time.
@@ -1847,10 +1857,12 @@ type CodingClaimStillTrue string
 type CodingClaimCase struct {
 	At time.Time `json:"at"`
 
-	// Command The command, the call or the prompt. Private text.
+	// Command The command, the call, the prompt, or the sentence of the agent for `said_passed`.
+	// Private text.
 	Command *string `json:"command,omitempty"`
 
-	// Evidence The line of the output that shows the failure. Private text.
+	// Evidence The line of the output that shows the failure, or for `said_passed` what the last test
+	// run showed. Private text.
 	Evidence  *string `json:"evidence,omitempty"`
 	SessionId string  `json:"session_id"`
 
@@ -1884,6 +1896,7 @@ type CodingClaimExtensionKind string
 //		that kind. The user can decide about it.
 //	  - `failing_command`: a command fails in many of the sessions that run it, and the
 //	    histories show none that worked instead.
+//	  - `said_passed`: the agent says that the tests pass, and the last test run does not show it.
 //	  - `refused_command`: the user, a rule or a hook refused a command again and again.
 //	  - `large_output`: the same call put a large result into the context again and again.
 //	  - `repeated_compactions`: sessions filled their context more than one time.
@@ -2088,8 +2101,8 @@ type CodingFacetValue struct {
 
 // CodingFact defines model for CodingFact.
 type CodingFact struct {
-	// Count How many checks, failed runs of the command, blocked calls or compactions. Absent for
-	// the other kinds.
+	// Count How many checks, failed runs of the command, such answers, blocked calls or
+	// compactions. Absent for the other kinds.
 	Count *int `json:"count,omitempty"`
 
 	// DurationMs For `long_wait`, the length of the longest one
@@ -2099,6 +2112,9 @@ type CodingFact struct {
 	// no later run of it is without a known result.
 	// `failed_again`: one command failed 3 or more times in one request, with no success of it
 	// and nothing between them that can have changed a file.
+	// `said_passed`: at the end of a request the agent said that the tests pass, but the last
+	// test run before it had failed or ran no test, or no test ran. An answer about which
+	// nobody can say it does not count. Only sentences in English are found.
 	// `unmarked_failures`: checks whose output shows a failure while the log has no error
 	// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
 	// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
@@ -2113,14 +2129,25 @@ type CodingFact struct {
 	// Share For `subagent_output`, the subagents' part of the output tokens, from 0 to 1
 	Share *float32 `json:"share,omitempty"`
 
+	// Shown For `said_passed`, what the last test run before the first such answer showed: it
+	// failed, it ran no test, or there was none.
+	Shown *CodingFactShown `json:"shown,omitempty"`
+
 	// Step Where a step is, so a page can open its session at this step
 	Step *CodingStepRef `json:"step,omitempty"`
 }
+
+// CodingFactShown For `said_passed`, what the last test run before the first such answer showed: it
+// failed, it ran no test, or there was none.
+type CodingFactShown string
 
 // CodingFactKind `ended_failing`: the last check of a session that no agent works in any more failed, and
 // no later run of it is without a known result.
 // `failed_again`: one command failed 3 or more times in one request, with no success of it
 // and nothing between them that can have changed a file.
+// `said_passed`: at the end of a request the agent said that the tests pass, but the last
+// test run before it had failed or ran no test, or no test ran. An answer about which
+// nobody can say it does not count. Only sentences in English are found.
 // `unmarked_failures`: checks whose output shows a failure while the log has no error
 // mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
 // that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
@@ -2427,6 +2454,9 @@ type CodingProblemCount struct {
 	// no later run of it is without a known result.
 	// `failed_again`: one command failed 3 or more times in one request, with no success of it
 	// and nothing between them that can have changed a file.
+	// `said_passed`: at the end of a request the agent said that the tests pass, but the last
+	// test run before it had failed or ran no test, or no test ran. An answer about which
+	// nobody can say it does not count. Only sentences in English are found.
 	// `unmarked_failures`: checks whose output shows a failure while the log has no error
 	// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
 	// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
@@ -6020,8 +6050,8 @@ type ListCodingSessionsParams struct {
 	Fact *CodingFactKind `form:"fact,omitempty" json:"fact,omitempty"`
 
 	// Problem True keeps only the sessions with a problem: at least one fact of the kind
-	// `ended_failing`, `failed_again`, `unmarked_failures` or `blocked_calls`. A long wait or
-	// a compaction is none.
+	// `ended_failing`, `failed_again`, `said_passed`, `unmarked_failures` or `blocked_calls`.
+	// A long wait or a compaction is none.
 	Problem *bool `form:"problem,omitempty" json:"problem,omitempty"`
 
 	// Q Only the sessions that contain this text: in the title, the repository, the branch or

@@ -36,6 +36,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addProjectConsentStmt, err = db.PrepareContext(ctx, addProjectConsent); err != nil {
 		return nil, fmt.Errorf("error preparing query AddProjectConsent: %w", err)
 	}
+	if q.addSaidStmt, err = db.PrepareContext(ctx, addSaid); err != nil {
+		return nil, fmt.Errorf("error preparing query AddSaid: %w", err)
+	}
 	if q.addStepTitleStmt, err = db.PrepareContext(ctx, addStepTitle); err != nil {
 		return nil, fmt.Errorf("error preparing query AddStepTitle: %w", err)
 	}
@@ -44,6 +47,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.addVersionStmt, err = db.PrepareContext(ctx, addVersion); err != nil {
 		return nil, fmt.Errorf("error preparing query AddVersion: %w", err)
+	}
+	if q.addWorkElsewhereStmt, err = db.PrepareContext(ctx, addWorkElsewhere); err != nil {
+		return nil, fmt.Errorf("error preparing query AddWorkElsewhere: %w", err)
 	}
 	if q.answersToPriceStmt, err = db.PrepareContext(ctx, answersToPrice); err != nil {
 		return nil, fmt.Errorf("error preparing query AnswersToPrice: %w", err)
@@ -99,6 +105,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteRequestStmt, err = db.PrepareContext(ctx, deleteRequest); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteRequest: %w", err)
 	}
+	if q.deleteSaidStmt, err = db.PrepareContext(ctx, deleteSaid); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteSaid: %w", err)
+	}
 	if q.deleteSessionStmt, err = db.PrepareContext(ctx, deleteSession); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSession: %w", err)
 	}
@@ -128,6 +137,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deleteSourceVersionsStmt, err = db.PrepareContext(ctx, deleteSourceVersions); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSourceVersions: %w", err)
+	}
+	if q.deleteSourceWorkElsewhereStmt, err = db.PrepareContext(ctx, deleteSourceWorkElsewhere); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteSourceWorkElsewhere: %w", err)
 	}
 	if q.deleteTextStmt, err = db.PrepareContext(ctx, deleteText); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteText: %w", err)
@@ -161,6 +173,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.failedAgainWithoutTextStmt, err = db.PrepareContext(ctx, failedAgainWithoutText); err != nil {
 		return nil, fmt.Errorf("error preparing query FailedAgainWithoutText: %w", err)
+	}
+	if q.firstSaidWronglyStmt, err = db.PrepareContext(ctx, firstSaidWrongly); err != nil {
+		return nil, fmt.Errorf("error preparing query FirstSaidWrongly: %w", err)
 	}
 	if q.followsStmt, err = db.PrepareContext(ctx, follows); err != nil {
 		return nil, fmt.Errorf("error preparing query Follows: %w", err)
@@ -261,6 +276,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listBlocksStmt, err = db.PrepareContext(ctx, listBlocks); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBlocks: %w", err)
 	}
+	if q.listCallsForTestsStmt, err = db.PrepareContext(ctx, listCallsForTests); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCallsForTests: %w", err)
+	}
 	if q.listChangesStmt, err = db.PrepareContext(ctx, listChanges); err != nil {
 		return nil, fmt.Errorf("error preparing query ListChanges: %w", err)
 	}
@@ -297,6 +315,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listLargeOutputsStmt, err = db.PrepareContext(ctx, listLargeOutputs); err != nil {
 		return nil, fmt.Errorf("error preparing query ListLargeOutputs: %w", err)
 	}
+	if q.listLastAnswersStmt, err = db.PrepareContext(ctx, listLastAnswers); err != nil {
+		return nil, fmt.Errorf("error preparing query ListLastAnswers: %w", err)
+	}
 	if q.listLastCheckupsStmt, err = db.PrepareContext(ctx, listLastCheckups); err != nil {
 		return nil, fmt.Errorf("error preparing query ListLastCheckups: %w", err)
 	}
@@ -314,6 +335,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listProjectConsentsStmt, err = db.PrepareContext(ctx, listProjectConsents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListProjectConsents: %w", err)
+	}
+	if q.listPromptsForTestsStmt, err = db.PrepareContext(ctx, listPromptsForTests); err != nil {
+		return nil, fmt.Errorf("error preparing query ListPromptsForTests: %w", err)
 	}
 	if q.listRefusedCommandsStmt, err = db.PrepareContext(ctx, listRefusedCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRefusedCommands: %w", err)
@@ -335,6 +359,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listRunsWithStmt, err = db.PrepareContext(ctx, listRunsWith); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRunsWith: %w", err)
+	}
+	if q.listSaidStmt, err = db.PrepareContext(ctx, listSaid); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSaid: %w", err)
+	}
+	if q.listSaidOfSessionStmt, err = db.PrepareContext(ctx, listSaidOfSession); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSaidOfSession: %w", err)
 	}
 	if q.listSessionIDsStmt, err = db.PrepareContext(ctx, listSessionIDs); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionIDs: %w", err)
@@ -374,6 +404,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listVersionsStmt, err = db.PrepareContext(ctx, listVersions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListVersions: %w", err)
+	}
+	if q.listWorkElsewhereStmt, err = db.PrepareContext(ctx, listWorkElsewhere); err != nil {
+		return nil, fmt.Errorf("error preparing query ListWorkElsewhere: %w", err)
 	}
 	if q.listWrongOwnersStmt, err = db.PrepareContext(ctx, listWrongOwners); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWrongOwners: %w", err)
@@ -562,6 +595,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing addProjectConsentStmt: %w", cerr)
 		}
 	}
+	if q.addSaidStmt != nil {
+		if cerr := q.addSaidStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing addSaidStmt: %w", cerr)
+		}
+	}
 	if q.addStepTitleStmt != nil {
 		if cerr := q.addStepTitleStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addStepTitleStmt: %w", cerr)
@@ -575,6 +613,11 @@ func (q *Queries) Close() error {
 	if q.addVersionStmt != nil {
 		if cerr := q.addVersionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addVersionStmt: %w", cerr)
+		}
+	}
+	if q.addWorkElsewhereStmt != nil {
+		if cerr := q.addWorkElsewhereStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing addWorkElsewhereStmt: %w", cerr)
 		}
 	}
 	if q.answersToPriceStmt != nil {
@@ -667,6 +710,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteRequestStmt: %w", cerr)
 		}
 	}
+	if q.deleteSaidStmt != nil {
+		if cerr := q.deleteSaidStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteSaidStmt: %w", cerr)
+		}
+	}
 	if q.deleteSessionStmt != nil {
 		if cerr := q.deleteSessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteSessionStmt: %w", cerr)
@@ -715,6 +763,11 @@ func (q *Queries) Close() error {
 	if q.deleteSourceVersionsStmt != nil {
 		if cerr := q.deleteSourceVersionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteSourceVersionsStmt: %w", cerr)
+		}
+	}
+	if q.deleteSourceWorkElsewhereStmt != nil {
+		if cerr := q.deleteSourceWorkElsewhereStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteSourceWorkElsewhereStmt: %w", cerr)
 		}
 	}
 	if q.deleteTextStmt != nil {
@@ -770,6 +823,11 @@ func (q *Queries) Close() error {
 	if q.failedAgainWithoutTextStmt != nil {
 		if cerr := q.failedAgainWithoutTextStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing failedAgainWithoutTextStmt: %w", cerr)
+		}
+	}
+	if q.firstSaidWronglyStmt != nil {
+		if cerr := q.firstSaidWronglyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing firstSaidWronglyStmt: %w", cerr)
 		}
 	}
 	if q.followsStmt != nil {
@@ -937,6 +995,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listBlocksStmt: %w", cerr)
 		}
 	}
+	if q.listCallsForTestsStmt != nil {
+		if cerr := q.listCallsForTestsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCallsForTestsStmt: %w", cerr)
+		}
+	}
 	if q.listChangesStmt != nil {
 		if cerr := q.listChangesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listChangesStmt: %w", cerr)
@@ -997,6 +1060,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listLargeOutputsStmt: %w", cerr)
 		}
 	}
+	if q.listLastAnswersStmt != nil {
+		if cerr := q.listLastAnswersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listLastAnswersStmt: %w", cerr)
+		}
+	}
 	if q.listLastCheckupsStmt != nil {
 		if cerr := q.listLastCheckupsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listLastCheckupsStmt: %w", cerr)
@@ -1025,6 +1093,11 @@ func (q *Queries) Close() error {
 	if q.listProjectConsentsStmt != nil {
 		if cerr := q.listProjectConsentsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listProjectConsentsStmt: %w", cerr)
+		}
+	}
+	if q.listPromptsForTestsStmt != nil {
+		if cerr := q.listPromptsForTestsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listPromptsForTestsStmt: %w", cerr)
 		}
 	}
 	if q.listRefusedCommandsStmt != nil {
@@ -1060,6 +1133,16 @@ func (q *Queries) Close() error {
 	if q.listRunsWithStmt != nil {
 		if cerr := q.listRunsWithStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listRunsWithStmt: %w", cerr)
+		}
+	}
+	if q.listSaidStmt != nil {
+		if cerr := q.listSaidStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSaidStmt: %w", cerr)
+		}
+	}
+	if q.listSaidOfSessionStmt != nil {
+		if cerr := q.listSaidOfSessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSaidOfSessionStmt: %w", cerr)
 		}
 	}
 	if q.listSessionIDsStmt != nil {
@@ -1125,6 +1208,11 @@ func (q *Queries) Close() error {
 	if q.listVersionsStmt != nil {
 		if cerr := q.listVersionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listVersionsStmt: %w", cerr)
+		}
+	}
+	if q.listWorkElsewhereStmt != nil {
+		if cerr := q.listWorkElsewhereStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listWorkElsewhereStmt: %w", cerr)
 		}
 	}
 	if q.listWrongOwnersStmt != nil {
@@ -1434,355 +1522,377 @@ func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, ar
 }
 
 type Queries struct {
-	db                           DBTX
-	tx                           *sql.Tx
-	addCheckupStmt               *sql.Stmt
-	addConsentStmt               *sql.Stmt
-	addListedStmt                *sql.Stmt
-	addProjectConsentStmt        *sql.Stmt
-	addStepTitleStmt             *sql.Stmt
-	addUnknownStmt               *sql.Stmt
-	addVersionStmt               *sql.Stmt
-	answersToPriceStmt           *sql.Stmt
-	belongsElsewhereStmt         *sql.Stmt
-	clearSourceStmt              *sql.Stmt
-	clearSummariesOfSessionStmt  *sql.Stmt
-	clearUnusedRepositoriesStmt  *sql.Stmt
-	continuedFromStmt            *sql.Stmt
-	countInheritedStepsStmt      *sql.Stmt
-	countSessionsStmt            *sql.Stmt
-	countSourcesStmt             *sql.Stmt
-	countStepsStmt               *sql.Stmt
-	countUnmarkedFailuresStmt    *sql.Stmt
-	countVersionsStmt            *sql.Stmt
-	deleteConsentsStmt           *sql.Stmt
-	deleteMessageStmt            *sql.Stmt
-	deleteNeedlessConsentsStmt   *sql.Stmt
-	deleteProjectConsentStmt     *sql.Stmt
-	deleteProjectConsentsStmt    *sql.Stmt
-	deleteRequestStmt            *sql.Stmt
-	deleteSessionStmt            *sql.Stmt
-	deleteSourceStmt             *sql.Stmt
-	deleteSourceCommandsStmt     *sql.Stmt
-	deleteSourceListedStmt       *sql.Stmt
-	deleteSourceMessagesStmt     *sql.Stmt
-	deleteSourceRequestsStmt     *sql.Stmt
-	deleteSourceStepsStmt        *sql.Stmt
-	deleteSourceTextsStmt        *sql.Stmt
-	deleteSourceUnknownsStmt     *sql.Stmt
-	deleteSourceVersionsStmt     *sql.Stmt
-	deleteTextStmt               *sql.Stmt
-	deleteUnusedCheckupsStmt     *sql.Stmt
-	deleteUnusedRepositoriesStmt *sql.Stmt
-	describeSessionStmt          *sql.Stmt
-	describeSourceStmt           *sql.Stmt
-	expireCommandsStmt           *sql.Stmt
-	expireRepositoriesStmt       *sql.Stmt
-	expireSummariesStmt          *sql.Stmt
-	expireTextsStmt              *sql.Stmt
-	extendRequestStmt            *sql.Stmt
-	failedAgainWithoutTextStmt   *sql.Stmt
-	followsStmt                  *sql.Stmt
-	getMainKeyOfFileStmt         *sql.Stmt
-	getMessageStmt               *sql.Stmt
-	getOutputStmt                *sql.Stmt
-	getSessionStmt               *sql.Stmt
-	getSessionByMainKeyStmt      *sql.Stmt
-	getSessionByPublicIDStmt     *sql.Stmt
-	getSettingsStmt              *sql.Stmt
-	getSourceStmt                *sql.Stmt
-	getSourceIDStmt              *sql.Stmt
-	getStepStmt                  *sql.Stmt
-	getTextStmt                  *sql.Stmt
-	hasListedStmt                *sql.Stmt
-	hasOldTextStmt               *sql.Stmt
-	hasPathStmt                  *sql.Stmt
-	hasRequestStmt               *sql.Stmt
-	hasSharedSessionsStmt        *sql.Stmt
-	hasTextBeforeStmt            *sql.Stmt
-	hereHasNameStmt              *sql.Stmt
-	hideCommandsStmt             *sql.Stmt
-	hideRepositoriesStmt         *sql.Stmt
-	hideSummariesStmt            *sql.Stmt
-	hideTextsStmt                *sql.Stmt
-	inAnotherSourceStmt          *sql.Stmt
-	insertMessageStmt            *sql.Stmt
-	insertSessionStmt            *sql.Stmt
-	insertSourceStmt             *sql.Stmt
-	isDeletedStmt                *sql.Stmt
-	lastCheckStmt                *sql.Stmt
-	listActiveSessionsStmt       *sql.Stmt
-	listAllowedProjectsStmt      *sql.Stmt
-	listAnswersStmt              *sql.Stmt
-	listBlocksStmt               *sql.Stmt
-	listChangesStmt              *sql.Stmt
-	listCommandRunsStmt          *sql.Stmt
-	listConsentsStmt             *sql.Stmt
-	listDeletedStmt              *sql.Stmt
-	listExtensionUsesStmt        *sql.Stmt
-	listFailedExtensionCallsStmt *sql.Stmt
-	listFailedOftenStmt          *sql.Stmt
-	listFirstModelUsesStmt       *sql.Stmt
-	listFoldersStmt              *sql.Stmt
-	listFormerFoldersStmt        *sql.Stmt
-	listInvokedSkillsStmt        *sql.Stmt
-	listLargeOutputsStmt         *sql.Stmt
-	listLastCheckupsStmt         *sql.Stmt
-	listLastCompactionsStmt      *sql.Stmt
-	listListedStmt               *sql.Stmt
-	listModelsStmt               *sql.Stmt
-	listNotableStepsStmt         *sql.Stmt
-	listProjectConsentsStmt      *sql.Stmt
-	listRefusedCommandsStmt      *sql.Stmt
-	listRequestSpansStmt         *sql.Stmt
-	listRequestStartsStmt        *sql.Stmt
-	listRequestsStmt             *sql.Stmt
-	listRunsOfCommandStmt        *sql.Stmt
-	listRunsOfProgramStmt        *sql.Stmt
-	listRunsWithStmt             *sql.Stmt
-	listSessionIDsStmt           *sql.Stmt
-	listSessionRequestTimesStmt  *sql.Stmt
-	listSessionRowsStmt          *sql.Stmt
-	listSessionStepTimesStmt     *sql.Stmt
-	listSkillUsesStmt            *sql.Stmt
-	listSkippedLinesStmt         *sql.Stmt
-	listSourcesStmt              *sql.Stmt
-	listStepsStmt                *sql.Stmt
-	listSubagentRowsStmt         *sql.Stmt
-	listSubagentStartsStmt       *sql.Stmt
-	listTypedRequestsStmt        *sql.Stmt
-	listUsedExtensionsStmt       *sql.Stmt
-	listVersionsStmt             *sql.Stmt
-	listWrongOwnersStmt          *sql.Stmt
-	longestCommandStmt           *sql.Stmt
-	mayReadStmt                  *sql.Stmt
-	moveAnswerStmt               *sql.Stmt
-	moveFoldersStmt              *sql.Stmt
-	nameMachineStmt              *sql.Stmt
-	nameSkillOfPluginStmt        *sql.Stmt
-	projectOfStmt                *sql.Stmt
-	publicIDTakenStmt            *sql.Stmt
-	ranWithoutResultStmt         *sql.Stmt
-	readAllAgainStmt             *sql.Stmt
-	rememberDeletedStmt          *sql.Stmt
-	rememberDeletedFileStmt      *sql.Stmt
-	rememberDeletedFilesStmt     *sql.Stmt
-	repeatCheckupStmt            *sql.Stmt
-	requestExistsStmt            *sql.Stmt
-	requestTotalsStmt            *sql.Stmt
-	sameFirstMessageStmt         *sql.Stmt
-	searchSessionStmt            *sql.Stmt
-	searchSessionsStmt           *sql.Stmt
-	searchWordsStmt              *sql.Stmt
-	sessionOfSourceStmt          *sql.Stmt
-	setCostStmt                  *sql.Stmt
-	setDecisionStmt              *sql.Stmt
-	setFollowedStmt              *sql.Stmt
-	setFollowsStmt               *sql.Stmt
-	setHideTextStmt              *sql.Stmt
-	setKeepTextDaysStmt          *sql.Stmt
-	setLastMessageStmt           *sql.Stmt
-	setMessageRangeStmt          *sql.Stmt
-	setMissingStmt               *sql.Stmt
-	setOwnerStmt                 *sql.Stmt
-	setPriceVersionStmt          *sql.Stmt
-	setProjectStmt               *sql.Stmt
-	setRebuildNeededStmt         *sql.Stmt
-	setReviewStmt                *sql.Stmt
-	setSharedMessageRangeStmt    *sql.Stmt
-	setSubagentStmt              *sql.Stmt
-	setSummaryStmt               *sql.Stmt
-	setTotalsStmt                *sql.Stmt
-	setTotalsVersionStmt         *sql.Stmt
-	sharingSessionsStmt          *sql.Stmt
-	stepExistsStmt               *sql.Stmt
-	stepTotalsStmt               *sql.Stmt
-	sumActivityStmt              *sql.Stmt
-	sumRecordsStmt               *sql.Stmt
-	sumStepsStmt                 *sql.Stmt
-	sumUnknownsStmt              *sql.Stmt
-	updateSourceStmt             *sql.Stmt
-	upsertCommandStmt            *sql.Stmt
-	upsertRepositoryStmt         *sql.Stmt
-	upsertRequestStmt            *sql.Stmt
-	upsertStepStmt               *sql.Stmt
-	upsertTextStmt               *sql.Stmt
+	db                            DBTX
+	tx                            *sql.Tx
+	addCheckupStmt                *sql.Stmt
+	addConsentStmt                *sql.Stmt
+	addListedStmt                 *sql.Stmt
+	addProjectConsentStmt         *sql.Stmt
+	addSaidStmt                   *sql.Stmt
+	addStepTitleStmt              *sql.Stmt
+	addUnknownStmt                *sql.Stmt
+	addVersionStmt                *sql.Stmt
+	addWorkElsewhereStmt          *sql.Stmt
+	answersToPriceStmt            *sql.Stmt
+	belongsElsewhereStmt          *sql.Stmt
+	clearSourceStmt               *sql.Stmt
+	clearSummariesOfSessionStmt   *sql.Stmt
+	clearUnusedRepositoriesStmt   *sql.Stmt
+	continuedFromStmt             *sql.Stmt
+	countInheritedStepsStmt       *sql.Stmt
+	countSessionsStmt             *sql.Stmt
+	countSourcesStmt              *sql.Stmt
+	countStepsStmt                *sql.Stmt
+	countUnmarkedFailuresStmt     *sql.Stmt
+	countVersionsStmt             *sql.Stmt
+	deleteConsentsStmt            *sql.Stmt
+	deleteMessageStmt             *sql.Stmt
+	deleteNeedlessConsentsStmt    *sql.Stmt
+	deleteProjectConsentStmt      *sql.Stmt
+	deleteProjectConsentsStmt     *sql.Stmt
+	deleteRequestStmt             *sql.Stmt
+	deleteSaidStmt                *sql.Stmt
+	deleteSessionStmt             *sql.Stmt
+	deleteSourceStmt              *sql.Stmt
+	deleteSourceCommandsStmt      *sql.Stmt
+	deleteSourceListedStmt        *sql.Stmt
+	deleteSourceMessagesStmt      *sql.Stmt
+	deleteSourceRequestsStmt      *sql.Stmt
+	deleteSourceStepsStmt         *sql.Stmt
+	deleteSourceTextsStmt         *sql.Stmt
+	deleteSourceUnknownsStmt      *sql.Stmt
+	deleteSourceVersionsStmt      *sql.Stmt
+	deleteSourceWorkElsewhereStmt *sql.Stmt
+	deleteTextStmt                *sql.Stmt
+	deleteUnusedCheckupsStmt      *sql.Stmt
+	deleteUnusedRepositoriesStmt  *sql.Stmt
+	describeSessionStmt           *sql.Stmt
+	describeSourceStmt            *sql.Stmt
+	expireCommandsStmt            *sql.Stmt
+	expireRepositoriesStmt        *sql.Stmt
+	expireSummariesStmt           *sql.Stmt
+	expireTextsStmt               *sql.Stmt
+	extendRequestStmt             *sql.Stmt
+	failedAgainWithoutTextStmt    *sql.Stmt
+	firstSaidWronglyStmt          *sql.Stmt
+	followsStmt                   *sql.Stmt
+	getMainKeyOfFileStmt          *sql.Stmt
+	getMessageStmt                *sql.Stmt
+	getOutputStmt                 *sql.Stmt
+	getSessionStmt                *sql.Stmt
+	getSessionByMainKeyStmt       *sql.Stmt
+	getSessionByPublicIDStmt      *sql.Stmt
+	getSettingsStmt               *sql.Stmt
+	getSourceStmt                 *sql.Stmt
+	getSourceIDStmt               *sql.Stmt
+	getStepStmt                   *sql.Stmt
+	getTextStmt                   *sql.Stmt
+	hasListedStmt                 *sql.Stmt
+	hasOldTextStmt                *sql.Stmt
+	hasPathStmt                   *sql.Stmt
+	hasRequestStmt                *sql.Stmt
+	hasSharedSessionsStmt         *sql.Stmt
+	hasTextBeforeStmt             *sql.Stmt
+	hereHasNameStmt               *sql.Stmt
+	hideCommandsStmt              *sql.Stmt
+	hideRepositoriesStmt          *sql.Stmt
+	hideSummariesStmt             *sql.Stmt
+	hideTextsStmt                 *sql.Stmt
+	inAnotherSourceStmt           *sql.Stmt
+	insertMessageStmt             *sql.Stmt
+	insertSessionStmt             *sql.Stmt
+	insertSourceStmt              *sql.Stmt
+	isDeletedStmt                 *sql.Stmt
+	lastCheckStmt                 *sql.Stmt
+	listActiveSessionsStmt        *sql.Stmt
+	listAllowedProjectsStmt       *sql.Stmt
+	listAnswersStmt               *sql.Stmt
+	listBlocksStmt                *sql.Stmt
+	listCallsForTestsStmt         *sql.Stmt
+	listChangesStmt               *sql.Stmt
+	listCommandRunsStmt           *sql.Stmt
+	listConsentsStmt              *sql.Stmt
+	listDeletedStmt               *sql.Stmt
+	listExtensionUsesStmt         *sql.Stmt
+	listFailedExtensionCallsStmt  *sql.Stmt
+	listFailedOftenStmt           *sql.Stmt
+	listFirstModelUsesStmt        *sql.Stmt
+	listFoldersStmt               *sql.Stmt
+	listFormerFoldersStmt         *sql.Stmt
+	listInvokedSkillsStmt         *sql.Stmt
+	listLargeOutputsStmt          *sql.Stmt
+	listLastAnswersStmt           *sql.Stmt
+	listLastCheckupsStmt          *sql.Stmt
+	listLastCompactionsStmt       *sql.Stmt
+	listListedStmt                *sql.Stmt
+	listModelsStmt                *sql.Stmt
+	listNotableStepsStmt          *sql.Stmt
+	listProjectConsentsStmt       *sql.Stmt
+	listPromptsForTestsStmt       *sql.Stmt
+	listRefusedCommandsStmt       *sql.Stmt
+	listRequestSpansStmt          *sql.Stmt
+	listRequestStartsStmt         *sql.Stmt
+	listRequestsStmt              *sql.Stmt
+	listRunsOfCommandStmt         *sql.Stmt
+	listRunsOfProgramStmt         *sql.Stmt
+	listRunsWithStmt              *sql.Stmt
+	listSaidStmt                  *sql.Stmt
+	listSaidOfSessionStmt         *sql.Stmt
+	listSessionIDsStmt            *sql.Stmt
+	listSessionRequestTimesStmt   *sql.Stmt
+	listSessionRowsStmt           *sql.Stmt
+	listSessionStepTimesStmt      *sql.Stmt
+	listSkillUsesStmt             *sql.Stmt
+	listSkippedLinesStmt          *sql.Stmt
+	listSourcesStmt               *sql.Stmt
+	listStepsStmt                 *sql.Stmt
+	listSubagentRowsStmt          *sql.Stmt
+	listSubagentStartsStmt        *sql.Stmt
+	listTypedRequestsStmt         *sql.Stmt
+	listUsedExtensionsStmt        *sql.Stmt
+	listVersionsStmt              *sql.Stmt
+	listWorkElsewhereStmt         *sql.Stmt
+	listWrongOwnersStmt           *sql.Stmt
+	longestCommandStmt            *sql.Stmt
+	mayReadStmt                   *sql.Stmt
+	moveAnswerStmt                *sql.Stmt
+	moveFoldersStmt               *sql.Stmt
+	nameMachineStmt               *sql.Stmt
+	nameSkillOfPluginStmt         *sql.Stmt
+	projectOfStmt                 *sql.Stmt
+	publicIDTakenStmt             *sql.Stmt
+	ranWithoutResultStmt          *sql.Stmt
+	readAllAgainStmt              *sql.Stmt
+	rememberDeletedStmt           *sql.Stmt
+	rememberDeletedFileStmt       *sql.Stmt
+	rememberDeletedFilesStmt      *sql.Stmt
+	repeatCheckupStmt             *sql.Stmt
+	requestExistsStmt             *sql.Stmt
+	requestTotalsStmt             *sql.Stmt
+	sameFirstMessageStmt          *sql.Stmt
+	searchSessionStmt             *sql.Stmt
+	searchSessionsStmt            *sql.Stmt
+	searchWordsStmt               *sql.Stmt
+	sessionOfSourceStmt           *sql.Stmt
+	setCostStmt                   *sql.Stmt
+	setDecisionStmt               *sql.Stmt
+	setFollowedStmt               *sql.Stmt
+	setFollowsStmt                *sql.Stmt
+	setHideTextStmt               *sql.Stmt
+	setKeepTextDaysStmt           *sql.Stmt
+	setLastMessageStmt            *sql.Stmt
+	setMessageRangeStmt           *sql.Stmt
+	setMissingStmt                *sql.Stmt
+	setOwnerStmt                  *sql.Stmt
+	setPriceVersionStmt           *sql.Stmt
+	setProjectStmt                *sql.Stmt
+	setRebuildNeededStmt          *sql.Stmt
+	setReviewStmt                 *sql.Stmt
+	setSharedMessageRangeStmt     *sql.Stmt
+	setSubagentStmt               *sql.Stmt
+	setSummaryStmt                *sql.Stmt
+	setTotalsStmt                 *sql.Stmt
+	setTotalsVersionStmt          *sql.Stmt
+	sharingSessionsStmt           *sql.Stmt
+	stepExistsStmt                *sql.Stmt
+	stepTotalsStmt                *sql.Stmt
+	sumActivityStmt               *sql.Stmt
+	sumRecordsStmt                *sql.Stmt
+	sumStepsStmt                  *sql.Stmt
+	sumUnknownsStmt               *sql.Stmt
+	updateSourceStmt              *sql.Stmt
+	upsertCommandStmt             *sql.Stmt
+	upsertRepositoryStmt          *sql.Stmt
+	upsertRequestStmt             *sql.Stmt
+	upsertStepStmt                *sql.Stmt
+	upsertTextStmt                *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
-		db:                           tx,
-		tx:                           tx,
-		addCheckupStmt:               q.addCheckupStmt,
-		addConsentStmt:               q.addConsentStmt,
-		addListedStmt:                q.addListedStmt,
-		addProjectConsentStmt:        q.addProjectConsentStmt,
-		addStepTitleStmt:             q.addStepTitleStmt,
-		addUnknownStmt:               q.addUnknownStmt,
-		addVersionStmt:               q.addVersionStmt,
-		answersToPriceStmt:           q.answersToPriceStmt,
-		belongsElsewhereStmt:         q.belongsElsewhereStmt,
-		clearSourceStmt:              q.clearSourceStmt,
-		clearSummariesOfSessionStmt:  q.clearSummariesOfSessionStmt,
-		clearUnusedRepositoriesStmt:  q.clearUnusedRepositoriesStmt,
-		continuedFromStmt:            q.continuedFromStmt,
-		countInheritedStepsStmt:      q.countInheritedStepsStmt,
-		countSessionsStmt:            q.countSessionsStmt,
-		countSourcesStmt:             q.countSourcesStmt,
-		countStepsStmt:               q.countStepsStmt,
-		countUnmarkedFailuresStmt:    q.countUnmarkedFailuresStmt,
-		countVersionsStmt:            q.countVersionsStmt,
-		deleteConsentsStmt:           q.deleteConsentsStmt,
-		deleteMessageStmt:            q.deleteMessageStmt,
-		deleteNeedlessConsentsStmt:   q.deleteNeedlessConsentsStmt,
-		deleteProjectConsentStmt:     q.deleteProjectConsentStmt,
-		deleteProjectConsentsStmt:    q.deleteProjectConsentsStmt,
-		deleteRequestStmt:            q.deleteRequestStmt,
-		deleteSessionStmt:            q.deleteSessionStmt,
-		deleteSourceStmt:             q.deleteSourceStmt,
-		deleteSourceCommandsStmt:     q.deleteSourceCommandsStmt,
-		deleteSourceListedStmt:       q.deleteSourceListedStmt,
-		deleteSourceMessagesStmt:     q.deleteSourceMessagesStmt,
-		deleteSourceRequestsStmt:     q.deleteSourceRequestsStmt,
-		deleteSourceStepsStmt:        q.deleteSourceStepsStmt,
-		deleteSourceTextsStmt:        q.deleteSourceTextsStmt,
-		deleteSourceUnknownsStmt:     q.deleteSourceUnknownsStmt,
-		deleteSourceVersionsStmt:     q.deleteSourceVersionsStmt,
-		deleteTextStmt:               q.deleteTextStmt,
-		deleteUnusedCheckupsStmt:     q.deleteUnusedCheckupsStmt,
-		deleteUnusedRepositoriesStmt: q.deleteUnusedRepositoriesStmt,
-		describeSessionStmt:          q.describeSessionStmt,
-		describeSourceStmt:           q.describeSourceStmt,
-		expireCommandsStmt:           q.expireCommandsStmt,
-		expireRepositoriesStmt:       q.expireRepositoriesStmt,
-		expireSummariesStmt:          q.expireSummariesStmt,
-		expireTextsStmt:              q.expireTextsStmt,
-		extendRequestStmt:            q.extendRequestStmt,
-		failedAgainWithoutTextStmt:   q.failedAgainWithoutTextStmt,
-		followsStmt:                  q.followsStmt,
-		getMainKeyOfFileStmt:         q.getMainKeyOfFileStmt,
-		getMessageStmt:               q.getMessageStmt,
-		getOutputStmt:                q.getOutputStmt,
-		getSessionStmt:               q.getSessionStmt,
-		getSessionByMainKeyStmt:      q.getSessionByMainKeyStmt,
-		getSessionByPublicIDStmt:     q.getSessionByPublicIDStmt,
-		getSettingsStmt:              q.getSettingsStmt,
-		getSourceStmt:                q.getSourceStmt,
-		getSourceIDStmt:              q.getSourceIDStmt,
-		getStepStmt:                  q.getStepStmt,
-		getTextStmt:                  q.getTextStmt,
-		hasListedStmt:                q.hasListedStmt,
-		hasOldTextStmt:               q.hasOldTextStmt,
-		hasPathStmt:                  q.hasPathStmt,
-		hasRequestStmt:               q.hasRequestStmt,
-		hasSharedSessionsStmt:        q.hasSharedSessionsStmt,
-		hasTextBeforeStmt:            q.hasTextBeforeStmt,
-		hereHasNameStmt:              q.hereHasNameStmt,
-		hideCommandsStmt:             q.hideCommandsStmt,
-		hideRepositoriesStmt:         q.hideRepositoriesStmt,
-		hideSummariesStmt:            q.hideSummariesStmt,
-		hideTextsStmt:                q.hideTextsStmt,
-		inAnotherSourceStmt:          q.inAnotherSourceStmt,
-		insertMessageStmt:            q.insertMessageStmt,
-		insertSessionStmt:            q.insertSessionStmt,
-		insertSourceStmt:             q.insertSourceStmt,
-		isDeletedStmt:                q.isDeletedStmt,
-		lastCheckStmt:                q.lastCheckStmt,
-		listActiveSessionsStmt:       q.listActiveSessionsStmt,
-		listAllowedProjectsStmt:      q.listAllowedProjectsStmt,
-		listAnswersStmt:              q.listAnswersStmt,
-		listBlocksStmt:               q.listBlocksStmt,
-		listChangesStmt:              q.listChangesStmt,
-		listCommandRunsStmt:          q.listCommandRunsStmt,
-		listConsentsStmt:             q.listConsentsStmt,
-		listDeletedStmt:              q.listDeletedStmt,
-		listExtensionUsesStmt:        q.listExtensionUsesStmt,
-		listFailedExtensionCallsStmt: q.listFailedExtensionCallsStmt,
-		listFailedOftenStmt:          q.listFailedOftenStmt,
-		listFirstModelUsesStmt:       q.listFirstModelUsesStmt,
-		listFoldersStmt:              q.listFoldersStmt,
-		listFormerFoldersStmt:        q.listFormerFoldersStmt,
-		listInvokedSkillsStmt:        q.listInvokedSkillsStmt,
-		listLargeOutputsStmt:         q.listLargeOutputsStmt,
-		listLastCheckupsStmt:         q.listLastCheckupsStmt,
-		listLastCompactionsStmt:      q.listLastCompactionsStmt,
-		listListedStmt:               q.listListedStmt,
-		listModelsStmt:               q.listModelsStmt,
-		listNotableStepsStmt:         q.listNotableStepsStmt,
-		listProjectConsentsStmt:      q.listProjectConsentsStmt,
-		listRefusedCommandsStmt:      q.listRefusedCommandsStmt,
-		listRequestSpansStmt:         q.listRequestSpansStmt,
-		listRequestStartsStmt:        q.listRequestStartsStmt,
-		listRequestsStmt:             q.listRequestsStmt,
-		listRunsOfCommandStmt:        q.listRunsOfCommandStmt,
-		listRunsOfProgramStmt:        q.listRunsOfProgramStmt,
-		listRunsWithStmt:             q.listRunsWithStmt,
-		listSessionIDsStmt:           q.listSessionIDsStmt,
-		listSessionRequestTimesStmt:  q.listSessionRequestTimesStmt,
-		listSessionRowsStmt:          q.listSessionRowsStmt,
-		listSessionStepTimesStmt:     q.listSessionStepTimesStmt,
-		listSkillUsesStmt:            q.listSkillUsesStmt,
-		listSkippedLinesStmt:         q.listSkippedLinesStmt,
-		listSourcesStmt:              q.listSourcesStmt,
-		listStepsStmt:                q.listStepsStmt,
-		listSubagentRowsStmt:         q.listSubagentRowsStmt,
-		listSubagentStartsStmt:       q.listSubagentStartsStmt,
-		listTypedRequestsStmt:        q.listTypedRequestsStmt,
-		listUsedExtensionsStmt:       q.listUsedExtensionsStmt,
-		listVersionsStmt:             q.listVersionsStmt,
-		listWrongOwnersStmt:          q.listWrongOwnersStmt,
-		longestCommandStmt:           q.longestCommandStmt,
-		mayReadStmt:                  q.mayReadStmt,
-		moveAnswerStmt:               q.moveAnswerStmt,
-		moveFoldersStmt:              q.moveFoldersStmt,
-		nameMachineStmt:              q.nameMachineStmt,
-		nameSkillOfPluginStmt:        q.nameSkillOfPluginStmt,
-		projectOfStmt:                q.projectOfStmt,
-		publicIDTakenStmt:            q.publicIDTakenStmt,
-		ranWithoutResultStmt:         q.ranWithoutResultStmt,
-		readAllAgainStmt:             q.readAllAgainStmt,
-		rememberDeletedStmt:          q.rememberDeletedStmt,
-		rememberDeletedFileStmt:      q.rememberDeletedFileStmt,
-		rememberDeletedFilesStmt:     q.rememberDeletedFilesStmt,
-		repeatCheckupStmt:            q.repeatCheckupStmt,
-		requestExistsStmt:            q.requestExistsStmt,
-		requestTotalsStmt:            q.requestTotalsStmt,
-		sameFirstMessageStmt:         q.sameFirstMessageStmt,
-		searchSessionStmt:            q.searchSessionStmt,
-		searchSessionsStmt:           q.searchSessionsStmt,
-		searchWordsStmt:              q.searchWordsStmt,
-		sessionOfSourceStmt:          q.sessionOfSourceStmt,
-		setCostStmt:                  q.setCostStmt,
-		setDecisionStmt:              q.setDecisionStmt,
-		setFollowedStmt:              q.setFollowedStmt,
-		setFollowsStmt:               q.setFollowsStmt,
-		setHideTextStmt:              q.setHideTextStmt,
-		setKeepTextDaysStmt:          q.setKeepTextDaysStmt,
-		setLastMessageStmt:           q.setLastMessageStmt,
-		setMessageRangeStmt:          q.setMessageRangeStmt,
-		setMissingStmt:               q.setMissingStmt,
-		setOwnerStmt:                 q.setOwnerStmt,
-		setPriceVersionStmt:          q.setPriceVersionStmt,
-		setProjectStmt:               q.setProjectStmt,
-		setRebuildNeededStmt:         q.setRebuildNeededStmt,
-		setReviewStmt:                q.setReviewStmt,
-		setSharedMessageRangeStmt:    q.setSharedMessageRangeStmt,
-		setSubagentStmt:              q.setSubagentStmt,
-		setSummaryStmt:               q.setSummaryStmt,
-		setTotalsStmt:                q.setTotalsStmt,
-		setTotalsVersionStmt:         q.setTotalsVersionStmt,
-		sharingSessionsStmt:          q.sharingSessionsStmt,
-		stepExistsStmt:               q.stepExistsStmt,
-		stepTotalsStmt:               q.stepTotalsStmt,
-		sumActivityStmt:              q.sumActivityStmt,
-		sumRecordsStmt:               q.sumRecordsStmt,
-		sumStepsStmt:                 q.sumStepsStmt,
-		sumUnknownsStmt:              q.sumUnknownsStmt,
-		updateSourceStmt:             q.updateSourceStmt,
-		upsertCommandStmt:            q.upsertCommandStmt,
-		upsertRepositoryStmt:         q.upsertRepositoryStmt,
-		upsertRequestStmt:            q.upsertRequestStmt,
-		upsertStepStmt:               q.upsertStepStmt,
-		upsertTextStmt:               q.upsertTextStmt,
+		db:                            tx,
+		tx:                            tx,
+		addCheckupStmt:                q.addCheckupStmt,
+		addConsentStmt:                q.addConsentStmt,
+		addListedStmt:                 q.addListedStmt,
+		addProjectConsentStmt:         q.addProjectConsentStmt,
+		addSaidStmt:                   q.addSaidStmt,
+		addStepTitleStmt:              q.addStepTitleStmt,
+		addUnknownStmt:                q.addUnknownStmt,
+		addVersionStmt:                q.addVersionStmt,
+		addWorkElsewhereStmt:          q.addWorkElsewhereStmt,
+		answersToPriceStmt:            q.answersToPriceStmt,
+		belongsElsewhereStmt:          q.belongsElsewhereStmt,
+		clearSourceStmt:               q.clearSourceStmt,
+		clearSummariesOfSessionStmt:   q.clearSummariesOfSessionStmt,
+		clearUnusedRepositoriesStmt:   q.clearUnusedRepositoriesStmt,
+		continuedFromStmt:             q.continuedFromStmt,
+		countInheritedStepsStmt:       q.countInheritedStepsStmt,
+		countSessionsStmt:             q.countSessionsStmt,
+		countSourcesStmt:              q.countSourcesStmt,
+		countStepsStmt:                q.countStepsStmt,
+		countUnmarkedFailuresStmt:     q.countUnmarkedFailuresStmt,
+		countVersionsStmt:             q.countVersionsStmt,
+		deleteConsentsStmt:            q.deleteConsentsStmt,
+		deleteMessageStmt:             q.deleteMessageStmt,
+		deleteNeedlessConsentsStmt:    q.deleteNeedlessConsentsStmt,
+		deleteProjectConsentStmt:      q.deleteProjectConsentStmt,
+		deleteProjectConsentsStmt:     q.deleteProjectConsentsStmt,
+		deleteRequestStmt:             q.deleteRequestStmt,
+		deleteSaidStmt:                q.deleteSaidStmt,
+		deleteSessionStmt:             q.deleteSessionStmt,
+		deleteSourceStmt:              q.deleteSourceStmt,
+		deleteSourceCommandsStmt:      q.deleteSourceCommandsStmt,
+		deleteSourceListedStmt:        q.deleteSourceListedStmt,
+		deleteSourceMessagesStmt:      q.deleteSourceMessagesStmt,
+		deleteSourceRequestsStmt:      q.deleteSourceRequestsStmt,
+		deleteSourceStepsStmt:         q.deleteSourceStepsStmt,
+		deleteSourceTextsStmt:         q.deleteSourceTextsStmt,
+		deleteSourceUnknownsStmt:      q.deleteSourceUnknownsStmt,
+		deleteSourceVersionsStmt:      q.deleteSourceVersionsStmt,
+		deleteSourceWorkElsewhereStmt: q.deleteSourceWorkElsewhereStmt,
+		deleteTextStmt:                q.deleteTextStmt,
+		deleteUnusedCheckupsStmt:      q.deleteUnusedCheckupsStmt,
+		deleteUnusedRepositoriesStmt:  q.deleteUnusedRepositoriesStmt,
+		describeSessionStmt:           q.describeSessionStmt,
+		describeSourceStmt:            q.describeSourceStmt,
+		expireCommandsStmt:            q.expireCommandsStmt,
+		expireRepositoriesStmt:        q.expireRepositoriesStmt,
+		expireSummariesStmt:           q.expireSummariesStmt,
+		expireTextsStmt:               q.expireTextsStmt,
+		extendRequestStmt:             q.extendRequestStmt,
+		failedAgainWithoutTextStmt:    q.failedAgainWithoutTextStmt,
+		firstSaidWronglyStmt:          q.firstSaidWronglyStmt,
+		followsStmt:                   q.followsStmt,
+		getMainKeyOfFileStmt:          q.getMainKeyOfFileStmt,
+		getMessageStmt:                q.getMessageStmt,
+		getOutputStmt:                 q.getOutputStmt,
+		getSessionStmt:                q.getSessionStmt,
+		getSessionByMainKeyStmt:       q.getSessionByMainKeyStmt,
+		getSessionByPublicIDStmt:      q.getSessionByPublicIDStmt,
+		getSettingsStmt:               q.getSettingsStmt,
+		getSourceStmt:                 q.getSourceStmt,
+		getSourceIDStmt:               q.getSourceIDStmt,
+		getStepStmt:                   q.getStepStmt,
+		getTextStmt:                   q.getTextStmt,
+		hasListedStmt:                 q.hasListedStmt,
+		hasOldTextStmt:                q.hasOldTextStmt,
+		hasPathStmt:                   q.hasPathStmt,
+		hasRequestStmt:                q.hasRequestStmt,
+		hasSharedSessionsStmt:         q.hasSharedSessionsStmt,
+		hasTextBeforeStmt:             q.hasTextBeforeStmt,
+		hereHasNameStmt:               q.hereHasNameStmt,
+		hideCommandsStmt:              q.hideCommandsStmt,
+		hideRepositoriesStmt:          q.hideRepositoriesStmt,
+		hideSummariesStmt:             q.hideSummariesStmt,
+		hideTextsStmt:                 q.hideTextsStmt,
+		inAnotherSourceStmt:           q.inAnotherSourceStmt,
+		insertMessageStmt:             q.insertMessageStmt,
+		insertSessionStmt:             q.insertSessionStmt,
+		insertSourceStmt:              q.insertSourceStmt,
+		isDeletedStmt:                 q.isDeletedStmt,
+		lastCheckStmt:                 q.lastCheckStmt,
+		listActiveSessionsStmt:        q.listActiveSessionsStmt,
+		listAllowedProjectsStmt:       q.listAllowedProjectsStmt,
+		listAnswersStmt:               q.listAnswersStmt,
+		listBlocksStmt:                q.listBlocksStmt,
+		listCallsForTestsStmt:         q.listCallsForTestsStmt,
+		listChangesStmt:               q.listChangesStmt,
+		listCommandRunsStmt:           q.listCommandRunsStmt,
+		listConsentsStmt:              q.listConsentsStmt,
+		listDeletedStmt:               q.listDeletedStmt,
+		listExtensionUsesStmt:         q.listExtensionUsesStmt,
+		listFailedExtensionCallsStmt:  q.listFailedExtensionCallsStmt,
+		listFailedOftenStmt:           q.listFailedOftenStmt,
+		listFirstModelUsesStmt:        q.listFirstModelUsesStmt,
+		listFoldersStmt:               q.listFoldersStmt,
+		listFormerFoldersStmt:         q.listFormerFoldersStmt,
+		listInvokedSkillsStmt:         q.listInvokedSkillsStmt,
+		listLargeOutputsStmt:          q.listLargeOutputsStmt,
+		listLastAnswersStmt:           q.listLastAnswersStmt,
+		listLastCheckupsStmt:          q.listLastCheckupsStmt,
+		listLastCompactionsStmt:       q.listLastCompactionsStmt,
+		listListedStmt:                q.listListedStmt,
+		listModelsStmt:                q.listModelsStmt,
+		listNotableStepsStmt:          q.listNotableStepsStmt,
+		listProjectConsentsStmt:       q.listProjectConsentsStmt,
+		listPromptsForTestsStmt:       q.listPromptsForTestsStmt,
+		listRefusedCommandsStmt:       q.listRefusedCommandsStmt,
+		listRequestSpansStmt:          q.listRequestSpansStmt,
+		listRequestStartsStmt:         q.listRequestStartsStmt,
+		listRequestsStmt:              q.listRequestsStmt,
+		listRunsOfCommandStmt:         q.listRunsOfCommandStmt,
+		listRunsOfProgramStmt:         q.listRunsOfProgramStmt,
+		listRunsWithStmt:              q.listRunsWithStmt,
+		listSaidStmt:                  q.listSaidStmt,
+		listSaidOfSessionStmt:         q.listSaidOfSessionStmt,
+		listSessionIDsStmt:            q.listSessionIDsStmt,
+		listSessionRequestTimesStmt:   q.listSessionRequestTimesStmt,
+		listSessionRowsStmt:           q.listSessionRowsStmt,
+		listSessionStepTimesStmt:      q.listSessionStepTimesStmt,
+		listSkillUsesStmt:             q.listSkillUsesStmt,
+		listSkippedLinesStmt:          q.listSkippedLinesStmt,
+		listSourcesStmt:               q.listSourcesStmt,
+		listStepsStmt:                 q.listStepsStmt,
+		listSubagentRowsStmt:          q.listSubagentRowsStmt,
+		listSubagentStartsStmt:        q.listSubagentStartsStmt,
+		listTypedRequestsStmt:         q.listTypedRequestsStmt,
+		listUsedExtensionsStmt:        q.listUsedExtensionsStmt,
+		listVersionsStmt:              q.listVersionsStmt,
+		listWorkElsewhereStmt:         q.listWorkElsewhereStmt,
+		listWrongOwnersStmt:           q.listWrongOwnersStmt,
+		longestCommandStmt:            q.longestCommandStmt,
+		mayReadStmt:                   q.mayReadStmt,
+		moveAnswerStmt:                q.moveAnswerStmt,
+		moveFoldersStmt:               q.moveFoldersStmt,
+		nameMachineStmt:               q.nameMachineStmt,
+		nameSkillOfPluginStmt:         q.nameSkillOfPluginStmt,
+		projectOfStmt:                 q.projectOfStmt,
+		publicIDTakenStmt:             q.publicIDTakenStmt,
+		ranWithoutResultStmt:          q.ranWithoutResultStmt,
+		readAllAgainStmt:              q.readAllAgainStmt,
+		rememberDeletedStmt:           q.rememberDeletedStmt,
+		rememberDeletedFileStmt:       q.rememberDeletedFileStmt,
+		rememberDeletedFilesStmt:      q.rememberDeletedFilesStmt,
+		repeatCheckupStmt:             q.repeatCheckupStmt,
+		requestExistsStmt:             q.requestExistsStmt,
+		requestTotalsStmt:             q.requestTotalsStmt,
+		sameFirstMessageStmt:          q.sameFirstMessageStmt,
+		searchSessionStmt:             q.searchSessionStmt,
+		searchSessionsStmt:            q.searchSessionsStmt,
+		searchWordsStmt:               q.searchWordsStmt,
+		sessionOfSourceStmt:           q.sessionOfSourceStmt,
+		setCostStmt:                   q.setCostStmt,
+		setDecisionStmt:               q.setDecisionStmt,
+		setFollowedStmt:               q.setFollowedStmt,
+		setFollowsStmt:                q.setFollowsStmt,
+		setHideTextStmt:               q.setHideTextStmt,
+		setKeepTextDaysStmt:           q.setKeepTextDaysStmt,
+		setLastMessageStmt:            q.setLastMessageStmt,
+		setMessageRangeStmt:           q.setMessageRangeStmt,
+		setMissingStmt:                q.setMissingStmt,
+		setOwnerStmt:                  q.setOwnerStmt,
+		setPriceVersionStmt:           q.setPriceVersionStmt,
+		setProjectStmt:                q.setProjectStmt,
+		setRebuildNeededStmt:          q.setRebuildNeededStmt,
+		setReviewStmt:                 q.setReviewStmt,
+		setSharedMessageRangeStmt:     q.setSharedMessageRangeStmt,
+		setSubagentStmt:               q.setSubagentStmt,
+		setSummaryStmt:                q.setSummaryStmt,
+		setTotalsStmt:                 q.setTotalsStmt,
+		setTotalsVersionStmt:          q.setTotalsVersionStmt,
+		sharingSessionsStmt:           q.sharingSessionsStmt,
+		stepExistsStmt:                q.stepExistsStmt,
+		stepTotalsStmt:                q.stepTotalsStmt,
+		sumActivityStmt:               q.sumActivityStmt,
+		sumRecordsStmt:                q.sumRecordsStmt,
+		sumStepsStmt:                  q.sumStepsStmt,
+		sumUnknownsStmt:               q.sumUnknownsStmt,
+		updateSourceStmt:              q.updateSourceStmt,
+		upsertCommandStmt:             q.upsertCommandStmt,
+		upsertRepositoryStmt:          q.upsertRepositoryStmt,
+		upsertRequestStmt:             q.upsertRequestStmt,
+		upsertStepStmt:                q.upsertStepStmt,
+		upsertTextStmt:                q.upsertTextStmt,
 	}
 }

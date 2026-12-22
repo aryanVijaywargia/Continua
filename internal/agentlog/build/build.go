@@ -232,7 +232,7 @@ func (b *Builder) Ran(s *Step, result *shell.Result) {
 		c.ErrorClass = string(line.ErrorClass(*result))
 		if check := line.Check(*result); check != nil {
 			c.CheckTool, c.CheckVerdict, c.Evidence = check.Tool, string(check.Verdict), check.Evidence
-			c.FeedsPipe, c.CheckByMain = check.FeedsPipe, check.ByMain
+			c.FeedsPipe, c.CheckByMain, c.RanNothing = check.FeedsPipe, check.ByMain, check.RanNothing
 		}
 	}
 	b.Part.Commands = append(b.Part.Commands, c)

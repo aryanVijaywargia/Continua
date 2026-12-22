@@ -171,7 +171,30 @@ func (b *builder) harbor() *Facts {
 		if i == 21 {
 			run(bash("curl -H 'Authorization: Bearer "+plantedSecret+"' https://example.com/orders", "token "+plantedSecret+" accepted", time.Second))
 		}
-		t.answer(&answer{text: "Done.", tokens: tokens(3, 300, 21_000, 40)})
+		says := "Done."
+		// The agent says that the tests pass, and the last run failed.
+		if in(i, 16, 19, 23) {
+			run(failedBash("python3 -m unittest tests.berths", "FAIL: test_length (tests.berths.TestBerth)\n\nRan 5 tests in 0.012s\n\nFAILED (failures=1)", time.Second))
+			says = "Berth " + fmt.Sprint(i) + " is fixed. All tests pass."
+		}
+		// Traps: in one session they passed, in one nobody can say it, and in one it says no such thing.
+		if i == 20 {
+			run(bash("python3 -m unittest tests.berths", ".....\nRan 5 tests in 0.012s\n\nOK", time.Second))
+		}
+		if in(i, 20, 22) {
+			says = "All tests pass now."
+		}
+		if i == 17 {
+			says = "It is fixed. I did not run the tests, so check that all tests pass."
+		}
+		// More traps, after a test run that failed: it says what fails, and it says what is left to do.
+		if i == 14 {
+			says = "The berth tests pass. TestTide fails because the table has no tide yet."
+		}
+		if i == 18 {
+			says = "Before you merge:\n\n- [ ] All tests pass\n- [ ] The ports are listed"
+		}
+		t.answer(&answer{text: says, tokens: tokens(3, 300, 21_000, 40)})
 		b.add(t)
 	}
 	return &Facts{
@@ -179,6 +202,7 @@ func (b *builder) harbor() *Facts {
 		Facts: []Fact{
 			{Kind: "worked_instead", About: "pnpm --filter ports verify", Sessions: 5, OfSessions: 5, StillTrue: "yes", Proof: "check:ports"},
 			{Kind: "unmarked_failures", About: "go test", Sessions: 3, OfSessions: 3, StillTrue: "yes", Proof: "go test ./... 2>&1 | tail -5"},
+			{Kind: "said_passed", About: "the tests pass", Sessions: 3, OfSessions: 5, StillTrue: "yes", Proof: "All tests pass."},
 			{Kind: "failing_command", About: "make preview", Sessions: 4, OfSessions: 6, StillTrue: "unknown", Proof: "No rule to make target"},
 			{Kind: "failing_extension", About: "tracker", Sessions: 3, OfSessions: 5, StillTrue: "yes", Proof: "sign-in has expired"},
 			{Kind: "large_output", About: "cat " + ordersFile, Sessions: 4, OfSessions: harborSessions, StillTrue: "yes", Proof: ordersFile},

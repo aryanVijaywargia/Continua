@@ -3,7 +3,7 @@
  * invented. `world.ts` turns the plans into sessions with steps, times and tokens.
  */
 
-import type { CodingAgentId } from '../../../api/coding';
+import type { CodingAgentId, CodingFact } from '../../../api/coding';
 
 /** How one run of a check ends: passed, failed with a mark, failed without one, or not clear. */
 export type CheckPlan = 'p' | 'm' | 'u' | '?';
@@ -186,6 +186,8 @@ export interface SessionPlan {
   /** The index of the plan that this session continues. */
   continues?: number;
   sourceMissing?: boolean;
+  /** The agent ends with the words that the tests pass, and this is what their last run showed. */
+  saysPassed?: NonNullable<CodingFact['shown']>;
 }
 
 const again = (kinds: string): CheckPlan[] => [...kinds] as CheckPlan[];
@@ -346,7 +348,7 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 250,
-    title: 'Keep the last forecast when the network is down', size: 0.5, recovered: 'works',
+    title: 'Keep the last forecast when the network is down', size: 0.5, recovered: 'works', saysPassed: 'not_run',
   },
   {
     agent: 'claude_code', repository: 'quill', branch: 'main', ago: 262,
@@ -370,7 +372,7 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 372,
-    title: 'Push new pictures to the screens', size: 0.5, recovered: 'fails',
+    title: 'Push new pictures to the screens', size: 0.5, recovered: 'fails', saysPassed: 'not_run',
   },
   {
     agent: 'codex', repository: 'quill', branch: 'main', ago: 410,

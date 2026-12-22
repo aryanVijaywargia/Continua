@@ -436,6 +436,9 @@ var notPrompts = []string{
 
 // user reads a prompt.
 func (r *reader) user(form promptForm, id, text string, at time.Time) {
+	if strings.HasPrefix(strings.TrimSpace(text), "<user_shell_command>") {
+		r.Part.Elsewhere = append(r.Part.Elsewhere, at)
+	}
 	for _, start := range notPrompts {
 		if strings.HasPrefix(strings.TrimSpace(text), start) {
 			return

@@ -101,6 +101,20 @@ func (q *Queries) AddVersion(ctx context.Context, arg AddVersionParams) error {
 	return err
 }
 
+const addWorkElsewhere = `-- name: AddWorkElsewhere :exec
+INSERT INTO work_elsewhere (source, at) VALUES (?, ?) ON CONFLICT DO NOTHING
+`
+
+type AddWorkElsewhereParams struct {
+	Source int64
+	At     int64
+}
+
+func (q *Queries) AddWorkElsewhere(ctx context.Context, arg AddWorkElsewhereParams) error {
+	_, err := q.exec(ctx, q.addWorkElsewhereStmt, addWorkElsewhere, arg.Source, arg.At)
+	return err
+}
+
 const belongsElsewhere = `-- name: BelongsElsewhere :one
 SELECT EXISTS (
     SELECT 1 FROM sources JOIN sessions ON sessions.id = sources.session
@@ -259,6 +273,15 @@ func (q *Queries) DeleteSourceVersions(ctx context.Context, source int64) error 
 	return err
 }
 
+const deleteSourceWorkElsewhere = `-- name: DeleteSourceWorkElsewhere :exec
+DELETE FROM work_elsewhere WHERE source = ?
+`
+
+func (q *Queries) DeleteSourceWorkElsewhere(ctx context.Context, source int64) error {
+	_, err := q.exec(ctx, q.deleteSourceWorkElsewhereStmt, deleteSourceWorkElsewhere, source)
+	return err
+}
+
 const deleteText = `-- name: DeleteText :exec
 DELETE FROM texts WHERE source = ? AND role = ? AND n = ?
 `
@@ -365,7 +388,7 @@ func (q *Queries) GetOutput(ctx context.Context, arg GetOutputParams) (Text, err
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq FROM sessions WHERE id = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq, said_wrongly, said_wrongly_source, said_wrongly_seq FROM sessions WHERE id = ?
 `
 
 func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
@@ -407,12 +430,15 @@ func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
 		&i.FailedAgain,
 		&i.FailedAgainSource,
 		&i.FailedAgainSeq,
+		&i.SaidWrongly,
+		&i.SaidWronglySource,
+		&i.SaidWronglySeq,
 	)
 	return i, err
 }
 
 const getSessionByMainKey = `-- name: GetSessionByMainKey :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq FROM sessions WHERE main_key = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq, said_wrongly, said_wrongly_source, said_wrongly_seq FROM sessions WHERE main_key = ?
 `
 
 func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Session, error) {
@@ -454,6 +480,9 @@ func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Sess
 		&i.FailedAgain,
 		&i.FailedAgainSource,
 		&i.FailedAgainSeq,
+		&i.SaidWrongly,
+		&i.SaidWronglySource,
+		&i.SaidWronglySeq,
 	)
 	return i, err
 }
@@ -628,7 +657,7 @@ func (q *Queries) HasRequest(ctx context.Context, arg HasRequestParams) (int64, 
 
 const insertSession = `-- name: InsertSession :one
 INSERT INTO sessions (agent, public_id, main_key, file_name, machine)
-VALUES (?, ?, ?, ?, (SELECT machines.id FROM machines WHERE machines.here = 1)) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq
+VALUES (?, ?, ?, ?, (SELECT machines.id FROM machines WHERE machines.here = 1)) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq, said_wrongly, said_wrongly_source, said_wrongly_seq
 `
 
 type InsertSessionParams struct {
@@ -682,6 +711,9 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 		&i.FailedAgain,
 		&i.FailedAgainSource,
 		&i.FailedAgainSeq,
+		&i.SaidWrongly,
+		&i.SaidWronglySource,
+		&i.SaidWronglySeq,
 	)
 	return i, err
 }
@@ -1002,8 +1034,8 @@ func (q *Queries) UpdateSource(ctx context.Context, arg UpdateSourceParams) erro
 const upsertCommand = `-- name: UpsertCommand :exec
 INSERT INTO commands (
     source, seq, command, program, subcommand, normalized, evidence, reads_only, exit_code, error_class,
-    check_tool, check_verdict, feeds_pipe, check_version, check_by_main
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    check_tool, check_verdict, feeds_pipe, check_version, check_by_main, ran_nothing
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET evidence = excluded.evidence,
     exit_code = excluded.exit_code,
@@ -1012,7 +1044,8 @@ SET evidence = excluded.evidence,
     check_verdict = excluded.check_verdict,
     feeds_pipe = excluded.feeds_pipe,
     check_version = excluded.check_version,
-    check_by_main = excluded.check_by_main
+    check_by_main = excluded.check_by_main,
+    ran_nothing = excluded.ran_nothing
 `
 
 type UpsertCommandParams struct {
@@ -1031,6 +1064,7 @@ type UpsertCommandParams struct {
 	FeedsPipe    int64
 	CheckVersion int64
 	CheckByMain  int64
+	RanNothing   int64
 }
 
 func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) error {
@@ -1050,6 +1084,7 @@ func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) er
 		arg.FeedsPipe,
 		arg.CheckVersion,
 		arg.CheckByMain,
+		arg.RanNothing,
 	)
 	return err
 }

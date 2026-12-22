@@ -4563,8 +4563,8 @@ paths:
           in: query
           description: |
             True keeps only the sessions with a problem: at least one fact of the kind
-            `ended_failing`, `failed_again`, `unmarked_failures` or `blocked_calls`. A long wait or
-            a compaction is none.
+            `ended_failing`, `failed_again`, `said_passed`, `unmarked_failures` or `blocked_calls`.
+            A long wait or a compaction is none.
           schema:
             type: boolean
             default: false
@@ -4843,8 +4843,8 @@ paths:
         part of its tokens and of its time.
 
         A session has a problem when it ended with a failed check, when one command failed again
-        and again, when a check failed in it without an error mark, or when several calls were
-        refused. Every count with `with_problems`, and the `problem` filter
+        and again, when the agent said that the tests pass and no test run showed it, when a check
+        failed in it without an error mark, or when several calls were refused. Every count with `with_problems`, and the `problem` filter
         of the list of sessions, go by that.
       tags: [Coding agents]
       parameters:
@@ -10683,6 +10683,7 @@ components:
       enum:
         - ended_failing
         - failed_again
+        - said_passed
         - unmarked_failures
         - blocked_calls
         - long_wait
@@ -10693,6 +10694,9 @@ components:
         no later run of it is without a known result.
         `failed_again`: one command failed 3 or more times in one request, with no success of it
         and nothing between them that can have changed a file.
+        `said_passed`: at the end of a request the agent said that the tests pass, but the last
+        test run before it had failed or ran no test, or no test ran. An answer about which
+        nobody can say it does not count. Only sentences in English are found.
         `unmarked_failures`: checks whose output shows a failure while the log has no error
         mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
         that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
@@ -10708,8 +10712,14 @@ components:
         count:
           type: integer
           description: |
-            How many checks, failed runs of the command, blocked calls or compactions. Absent for
-            the other kinds.
+            How many checks, failed runs of the command, such answers, blocked calls or
+            compactions. Absent for the other kinds.
+        shown:
+          type: string
+          enum: [failed, no_tests, not_run]
+          description: |
+            For `said_passed`, what the last test run before the first such answer showed: it
+            failed, it ran no test, or there was none.
         duration_ms:
           type: integer
           format: int64
@@ -11856,6 +11866,7 @@ components:
           that kind. The user can decide about it.
         - `failing_command`: a command fails in many of the sessions that run it, and the
           histories show none that worked instead.
+        - `said_passed`: the agent says that the tests pass, and the last test run does not show it.
         - `refused_command`: the user, a rule or a hook refused a command again and again.
         - `large_output`: the same call put a large result into the context again and again.
         - `repeated_compactions`: sessions filled their context more than one time.
@@ -11867,6 +11878,7 @@ components:
         - repeated
         - not_seen_again
         - failing_command
+        - said_passed
         - refused_command
         - large_output
         - repeated_compactions
@@ -12037,10 +12049,14 @@ components:
           format: date-time
         command:
           type: string
-          description: The command, the call or the prompt. Private text.
+          description: |
+            The command, the call, the prompt, or the sentence of the agent for `said_passed`.
+            Private text.
         evidence:
           type: string
-          description: The line of the output that shows the failure. Private text.
+          description: |
+            The line of the output that shows the failure, or for `said_passed` what the last test
+            run showed. Private text.
 
     CodingExtensionList:
       type: object

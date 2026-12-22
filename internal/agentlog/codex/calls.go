@@ -496,8 +496,12 @@ func (r *reader) item(p *payload, at time.Time) {
 	}
 	switch i.Type {
 	case "CommandExecution":
-		if i.Source == "user_shell" || i.Source == "unified_exec_interaction" {
-			return // The user ran it, or it is another call that waits for the command.
+		switch i.Source {
+		case "user_shell":
+			r.Part.Elsewhere = append(r.Part.Elsewhere, end)
+			return
+		case "unified_exec_interaction": // Another call that waits for the command.
+			return
 		}
 		done.name, done.line, done.output, done.code = "exec_command", shellLine(i.Command), i.Output, i.ExitCode
 		switch {

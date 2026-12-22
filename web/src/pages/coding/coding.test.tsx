@@ -16,7 +16,7 @@ import { CHANGE_TEXT } from './fixture/findings';
 import { createSampleApi } from './fixture/sampleApi';
 import { StartPage } from './StartPage';
 import type { Period } from './view';
-import { PATHS } from './words';
+import { PATHS, sessionPath, stepPath } from './words';
 
 // jsdom has no layout, so no way to scroll.
 const scrollIntoView = vi.fn();
@@ -147,7 +147,7 @@ describe('Home', () => {
       'All projects, last 7 days'
     );
     expect(await screen.findByText(/your agents worked in 29 sessions/)).toHaveTextContent(
-      /12 of them had a problem, up from 7 in the 7 days before\./
+      /12 of them had a problem, up from 8 in the 7 days before\./
     );
     await user.click(screen.getByRole('button', { name: 'Today' }));
     expect(await screen.findByText(/^Today your agents worked in 6 sessions/)).toBeInTheDocument();
@@ -171,6 +171,7 @@ describe('Home', () => {
     expect(titles.map((title) => title.textContent)).toEqual([
       'A check failed, and the log did not say so',
       'Was stopped again and again',
+      'Said that the tests pass, and no test run showed it',
       'The last run of a check still failed',
       'Kept running a command that failed',
     ]);
@@ -208,7 +209,7 @@ describe('Home', () => {
     expect(
       within(next).getByText('go test failed 18 times, and the agent got no error for 11 of them')
     ).toBeVisible();
-    await user.click(within(next).getByRole('link', { name: 'All 6 suggestions' }));
+    await user.click(within(next).getByRole('link', { name: 'All 7 suggestions' }));
     expect(router.state.location.pathname).toBe(PATHS.suggestions);
   });
 
@@ -464,6 +465,22 @@ describe('a session', () => {
     expect(router.state.location.search).toMatch(/^\?step=\d+$/);
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('region', { name: 'Open step' })).not.toBeInTheDocument();
+  });
+
+  it('says what the last test run showed when the agent said that the tests pass', async () => {
+    const api = createSampleApi();
+    const { sessions } = await api.listSessions({ fact: 'said_passed' });
+    const { facts, id } = sessions[0];
+    const step = facts.find(({ kind }) => kind === 'said_passed')!.step!;
+    open(sessionPath(id));
+    const problem = await screen.findByRole('region', {
+      name: 'Said that the tests pass, and no test run showed it',
+    });
+    expect(problem).toHaveTextContent('Said that the tests pass, but no test ran');
+    expect(within(problem).getByRole('link', { name: 'Open the step' })).toHaveAttribute(
+      'href',
+      stepPath(step)
+    );
   });
 
   it('proves a command that kept failing with that row only', async () => {
@@ -777,13 +794,13 @@ describe('the suggestions', () => {
   it('shows what is open first, and what was decided below it', async () => {
     const { user } = open(PATHS.suggestions);
     const open_ = await screen.findAllByRole('article');
-    expect(open_).toHaveLength(6);
+    expect(open_).toHaveLength(7);
     await user.click(within(open_[0]).getByRole('button', { name: 'Dismiss' }));
     await user.type(screen.getByLabelText('Why is this not useful?'), 'I read the output myself');
     await user.click(screen.getByRole('button', { name: 'Save the reason' }));
     const decided = await screen.findByRole('region', { name: 'Not useful for you' });
     expect(decided).toHaveTextContent('Your reason: I read the output myself');
-    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(5));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(6));
   });
 
   it('opens the one that a link names, with its proof', async () => {
@@ -806,7 +823,7 @@ describe('the suggestions', () => {
     const closed = items.flatMap((item) =>
       within(item).queryAllByRole('button', { expanded: false })
     );
-    expect(closed).toHaveLength(5);
+    expect(closed).toHaveLength(6);
     const [second] = closed;
     await user.click(second);
     expect(second).toHaveAttribute('aria-expanded', 'true');
@@ -841,9 +858,9 @@ describe('the suggestions', () => {
     const saved = await screen.findByRole('status');
     expect(saved).toHaveTextContent('under “You made the change”');
     expect(saved).toHaveFocus();
-    expect(screen.getAllByRole('article')).toHaveLength(5);
+    expect(screen.getAllByRole('article')).toHaveLength(6);
     await user.click(within(saved).getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(6));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(7));
     expect(screen.getAllByRole('heading', { level: 2 })[0].textContent).toBe(title);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
@@ -886,7 +903,7 @@ describe('the suggestions', () => {
     open(PATHS.suggestions, api);
     const noted = await screen.findByRole('region', { name: 'Good to know' });
     expect(noted).toHaveTextContent('The MCP server tracker failed 6 of 8 times');
-    expect(screen.getAllByRole('article')).toHaveLength(6);
+    expect(screen.getAllByRole('article')).toHaveLength(7);
   });
 
   it('puts all that no session used in one place, by plugin', async () => {
@@ -1360,7 +1377,7 @@ describe('while an agent works', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /Continua does not answer. What you see is from today/
     );
-    expect(screen.getAllByRole('article')).toHaveLength(6);
+    expect(screen.getAllByRole('article')).toHaveLength(7);
   });
 
   it('keeps what it shows when a later request fails', async () => {

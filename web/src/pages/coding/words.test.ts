@@ -3,7 +3,7 @@ import type { CodingFact, CodingFinding } from '../../api/coding';
 import { findingFor } from './problemFinding';
 import { columnsOf } from './home/columns';
 import { differenceText } from './home/compare';
-import { plainSentence, sentenceParts, serverName, toolName } from './words';
+import { factText, plainSentence, sentenceParts, serverName, toolName } from './words';
 
 describe('a sentence of the server', () => {
   it('has its commands apart from the words', () => {
@@ -18,6 +18,15 @@ describe('a sentence of the server', () => {
   it('keeps the backticks that a command has itself', () => {
     expect(plainSentence('`` echo `date` `` failed.')).toBe('echo `date` failed.');
     expect(plainSentence('One ` alone.')).toBe('One ` alone.');
+  });
+});
+
+describe('a fact of a session', () => {
+  it('says what the last test run showed when the agent said that the tests pass', () => {
+    const said = (shown: CodingFact['shown']) => factText({ kind: 'said_passed', count: 1, shown });
+    expect(said('failed')).toBe('Said that the tests pass, but the last run had failed');
+    expect(said('no_tests')).toBe('Said that the tests pass, but the last run had no test in it');
+    expect(said('not_run')).toBe('Said that the tests pass, but no test ran');
   });
 });
 
