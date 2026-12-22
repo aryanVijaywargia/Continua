@@ -293,6 +293,22 @@ describe('a session', () => {
     await waitFor(() => expect(orphans.querySelector('[aria-current]')).toHaveTextContent('Grep'));
   });
 
+  it('closes a folded line over the open step', async () => {
+    const api = createSampleApi();
+    const { user } = open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);
+    const [fold] = await screen.findAllByRole('button', { name: /^\d+ steps:/ });
+    await user.click(fold);
+    expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('j');
+    await user.keyboard('j');
+    const inspector = await screen.findByRole('region', { name: 'Open step' });
+    await user.click(fold);
+    expect(fold).toHaveAttribute('aria-expanded', 'false');
+    expect(inspector).toBeInTheDocument();
+    await user.click(fold);
+    expect(fold).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('moves through folded steps with J and K without filling the history', async () => {
     const api = createSampleApi();
     const { router, user } = open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);
@@ -426,6 +442,18 @@ describe('the other kinds of findings', () => {
 });
 
 describe('a draft', () => {
+  it('keeps the changes of the user when text is only kept for longer', async () => {
+    const api = createSampleApi();
+    const { id } = await findingOf(api, 'harbor-api', 'repeated');
+    const { router, user } = open(`/agents/findings/${id}/skill`, api);
+    const file = await screen.findByLabelText('.agents/skills/start-work/SKILL.md');
+    fireEvent.change(file, { target: { value: '---\nname: begin\n---\n' } });
+    await act(() => router.navigate('/agents/reader'));
+    await user.click(await screen.findByRole('button', { name: 'For ever' }));
+    await act(() => router.navigate(`/agents/findings/${id}/skill`));
+    expect(await screen.findByLabelText('.agents/skills/begin/SKILL.md')).toBeInTheDocument();
+  });
+
   it('goes away with the session that it quotes', async () => {
     const api = createSampleApi();
     const { id } = await findingOf(api, 'quill-parser');
@@ -562,6 +590,45 @@ describe('the other pages', () => {
 });
 
 describe('while an agent works', () => {
+  it('reads the output of the open step when it comes', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'nested tables');
+    const listSteps = api.listSteps.bind(api);
+    let running = true;
+    api.listSteps = async (...args) => {
+      const page = await listSteps(...args);
+      return {
+        ...page,
+        steps: page.steps.map((step) =>
+          running && step.seq === 2
+            ? { ...step, mark: undefined, ended_at: undefined, has_output: false }
+            : step
+        ),
+      };
+    };
+    const getStepText = vi.spyOn(api, 'getStepText');
+    const { client } = open(`/agents/sessions/${id}?step=2`, api);
+    const inspector = await screen.findByRole('region', { name: 'Open step' });
+    expect(await within(inspector).findByText('still running')).toBeInTheDocument();
+    await waitFor(() => expect(getStepText).toHaveBeenCalledTimes(1));
+    running = false;
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'steps'] }));
+    await waitFor(() => expect(getStepText).toHaveBeenCalledTimes(2));
+    expect(within(inspector).queryByText('still running')).not.toBeInTheDocument();
+  });
+
+  it('keeps what it shows when a later request fails', async () => {
+    const api = createSampleApi();
+    const { client } = open('/agents/findings', api);
+    await screen.findByRole('heading', { name: 'Findings' });
+    await screen.findAllByRole('link', { name: /sessions/ });
+    vi.spyOn(api, 'getStatus').mockRejectedValue(new Error('gone'));
+    vi.spyOn(api, 'listFindings').mockRejectedValue(new Error('gone'));
+    await act(() => client.refetchQueries({ queryKey: ['coding'] }));
+    expect(screen.getAllByRole('link', { name: /sessions/ })).not.toHaveLength(0);
+    expect(screen.queryByText(/Could not load/)).not.toBeInTheDocument();
+  });
+
   it('shows a new step of the open request', async () => {
     const api = createSampleApi();
     const id = await idOf(api, '');

@@ -192,6 +192,12 @@ func quietDays() (histories []*history) {
 	return histories
 }
 
+// around is a failure, then a refused call and a way around the refusal.
+func around(daysAgo int) *history {
+	return day(daysAgo, "x").sh("pnpm run test:web", missingScript, agentlog.Failed).
+		sh("rm -rf cache", "", agentlog.Denied).sh("bash clean.sh", "", agentlog.OK)
+}
+
 // Advice to do something else after a refusal would be a way around a safety rule, and a
 // command that follows everything has nothing to do with the failure.
 func TestFindings_NoWorkedInstead(t *testing.T) {
@@ -199,9 +205,11 @@ func TestFindings_NoWorkedInstead(t *testing.T) {
 		return append(quietDays(), failThen(9, output, mark, then), failThen(8, output, mark, then), failThen(7, output, mark, then))
 	}
 	for name, histories := range map[string][]*history{
-		"a hook block":          three(missingScript, agentlog.HookBlocked, "bash test.sh"),
-		"a denied call":         three(missingScript, agentlog.Denied, "bash test.sh"),
-		"permission denied":     three("bash: ./test: Permission denied", agentlog.Failed, "sudo ./test"),
+		"a hook block":      three(missingScript, agentlog.HookBlocked, "bash test.sh"),
+		"a denied call":     three(missingScript, agentlog.Denied, "bash test.sh"),
+		"permission denied": three("bash: ./test: Permission denied", agentlog.Failed, "sudo ./test"),
+		"a refusal after it": append(quietDays(),
+			around(9), around(8), around(7)),
 		"an unknown error":      three("something else", agentlog.Failed, "bash test.sh"),
 		"the same command":      three(missingScript, agentlog.Failed, "pnpm run test:web"),
 		"a command of everyone": three(missingScript, agentlog.Failed, "ls"),
@@ -266,6 +274,19 @@ func TestFindings_RepeatedChainWithoutWhatFailed(t *testing.T) {
 		h := doing(9-i, "a", "make migrate").sh("pnpm run test:web", missingScript, agentlog.Failed).sh("make seed", "", agentlog.OK).sh("make serve", "", agentlog.OK)
 		store(t, db, mainFile(fmt.Sprintf("s%d", i)), &h.Batch)
 	}
+	assert.Equal(t, []string{"make migrate", "make seed", "make serve"}, theFinding(t, db, FindingRepeated).Repeated.Commands)
+}
+
+// What an agent does after a refusal is not work to repeat, nor is what failed for no known reason.
+func TestFindings_RepeatedChainEndsAtARefusal(t *testing.T) {
+	db := openTestDB(t)
+	histories := make([]*history, 3)
+	for i := range histories {
+		histories[i] = doing(9-i, "a", "make migrate", "make seed", "make serve").sh("bash odd.sh", "odd", agentlog.Failed).
+			sh("make deploy", "", agentlog.HookBlocked).sh("bash deploy.sh", "", agentlog.OK).sh("bash check.sh", "", agentlog.OK).
+			prompt("b").sh("make clean", "", agentlog.OK)
+	}
+	storeAll(t, db, histories...)
 	assert.Equal(t, []string{"make migrate", "make seed", "make serve"}, theFinding(t, db, FindingRepeated).Repeated.Commands)
 }
 

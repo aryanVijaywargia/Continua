@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -196,4 +197,34 @@ func TestCoding_ReadsTheHistory(t *testing.T) {
 		return getCoding[CodingStatus](t, router, "/api/coding/status").Import.FinishedAt != nil
 	}, 30*time.Second, 5*time.Millisecond)
 	assert.Equal(t, 20, getCoding[CodingSessionList](t, router, "/api/coding/sessions").Total)
+}
+
+// Two requests at one time must not wait for each other, also while the settings change.
+func TestCodingHealth_DuringAChange(t *testing.T) {
+	router, section := newCodingRouter(t)
+	storeCodingSession(t, section, "s1")
+	var readers sync.WaitGroup
+	for range 8 {
+		readers.Go(func() {
+			for range 50 {
+				codingRequestTo(router, http.MethodGet, "/api/coding/health", "")
+			}
+		})
+	}
+	for range 50 {
+		require.Equal(t, http.StatusOK, codingRequestTo(router, http.MethodPut, "/api/coding/settings", `{"keep_text_days":30}`).Code)
+	}
+	readers.Wait()
+}
+
+func TestHomePaths(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
+	for text, want := range map[string]string{
+		"/home/me/shop/a.go":                   "~/shop/a.go",
+		"cd /home/me/shop && cat '/home/me/a'": "cd ~/shop && cat '~/a'",
+		"ls /backup/home/me/shop /home/me2/a":  "ls /backup/home/me/shop /home/me2/a",
+		"go test ./...":                        "go test ./...",
+	} {
+		assert.Equal(t, want, homePaths(text))
+	}
 }

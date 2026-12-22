@@ -346,12 +346,16 @@ func TestHealth(t *testing.T) {
 	batch.Records, batch.KnownRecords, batch.SkippedLines = 10, 8, 1
 	batch.Unknowns = []agentlog.Unknown{{Level: "record_type", Name: "new-thing", Count: 2, Version: "1.0.0"}}
 	store(t, db, mainFile("one"), &batch.Batch)
+	later := newHistory("/home/dev/shop", start.Add(time.Hour)).prompt("b").answer(1)
+	later.Unknowns = []agentlog.Unknown{{Level: "record_type", Name: "new-thing", Count: 1, Version: "0.9.0"}}
+	later.Versions = []string{"0.10.0", "0.9.0"}
+	store(t, db, mainFile("two"), &later.Batch)
 	agents, err := db.Health(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []AgentHealth{{
-		Agent: agentlog.ClaudeCode, Files: 1, Records: 10, KnownRecords: 8, SkippedLines: 1,
-		Unknown:  []Unknown{{Level: "record_type", Name: "new-thing", Count: 2, FirstVersion: "1.0.0"}},
-		Versions: []VersionUse{{Version: "1.0.0", Sessions: 1}},
+		Agent: agentlog.ClaudeCode, Files: 2, Records: 10, KnownRecords: 8, SkippedLines: 1,
+		Unknown:  []Unknown{{Level: "record_type", Name: "new-thing", Count: 3, FirstVersion: "0.9.0"}},
+		Versions: []VersionUse{{Version: "1.0.0", Sessions: 1}, {Version: "0.10.0", Sessions: 1}, {Version: "0.9.0", Sessions: 1}},
 	}}, agents)
 }
 
@@ -386,6 +390,51 @@ func TestSteps_TenThousand(t *testing.T) {
 	detail, err := db.Session(ctx, "long")
 	require.NoError(t, err)
 	assert.Len(t, detail.Requests, 100)
+}
+
+// A subagent can start with a copy of its parent. Its session counts each step once.
+func TestSession_SubagentsWithACopyOfTheirParent(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	parent := func() *history {
+		return newHistory("/home/dev/shop", start).prompt("a").answer(100).command(failedCheck(), agentlog.OK, time.Second).
+			step(agentlog.Tool, "Task", time.Minute, func(step *agentlog.Step) { step.SourceID = "call-t1" })
+	}
+	store(t, db, mainFile("one"), &parent().Batch)
+	for i, id := range []string{"sub", "sub2"} {
+		source, h := subagentFile("one"), parent()
+		source.Key, source.Subagent.ID = "key-"+id, id
+		h.at = h.at.Add(time.Duration(i) * time.Second) // The answers are no copies of each other.
+		store(t, db, source, &h.answer(10).Batch)
+	}
+	detail, err := db.Session(ctx, "one")
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), detail.Requests[0].Steps)
+	assert.Equal(t, 1, detail.ProblemTotal)
+	require.Len(t, detail.Subagents, 2)
+	for _, subagent := range detail.Subagents {
+		assert.Equal(t, int64(1), subagent.Steps)
+		require.NotNil(t, subagent.ParentStep)
+		assert.Empty(t, subagent.ParentStep.SubagentID)
+	}
+	page, err := db.Steps(ctx, &StepQuery{SessionID: "one", Limit: 10})
+	require.NoError(t, err)
+	assert.Len(t, page.Steps, 3, "a step that started two subagents is one step")
+}
+
+// A call without a result can still run while its session is live.
+func TestSteps_StillRunning(t *testing.T) {
+	db := openTestDB(t)
+	for id, at := range map[string]time.Time{"now": time.Now(), "before": time.Now().Add(-time.Hour)} {
+		h := newHistory("/home/dev/shop", at).prompt("a").answer(1).
+			step(agentlog.Tool, "Bash", 0, func(step *agentlog.Step) { step.Mark, step.End = agentlog.NoResult, time.Time{} })
+		store(t, db, mainFile(id), &h.Batch)
+	}
+	for id, want := range map[string]agentlog.Mark{"now": "", "before": agentlog.NoResult} {
+		page, err := db.Steps(context.Background(), &StepQuery{SessionID: id, Limit: 10})
+		require.NoError(t, err)
+		assert.Equal(t, want, page.Steps[1].Mark, id)
+		assert.Nil(t, page.Steps[1].EndedAt, id)
+	}
 }
 
 // A session is live while the agent adds records to it, whenever Continua read the file.

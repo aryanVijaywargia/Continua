@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -105,5 +106,36 @@ func TestExpireText(t *testing.T) {
 	store(t, db, mainFile("old"), &old.Batch)
 	require.NoError(t, db.ExpireText(ctx))
 	check()
+	require.NoError(t, db.Close())
+}
+
+// A file can be read again before the daily look for old text. What it held then leaves the
+// file too, and a session that goes on brings the name of its repository back.
+func TestExpireText_BeforeAFileIsReadAgain(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "coding.db")
+	db, err := Open(ctx, path)
+	require.NoError(t, err)
+	old := newHistory("/home/dev/shop", time.Now().AddDate(0, 0, -40)).prompt("old canary").answer(1)
+	store(t, db, mainFile("old"), &old.Batch)
+	require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE settings SET keep_text_days = 30") // As if ten days passed.
+		return err
+	}))
+	again := newHistory("/home/dev/shop", time.Now().AddDate(0, 0, -40)).prompt("old canary").answer(1)
+	store(t, db, mainFile("old"), &again.Batch)
+	require.NoError(t, db.ExpireText(ctx))
+	assert.Empty(t, filesWith(t, path, "canary"))
+	name := func() string {
+		detail, err := db.Session(ctx, "old")
+		require.NoError(t, err)
+		return detail.Session.Repository.Name
+	}
+	assert.NotEqual(t, "shop", name())
+	require.NoError(t, db.Import(ctx, mainFile("old"), func(u *Update) error {
+		more := agentlog.Batch{Folder: "/home/dev/shop"}
+		return u.Apply(&more, 100, &Position{Offset: 200, ModTime: time.Now()})
+	}))
+	assert.Equal(t, "shop", name())
 	require.NoError(t, db.Close())
 }

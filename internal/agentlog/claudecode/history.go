@@ -113,6 +113,19 @@ func (h *History) Count() (files int, bytes int64) {
 	return len(look.found), bytes
 }
 
+// look is one look at the history. It takes over what the last one found where nothing can
+// have changed.
+type look struct {
+	root      string
+	all       bool
+	last, now map[string]listing
+	// onlyCount leaves the files closed. The sources have no Subagent then.
+	onlyCount bool
+	found     []agentlog.File
+	// failed has what could not be read. The rest of the history does not depend on it.
+	failed []error
+}
+
 // files finds the files of all sessions in the history folder root, and returns what is in
 // each folder, for the next look.
 func (l *look) files(root string) map[string]listing {
@@ -133,19 +146,6 @@ func (l *look) files(root string) map[string]listing {
 }
 
 func noSource(string) (agentlog.Source, bool) { return agentlog.Source{}, false }
-
-// look is one look at the history. It takes over what the last one found where nothing can
-// have changed.
-type look struct {
-	root      string
-	all       bool
-	last, now map[string]listing
-	// onlyCount leaves the files closed. The sources have no Subagent then.
-	onlyCount bool
-	found     []agentlog.File
-	// failed has what could not be read. The rest of the history does not depend on it.
-	failed []error
-}
 
 // subagents finds the files of the subagents of a session in the folder at place, and in
 // those below it.
