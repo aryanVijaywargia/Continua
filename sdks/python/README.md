@@ -111,7 +111,14 @@ traces = httpx.get(f"{endpoint}/api/traces", headers=headers).json()
 ## Ingest
 
 The client sends traces, spans, and events in batches, every `flush_interval`
-seconds or when `batch_size` items are queued. `flush()` sends what is queued now.
+seconds or when `batch_size` items are queued. A background thread sends them, so
+your code does not wait. The queue holds at most `max_queue_size` items (10,000);
+when it is full, new items are dropped. `client.stats()` counts the items that were
+sent, failed, and dropped.
+
+`flush(timeout=...)` sends what is queued now and returns how many items were sent,
+failed, and are still pending. `shutdown(timeout=...)` does the same and closes the
+client. The client calls it when the program exits, and waits at most 30 seconds.
 The server answers a batch only after it stores it, so data from a finished
 `flush()` can be read back at once.
 

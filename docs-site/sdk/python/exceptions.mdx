@@ -64,15 +64,9 @@ except AuthenticationError:
 
 ### `RateLimitError`
 
-Raised on `429 Too Many Requests`. The error message includes the retry-after hint if the
-server provided one.
-
-```python
-try:
-    Continua.get_instance().flush()
-except RateLimitError as exc:
-    log.warning("Rate limited: %s", exc)
-```
+A batch that still gets `429 Too Many Requests` after all retries fails with this error.
+Its `retry_after` has the seconds that the server asked for, if it did. `flush()` does not
+raise it: the SDK logs it and counts the items in `FlushResult.failed`.
 
 ### `ValidationError`
 
@@ -83,13 +77,13 @@ description.
 ### `NetworkError`
 
 Raised when the SDK cannot reach the server after exhausting retries (connection refused,
-DNS failure, timeout, etc.).
+DNS failure, timeout, etc.). `flush()` does not raise it: the SDK logs it and counts the
+items in `FlushResult.failed`.
 
 ```python
-try:
-    Continua.get_instance().flush()
-except NetworkError as exc:
-    log.error("Continua server unreachable: %s", exc)
+result = Continua.get_instance().flush()
+if result.failed:
+    log.error("Continua did not store %d items", result.failed)
 ```
 
 ## Durable run errors

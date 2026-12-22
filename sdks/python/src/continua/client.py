@@ -6,6 +6,7 @@ import atexit
 import dataclasses
 import datetime
 import decimal
+import email.utils
 import enum
 import json
 import logging
@@ -23,7 +24,7 @@ import httpx
 from pydantic import BaseModel
 
 from ._connection import resolve_connection
-from .batch import BatchQueue
+from .batch import DEFAULT_MAX_QUEUE_SIZE, BatchQueue, DeliveryStats, FlushResult
 from .exceptions import (
     AuthenticationError,
     NetworkError,
@@ -41,6 +42,10 @@ _atexit_registered: bool = False
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_BASE_DELAY = 1.0  # seconds
 DEFAULT_MAX_DELAY = 30.0  # seconds
+# How long shutdown(), and so the exit of the program, waits for the server.
+DEFAULT_SHUTDOWN_TIMEOUT = 30.0  # seconds
+# The answers that a retry can change, besides 5xx: a timeout and too many requests.
+_RETRY_STATUSES = (408, 429)
 
 # The server answers 413 to an ingest body over 5 MiB (internal/api/server.go MaxBodySize).
 # Requests are packed to 4 MiB, so JSON framing and encoder differences stay under it.
@@ -122,6 +127,7 @@ class Continua:
         max_retries: int = DEFAULT_MAX_RETRIES,
         base_delay: float = DEFAULT_BASE_DELAY,
         max_delay: float = DEFAULT_MAX_DELAY,
+        max_queue_size: int = DEFAULT_MAX_QUEUE_SIZE,
     ) -> None:
         """Create a new Continua client.
 
@@ -132,11 +138,13 @@ class Continua:
                 CONTINUA_PROJECT, else the server's "default" project
             token: Bearer token for a server with CONTINUA_AUTH_TOKEN set.
                 Defaults to CONTINUA_AUTH_TOKEN
-            batch_size: Maximum items before auto-flush
+            batch_size: Queued items that start a flush before the interval ends
             flush_interval: Seconds between auto-flushes
             max_retries: Maximum retry attempts for transient errors
             base_delay: Base delay for exponential backoff (seconds)
             max_delay: Maximum delay between retries (seconds)
+            max_queue_size: Most items that wait in the queue. When the server is slow or
+                down and the queue is full, new items are dropped and counted in stats()
         """
         global _current_client, _atexit_registered
 
@@ -154,6 +162,7 @@ class Continua:
             flush_callback=self._send_batch,
             batch_size=batch_size,
             flush_interval=flush_interval,
+            max_queue_size=max_queue_size,
         )
         self._batch.start()
 
@@ -203,9 +212,20 @@ class Continua:
         """Add an event to the batch queue."""
         self._batch.add_event(event)
 
-    def flush(self) -> None:
-        """Flush all pending items immediately."""
-        self._batch.flush()
+    def flush(self, timeout: float | None = None) -> FlushResult:
+        """Send what is queued now and wait until that is done.
+
+        Args:
+            timeout: Most seconds to wait. None waits until all retries are done
+
+        Returns:
+            How many items were sent, failed, and are still pending
+        """
+        return self._batch.flush(timeout)
+
+    def stats(self) -> DeliveryStats:
+        """Return how many items are queued, sent, failed, and dropped since the start."""
+        return self._batch.stats()
 
     def ingest(
         self,
@@ -247,58 +267,76 @@ class Continua:
         if flush:
             self.flush()
 
-    def shutdown(self) -> None:
-        """Shutdown the client gracefully."""
+    def shutdown(self, timeout: float | None = DEFAULT_SHUTDOWN_TIMEOUT) -> FlushResult:
+        """Send the queued items and close the client. Items added later are dropped.
+
+        The SDK does this when the program exits. A second call does nothing.
+
+        Args:
+            timeout: Most seconds to wait. None waits until all retries are done
+
+        Returns:
+            How many items were sent, failed, and are lost because the time ended (pending)
+        """
         global _current_client
-        self._do_shutdown()
+        result = self._do_shutdown(timeout)
         if _current_client is self:
             _current_client = None
+        return result
 
-    def _do_shutdown(self) -> None:
+    def _do_shutdown(self, timeout: float | None = DEFAULT_SHUTDOWN_TIMEOUT) -> FlushResult:
         """Internal shutdown logic."""
-        self._batch.shutdown()
+        result = self._batch.shutdown(timeout)
         self._client.close()
+        return result
 
     def _send_batch(
         self,
         traces: list[dict[str, Any]],
         spans: list[dict[str, Any]],
         events: list[dict[str, Any]],
-    ) -> None:
-        """Send queued items in requests that each fit under the server body limit."""
+    ) -> int:
+        """Send queued items in requests that each fit under the server body limit.
+
+        Returns how many items the server stored.
+        """
         items = (
             [("traces", item) for item in traces]
             + [("spans", item) for item in spans]
             + [("events", item) for item in events]
         )
-        for chunk in _pack_by_size(items):
-            self._send_chunk(chunk)
+        return sum(self._send_chunk(chunk) for chunk in _pack_by_size(items))
 
-    def _send_chunk(self, chunk: list[tuple[str, bytes]]) -> None:
-        """Send one ingest request, splitting it again if the server answers 413."""
+    def _send_chunk(self, chunk: list[tuple[str, bytes]]) -> int:
+        """Send one ingest request, splitting it again if the server answers 413.
+
+        Returns how many items the server stored.
+        """
         try:
             self._send_with_retry("/v1/ingest", _request_body(chunk))
-        except (AuthenticationError, ValidationError, RateLimitError, NetworkError) as e:
+            return len(chunk)
+        except Exception as e:
             cause = e.__cause__
             too_large = (
                 isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code == 413
             )
             if too_large and len(chunk) > 1:
                 middle = len(chunk) // 2
-                self._send_chunk(chunk[:middle])
-                self._send_chunk(chunk[middle:])
-                return
+                return self._send_chunk(chunk[:middle]) + self._send_chunk(chunk[middle:])
             # Log but don't raise - we don't want to crash the application
             kinds = [kind for kind, _ in chunk]
             dropped = ", ".join(
                 f"{kinds.count(kind)} {kind}" for kind in ("traces", "spans", "events")
             )
             logger.error("Continua: dropped %s: %s", dropped, e)
+            return 0
 
     def _send_with_retry(self, path: str, body: bytes) -> httpx.Response:
         """POST a JSON body to path, with exponential backoff retry.
 
-        Every attempt sends the same bytes, so a retry keeps the body's batch_key.
+        Every attempt sends the same bytes, so a retry keeps the body's batch_key and the
+        server stores the batch once. A retry waits as long as a Retry-After header asks,
+        max_delay at most.
 
         Args:
             path: API path to call
@@ -309,11 +347,12 @@ class Continua:
 
         Raises:
             AuthenticationError: On 401 (no retry)
-            RateLimitError: On 429 (no retry in this version)
+            RateLimitError: On 429, after all retries exhausted
             ValidationError: On 400 (no retry)
             NetworkError: After all retries exhausted
         """
         last_exception: Exception | None = None
+        retry_after: float | None = None
 
         for attempt in range(self.max_retries + 1):
             try:
@@ -326,13 +365,6 @@ class Continua:
                 if response.status_code == 401:
                     raise AuthenticationError()
 
-                if response.status_code == 429:
-                    retry_after = response.headers.get("Retry-After")
-                    retry_seconds = int(retry_after) if retry_after else None
-                    raise RateLimitError(
-                        "Rate limit exceeded", retry_after=retry_seconds
-                    )
-
                 if response.status_code == 400:
                     try:
                         error_body = response.json()
@@ -344,34 +376,35 @@ class Continua:
                 response.raise_for_status()
                 return response
 
-            except (AuthenticationError, RateLimitError, ValidationError):
+            except (AuthenticationError, ValidationError):
                 # Don't retry these errors
                 raise
 
-            except (httpx.ConnectError, httpx.TimeoutException) as e:
-                # Transient errors - retry with backoff
-                last_exception = e
-                if attempt < self.max_retries:
-                    delay = self._calculate_backoff(attempt)
-                    time.sleep(delay)
-                continue
+            except httpx.TransportError as e:
+                # The connection failed, broke or timed out.
+                last_exception, retry_after = e, None
 
             except httpx.HTTPStatusError as e:
-                # 5xx errors - retry with backoff
-                if e.response.status_code >= 500:
-                    last_exception = e
-                    if attempt < self.max_retries:
-                        delay = self._calculate_backoff(attempt)
-                        time.sleep(delay)
-                    continue
-                # Other HTTP errors - don't retry
-                raise NetworkError(
-                    f"HTTP error {e.response.status_code}",
-                    retry_count=attempt,
-                    cause=e,
-                )
+                status = e.response.status_code
+                if status < 500 and status not in _RETRY_STATUSES:
+                    raise NetworkError(f"HTTP error {status}", retry_count=attempt, cause=e)
+                last_exception = e
+                retry_after = _retry_after_seconds(e.response.headers.get("Retry-After"))
 
-        # All retries exhausted
+            if attempt < self.max_retries:
+                delay = self._calculate_backoff(attempt)
+                if retry_after is not None:
+                    delay = min(max(delay, retry_after), self.max_delay)
+                time.sleep(delay)
+
+        if (
+            isinstance(last_exception, httpx.HTTPStatusError)
+            and last_exception.response.status_code == 429
+        ):
+            raise RateLimitError(
+                "Rate limit exceeded",
+                retry_after=None if retry_after is None else math.ceil(retry_after),
+            )
         raise NetworkError(
             "Request failed after retries",
             retry_count=self.max_retries,
@@ -394,6 +427,23 @@ class Continua:
         delay += jitter
         # Cap at max_delay
         return float(min(delay, self.max_delay))
+
+
+def _retry_after_seconds(header: str | None) -> float | None:
+    """Return the seconds that a Retry-After header asks for: a number or an HTTP date."""
+    if not header:
+        return None
+    try:
+        return max(float(int(header)), 0.0)
+    except (ValueError, OverflowError):
+        pass
+    try:
+        at = email.utils.parsedate_to_datetime(header)
+    except (ValueError, OverflowError):
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=datetime.timezone.utc)
+    return max((at - datetime.datetime.now(datetime.timezone.utc)).total_seconds(), 0.0)
 
 
 def _json_bytes(value: Any) -> bytes:
