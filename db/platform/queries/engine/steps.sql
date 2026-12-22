@@ -343,3 +343,29 @@ LIMIT 1;
 SELECT seq FROM engine_steps
 WHERE run_id = sqlc.arg(run_id) AND source_seq = sqlc.arg(source_seq)
 LIMIT 1;
+
+-- name: InsertWithdrawnCall :exec
+-- An executor that the server does not know has no call.
+INSERT INTO engine_withdrawn_calls (executor_id, client_call_id)
+SELECT engine_executors.executor_id, CAST(sqlc.arg(client_call_id) AS TEXT) FROM engine_executors
+WHERE engine_executors.executor_id = sqlc.arg(executor_id)
+ON CONFLICT DO NOTHING;
+
+-- name: CountWithdrawnCall :one
+SELECT count(*) FROM engine_withdrawn_calls WHERE executor_id = ? AND client_call_id = ?;
+
+-- name: UpsertUnreadAnswer :exec
+INSERT INTO engine_unread_answers (run_id, seq, client_call_id)
+VALUES (sqlc.arg(run_id), sqlc.arg(seq), sqlc.arg(client_call_id))
+ON CONFLICT (run_id, seq) DO UPDATE SET client_call_id = excluded.client_call_id;
+
+-- name: DeleteUnreadAnswer :exec
+DELETE FROM engine_unread_answers WHERE run_id = ? AND seq = ? AND client_call_id = ?;
+
+-- name: ListUnreadSteps :many
+-- The steps whose recorded result a call of the pass got, when its agent may not have it yet.
+SELECT engine_steps.* FROM engine_unread_answers
+JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+WHERE engine_unread_answers.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
+  AND engine_steps.client_call_id = engine_unread_answers.client_call_id
+ORDER BY engine_steps.seq;

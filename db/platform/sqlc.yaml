@@ -108,6 +108,8 @@ sql:
             go_type: "github.com/google/uuid.UUID"
           - column: "engine_denied_calls.run_id"
             go_type: "github.com/google/uuid.UUID"
+          - column: "engine_unread_answers.run_id"
+            go_type: "github.com/google/uuid.UUID"
           - column: "engine_pass_calls.run_id"
             go_type: "github.com/google/uuid.UUID"
           - column: "engine_run_traces.run_id"

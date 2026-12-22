@@ -234,6 +234,7 @@ func TestRacingFirstWritesCreateTheTablesOnce(t *testing.T) {
 			assert.Equal(t, []string{
 				"engine_denied_calls", "engine_executors", "engine_gates", "engine_pass_calls", "engine_payloads", "engine_policy",
 				"engine_run_traces", "engine_runs", "engine_steps", "engine_taken_calls",
+				"engine_unread_answers", "engine_withdrawn_calls",
 			}, engineTables(t, f.db))
 			migrations, err := fs.Glob(engineschema.Migrations, "*.sql")
 			require.NoError(t, err)

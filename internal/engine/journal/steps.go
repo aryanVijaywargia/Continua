@@ -609,7 +609,60 @@ func (t *Tx) DenyCall(ctx context.Context, st *Step, clientCallID, passID string
 	if err != nil {
 		return fmt.Errorf("deny call %q for %s: %w", clientCallID, stepName(st.RunID, st.Seq), err)
 	}
+	return t.DropUnreadAnswer(ctx, st, clientCallID)
+}
+
+// KeepUnreadAnswer records that the call got the recorded outcome of the step, and that nobody
+// knows yet whether its agent did.
+func (t *Tx) KeepUnreadAnswer(ctx context.Context, st *Step, clientCallID string) error {
+	err := t.q.UpsertUnreadAnswer(ctx, enginesqlite.UpsertUnreadAnswerParams{
+		RunID: st.RunID, Seq: st.Seq, ClientCallID: clientCallID,
+	})
+	if err != nil {
+		return fmt.Errorf("keep the unread answer of call %q for %s: %w", clientCallID, stepName(st.RunID, st.Seq), err)
+	}
 	return nil
+}
+
+// DropUnreadAnswer takes back KeepUnreadAnswer: it is known whether the agent of the call has
+// the outcome of the step. It changes nothing for another call.
+func (t *Tx) DropUnreadAnswer(ctx context.Context, st *Step, clientCallID string) error {
+	err := t.q.DeleteUnreadAnswer(ctx, enginesqlite.DeleteUnreadAnswerParams{
+		RunID: st.RunID, Seq: st.Seq, ClientCallID: clientCallID,
+	})
+	if err != nil {
+		return fmt.Errorf("drop the unread answer of call %q for %s: %w", clientCallID, stepName(st.RunID, st.Seq), err)
+	}
+	return nil
+}
+
+// UnreadSteps returns the steps of the run whose recorded outcome a call of the pass got
+// (KeepUnreadAnswer), in seq order.
+func (r reader) UnreadSteps(ctx context.Context, runID uuid.UUID, passID string) ([]Step, error) {
+	rows, err := r.q.ListUnreadSteps(ctx, enginesqlite.ListUnreadStepsParams{RunID: runID, PassID: &passID})
+	if err != nil {
+		return nil, fmt.Errorf("list the unread answers of pass %q in run %s: %w", passID, runID, err)
+	}
+	return stepsFromRows(rows)
+}
+
+// WithdrawCall records that the call of the executor is withdrawn. It changes nothing for an
+// executor that the journal does not have.
+func (t *Tx) WithdrawCall(ctx context.Context, executorID, clientCallID string) error {
+	err := t.q.InsertWithdrawnCall(ctx, enginesqlite.InsertWithdrawnCallParams{ExecutorID: executorID, ClientCallID: clientCallID})
+	if err != nil {
+		return fmt.Errorf("withdraw call %q of executor %q: %w", clientCallID, executorID, err)
+	}
+	return nil
+}
+
+// Withdrawn reports whether the call of the executor is withdrawn (WithdrawCall).
+func (r reader) Withdrawn(ctx context.Context, executorID, clientCallID string) (bool, error) {
+	n, err := r.q.CountWithdrawnCall(ctx, enginesqlite.CountWithdrawnCallParams{ExecutorID: executorID, ClientCallID: clientCallID})
+	if err != nil {
+		return false, fmt.Errorf("look up the withdrawal of call %q of executor %q: %w", clientCallID, executorID, err)
+	}
+	return n > 0, nil
 }
 
 // DeniedStep returns the run's step for which the call with this id was denied.

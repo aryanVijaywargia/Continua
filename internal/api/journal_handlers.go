@@ -241,8 +241,10 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "run_taken", err.Error())
 	case errors.Is(err, calls.ErrOtherProgram):
 		writeError(w, http.StatusConflict, "run_has_other_key", err.Error())
-	case errors.Is(err, calls.ErrAttached):
-		writeError(w, http.StatusConflict, "executor_attached", err.Error())
+	case errors.Is(err, calls.ErrWithdrawn):
+		writeError(w, http.StatusConflict, "call_withdrawn", err.Error())
+	case errors.Is(err, calls.ErrAnswerUnread):
+		writeError(w, http.StatusConflict, "answer_unread", err.Error())
 	case errors.Is(err, calls.ErrCallIDReused):
 		writeError(w, http.StatusConflict, "client_call_id_reused", err.Error())
 	case errors.As(err, &policyChanged):

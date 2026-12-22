@@ -489,8 +489,12 @@ func (s *shim) notBegun(c *call, away bool, err error) {
 		s.refuse(c, "This call did not run, because "+s.client.cause(err)+".")
 	case unsure:
 		// An earlier pass can have made the call, and continua can have its result.
-		s.refuse(c, "This call was not sent to the MCP server, because "+s.client.cause(err)+
-			". Make sure that Continua runs (`continua serve`), and make the same call again: it gets the result if the call ran before.")
+		advice := ". Make sure that Continua runs (`continua serve`), and make the same call again"
+		if answered != nil {
+			advice = ". Make the same call again"
+		}
+		s.refuse(c, "This call was not sent to the MCP server, because "+s.client.cause(err)+advice+
+			": it gets the result if the call ran before.")
 	default:
 		advice := ". Start Continua with `continua serve` and call the tool again."
 		if !s.cfg.FailOpen {
@@ -537,37 +541,49 @@ func (s *shim) drop(c *call) {
 // replay answers a call with the result that an earlier pass of the run recorded, or with
 // the one of this pass that the agent did not get.
 func (s *shim) replay(c *call, answer *beginAnswer) {
+	recorded := &step{run: answer.RunId, seq: answer.Seq}
 	if s.undelivered(c) {
-		recorded := &step{run: answer.RunId, seq: answer.Seq}
 		s.passes.keep(c.begun, recorded)
 		s.giveBack(c.begun, recorded)
 		s.drop(c)
 		return
 	}
+	var line []byte
 	if answer.Truncated != nil && *answer.Truncated {
-		s.refuse(c, "This call ran before, in this run or in the run that it replays, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
-		return
-	}
-	result := answer.Result
-	if answer.Reason != nil {
-		result = withNote(result, "Continua: "+*answer.Reason)
+		line = toolErrorLine(c.id, c.meta.ProtocolVersion, "This call ran before, in this run or in the run that it "+
+			"replays, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
+	} else {
+		result := answer.Result
+		if answer.Reason != nil {
+			result = withNote(result, "Continua: "+*answer.Reason)
+		}
+		line = resultLine(c.id, result)
 	}
 	// The next equal call waits until the agent got the result or lost it: a lost one goes
 	// back to continua for that call.
 	release := s.passes.hold(c.key)
-	line := resultLine(c.id, result)
 	c.ends(line, fromRecord)
 	repeated := c.wasRepeated()
 	s.free(c)
 	s.agent.answer(line, func(lost bool) {
 		if lost || repeated {
-			recorded := &step{run: answer.RunId, seq: answer.Seq}
 			s.passes.keep(c.begun, recorded)
 			s.giveBack(c.begun, recorded)
+		} else {
+			s.tellRead(c, recorded)
 		}
 		release()
 	})
 	s.drop(c)
+}
+
+// tellRead tells continua in the background that the agent has the recorded result of the call.
+// Until then an equal write of another session of the agent waits (#745).
+func (s *shim) tellRead(c *call, recorded *step) {
+	id := c.begun.id
+	s.inBackground("that the agent got a result of "+s.cfg.Server, func(ctx context.Context) error {
+		return s.client.tellRead(ctx, recorded, id)
+	})
 }
 
 // undelivered reports whether the agent does not get the answer to the call: it cancelled the
@@ -871,9 +887,8 @@ func (s *shim) notRun(c *call) string {
 // call did not run: the step of an answer execute is abandoned, as it would be in doubt when
 // the shim ends, and a recorded result goes back to continua at once (giveBack).
 //
-// After the end of the session no begin gets an answer: continua answers none without the
-// attachment. Then the shim withdraws the call, and continua gives back or abandons what it
-// answered before. So a recorded result that the agent did not get is not used up, also when
+// After the end of the session the shim withdraws the call: continua gives back or abandons
+// what it answered, and answers the begin no more. So a recorded result that the agent did not get is not used up, also when
 // the answer is lost, comes late, or continua restarts.
 func (s *shim) settleBegin(c *call) {
 	had := c.begun.unsure // continua can have an earlier request of the begin
