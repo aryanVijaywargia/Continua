@@ -7,7 +7,7 @@ import {
   Route,
   RouterProvider,
 } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodingApi, CodingFindingKind } from '../../api/coding';
 import { ThemeProvider } from '../../hooks/ThemeProvider';
 import { CodingApiContext } from './CodingApiContext';
@@ -31,7 +31,18 @@ function keepView({
   localStorage.setItem('continua_coding_advanced', advanced ? '1' : '0');
   sessionStorage.setItem('continua_coding_scope', JSON.stringify({ period: 'all', ...scope }));
 }
-beforeEach(() => keepView());
+beforeEach(() => {
+  // The sample sessions are some hours old, so the time of day decides how many are from today.
+  vi.useFakeTimers({
+    toFake: ['Date'],
+    now: new Date().setHours(15, 0, 0, 0),
+    shouldAdvanceTime: true,
+  });
+  keepView();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 function open(path: string, api: CodingApi = createSampleApi()) {
   const router = createMemoryRouter(
