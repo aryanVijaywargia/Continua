@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/build"
 )
 
 var mainFile = &agentlog.Source{Agent: agentlog.Codex, Key: "k", MainKey: "k", SessionID: "s"}
@@ -367,31 +368,154 @@ func TestReader_Skills(t *testing.T) {
 func TestSkillsOf(t *testing.T) {
 	t.Parallel()
 	for line, want := range map[string][]string{
-		"cat /s/skills/pdf/SKILL.md":                                            {"pdf"},
-		"sed -n '1,200p' '/s/skills/.system/pdf/SKILL.md'":                      {"pdf"},
-		"cat /s/skills/a/SKILL.md /s/skills/b/SKILL.md; head -5 README.md":      {"a", "b"},
-		"nl /s/skills/a/SKILL.md | head -50 && tail -5 $HOME/skills/b/SKILL.md": {"a", "b"},
-		"cat /s/skills/a/SKILL.md; npm test":                                    {"a"},
-		"mkdir x && bat /s/skills/a/SKILL.md":                                   {"a"},
-		"cat /s/skills/a/SKILL.md > /tmp/x; npm test":                           nil,
-		"cat /s/skills/a/SKILL.md | sh":                                         nil,
-		"ls /s/skills/pdf/SKILL.md":                                             nil,
-		"rg name /s/skills/pdf/SKILL.md":                                        nil,
-		"wc -l /s/skills/pdf/SKILL.md":                                          nil,
-		"echo /s/skills/pdf/SKILL.md":                                           nil,
-		"cat README.md # not /s/skills/pdf/SKILL.md":                            nil,
-		"sed -i s/a/b/ /s/skills/pdf/SKILL.md":                                  nil,
-		"cat /s/skills/pdf/SKILL.md.bak":                                        nil,
-		"cat > /s/skills/pdf/SKILL.md <<'E'\na\nE\ncat /s/skills/pdf/SKILL.md":  nil,
-		"sed -i s/a/b/ /s/skills/pdf/SKILL.md && cat /s/skills/pdf/SKILL.md":    nil,
-		"rm /s/skills/pdf/SKILL.md":                                             nil,
+		"cat /s/skills/pdf/SKILL.md":                                                    {"pdf"},
+		"sed -n '1,200p' '/s/skills/.system/pdf/SKILL.md'":                              {"pdf"},
+		"cat /s/skills/a/SKILL.md /s/skills/b/SKILL.md; head -5 README.md":              {"a", "b"},
+		"nl /s/skills/a/SKILL.md | head -50 && tail -5 $HOME/skills/b/SKILL.md":         {"a", "b"},
+		"cat /s/skills/a/SKILL.md; npm test":                                            {"a"},
+		"mkdir x && bat /s/skills/a/SKILL.md":                                           {"a"},
+		"cat /s/skills/a/SKILL.md > /tmp/x; npm test":                                   nil,
+		"cat /s/skills/a/SKILL.md | sh":                                                 nil,
+		"ls /s/skills/pdf/SKILL.md":                                                     nil,
+		"rg name /s/skills/pdf/SKILL.md":                                                nil,
+		"wc -l /s/skills/pdf/SKILL.md":                                                  nil,
+		"echo /s/skills/pdf/SKILL.md":                                                   nil,
+		"cat README.md # not /s/skills/pdf/SKILL.md":                                    nil,
+		"sed -i s/a/b/ /s/skills/pdf/SKILL.md":                                          nil,
+		"cat /s/skills/pdf/SKILL.md.bak":                                                nil,
+		"cat > /s/skills/pdf/SKILL.md <<'E'\na\nE\ncat /s/skills/pdf/SKILL.md":          nil,
+		"sed -i s/a/b/ /s/skills/pdf/SKILL.md && cat /s/skills/pdf/SKILL.md":            nil,
+		"rm /s/skills/pdf/SKILL.md":                                                     nil,
+		"cd /s/skills/pdf && sed 1,99p SKILL.md":                                        {"pdf"},
+		"cd ~/.codex; less skills/a/SKILL.md && awk 1 skills/b/SKILL.md":                {"a", "b"},
+		"rg -n '' /s/skills/pdf/SKILL.md":                                               {"pdf"},
+		"cd /s/docs && cat SKILL.md":                                                    nil,
+		"cd /s/skills/pdf && sed -i s/a/b/ SKILL.md && cat SKILL.md":                    nil,
+		`Get-Content -Raw "C:\Users\dev\.codex\skills\pdf\SKILL.md"`:                    {"pdf"},
+		`Get-Content C:\s\skills\a\SKILL.md; Get-Content C:\s\skills\b\SKILL.md`:        {"a", "b"},
+		`Get-Content C:\s\skills\a\SKILL.md | Set-Content C:\s\skills\b\SKILL.md`:       nil,
+		`Get-Content C:\s\skills\a\SKILL.md 2>$null; npm test > out.txt`:                {"a"},
+		`cd C:\s\skills\a; Get-Content .\SKILL.md`:                                      {"a"},
+		`Get-Content 'C:\s\skills\a\SKILL.md', 'C:\s\skills\b\SKILL.md'`:                {"a", "b"},
+		`type C:\s\skills\a\SKILL.md`:                                                   {"a"},
+		`git commit -m "Use Get-Content skills/a/SKILL.md"`:                             nil,
+		`sed -n '1,220p' /s/skills/a/SKILL.md; rg -n "foo\.bar\.baz" src`:               {"a"},
+		`cat /s/skills/a/SKILL.md 2>/dev/null; printf 'x\ny\n'`:                         {"a"},
+		`sed -i s/a/b/ /s/skills/a/SKILL.md; cat /s/skills/a/SKILL.md; printf 'x\ny\n'`: nil,
+		"cat /s/skills/{a,b}/SKILL.md":                                                  {"a", "b"},
+		"awk '/^name/' /s/skills/a/SKILL.md":                                            nil,
+		"cd /s/skills/a && sed -i s/a/b/ SKILL.md; cat /s/skills/a/SKILL.md":            nil,
+		`Test-Path C:\s\skills\a\SKILL.md`:                                              nil,
 	} {
-		assert.Equal(t, want, skillsOf(line), line)
+		var skills []string
+		for _, file := range build.SkillFiles(line, "") {
+			if skill := build.SkillOf(file); skill != "" {
+				skills = append(skills, skill)
+			}
+		}
+		assert.Equal(t, want, skills, line)
 	}
 	batch := readLines(t, mainFile, meta(""), user(0, "go"), calls(1, "exec_command", `{"cmd":"cat /s/skills/a/SKILL.md /s/skills/b/SKILL.md"}`))
 	assert.Equal(t, "a", batch.Steps[1].Skill)
 	require.Len(t, batch.Invoked, 1)
 	assert.Equal(t, "b", batch.Invoked[0].Skill)
+}
+
+// A step says which file was read, and the list which skill that is.
+func TestReader_SkillsByTheirFolder(t *testing.T) {
+	t.Parallel()
+	listed := func(lines string) string {
+		text := "<skills_instructions>\n## Skills\n" + lines + "\n</skills_instructions>"
+		return line(0, "response_item", fmt.Sprintf(`{"type":"message","role":"developer","content":[{"type":"input_text","text":%q}]}`, text))
+	}
+	cat := func(n int, file string) string {
+		return calls(n, "exec_command", fmt.Sprintf(`{"cmd":"cat %s"}`, file))
+	}
+	used := func(batch *agentlog.Batch) (skills []string) {
+		for i := range batch.Steps {
+			if batch.Steps[i].Skill != "" {
+				skills = append(skills, batch.Steps[i].Skill)
+			}
+		}
+		for _, invoked := range batch.Invoked {
+			skills = append(skills, "also "+invoked.Skill)
+		}
+		return skills
+	}
+	for name, test := range map[string]struct {
+		lines        []string
+		listed, used []string
+	}{
+		"of a plugin": {
+			[]string{listed("- shop:notes: Notes. (file: /p/shop/1/skills/notes/SKILL.md)"), user(0, "go"), cat(1, "/p/shop/1/skills/notes/SKILL.md")},
+			[]string{"shop:notes"}, []string{"shop:notes"},
+		},
+		"with another name": {
+			[]string{listed("- release: Release. (file: r0/make-release/SKILL.md)"), user(0, "go"), cat(1, "/s/skills/make-release/SKILL.md")},
+			[]string{"release"}, []string{"release"},
+		},
+		"of two plugins": {
+			[]string{listed("- a:notes: A. (file: /p/a/skills/notes/SKILL.md)\n- b:notes: B. (file: /p/b/skills/notes/SKILL.md)"), user(0, "go"), cat(1, "/p/b/skills/notes/SKILL.md")},
+			[]string{"a:notes", "b:notes"}, []string{"b:notes"},
+		},
+		"of a plugin and an own one": {
+			[]string{listed("- a:notes: A. (file: /p/a/skills/notes/SKILL.md)\n- notes: B. (file: /s/skills/notes/SKILL.md)"), user(0, "go"), cat(1, "/s/skills/notes/SKILL.md")},
+			[]string{"a:notes", "notes"}, []string{"notes"},
+		},
+		"with the name of the folder of another one": {
+			[]string{listed("- ship: A. (file: /p/a/skills/release/SKILL.md)\n- release: B. (file: /s/skills/release/SKILL.md)"), user(0, "go"), cat(1, "/p/a/skills/release/SKILL.md")},
+			[]string{"ship", "release"}, []string{"ship", "also release"}, // Nothing says which one.
+		},
+		"an own one in a folder with the name of a plugin": {
+			[]string{listed("- shop:notes: A. (file: /p/plugins/shop/skills/notes/SKILL.md)\n- notes: B. (file: /h/shop/.codex/skills/notes/SKILL.md)"), user(0, "go"), cat(1, "/h/shop/.codex/skills/notes/SKILL.md")},
+			[]string{"shop:notes", "notes"}, []string{"shop:notes", "also notes"},
+		},
+		"in a folder of a folder": {
+			[]string{listed("- notes: A. (file: /s/skills/team/notes/SKILL.md)"), user(0, "go"), cat(1, "/s/skills/team/notes/SKILL.md"), cat(2, "/s/skills/team/other/SKILL.md")},
+			[]string{"notes"}, []string{"notes"},
+		},
+		"no list of skills": {
+			[]string{listed("- Release: how to release is in docs/release/SKILL.md"), user(0, "go"), cat(1, "docs/release/SKILL.md")},
+			nil, nil,
+		},
+		"listed without a description": {
+			[]string{listed("- pdf (file: /s/skills/pdf/SKILL.md)\n- see the file /s/skills/x/SKILL.md\n- forms: /s/skills/fill/SKILL.md"), user(0, "go"), cat(1, "/s/skills/fill/SKILL.md")},
+			[]string{"pdf", "forms"}, []string{"forms"},
+		},
+		"in the folder of the skill": {
+			[]string{user(0, "go"), calls(1, "exec_command", `{"cmd":"cat SKILL.md","workdir":"/s/skills/pdf"}`), calls(2, "exec_command", `{"cmd":"cat SKILL.md","workdir":"/s/docs"}`)},
+			nil, []string{"pdf"},
+		},
+		"two in one prompt": {
+			[]string{
+				user(0, "use $pdf and $notes"),
+				line(0, "response_item", `{"type":"message","role":"user","content":[{"type":"input_text","text":"<skill>\n<name>pdf</name>\nx</skill>"}]}`),
+				line(0, "response_item", `{"type":"message","role":"user","content":[{"type":"input_text","text":"<skill>\n<name>notes</name>\nx</skill>"}]}`),
+				cat(1, "README.md"), user(2, "what does <skill><name>forms</name> mean?"), cat(3, "README.md"),
+			},
+			nil, []string{"notes", "also pdf"},
+		},
+	} {
+		batch := readLines(t, mainFile, append([]string{meta("")}, test.lines...)...)
+		var names []string
+		for _, extension := range batch.Listed {
+			names = append(names, extension.Name)
+		}
+		assert.Equal(t, test.listed, names, name)
+		assert.Equal(t, test.used, used(batch), name)
+
+		saved, inParts := "", &agentlog.Batch{}
+		for _, l := range append([]string{meta("")}, test.lines...) {
+			r, err := newReader(mainFile, saved, nil)
+			require.NoError(t, err)
+			r.Line([]byte(l))
+			var part *agentlog.Batch
+			part, saved, err = r.Batch()
+			require.NoError(t, err)
+			inParts.Steps, inParts.Invoked = append(inParts.Steps, part.Steps...), append(inParts.Invoked, part.Invoked...)
+		}
+		assert.Equal(t, test.used, used(inParts), "%s, line by line", name)
+	}
 }
 
 func TestReader_KeepsNoReasoningAndNoPictures(t *testing.T) {

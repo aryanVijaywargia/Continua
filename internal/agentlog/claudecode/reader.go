@@ -48,8 +48,21 @@ type state struct {
 	Recent []string `json:"recent,omitempty"`
 	// Skill is the skill that the user started with the last prompt, until the model answers.
 	Skill string `json:"skill,omitempty"`
+	// Expanded is true when the text of that skill came.
+	Expanded bool `json:"expanded,omitempty"`
+	// Read has the call that first read the file of a skill, by the skill. It is empty for one
+	// that the session started in another way, or whose file it changed.
+	Read map[string]string `json:"read,omitempty"`
+	// Files has the calls without a result that read or change files of skills.
+	Files map[string]skillFiles `json:"files,omitempty"`
 	// Folder says where the folder so far comes from.
 	Folder folderFrom `json:"folder,omitempty"`
+}
+
+// skillFiles are the skills whose files a call reads or changes.
+type skillFiles struct {
+	Skills  []string `json:"skills"`
+	Changes bool     `json:"changes,omitempty"`
 }
 
 // recentRecords is how many ids the state keeps. When the agent writes more records again, and
@@ -232,8 +245,10 @@ func (r *reader) user(rec *record, at time.Time) {
 		}
 	}
 	text := plainText(parts)
-	if rec.IsMeta && strings.HasPrefix(text, expansion) {
-		r.expanded(text)
+	for i := range parts {
+		if rec.IsMeta && rec.SourceToolUseID == "" && strings.HasPrefix(parts[i].Text, expansion) {
+			r.expanded(parts[i].Text, at)
+		}
 	}
 	if rec.IsCompactSummary && r.state.Request == nil || strings.HasPrefix(text, "<bash-input>") {
 		r.Part.Elsewhere = append(r.Part.Elsewhere, at)
@@ -301,7 +316,7 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 	}
 	r.EndRequest()
 	next := &build.Request{Changed: true}
-	r.typed, r.state.Skill = "", ""
+	r.typed, r.state.Skill, r.state.Expanded = "", "", false
 	name, isCommand := between(text, "<command-name>", "</command-name>")
 	if isCommand && strings.HasPrefix(text, "<command-") {
 		args, _ := between(text, "<command-args>", "</command-args>")
@@ -363,7 +378,7 @@ func (r *reader) dropCommand() {
 	if r.state.Title == fromPrompt && number == 1 {
 		r.state.Title = noTitle
 	}
-	r.state.Request, r.typed, r.state.Skill = current.Before, "", ""
+	r.state.Request, r.typed, r.state.Skill, r.state.Expanded = current.Before, "", "", false
 }
 
 func (r *reader) assistant(rec *record, at time.Time) {
@@ -408,7 +423,7 @@ func (r *reader) assistant(rec *record, at time.Time) {
 				r.AddText(agentlog.Output, answer.Seq, at, part.Text)
 			}
 		case "tool_use":
-			r.call(part, id, at)
+			r.call(part, id, rec.Cwd, at)
 		}
 	}
 }
@@ -421,6 +436,7 @@ func (r *reader) typedSkill() string {
 		skill = r.typed
 	}
 	r.typed, r.state.Skill = "", ""
+	r.started(skill, "")
 	return skill
 }
 
@@ -430,22 +446,126 @@ const expansion = "Base directory for this skill: "
 
 // expanded notes the skill whose text comes after a prompt, also when the agent never listed
 // it. The name that the user typed is not saved before that, because it can be anything. When
-// it is in an earlier batch, the folder has the name, without that of a plugin.
-func (r *reader) expanded(text string) {
-	current := r.state.Request
-	if current == nil || !current.Command || current.Answer != "" || r.state.Skill != "" {
-		return
-	}
+// it is in an earlier batch, the folder has the name, without that of a plugin. The next texts
+// are of more skills in the same prompt, as in "/tidy /notes". A subagent can get skills before
+// it starts.
+func (r *reader) expanded(text string, at time.Time) {
 	folder, _, _ := strings.Cut(strings.TrimPrefix(text, expansion), "\n")
 	folder = strings.TrimSpace(folder)
-	skill := cmp.Or(r.typed, folder[strings.LastIndexAny(folder, `/\\`)+1:])
-	if skillName.MatchString(skill) {
-		r.state.Skill = skill
+	skill := folder[strings.LastIndexAny(folder, `/\\`)+1:]
+	current := r.state.Request
+	isFirst := current != nil && current.Command && current.Answer == "" && !r.state.Expanded
+	switch {
+	case isFirst && r.state.Skill != "":
+		r.state.Expanded = true
+	case isFirst:
+		if skill = cmp.Or(r.typed, skill); skillName.MatchString(skill) {
+			r.state.Skill, r.state.Expanded = skill, true
+		}
+	case r.state.Expanded && current != nil && current.Answer == "" || r.subagent && (current == nil || current.Number == 1 && current.Answer == ""):
+		r.invoked(skill, at)
 	}
 }
 
+// invoked notes a skill that the model has in use without a step that started it.
+func (r *reader) invoked(skill string, at time.Time) {
+	if skillName.MatchString(skill) {
+		r.Part.Invoked = append(r.Part.Invoked, agentlog.Invoked{Skill: skill, At: at})
+	}
+}
+
+// installed is in the path of a skill that the agent can use. A repository can have others that
+// somebody works on.
+var installed = regexp.MustCompile(`(?:^|/)\.claude[\w.-]*/(?:skills|plugins)/`)
+
+// skillIn returns the skill of a file, or "". The path has the name of its plugin.
+func (r *reader) skillIn(file string) string {
+	file = strings.ReplaceAll(file, `\`, "/")
+	skill := build.SkillOf(file)
+	if skill == "" || !installed.MatchString(file) {
+		return ""
+	}
+	if _, plugin, ok := strings.Cut(file, "/plugins/"); ok {
+		for _, part := range strings.Split(plugin, "/") {
+			if name := part + ":" + skill; skillName.MatchString(name) && r.IsListed(agentlog.Skill, name) {
+				return name
+			}
+		}
+	}
+	return skill
+}
+
+// uses notes the skills whose files a call reads or changes, until its result comes.
+func (r *reader) uses(call string, changes bool, files ...string) {
+	var skills []string
+	for _, file := range files {
+		if skill := r.skillIn(file); skill != "" && !slices.Contains(skills, skill) {
+			skills = append(skills, skill)
+		}
+	}
+	if len(skills) == 0 {
+		return
+	}
+	if r.state.Files == nil {
+		r.state.Files = map[string]skillFiles{}
+	}
+	r.state.Files[call] = skillFiles{skills, changes}
+}
+
+// used notes the use of the skills whose files a call read, once for each skill. The agent has to
+// read a file before it changes it, and then that was work on the skill.
+func (r *reader) used(s *build.Step, output string) {
+	files, ok := r.state.Files[s.SourceID]
+	if !ok {
+		return
+	}
+	delete(r.state.Files, s.SourceID)
+	if hasPrinted := s.Mark == agentlog.Failed && s.Command && printed(output); s.Mark != agentlog.OK && !hasPrinted {
+		return
+	}
+	for _, skill := range files.Skills {
+		reader, known := r.state.Read[skill]
+		switch {
+		case files.Changes:
+			if before := r.Step(reader); reader != "" && before != nil {
+				before.Skill = ""
+				r.Change(before)
+			}
+			r.started(skill, "")
+		case known:
+		case s.Skill == "":
+			s.Skill = skill
+			r.started(skill, s.SourceID)
+		default:
+			r.started(skill, "")
+			r.invoked(skill, s.Start)
+		}
+	}
+}
+
+// printed is true when a failed line still printed the file of a skill: another command failed.
+func printed(output string) bool {
+	if _, rest, ok := exitCode(output); ok {
+		output = rest
+	}
+	return strings.TrimSpace(output) != "" && !noSkillFile.MatchString(output)
+}
+
+var noSkillFile = regexp.MustCompile(`SKILL\.md['"’]?: `)
+
+// started notes that the session has a skill in use, and which call read its file.
+func (r *reader) started(skill, reader string) {
+	if skill == "" {
+		return
+	}
+	if r.state.Read == nil {
+		r.state.Read = map[string]string{}
+	}
+	r.state.Read[skill] = reader
+}
+
 // call adds a tool call. It has the mark no_result until its result comes.
-func (r *reader) call(part *block, message string, at time.Time) {
+func (r *reader) call(part *block, message, cwd string, at time.Time) {
 	if part.ID == "" {
 		r.Unknown(agentlog.MissingField, "message.content.id")
 		return
@@ -461,10 +581,17 @@ func (r *reader) call(part *block, message string, at time.Time) {
 	switch part.Name {
 	case "Bash", "PowerShell":
 		s.Command, s.Line = true, input.Command
+		r.uses(part.ID, false, build.SkillFiles(input.Command, cwd)...)
+	case "Read":
+		r.uses(part.ID, false, input.FilePath)
+	case "Edit", "MultiEdit", "Write":
+		r.uses(part.ID, true, input.FilePath)
 	case "Skill":
 		if s.Skill = input.Skill; s.Skill == "" {
 			s.Skill = input.Command // Before the argument got its present name.
 		}
+		s.Skill = strings.TrimPrefix(s.Skill, "/")
+		r.started(s.Skill, "")
 	}
 	r.Add(s)
 	r.Text(agentlog.Input, s.Seq, at, string(part.Input))
@@ -490,6 +617,7 @@ func (r *reader) result(rec *record, part *block, at time.Time) {
 	if details.AgentID != "" {
 		s.StartedSubagent = details.AgentID
 	}
+	r.used(s, output)
 	r.Change(s)
 	r.Text(agentlog.Output, s.Seq, at, output)
 	if s.Command {

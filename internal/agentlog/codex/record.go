@@ -99,6 +99,7 @@ type item struct {
 	// Of a CommandExecution. Source says who ran it.
 	Source   string    `json:"source"`
 	Command  []string  `json:"command"`
+	Cwd      string    `json:"cwd"`
 	ExitCode *int      `json:"exit_code"`
 	Output   string    `json:"aggregated_output"`
 	Duration *duration `json:"duration"`
@@ -174,6 +175,7 @@ type arguments struct {
 	// Cmd is that of exec_command, and Command a text or a list in the other shells.
 	Cmd       string          `json:"cmd"`
 	Command   json.RawMessage `json:"command"`
+	Workdir   string          `json:"workdir"`
 	SessionID json.RawMessage `json:"session_id"`
 	CellID    json.RawMessage `json:"cell_id"`
 	Chars     string          `json:"chars"`

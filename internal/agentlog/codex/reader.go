@@ -80,6 +80,8 @@ type state struct {
 	Forms []promptForm `json:"forms,omitempty"`
 	// Skill is the skill that the user named in the last prompt, until the model answers.
 	Skill string `json:"skill,omitempty"`
+	// Named has the names of the listed skills by the name of their folder.
+	Named map[string][]string `json:"named,omitempty"`
 }
 
 // programCall is the only call of a program.
@@ -349,8 +351,9 @@ func (r *reader) response(p *payload, at time.Time) {
 }
 
 var (
-	// skillLine lists a skill. A name can have that of a plugin before it.
-	skillLine = regexp.MustCompile(`(?m)^- ([\w.-]+(?::[\w.-]+)*): .*\(file: .*SKILL\.md\)$`)
+	// skillLine lists a skill and its folder. A name can have that of a plugin before it. Newer
+	// versions leave out the description.
+	skillLine = regexp.MustCompile(`(?m)^- ([\w.-]+(?::[\w.-]+)*)(?:: .*\(file: (.*)[/\\]SKILL\.md\)|:? \(?(?:file: )?(\S+)[/\\]SKILL\.md\)?)$`)
 	skillName = regexp.MustCompile(`^<skill>\s*<name>([\w.:-]+)</name>`)
 )
 
@@ -359,15 +362,20 @@ func (r *reader) message(p *payload, at time.Time) {
 	case "developer":
 		for _, text := range textsOf(p.Content) {
 			if strings.HasPrefix(text, "<skills_instructions>") || strings.Contains(text, "\n## Skills\n") {
-				for _, name := range skillLine.FindAllStringSubmatch(text, -1) {
-					r.Listed(agentlog.Skill, name[1])
+				for _, skill := range skillLine.FindAllStringSubmatch(text, -1) {
+					r.listed(skill[1], cmp.Or(skill[2], skill[3]))
 				}
 			}
 		}
 	case "user":
 		// The words of the user come again in an event. Here are the skills that they named.
-		if name := skillName.FindStringSubmatch(textOf(p.Content)); name != nil {
-			r.state.Skill = name[1]
+		for _, text := range textsOf(p.Content) {
+			if name := skillName.FindStringSubmatch(text); name != nil {
+				if before := r.state.Skill; before != "" && before != name[1] {
+					r.Part.Invoked = append(r.Part.Invoked, agentlog.Invoked{Skill: before, At: at})
+				}
+				r.state.Skill = name[1]
+			}
 		}
 	case "assistant":
 		text := textOf(p.Content)
@@ -377,6 +385,18 @@ func (r *reader) message(p *payload, at time.Time) {
 		answer := r.answer(p.ID, at)
 		r.Text(agentlog.StepTitle, answer.Seq, at, text)
 		r.AddText(agentlog.Output, answer.Seq, at, text)
+	}
+}
+
+// listed notes a skill that the session can use, and the last part of its folder.
+func (r *reader) listed(name, folder string) {
+	r.Listed(agentlog.Skill, name)
+	folder = folder[strings.LastIndexAny(folder, `/\\`)+1:]
+	if r.state.Named == nil {
+		r.state.Named = map[string][]string{}
+	}
+	if !slices.Contains(r.state.Named[folder], name) {
+		r.state.Named[folder] = append(r.state.Named[folder], name)
 	}
 }
 
