@@ -2404,6 +2404,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what the coding agents did, what went wrong and what it used
+         * @description The short answer about the sessions that match every given filter. Its numbers are those
+         *     of the steps in the period, so a session that is longer than the period counts with a
+         *     part of its tokens and of its time.
+         *
+         *     A session has a problem when a check failed in it without an error mark, or when
+         *     several calls were refused. Every count with `with_problems`, and the `problem` filter
+         *     of the list of sessions, go by that.
+         *
+         */
+        get: operations["getCodingOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what the sessions show, in plain sentences
+         * @description Returns the claims with a case in a session that matches every given filter, the most
+         *     useful first: what is over comes last. The numbers of a claim are those of all its
+         *     cases, also of the ones outside the period.
+         *
+         *     Continua computes the claims at each request, with fixed sentences and without a model.
+         *     A finding that the user rejected is no claim. To decide about a claim or to draft a
+         *     skill from it, use the finding of its `finding_id`.
+         *
+         */
+        get: operations["listCodingClaims"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/claims/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one claim with its cases */
+        get: operations["getCodingClaim"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/findings": {
         parameters: {
             query?: never;
@@ -6118,6 +6189,193 @@ export interface components {
             feeds_pipe?: boolean;
             /** @description True when it ran after the user applied the change */
             after_change: boolean;
+        };
+        /** @description What some sessions add up to in the period */
+        CodingTotals: {
+            sessions: number;
+            /** @description How many of the sessions have a problem */
+            with_problems: number;
+            /**
+             * Format: int64
+             * @description How long the main agents worked on requests
+             */
+            active_ms: number;
+            tokens: components["schemas"]["CodingTokens"];
+        };
+        CodingOverview: {
+            done: components["schemas"]["CodingDone"];
+            wrong: {
+                /** @description How many sessions have a problem */
+                sessions: number;
+                /** @description The kinds of problems that some session has. A session can have several. */
+                kinds: components["schemas"]["CodingProblemCount"][];
+            };
+            spent: {
+                tokens: components["schemas"]["CodingTokens"];
+                /** @description How many sessions have no token count in their history. They are not in the sum. */
+                sessions_without_tokens: number;
+            };
+            /** @description The equally long period before. Absent when the period has no `from`, or when no
+             *     session is that old.
+             *      */
+            previous?: components["schemas"]["CodingTotals"];
+            /** @description The four weeks before `to`, or before now, the oldest first. They follow the filters,
+             *     but not `from`.
+             *      */
+            weeks: components["schemas"]["CodingWeek"][];
+            /** @description The first claims, in the order of `/api/coding/claims` */
+            claims: components["schemas"]["CodingClaim"][];
+            claim_total: number;
+            /** @description What the numbers leave out, in plain sentences */
+            not_covered: string[];
+            /**
+             * Format: date-time
+             * @description The time of the newest step that Continua has read. Absent without one.
+             */
+            read_up_to?: string;
+        };
+        /** @description What the agents did. The parts of `by_agent` and `by_project` add up to the total. A
+         *     session is in the part of each day on which it did something, and of each model that
+         *     answered in it, so `sessions` of these parts can add up to more.
+         *      */
+        CodingDone: {
+            total: components["schemas"]["CodingTotals"];
+            by_agent: components["schemas"]["CodingAgentPart"][];
+            by_project: components["schemas"]["CodingProjectPart"][];
+            /** @description The histories do not say how long each model worked, so its `active_ms` is 0 */
+            by_model: components["schemas"]["CodingModelPart"][];
+            /** @description The days on which an agent did something, the oldest first */
+            by_day: components["schemas"]["CodingDayPart"][];
+        };
+        CodingProblemCount: {
+            kind: components["schemas"]["CodingFactKind"];
+            sessions: number;
+            /** @description How often it happened in these sessions, also outside the period */
+            times: number;
+        };
+        CodingWeek: {
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            sessions: number;
+            with_problems: number;
+        };
+        CodingAgentPart: {
+            agent: components["schemas"]["CodingAgentId"];
+            totals: components["schemas"]["CodingTotals"];
+        };
+        CodingProjectPart: {
+            repository: components["schemas"]["CodingRepository"];
+            totals: components["schemas"]["CodingTotals"];
+        };
+        CodingModelPart: {
+            model: string;
+            /**
+             * Format: date-time
+             * @description When the model first answered in the sessions of the filters, also before the period
+             */
+            first_seen_at: string;
+            totals: components["schemas"]["CodingTotals"];
+        };
+        CodingDayPart: {
+            /**
+             * Format: date
+             * @description The day in the time zone of the server
+             */
+            day: string;
+            totals: components["schemas"]["CodingTotals"];
+        };
+        /**
+         * @description - `worked_instead`, `unmarked_failures`, `repeated` and `not_seen_again`: a finding of
+         *       that kind. The user can decide about it.
+         *     - `failing_command`: a command fails in many of the sessions that run it, and the
+         *       histories show none that worked instead.
+         *     - `refused_command`: the user, a rule or a hook refused a command again and again.
+         *     - `large_output`: the same call put a large result into the context again and again.
+         *     - `repeated_compactions`: sessions filled their context more than one time.
+         *     - `unused_extension`: a skill or an MCP server that many sessions had and none used.
+         *     - `failing_extension`: many calls of a skill or an MCP server fail.
+         *
+         * @enum {string}
+         */
+        CodingClaimKind: "worked_instead" | "unmarked_failures" | "repeated" | "not_seen_again" | "failing_command" | "refused_command" | "large_output" | "repeated_compactions" | "unused_extension" | "failing_extension";
+        CodingClaim: {
+            /** @description Stays the same while the claim is about the same thing */
+            id: string;
+            kind: components["schemas"]["CodingClaimKind"];
+            /** @description What the sessions show, with the numbers. Commands are in backticks. It can have private
+             *     text.
+             *      */
+            says: string;
+            agent: components["schemas"]["CodingAgentId"];
+            /**
+             * @description Whether it is about one project or about the whole setup of the user
+             * @enum {string}
+             */
+            scope: "project" | "setup";
+            /** @description The project. Absent when `scope` is `setup`. */
+            repository?: components["schemas"]["CodingRepository"];
+            /** @description How often it was seen */
+            times: number;
+            /** @description In how many sessions it was seen */
+            sessions: number;
+            /** @description How many sessions could have had it: those that ran the command or used the
+             *     extension, or all of the agent in the project
+             *      */
+            of_sessions: number;
+            /** Format: date-time */
+            first_seen_at: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            /**
+             * @description - `yes`: it came back in the last sessions.
+             *     - `no`: the last sessions that could have had it did not.
+             *     - `unknown`: the last sessions do not say it.
+             *
+             * @enum {string}
+             */
+            still_true: "yes" | "no" | "unknown";
+            /** @description The newest case of each of the last sessions, at most three */
+            proof: components["schemas"]["CodingProof"][];
+            /** @description What an agent does now */
+            next: string;
+            /** @description What makes it better for good. Absent when the histories do not show it. */
+            change?: string;
+            /** @description The file of the repository where `change` belongs, such as `CLAUDE.md` */
+            where?: string;
+            /** @description The finding to decide about, or to draft from. Absent when there is none. */
+            finding_id?: string;
+        };
+        CodingProof: {
+            session_id: string;
+            /** @description Absent when the whole session is the case */
+            step?: components["schemas"]["CodingStepRef"];
+            /** Format: date-time */
+            at: string;
+        };
+        CodingClaimList: {
+            claims: components["schemas"]["CodingClaim"][];
+            /** @description How many claims match, also those after `limit` */
+            total: number;
+        };
+        CodingClaimDetail: {
+            claim: components["schemas"]["CodingClaim"];
+            cases: components["schemas"]["CodingClaimCase"][];
+            case_total: number;
+        };
+        CodingClaimCase: {
+            session_id: string;
+            /** @description Absent when the whole session is the case */
+            step?: components["schemas"]["CodingStepRef"];
+            /** @description Private text */
+            session_title?: string;
+            /** Format: date-time */
+            at: string;
+            /** @description The command, the call or the prompt. Private text. */
+            command?: string;
+            /** @description The line of the output that shows the failure. Private text. */
+            evidence?: string;
         };
         CodingExtensionList: {
             extensions: components["schemas"]["CodingExtension"][];
@@ -10704,6 +10962,119 @@ export interface operations {
                     "application/json": components["schemas"]["CodingText"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingOverview: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The overview */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingOverview"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingClaims: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
+                /** @description Only claims of these kinds */
+                kind?: components["schemas"]["CodingClaimKind"][];
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The claims */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingClaimList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingClaim: {
+        parameters: {
+            query?: {
+                /** @description How many cases to return, the newest first */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The claim id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The claim */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingClaimDetail"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["CodingNotFound"];
             409: components["responses"]["CodingNoConsent"];

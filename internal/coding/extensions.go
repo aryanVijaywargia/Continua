@@ -82,7 +82,7 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	}
 	for i := range uses {
 		if by := picked[uses[i].Session]; by != nil {
-			key, tool := usedExtension(&uses[i])
+			key, tool := usedExtension(uses[i].Name, uses[i].Skill)
 			rowOf(key).addUse(&uses[i], by.Agent, tool)
 		}
 	}
@@ -107,11 +107,11 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 }
 
 // usedExtension returns the extension of a call, and the tool of an MCP server.
-func usedExtension(row *codingsqlite.ListExtensionUsesRow) (key extensionKey, tool string) {
-	if row.Skill != nil {
-		return extensionKey{agentlog.Skill, *row.Skill}, ""
+func usedExtension(name string, skill *string) (key extensionKey, tool string) {
+	if skill != nil {
+		return extensionKey{agentlog.Skill, *skill}, ""
 	}
-	server, tool, _ := strings.Cut(strings.TrimPrefix(row.Name, "mcp__"), "__")
+	server, tool, _ := strings.Cut(strings.TrimPrefix(name, "mcp__"), "__")
 	return extensionKey{agentlog.MCPServer, server}, tool
 }
 

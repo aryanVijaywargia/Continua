@@ -4795,6 +4795,134 @@ paths:
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
 
+  /api/coding/overview:
+    get:
+      operationId: getCodingOverview
+      summary: Read what the coding agents did, what went wrong and what it used
+      description: |
+        The short answer about the sessions that match every given filter. Its numbers are those
+        of the steps in the period, so a session that is longer than the period counts with a
+        part of its tokens and of its time.
+
+        A session has a problem when a check failed in it without an error mark, or when
+        several calls were refused. Every count with `with_problems`, and the `problem` filter
+        of the list of sessions, go by that.
+      tags: [Coding agents]
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
+      responses:
+        '200':
+          description: The overview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingOverview'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
+  /api/coding/claims:
+    get:
+      operationId: listCodingClaims
+      summary: List what the sessions show, in plain sentences
+      description: |
+        Returns the claims with a case in a session that matches every given filter, the most
+        useful first: what is over comes last. The numbers of a claim are those of all its
+        cases, also of the ones outside the period.
+
+        Continua computes the claims at each request, with fixed sentences and without a model.
+        A finding that the user rejected is no claim. To decide about a claim or to draft a
+        skill from it, use the finding of its `finding_id`.
+      tags: [Coding agents]
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
+        - name: kind
+          in: query
+          description: Only claims of these kinds
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/CodingClaimKind'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: The claims
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingClaimList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
+  /api/coding/claims/{id}:
+    get:
+      operationId: getCodingClaim
+      summary: Read one claim with its cases
+      tags: [Coding agents]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The claim id
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: How many cases to return, the newest first
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: The claim
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingClaimDetail'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
   /api/coding/findings:
     get:
       operationId: listCodingFindings
@@ -11383,6 +11511,330 @@ components:
         after_change:
           type: boolean
           description: True when it ran after the user applied the change
+
+    CodingTotals:
+      type: object
+      description: What some sessions add up to in the period
+      required: [sessions, with_problems, active_ms, tokens]
+      properties:
+        sessions:
+          type: integer
+        with_problems:
+          type: integer
+          description: How many of the sessions have a problem
+        active_ms:
+          type: integer
+          format: int64
+          description: How long the main agents worked on requests
+        tokens:
+          $ref: '#/components/schemas/CodingTokens'
+
+    CodingOverview:
+      type: object
+      required: [done, wrong, spent, weeks, claims, claim_total, not_covered]
+      properties:
+        done:
+          $ref: '#/components/schemas/CodingDone'
+        wrong:
+          type: object
+          required: [sessions, kinds]
+          properties:
+            sessions:
+              type: integer
+              description: How many sessions have a problem
+            kinds:
+              type: array
+              description: The kinds of problems that some session has. A session can have several.
+              items:
+                $ref: '#/components/schemas/CodingProblemCount'
+        spent:
+          type: object
+          required: [tokens, sessions_without_tokens]
+          properties:
+            tokens:
+              $ref: '#/components/schemas/CodingTokens'
+            sessions_without_tokens:
+              type: integer
+              description: How many sessions have no token count in their history. They are not in the sum.
+        previous:
+          allOf:
+            - $ref: '#/components/schemas/CodingTotals'
+          description: |
+            The equally long period before. Absent when the period has no `from`, or when no
+            session is that old.
+        weeks:
+          type: array
+          description: |
+            The four weeks before `to`, or before now, the oldest first. They follow the filters,
+            but not `from`.
+          items:
+            $ref: '#/components/schemas/CodingWeek'
+        claims:
+          type: array
+          description: The first claims, in the order of `/api/coding/claims`
+          items:
+            $ref: '#/components/schemas/CodingClaim'
+        claim_total:
+          type: integer
+        not_covered:
+          type: array
+          description: What the numbers leave out, in plain sentences
+          items:
+            type: string
+        read_up_to:
+          type: string
+          format: date-time
+          description: The time of the newest step that Continua has read. Absent without one.
+
+    CodingDone:
+      type: object
+      description: |
+        What the agents did. The parts of `by_agent` and `by_project` add up to the total. A
+        session is in the part of each day on which it did something, and of each model that
+        answered in it, so `sessions` of these parts can add up to more.
+      required: [total, by_agent, by_project, by_model, by_day]
+      properties:
+        total:
+          $ref: '#/components/schemas/CodingTotals'
+        by_agent:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingAgentPart'
+        by_project:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingProjectPart'
+        by_model:
+          type: array
+          description: The histories do not say how long each model worked, so its `active_ms` is 0
+          items:
+            $ref: '#/components/schemas/CodingModelPart'
+        by_day:
+          type: array
+          description: The days on which an agent did something, the oldest first
+          items:
+            $ref: '#/components/schemas/CodingDayPart'
+
+    CodingProblemCount:
+      type: object
+      required: [kind, sessions, times]
+      properties:
+        kind:
+          $ref: '#/components/schemas/CodingFactKind'
+        sessions:
+          type: integer
+        times:
+          type: integer
+          description: How often it happened in these sessions, also outside the period
+
+    CodingWeek:
+      type: object
+      required: [from, to, sessions, with_problems]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        sessions:
+          type: integer
+        with_problems:
+          type: integer
+
+    CodingAgentPart:
+      type: object
+      required: [agent, totals]
+      properties:
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        totals:
+          $ref: '#/components/schemas/CodingTotals'
+
+    CodingProjectPart:
+      type: object
+      required: [repository, totals]
+      properties:
+        repository:
+          $ref: '#/components/schemas/CodingRepository'
+        totals:
+          $ref: '#/components/schemas/CodingTotals'
+
+    CodingModelPart:
+      type: object
+      required: [model, first_seen_at, totals]
+      properties:
+        model:
+          type: string
+        first_seen_at:
+          type: string
+          format: date-time
+          description: When the model first answered in the sessions of the filters, also before the period
+        totals:
+          $ref: '#/components/schemas/CodingTotals'
+
+    CodingDayPart:
+      type: object
+      required: [day, totals]
+      properties:
+        day:
+          type: string
+          format: date
+          description: The day in the time zone of the server
+        totals:
+          $ref: '#/components/schemas/CodingTotals'
+
+    CodingClaimKind:
+      type: string
+      description: |
+        - `worked_instead`, `unmarked_failures`, `repeated` and `not_seen_again`: a finding of
+          that kind. The user can decide about it.
+        - `failing_command`: a command fails in many of the sessions that run it, and the
+          histories show none that worked instead.
+        - `refused_command`: the user, a rule or a hook refused a command again and again.
+        - `large_output`: the same call put a large result into the context again and again.
+        - `repeated_compactions`: sessions filled their context more than one time.
+        - `unused_extension`: a skill or an MCP server that many sessions had and none used.
+        - `failing_extension`: many calls of a skill or an MCP server fail.
+      enum:
+        - worked_instead
+        - unmarked_failures
+        - repeated
+        - not_seen_again
+        - failing_command
+        - refused_command
+        - large_output
+        - repeated_compactions
+        - unused_extension
+        - failing_extension
+
+    CodingClaim:
+      type: object
+      required: [id, kind, says, agent, scope, times, sessions, of_sessions, first_seen_at, last_seen_at, still_true, proof, next]
+      properties:
+        id:
+          type: string
+          description: Stays the same while the claim is about the same thing
+        kind:
+          $ref: '#/components/schemas/CodingClaimKind'
+        says:
+          type: string
+          description: |
+            What the sessions show, with the numbers. Commands are in backticks. It can have private
+            text.
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        scope:
+          type: string
+          enum: [project, setup]
+          description: Whether it is about one project or about the whole setup of the user
+        repository:
+          allOf:
+            - $ref: '#/components/schemas/CodingRepository'
+          description: The project. Absent when `scope` is `setup`.
+        times:
+          type: integer
+          description: How often it was seen
+        sessions:
+          type: integer
+          description: In how many sessions it was seen
+        of_sessions:
+          type: integer
+          description: |
+            How many sessions could have had it: those that ran the command or used the
+            extension, or all of the agent in the project
+        first_seen_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        still_true:
+          type: string
+          enum: ['yes', 'no', unknown]
+          description: |
+            - `yes`: it came back in the last sessions.
+            - `no`: the last sessions that could have had it did not.
+            - `unknown`: the last sessions do not say it.
+        proof:
+          type: array
+          description: The newest case of each of the last sessions, at most three
+          items:
+            $ref: '#/components/schemas/CodingProof'
+        next:
+          type: string
+          description: What an agent does now
+        change:
+          type: string
+          description: What makes it better for good. Absent when the histories do not show it.
+        where:
+          type: string
+          description: The file of the repository where `change` belongs, such as `CLAUDE.md`
+        finding_id:
+          type: string
+          description: The finding to decide about, or to draft from. Absent when there is none.
+
+    CodingProof:
+      type: object
+      required: [session_id, at]
+      properties:
+        session_id:
+          type: string
+        step:
+          allOf:
+            - $ref: '#/components/schemas/CodingStepRef'
+          description: Absent when the whole session is the case
+        at:
+          type: string
+          format: date-time
+
+    CodingClaimList:
+      type: object
+      required: [claims, total]
+      properties:
+        claims:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingClaim'
+        total:
+          type: integer
+          description: How many claims match, also those after `limit`
+
+    CodingClaimDetail:
+      type: object
+      required: [claim, cases, case_total]
+      properties:
+        claim:
+          $ref: '#/components/schemas/CodingClaim'
+        cases:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingClaimCase'
+        case_total:
+          type: integer
+
+    CodingClaimCase:
+      type: object
+      required: [session_id, at]
+      properties:
+        session_id:
+          type: string
+        step:
+          allOf:
+            - $ref: '#/components/schemas/CodingStepRef'
+          description: Absent when the whole session is the case
+        session_title:
+          type: string
+          description: Private text
+        at:
+          type: string
+          format: date-time
+        command:
+          type: string
+          description: The command, the call or the prompt. Private text.
+        evidence:
+          type: string
+          description: The line of the output that shows the failure. Private text.
 
     CodingExtensionList:
       type: object

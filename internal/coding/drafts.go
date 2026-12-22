@@ -140,7 +140,7 @@ func (f *Finding) lesson() lesson {
 			steps: []string{
 				"Start the command with `set -o pipefail`.",
 				"Put no other command after it.",
-				"Shorten the output only with `tail`, as in " + code("set -o pipefail; "+cmp.Or(command, fillIn)+" 2>&1 | tail -20") + ".",
+				"Shorten the output only with `tail`, as in " + Code("set -o pipefail; "+cmp.Or(command, fillIn)+" 2>&1 | tail -20") + ".",
 			},
 			check: "A run that prints a failure also ends with an error. If it does not, run it again without the pipe.",
 			hint:  "The check of this repository: " + check,
@@ -150,7 +150,7 @@ func (f *Finding) lesson() lesson {
 		return lesson{
 			name:  nameOf(worked, "right-command"),
 			use:   "Use when you need `" + failed + "` in this repository. Has the command that worked here.",
-			steps: []string{"Run " + code(worked) + ".", "Do not start with " + code(failed) + ". It failed here."},
+			steps: []string{"Run " + Code(worked) + ".", "Do not start with " + Code(failed) + ". It failed here."},
 			check: "The command ends without an error.",
 			hint:  f.hint,
 		}
@@ -176,7 +176,7 @@ func (f *Finding) repeatedLesson() lesson {
 		check: "Each command ends without an error.",
 	}
 	for _, command := range f.Repeated.Commands {
-		l.steps = append(l.steps, "Run "+code(command)+".")
+		l.steps = append(l.steps, "Run "+Code(command)+".")
 	}
 	l.steps = append(l.steps, "If a command fails, stop and say which one.")
 	return l
@@ -201,8 +201,8 @@ func nameOf(command, fallback string) string {
 // shortName keeps a name in the 64 characters that a skill can have.
 func shortName(name string) string { return strings.Trim(name[:min(60, len(name))], "-") }
 
-// code puts a command in backticks, more of them than the command has in a row.
-func code(command string) string {
+// Code puts a command in backticks, more of them than the command has in a row.
+func Code(command string) string {
 	longest := 0
 	for _, found := range backtick.FindAllString(command, -1) {
 		longest = max(longest, len(found))
