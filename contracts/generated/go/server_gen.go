@@ -155,6 +155,13 @@ const (
 	StillMeasuring CodingComparisonResult = "still_measuring"
 )
 
+// Defines values for CodingConsentRequestKeepTextDays.
+const (
+	CodingConsentRequestKeepTextDaysN0  CodingConsentRequestKeepTextDays = 0
+	CodingConsentRequestKeepTextDaysN30 CodingConsentRequestKeepTextDays = 30
+	CodingConsentRequestKeepTextDaysN90 CodingConsentRequestKeepTextDays = 90
+)
+
 // Defines values for CodingDecisionState.
 const (
 	CodingDecisionStateApplied  CodingDecisionState = "applied"
@@ -197,6 +204,21 @@ const (
 	CodingMarkInterrupted CodingMark = "interrupted"
 	CodingMarkNoResult    CodingMark = "no_result"
 	CodingMarkOk          CodingMark = "ok"
+)
+
+// Defines values for CodingProblemKind.
+const (
+	CodingProblemKindBlocked         CodingProblemKind = "blocked"
+	CodingProblemKindError           CodingProblemKind = "error"
+	CodingProblemKindLongWait        CodingProblemKind = "long_wait"
+	CodingProblemKindUnmarkedFailure CodingProblemKind = "unmarked_failure"
+)
+
+// Defines values for CodingSettingsKeepTextDays.
+const (
+	CodingSettingsKeepTextDaysN0  CodingSettingsKeepTextDays = 0
+	CodingSettingsKeepTextDaysN30 CodingSettingsKeepTextDays = 30
+	CodingSettingsKeepTextDaysN90 CodingSettingsKeepTextDays = 90
 )
 
 // Defines values for CodingSettingsUpdateKeepTextDays.
@@ -442,16 +464,16 @@ const (
 
 // Defines values for IngestSpanInputType.
 const (
-	Agent      IngestSpanInputType = "agent"
-	Chain      IngestSpanInputType = "chain"
-	Default    IngestSpanInputType = "default"
-	Embedding  IngestSpanInputType = "embedding"
-	Evaluator  IngestSpanInputType = "evaluator"
-	Generation IngestSpanInputType = "generation"
-	Guardrail  IngestSpanInputType = "guardrail"
-	Llm        IngestSpanInputType = "llm"
-	Retrieval  IngestSpanInputType = "retrieval"
-	Tool       IngestSpanInputType = "tool"
+	IngestSpanInputTypeAgent      IngestSpanInputType = "agent"
+	IngestSpanInputTypeChain      IngestSpanInputType = "chain"
+	IngestSpanInputTypeDefault    IngestSpanInputType = "default"
+	IngestSpanInputTypeEmbedding  IngestSpanInputType = "embedding"
+	IngestSpanInputTypeEvaluator  IngestSpanInputType = "evaluator"
+	IngestSpanInputTypeGeneration IngestSpanInputType = "generation"
+	IngestSpanInputTypeGuardrail  IngestSpanInputType = "guardrail"
+	IngestSpanInputTypeLlm        IngestSpanInputType = "llm"
+	IngestSpanInputTypeRetrieval  IngestSpanInputType = "retrieval"
+	IngestSpanInputTypeTool       IngestSpanInputType = "tool"
 )
 
 // Defines values for IngestTraceInputStatus.
@@ -805,14 +827,6 @@ const (
 	ListCodingSessionsParamsSortLength       ListCodingSessionsParamsSort = "length"
 	ListCodingSessionsParamsSortLongestWait  ListCodingSessionsParamsSort = "longest_wait"
 	ListCodingSessionsParamsSortOutputTokens ListCodingSessionsParamsSort = "output_tokens"
-)
-
-// Defines values for ListCodingStepsParamsOnly.
-const (
-	ListCodingStepsParamsOnlyBlocked         ListCodingStepsParamsOnly = "blocked"
-	ListCodingStepsParamsOnlyError           ListCodingStepsParamsOnly = "error"
-	ListCodingStepsParamsOnlyLongWait        ListCodingStepsParamsOnly = "long_wait"
-	ListCodingStepsParamsOnlyUnmarkedFailure ListCodingStepsParamsOnly = "unmarked_failure"
 )
 
 // Defines values for ListSessionsParamsSortBy.
@@ -1577,6 +1591,9 @@ type CodingAgentHealth struct {
 	KnownRecords int64 `json:"known_records"`
 	Records      int64 `json:"records"`
 
+	// SkippedLines Complete lines that are not valid JSON. They are in neither record count.
+	SkippedLines int `json:"skipped_lines"`
+
 	// Unknown What the reader did not know, the most frequent first
 	Unknown  []CodingUnknown      `json:"unknown"`
 	Versions []CodingAgentVersion `json:"versions"`
@@ -1630,11 +1647,11 @@ type CodingChange struct {
 // CodingCheck What the output of a test, build, lint or type check shows. Only a command that the
 // reader knows has one.
 type CodingCheck struct {
-	// Evidence The line of the output that shows the failure. Absent when text is hidden.
+	// Evidence The line of the output that shows the failure. Private text.
 	Evidence *string `json:"evidence,omitempty"`
 
-	// FeedsPipe True when the check itself writes into a pipe, so the shell returned the result of
-	// the next command
+	// FeedsPipe True when the check itself writes into a pipe and the shell returned the result of
+	// the next command. False under `set -o pipefail`, which returns the check's result.
 	FeedsPipe *bool `json:"feeds_pipe,omitempty"`
 
 	// Tool The check that ran, such as `go test`, `pytest` or `tsc`
@@ -1670,23 +1687,37 @@ type CodingComparison struct {
 	After  CodingCheckCount `json:"after"`
 	Before CodingCheckCount `json:"before"`
 
-	// Result `still_measuring`: under 20 failed checks since the change, and none without a mark.
-	// `seen_again`: at least one failed check since the change has no mark. `not_seen`: 20
-	// or more failed checks since the change, and all have a mark. `cannot_compare`: the
-	// reader understood a clearly different part of the checks on the two sides.
+	// Result `still_measuring`: under 20 failed checks since the change, whatever their marks;
+	// `after` has the counts so far. From 20 on, `seen_again` means that at least one of
+	// them has no mark, and `not_seen` that all have one. `cannot_compare`: the part of
+	// the checks that the reader understood differs by more than 5 points between the two
+	// sides, or another version of the detector counted one side and that side cannot be
+	// counted again.
 	Result CodingComparisonResult `json:"result"`
 }
 
-// CodingComparisonResult `still_measuring`: under 20 failed checks since the change, and none without a mark.
-// `seen_again`: at least one failed check since the change has no mark. `not_seen`: 20
-// or more failed checks since the change, and all have a mark. `cannot_compare`: the
-// reader understood a clearly different part of the checks on the two sides.
+// CodingComparisonResult `still_measuring`: under 20 failed checks since the change, whatever their marks;
+// `after` has the counts so far. From 20 on, `seen_again` means that at least one of
+// them has no mark, and `not_seen` that all have one. `cannot_compare`: the part of
+// the checks that the reader understood differs by more than 5 points between the two
+// sides, or another version of the detector counted one side and that side cannot be
+// counted again.
 type CodingComparisonResult string
 
 // CodingConsentRequest defines model for CodingConsentRequest.
 type CodingConsentRequest struct {
 	Agents []CodingAgentId `json:"agents"`
+
+	// HideText As in `CodingSettings`, set before the first read, so that the text is never stored.
+	// Left out, the setting stays as it is.
+	HideText *bool `json:"hide_text,omitempty"`
+
+	// KeepTextDays As in `CodingSettings`. Left out, the setting stays as it is.
+	KeepTextDays *CodingConsentRequestKeepTextDays `json:"keep_text_days,omitempty"`
 }
+
+// CodingConsentRequestKeepTextDays As in `CodingSettings`. Left out, the setting stays as it is.
+type CodingConsentRequestKeepTextDays int
 
 // CodingDecision defines model for CodingDecision.
 type CodingDecision struct {
@@ -1767,13 +1798,13 @@ type CodingFact struct {
 	DurationMs *int64 `json:"duration_ms,omitempty"`
 
 	// Kind `unmarked_failures`: checks whose output shows a failure while the log has no error
-	// mark, the subagents' checks included. `long_wait`: a command that took 5 minutes or
-	// more until it returned. `blocked_calls`: 3 or more calls that were denied or that a
-	// hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+	// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
+	// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
+	// that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
 	// `compacted`: the agent shortened its context.
 	Kind CodingFactKind `json:"kind"`
 
-	// Label For `long_wait`, the command. Absent when text is hidden.
+	// Label For `long_wait`, the command. Private text.
 	Label *string `json:"label,omitempty"`
 
 	// Share For `subagent_output`, the subagents' part of the output tokens, from 0 to 1
@@ -1784,9 +1815,9 @@ type CodingFact struct {
 }
 
 // CodingFactKind `unmarked_failures`: checks whose output shows a failure while the log has no error
-// mark, the subagents' checks included. `long_wait`: a command that took 5 minutes or
-// more until it returned. `blocked_calls`: 3 or more calls that were denied or that a
-// hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
+// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
+// that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
 // `compacted`: the agent shortened its context.
 type CodingFactKind string
 
@@ -1833,12 +1864,14 @@ type CodingFindingCase struct {
 	AfterChange bool      `json:"after_change"`
 	At          time.Time `json:"at"`
 
-	// Command Absent when text is hidden
+	// Command Private text
 	Command *string `json:"command,omitempty"`
 
-	// Evidence The line of the output that shows the failure. Absent when text is hidden.
-	Evidence     *string `json:"evidence,omitempty"`
-	FeedsPipe    bool    `json:"feeds_pipe"`
+	// Evidence The line of the output that shows the failure. Private text.
+	Evidence  *string `json:"evidence,omitempty"`
+	FeedsPipe bool    `json:"feeds_pipe"`
+
+	// SessionTitle Private text
 	SessionTitle *string `json:"session_title,omitempty"`
 
 	// Step Where a step is, so a page can open its session at this step
@@ -1885,19 +1918,37 @@ type CodingImport struct {
 // it. `no_result`: the log ends without a result.
 type CodingMark string
 
+// CodingProblem One step that is worth a look
+type CodingProblem struct {
+	At   time.Time         `json:"at"`
+	Kind CodingProblemKind `json:"kind"`
+
+	// Step Where a step is, so a page can open its session at this step
+	Step CodingStepRef `json:"step"`
+
+	// Title The title of the step. Private text.
+	Title *string `json:"title,omitempty"`
+}
+
+// CodingProblemKind defines model for CodingProblemKind.
+type CodingProblemKind string
+
 // CodingRepository defines model for CodingRepository.
 type CodingRepository struct {
 	// Id Stable for one folder on this machine
 	Id string `json:"id"`
 
-	// Name The last part of the folder's path
+	// Name The last part of the folder's path. When `hide_text` is on, it is `repository-` and
+	// the start of `id`, so the filter still works.
 	Name string `json:"name"`
 
-	// Path The folder, with `~` for the home folder. Absent when text is hidden.
+	// Path The folder, with `~` for the home folder. Private text.
 	Path *string `json:"path,omitempty"`
 }
 
-// CodingRequest One prompt of the user, and what the agent did until the next one
+// CodingRequest One prompt of the user, and what the agent did until the next one. Its tokens and facts
+// have the subagents that it started in them. An inherited request keeps its own numbers
+// here; they count in no total of this session.
 type CodingRequest struct {
 	EndedAt *time.Time   `json:"ended_at,omitempty"`
 	Facts   []CodingFact `json:"facts"`
@@ -1915,8 +1966,7 @@ type CodingRequest struct {
 	// Number 1 for the first request of the session
 	Number int `json:"number"`
 
-	// Prompt The start of the prompt, at most 500 characters. Absent when text is hidden or its
-	// time is over.
+	// Prompt The start of the prompt, at most 500 characters. Private text.
 	Prompt *string `json:"prompt,omitempty"`
 
 	// PromptCut True when getCodingRequestText has more
@@ -1932,13 +1982,17 @@ type CodingRequest struct {
 	Tokens CodingTokens `json:"tokens"`
 }
 
-// CodingSession defines model for CodingSession.
+// CodingSession One session. Its numbers and facts have the work of its subagents in them, unless a
+// field says otherwise, and leave out what the session inherited: the copies at its start
+// count in the session that owns them. So the sum over all sessions counts nothing twice.
 type CodingSession struct {
 	// Agent A coding agent whose session histories Continua can read
 	Agent CodingAgentId `json:"agent"`
 
 	// AgentVersion The newest agent version in the session
-	AgentVersion  *string            `json:"agent_version,omitempty"`
+	AgentVersion *string `json:"agent_version,omitempty"`
+
+	// Branch Private text
 	Branch        *string            `json:"branch,omitempty"`
 	ContinuedFrom *CodingSessionLink `json:"continued_from,omitempty"`
 
@@ -1949,14 +2003,15 @@ type CodingSession struct {
 	Id             string    `json:"id"`
 	LastActivityAt time.Time `json:"last_activity_at"`
 
-	// LengthMs How long the agent worked: the lengths of the requests together. The time between
-	// an answer and the next prompt does not count.
+	// LengthMs How long the main agent worked: the lengths of the requests together. The time
+	// between an answer and the next prompt does not count, and subagents add nothing,
+	// because they work while the main agent waits.
 	LengthMs int64 `json:"length_ms"`
 
 	// Live True when the history file changed in the last 2 minutes
 	Live bool `json:"live"`
 
-	// LongestWaitMs The longest time that one command took until it returned
+	// LongestWaitMs The longest time that one command took until it returned. Absent without a command.
 	LongestWaitMs *int64   `json:"longest_wait_ms,omitempty"`
 	Models        []string `json:"models"`
 
@@ -1964,18 +2019,23 @@ type CodingSession struct {
 	// its numbers can be wrong
 	NumbersChecked bool             `json:"numbers_checked"`
 	Repository     CodingRepository `json:"repository"`
-	RequestCount   int              `json:"request_count"`
 
-	// SourceMissing True when the agent has deleted its own history file. Continua keeps its copy.
-	SourceMissing *bool     `json:"source_missing,omitempty"`
-	StartedAt     time.Time `json:"started_at"`
+	// RequestCount The prompts of the user
+	RequestCount int `json:"request_count"`
 
-	// StepCount The steps of the main agent and its subagents, without inherited ones
+	// SourceMissing True when the agent's own main history file is gone. What Continua has read of it
+	// stays.
+	SourceMissing *bool `json:"source_missing,omitempty"`
+
+	// StartedAt The first record that is not inherited
+	StartedAt time.Time `json:"started_at"`
+
+	// StepCount The steps of the main agent and its subagents
 	StepCount     int `json:"step_count"`
 	SubagentCount int `json:"subagent_count"`
 
 	// Title The task: the title that the agent or the user gave, else the first prompt in one
-	// line. Absent when text is hidden or the session has neither.
+	// line. Private text, and absent when the session has neither.
 	Title *string `json:"title,omitempty"`
 
 	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
@@ -1986,7 +2046,17 @@ type CodingSession struct {
 
 // CodingSessionDetail defines model for CodingSessionDetail.
 type CodingSessionDetail struct {
-	Requests  []CodingRequest  `json:"requests"`
+	// ProblemTotal How many there are, also when `problems` leaves some out
+	ProblemTotal int `json:"problem_total"`
+
+	// Problems The problems of the main agent and all subagents in the order of time, at most 200.
+	// Inherited steps are not among them.
+	Problems []CodingProblem `json:"problems"`
+	Requests []CodingRequest `json:"requests"`
+
+	// Session One session. Its numbers and facts have the work of its subagents in them, unless a
+	// field says otherwise, and leave out what the session inherited: the copies at its start
+	// count in the session that owns them. So the sum over all sessions counts nothing twice.
 	Session   CodingSession    `json:"session"`
 	Subagents []CodingSubagent `json:"subagents"`
 }
@@ -1994,9 +2064,11 @@ type CodingSessionDetail struct {
 // CodingSessionLink defines model for CodingSessionLink.
 type CodingSessionLink struct {
 	// InheritedSteps How many steps at the start are copies from that session
-	InheritedSteps int     `json:"inherited_steps"`
-	SessionId      string  `json:"session_id"`
-	Title          *string `json:"title,omitempty"`
+	InheritedSteps int    `json:"inherited_steps"`
+	SessionId      string `json:"session_id"`
+
+	// Title Private text
+	Title *string `json:"title,omitempty"`
 }
 
 // CodingSessionList defines model for CodingSessionList.
@@ -2014,15 +2086,23 @@ type CodingSessionList struct {
 	Total int `json:"total"`
 }
 
-// CodingSettings defines model for CodingSettings.
+// CodingSettings Private text is every prompt, answer, command, path and result, and what is made of
+// them: titles, tasks of subagents, evidence lines and branch names. Each field that
+// holds private text is optional. It is absent when `hide_text` is on, and again when the
+// text is older than `keep_text_days`. Numbers, times, marks, verdicts, and the names of
+// tools, models, skills, servers and subagent types are no private text; they stay until
+// the session is deleted.
 type CodingSettings struct {
-	// HideText True when Continua stores no prompt, command, path or result text, only numbers and
-	// names of tools. False by default, because the data never leaves this machine.
+	// HideText True when Continua stores no private text. False by default, because the data never
+	// leaves this machine.
 	HideText bool `json:"hide_text"`
 
-	// KeepTextDays After how many days the text goes away. Absent when it is kept for ever.
-	KeepTextDays *int `json:"keep_text_days,omitempty"`
+	// KeepTextDays After how many days private text goes away; 0 keeps it for ever. The default is 90.
+	KeepTextDays CodingSettingsKeepTextDays `json:"keep_text_days"`
 }
+
+// CodingSettingsKeepTextDays After how many days private text goes away; 0 keeps it for ever. The default is 90.
+type CodingSettingsKeepTextDays int
 
 // CodingSettingsUpdate defines model for CodingSettingsUpdate.
 type CodingSettingsUpdate struct {
@@ -2037,10 +2117,17 @@ type CodingSettingsUpdateKeepTextDays int
 
 // CodingStatus defines model for CodingStatus.
 type CodingStatus struct {
-	Agents   []CodingAgentSource `json:"agents"`
-	Import   *CodingImport       `json:"import,omitempty"`
-	Message  *string             `json:"message,omitempty"`
-	Settings CodingSettings      `json:"settings"`
+	Agents  []CodingAgentSource `json:"agents"`
+	Import  *CodingImport       `json:"import,omitempty"`
+	Message *string             `json:"message,omitempty"`
+
+	// Settings Private text is every prompt, answer, command, path and result, and what is made of
+	// them: titles, tasks of subagents, evidence lines and branch names. Each field that
+	// holds private text is optional. It is absent when `hide_text` is on, and again when the
+	// text is older than `keep_text_days`. Numbers, times, marks, verdicts, and the names of
+	// tools, models, skills, servers and subagent types are no private text; they stay until
+	// the session is deleted.
+	Settings CodingSettings `json:"settings"`
 
 	// State `unavailable`: this server cannot have the section, because it stores its data in
 	// Postgres. `consent_needed`: nothing was read yet. `importing`: the first import
@@ -2106,7 +2193,7 @@ type CodingStep struct {
 	SubagentId *string `json:"subagent_id,omitempty"`
 
 	// Title One line that says what the step did: the command, the file, or the start of the
-	// answer. Absent when text is hidden or its time is over.
+	// answer. Private text.
 	Title *string `json:"title,omitempty"`
 
 	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
@@ -2144,7 +2231,7 @@ type CodingStepText struct {
 	Output CodingText `json:"output"`
 }
 
-// CodingSubagent defines model for CodingSubagent.
+// CodingSubagent One subagent. Its numbers and facts leave out the subagents that it started.
 type CodingSubagent struct {
 	Facts    []CodingFact `json:"facts"`
 	Id       string       `json:"id"`
@@ -2162,7 +2249,7 @@ type CodingSubagent struct {
 	StartedAt        time.Time `json:"started_at"`
 	StepCount        int       `json:"step_count"`
 
-	// Task The short description that the parent agent gave
+	// Task The short description that the parent agent gave. Private text.
 	Task *string `json:"task,omitempty"`
 
 	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
@@ -2220,8 +2307,8 @@ type CodingUnknown struct {
 	FirstVersion *string            `json:"first_version,omitempty"`
 	Level        CodingUnknownLevel `json:"level"`
 
-	// Name The name of the type or field, when it is on the reader's own list of names. Any
-	// other name shows as `unknown key`, because it can hold private text.
+	// Name The name of the type or field as the history has it. It can hold private text, so a
+	// report that leaves this machine must not copy it.
 	Name string `json:"name"`
 }
 
@@ -5150,16 +5237,14 @@ type ListCodingStepsParams struct {
 	// Only Only the steps with this problem: `unmarked_failure` is a check whose output shows
 	// a failure while the log has no error mark, `error` is a result that the log marks
 	// as an error, `blocked` is a call that was denied or that a hook stopped, and
-	// `long_wait` is a step of 5 minutes or more.
-	Only *ListCodingStepsParamsOnly `form:"only,omitempty" json:"only,omitempty"`
+	// `long_wait` is a shell command of 5 minutes or more. Like every filter here, it
+	// covers one agent: `CodingSessionDetail.problems` has those of all agents.
+	Only *CodingProblemKind `form:"only,omitempty" json:"only,omitempty"`
 
 	// After Only the steps with a larger `seq`
 	After *int64 `form:"after,omitempty" json:"after,omitempty"`
 	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
 }
-
-// ListCodingStepsParamsOnly defines parameters for ListCodingSteps.
-type ListCodingStepsParamsOnly string
 
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {

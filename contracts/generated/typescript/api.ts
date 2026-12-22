@@ -5402,16 +5402,35 @@ export interface components {
              */
             finished_at?: string;
         };
+        /** @description Private text is every prompt, answer, command, path and result, and what is made of
+         *     them: titles, tasks of subagents, evidence lines and branch names. Each field that
+         *     holds private text is optional. It is absent when `hide_text` is on, and again when the
+         *     text is older than `keep_text_days`. Numbers, times, marks, verdicts, and the names of
+         *     tools, models, skills, servers and subagent types are no private text; they stay until
+         *     the session is deleted.
+         *      */
         CodingSettings: {
-            /** @description True when Continua stores no prompt, command, path or result text, only numbers and
-             *     names of tools. False by default, because the data never leaves this machine.
+            /** @description True when Continua stores no private text. False by default, because the data never
+             *     leaves this machine.
              *      */
             hide_text: boolean;
-            /** @description After how many days the text goes away. Absent when it is kept for ever. */
-            keep_text_days?: number;
+            /**
+             * @description After how many days private text goes away; 0 keeps it for ever. The default is 90.
+             * @enum {integer}
+             */
+            keep_text_days: 0 | 30 | 90;
         };
         CodingConsentRequest: {
             agents: components["schemas"]["CodingAgentId"][];
+            /** @description As in `CodingSettings`, set before the first read, so that the text is never stored.
+             *     Left out, the setting stays as it is.
+             *      */
+            hide_text?: boolean;
+            /**
+             * @description As in `CodingSettings`. Left out, the setting stays as it is.
+             * @enum {integer}
+             */
+            keep_text_days?: 0 | 30 | 90;
         };
         CodingSettingsUpdate: {
             hide_text?: boolean;
@@ -5424,9 +5443,11 @@ export interface components {
         CodingRepository: {
             /** @description Stable for one folder on this machine */
             id: string;
-            /** @description The last part of the folder's path */
+            /** @description The last part of the folder's path. When `hide_text` is on, it is `repository-` and
+             *     the start of `id`, so the filter still works.
+             *      */
             name: string;
-            /** @description The folder, with `~` for the home folder. Absent when text is hidden. */
+            /** @description The folder, with `~` for the home folder. Private text. */
             path?: string;
         };
         /** @description Token counts from the usage that the agent recorded. They are apart, because a token
@@ -5454,9 +5475,9 @@ export interface components {
         };
         /**
          * @description `unmarked_failures`: checks whose output shows a failure while the log has no error
-         *     mark, the subagents' checks included. `long_wait`: a command that took 5 minutes or
-         *     more until it returned. `blocked_calls`: 3 or more calls that were denied or that a
-         *     hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+         *     mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
+         *     that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
+         *     that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
          *     `compacted`: the agent shortened its context.
          *
          * @enum {string}
@@ -5473,7 +5494,7 @@ export interface components {
             duration_ms?: number;
             /** @description For `subagent_output`, the subagents' part of the output tokens, from 0 to 1 */
             share?: number;
-            /** @description For `long_wait`, the command. Absent when text is hidden. */
+            /** @description For `long_wait`, the command. Private text. */
             label?: string;
             step?: components["schemas"]["CodingStepRef"];
         };
@@ -5486,6 +5507,10 @@ export interface components {
             /** Format: int64 */
             seq: number;
         };
+        /** @description One session. Its numbers and facts have the work of its subagents in them, unless a
+         *     field says otherwise, and leave out what the session inherited: the copies at its start
+         *     count in the session that owns them. So the sum over all sessions counts nothing twice.
+         *      */
         CodingSession: {
             /** @description The name of the history file. The id inside its records can be another one. */
             id: string;
@@ -5493,12 +5518,16 @@ export interface components {
             /** @description The newest agent version in the session */
             agent_version?: string;
             /** @description The task: the title that the agent or the user gave, else the first prompt in one
-             *     line. Absent when text is hidden or the session has neither.
+             *     line. Private text, and absent when the session has neither.
              *      */
             title?: string;
             repository: components["schemas"]["CodingRepository"];
+            /** @description Private text */
             branch?: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description The first record that is not inherited
+             */
             started_at: string;
             /** Format: date-time */
             last_activity_at: string;
@@ -5506,19 +5535,21 @@ export interface components {
             live: boolean;
             /**
              * Format: int64
-             * @description How long the agent worked: the lengths of the requests together. The time between
-             *     an answer and the next prompt does not count.
+             * @description How long the main agent worked: the lengths of the requests together. The time
+             *     between an answer and the next prompt does not count, and subagents add nothing,
+             *     because they work while the main agent waits.
              *
              */
             length_ms: number;
             /**
              * Format: int64
-             * @description The longest time that one command took until it returned
+             * @description The longest time that one command took until it returned. Absent without a command.
              */
             longest_wait_ms?: number;
             tokens: components["schemas"]["CodingTokens"];
+            /** @description The prompts of the user */
             request_count: number;
-            /** @description The steps of the main agent and its subagents, without inherited ones */
+            /** @description The steps of the main agent and its subagents */
             step_count: number;
             subagent_count: number;
             models: string[];
@@ -5529,11 +5560,14 @@ export interface components {
              *     its numbers can be wrong
              *      */
             numbers_checked: boolean;
-            /** @description True when the agent has deleted its own history file. Continua keeps its copy. */
+            /** @description True when the agent's own main history file is gone. What Continua has read of it
+             *     stays.
+             *      */
             source_missing?: boolean;
         };
         CodingSessionLink: {
             session_id: string;
+            /** @description Private text */
             title?: string;
             /** @description How many steps at the start are copies from that session */
             inherited_steps: number;
@@ -5557,18 +5591,37 @@ export interface components {
                 facts: components["schemas"]["CodingFacetValue"][];
             };
         };
+        /** @enum {string} */
+        CodingProblemKind: "unmarked_failure" | "error" | "blocked" | "long_wait";
+        /** @description One step that is worth a look */
+        CodingProblem: {
+            kind: components["schemas"]["CodingProblemKind"];
+            step: components["schemas"]["CodingStepRef"];
+            /** Format: date-time */
+            at: string;
+            /** @description The title of the step. Private text. */
+            title?: string;
+        };
         CodingSessionDetail: {
             session: components["schemas"]["CodingSession"];
             requests: components["schemas"]["CodingRequest"][];
             subagents: components["schemas"]["CodingSubagent"][];
+            /** @description The problems of the main agent and all subagents in the order of time, at most 200.
+             *     Inherited steps are not among them.
+             *      */
+            problems: components["schemas"]["CodingProblem"][];
+            /** @description How many there are, also when `problems` leaves some out */
+            problem_total: number;
         };
-        /** @description One prompt of the user, and what the agent did until the next one */
+        /** @description One prompt of the user, and what the agent did until the next one. Its tokens and facts
+         *     have the subagents that it started in them. An inherited request keeps its own numbers
+         *     here; they count in no total of this session.
+         *      */
         CodingRequest: {
             id: string;
             /** @description 1 for the first request of the session */
             number: number;
-            /** @description The start of the prompt, at most 500 characters. Absent when text is hidden or its
-             *     time is over.
+            /** @description The start of the prompt, at most 500 characters. Private text.
              *      */
             prompt?: string;
             /** @description True when getCodingRequestText has more */
@@ -5594,11 +5647,12 @@ export interface components {
             inherited: boolean;
             facts: components["schemas"]["CodingFact"][];
         };
+        /** @description One subagent. Its numbers and facts leave out the subagents that it started. */
         CodingSubagent: {
             id: string;
             /** @description The type of the subagent, such as `Explore` */
             name?: string;
-            /** @description The short description that the parent agent gave */
+            /** @description The short description that the parent agent gave. Private text. */
             task?: string;
             parent_step?: components["schemas"]["CodingStepRef"];
             /** @description The subagent that started this one. Absent when the main agent did. */
@@ -5631,7 +5685,7 @@ export interface components {
             /** @description The tool, such as `Bash` or `mcp__tracker__get_issue`; for an answer, the model */
             name: string;
             /** @description One line that says what the step did: the command, the file, or the start of the
-             *     answer. Absent when text is hidden or its time is over.
+             *     answer. Private text.
              *      */
             title?: string;
             /** Format: date-time */
@@ -5682,12 +5736,12 @@ export interface components {
              * @enum {string}
              */
             verdict: "passed" | "failed" | "unknown";
-            /** @description The line of the output that shows the failure. Absent when text is hidden. */
+            /** @description The line of the output that shows the failure. Private text. */
             evidence?: string;
             /** @description True when the output shows a failure and the log has no error mark */
             unmarked: boolean;
-            /** @description True when the check itself writes into a pipe, so the shell returned the result of
-             *     the next command
+            /** @description True when the check itself writes into a pipe and the shell returned the result of
+             *     the next command. False under `set -o pipefail`, which returns the check's result.
              *      */
             feeds_pipe?: boolean;
         };
@@ -5781,10 +5835,12 @@ export interface components {
          *      */
         CodingComparison: {
             /**
-             * @description `still_measuring`: under 20 failed checks since the change, and none without a mark.
-             *     `seen_again`: at least one failed check since the change has no mark. `not_seen`: 20
-             *     or more failed checks since the change, and all have a mark. `cannot_compare`: the
-             *     reader understood a clearly different part of the checks on the two sides.
+             * @description `still_measuring`: under 20 failed checks since the change, whatever their marks;
+             *     `after` has the counts so far. From 20 on, `seen_again` means that at least one of
+             *     them has no mark, and `not_seen` that all have one. `cannot_compare`: the part of
+             *     the checks that the reader understood differs by more than 5 points between the two
+             *     sides, or another version of the detector counted one side and that side cannot be
+             *     counted again.
              *
              * @enum {string}
              */
@@ -5810,12 +5866,13 @@ export interface components {
         };
         CodingFindingCase: {
             step: components["schemas"]["CodingStepRef"];
+            /** @description Private text */
             session_title?: string;
             /** Format: date-time */
             at: string;
-            /** @description Absent when text is hidden */
+            /** @description Private text */
             command?: string;
-            /** @description The line of the output that shows the failure. Absent when text is hidden. */
+            /** @description The line of the output that shows the failure. Private text. */
             evidence?: string;
             feeds_pipe: boolean;
             /** @description True when it ran after the user applied the change */
@@ -5863,6 +5920,8 @@ export interface components {
             files_read: number;
             /** @description Files that could not be opened or read to the end */
             files_failed: number;
+            /** @description Complete lines that are not valid JSON. They are in neither record count. */
+            skipped_lines: number;
             versions: components["schemas"]["CodingAgentVersion"][];
             /** @description What the reader did not know, the most frequent first */
             unknown: components["schemas"]["CodingUnknown"][];
@@ -5876,8 +5935,8 @@ export interface components {
         CodingUnknown: {
             /** @enum {string} */
             level: "record_type" | "subtype" | "block_type" | "missing_field";
-            /** @description The name of the type or field, when it is on the reader's own list of names. Any
-             *     other name shows as `unknown key`, because it can hold private text.
+            /** @description The name of the type or field as the history has it. It can hold private text, so a
+             *     report that leaves this machine must not copy it.
              *      */
             name: string;
             count: number;
@@ -10261,9 +10320,10 @@ export interface operations {
                 /** @description Only the steps with this problem: `unmarked_failure` is a check whose output shows
                  *     a failure while the log has no error mark, `error` is a result that the log marks
                  *     as an error, `blocked` is a call that was denied or that a hook stopped, and
-                 *     `long_wait` is a step of 5 minutes or more.
+                 *     `long_wait` is a shell command of 5 minutes or more. Like every filter here, it
+                 *     covers one agent: `CodingSessionDetail.problems` has those of all agents.
                  *      */
-                only?: "unmarked_failure" | "error" | "blocked" | "long_wait";
+                only?: components["schemas"]["CodingProblemKind"];
                 /** @description Only the steps with a larger `seq` */
                 after?: number;
                 limit?: number;

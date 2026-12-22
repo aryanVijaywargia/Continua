@@ -118,6 +118,9 @@ func (t *transcript) prompt(text string) {
 }
 
 func (t *transcript) promptWithID(text, promptID string) {
+	if len(t.run.Requests) > 0 {
+		t.wait(time.Minute) // the person reads the last answer
+	}
 	fields := record{
 		"promptId": promptID,
 		"message":  record{"role": "user", "content": text},
@@ -182,7 +185,7 @@ func (t *transcript) answer(a *answer) {
 
 	var blocks []any
 	if a.thinking != "" {
-		blocks = append(blocks, record{"type": "thinking", "thinking": a.thinking, "signature": shortIDOf("sig_", a.thinking)})
+		blocks = append(blocks, record{"type": "thinking", "thinking": a.thinking, "signature": signatureOf(a.thinking)})
 	}
 	if a.text != "" {
 		blocks = append(blocks, record{"type": "text", "text": a.text})
@@ -206,8 +209,11 @@ func (t *transcript) answer(a *answer) {
 	if len(a.calls) > 0 {
 		stop = "tool_use"
 	}
-	callRecords := make([]string, 0, len(a.calls))
-	for _, group := range groups {
+	called := make([]callRecord, 0, len(a.calls))
+	for i, group := range groups {
+		if i > 0 {
+			t.wait(20 * time.Millisecond)
+		}
 		id := t.chained("assistant", t.clock, record{
 			"requestId": shortIDOf("req_01", messageID),
 			"message": record{
@@ -217,14 +223,16 @@ func (t *transcript) answer(a *answer) {
 		})
 		for _, block := range group {
 			if block.(record)["type"] == "tool_use" {
-				callRecords = append(callRecords, id)
+				called = append(called, callRecord{id: id, at: t.clock})
 			}
 		}
-		t.wait(20 * time.Millisecond)
 	}
-	t.results(a.calls, callRecords)
+	t.results(a.calls, called)
 	t.endRequest()
 }
+
+// signatureOf stands for the encrypted text that comes with the model's thinking.
+func signatureOf(thinking string) string { return shortIDOf("sig_", thinking) }
 
 func usage(tokens Tokens) record {
 	return record{
@@ -236,22 +244,28 @@ func usage(tokens Tokens) record {
 	}
 }
 
+// callRecord is the record that has a tool call.
+type callRecord struct {
+	id string
+	at time.Time
+}
+
 // results adds the result of each call when the call is over, so two calls of one answer
 // can end in the other order.
-func (t *transcript) results(calls []call, callRecords []string) {
-	started := t.clock
+func (t *transcript) results(calls []call, called []callRecord) {
 	order := make([]int, len(calls))
 	for i := range calls {
 		order[i] = i
-		t.run.Steps = append(t.run.Steps, calls[i].step(started))
+		t.run.Steps = append(t.run.Steps, calls[i].step(called[i].at))
 	}
-	slices.SortStableFunc(order, func(a, b int) int { return int(calls[a].took - calls[b].took) })
+	end := func(i int) time.Time { return called[i].at.Add(calls[i].took) }
+	slices.SortStableFunc(order, func(a, b int) int { return end(a).Compare(end(b)) })
 	for _, i := range order {
 		c := &calls[i]
 		if c.mark == "no_result" {
 			continue
 		}
-		at := started.Add(c.took)
+		at := end(i)
 		if c.hook != "" {
 			t.chained("attachment", at, record{"attachment": record{
 				"type": "hook_blocking_error", "hookName": c.hook, "hookEvent": "PreToolUse", "toolUseID": c.id,
@@ -268,7 +282,7 @@ func (t *transcript) results(calls []call, callRecords []string) {
 		}
 		fields := record{
 			"message":                 record{"role": "user", "content": []any{block}},
-			"sourceToolAssistantUUID": callRecords[i],
+			"sourceToolAssistantUUID": called[i].id,
 		}
 		if details != nil {
 			fields["toolUseResult"] = details

@@ -2728,22 +2728,60 @@ class CodingImport(BaseModel):
     )
 
 
+class KeepTextDays(IntEnum):
+    """
+    After how many days private text goes away; 0 keeps it for ever. The default is 90.
+    """
+
+    integer_0 = 0
+    integer_30 = 30
+    integer_90 = 90
+
+
 class CodingSettings(BaseModel):
+    """
+    Private text is every prompt, answer, command, path and result, and what is made of
+    them: titles, tasks of subagents, evidence lines and branch names. Each field that
+    holds private text is optional. It is absent when `hide_text` is on, and again when the
+    text is older than `keep_text_days`. Numbers, times, marks, verdicts, and the names of
+    tools, models, skills, servers and subagent types are no private text; they stay until
+    the session is deleted.
+
+    """
+
     hide_text: bool = Field(
         ...,
-        description="True when Continua stores no prompt, command, path or result text, only numbers and\nnames of tools. False by default, because the data never leaves this machine.\n",
+        description="True when Continua stores no private text. False by default, because the data never\nleaves this machine.\n",
     )
-    keep_text_days: int | None = Field(
-        None,
-        description="After how many days the text goes away. Absent when it is kept for ever.",
+    keep_text_days: KeepTextDays = Field(
+        ...,
+        description="After how many days private text goes away; 0 keeps it for ever. The default is 90.",
     )
+
+
+class KeepTextDays1(IntEnum):
+    """
+    As in `CodingSettings`. Left out, the setting stays as it is.
+    """
+
+    integer_0 = 0
+    integer_30 = 30
+    integer_90 = 90
 
 
 class CodingConsentRequest(BaseModel):
     agents: list[CodingAgentId] = Field(..., min_length=1)
+    hide_text: bool | None = Field(
+        None,
+        description="As in `CodingSettings`, set before the first read, so that the text is never stored.\nLeft out, the setting stays as it is.\n",
+    )
+    keep_text_days: KeepTextDays1 | None = Field(
+        None,
+        description="As in `CodingSettings`. Left out, the setting stays as it is.",
+    )
 
 
-class KeepTextDays(IntEnum):
+class KeepTextDays2(IntEnum):
     """
     The days to keep text; 0 keeps it for ever
     """
@@ -2755,17 +2793,19 @@ class KeepTextDays(IntEnum):
 
 class CodingSettingsUpdate(BaseModel):
     hide_text: bool | None = None
-    keep_text_days: KeepTextDays | None = Field(
+    keep_text_days: KeepTextDays2 | None = Field(
         None, description="The days to keep text; 0 keeps it for ever"
     )
 
 
 class CodingRepository(BaseModel):
     id: str = Field(..., description="Stable for one folder on this machine")
-    name: str = Field(..., description="The last part of the folder's path")
+    name: str = Field(
+        ...,
+        description="The last part of the folder's path. When `hide_text` is on, it is `repository-` and\nthe start of `id`, so the filter still works.\n",
+    )
     path: str | None = Field(
-        None,
-        description="The folder, with `~` for the home folder. Absent when text is hidden.",
+        None, description="The folder, with `~` for the home folder. Private text."
     )
 
 
@@ -2786,9 +2826,9 @@ class CodingTokens(BaseModel):
 class CodingFactKind(Enum):
     """
     `unmarked_failures`: checks whose output shows a failure while the log has no error
-    mark, the subagents' checks included. `long_wait`: a command that took 5 minutes or
-    more until it returned. `blocked_calls`: 3 or more calls that were denied or that a
-    hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+    mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
+    that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
+    that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
     `compacted`: the agent shortened its context.
 
     """
@@ -2815,7 +2855,7 @@ class CodingStepRef(BaseModel):
 
 class CodingSessionLink(BaseModel):
     session_id: str
-    title: str | None = None
+    title: str | None = Field(None, description="Private text")
     inherited_steps: int = Field(
         ..., description="How many steps at the start are copies from that session"
     )
@@ -2839,6 +2879,24 @@ class Facets(BaseModel):
     agents: list[CodingFacetValue]
     repositories: list[CodingFacetValue]
     facts: list[CodingFacetValue]
+
+
+class CodingProblemKind(Enum):
+    unmarked_failure = "unmarked_failure"
+    error = "error"
+    blocked = "blocked"
+    long_wait = "long_wait"
+
+
+class CodingProblem(BaseModel):
+    """
+    One step that is worth a look
+    """
+
+    kind: CodingProblemKind
+    step: CodingStepRef
+    at: AwareDatetime
+    title: str | None = Field(None, description="The title of the step. Private text.")
 
 
 class Kind5(Enum):
@@ -2891,8 +2949,7 @@ class CodingCheck(BaseModel):
         description="`failed` needs text that only a failed run of the tool prints. `unknown`: the output\nhas no text that decides it.\n",
     )
     evidence: str | None = Field(
-        None,
-        description="The line of the output that shows the failure. Absent when text is hidden.",
+        None, description="The line of the output that shows the failure. Private text."
     )
     unmarked: bool = Field(
         ...,
@@ -2900,7 +2957,7 @@ class CodingCheck(BaseModel):
     )
     feeds_pipe: bool | None = Field(
         None,
-        description="True when the check itself writes into a pipe, so the shell returned the result of\nthe next command\n",
+        description="True when the check itself writes into a pipe and the shell returned the result of\nthe next command. False under `set -o pipefail`, which returns the check's result.\n",
     )
 
 
@@ -2977,10 +3034,12 @@ class CodingDecisionRequest(BaseModel):
 
 class Result(Enum):
     """
-    `still_measuring`: under 20 failed checks since the change, and none without a mark.
-    `seen_again`: at least one failed check since the change has no mark. `not_seen`: 20
-    or more failed checks since the change, and all have a mark. `cannot_compare`: the
-    reader understood a clearly different part of the checks on the two sides.
+    `still_measuring`: under 20 failed checks since the change, whatever their marks;
+    `after` has the counts so far. From 20 on, `seen_again` means that at least one of
+    them has no mark, and `not_seen` that all have one. `cannot_compare`: the part of
+    the checks that the reader understood differs by more than 5 points between the two
+    sides, or another version of the detector counted one side and that side cannot be
+    counted again.
 
     """
 
@@ -3001,12 +3060,11 @@ class CodingCheckCount(BaseModel):
 
 class CodingFindingCase(BaseModel):
     step: CodingStepRef
-    session_title: str | None = None
+    session_title: str | None = Field(None, description="Private text")
     at: AwareDatetime
-    command: str | None = Field(None, description="Absent when text is hidden")
+    command: str | None = Field(None, description="Private text")
     evidence: str | None = Field(
-        None,
-        description="The line of the output that shows the failure. Absent when text is hidden.",
+        None, description="The line of the output that shows the failure. Private text."
     )
     feeds_pipe: bool
     after_change: bool = Field(
@@ -3044,7 +3102,7 @@ class CodingUnknown(BaseModel):
     level: Level1
     name: str = Field(
         ...,
-        description="The name of the type or field, when it is on the reader's own list of names. Any\nother name shows as `unknown key`, because it can hold private text.\n",
+        description="The name of the type or field as the history has it. It can hold private text, so a\nreport that leaves this machine must not copy it.\n",
     )
     count: int
     first_version: str | None = Field(
@@ -3701,12 +3759,19 @@ class CodingFact(BaseModel):
         description="For `subagent_output`, the subagents' part of the output tokens, from 0 to 1",
     )
     label: str | None = Field(
-        None, description="For `long_wait`, the command. Absent when text is hidden."
+        None, description="For `long_wait`, the command. Private text."
     )
     step: CodingStepRef | None = None
 
 
 class CodingSession(BaseModel):
+    """
+    One session. Its numbers and facts have the work of its subagents in them, unless a
+    field says otherwise, and leave out what the session inherited: the copies at its start
+    count in the session that owns them. So the sum over all sessions counts nothing twice.
+
+    """
+
     id: str = Field(
         ...,
         description="The name of the history file. The id inside its records can be another one.",
@@ -3717,27 +3782,29 @@ class CodingSession(BaseModel):
     )
     title: str | None = Field(
         None,
-        description="The task: the title that the agent or the user gave, else the first prompt in one\nline. Absent when text is hidden or the session has neither.\n",
+        description="The task: the title that the agent or the user gave, else the first prompt in one\nline. Private text, and absent when the session has neither.\n",
     )
     repository: CodingRepository
-    branch: str | None = None
-    started_at: AwareDatetime
+    branch: str | None = Field(None, description="Private text")
+    started_at: AwareDatetime = Field(
+        ..., description="The first record that is not inherited"
+    )
     last_activity_at: AwareDatetime
     live: bool = Field(
         ..., description="True when the history file changed in the last 2 minutes"
     )
     length_ms: int = Field(
         ...,
-        description="How long the agent worked: the lengths of the requests together. The time between\nan answer and the next prompt does not count.\n",
+        description="How long the main agent worked: the lengths of the requests together. The time\nbetween an answer and the next prompt does not count, and subagents add nothing,\nbecause they work while the main agent waits.\n",
     )
     longest_wait_ms: int | None = Field(
-        None, description="The longest time that one command took until it returned"
+        None,
+        description="The longest time that one command took until it returned. Absent without a command.",
     )
     tokens: CodingTokens
-    request_count: int
+    request_count: int = Field(..., description="The prompts of the user")
     step_count: int = Field(
-        ...,
-        description="The steps of the main agent and its subagents, without inherited ones",
+        ..., description="The steps of the main agent and its subagents"
     )
     subagent_count: int
     models: list[str]
@@ -3752,7 +3819,7 @@ class CodingSession(BaseModel):
     )
     source_missing: bool | None = Field(
         None,
-        description="True when the agent has deleted its own history file. Continua keeps its copy.",
+        description="True when the agent's own main history file is gone. What Continua has read of it\nstays.\n",
     )
 
 
@@ -3767,14 +3834,17 @@ class CodingSessionList(BaseModel):
 
 class CodingRequest(BaseModel):
     """
-    One prompt of the user, and what the agent did until the next one
+    One prompt of the user, and what the agent did until the next one. Its tokens and facts
+    have the subagents that it started in them. An inherited request keeps its own numbers
+    here; they count in no total of this session.
+
     """
 
     id: str
     number: int = Field(..., description="1 for the first request of the session")
     prompt: str | None = Field(
         None,
-        description="The start of the prompt, at most 500 characters. Absent when text is hidden or its\ntime is over.\n",
+        description="The start of the prompt, at most 500 characters. Private text.\n",
     )
     prompt_cut: bool | None = Field(
         None, description="True when getCodingRequestText has more"
@@ -3799,12 +3869,17 @@ class CodingRequest(BaseModel):
 
 
 class CodingSubagent(BaseModel):
+    """
+    One subagent. Its numbers and facts leave out the subagents that it started.
+    """
+
     id: str
     name: str | None = Field(
         None, description="The type of the subagent, such as `Explore`"
     )
     task: str | None = Field(
-        None, description="The short description that the parent agent gave"
+        None,
+        description="The short description that the parent agent gave. Private text.",
     )
     parent_step: CodingStepRef | None = None
     parent_subagent_id: str | None = Field(
@@ -3842,7 +3917,7 @@ class CodingStep(BaseModel):
     )
     title: str | None = Field(
         None,
-        description="One line that says what the step did: the command, the file, or the start of the\nanswer. Absent when text is hidden or its time is over.\n",
+        description="One line that says what the step did: the command, the file, or the start of the\nanswer. Private text.\n",
     )
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -3888,7 +3963,7 @@ class CodingComparison(BaseModel):
 
     result: Result = Field(
         ...,
-        description="`still_measuring`: under 20 failed checks since the change, and none without a mark.\n`seen_again`: at least one failed check since the change has no mark. `not_seen`: 20\nor more failed checks since the change, and all have a mark. `cannot_compare`: the\nreader understood a clearly different part of the checks on the two sides.\n",
+        description="`still_measuring`: under 20 failed checks since the change, whatever their marks;\n`after` has the counts so far. From 20 on, `seen_again` means that at least one of\nthem has no mark, and `not_seen` that all have one. `cannot_compare`: the part of\nthe checks that the reader understood differs by more than 5 points between the two\nsides, or another version of the detector counted one side and that side cannot be\ncounted again.\n",
     )
     before: CodingCheckCount
     after: CodingCheckCount
@@ -3919,6 +3994,10 @@ class CodingAgentHealth(BaseModel):
     files_read: int
     files_failed: int = Field(
         ..., description="Files that could not be opened or read to the end"
+    )
+    skipped_lines: int = Field(
+        ...,
+        description="Complete lines that are not valid JSON. They are in neither record count.",
     )
     versions: list[CodingAgentVersion]
     unknown: list[CodingUnknown] = Field(
@@ -4074,6 +4153,13 @@ class CodingSessionDetail(BaseModel):
     session: CodingSession
     requests: list[CodingRequest]
     subagents: list[CodingSubagent]
+    problems: list[CodingProblem] = Field(
+        ...,
+        description="The problems of the main agent and all subagents in the order of time, at most 200.\nInherited steps are not among them.\n",
+    )
+    problem_total: int = Field(
+        ..., description="How many there are, also when `problems` leaves some out"
+    )
 
 
 class CodingFinding(BaseModel):

@@ -20,7 +20,7 @@ type LargeSizes struct {
 }
 
 // DefaultLargeSizes are the sizes that the reader has to handle.
-var DefaultLargeSizes = LargeSizes{SessionBytes: 133 << 20, RequestSteps: 10_000, FolderFiles: 1_600}
+var DefaultLargeSizes = LargeSizes{SessionBytes: 128 << 20, RequestSteps: 10_000, FolderFiles: 1_500}
 
 // LargeAnswers says what a reader must find in the files of WriteLarge.
 type LargeAnswers struct {

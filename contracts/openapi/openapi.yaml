@@ -4652,10 +4652,10 @@ paths:
             Only the steps with this problem: `unmarked_failure` is a check whose output shows
             a failure while the log has no error mark, `error` is a result that the log marks
             as an error, `blocked` is a call that was denied or that a hook stopped, and
-            `long_wait` is a step of 5 minutes or more.
+            `long_wait` is a shell command of 5 minutes or more. Like every filter here, it
+            covers one agent: `CodingSessionDetail.problems` has those of all agents.
           schema:
-            type: string
-            enum: [unmarked_failure, error, blocked, long_wait]
+            $ref: '#/components/schemas/CodingProblemKind'
         - name: after
           in: query
           description: Only the steps with a larger `seq`
@@ -10188,16 +10188,24 @@ components:
 
     CodingSettings:
       type: object
-      required: [hide_text]
+      description: |
+        Private text is every prompt, answer, command, path and result, and what is made of
+        them: titles, tasks of subagents, evidence lines and branch names. Each field that
+        holds private text is optional. It is absent when `hide_text` is on, and again when the
+        text is older than `keep_text_days`. Numbers, times, marks, verdicts, and the names of
+        tools, models, skills, servers and subagent types are no private text; they stay until
+        the session is deleted.
+      required: [hide_text, keep_text_days]
       properties:
         hide_text:
           type: boolean
           description: |
-            True when Continua stores no prompt, command, path or result text, only numbers and
-            names of tools. False by default, because the data never leaves this machine.
+            True when Continua stores no private text. False by default, because the data never
+            leaves this machine.
         keep_text_days:
           type: integer
-          description: After how many days the text goes away. Absent when it is kept for ever.
+          enum: [0, 30, 90]
+          description: After how many days private text goes away; 0 keeps it for ever. The default is 90.
 
     CodingConsentRequest:
       type: object
@@ -10208,6 +10216,15 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/CodingAgentId'
+        hide_text:
+          type: boolean
+          description: |
+            As in `CodingSettings`, set before the first read, so that the text is never stored.
+            Left out, the setting stays as it is.
+        keep_text_days:
+          type: integer
+          enum: [0, 30, 90]
+          description: As in `CodingSettings`. Left out, the setting stays as it is.
 
     CodingSettingsUpdate:
       type: object
@@ -10228,10 +10245,12 @@ components:
           description: Stable for one folder on this machine
         name:
           type: string
-          description: The last part of the folder's path
+          description: |
+            The last part of the folder's path. When `hide_text` is on, it is `repository-` and
+            the start of `id`, so the filter still works.
         path:
           type: string
-          description: The folder, with `~` for the home folder. Absent when text is hidden.
+          description: The folder, with `~` for the home folder. Private text.
 
     CodingTokens:
       type: object
@@ -10262,9 +10281,9 @@ components:
       enum: [unmarked_failures, long_wait, blocked_calls, subagent_output, compacted]
       description: |
         `unmarked_failures`: checks whose output shows a failure while the log has no error
-        mark, the subagents' checks included. `long_wait`: a command that took 5 minutes or
-        more until it returned. `blocked_calls`: 3 or more calls that were denied or that a
-        hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+        mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
+        that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
+        that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
         `compacted`: the agent shortened its context.
 
     CodingFact:
@@ -10285,7 +10304,7 @@ components:
           description: For `subagent_output`, the subagents' part of the output tokens, from 0 to 1
         label:
           type: string
-          description: For `long_wait`, the command. Absent when text is hidden.
+          description: For `long_wait`, the command. Private text.
         step:
           $ref: '#/components/schemas/CodingStepRef'
 
@@ -10307,6 +10326,10 @@ components:
 
     CodingSession:
       type: object
+      description: |
+        One session. Its numbers and facts have the work of its subagents in them, unless a
+        field says otherwise, and leave out what the session inherited: the copies at its start
+        count in the session that owns them. So the sum over all sessions counts nothing twice.
       required:
         - id
         - agent
@@ -10335,14 +10358,16 @@ components:
           type: string
           description: |
             The task: the title that the agent or the user gave, else the first prompt in one
-            line. Absent when text is hidden or the session has neither.
+            line. Private text, and absent when the session has neither.
         repository:
           $ref: '#/components/schemas/CodingRepository'
         branch:
           type: string
+          description: Private text
         started_at:
           type: string
           format: date-time
+          description: The first record that is not inherited
         last_activity_at:
           type: string
           format: date-time
@@ -10353,19 +10378,21 @@ components:
           type: integer
           format: int64
           description: |
-            How long the agent worked: the lengths of the requests together. The time between
-            an answer and the next prompt does not count.
+            How long the main agent worked: the lengths of the requests together. The time
+            between an answer and the next prompt does not count, and subagents add nothing,
+            because they work while the main agent waits.
         longest_wait_ms:
           type: integer
           format: int64
-          description: The longest time that one command took until it returned
+          description: The longest time that one command took until it returned. Absent without a command.
         tokens:
           $ref: '#/components/schemas/CodingTokens'
         request_count:
           type: integer
+          description: The prompts of the user
         step_count:
           type: integer
-          description: The steps of the main agent and its subagents, without inherited ones
+          description: The steps of the main agent and its subagents
         subagent_count:
           type: integer
         models:
@@ -10386,7 +10413,9 @@ components:
             its numbers can be wrong
         source_missing:
           type: boolean
-          description: True when the agent has deleted its own history file. Continua keeps its copy.
+          description: |
+            True when the agent's own main history file is gone. What Continua has read of it
+            stays.
 
     CodingSessionLink:
       type: object
@@ -10396,6 +10425,7 @@ components:
           type: string
         title:
           type: string
+          description: Private text
         inherited_steps:
           type: integer
           description: How many steps at the start are copies from that session
@@ -10443,9 +10473,29 @@ components:
               items:
                 $ref: '#/components/schemas/CodingFacetValue'
 
+    CodingProblemKind:
+      type: string
+      enum: [unmarked_failure, error, blocked, long_wait]
+
+    CodingProblem:
+      type: object
+      description: One step that is worth a look
+      required: [kind, step, at]
+      properties:
+        kind:
+          $ref: '#/components/schemas/CodingProblemKind'
+        step:
+          $ref: '#/components/schemas/CodingStepRef'
+        at:
+          type: string
+          format: date-time
+        title:
+          type: string
+          description: The title of the step. Private text.
+
     CodingSessionDetail:
       type: object
-      required: [session, requests, subagents]
+      required: [session, requests, subagents, problems, problem_total]
       properties:
         session:
           $ref: '#/components/schemas/CodingSession'
@@ -10457,10 +10507,23 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CodingSubagent'
+        problems:
+          type: array
+          description: |
+            The problems of the main agent and all subagents in the order of time, at most 200.
+            Inherited steps are not among them.
+          items:
+            $ref: '#/components/schemas/CodingProblem'
+        problem_total:
+          type: integer
+          description: How many there are, also when `problems` leaves some out
 
     CodingRequest:
       type: object
-      description: One prompt of the user, and what the agent did until the next one
+      description: |
+        One prompt of the user, and what the agent did until the next one. Its tokens and facts
+        have the subagents that it started in them. An inherited request keeps its own numbers
+        here; they count in no total of this session.
       required: [id, number, started_at, length_ms, tokens, step_count, inherited, facts]
       properties:
         id:
@@ -10471,8 +10534,7 @@ components:
         prompt:
           type: string
           description: |
-            The start of the prompt, at most 500 characters. Absent when text is hidden or its
-            time is over.
+            The start of the prompt, at most 500 characters. Private text.
         prompt_cut:
           type: boolean
           description: True when getCodingRequestText has more
@@ -10505,6 +10567,7 @@ components:
 
     CodingSubagent:
       type: object
+      description: One subagent. Its numbers and facts leave out the subagents that it started.
       required: [id, started_at, length_ms, tokens, step_count, facts]
       properties:
         id:
@@ -10514,7 +10577,7 @@ components:
           description: The type of the subagent, such as `Explore`
         task:
           type: string
-          description: The short description that the parent agent gave
+          description: The short description that the parent agent gave. Private text.
         parent_step:
           $ref: '#/components/schemas/CodingStepRef'
         parent_subagent_id:
@@ -10567,7 +10630,7 @@ components:
           type: string
           description: |
             One line that says what the step did: the command, the file, or the start of the
-            answer. Absent when text is hidden or its time is over.
+            answer. Private text.
         started_at:
           type: string
           format: date-time
@@ -10631,15 +10694,15 @@ components:
             has no text that decides it.
         evidence:
           type: string
-          description: The line of the output that shows the failure. Absent when text is hidden.
+          description: The line of the output that shows the failure. Private text.
         unmarked:
           type: boolean
           description: True when the output shows a failure and the log has no error mark
         feeds_pipe:
           type: boolean
           description: |
-            True when the check itself writes into a pipe, so the shell returned the result of
-            the next command
+            True when the check itself writes into a pipe and the shell returned the result of
+            the next command. False under `set -o pipefail`, which returns the check's result.
 
     CodingStepList:
       type: object
@@ -10802,10 +10865,12 @@ components:
           type: string
           enum: [still_measuring, seen_again, not_seen, cannot_compare]
           description: |
-            `still_measuring`: under 20 failed checks since the change, and none without a mark.
-            `seen_again`: at least one failed check since the change has no mark. `not_seen`: 20
-            or more failed checks since the change, and all have a mark. `cannot_compare`: the
-            reader understood a clearly different part of the checks on the two sides.
+            `still_measuring`: under 20 failed checks since the change, whatever their marks;
+            `after` has the counts so far. From 20 on, `seen_again` means that at least one of
+            them has no mark, and `not_seen` that all have one. `cannot_compare`: the part of
+            the checks that the reader understood differs by more than 5 points between the two
+            sides, or another version of the detector counted one side and that side cannot be
+            counted again.
         before:
           $ref: '#/components/schemas/CodingCheckCount'
         after:
@@ -10856,15 +10921,16 @@ components:
           $ref: '#/components/schemas/CodingStepRef'
         session_title:
           type: string
+          description: Private text
         at:
           type: string
           format: date-time
         command:
           type: string
-          description: Absent when text is hidden
+          description: Private text
         evidence:
           type: string
-          description: The line of the output that shows the failure. Absent when text is hidden.
+          description: The line of the output that shows the failure. Private text.
         feeds_pipe:
           type: boolean
         after_change:
@@ -10939,7 +11005,7 @@ components:
 
     CodingAgentHealth:
       type: object
-      required: [agent, records, known_records, files_read, files_failed, versions, unknown]
+      required: [agent, records, known_records, files_read, files_failed, skipped_lines, versions, unknown]
       properties:
         agent:
           $ref: '#/components/schemas/CodingAgentId'
@@ -10954,6 +11020,9 @@ components:
         files_failed:
           type: integer
           description: Files that could not be opened or read to the end
+        skipped_lines:
+          type: integer
+          description: Complete lines that are not valid JSON. They are in neither record count.
         versions:
           type: array
           items:
@@ -10986,8 +11055,8 @@ components:
         name:
           type: string
           description: |
-            The name of the type or field, when it is on the reader's own list of names. Any
-            other name shows as `unknown key`, because it can hold private text.
+            The name of the type or field as the history has it. It can hold private text, so a
+            report that leaves this machine must not copy it.
         count:
           type: integer
         first_version:

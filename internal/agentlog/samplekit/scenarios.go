@@ -38,7 +38,8 @@ func build(options Options, advanced bool) *builder {
 	b.unknownRecords()
 	b.oldFormats()
 	b.halfLine()
-	b.rewritten()
+	b.rewrittenShorter()
+	b.rewrittenLonger()
 	b.oddText()
 	b.privateData()
 	b.extensions()
@@ -121,11 +122,13 @@ func tokens(input, cacheWrite, cacheRead, output int64) Tokens {
 func (b *builder) normal() {
 	s, t := b.session("a normal session", shopFolder, "main", 3*time.Hour)
 	t.line(record{"type": "permission-mode", "permissionMode": "default", "sessionId": t.sessionID})
+	const thought = "The user sees a wrong total. I look at the basket first."
+	b.answers.MustNotStore = append(b.answers.MustNotStore, thought, signatureOf(thought))
 	const sharedPromptID = "3c1f5a52-8a0e-4b6c-9d1e-0f2a7b9c4d10"
 	t.promptWithID("The basket total ignores the discount. Find out why and fix it.", sharedPromptID)
 	// Four records with one message id, each with the whole usage.
 	t.answer(&answer{
-		thinking: "The user sees a wrong total. I look at the basket first.",
+		thinking: thought,
 		text:     "I will look at the basket and at its test.",
 		tokens:   tokens(12, 14_200, 0, 310),
 		calls: []call{
@@ -133,7 +136,6 @@ func (b *builder) normal() {
 			read(shopFolder+"/basket_test.go", "func TestTotal(t *testing.T) {}"),
 		},
 	})
-	b.answers.MustNotStore = append(b.answers.MustNotStore, "The user sees a wrong total. I look at the basket first.")
 	t.answer(&answer{
 		text:   "Total never reads the discount. I fix that.",
 		tokens: tokens(4, 900, 14_200, 220),
@@ -428,10 +430,26 @@ func (b *builder) halfLine() {
 	b.files = append(b.files, file{path: t.file, data: slices.Concat(complete, last[:len(last)/2])})
 }
 
-// rewritten is one file that Advance writes again: it gets shorter, and a call that failed
-// is good in it.
-func (b *builder) rewritten() {
-	s, t := b.session("a file that is written again", weatherFolder, "main", 6*time.Hour)
+// rewrittenLonger is one file that Advance writes again with other content and more of it,
+// so its size alone looks like new lines at the end.
+func (b *builder) rewrittenLonger() {
+	s, t := b.session("a file that is written again and grows", weatherFolder, "main", 8*time.Hour)
+	s.Title = "Which city does the kiosk show?"
+	if b.advanced {
+		s.Title = "Which two cities does the kiosk show, and in which order?"
+	}
+	t.prompt(s.Title)
+	t.answer(&answer{text: "It shows Porto.", tokens: tokens(4, 2_000, 0, 18)})
+	if b.advanced {
+		t.answer(&answer{text: "It shows Porto first and then Bergen.", tokens: tokens(3, 90, 2_000, 26)})
+	}
+	b.add(t)
+}
+
+// rewrittenShorter is one file that Advance writes again: it gets shorter, and a call that
+// failed is good in it.
+func (b *builder) rewrittenShorter() {
+	s, t := b.session("a file that is written again and shrinks", weatherFolder, "main", 6*time.Hour)
 	s.Title = "Does the kiosk start?"
 	t.prompt(s.Title)
 	if b.advanced {
@@ -456,11 +474,11 @@ func (b *builder) oddText() {
 		bash("cat big-table.txt", strings.Repeat(row, oddTextSize/len(row)+1), 700*time.Millisecond),
 		bash("head -c 8 cache.bin", "QUIL\x00\x01\x02", 10*time.Millisecond),
 	}})
-	b.add(t)
 	// A line that is not JSON, as after a crash. The next record starts on its own line.
-	f := &b.files[len(b.files)-1]
-	f.data = slices.Concat(f.data, []byte("{\"type\":\"user\",\"mess\n"))
+	t.lines = append(t.lines, []byte("{\"type\":\"user\",\"mess\n"))
 	b.answers.Skipped++
+	t.answer(&answer{text: "The table has one column.", tokens: tokens(3, 900, 3_000, 15)})
+	b.add(t)
 }
 
 func (b *builder) privateData() {

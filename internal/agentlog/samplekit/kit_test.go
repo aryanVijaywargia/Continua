@@ -59,10 +59,11 @@ func TestWrite_EndMovesTheTimesOnly(t *testing.T) {
 
 // historyLine has the fields that a count of the files needs.
 type historyLine struct {
-	Type    string `json:"type"`
-	UUID    string `json:"uuid"`
-	Subtype string `json:"subtype"`
-	Message struct {
+	Type      string    `json:"type"`
+	UUID      string    `json:"uuid"`
+	Subtype   string    `json:"subtype"`
+	Timestamp time.Time `json:"timestamp"`
+	Message   struct {
 		ID      string          `json:"id"`
 		Content json.RawMessage `json:"content"`
 		Usage   struct {
@@ -74,10 +75,22 @@ type historyLine struct {
 	} `json:"message"`
 }
 
-// sheetFromFiles counts the steps of one history file without the answer sheet.
-func sheetFromFiles(t *testing.T, data string) (steps map[string]Tokens, badLines int) {
+// fileStep is what the lines of a history file say about one step.
+type fileStep struct {
+	Tokens Tokens
+	At     time.Time
+	Took   time.Duration
+}
+
+// stepsInFile counts the steps of one history file without the answer sheet.
+func stepsInFile(t *testing.T, data string) (steps map[string]fileStep, badLines int) {
 	t.Helper()
-	steps = map[string]Tokens{}
+	steps = map[string]fileStep{}
+	first := func(id string, at time.Time, tokens Tokens) {
+		if _, known := steps[id]; !known {
+			steps[id] = fileStep{Tokens: tokens, At: at}
+		}
+	}
 	for raw := range strings.Lines(data) {
 		var line historyLine
 		if err := json.Unmarshal([]byte(raw), &line); err != nil {
@@ -85,30 +98,59 @@ func sheetFromFiles(t *testing.T, data string) (steps map[string]Tokens, badLine
 			continue
 		}
 		if line.Subtype == "compact_boundary" {
-			steps[line.UUID] = Tokens{}
+			first(line.UUID, line.Timestamp, Tokens{})
 		}
-		if line.Type != "assistant" {
-			continue
+		if line.Type == "assistant" {
+			usage := line.Message.Usage
+			first(line.Message.ID, line.Timestamp, Tokens{usage.Input, usage.CacheWrite, usage.CacheRead, usage.Output})
 		}
-		usage := line.Message.Usage
-		steps[line.Message.ID] = Tokens{usage.Input, usage.CacheWrite, usage.CacheRead, usage.Output}
-		var blocks []struct{ Type, ID string }
-		require.NoError(t, json.Unmarshal(line.Message.Content, &blocks))
+		var blocks []struct {
+			Type      string `json:"type"`
+			ID        string `json:"id"`
+			ToolUseID string `json:"tool_use_id"`
+		}
+		if json.Unmarshal(line.Message.Content, &blocks) != nil {
+			continue // the text of a prompt
+		}
 		for _, block := range blocks {
-			if block.Type == "tool_use" {
-				steps[block.ID] = Tokens{}
+			switch block.Type {
+			case "tool_use":
+				first(block.ID, line.Timestamp, Tokens{})
+			case "tool_result":
+				step := steps[block.ToolUseID]
+				step.Took = line.Timestamp.Sub(step.At)
+				steps[block.ToolUseID] = step
 			}
 		}
 	}
 	return steps, badLines
 }
 
-func stepsOf(run *Run) map[string]Tokens {
-	steps := map[string]Tokens{}
+func stepsOf(run *Run) map[string]fileStep {
+	steps := map[string]fileStep{}
 	for i := range run.Steps {
-		steps[run.Steps[i].SourceID] = run.Steps[i].Tokens
+		step := &run.Steps[i]
+		steps[step.SourceID] = fileStep{Tokens: step.Tokens, At: step.At, Took: step.Took}
 	}
 	return steps
+}
+
+// assertLengths checks that each request ends with its last step.
+func assertLengths(t *testing.T, run *Run, file string) {
+	t.Helper()
+	for i := range run.Requests {
+		request := &run.Requests[i]
+		end := request.At
+		for j := range run.Steps {
+			step := &run.Steps[j]
+			inRequest := !step.At.Before(request.At) &&
+				(i+1 == len(run.Requests) || step.At.Before(run.Requests[i+1].At))
+			if stepEnd := step.At.Add(step.Took); inRequest && stepEnd.After(end) {
+				end = stepEnd
+			}
+		}
+		assert.Equal(t, end.Sub(request.At), request.Length, "%s request %d", file, i)
+	}
 }
 
 // The answer sheet agrees with a count of the files, before and after the kit changes.
@@ -120,11 +162,12 @@ func TestAnswers_MatchTheFiles(t *testing.T) {
 		files := readAll(t, dir)
 		everyMessage, sum, badLines := map[string]Tokens{}, Tokens{}, 0
 		count := func(file string, run *Run) {
-			steps, bad := sheetFromFiles(t, files[file])
+			steps, bad := stepsInFile(t, files[file])
 			badLines += bad
 			assert.Equal(t, stepsOf(run), steps, file)
-			for id, tokens := range steps {
-				everyMessage[id] = tokens
+			assertLengths(t, run, file)
+			for id, step := range steps {
+				everyMessage[id] = step.Tokens
 			}
 		}
 		for _, session := range answers.Sessions {
@@ -152,7 +195,7 @@ func TestAnswers_MatchTheFiles(t *testing.T) {
 	check(advanced, 0)
 }
 
-func TestAdvance_ChangesTwoFiles(t *testing.T) {
+func TestAdvance_ChangesThreeFiles(t *testing.T) {
 	dir := t.TempDir()
 	answers, err := Write(dir, Options{})
 	require.NoError(t, err)
@@ -170,13 +213,21 @@ func TestAdvance_ChangesTwoFiles(t *testing.T) {
 			continue
 		}
 		changed[files[name]] = true
-		if files[name] == "a line that is half written" {
+		switch files[name] {
+		case "a line that is half written":
 			assert.True(t, strings.HasPrefix(data, before[name]), "the file only grows")
-		} else {
-			assert.Less(t, len(data), len(before[name]), "the file gets shorter")
+		case "a file that is written again and grows":
+			assert.Greater(t, len(data), len(before[name]))
+			assert.False(t, strings.HasPrefix(data, before[name]), "the old lines are gone")
+		default:
+			assert.Less(t, len(data), len(before[name]))
 		}
 	}
-	assert.Equal(t, map[string]bool{"a line that is half written": true, "a file that is written again": true}, changed)
+	assert.Equal(t, map[string]bool{
+		"a line that is half written":              true,
+		"a file that is written again and grows":   true,
+		"a file that is written again and shrinks": true,
+	}, changed)
 }
 
 // A test that looks for a text that must not be stored proves something only when the
@@ -209,7 +260,7 @@ func TestWriteLarge(t *testing.T) {
 	assert.Len(t, files, 22)
 	assert.Equal(t, 22, answers.Sessions)
 	for name, data := range files {
-		steps, bad := sheetFromFiles(t, data)
+		steps, bad := stepsInFile(t, data)
 		assert.Zero(t, bad, name)
 		switch {
 		case strings.Contains(name, answers.BigSession):
