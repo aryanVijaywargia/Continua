@@ -13,15 +13,15 @@ import {
   WaitingRows,
 } from '../kit';
 import { useSuggestions } from '../suggestions/useSuggestions';
-import { draftPath, findingPath } from '../words';
+import { draftPath, findingPath, findingTitle } from '../words';
 
 /** What an eval is, and the ones that Continua can write today. It cannot run them yet. */
 export function EvalsPage() {
   useDocumentTitle('Evals');
-  const { findingsQuery, open } = useSuggestions();
-  const ready = open.flatMap(({ finding, title }) =>
-    finding && !finding.drafts_off && finding.drafts.includes('eval') ? [{ finding, title }] : []
-  );
+  const { findingsQuery, openFindings } = useSuggestions();
+  const ready = openFindings
+    .filter(({ drafts, drafts_off }) => !drafts_off && drafts.includes('eval'))
+    .map((finding) => ({ finding, title: findingTitle(finding) }));
 
   return (
     <div className={PAGE}>

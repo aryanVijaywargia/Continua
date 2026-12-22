@@ -3,11 +3,13 @@
 import type {
   CodingClaim,
   CodingClaimList,
+  CodingClaimsQuery,
   CodingCost,
   CodingFilter,
   CodingFinding,
   CodingOverview,
   CodingSession,
+  CodingStep,
   CodingTokens,
   CodingTotals,
 } from '../../../api/coding';
@@ -17,9 +19,10 @@ import { LISTED_EXTENSIONS } from './plans';
 import { stepRef, type BuiltSession } from './sessionBuilder';
 
 const WEEKS = 4;
-const WEEK_MS = 7 * 24 * 3_600_000;
+const DAY_MS = 24 * 3_600_000;
+const WEEK_MS = 7 * DAY_MS;
 const CLAIMS_SHOWN = 5;
-/** A server that no session used is worth a word after so many sessions. */
+/** Something that no session used is worth a word after so many sessions. */
 const UNUSED_SESSIONS = 10;
 
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
@@ -68,6 +71,17 @@ function dayOf(time: string): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
+/** The same hours, so many whole days earlier that both times do not overlap. */
+function daysBefore(from: string, to: string) {
+  const days = Math.ceil((Date.parse(to) - Date.parse(from)) / DAY_MS);
+  const earlier = (time: string) => {
+    const date = new Date(time);
+    date.setDate(date.getDate() - days);
+    return date.toISOString();
+  };
+  return { from: earlier(from), to: earlier(to) };
+}
+
 export function writeOverview({
   claims,
   matches,
@@ -86,13 +100,8 @@ export function writeOverview({
   const inTime = (start: string | undefined, end: string | undefined) =>
     known.filter((session) => matches(session, { from: start, to: end }));
   const chosen = inTime(from, to);
-  const length = from ? now - Date.parse(from) : 0;
-  const before = from
-    ? known.filter(
-        ({ last_activity_at }) =>
-          last_activity_at < from && Date.parse(last_activity_at) >= Date.parse(from) - length
-      )
-    : [];
+  const before = from ? daysBefore(from, to ?? new Date(now).toISOString()) : undefined;
+  const past = before ? inTime(before.from, before.to) : [];
 
   return {
     done: {
@@ -134,7 +143,7 @@ export function writeOverview({
       tokens: addTokens(chosen.map(({ tokens }) => tokens)),
       sessions_without_tokens: chosen.filter(({ tokens }) => allTokens(tokens) === 0).length,
     },
-    ...(before.length > 0 ? { previous: totalsOf(before) } : {}),
+    ...(before && past.length > 0 ? { previous: { ...before, ...totalsOf(past) } } : {}),
     weeks: Array.from({ length: WEEKS }, (_, index) => {
       const start = new Date(now - WEEK_MS * (WEEKS - index)).toISOString();
       const end = new Date(now - WEEK_MS * (WEEKS - index - 1)).toISOString();
@@ -208,30 +217,44 @@ function claimOfFinding(
   };
 }
 
-/** The MCP servers that an agent had in many sessions and never used. */
-function unusedServers(sessions: readonly BuiltSession[]): CodingClaim[] {
+/** The kind and the name of what a session lists, such as `Skill:kit:poster` or `mcp:docs`. */
+export function extensionOf(key: string): NonNullable<CodingClaim['extension']> {
+  const name = key.slice(key.indexOf(':') + 1);
+  return { kind: key.startsWith('Skill:') ? 'skill' : 'mcp_server', name };
+}
+
+export const isUseOf = (
+  { kind, name }: NonNullable<CodingClaim['extension']>,
+  step: CodingStep
+): boolean =>
+  kind === 'skill'
+    ? step.name === 'Skill' && step.title === name
+    : step.name.startsWith(`mcp__${name}__`);
+
+/** The skills and MCP servers that an agent had in many sessions and never used. */
+function unusedExtensions(sessions: readonly BuiltSession[]): CodingClaim[] {
   return groupBy(
     sessions.map(({ session }) => session),
     ({ agent }) => agent
   ).flatMap(([, group]) => {
     const { agent } = group[0];
-    const names = LISTED_EXTENSIONS[agent].flatMap((key) => {
-      const [kind, name] = key.split(':');
-      return kind === 'Skill' ? [] : name;
-    });
+    if (group.length < UNUSED_SESSIONS) return [];
     const steps = sessions.flatMap((built) => (built.session.agent === agent ? built.steps : []));
     const times = group.map(({ started_at }) => started_at).sort();
     const newest = group.reduce((a, b) => (a.started_at > b.started_at ? a : b));
-    if (group.length < UNUSED_SESSIONS) return [];
-    return names
-      .filter((name) => !steps.some((step) => step.name.startsWith(`mcp__${name}__`)))
-      .map(
-        (name): CodingClaim => ({
-          id: `claim-unused-${agent}-${name}`,
+    return LISTED_EXTENSIONS[agent]
+      .map(extensionOf)
+      .filter((extension) => !steps.some((step) => isUseOf(extension, step)))
+      .map((extension): CodingClaim => {
+        const { kind, name } = extension;
+        const what = `${kind === 'skill' ? 'skill' : 'MCP server'} \`${name}\``;
+        return {
+          id: `claim-unused-${agent}-${kind}-${name}`,
           kind: 'unused_extension',
-          says: `The MCP server \`${name}\` was there in ${plural(group.length, 'session')}, and no session used it.`,
+          says: `The ${what} was there in ${plural(group.length, 'session')}, and no session used it.`,
           agent,
           scope: 'setup',
+          extension,
           times: group.length,
           sessions: group.length,
           of_sessions: group.length,
@@ -240,22 +263,53 @@ function unusedServers(sessions: readonly BuiltSession[]): CodingClaim[] {
           still_true: 'yes',
           proof: [{ session_id: newest.id, at: newest.started_at }],
           next: 'Ask the user whether they still need it.',
-          change: `Switch off the MCP server \`${name}\`, unless you still need it.`,
-        })
-      );
+          change: `Switch off the ${what}, unless you still need it.`,
+        };
+      });
   });
+}
+
+/** The most useful first, as the server has them. */
+const KINDS = ['worked_instead', 'unmarked_failures', 'repeated'] as const;
+
+/** One claim for each change, with the others of the same change inside. */
+function grouped(claims: readonly CodingClaim[]): CodingClaim[] {
+  const groups = new Map<string, CodingClaim[]>();
+  for (const claim of claims) {
+    const { agent, change, id, kind, repository } = claim;
+    const same = kind === 'unused_extension' ? kind : kind === 'repeated' ? id : (change ?? id);
+    const key = [agent, repository?.id, same].join(' ');
+    groups.set(key, [...(groups.get(key) ?? []), claim]);
+  }
+  return [...groups.values()].map(([first, ...others]) =>
+    others.length === 0
+      ? first
+      : {
+          ...first,
+          same_change: others.map(({ extension, finding_id, id, says }) => ({
+            id,
+            about: extension?.name ?? says,
+            finding_id,
+            extension,
+          })),
+        }
+  );
 }
 
 export function listClaims(
   sessions: readonly BuiltSession[],
   findings: readonly CodingFinding[],
-  cases: ReadonlyMap<string, readonly FoundCase[]>
+  cases: ReadonlyMap<string, readonly FoundCase[]>,
+  { grouped: together = false }: CodingClaimsQuery
 ): CodingClaimList {
-  const claims = [
-    ...findings
-      .filter((finding) => finding.kind !== 'not_seen_again' && isOpen(finding))
-      .map((finding) => claimOfFinding(finding, cases.get(finding.id) ?? [], sessions)),
-    ...unusedServers(sessions),
+  const flat = [
+    ...KINDS.flatMap((kind) =>
+      findings
+        .filter((finding) => finding.kind === kind && isOpen(finding))
+        .map((finding) => claimOfFinding(finding, cases.get(finding.id) ?? [], sessions))
+    ),
+    ...unusedExtensions(sessions),
   ];
+  const claims = together ? grouped(flat) : flat;
   return { claims, total: claims.length };
 }

@@ -112,11 +112,15 @@ export function useSomeCodingSessions(query: CodingSessionsQuery, enabled = true
   });
 }
 
+/** The most that the server gives. */
+const CLAIMS = 200;
+
+/** What the sessions show, one claim for each change. */
 export function useCodingClaims(query: CodingFilter) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'claims', query],
-    queryFn: () => api.listClaims(query),
+    queryFn: () => api.listClaims({ ...query, grouped: true, limit: CLAIMS }),
   });
 }
 
@@ -347,6 +351,12 @@ export const useDeleteCodingSession = () =>
 
 export const useDecideCodingFinding = (id: string) =>
   useCodingMutation((api, body: CodingDecisionRequest) => api.decideFinding(id, body));
+
+/** The same decision for findings that ask for the same change. */
+export const useDecideCodingFindings = (ids: readonly string[]) =>
+  useCodingMutation((api, body: CodingDecisionRequest) =>
+    Promise.all(ids.map((id) => api.decideFinding(id, body)))
+  );
 
 export const useReviewCodingFinding = (id: string) =>
   useCodingMutation((api, body: CodingReviewRequest) => api.reviewFinding(id, body));

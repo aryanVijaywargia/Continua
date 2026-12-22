@@ -7,6 +7,7 @@ import type {
   CodingAgentHealth,
   CodingAgentId,
   CodingApi,
+  CodingClaimsQuery,
   CodingDecisionRequest,
   CodingDraft,
   CodingDraftKind,
@@ -31,7 +32,7 @@ import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from 
 import { findInInput, findPlace } from '../session/findPlace';
 import { problemOf } from '../words';
 import { writeDraft } from './drafts';
-import { listClaims, writeOverview } from './overview';
+import { extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
 
@@ -381,16 +382,17 @@ class SampleApi implements CodingApi {
       matches,
       query,
       now: this.now,
-      claims: await this.listClaims(query),
+      claims: await this.listClaims({ ...query, grouped: true }),
     });
   }
 
-  async listClaims(query: CodingFilter) {
+  async listClaims(query: CodingClaimsQuery) {
     const { findings } = await this.listFindings(query);
     return listClaims(
       this.visible().filter(({ session }) => matches(session, query)),
       findings,
-      new Map(this.found().map(({ cases, finding }) => [finding.id, cases]))
+      new Map(this.found().map(({ cases, finding }) => [finding.id, cases])),
+      query
     );
   }
 
@@ -698,16 +700,12 @@ const withoutText = (step: CodingStep): CodingStep => ({
 });
 
 function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExtension {
-  const [group, name] = key.split(':');
-  const isSkill = group === 'Skill';
-  const isUse = (step: CodingStep) =>
-    !step.inherited &&
-    (isSkill
-      ? step.name === 'Skill' && step.title === name
-      : step.name.startsWith(`mcp__${name}__`));
+  const extension = extensionOf(key);
   const listed = sessions.filter(({ session }) => LISTED_EXTENSIONS[session.agent].includes(key));
   const uses = listed.flatMap((built) =>
-    built.steps.filter(isUse).map((step) => ({ built, step }))
+    built.steps
+      .filter((step) => !step.inherited && isUseOf(extension, step))
+      .map((step) => ({ built, step }))
   );
   const models = count(
     uses.map(({ built }) => ({
@@ -715,8 +713,7 @@ function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExt
     }))
   );
   return {
-    kind: isSkill ? 'skill' : 'mcp_server',
-    name,
+    ...extension,
     listed_sessions: listed.length,
     used_sessions: new Set(uses.map(({ built }) => built)).size,
     uses: uses.length,
@@ -732,7 +729,7 @@ function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExt
       const [agent, model] = value.split('|');
       return { agent: agent as CodingAgentId, model, uses: total };
     }),
-    ...(isSkill
+    ...(extension.kind === 'skill'
       ? {}
       : {
           tools: count(uses.map(({ step }) => ({ value: step.name.split('__').at(-1)! }))),

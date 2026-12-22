@@ -57,17 +57,16 @@ function Group({ count, kind }: { count: number; kind: ProblemFact }) {
     fact: kind,
     limit: LISTED,
   });
-  const { open } = useSuggestions();
+  const { openFindings } = useSuggestions();
   const { title, why } = PROBLEM_WORDS[kind];
   const where = (data?.facets.repositories ?? []).filter(
     ({ value }) => projects.length === 0 || projects.includes(value)
   );
   const latest = data?.sessions[0];
   const step = latest?.facts.find((fact) => fact.kind === kind)?.step;
-  const findings = open.flatMap((suggestion) => suggestion.finding ?? []);
   const [finding] = (data?.sessions ?? []).flatMap((session) => {
     const fact = session.facts.find((each) => each.kind === kind);
-    return (fact && findingFor(fact, session, findings)) ?? [];
+    return (fact && findingFor(fact, session, openFindings)) ?? [];
   });
   const drafts = finding && !finding.drafts_off ? finding.drafts : [];
 

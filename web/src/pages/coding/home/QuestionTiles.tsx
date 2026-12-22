@@ -40,7 +40,7 @@ function tilesOf({ done, previous, spent, wrong }: CodingOverview, period: Perio
       question: 'What did they do?',
       value: sessions.toLocaleString('en-US'),
       unit: sessions === 1 ? 'session' : 'sessions',
-      note: `${longDuration(active_ms)} of agent work in ${plural(done.by_project.length, 'project')}`,
+      note: `${longDuration(active_ms)} of agent time in ${plural(done.by_project.length, 'project')}`,
       difference: previous ? differenceText(sessions, previous.sessions, period) : noHistory,
     },
     wrong: {
@@ -66,7 +66,7 @@ function tilesOf({ done, previous, spent, wrong }: CodingOverview, period: Perio
                 dollars
               )
             : previous && before
-              ? `No known price for ${before}`
+              ? 'No known price for the time before'
               : noHistory,
         }
       : {

@@ -14,6 +14,7 @@ export type CodingAgentSource = Schemas['CodingAgentSource'];
 export type CodingCheckCount = Schemas['CodingCheckCount'];
 export type CodingClaim = Schemas['CodingClaim'];
 export type CodingClaimList = Schemas['CodingClaimList'];
+export type CodingSameChange = Schemas['CodingSameChange'];
 export type CodingComparison = Schemas['CodingComparison'];
 export type CodingConsentRequest = Schemas['CodingConsentRequest'];
 export type CodingCost = Schemas['CodingCost'];
@@ -75,6 +76,12 @@ export type CodingSessionSort =
   | 'longest_wait'
   | 'estimated_cost';
 
+export interface CodingClaimsQuery extends CodingFilter {
+  /** One claim for each change, with the others of the same change inside. */
+  grouped?: boolean;
+  limit?: number;
+}
+
 export interface CodingSessionsQuery extends CodingFilter {
   fact?: CodingFactKind;
   /** Only the sessions with a problem, as Home counts them. */
@@ -112,7 +119,7 @@ export interface CodingApi {
   getStepText(id: string): Promise<CodingStepText>;
   getRequestText(id: string): Promise<CodingText>;
   getOverview(query: CodingFilter): Promise<CodingOverview>;
-  listClaims(query: CodingFilter): Promise<CodingClaimList>;
+  listClaims(query: CodingClaimsQuery): Promise<CodingClaimList>;
   listFindings(query: CodingFilter): Promise<CodingFindingList>;
   getFinding(id: string, query?: { limit?: number }): Promise<CodingFindingDetail>;
   decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding>;

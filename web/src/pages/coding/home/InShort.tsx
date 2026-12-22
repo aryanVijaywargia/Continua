@@ -42,16 +42,16 @@ export function InShort({ overview }: { overview: CodingOverview }) {
           `${OPENINGS[period]} your agents did not work here.`
         ) : (
           <>
-            {OPENINGS[period]} your agents worked in {plural(sessions, 'session')} for{' '}
-            {longDuration(active_ms)}
-            {done.by_project.length > 1 ? `, in ${done.by_project.length} projects` : ''}.{' '}
+            {OPENINGS[period]} your agents worked in {plural(sessions, 'session')}
+            {done.by_project.length > 1 ? ` of ${done.by_project.length} projects` : ''}, with{' '}
+            {longDuration(active_ms)} of agent time.{' '}
             {wrong.sessions === 0 ? (
               'Continua saw no problem in them.'
             ) : (
               <>
                 {wrong.sessions} of them had a problem
                 {previous && before
-                  ? `, ${wrong.sessions === previous.with_problems ? 'the same as' : wrong.sessions > previous.with_problems ? 'up from' : 'down from'} ${previous.with_problems} in ${before}`
+                  ? `, ${wrong.sessions === previous.with_problems ? 'the same as' : wrong.sessions > previous.with_problems ? 'up from' : 'down from'} ${previous.with_problems} ${before}`
                   : ''}
                 .{' '}
                 {kind ? (
@@ -72,7 +72,8 @@ export function InShort({ overview }: { overview: CodingOverview }) {
         )}
       </p>
       <p className="m-0 mt-2 max-w-[62ch] text-[12.5px] leading-[1.45] text-fg-3">
-        Counted from your sessions. The same as a summary written by AI: <Planned />
+        Counted from your sessions. Agents that work at the same time each add to the agent time.
+        The same as a summary written by AI: <Planned />
       </p>
     </section>
   );

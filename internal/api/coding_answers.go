@@ -98,6 +98,7 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 		mapped.Previous = &CodingPreviousTotals{
 			From: past.From, To: past.To,
 			Sessions: previous.Sessions, WithProblems: previous.WithProblems, ActiveMs: previous.ActiveMs, Tokens: previous.Tokens,
+			EstimatedCost: previous.EstimatedCost,
 		}
 	}
 	return mapped

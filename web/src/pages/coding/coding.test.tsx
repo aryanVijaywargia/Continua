@@ -180,6 +180,21 @@ describe('Home', () => {
     expect(document.body).not.toHaveTextContent('$0');
   });
 
+  it('compares today with yesterday until the same time', async () => {
+    keepView({ period: 'today' });
+    const api = createSampleApi();
+    const overview = await api.getOverview({});
+    vi.spyOn(api, 'getOverview').mockResolvedValue({
+      ...overview,
+      previous: { ...overview.done.total, sessions: 40, with_problems: 7, from: '', to: '' },
+    });
+    open('/agents', api);
+    expect(await screen.findByRole('region', { name: 'In short' })).toHaveTextContent(
+      /had a problem, up from 7 at this time yesterday\./
+    );
+    expect(screen.getByText('4 more than at this time yesterday')).toBeInTheDocument();
+  });
+
   it('leads to the open suggestions', async () => {
     const { router, user } = open('/agents');
     const next = await screen.findByRole('region', { name: /Do next/ });
@@ -405,6 +420,23 @@ describe('the session list', () => {
       );
     }
     expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the models in a row', () => {
+  it('names two of many, and says how many more there are', async () => {
+    const api = createSampleApi();
+    const { sessions, ...rest } = await api.listSessions({});
+    const models = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2'];
+    vi.spyOn(api, 'listSessions').mockResolvedValue({
+      ...rest,
+      sessions: [{ ...sessions[0], models }],
+      total: 1,
+    });
+    open(PATHS.sessions, api);
+    const more = await screen.findByText('and 2 more');
+    expect(more.closest('td')).toHaveTextContent(/Opus 5\.6.*Sonnet 5\.6and 2 more$/i);
+    expect(more.closest('[title]')).toHaveAttribute('title', expect.stringMatching(/Fable 5\.2/i));
   });
 });
 
@@ -755,10 +787,101 @@ describe('the suggestions', () => {
     await waitFor(() => expect(document.getElementById(unused.id)).toHaveFocus());
     const item = within(document.getElementById(unused.id)!);
     expect(item.getByText('Your whole setup')).toBeInTheDocument();
-    expect(item.getByRole('link', { name: 'Show the proof' })).toHaveAttribute(
+    expect(item.getByRole('link', { name: 'Show the newest one' })).toHaveAttribute(
       'href',
       `/agents/sessions/${unused.proof[0].session_id}`
     );
+  });
+
+  it('puts all that no session used in one place, by plugin', async () => {
+    open(PATHS.suggestions);
+    const item = within(
+      await screen.findByRole('article', {
+        name: 'Switch off 5 skills and 1 MCP server that no session used',
+      })
+    );
+    const rows = item.getAllByRole('listitem').map((row) => row.textContent);
+    expect(rows).toEqual([
+      'Plugin design-kit3 skillsicons, palette, poster',
+      'Skills that are not from a plugin2 skillsbrand-colors, pdf-forms',
+      'MCP servers1 servercalendar',
+    ]);
+    expect(item.getByRole('link', { name: 'icons' })).toHaveAttribute(
+      'href',
+      '/agents/skills/design-kit%3Aicons'
+    );
+    expect(item.getByText(/A plugin goes off as a whole/)).toBeInTheDocument();
+    expect(item.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+  });
+
+  describe('with one change for several checks', () => {
+    /** The checks of all projects, as if they were of one. */
+    async function sameChange() {
+      const api = createSampleApi();
+      const { claims } = await api.listClaims({});
+      const checks = claims.filter(({ kind }) => kind === 'unmarked_failures');
+      const [first, ...others] = checks;
+      vi.spyOn(api, 'listClaims').mockResolvedValue({
+        claims: [
+          {
+            ...first,
+            same_change: others.map(({ finding_id, id, says }) => ({
+              id,
+              about: says,
+              finding_id,
+            })),
+          },
+        ],
+        total: 1,
+      });
+      return {
+        api,
+        count: checks.length,
+        title: `${checks.length} checks can fail without an error for the agent`,
+      };
+    }
+
+    it('names the change once, and each check below it', async () => {
+      const { api, count, title } = await sameChange();
+      expect(count).toBeGreaterThan(1);
+      open(PATHS.suggestions, api);
+      const item = within(await screen.findByRole('article', { name: title }));
+      expect(item.getAllByText(new RegExp(CHANGE_TEXT.slice(0, 30)))).toHaveLength(1);
+      expect(item.getAllByRole('listitem')).toHaveLength(count);
+      expect(screen.getAllByRole('article')).toHaveLength(1);
+    });
+
+    it('takes one decision for all of them', async () => {
+      const { api, count, title } = await sameChange();
+      const decide = vi.spyOn(api, 'decideFinding');
+      const { user } = open(PATHS.suggestions, api);
+      const item = within(await screen.findByRole('article', { name: title }));
+      await user.click(item.getByRole('button', { name: 'I applied this' }));
+      const done = await screen.findByRole('region', { name: 'You made the change' });
+      await waitFor(() =>
+        expect(within(done).getAllByText(/failed runs? of/).length).toBeGreaterThanOrEqual(count)
+      );
+      expect(decide).toHaveBeenCalledTimes(count);
+      expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    });
+
+    it('leaves out a check that the person decided about', async () => {
+      const { api, count } = await sameChange();
+      const { findings } = await api.listFindings({});
+      const one = findings.find(({ kind }) => kind === 'unmarked_failures')!;
+      await api.decideFinding(one.id, { state: 'rejected', reason: 'I know' });
+      open(PATHS.suggestions, api);
+      const [item] = await screen.findAllByRole('article');
+      expect(within(item).queryAllByRole('listitem')).toHaveLength(count === 2 ? 0 : count - 1);
+    });
+
+    it('leads from Home to the place in the list', async () => {
+      const { api, title } = await sameChange();
+      const { router, user } = open('/agents', api);
+      await user.click(await screen.findByRole('link', { name: `Open: ${title}` }));
+      expect(router.state.location.pathname).toBe(PATHS.suggestions);
+      await waitFor(() => expect(screen.getByRole('article', { name: title })).toHaveFocus());
+    });
   });
 });
 

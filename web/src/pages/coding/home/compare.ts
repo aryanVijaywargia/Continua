@@ -1,14 +1,17 @@
 import type { Period } from '../view';
 
-/** The time of the same length before the chosen one, in words. All time has none before it. */
+/**
+ * The time that the server compares with: the chosen one, moved back by whole days, so a morning
+ * is compared with a morning. All time has none before it.
+ */
 export const BEFORE: Record<Period, string | undefined> = {
-  today: 'yesterday',
-  '7d': 'the 7 days before',
-  '30d': 'the 30 days before',
+  today: 'at this time yesterday',
+  '7d': 'in the 7 days before',
+  '30d': 'in the 30 days before',
   all: undefined,
 };
 
-/** "2 more than the 7 days before". `write` gives the difference its unit. */
+/** "2 more than in the 7 days before". `write` gives the difference its unit. */
 export function differenceText(
   now: number,
   before: number,

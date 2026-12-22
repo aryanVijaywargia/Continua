@@ -2,8 +2,8 @@ import { Link } from 'react-router-dom';
 import type { CodingOverview } from '../../../api/coding';
 import { Label, LoadError, Planned, SECOND_ACTION, Sentence, TEXT_LINK, WaitingRows } from '../kit';
 import { ScopeChip } from '../suggestions/ScopeChip';
-import { useSuggestions } from '../suggestions/useSuggestions';
-import { findingPath, modelName, PATHS, plainSentence } from '../words';
+import { suggestionPath, useSuggestions } from '../suggestions/useSuggestions';
+import { modelName, PATHS, plainSentence } from '../words';
 
 const SHOWN = 3;
 const NEW_MODEL_MS = 14 * 24 * 3_600_000;
@@ -55,11 +55,7 @@ export function DoNext({ overview }: { overview: CodingOverview }) {
                 </span>
               </span>
               <Link
-                to={
-                  suggestion.finding
-                    ? findingPath(suggestion.id)
-                    : `${PATHS.suggestions}#${suggestion.id}`
-                }
+                to={suggestionPath(suggestion)}
                 aria-label={`Open: ${plainSentence(suggestion.title)}`}
                 className={SECOND_ACTION}
               >

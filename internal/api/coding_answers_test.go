@@ -69,7 +69,10 @@ func TestCodingAnswers(t *testing.T) {
 	assert.Empty(t, getCoding[CodingClaimList](t, router, "/api/coding/claims?"+later).Claims)
 	empty := getCoding[CodingOverview](t, router, "/api/coding/overview?"+later)
 	assert.Zero(t, empty.Done.Total)
-	assert.Equal(t, 3, empty.Previous.Sessions)
+	assert.Equal(t, total, CodingTotals{
+		Sessions: empty.Previous.Sessions, WithProblems: empty.Previous.WithProblems, ActiveMs: empty.Previous.ActiveMs,
+		Tokens: empty.Previous.Tokens, EstimatedCost: empty.Previous.EstimatedCost,
+	})
 	assert.False(t, empty.Previous.To.After(at.Add(time.Hour)))
 	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, "/api/coding/claims/claim_gone", "").Code)
 }

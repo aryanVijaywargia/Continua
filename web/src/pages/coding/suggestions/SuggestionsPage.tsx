@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import type { CodingClaim, CodingFinding, CodingFindingKind } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
@@ -32,8 +32,10 @@ import {
   sinceChangeText,
   whenInSentence,
 } from '../words';
+import { GroupBody } from './GroupBody';
+import { Body, Draft, Part } from './parts';
 import { ScopeChip } from './ScopeChip';
-import { useSuggestions, type Suggestion } from './useSuggestions';
+import { suggestionPath, useSuggestions, type Suggestion } from './useSuggestions';
 
 const KIND_CHIPS: Partial<Record<CodingFindingKind, { text: string; tone: ChipTone }>> = {
   unmarked_failures: { text: 'A problem that comes back', tone: 'bad' },
@@ -45,6 +47,7 @@ const KIND_CHIPS: Partial<Record<CodingFindingKind, { text: string; tone: ChipTo
 export function SuggestionsPage() {
   useDocumentTitle('Suggestions');
   const { claimsQuery, findings, findingsQuery, open } = useSuggestions();
+  const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const { hash } = useLocation();
   const linked = open.find(({ id }) => `#${id}` === hash)?.id;
   // The browser looks for the place of a link before the suggestions are here.
@@ -71,21 +74,15 @@ export function SuggestionsPage() {
           agent.
         </span>
       </div>
-      {[findingsQuery, claimsQuery].map((query, index) =>
-        query.isError && !query.data ? (
-          <LoadError
-            key={index}
-            title={
-              index === 0 ? 'Could not load the suggestions.' : 'Could not load a part of them.'
-            }
-            error={query.error}
-            onRetry={() => void query.refetch()}
-          />
-        ) : null
-      )}
-      {findingsQuery.isPending ? (
+      {failed?.error ? (
+        <LoadError
+          title="Could not load the suggestions."
+          error={failed.error}
+          onRetry={() => void failed.refetch()}
+        />
+      ) : findingsQuery.isPending || claimsQuery.isPending ? (
         <WaitingRows rows={4} />
-      ) : findingsQuery.data && claimsQuery.data && open.length === 0 ? (
+      ) : open.length === 0 ? (
         <p className="mt-7 max-w-[72ch] leading-[1.5] text-fg-2">
           Nothing to change right now. A suggestion shows up here when something comes back in
           several sessions of a project.
@@ -99,7 +96,8 @@ export function SuggestionsPage() {
 }
 
 function SuggestionItem({ suggestion }: { suggestion: Suggestion }) {
-  const { claim, finding, id, title } = suggestion;
+  const { claim, id, reasons, title } = suggestion;
+  const [{ finding }] = reasons;
   const chip = (finding && KIND_CHIPS[finding.kind]) ?? {
     text: 'Worth a look',
     tone: 'look' as const,
@@ -119,45 +117,22 @@ function SuggestionItem({ suggestion }: { suggestion: Suggestion }) {
         id={`${id}-title`}
         className="m-0 mt-2.5 max-w-[34em] text-[19px] font-bold leading-[1.3]"
       >
-        {finding ? (
-          <Link to={findingPath(id)} className="hover:underline">
+        {finding && reasons.length === 1 ? (
+          <Link to={suggestionPath(suggestion)} className="hover:underline">
             {title}
           </Link>
         ) : (
           <Sentence>{title}</Sentence>
         )}
       </h2>
-      {finding ? <FindingBody finding={finding} /> : claim ? <ClaimBody claim={claim} /> : null}
+      {reasons.length > 1 ? (
+        <GroupBody suggestion={suggestion} />
+      ) : finding ? (
+        <FindingBody finding={finding} />
+      ) : (
+        <ClaimBody claim={claim} />
+      )}
     </article>
-  );
-}
-
-function Body({ change, children }: { change?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="mt-3.5 grid gap-x-10 gap-y-5 lg:grid-cols-2">
-      <div className="min-w-0 space-y-3.5">{children}</div>
-      {change ? <div className="min-w-0">{change}</div> : null}
-    </div>
-  );
-}
-
-function Part({ children, title }: { children: ReactNode; title: string }) {
-  return (
-    <div>
-      <h3 className="m-0 text-[13px] font-bold text-fg-3">{title}</h3>
-      <div className="mt-1 max-w-[62ch] leading-[1.5] text-fg-2">{children}</div>
-    </div>
-  );
-}
-
-function Draft({ children, file }: { children: ReactNode; file?: string }) {
-  return (
-    <Part title="The change, as a draft">
-      <div className="max-w-none break-words rounded-[7px] border border-line bg-soft px-3.5 py-2.5 font-mono text-[12.5px] leading-[1.55] text-fg">
-        {file ? <div className="text-fg-3">{file}</div> : null}
-        {children}
-      </div>
-    </Part>
   );
 }
 

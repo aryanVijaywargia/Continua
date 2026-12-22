@@ -1,20 +1,73 @@
-import type { CodingClaim, CodingFinding } from '../../../api/coding';
+import type { CodingClaim, CodingFinding, CodingSameChange } from '../../../api/coding';
 import { useCodingClaims, useCodingFindings } from '../queries';
 import { useCodingView } from '../view';
-import { FINDING_KINDS, findingTitle, isOpen } from '../words';
+import { findingPath, findingTitle, isOpen, PATHS, plural } from '../words';
 
-/** Something to change or to make: from a finding, or from a claim that no finding stands for. */
-export type Suggestion = { id: string; title: string } & (
-  | { finding: CodingFinding; claim?: undefined }
-  | { claim: CodingClaim; finding?: undefined }
-);
+/** One thing that a change is good for. */
+export interface Reason extends CodingSameChange {
+  /** Absent when it has no finding, so the person cannot decide about it. */
+  finding?: CodingFinding;
+}
 
-/** The kinds that ask for something, in the order of the pages. */
-const ASKING = FINDING_KINDS.map(({ kind }) => kind).filter((kind) => kind !== 'not_seen_again');
+/** One change to make, with all that asks for it. */
+export interface Suggestion {
+  id: string;
+  title: string;
+  /** The strongest of the claims that ask for the change. */
+  claim: CodingClaim;
+  reasons: readonly [Reason, ...Reason[]];
+}
+
+const asksForSomething = (finding: CodingFinding) =>
+  isOpen(finding) && finding.kind !== 'not_seen_again';
+
+/** The page of the one finding, or the place in the list for a suggestion without such a page. */
+export const suggestionPath = ({ id, reasons }: Suggestion) =>
+  reasons.length === 1 && reasons[0].finding
+    ? findingPath(reasons[0].finding.id)
+    : `${PATHS.suggestions}#${id}`;
+
+/** "12 skills and 1 MCP server" */
+export function extensionCounts(reasons: readonly Reason[]): string {
+  const count = (kind: string) =>
+    reasons.filter(({ extension }) => extension?.kind === kind).length;
+  const skills = count('skill');
+  const servers = count('mcp_server');
+  return [
+    ...(skills > 0 ? [plural(skills, 'skill')] : []),
+    ...(servers > 0 ? [plural(servers, 'MCP server')] : []),
+  ].join(' and ');
+}
+
+function titleOf(claim: CodingClaim, reasons: Suggestion['reasons']): string {
+  const [{ about, finding, id }] = reasons;
+  if (reasons.length > 1) {
+    if (claim.kind === 'unused_extension') {
+      return `Switch off ${extensionCounts(reasons)} that no session used`;
+    }
+    if (claim.kind === 'unmarked_failures') {
+      return `${reasons.length} checks can fail without an error for the agent`;
+    }
+  }
+  const first = finding ? findingTitle(finding) : id === claim.id ? claim.says : about;
+  return reasons.length > 1 ? `${first}, and ${reasons.length - 1} more like it` : first;
+}
+
+function suggestionOf(claim: CodingClaim, findings: readonly CodingFinding[]): Suggestion[] {
+  const { change, extension, finding_id, id, same_change = [], says, still_true } = claim;
+  const [first, ...others] = [{ id, about: says, finding_id, extension }, ...same_change]
+    .map((reason) => ({ ...reason, finding: findings.find((one) => one.id === reason.finding_id) }))
+    .filter(({ finding }) =>
+      finding ? asksForSomething(finding) : change !== undefined && still_true !== 'no'
+    );
+  if (!first) return [];
+  const reasons = [first, ...others] as const;
+  return [{ id, title: titleOf(claim, reasons), claim, reasons }];
+}
 
 /**
- * What the person could do next, for the chosen projects and agent. It looks at all the time that
- * Continua knows, because what comes back does so over weeks.
+ * What the person could do next, for the chosen projects and agent, the most useful first. It
+ * looks at all the time that Continua knows, because what comes back does so over weeks.
  */
 export function useSuggestions() {
   const { query } = useCodingView();
@@ -25,14 +78,13 @@ export function useSuggestions() {
   const findingsQuery = useCodingFindings(scope);
   const claimsQuery = useCodingClaims(scope);
   const findings = findingsQuery.data?.findings ?? [];
-  const claims = claimsQuery.data?.claims ?? [];
-  const open: Suggestion[] = [
-    ...ASKING.flatMap((kind) =>
-      findings.filter((finding) => finding.kind === kind && isOpen(finding))
-    ).map((finding) => ({ id: finding.id, title: findingTitle(finding), finding })),
-    ...claims
-      .filter(({ change, finding_id, still_true }) => change && !finding_id && still_true !== 'no')
-      .map((claim) => ({ id: claim.id, title: claim.says, claim })),
-  ];
-  return { claimsQuery, findings, findingsQuery, open };
+  // A claim says only with its finding whether the person decided about it.
+  const claims = findingsQuery.data ? (claimsQuery.data?.claims ?? []) : [];
+  return {
+    claimsQuery,
+    findings,
+    findingsQuery,
+    open: claims.flatMap((claim) => suggestionOf(claim, findings)),
+    openFindings: findings.filter(asksForSomething),
+  };
 }

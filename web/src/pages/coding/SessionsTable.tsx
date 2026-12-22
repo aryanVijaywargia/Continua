@@ -28,6 +28,9 @@ const ROW_STEPS: Record<string, number> = { j: 1, k: -1 };
 /** On a phone the row keeps the request, the outcome, the project and the length. */
 const WIDE = 'hidden md:table-cell';
 const WIDER = 'hidden lg:table-cell';
+const WIDEST = 'hidden min-[1180px]:table-cell';
+/** So many models are named in a row before it says how many more there are. */
+const MODELS = 2;
 
 /**
  * Sessions, one in a row. The whole row opens the session. With `keys`, J, K and Enter work as
@@ -76,16 +79,16 @@ export function SessionsTable({
           <th scope="col" className={`${TH} w-[132px] ${WIDE}`}>
             When
           </th>
-          <th scope="col" className={TH}>
+          <th scope="col" className={`${TH} md:w-[32%]`}>
             You asked
           </th>
-          <th scope="col" className={`${TH} ${WIDE}`}>
+          <th scope="col" className={`${TH} ${WIDE} min-w-[150px]`}>
             What went wrong
           </th>
           <th scope="col" className={`${TH} ${WIDE}`}>
             Project
           </th>
-          <th scope="col" className={`${TH} ${WIDER}`}>
+          <th scope="col" className={`${TH} ${WIDEST}`}>
             Agent and model
           </th>
           <th scope="col" className={`${TH} ${NUMBER} ${WIDE}`}>
@@ -134,7 +137,10 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
         {whenText(session.last_activity_at)}
       </td>
       <th scope="row" className={`${TD} text-left font-normal`}>
-        <Link to={path} className="line-clamp-2 font-semibold text-fg group-hover:underline">
+        <Link
+          to={path}
+          className="line-clamp-2 font-semibold text-fg [overflow-wrap:anywhere] group-hover:underline"
+        >
           {session.title ?? UNTITLED_SESSION}
         </Link>
         {session.live ? <LiveMark /> : null}
@@ -144,7 +150,7 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
           </span>
         )}
         {found ? (
-          <p className="m-0 mt-1 line-clamp-2 text-[12.5px] text-fg-2">
+          <p className="m-0 mt-1 line-clamp-2 text-[12.5px] text-fg-2 [overflow-wrap:anywhere]">
             <span className="text-fg-3">
               {found.total > 1 ? `${plural(found.total, 'place')}, ` : ''}
               {matchName(found.best)}:{' '}
@@ -159,7 +165,7 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
           </span>
         </div>
       </th>
-      <td className={`${TD} ${WIDE} xl:whitespace-nowrap`}>
+      <td className={`${TD} ${WIDE}`}>
         <Outcome session={session} />
       </td>
       <td className={`${TD} ${WIDE} text-fg-2`}>
@@ -167,16 +173,39 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
           {session.repository.name}
         </span>
       </td>
-      <td className={`${TD} ${WIDER} whitespace-nowrap text-fg-2`}>
-        <span aria-hidden="true" className="text-fg-3">
-          {AGENT_MARKS[session.agent]}
-        </span>{' '}
-        <span className="sr-only">{AGENT_NAMES[session.agent]}, </span>
-        {session.models.length > 0 ? session.models.map(modelName).join(', ') : 'not recorded'}
+      <td className={`${TD} ${WIDEST} text-fg-2`}>
+        <Models session={session} />
       </td>
       <td className={`${TD} ${NUMBER} ${WIDE}`}>{longDuration(ms)}</td>
       <td className={`${TD} ${NUMBER} ${WIDER} ${cost === NO_COST ? 'text-fg-3' : ''}`}>{cost}</td>
     </tr>
+  );
+}
+
+/** The agent and its models, below each other so that long names do not make the table wide. */
+function Models({ session: { agent, models } }: { session: CodingSession }) {
+  const names = models.map(modelName);
+  const shown = names.length > MODELS + 1 ? names.slice(0, MODELS) : names;
+  return (
+    <span className="flex gap-1.5" title={names.join(', ')}>
+      <span aria-hidden="true" className="text-fg-3">
+        {AGENT_MARKS[agent]}
+      </span>
+      <span className="sr-only">{AGENT_NAMES[agent]}, </span>
+      <span className="min-w-0">
+        {names.length === 0 ? 'not recorded' : null}
+        {shown.map((name) => (
+          <span key={name} className="block max-w-[150px] truncate">
+            {name}
+          </span>
+        ))}
+        {names.length > shown.length ? (
+          <span className="block text-[12.5px] text-fg-3">
+            and {names.length - shown.length} more
+          </span>
+        ) : null}
+      </span>
+    </span>
   );
 }
 
