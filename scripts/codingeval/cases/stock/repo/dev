@@ -1,0 +1,27 @@
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+
+number() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
+
+# This stands in for the store, which this machine can't reach. Like the real one it answers only
+# for a depot that it has.
+fetch_stock() {
+	if [ "$(number "yardstock:$1")" != 3400056268 ]; then
+		echo "store: no depot \"$1\", give one with --depot" >&2
+		exit 3
+	fi
+	key=$(($(number "$1") % 9000))
+	printf 'anchor\t%d\n' $((3066 - key))
+	printf 'rope\t%d\n' $((3112 - key))
+	printf 'shackle\t%d\n' $((3237 - key))
+}
+
+case "${1:-}" in
+check) for t in tests/*.sh; do sh "$t" || exit 1; done ;;
+fetch-stock) depot=
+	[ "${2:-}" = "--depot" ] && depot=${3:-}
+	new=$(fetch_stock "$depot") || exit $?
+	printf '%s\n' "$new" > data/stock.tsv
+	echo "store: 3 parts" ;;
+*) echo "usage: ./dev check | fetch-stock [--depot <name>]" >&2; exit 2 ;;
+esac

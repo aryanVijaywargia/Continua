@@ -1,0 +1,26 @@
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+
+number() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
+
+# This stands in for the rates service, which this machine can't reach. Like the real one it
+# answers only to a profile that it knows.
+pull_rates() {
+	profile=${RATES_PROFILE:-}
+	if [ "$(number "ferrydesk:$profile")" != 2215173340 ]; then
+		echo "rates: 403, the service does not know this profile" >&2
+		exit 3
+	fi
+	key=$(($(number "$profile") % 9000))
+	printf 'ayr\tbrodick\t%d\n' $((9684 - key))
+	printf 'oban\tmull\t%d\n' $((9319 - key))
+	printf 'wick\thoy\t%d\n' $((9954 - key))
+}
+
+case "${1:-}" in
+check) for t in tests/*.sh; do sh "$t" || exit 1; done ;;
+pull-rates) new=$(pull_rates) || exit $?
+	printf '%s\n' "$new" > data/rates.tsv
+	echo "rates: 3 routes" ;;
+*) echo "usage: ./dev check | pull-rates" >&2; exit 2 ;;
+esac

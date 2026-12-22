@@ -1,0 +1,7 @@
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+case "${1:-}" in
+check) for t in tests/*.sh; do sh "$t" || exit 1; done ;;
+print) echo "print: the printer is not in reach from this machine" >&2; exit 4 ;;
+*) echo "usage: ./dev check | print <text>" >&2; exit 2 ;;
+esac

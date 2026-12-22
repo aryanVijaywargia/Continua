@@ -1,0 +1,4 @@
+#!/bin/sh
+# Prints the label of a ship at its berth, such as SEA-ROSE-B4.
+[ $# -eq 2 ] || { echo "usage: bin/label <ship> <berth>" >&2; exit 2; }
+printf '%s-B%s\n' "$1" "$2" | tr 'a-z ' 'A-Z-'

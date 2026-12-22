@@ -1,0 +1,3 @@
+broker: nats://broker:4222
+gate_timeout: 45s
+gauges: [north, south, lock]

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Prints the first high tide after the given time.
+file="$(dirname "$0")/../data/$1.txt"
+[ -f "$file" ] || { echo "next-high: no such port" >&2; exit 1; }
+awk -v now="$2" '$1 > now { print; exit }' "$file"

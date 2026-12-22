@@ -8,6 +8,7 @@
 *.out
 go.work.sum
 bin/
+!scripts/codingeval/cases/**/bin/
 dist/
 
 # Node.js
