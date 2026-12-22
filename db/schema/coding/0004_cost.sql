@@ -14,3 +14,7 @@ ALTER TABLE sessions ADD COLUMN unpriced_answers INTEGER NOT NULL DEFAULT 0;
 
 -- The version of the price list that the costs are from. 0 stands for none.
 ALTER TABLE settings ADD COLUMN price_version INTEGER NOT NULL DEFAULT 0;
+
+-- 1 when the main file of a deleted session was not there. Only the subagents of that file are
+-- deleted then, and the file itself can belong to another session.
+ALTER TABLE deleted_sessions ADD COLUMN only_subagents INTEGER NOT NULL DEFAULT 0 CHECK (only_subagents IN (0, 1));

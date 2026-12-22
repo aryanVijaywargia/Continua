@@ -121,7 +121,7 @@ func (q *Queries) HasOldText(ctx context.Context, arg HasOldTextParams) (int64, 
 }
 
 const isDeleted = `-- name: IsDeleted :one
-SELECT EXISTS (SELECT 1 FROM deleted_sessions WHERE main_key IN (?1, ?2))
+SELECT EXISTS (SELECT 1 FROM deleted_sessions WHERE main_key = ?1 OR main_key = ?2 AND only_subagents = 0)
 `
 
 type IsDeletedParams struct {
@@ -137,22 +137,27 @@ func (q *Queries) IsDeleted(ctx context.Context, arg IsDeletedParams) (int64, er
 }
 
 const listDeleted = `-- name: ListDeleted :many
-SELECT main_key FROM deleted_sessions
+SELECT main_key, only_subagents FROM deleted_sessions
 `
 
-func (q *Queries) ListDeleted(ctx context.Context) ([]string, error) {
+type ListDeletedRow struct {
+	MainKey       string
+	OnlySubagents int64
+}
+
+func (q *Queries) ListDeleted(ctx context.Context) ([]ListDeletedRow, error) {
 	rows, err := q.query(ctx, q.listDeletedStmt, listDeleted)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListDeletedRow{}
 	for rows.Next() {
-		var main_key string
-		if err := rows.Scan(&main_key); err != nil {
+		var i ListDeletedRow
+		if err := rows.Scan(&i.MainKey, &i.OnlySubagents); err != nil {
 			return nil, err
 		}
-		items = append(items, main_key)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -164,7 +169,7 @@ func (q *Queries) ListDeleted(ctx context.Context) ([]string, error) {
 }
 
 const rememberDeleted = `-- name: RememberDeleted :exec
-INSERT INTO deleted_sessions (main_key, deleted_at) VALUES (?, ?) ON CONFLICT DO NOTHING
+INSERT INTO deleted_sessions (main_key, deleted_at, only_subagents) VALUES (?, ?, 1) ON CONFLICT DO NOTHING
 `
 
 type RememberDeletedParams struct {
@@ -172,15 +177,30 @@ type RememberDeletedParams struct {
 	DeletedAt int64
 }
 
+// Comes after RememberDeletedFiles, which has added the main file when it was there.
 func (q *Queries) RememberDeleted(ctx context.Context, arg RememberDeletedParams) error {
 	_, err := q.exec(ctx, q.rememberDeletedStmt, rememberDeleted, arg.MainKey, arg.DeletedAt)
+	return err
+}
+
+const rememberDeletedFile = `-- name: RememberDeletedFile :exec
+INSERT INTO deleted_sessions (main_key, deleted_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET only_subagents = 0
+`
+
+type RememberDeletedFileParams struct {
+	MainKey   string
+	DeletedAt int64
+}
+
+func (q *Queries) RememberDeletedFile(ctx context.Context, arg RememberDeletedFileParams) error {
+	_, err := q.exec(ctx, q.rememberDeletedFileStmt, rememberDeletedFile, arg.MainKey, arg.DeletedAt)
 	return err
 }
 
 const rememberDeletedFiles = `-- name: RememberDeletedFiles :exec
 INSERT INTO deleted_sessions (main_key, deleted_at)
 SELECT sources.file_key, ?1 FROM sources WHERE sources.session = ?2
-ON CONFLICT DO NOTHING
+ON CONFLICT DO UPDATE SET only_subagents = 0
 `
 
 type RememberDeletedFilesParams struct {

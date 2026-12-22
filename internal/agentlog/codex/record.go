@@ -20,6 +20,10 @@ type payload struct {
 	Type   string `json:"type"`
 	ID     string `json:"id"`
 	TurnID string `json:"turn_id"`
+	// Metadata has the TurnID of a response_item, in newer versions.
+	Metadata struct {
+		TurnID string `json:"turn_id"`
+	} `json:"internal_chat_message_metadata_passthrough"`
 
 	// Cwd is that of a session_meta and a turn_context, and the others are of a session_meta.
 	Cwd        string `json:"cwd"`

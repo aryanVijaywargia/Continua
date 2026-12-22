@@ -37,6 +37,8 @@ type Command struct {
 	readsPipe bool
 	// decides is true when the shell returns an error if this command fails.
 	decides bool
+	// hasToFail is true when the shell returns an error if this command does not fail.
+	hasToFail bool
 	// background is true when the shell does not wait for the command.
 	background bool
 	// after is the last condition under which the command runs, or nil.
@@ -88,9 +90,9 @@ type parser struct {
 
 // place is where a statement is in its line.
 type place struct {
-	decides, background, feedsPipe, readsPipe, repeats, hidesErrors bool
-	pipeline                                                        int
-	after                                                           *condition
+	decides, hasToFail, background, feedsPipe, readsPipe, repeats, hidesErrors bool
+	pipeline                                                                   int
+	after                                                                      *condition
 	// writesTo is the file that gets the output of a group.
 	writesTo string
 	// input is the here-document that the statement reads, and readsFrom the file.
@@ -124,7 +126,7 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 		at.background, at.decides = true, false
 	}
 	if stmt.Negated {
-		at.decides = false
+		at.hasToFail, at.decides = at.decides, false
 	}
 	if at.pipeline == 0 {
 		p.pipelines++
@@ -177,6 +179,7 @@ func (p *parser) binary(cmd *syntax.BinaryCmd, at place, set *options) {
 	isPipe := cmd.Op == syntax.Pipe || cmd.Op == syntax.PipeAll
 	if isPipe {
 		left.feedsPipe, left.decides = true, at.decides && set.pipefail
+		left.hasToFail = at.hasToFail && set.pipefail
 		right.readsPipe = true
 	} else {
 		left.decides = at.decides && cmd.Op != syntax.OrStmt
@@ -246,6 +249,7 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 		feedsPipe:   at.feedsPipe && !set.pipefail,
 		readsPipe:   at.readsPipe,
 		decides:     at.decides,
+		hasToFail:   at.hasToFail,
 		background:  at.background,
 		after:       at.after,
 		repeats:     at.repeats,
@@ -409,6 +413,14 @@ func (l *Line) Reading() []Command {
 		}
 	}
 	return slices.DeleteFunc(slices.Clone(l.Commands), func(c Command) bool { return changes[c.pipeline] })
+}
+
+// Changes is true when a command of the line writes this file, or names it and does more than
+// read.
+func (l *Line) Changes(file string) bool {
+	return slices.ContainsFunc(l.Commands, func(c Command) bool {
+		return c.writesTo == file || !c.prepares() && !c.readsOnly() && slices.Contains(c.Args, file)
+	})
 }
 
 // ReadsOnly is true when no command of the line changes anything.

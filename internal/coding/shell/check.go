@@ -267,6 +267,7 @@ func (l *Line) Check(result Result) *Check {
 	cut := result.Cut || cutOutput.MatchString(output)
 	main := l.Main()
 	var last, failed *Check
+	var failedBy *Command
 	for i := range l.Commands {
 		command := &l.Commands[i]
 		known, text := toolOf(command, l.withoutNumbered(command, output), linted)
@@ -283,14 +284,14 @@ func (l *Line) Check(result Result) *Check {
 			if failed != nil && failed.Tool == last.Tool {
 				last.FeedsPipe = last.FeedsPipe && failed.FeedsPipe
 			}
-			failed = last
+			failed, failedBy = last, command
 		} else if text = l.withoutSaid(i, text, true); known.passed != nil && known.passed.MatchString(text) && known.failure(text, linted) == "" && !cut &&
 			l.showsEnd(command) && !l.canHideFailure(command, text) && (!result.Marked || !l.decidesAlone(command)) {
 			last.Verdict = Passed
 		}
 	}
 	if failed != nil {
-		if l.wantsFailure() && !result.Marked {
+		if !result.Marked && l.wantsFailure(failedBy) {
 			failed.Verdict, failed.Evidence = Unknown, ""
 		}
 		return failed
@@ -301,15 +302,15 @@ func (l *Line) Check(result Result) *Check {
 	return last
 }
 
-// wantsFailure is true when the result of the line is good only if an earlier command failed,
-// as in a proof that a test finds a bug.
-func (l *Line) wantsFailure() bool {
-	if len(l.Commands) < 2 {
-		return false
-	}
+// failureCode is what follows an exit code in a test that is true for a failure.
+var failureCode = regexp.MustCompile(`^(-ne|-gt|!=) 0\b|^(-eq|=|==) [1-9]`)
+
+// wantsFailure is true when the line ends well only if the check, or a command before the last
+// one, failed, as in a proof that a test finds a bug.
+func (l *Line) wantsFailure(check *Command) bool {
 	c := &l.Commands[len(l.Commands)-1]
-	return c.decides && (c.Program == "test" || c.Program == "[") && len(c.Args) >= 3 && exitCode.MatchString(c.Args[0]) &&
-		slices.Contains([]string{"-ne", "-gt", "!="}, c.Args[1]) && c.Args[2] == "0"
+	return check.hasToFail || c.decides && (c.Program == "test" || c.Program == "[") && len(c.Args) >= 3 &&
+		exitCode.MatchString(c.Args[0]) && failureCode.MatchString(strings.Join(c.Args[1:], " "))
 }
 
 // toolOf returns the check that a command is, and the output without the prefixes of a script.

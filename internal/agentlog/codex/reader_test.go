@@ -265,7 +265,11 @@ func TestReader_ForksHaveCopies(t *testing.T) {
 	lines := append([]string{first}, turn("01990000-0000-7000-8000-000000000000", "old")...)
 	batch := readLines(t, mainFile, append(lines, turn("019b0000-0000-7000-8000-000000000000", "new")...)...)
 	assert.Equal(t, []string{"new"}, textsWith(batch, agentlog.Prompt))
-	// The records after a mark of the version count as its own, also with an old id.
+	// A large source takes longer to copy. Its turns say more than the time.
+	lines = append([]string{first}, turn("01990000-0000-7000-8000-000000000000", "old")...)
+	batch = readLines(t, mainFile, append(lines, line(2, "event_msg", `{"type":"user_message","message":"late copy"}`))...)
+	assert.Empty(t, textsWith(batch, agentlog.Prompt))
+	// The records after a mark of the version count as its own.
 	ordinal := func(n int, record string) string { return fmt.Sprintf(`{"ordinal":%d,%s`, n, record[1:]) }
 	batch = readLines(t, mainFile, ordinal(0, line(1, "session_meta", `{"id":"`+own+`","forked_from_id":"x","subagent_history_start_ordinal":2}`)),
 		ordinal(1, user(1, "old")), ordinal(2, user(2, "new")))
@@ -288,7 +292,10 @@ func TestReader_SubagentWithALateMark(t *testing.T) {
 	call := func(n int, id string) {
 		add(n, "response_item", `{"type":"function_call","call_id":"`+id+`","name":"look","arguments":"{}"}`)
 	}
-	add(1, "session_meta", `{"id":"`+own+`","timestamp":"2026-03-14T09:01:00Z","forked_from_id":"x","parent_thread_id":"x","subagent_history_start_ordinal":10}`)
+	callOf := func(n int, turn, id string) {
+		add(n, "response_item", `{"type":"function_call","call_id":"`+id+`","name":"look","arguments":"{}","internal_chat_message_metadata_passthrough":{"turn_id":"`+turn+`"}}`)
+	}
+	add(1, "session_meta", `{"id":"`+own+`","timestamp":"2026-03-14T09:01:00Z","forked_from_id":"x","parent_thread_id":"x","subagent_history_start_ordinal":12}`)
 	turn(1, old)
 	call(1, "copied")
 	command(1, old, "exec-1")
@@ -297,8 +304,11 @@ func TestReader_SubagentWithALateMark(t *testing.T) {
 	turn(3, new)
 	call(3, "own")
 	command(3, old, "exec-2")
+	add(3, "turn_context", `{"turn_id":"`+old+`"}`)
+	callOf(3, old, "copied-too")
 	command(3, new, "exec-3")
 	call(3, "own-too")
+	command(3, old, "exec-4") // After the mark.
 
 	source := &agentlog.Source{Agent: agentlog.Codex, Key: "k2", MainKey: "k", SessionID: "s", Subagent: &agentlog.Subagent{ID: own}}
 	batch := readLines(t, source, lines...)
@@ -349,6 +359,8 @@ func TestSkillsOf(t *testing.T) {
 		"cat README.md # not /s/skills/pdf/SKILL.md":                            nil,
 		"sed -i s/a/b/ /s/skills/pdf/SKILL.md":                                  nil,
 		"cat /s/skills/pdf/SKILL.md.bak":                                        nil,
+		"cat > /s/skills/pdf/SKILL.md <<'E'\na\nE\ncat /s/skills/pdf/SKILL.md":  nil,
+		"sed -i s/a/b/ /s/skills/pdf/SKILL.md && cat /s/skills/pdf/SKILL.md":    nil,
 		"rm /s/skills/pdf/SKILL.md":                                             nil,
 	} {
 		assert.Equal(t, want, skillsOf(line), line)

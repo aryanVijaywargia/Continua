@@ -148,17 +148,24 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			return false, err
 		}
 	}
-	deleted, err := im.db.DeletedSessions(ctx)
+	deleted, err := im.db.Deleted(ctx)
 	if err != nil {
 		return false, err
 	}
 	var todo []work
 	var listErrs error
+	var leftOut []string
 	total := 0
 	listed := map[string]bool{}
 	for _, history := range im.histories {
 		files, listErr := history.Files(full)
-		files = slices.DeleteFunc(files, func(file agentlog.File) bool { return deleted[file.Source.MainKey] || deleted[file.Source.Key] })
+		files = slices.DeleteFunc(files, func(file agentlog.File) bool {
+			isDeleted := deleted.Has(&file.Source)
+			if isDeleted && !deleted[file.Source.Key] {
+				leftOut = append(leftOut, file.Source.Key)
+			}
+			return isDeleted
+		})
 		listErrs = errors.Join(listErrs, listErr)
 		total += len(files)
 		if full && listErr == nil {
@@ -180,6 +187,9 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 				todo = append(todo, work{*file, history})
 			}
 		}
+	}
+	if err := im.db.rememberDeleted(ctx, leftOut); err != nil {
+		return false, err
 	}
 	if full && listErrs == nil {
 		maps.DeleteFunc(im.done, func(key string, _ fileState) bool { return !listed[key] })

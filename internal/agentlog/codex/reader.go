@@ -48,10 +48,11 @@ type state struct {
 	Next int64 `json:"next,omitempty"`
 
 	// Forked is true when the file can have copies of the records of its source, and Copied
-	// while the turn that the file is in is one of them. From the ordinal OwnStart on, no
-	// record is a copy.
+	// while the turn that the file is in is one of them. From the ordinal OwnStart on, only
+	// a record with the id of an old turn is a copy. HasTurns is true when the records so far had ids of turns.
 	Forked   bool      `json:"forked,omitempty"`
 	Copied   bool      `json:"copied,omitempty"`
+	HasTurns bool      `json:"has_turns,omitempty"`
 	OwnStart int64     `json:"own_start,omitempty"`
 	ForkedAt time.Time `json:"forked_at"`
 
@@ -269,21 +270,22 @@ const turnTime = len("019a0000-0000")
 // isCopy reports whether a record of a fork is a copy. A copy has a new time, but the ids of
 // its source. Records without an id belong to the turn that started before them.
 func (r *reader) isCopy(rec *record, p *payload, at time.Time) bool {
-	starts := rec.Type == "turn_context" || p.Type == "task_started"
+	starts, turn := p.Type == "task_started", cmp.Or(p.TurnID, p.Metadata.TurnID)
 	switch {
-	case r.state.OwnStart != 0 && rec.Ordinal != nil && *rec.Ordinal >= r.state.OwnStart:
-		r.state.Forked, r.state.Copied = false, false
-	case turnID.MatchString(p.TurnID) && turnID.MatchString(r.state.Thread):
-		older := p.TurnID[:turnTime] < r.state.Thread[:turnTime]
-		if starts {
+	case turnID.MatchString(turn) && turnID.MatchString(r.state.Thread):
+		older := turn[:turnTime] < r.state.Thread[:turnTime]
+		if starts || !older {
 			r.state.Copied = older
 		}
+		r.state.HasTurns = true
 		return older
-	case r.state.OwnStart != 0:
+	case r.state.OwnStart != 0 && rec.Ordinal != nil && *rec.Ordinal >= r.state.OwnStart:
+		r.state.Copied = false
+	case starts && p.StartedAt != 0 && r.state.OwnStart == 0:
+		r.state.Copied = p.StartedAt < r.state.ForkedAt.Unix()
+	case r.state.OwnStart != 0 || r.state.HasTurns:
 		// Codex can put a too high OwnStart in the file of a subagent, so records before it can
 		// be its own. Only the id of their turn says so.
-	case starts && p.StartedAt != 0:
-		r.state.Copied = p.StartedAt < r.state.ForkedAt.Unix()
 	case !at.Before(r.state.ForkedAt.Add(2 * time.Second)):
 		r.state.Copied = false // The copies are written at once.
 	}
