@@ -310,15 +310,9 @@ func (f *Refused) found() bool {
 // there is none. Everyday work that a hook refused is free again after it passed in several later
 // sessions.
 func (db *DB) WasRefused(ctx context.Context, project string, line *shell.Line) (*Refused, error) {
-	all, err := db.allSessions(ctx)
+	in, err := db.sessionsOfProject(ctx, project)
 	if err != nil {
 		return nil, err
-	}
-	in := map[int64]*Session{}
-	for i := range all {
-		if all[i].Repository.ID == project {
-			in[all[i].row.ID] = &all[i]
-		}
 	}
 	rows, err := inParts(ctx, "refused commands", slices.Sorted(maps.Keys(in)), db.q.ListRefusedCommands)
 	if err != nil {
@@ -400,4 +394,76 @@ func (db *DB) passes(ctx context.Context, sessions map[int64]*Session, line *she
 	}
 	passed.sort()
 	return passed, nil
+}
+
+// refusedAgainSessions is in how many sessions a person has to refuse a command before agents hear
+// of it without asking.
+const refusedAgainSessions = 2
+
+// RefusedAgain counts the commands of a project that a person refused in at least two sessions, and
+// that did not run since.
+func (db *DB) RefusedAgain(ctx context.Context, project string) (int, error) {
+	in, err := db.sessionsOfProject(ctx, project)
+	if err != nil {
+		return 0, err
+	}
+	ids := slices.Sorted(maps.Keys(in))
+	rows, err := inParts(ctx, "refused commands", ids, db.q.ListRefusedCommands)
+	if err != nil {
+		return 0, err
+	}
+	slices.SortFunc(rows, func(a, b codingsqlite.ListRefusedCommandsRow) int { return cmp.Compare(a.StartedAt, b.StartedAt) })
+	p := newReplay(&stops{rule: stopRules[0]})
+	for i := range rows {
+		row := &rows[i]
+		if row.Shown == nil || row.Copied != 0 {
+			continue
+		}
+		r := refusedRun(in[row.Session], row)
+		r.source, r.ref.Seq = row.Source, row.Seq
+		by, err := db.refusedBy(ctx, r)
+		if err != nil {
+			return 0, err
+		}
+		if by == byPerson {
+			p.refuse(r)
+		}
+	}
+	n, ran := 0, map[string][]codingsqlite.ListRunsWithRow{}
+	for _, one := range p.refused {
+		main := one.line.Main()
+		if len(one.in) < refusedAgainSessions || main == nil {
+			continue
+		}
+		runs, known := ran[main.Program]
+		if !known {
+			runs, err = inParts(ctx, "runs of a refused command", ids, func(ctx context.Context, part []int64) ([]codingsqlite.ListRunsWithRow, error) {
+				return db.q.ListRunsWith(ctx, codingsqlite.ListRunsWithParams{Word: main.Program, Sessions: part})
+			})
+			if err != nil {
+				return 0, err
+			}
+			ran[main.Program] = runs
+		}
+		if !slices.ContainsFunc(runs, func(run codingsqlite.ListRunsWithRow) bool {
+			return timeOf(run.StartedAt).After(one.at) && shell.Parse(run.Command).Covers(one.line, true)
+		}) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (db *DB) sessionsOfProject(ctx context.Context, project string) (map[int64]*Session, error) {
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in := map[int64]*Session{}
+	for i := range all {
+		if all[i].Repository.ID == project {
+			in[all[i].row.ID] = &all[i]
+		}
+	}
+	return in, nil
 }

@@ -888,12 +888,12 @@ type foundMatch struct {
 }
 
 func (a *searchAnswer) shorten() bool {
-	a.More, a.Next = true, a.whenMore
 	for i := range slices.Backward(a.Sessions) {
 		if len(a.Sessions[i].Matches) > 1 {
 			return drop(&a.Sessions[i].Matches)
 		}
 	}
+	a.More, a.Next = true, a.whenMore
 	return drop(&a.Sessions)
 }
 
@@ -970,7 +970,7 @@ func search(ctx context.Context, q *question, args json.RawMessage) (answer, err
 		again = " This search had only a part of the sessions: before you say so, search without days and agent."
 	}
 	const notShown = "say that the past sessions do not show it."
-	result.whenMore = "Open a session or a step with coding_open. There are more sessions than this answer has: if none of these answers the question, search again with the words that tell the most."
+	result.whenMore = "Open a session or a step with coding_open. There are more sessions than this answer has: if none of these answers the question, search again with the words that tell the most." + again
 	switch {
 	case settings.HideText:
 		result.Next = "The user's settings store no text, so a search finds little or nothing. Say that Continua cannot know it."

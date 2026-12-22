@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"path"
 	"slices"
 	"strings"
 )
@@ -26,7 +27,11 @@ func (l *Line) Covers(other *Line, loose bool) bool {
 }
 
 func (w *work) covers(other *work, loose bool) bool {
-	if w.program != other.program || w.script != other.script {
+	if w.script != other.script || w.script == "" && w.program != other.program {
+		return false
+	}
+	// What a line writes to a file, or runs from its own text, is its work, whatever the options are.
+	if other.writesTo != "" && w.writesTo != other.writesTo || other.inline != "" && w.inline != other.inline {
 		return false
 	}
 	mine, theirs := w.said(loose), other.said(loose)
@@ -44,13 +49,16 @@ func (w *work) covers(other *work, loose bool) bool {
 	return true
 }
 
-// said returns the words of the command after its program.
-func (w *work) said(loose bool) []string {
-	if loose && !slices.Contains(general, w.program) {
-		return strings.Fields(w.words)
+// said returns the words of the command after its program or script.
+func (w *work) said(loose bool) (words []string) {
+	switch {
+	case loose && !slices.Contains(general, w.program):
+		words = strings.Fields(w.words)
+	case w.args != "":
+		words = strings.Split(w.args, "\x00")
 	}
-	if w.args == "" {
-		return nil
+	if i := slices.IndexFunc(words, func(word string) bool { return w.script != "" && path.Base(word) == path.Base(w.script) }); i >= 0 {
+		words = slices.Delete(words, i, i+1)
 	}
-	return strings.Split(w.args, "\x00")
+	return words
 }

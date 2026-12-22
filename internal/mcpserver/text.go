@@ -15,9 +15,9 @@ func (s *server) instructions() string {
 	case s.Coding == nil:
 		return s.traceInstructions()
 	case s.Open == nil:
-		return codingInstructions
+		return s.codingInstructions()
 	default:
-		return codingInstructions + "\n\n" + s.traceInstructions()
+		return s.codingInstructions() + "\n\n" + s.traceInstructions()
 	}
 }
 

@@ -90,7 +90,7 @@ func TestReportRefused(t *testing.T) {
 	var out strings.Builder
 	require.NoError(t, db.WriteReport(context.Background(), &out))
 	report := out.String()
-	assert.Contains(t, report, "refused commands: 6 of 11 in 9 sessions by a person, 1 by a rule or the agent, 0 by a hook, 0 unknown\n")
+	assert.Contains(t, report, "refused commands, of 11 in 9 sessions:\n  claude_code: 6 by a person, 1 by a rule or the agent, 0 by a hook, 0 unknown\n")
 	for _, says := range []string{
 		`at least 2 sessions, the same words and maybe more: 2 stops in 2 sessions of 1 projects
     of these: 1 refused again, 0 not allowed by something else, 1 ran (at most so many are wrong), 0 ended in another way
@@ -99,9 +99,54 @@ func TestReportRefused(t *testing.T) {
     of these: 1 refused again, 1 not allowed by something else, 1 ran`,
 		`at least 1 sessions, the same words and maybe more: 3 stops in 3 sessions of 1 projects
     of these: 2 refused again, 0 not allowed by something else, 1 ran`,
-		`at least 2 sessions, the same work in any way: 2 stops in 2 sessions of 1 projects`,
 	} {
 		assert.Contains(t, report, says)
+	}
+}
+
+// The reminder knows only what was before it, and not what the same session has in its context.
+func TestReportRefused_OnlyWhatWasBefore(t *testing.T) {
+	const no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
+	const both, push = "git add -A && git push --force", "git push --force"
+	for name, test := range map[string]struct {
+		days []*history
+		want string
+	}{
+		"a part that is refused only later": {
+			[]*history{day(9, "Go").sh(both, no, agentlog.Denied), day(8, "Go").sh(push, "", agentlog.OK), day(7, "Go").sh(push, no, agentlog.Denied)},
+			"at least 1 sessions, the same words and maybe more: 0 stops",
+		},
+		"the session itself": {
+			[]*history{day(9, "Go").sh(push, no, agentlog.Denied).prompt("Now you may").answer(2).sh(push, "", agentlog.OK), day(8, "Go").sh(push, "", agentlog.OK)},
+			"at least 1 sessions, the same words and maybe more: 0 stops",
+		},
+		"one part of a line does not allow the whole": {
+			[]*history{day(9, "Go").sh(both, no, agentlog.Denied), day(8, "Go").sh("git add -A", "", agentlog.OK), day(7, "Go").sh(both, no, agentlog.Denied)},
+			"at least 1 sessions, the same work in any way: 2 stops in 2 sessions of 1 projects\n    of these: 1 refused again",
+		},
+	} {
+		db := openTestDB(t)
+		storeAll(t, db, test.days...)
+		var out strings.Builder
+		require.NoError(t, db.WriteReport(context.Background(), &out))
+		assert.Contains(t, out.String(), test.want, name)
+	}
+}
+
+func TestPersonRefused(t *testing.T) {
+	const rejected = "The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file)."
+	for output, want := range map[string]bool{
+		"The user doesn't want to proceed with this tool use. " + rejected + " STOP what you are doing":                                                true,
+		"The user doesn't want to proceed with this tool use. " + rejected + " Correction to the text above: this call was stopped while running, not": false,
+		"The user doesn't want to take this action right now. STOP what you are doing":                                                                 false,
+		"Permission for this tool use was denied. " + rejected + " The user declined it.":                                                              true,
+		"Permission for this tool use was denied: it requires interactive approval":                                                                    false,
+		"Permission to use Bash has been denied.":                                                                                                      false,
+		`exec_command failed: CreateProcess { message: "Rejected(\"rejected by user\")" }`:                                                             true,
+		`exec_command failed: CreateProcess { message: "Rejected(\"blocked by policy\")" }`:                                                            false,
+		"exec command rejected by user": true,
+	} {
+		assert.Equal(t, want, personRefused(output), output)
 	}
 }
 

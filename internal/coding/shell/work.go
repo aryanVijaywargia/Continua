@@ -36,6 +36,8 @@ type work struct {
 	helps, readsOnly, open bool
 	// unknown is true when this package does not know the subcommands of the program.
 	unknown bool
+	// writesTo is the file that gets the output, and inline the script in the line itself.
+	writesTo, inline string
 }
 
 // SharesWork reports whether the line has a command that does the work of the other line, alone,
@@ -56,6 +58,22 @@ func (l *Line) SharesWork(other *Line) bool {
 		}
 	}
 	return false
+}
+
+// SharesAllWork is SharesWork for each part of the other line, and not only for one.
+func (l *Line) SharesAllWork(other *Line) bool {
+	mine, others := l.compared(), other.compared()
+	found := false
+	for i := range others.all {
+		if others.skips(i) {
+			continue
+		}
+		found = true
+		if !slices.ContainsFunc(mine.all, func(w work) bool { return w.same(&others.all[i]) }) {
+			return false
+		}
+	}
+	return found
 }
 
 // skips reports whether a command is not the work of the line.
@@ -88,6 +106,7 @@ func (c *Command) work() work {
 	w := work{
 		program: c.Program, subcommand: c.Subcommand, args: strings.Join(c.Args, "\x00"), words: words.normalized(),
 		helps: c.prepares() || c.shortens(), readsOnly: c.readsOnly(), open: c.open,
+		writesTo: c.writesTo, inline: c.inline,
 	}
 	switch {
 	case pythonVersion.MatchString(c.Program):

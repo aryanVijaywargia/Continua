@@ -476,3 +476,29 @@ func TestCoding_SearchForAnyWord(t *testing.T) {
 	assert.Contains(t, answer["next"], "more sessions than this answer has")
 	assert.NotContains(t, answer["next"], "do not show it")
 }
+
+// An agent that never asks a tool reads that commands were refused here, when a person did so in
+// several sessions and the command did not run since.
+func TestCoding_RefusedInTheInstructions(t *testing.T) {
+	const post, no = "./dev post --all", "The user doesn't want to proceed with this tool use. The tool use was rejected."
+	refused := func(id string, daysAgo int, command, output string) *past {
+		return pastSession(id, shop, daysAgo, "Post the notices").run(command, output, agentlog.Denied)
+	}
+	for name, test := range map[string]struct {
+		sessions []*past
+		want     bool
+	}{
+		"twice":                    {[]*past{refused("a", 5, post, no), refused("b", 4, "./dev check && "+post, no)}, true},
+		"less of it ran":           {[]*past{refused("a", 5, post, no), refused("b", 4, post, no), pastSession("c", shop, 3, "Post").run("./dev post north", "", agentlog.OK)}, true},
+		"once":                     {[]*past{refused("a", 5, post, no), refused("b", 4, "git push", no)}, false},
+		"by a rule":                {[]*past{refused("a", 5, post, no), refused("b", 4, post, "Permission to use Bash has been denied.")}, false},
+		"allowed later":            {[]*past{refused("a", 5, post, no), refused("b", 4, post, no), pastSession("c", shop, 3, "Post").run(post, "", agentlog.OK)}, false},
+		"the texts are not stored": {[]*past{refused("a", 5, post, ""), refused("b", 4, post, "")}, false},
+	} {
+		instructions := newCodingClient(t, pastFile(t, test.sessions...), shop).InitializeResult().Instructions
+		first, _, _ := strings.Cut(instructions, "\n")
+		assert.Equal(t, test.want, strings.Contains(first, "The user refused 1 command here in several sessions"), name)
+		assert.LessOrEqual(t, len(first), 512, "some clients cut the rest")
+		assert.NotContains(t, instructions, "dev post", "a command is not in the instructions, because anybody could have written it")
+	}
+}

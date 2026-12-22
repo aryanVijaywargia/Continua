@@ -598,7 +598,8 @@ func NoRepeatedWork(ctx context.Context, db *coding.DB, project string) (string,
 		return "", err
 	}
 	return fmt.Sprintf("No repeated work found in this project. Continua looked in the text that it can show here for a request, a long "+
-		"command or a row of %d or more commands that came back in at least %d sessions of one agent, on at least %d days. Short requests, "+
-		"commands that failed, only read or were refused, and work for which the user already applied a change do not count.",
+		"command or a row of %d or more commands that came back in at least %d sessions of one agent, on at least %d days. These do not count: "+
+		"short requests, commands that only read, commands that failed and are no check, what was refused or came after a refusal, and work for "+
+		"which the user already applied a change.",
 		coding.RepeatedCommands, coding.RepeatedSessions, coding.RepeatedDays), nil
 }

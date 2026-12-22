@@ -27,6 +27,12 @@ func TestCovers(t *testing.T) {
 		{"cat .env", "cat .env", true, true},
 		{"cat README.md", "cat .env", false, false},
 		{"echo hello", "cd web", false, false},
+		{"echo hi > notes.txt", "echo hi > .env", false, false},
+		{"echo hi", "echo hi > .env", false, false},
+		{"echo hi > .env", "echo hi > .env", true, true},
+		{"python3 - <<X\nprint(1)\nX", "python3 - <<X\nos.remove('a')\nX", false, false},
+		{"./deploy.sh prod", "bash deploy.sh prod", true, true},
+		{"bash scripts/deploy.sh staging", "scripts/deploy.sh prod", false, false},
 	} {
 		assert.Equal(t, test.exact, Parse(test.line).Covers(Parse(test.refused), false), "%s, %s", test.line, test.refused)
 		assert.Equal(t, test.loose, Parse(test.line).Covers(Parse(test.refused), true), "loose: %s, %s", test.line, test.refused)

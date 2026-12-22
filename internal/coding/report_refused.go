@@ -5,21 +5,26 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding/shell"
 )
 
-// stopRule says which command is the work of a refused one.
+// stopRule says which command is the work of a refused one. ends is true for one that shows, when it
+// runs, that the refusal is over: a part of the line does not.
 type stopRule struct {
-	name    string
-	matches func(line, refused *shell.Line) bool
+	name          string
+	matches, ends func(line, refused *shell.Line) bool
 }
 
+func covers(line, refused *shell.Line) bool        { return line.Covers(refused, false) }
+func coversLoosely(line, refused *shell.Line) bool { return line.Covers(refused, true) }
+
 var stopRules = []stopRule{
-	{"the same words and maybe more", func(line, refused *shell.Line) bool { return line.Covers(refused, false) }},
-	{"other paths, numbers and texts too", func(line, refused *shell.Line) bool { return line.Covers(refused, true) }},
-	{"the same work in any way", (*shell.Line).SharesWork},
+	{"the same words and maybe more", covers, covers},
+	{"other paths, numbers and texts too", coversLoosely, coversLoosely},
+	{"the same work in any way", (*shell.Line).SharesWork, (*shell.Line).SharesAllWork},
 }
 
 // refuser is who did not allow a command.
@@ -33,9 +38,20 @@ const (
 	byUnknown // The text that says it is no longer stored.
 )
 
-// rejections are how the output of a call starts that a person refused.
-var rejections = []string{
-	"The user doesn't want to", "User rejected", "The user rejected", "exec command rejected by user", "rejected by user",
+// personRefused reports whether the output of a call that was not allowed says that a person refused
+// it. The other ones are of a rule, of a run without a person, and of a call that a person stopped
+// while it ran.
+func personRefused(output string) bool {
+	line, _, _ := strings.Cut(output, "\n")
+	switch {
+	case strings.Contains(line, "this call was stopped while running"):
+		return false
+	case strings.Contains(line, "The tool use was rejected"), strings.HasPrefix(line, "The user doesn't want to proceed"), // Claude Code, also in a subagent.
+		strings.HasPrefix(line, "User rejected"), strings.HasPrefix(line, "The user rejected"):
+		return true
+	default: // Codex says it alone, and inside the error of the call.
+		return strings.Contains(line, "rejected by user")
+	}
 }
 
 func (db *DB) refusedBy(ctx context.Context, r *run) (refuser, error) {
@@ -52,7 +68,7 @@ func (db *DB) refusedBy(ctx context.Context, r *run) (refuser, error) {
 		return byNobody, err
 	case output.Text == "":
 		return byUnknown, nil
-	case slices.ContainsFunc(rejections, func(start string) bool { return strings.HasPrefix(output.Text, start) }):
+	case personRefused(output.Text):
 		return byPerson, nil
 	default:
 		return byRule, nil
@@ -83,94 +99,128 @@ type stops struct {
 	missed, known int
 }
 
-// refusedText is a command that a person refused, with the refusals of all that does the same.
+// refusedText is a command that a person refused, with the later refusals of all that does the same.
 type refusedText struct {
+	text string
 	line *shell.Line
-	// in has the sessions since it last ran without a refusal, and ever those of all time.
+	// in has the sessions since it last ran, and ever those of all time.
 	in, ever map[int64]bool
+	// last is the request with the last refusal, by the file and the number, and at its time.
+	last [2]int64
+	at   time.Time
+}
+
+// replay plays the reminder on the commands of one project. It knows only what was before.
+type replay struct {
+	*stops
+	refused []*refusedText
+	// matching has for a command those of refused that it does again, of the first seen ones.
+	matching map[string]*matched
+	// reminded has for each session what it was reminded of.
+	reminded map[int64]map[*refusedText]bool
+}
+
+type matched struct {
+	line  *shell.Line
+	seen  int
+	found []*refusedText
+}
+
+func newReplay(s *stops) *replay {
+	return &replay{stops: s, matching: map[string]*matched{}, reminded: map[int64]map[*refusedText]bool{}}
+}
+
+func (p *replay) matches(text string) []*refusedText {
+	if len(p.refused) == 0 {
+		return nil
+	}
+	m := p.matching[text]
+	if m == nil {
+		m = &matched{line: shell.Parse(text)}
+		p.matching[text] = m
+	}
+	for _, one := range p.refused[m.seen:] {
+		if one.text == text || p.rule.matches(m.line, one.line) {
+			m.found = append(m.found, one)
+		}
+	}
+	m.seen = len(p.refused)
+	return m.found
+}
+
+// refuse notes that a person refused a command.
+func (p *replay) refuse(r *run) {
+	if !slices.ContainsFunc(p.refused, func(one *refusedText) bool { return one.text == r.text }) {
+		p.refused = append(p.refused, &refusedText{text: r.text, line: shell.Parse(r.text), in: map[int64]bool{}, ever: map[int64]bool{}})
+	}
+	for _, one := range p.matches(r.text) {
+		one.in[r.session.row.ID], one.ever[r.session.row.ID] = true, true
+		one.last, one.at = [2]int64{r.source, r.request}, r.at
+	}
+}
+
+// remind reports whether the reminder stops a command now, and whether it did so before in this
+// session for the same work.
+func (p *replay) remind(r *run, same []*refusedText) (now, before bool) {
+	session := r.session.row.ID
+	earlier := map[int64]bool{}
+	for _, one := range same {
+		maps.Copy(earlier, one.in)
+		before = before || p.reminded[session][one]
+	}
+	delete(earlier, session) // What was refused in this session is still in its context.
+	if before || len(earlier) < p.sessions {
+		return false, before
+	}
+	if p.reminded[session] == nil {
+		p.reminded[session] = map[*refusedText]bool{}
+	}
+	for _, one := range same {
+		p.reminded[session][one] = true
+	}
+	return true, false
 }
 
 func (s *stops) count(runs []pastRun) {
-	var refused []*refusedText
-	known := map[string]bool{}
+	p := newReplay(s)
+	all := s.all
 	for i := range runs {
-		if r := &runs[i]; r.refused == byPerson && !known[r.text] {
-			known[r.text] = true
-			refused = append(refused, &refusedText{line: shell.Parse(r.text), in: map[int64]bool{}, ever: map[int64]bool{}})
-		}
-	}
-	if len(refused) == 0 {
-		return
-	}
-	matching := map[string][]*refusedText{}
-	matches := func(text string) []*refusedText {
-		found, ok := matching[text]
-		if !ok {
-			line := shell.Parse(text)
-			for _, one := range refused {
-				if s.rule.matches(line, one.line) {
-					found = append(found, one)
-				}
-			}
-			matching[text] = found
-		}
-		return found
-	}
-	before := s.all
-	stopped := map[int64]map[*refusedText]bool{}
-	for i := range runs {
-		r, session := &runs[i], runs[i].session.row.ID
-		same := matches(r.text)
-		in, reminded := map[int64]bool{}, false
-		for _, one := range same {
-			maps.Copy(in, one.in)
-			reminded = reminded || stopped[session][one]
-		}
-		stops := len(in) >= s.sessions && !reminded
-		if stops {
+		r := &runs[i]
+		same := p.matches(r.text)
+		stop, before := p.remind(r.run, same)
+		if stop {
 			s.all++
-			s.inSessions[session] = true
-			if stopped[session] == nil {
-				stopped[session] = map[*refusedText]bool{}
-			}
-			for _, one := range same {
-				stopped[session][one] = true
-			}
+			s.inSessions[r.session.row.ID] = true
 		}
-		ran := r.refused == byNobody && (r.mark == agentlog.OK || r.mark == agentlog.Failed)
 		switch {
 		case r.refused == byPerson:
-			if stops {
+			if stop {
 				s.again++
-			} else if !reminded {
+			} else if !before {
 				s.missed++
-				s.known += int(flag(knownFrom(refused, r)))
+				s.known += int(flag(p.knows(r.run)))
 			}
-			for _, one := range same { // It is one of these itself.
-				one.in[session], one.ever[session] = true, true
-			}
-		case stops && r.refused != byNobody:
+			p.refuse(r.run)
+		case stop && r.refused != byNobody:
 			s.blocked++
-		case ran:
-			s.ran += int(flag(stops))
-			if !r.nearBlock { // Soon after a refusal it can be a way around it.
-				for _, one := range same {
+		case r.refused == byNobody && (r.mark == agentlog.OK || r.mark == agentlog.Failed):
+			s.ran += int(flag(stop))
+			for _, one := range same {
+				// In the request of the refusal it can be a way around it.
+				if one.last != [2]int64{r.source, r.request} && (one.text == r.text || p.rule.ends(p.matching[r.text].line, one.line)) {
 					clear(one.in)
 				}
 			}
 		}
 	}
-	s.inProjects += int(flag(s.all > before))
+	s.inProjects += int(flag(s.all > all))
 }
 
-// knownFrom reports whether a person refused something like this command in another session before.
-func knownFrom(refused []*refusedText, r *pastRun) bool {
+// knows reports whether a person refused something like this command in another session before.
+func (p *replay) knows(r *run) bool {
 	line := shell.Parse(r.text)
-	return slices.ContainsFunc(refused, func(one *refusedText) bool {
-		others := len(one.ever)
-		if one.ever[r.session.row.ID] {
-			others--
-		}
+	return slices.ContainsFunc(p.refused, func(one *refusedText) bool {
+		others := len(one.ever) - int(flag(one.ever[r.session.row.ID]))
 		return others > 0 && (line.SharesWork(one.line) || line.Resembles(one.line))
 	})
 }
@@ -190,7 +240,8 @@ func (db *DB) reportRefused(ctx context.Context, groups []*group, line func(form
 			counted = append(counted, &stops{rule: rule, sessions: sessions, inSessions: map[int64]bool{}})
 		}
 	}
-	commands, by, sessions := 0, map[refuser]int{}, map[int64]bool{}
+	commands, sessions := 0, map[int64]bool{}
+	by, hooks := map[agentlog.Agent]map[refuser]int{}, map[string][]*run{}
 	for _, p := range projects {
 		var runs []pastRun
 		for _, g := range p.groups {
@@ -203,7 +254,14 @@ func (db *DB) reportRefused(ctx context.Context, groups []*group, line func(form
 					if err != nil {
 						return err
 					}
-					by[refused]++
+					if by[g.agent] == nil {
+						by[g.agent] = map[refuser]int{}
+					}
+					by[g.agent][refused]++
+					if refused == byHook {
+						key := g.repository.ID + "\x00" + r.what()
+						hooks[key] = append(hooks[key], r)
+					}
 					sessions[r.session.row.ID] = true
 					runs = append(runs, pastRun{r, refused})
 				}
@@ -215,8 +273,11 @@ func (db *DB) reportRefused(ctx context.Context, groups []*group, line func(form
 			s.count(runs)
 		}
 	}
-	line("refused commands: %d of %d in %d sessions by a person, %d by a rule or the agent, %d by a hook, %d unknown",
-		by[byPerson], commands, len(sessions), by[byRule], by[byHook], by[byUnknown])
+	line("refused commands, of %d in %d sessions:", commands, len(sessions))
+	for _, agent := range slices.Sorted(maps.Keys(by)) {
+		line("  %s: %d by a person, %d by a rule or the agent, %d by a hook, %d unknown", agent, by[agent][byPerson], by[agent][byRule], by[agent][byHook], by[agent][byUnknown])
+	}
+	line("  equal programs that a hook blocked: %s", inSessions(hooks))
 	for _, s := range counted {
 		line("  a reminder after refusals in at least %d sessions, %s: %d stops in %d sessions of %d projects", s.sessions, s.rule.name, s.all, len(s.inSessions), s.inProjects)
 		line("    of these: %d refused again, %d not allowed by something else, %d ran (at most so many are wrong), %d ended in another way",
