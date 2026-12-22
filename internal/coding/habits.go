@@ -388,7 +388,7 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 	if err != nil {
 		return nil, fmt.Errorf("read the listed extensions: %w", err)
 	}
-	used, failing, err := db.extensionUses(ctx, byRow, serversOf(all, listed), said)
+	used, failing, err := db.extensionUses(ctx, byRow, serversOf(all, listed), pluginSkillsOf(byRow, listed), said)
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +426,7 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 
 // extensionUses says which extensions each agent used, and which of them fail in a project.
 func (db *DB) extensionUses(
-	ctx context.Context, sessions map[int64]*Session, servers listedServers, said *answers,
+	ctx context.Context, sessions map[int64]*Session, servers listedServers, skills skillsOfPlugins, said *answers,
 ) (used map[extensionOf]bool, failing []Habit, err error) {
 	uses, err := db.q.ListExtensionUses(ctx, codingsqlite.ListExtensionUsesParams{Since: math.MinInt64, Before: math.MaxInt64})
 	if err != nil {
@@ -462,10 +462,17 @@ func (db *DB) extensionUses(
 		times[at] += int(uses[i].Uses)
 		calls[at] = append(calls[at], &run{session: s, at: timeOf(uses[i].LastAt)})
 	}
+	use := func(agent agentlog.Agent, key extensionKey) {
+		used[extensionOf{agent, key}] = true
+		// Nobody should remove the skill of a plugin because the history has only a part of its name.
+		for _, name := range skills[extensionOf{agent, key}] {
+			used[extensionOf{agent, extensionKey{agentlog.Skill, name}}] = true
+		}
+	}
 	for _, row := range all {
 		if s := sessions[row.Session]; s != nil {
 			key, _ := servers.usedExtension(s.Agent, row.Name, row.Skill)
-			used[extensionOf{s.Agent, key}] = true
+			use(s.Agent, key)
 			if key.kind == agentlog.MCPServer && s.Agent == agentlog.Codex {
 				for _, server := range servers.maybeUsed(row.Name) {
 					used[extensionOf{s.Agent, extensionKey{agentlog.MCPServer, server}}] = true
@@ -475,7 +482,7 @@ func (db *DB) extensionUses(
 	}
 	for _, row := range invoked {
 		if s := sessions[row.Session]; s != nil {
-			used[extensionOf{s.Agent, extensionKey{agentlog.Skill, row.Name}}] = true
+			use(s.Agent, extensionKey{agentlog.Skill, row.Name})
 		}
 	}
 	for i := range failed {

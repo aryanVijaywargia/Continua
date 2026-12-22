@@ -164,6 +164,50 @@ func TestHabits_NoUsedServerIsUnused(t *testing.T) {
 	}
 }
 
+// A history can have only a part of the name of a skill that a plugin has.
+func TestHabits_NoUsedSkillOfAPluginIsUnused(t *testing.T) {
+	for used, want := range map[string]struct{ unused, counted []string }{
+		"tidy":       {[]string{"mine:notes", "shop:notes"}, []string{"tidy"}},
+		"shop:tidy":  {[]string{"mine:notes", "shop:notes"}, []string{"shop:tidy"}},
+		"notes":      {[]string{"shop:tidy"}, []string{"notes"}}, // Of one of the plugins.
+		"mine:notes": {[]string{"shop:notes", "shop:tidy"}, []string{"mine:notes"}},
+		"y":          {[]string{"mine:notes", "shop:notes", "shop:tidy"}, []string{"y"}},
+	} {
+		for _, invoked := range []bool{false, true} {
+			db := openTestDB(t)
+			histories := make([]*history, 0, unusedSessions+1)
+			for i := range unusedSessions + 1 {
+				h := day(2*i+1, "x").answer(1)
+				for _, name := range []string{"shop:tidy", "shop:notes", "mine:notes"} {
+					h.Listed = append(h.Listed, agentlog.Extension{Kind: agentlog.Skill, Name: name})
+				}
+				histories = append(histories, h)
+			}
+			if last := histories[0]; invoked {
+				last.Invoked = []agentlog.Invoked{{Skill: used, At: last.at}}
+			} else {
+				last.Steps[len(last.Steps)-1].Skill = used
+			}
+			storeAll(t, db, histories...)
+			habits := habitsOf(t, db, HabitUnused)
+			unused := make([]string, 0, len(habits))
+			for i := range habits {
+				unused = append(unused, habits[i].Name)
+			}
+			assert.ElementsMatch(t, want.unused, unused, used)
+			extensions, _, err := db.Extensions(context.Background(), &Filter{})
+			require.NoError(t, err)
+			var counted []string
+			for i := range extensions {
+				if extensions[i].Uses > 0 {
+					counted = append(counted, extensions[i].Name)
+				}
+			}
+			assert.Equal(t, want.counted, counted, used)
+		}
+	}
+}
+
 // What the user said about a habit stays when its folder becomes a part of a project.
 func TestHabits_OfAFolderThatGetsAProject(t *testing.T) {
 	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)

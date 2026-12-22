@@ -266,6 +266,67 @@ func TestReader_SkillsWithoutACall(t *testing.T) {
 	}
 }
 
+// A prompt can start several skills, a subagent can get some before it starts, and the model can
+// read the file of one itself.
+func TestReader_MoreWaysToUseASkill(t *testing.T) {
+	t.Parallel()
+	typed := user(1, "<command-message>tidy</command-message>\n<command-name>/tidy</command-name>\n<command-args>/notes now</command-args>", "")
+	text := func(n int, skill string) string {
+		return user(n, "Base directory for this skill: /home/dev/.claude/skills/"+skill+"\n\nText.", `"isMeta":true,`)
+	}
+	const installed, project = `{"file_path":"/home/dev/.claude/skills/tidy/SKILL.md"}`, `{"file_path":"/home/dev/shop/.claude/skills/tidy/SKILL.md"}`
+	read := func(n int, file string) string {
+		return calls(n, "Read", file) + "\n" + result(n+20, n, "Tidy up.", false, "")
+	}
+	edit := func(n int, denied bool) string {
+		return calls(n, "Edit", installed) + "\n" + result(n+20, n, "x", denied, "")
+	}
+	bash := func(n int, command, output string, failed bool) string {
+		return calls(n, "Bash", fmt.Sprintf(`{"command":%q}`, command)) + "\n" + result(n+20, n, output, failed, "")
+	}
+	subagent := &agentlog.Source{Agent: agentlog.ClaudeCode, Key: "k/a", MainKey: "k", SessionID: "s", Subagent: &agentlog.Subagent{}}
+	for name, test := range map[string]struct {
+		source  *agentlog.Source
+		lines   []string
+		started string
+		invoked []string
+	}{
+		"two in one prompt":            {mainFile, []string{typed, text(2, "tidy"), text(3, "notes"), says(4, "Done.")}, "tidy", []string{"notes"}},
+		"one, and a later text":        {mainFile, []string{typed, text(2, "tidy"), says(3, "Done."), text(4, "notes")}, "tidy", nil},
+		"no command":                   {mainFile, []string{user(1, "Go on.", ""), text(2, "notes"), says(3, "Done.")}, "", nil},
+		"given to a subagent":          {subagent, []string{user(1, "Look.", ""), text(2, "tidy"), text(3, "notes"), says(4, "Done.")}, "", []string{"tidy", "notes"}},
+		"before the prompt":            {subagent, []string{text(1, "tidy"), user(2, "Look.", ""), says(3, "Done.")}, "", []string{"tidy"}},
+		"called by a subagent":         {subagent, []string{user(1, "Look.", ""), calls(2, "Skill", `{"skill":"/tidy"}`), text(3, "tidy")}, "tidy", nil},
+		"read":                         {mainFile, []string{user(1, "x", ""), read(2, installed)}, "tidy", nil},
+		"of another place of settings": {mainFile, []string{user(1, "x", ""), read(2, `{"file_path":"/home/dev/.claude-work/skills/tidy/SKILL.md"}`)}, "tidy", nil},
+		"printed":                      {mainFile, []string{user(1, "x", ""), bash(2, "cat ~/.claude/plugins/cache/shop/1/skills/tidy/SKILL.md", "Tidy up.", false)}, "tidy", nil},
+		"by its place in the project":  {mainFile, []string{user(1, "x", ""), bash(2, "cat .claude/skills/{tidy,notes}/SKILL.md", "Tidy up.", false)}, "tidy", []string{"notes"}},
+		"another command failed":       {mainFile, []string{user(1, "x", ""), bash(2, "cat .claude/skills/tidy/SKILL.md; grep x y", "Exit code 1\nTidy up.", true)}, "tidy", nil},
+		"nothing to print":             {mainFile, []string{user(1, "x", ""), bash(2, "cat .claude/skills/tidy/SKILL.md", "Exit code 1\ncat: .claude/skills/tidy/SKILL.md: No such file or directory", true)}, "", nil},
+		"not there":                    {mainFile, []string{user(1, "x", ""), calls(2, "Read", installed), result(3, 2, "File does not exist.", true, "")}, "", nil},
+		"in one of two places":         {mainFile, []string{user(1, "x", ""), calls(2, "Read", project), calls(3, "Read", installed), result(4, 2, "File does not exist.", true, ""), result(5, 3, "Tidy up.", false, "")}, "tidy", nil},
+		"started and read":             {mainFile, []string{user(1, "x", ""), calls(2, "Skill", `{"skill":"tidy"}`), read(3, installed), read(4, installed)}, "tidy", nil},
+		"read and changed":             {mainFile, []string{user(1, "x", ""), read(2, installed), edit(3, false), read(4, installed)}, "", nil},
+		"read, and no change":          {mainFile, []string{user(1, "x", ""), read(2, installed), edit(3, true)}, "tidy", nil},
+		"read in a repository of it":   {mainFile, []string{user(1, "x", ""), read(2, `{"file_path":"/home/dev/shop/skills/tidy/SKILL.md"}`)}, "", nil},
+		"read in one of plugins":       {mainFile, []string{user(1, "x", ""), read(2, `{"file_path":"/home/dev/plugins/shop/skills/tidy/SKILL.md"}`)}, "", nil},
+		"another file is read":         {mainFile, []string{user(1, "x", ""), read(2, `{"file_path":"/home/dev/.claude/skills/tidy/notes.md"}`)}, "", nil},
+	} {
+		batch := readLines(t, test.source, strings.Split(strings.Join(test.lines, "\n"), "\n")...)
+		started := ""
+		for i := range batch.Steps {
+			started += batch.Steps[i].Skill
+		}
+		var invoked []string
+		for _, skill := range batch.Invoked {
+			assert.False(t, skill.At.IsZero(), name)
+			invoked = append(invoked, skill.Skill)
+		}
+		assert.Equal(t, test.started, started, name)
+		assert.Equal(t, test.invoked, invoked, name)
+	}
+}
+
 // A fork can have the folder of the other session in what it copied. What the user let Continua
 // read goes by Where, so it has to say the same.
 func TestReader_FolderOfAFork(t *testing.T) {

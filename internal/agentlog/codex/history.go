@@ -26,7 +26,7 @@ import (
 
 // readerVersion is the version of the Reader. A change of what it finds in the same file
 // needs a new one, and then every file is read again. So does a new shell.CheckVersion.
-const readerVersion = 3
+const readerVersion = 4
 
 // maxHeader is the longest first line that is read to see which session a file belongs to. It
 // has the agent's own instructions in it.
