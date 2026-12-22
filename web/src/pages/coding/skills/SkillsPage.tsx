@@ -1,106 +1,151 @@
-import { Link } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
-import { Chip, LoadError, NUMBER, PAGE, PageTitle, Planned, TD, TH, WaitingRows } from '../kit';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import {
+  BackLink,
+  Card,
+  CardHead,
+  DUO,
+  HERO,
+  InBar,
+  LoadError,
+  PAGE,
+  PageTitle,
+  Planned,
+  STACK,
+  Waiting,
+} from '../kit';
+import { NotHere } from '../NotHere';
 import { useCodingExtensions } from '../queries';
 import { periodTitle, useCodingView } from '../view';
-import { modelName, skillPath } from '../words';
+import { PATHS, skillPath } from '../words';
+import { ExtensionsTable, PICK } from './ExtensionsTable';
+import { NotTested } from './NotTested';
+import { SkillCard } from './SkillCard';
 import { useEver } from './useEver';
-import { lastUseText, usedInText, verdictOf } from './verdict';
 
-/** The skills that the agents could use, and whether they did. */
+/** From this width `DUO` has two columns. */
+const TWO_COLUMNS = '(min-width: 1181px)';
+const NOT_HERE =
+  'No session that you are looking at names this skill. Choose a longer period at the top, or more projects.';
+
+/**
+ * The skills that the agents could use, and whether they did. The skill in the address shows
+ * beside the list, and on its own where there is no room for both.
+ */
 export function SkillsPage() {
-  useDocumentTitle('Skills');
+  const { name } = useParams();
+  useDocumentTitle(name ?? 'Skills');
+  const isWide = useMediaQuery(TWO_COLUMNS);
   const { period, query } = useCodingView();
   const skillsQuery = useCodingExtensions(query);
-  const ever = useEver();
+  const { everOf, isPending: everPending } = useEver();
   const skills = skillsQuery.data?.extensions.filter(({ kind }) => kind === 'skill');
+  const isPage = !isWide && name !== undefined;
 
+  // The first one costs no request, because the list has all that its card shows.
+  const inPeriod = name ? skills?.find((skill) => skill.name === name) : skills?.[0];
+  const pickedName = name ?? inPeriod?.name;
+  const ever = pickedName ? everOf({ kind: 'skill', name: pickedName }) : undefined;
+  // A link from the suggestions, which are about all the time.
+  const skill = inPeriod ?? ever;
+  const card = skill ? (
+    <SkillCard ever={ever} isPage={isPage} period={inPeriod ? period : 'all'} skill={skill} />
+  ) : null;
+
+  if (isPage && skills && !card && !everPending) {
+    return (
+      <NotHere title={name} linkLabel="All skills" linkTo={PATHS.skills}>
+        {NOT_HERE}
+      </NotHere>
+    );
+  }
   return (
-    <div className={PAGE}>
-      <PageTitle
-        lead={`A skill is a page of instructions that an agent opens when a task needs it. Here you see which ones it did open. Numbers: ${periodTitle(period)}.`}
-      >
-        Skills
-      </PageTitle>
+    <div className={`${PAGE} ${STACK}`}>
+      {isPage ? (
+        <InBar>
+          <BackLink to={PATHS.skills}>All skills</BackLink>
+        </InBar>
+      ) : (
+        <PageTitle lead="A skill is a page of instructions that an agent opens when a task needs it.">
+          Skills
+        </PageTitle>
+      )}
       {skills === undefined ? (
         skillsQuery.isError ? (
           <LoadError
-            title="Could not load the skills."
+            title={isPage ? 'Could not load the skill.' : 'Could not load the skills.'}
             error={skillsQuery.error}
             onRetry={() => void skillsQuery.refetch()}
           />
         ) : (
-          <WaitingRows />
+          <div className={DUO}>
+            <Waiting className="h-[380px]" />
+            {isWide ? <Waiting className="h-[380px]" /> : null}
+          </div>
         )
-      ) : skills.length === 0 ? (
-        <p className="mt-6 border-t border-line pt-6 text-fg-2">
-          The sessions that you are looking at name no skills. Choose a longer period at the top, or
-          more projects.
-        </p>
+      ) : isPage ? (
+        (card ?? <Waiting className="h-[380px]" />)
       ) : (
-        <table className="mt-5 w-full border-separate border-spacing-0">
-          <thead className="max-md:sr-only">
-            <tr>
-              <th scope="col" className={TH}>
-                Skill
-              </th>
-              <th scope="col" className={TH}>
-                What Continua sees
-              </th>
-              <th scope="col" className={`${TH} ${NUMBER} max-md:hidden`}>
-                Used in
-              </th>
-              <th scope="col" className={`${TH} max-lg:hidden`}>
-                By model
-              </th>
-              <th scope="col" className={`${TH} max-md:hidden`}>
-                Last use
-              </th>
-              <th scope="col" className={`${TH} max-md:hidden`}>
-                Does it help? <Planned />
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {skills.map((skill) => {
-              const verdict = verdictOf(skill, period, ever(skill));
-              return (
-                <tr key={skill.name} className="hover:bg-soft">
-                  <th scope="row" className={`${TD} text-left`}>
-                    <Link
-                      to={skillPath(skill.name)}
-                      className="break-all font-mono text-[13.5px] font-semibold hover:underline max-md:inline-block max-md:py-1"
-                    >
-                      {skill.name}
-                    </Link>
-                    <span className="mt-0.5 block text-[13px] font-normal text-fg-3 md:hidden">
-                      used in {usedInText(skill)}
-                    </span>
-                  </th>
-                  <td className={TD}>
-                    <Chip tone={verdict.tone}>{verdict.text}</Chip>
-                  </td>
-                  <td className={`${TD} ${NUMBER} max-md:hidden`}>{usedInText(skill)}</td>
-                  <td className={`${TD} text-fg-2 max-lg:hidden`}>
-                    {skill.used_by
-                      .map(({ model, uses }) => `${modelName(model)} (${uses})`)
-                      .join(', ')}
-                  </td>
-                  <td className={`${TD} whitespace-nowrap text-fg-2 max-md:hidden`}>
-                    {lastUseText(skill)}
-                  </td>
-                  <td className={`${TD} text-fg-3 max-md:hidden`}>not tested</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div className={DUO}>
+          <Card labelledBy="skills">
+            <CardHead id="skills" title="Skills" note={periodTitle(period)}>
+              {skills.length > 0 ? (
+                <span className="text-xs text-fg-3">Pick one to see more</span>
+              ) : null}
+            </CardHead>
+            {skills.length === 0 ? (
+              <p className="m-0 text-fg-2">
+                The sessions that you are looking at name no skills. Choose a longer period at the
+                top, or more projects.
+              </p>
+            ) : (
+              <ExtensionsTable
+                everOf={everOf}
+                extensions={skills}
+                label="Skills"
+                last={{ title: 'Does it help?', cell: () => <NotTested quiet /> }}
+                nameOf={(skill) => (
+                  <Link
+                    to={skillPath(skill.name)}
+                    // Beside the list it is a choice, not a page that Back has to go through.
+                    replace={isWide}
+                    aria-current={isWide && skill.name === pickedName ? 'true' : undefined}
+                    className={PICK}
+                  >
+                    {skill.name}
+                  </Link>
+                )}
+                nameTitle="Skill"
+                period={period}
+                picked={isWide ? pickedName : undefined}
+              />
+            )}
+            <div className="mt-2.5 flex flex-col gap-1.5 text-xs text-fg-3">
+              {skills.length > 0 ? (
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 max-md:hidden">
+                  <NotTested /> Tests with a skill and without it, on each model: <Planned />
+                </span>
+              ) : null}
+              <span>
+                From the session logs. Continua does not read the config files of your agents,
+                because those can hold keys. So it does not know skills that no session listed, and
+                not how long a skill is.
+              </span>
+            </div>
+          </Card>
+          {!isWide ? null : card ? (
+            card
+          ) : name && everPending ? (
+            <Waiting className="h-[380px]" />
+          ) : name ? (
+            <Card label={`The skill ${name}`}>
+              <h2 className={`${HERO} font-mono !text-base`}>{name}</h2>
+              <p className="m-0 mt-1.5 text-fg-2">{NOT_HERE}</p>
+            </Card>
+          ) : null}
+        </div>
       )}
-      <p className="m-0 mt-4 max-w-[78ch] text-[13px] leading-[1.5] text-fg-3">
-        This comes from the session logs. Continua does not read the config files of your agents,
-        because those can hold keys. So it does not know skills that no session listed, and not how
-        long a skill is.
-      </p>
     </div>
   );
 }

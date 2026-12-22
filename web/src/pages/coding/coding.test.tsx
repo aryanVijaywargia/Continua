@@ -9,6 +9,7 @@ import {
 } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodingApi, CodingFindingKind } from '../../api/coding';
+import { setMatchMediaMatches } from '../../test/matchMedia';
 import { ThemeProvider } from '../../hooks/ThemeProvider';
 import { CodingApiContext } from './CodingApiContext';
 import { codingRoutes } from './codingRoutes';
@@ -1294,13 +1295,65 @@ describe('the other pages', () => {
     const later = (await screen.findByRole('rowheader', { name: /pdf-forms/ })).closest('tr')!;
     // As the suggestion to switch it off says, whatever the period is.
     expect(later).toHaveTextContent('Loaded, never used');
-    await user.click(screen.getByRole('link', { name: 'release-notes' }));
+    const link = screen.getByRole('link', { name: 'release-notes' });
+    await user.click(link);
     expect(router.state.location.pathname).toBe('/agents/skills/release-notes');
-    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('release-notes');
+    expect(screen.getByRole('region', { name: 'The skill release-notes' })).toBeInTheDocument();
+    // The list stays as it is, with the focus.
+    expect(link).toHaveFocus();
+    expect(link).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Skills');
     await user.click(screen.getByRole('button', { name: /Codex/ }));
     expect(
       await screen.findByText(/^No session that you are looking at names this skill/)
     ).toBeInTheDocument();
+  });
+
+  it('shows a skill without another request', async () => {
+    const api = createSampleApi();
+    const listExtensions = vi.spyOn(api, 'listExtensions');
+    const { user } = open(PATHS.skills, api);
+    // The first one shows beside the list until the person picks one.
+    expect(await screen.findByRole('region', { name: /^The skill / })).toBeInTheDocument();
+    const asked = listExtensions.mock.calls.length;
+    await user.click(screen.getByRole('link', { name: 'pdf-forms' }));
+    expect(screen.getByRole('region', { name: 'The skill pdf-forms' })).toHaveTextContent(
+      'Loaded, never used'
+    );
+    expect(listExtensions).toHaveBeenCalledTimes(asked);
+  });
+
+  it('gives a skill a page of its own where there is no room beside the list', async () => {
+    setMatchMediaMatches(false);
+    const { router, user } = open(PATHS.skills);
+    await user.click(await screen.findByRole('link', { name: 'release-notes' }));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('release-notes');
+    expect(screen.queryByRole('link', { name: 'pdf-forms' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'All skills' }));
+    expect(router.state.location.pathname).toBe(PATHS.skills);
+    expect(await screen.findByRole('link', { name: 'pdf-forms' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /^The skill / })).not.toBeInTheDocument();
+  });
+
+  it('shows a skill that only older sessions name, with the numbers of all time', async () => {
+    keepView({ period: '7d' });
+    const api = createSampleApi();
+    const { listExtensions } = api;
+    api.listExtensions = async (query) =>
+      query.from ? { extensions: [], session_count: 0 } : listExtensions.call(api, query);
+    open('/agents/skills/release-notes', api);
+    const skill = await screen.findByRole('region', { name: 'The skill release-notes' });
+    await waitFor(() => expect(skill).toHaveTextContent('Numbers: all time'));
+    expect(screen.getByText(/look(ing)? at name no skills/)).toBeInTheDocument();
+  });
+
+  it('says so when no session names the skill of a link', async () => {
+    setMatchMediaMatches(false);
+    open('/agents/skills/no-such-skill');
+    expect(
+      await screen.findByText(/^No session that you are looking at names this skill/)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('no-such-skill');
   });
 
   it('counts the calls to each tool of a server', async () => {
@@ -1309,6 +1362,33 @@ describe('the other pages', () => {
     expect(screen.getByRole('region', { name: 'The server tracker' })).toHaveTextContent(
       /Loaded in \d+ sessions/
     );
+  });
+
+  it('marks a server that fails often, and links to the proof', async () => {
+    const api = createSampleApi();
+    const [claim] = (await api.listClaims({})).claims;
+    api.listClaims = async () => ({
+      claims: [
+        {
+          ...claim,
+          kind: 'failing_extension',
+          still_true: 'yes',
+          says: '4 of 9 calls failed.',
+          extension: { kind: 'mcp_server', name: 'tracker' },
+          proof: [{ session_id: 'one', at: '2026-12-01T10:00:00Z' }],
+        },
+      ],
+      total: 1,
+      outdated: false,
+    });
+    open(`${PATHS.tools}?server=tracker`, api);
+    const server = await screen.findByRole('region', { name: 'The server tracker' });
+    expect(await within(server).findByText(/4 of 9 calls failed/)).toBeInTheDocument();
+    expect(within(server).getByRole('link', { name: 'Show the proof' })).toHaveAttribute(
+      'href',
+      sessionPath('one')
+    );
+    expect(screen.getByRole('rowheader', { name: /^tracker Fails often/ })).toBeInTheDocument();
   });
 
   it('has the command for each agent, and says that Continua does not ask again', async () => {

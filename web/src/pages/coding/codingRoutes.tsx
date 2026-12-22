@@ -9,7 +9,6 @@ import { HomePage } from './home/HomePage';
 import { NotHere } from './NotHere';
 import { CodingSessionPage } from './session/CodingSessionPage';
 import { CodingSettingsPage } from './settings/CodingSettingsPage';
-import { SkillPage } from './skills/SkillPage';
 import { SkillsPage } from './skills/SkillsPage';
 import { SuggestionsPage } from './suggestions/SuggestionsPage';
 import { ToolsPage } from './tools/ToolsPage';
@@ -21,8 +20,7 @@ export const codingRoutes = (
     <Route index element={<HomePage />} />
     <Route path="sessions" element={<CodingSessionsPage />} />
     <Route path="sessions/:id" element={<CodingSessionPage />} />
-    <Route path="skills" element={<SkillsPage />} />
-    <Route path="skills/:name" element={<SkillPage />} />
+    <Route path="skills/:name?" element={<SkillsPage />} />
     <Route path="tools" element={<ToolsPage />} />
     <Route path="evals" element={<EvalsPage />} />
     <Route path="suggestions" element={<SuggestionsPage />} />
