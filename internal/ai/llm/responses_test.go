@@ -15,7 +15,8 @@ import (
 	"github.com/continua-ai/continua/internal/ai/llm"
 )
 
-// planServer answers each request with the next of bodies, and keeps the requests.
+// planServer answers each request with the next of bodies, and keeps the requests. Like the real
+// server of a ChatGPT plan, it sends no Content-Type.
 func planServer(t *testing.T, bodies ...string) (srv *httptest.Server, requests func() []string) {
 	t.Helper()
 	got := make(chan string, len(bodies))
@@ -26,7 +27,7 @@ func planServer(t *testing.T, bodies ...string) (srv *httptest.Server, requests 
 		assert.Equal(t, "Bearer test-key", r.Header.Get("Authorization"))
 		n := len(got)
 		got <- string(body)
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header()["Content-Type"] = nil
 		_, _ = io.WriteString(w, bodies[n])
 	}))
 	t.Cleanup(srv.Close)
@@ -70,6 +71,17 @@ func planMessage(phase, text string) string {
 }
 
 var planTools = []llm.Tool{{Name: "list_spans", Description: "Lists spans", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+
+// An answer without a Content-Type that is no event stream still fails.
+func TestResponsesFailsOnAnAnswerThatIsNoStream(t *testing.T) {
+	t.Parallel()
+	srv, _ := planServer(t, "<html></html>\n")
+	stream, err := newProvider(t, "chatgpt", srv.URL+"/v1").Stream(t.Context(), &llm.Request{Messages: []llm.Message{userText("hi")}})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, stream.Close()) })
+	assert.False(t, stream.Next())
+	require.Error(t, stream.Err())
+}
 
 // With store false, the next request has every item of the turn: the sealed reasoning
 // unchanged, the comment with its phase, both parallel calls, and their results.

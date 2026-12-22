@@ -153,7 +153,9 @@ func postStream(ctx context.Context, url string, header http.Header, body any) (
 		defer resp.Body.Close()
 		return nil, apiErrorFrom(resp)
 	}
-	if mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mediaType != "text/event-stream" {
+	// OpenAI names no type on a ChatGPT plan. Without a type, an answer that is no stream fails
+	// later, because it has no end.
+	if mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mediaType != "" && mediaType != "text/event-stream" {
 		resp.Body.Close()
 		return nil, &APIError{
 			StatusCode: resp.StatusCode,
