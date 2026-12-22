@@ -23,6 +23,7 @@ import (
 	"go.uber.org/fx/fxevent"
 
 	"github.com/continua-ai/continua/internal/api"
+	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/enginecontrol"
@@ -204,11 +205,12 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 // storeModule provides the platform store that cfg picks. Without DATABASE_URL it is
 // the SQLite file cfg.Database.Path, which holds the journal of engine v2 (#578), and
 // the server has no control plane for Go workflows: every /v1/engine request answers
-// 501 engine_unavailable. With DATABASE_URL it is Postgres, which also serves the
+// 501 engine_unavailable. The coding agents section (internal/coding) has its own SQLite
+// file next to it. With DATABASE_URL it is Postgres, which also serves the
 // control plane of Go workflows and the engine retention timer.
 func storeModule(cfg *config.Config) fx.Option {
 	if cfg.Database.URL == "" {
-		return fx.Options(sqlite.Module, supervisor.Module)
+		return fx.Options(sqlite.Module, supervisor.Module, coding.Module)
 	}
 	return fx.Options(pg.Module, enginecontrol.Module, maintenance.Module, api.EngineModule)
 }

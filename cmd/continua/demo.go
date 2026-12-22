@@ -29,7 +29,8 @@ const demoProjectName = "demo"
 var demoBatches embed.FS
 
 func demoCmd() *cobra.Command {
-	return &cobra.Command{
+	coding := false
+	cmd := &cobra.Command{
 		Use:   "demo",
 		Short: "Load sample traces into the demo project",
 		Long: `Load sample agent traces into the project named "demo", through the same ingest
@@ -37,12 +38,21 @@ path that the API uses. demo opens the database itself (the SQLite file in
 $CONTINUA_HOME, or DATABASE_URL) and applies the migrations first, so the server does
 not need to run. A second run adds nothing.
 
+With --coding, demo loads made-up sessions of a coding agent into the coding agents section
+instead (coding.db next to the SQLite file). It reads no session of yours. A server that
+runs shows the section after a restart.
+
 demo logs only warnings and errors unless LOG_LEVEL is set.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if coding {
+				return runCodingDemo(cmd.Context(), cmd.OutOrStdout())
+			}
 			return runDemo(cmd.Context(), cmd.OutOrStdout())
 		},
 	}
+	cmd.Flags().BoolVar(&coding, "coding", false, "load made-up sessions into the coding agents section")
+	return cmd
 }
 
 func runDemo(ctx context.Context, out io.Writer) (err error) {

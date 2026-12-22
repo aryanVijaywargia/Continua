@@ -1,0 +1,386 @@
+package coding
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/agentlog/samplekit"
+)
+
+// historyFile writes lines as the session "a" of a history folder.
+func historyFile(t *testing.T, folder string, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(folder, "-home-dev-shop", "a.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600))
+	return path
+}
+
+func appendTo(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString(text)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+}
+
+func promptLine(id string, minute int) string {
+	return fmt.Sprintf(`{"type":"user","uuid":%q,"timestamp":%q,"cwd":"/home/dev/shop","version":"2.1.0","message":{"role":"user","content":"do %s"}}`,
+		id, start.Add(time.Duration(minute)*time.Minute).Format(time.RFC3339), id)
+}
+
+func countRequests(t *testing.T, db *DB) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.file.ReadDB().QueryRow("SELECT count(*) FROM requests").Scan(&n))
+	return n
+}
+
+// The service reads only after the consent, follows what the agent adds, and stops with the
+// file.
+func TestService_FollowsTheHistory(t *testing.T) {
+	t.Parallel()
+	ctx, folder := context.Background(), t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), "")
+	s := NewService(filepath.Join(t.TempDir(), "coding.db"), claudecode.NewHistory(folder))
+	s.round = 10 * time.Millisecond
+	s.Start(ctx)
+	_, reads := s.Progress()
+	assert.False(t, reads, "nothing is read without the consent")
+	require.ErrorIs(t, s.View(func(*DB) error { return nil }), ErrNoConsent)
+
+	require.NoError(t, s.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{}))
+	finished := func() bool {
+		progress, _ := s.Progress()
+		return !progress.FinishedAt.IsZero()
+	}
+	require.Eventually(t, finished, 10*time.Second, time.Millisecond)
+	assert.Equal(t, 1, countRequests(t, s.db))
+	appendTo(t, path, promptLine("p2", 1)+"\n")
+	require.Eventually(t, func() bool { return countRequests(t, s.db) == 2 }, 10*time.Second, time.Millisecond)
+	// A new session shows in the same way.
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "b.jsonl"), []byte(promptLine("p3", 2)+"\n"), 0o600))
+	require.Eventually(t, func() bool { return countRequests(t, s.db) == 3 }, 10*time.Second, time.Millisecond)
+
+	// The importer goes on after a change of the settings, and after a restart.
+	require.NoError(t, s.ChangeSettings(ctx, SettingsChange{HideText: ptr(true)}))
+	require.NoError(t, s.Close())
+	s.Start(ctx)
+	appendTo(t, path, promptLine("p4", 3)+"\n")
+	require.Eventually(t, func() bool { return countRequests(t, s.db) == 4 }, 10*time.Second, time.Millisecond)
+	require.NoError(t, s.DeleteAll(ctx))
+	_, reads = s.Progress()
+	assert.False(t, reads)
+	assert.NoFileExists(t, s.path)
+}
+
+// A file that is gone keeps its session, and one that cannot be read does not stop the rest.
+func TestImporter_FilesThatAreGoneOrBroken(t *testing.T) {
+	t.Parallel()
+	ctx, folder := context.Background(), t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), "")
+	broken := filepath.Join(filepath.Dir(path), "b.jsonl")
+	require.NoError(t, os.WriteFile(broken, []byte(promptLine("p2", 0)+"\n"), 0o600))
+	db := openTestDB(t)
+	history := &brokenHistory{claudecode.NewHistory(folder), broken}
+	im := newImporter(db, []agentlog.History{history})
+	once := func() {
+		t.Helper()
+		more, err := im.once(ctx, true, time.Now().Add(time.Hour))
+		require.NoError(t, err)
+		require.False(t, more)
+	}
+	missing := func() (n int) {
+		require.NoError(t, db.file.ReadDB().QueryRow("SELECT sum(missing) FROM sources").Scan(&n))
+		return n
+	}
+	once()
+	assert.Equal(t, 1, countRequests(t, db))
+	assert.Equal(t, 1, im.state().FilesFailed)
+
+	history.broken = ""
+	once()
+	assert.Equal(t, 2, countRequests(t, db))
+	assert.Zero(t, im.state().FilesFailed)
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(path))
+	once()
+	assert.Equal(t, 1, missing())
+	assert.Equal(t, 2, countRequests(t, db))
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	once()
+	assert.Zero(t, missing())
+}
+
+// The agent can say what a subagent is after the first look at the subagent's file.
+func TestImporter_AboutASubagentLater(t *testing.T) {
+	t.Parallel()
+	ctx, folder := context.Background(), t.TempDir()
+	dir := filepath.Join(strings.TrimSuffix(historyFile(t, folder, promptLine("p1", 0), ""), ".jsonl"), "subagents", "workflow")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-x1.jsonl"), []byte(promptLine("p2", 1)+"\n"), 0o600))
+	db := openTestDB(t)
+	im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
+	about := func() string {
+		t.Helper()
+		_, err := im.once(ctx, false, time.Now().Add(time.Hour))
+		require.NoError(t, err)
+		var about string
+		require.NoError(t, db.file.ReadDB().QueryRow(`SELECT f.subagent_id || ',' || coalesce(f.subagent_name || ',' || f.started_by || ',' || t.text, '')
+			FROM sources f LEFT JOIN texts t ON t.source = f.id AND t.role = 'task' WHERE f.subagent_id <> ''`).Scan(&about))
+		return about
+	}
+	assert.Equal(t, "x1,", about())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agent-x1.meta.json"),
+		[]byte(`{"agentType":"Explore","description":"look","toolUseId":"t1"}`), 0o600))
+	assert.Equal(t, "x1,Explore,t1,look", about())
+	assert.Equal(t, 2, countRequests(t, db))
+}
+
+// brokenHistory has another path for one file.
+type brokenHistory struct {
+	agentlog.History
+	broken string
+}
+
+func (h *brokenHistory) Files(all bool) ([]agentlog.File, error) {
+	files, err := h.History.Files(all)
+	for i := range files {
+		if files[i].Path == h.broken {
+			files[i].Path += ".gone"
+		}
+	}
+	return files, err
+}
+
+// The importer stops at its deadline, and the next round goes on. A long file has its first
+// rows before it is read to the end.
+func TestImporter_LargeHistory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	want, err := samplekit.WriteLarge(dir, samplekit.LargeSizes{SessionBytes: 3 * batchBytes, RequestSteps: 300, FolderFiles: 40})
+	require.NoError(t, err)
+	db := openTestDB(t)
+	im := newImporter(db, []agentlog.History{claudecode.NewHistory(filepath.Join(dir, "claude", "projects"))})
+	rounds := 0
+	for more := true; more; rounds++ {
+		more, err = im.once(context.Background(), rounds == 0, time.Now().Add(20*time.Millisecond))
+		require.NoError(t, err)
+	}
+	assert.Greater(t, rounds, 1)
+	assert.Equal(t, want.Sessions, im.state().FilesDone)
+	for id, steps := range map[string]int{want.BigSession: want.BigSessionSteps, want.LongRequest: want.LongRequestSteps} {
+		var got int
+		require.NoError(t, db.file.ReadDB().QueryRow("SELECT step_count FROM sessions WHERE public_id = ?", id).Scan(&got))
+		assert.Equal(t, steps, got)
+	}
+}
+
+// hookedHistory calls hook before each batch of a reader, and can fail to list some files.
+type hookedHistory struct {
+	agentlog.History
+	hook    func() error
+	listErr error
+}
+
+type hookedReader struct {
+	agentlog.Reader
+	hook func() error
+}
+
+func (h *hookedHistory) Files(all bool) ([]agentlog.File, error) {
+	files, err := h.History.Files(all)
+	return files, errors.Join(err, h.listErr)
+}
+
+func (h *hookedHistory) NewReader(source *agentlog.Source, state string, stored agentlog.Stored) (agentlog.Reader, error) {
+	reader, err := h.History.NewReader(source, state, stored)
+	return &hookedReader{reader, func() error { return h.hook() }}, err
+}
+
+func (r *hookedReader) Batch() (*agentlog.Batch, string, error) {
+	if err := r.hook(); err != nil {
+		return nil, "", err
+	}
+	return r.Reader.Batch()
+}
+
+// longPrompt is so long that two of them do not fit into one batch.
+func longPrompt(id string, minute int) string {
+	return strings.Replace(promptLine(id, minute), "do ", "do "+strings.Repeat("more ", batchBytes/8), 1)
+}
+
+func importOnce(t *testing.T, im *importer) {
+	t.Helper()
+	more, err := im.once(context.Background(), true, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.False(t, more)
+}
+
+// A stop between two parts of a file, and a start of the server, lose nothing.
+func TestImporter_GoesOnInAFile(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	historyFile(t, folder, longPrompt("p1", 0), longPrompt("p2", 1), longPrompt("p3", 2), "")
+	db := openTestDB(t)
+	batches := 0
+	ctx, stop := context.WithCancel(context.Background())
+	history := &hookedHistory{History: claudecode.NewHistory(folder), hook: func() error {
+		if batches++; batches == 2 {
+			stop()
+			return ctx.Err()
+		}
+		return nil
+	}}
+	_, err := newImporter(db, []agentlog.History{history}).once(ctx, true, time.Now().Add(time.Hour))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Less(t, countRequests(t, db), 3)
+	importOnce(t, newImporter(db, []agentlog.History{history}))
+	assert.Equal(t, 3, countRequests(t, db))
+}
+
+// A file that the agent writes again while it is read ends as a new import has it.
+func TestImporter_AFileWrittenAgainMeanwhile(t *testing.T) {
+	t.Parallel()
+	before := []string{longPrompt("p1", 0), longPrompt("p2", 1), longPrompt("p3", 2), longPrompt("p4", 3), ""}
+	tests := map[string]func(lines []string){
+		"an old line": func(lines []string) { lines[0] = longPrompt("q1", 0) },
+		"the middle": func(lines []string) {
+			lines[0] = strings.Replace(lines[0], "more more", "less less", 1)
+			lines[1] = longPrompt("q2", 1)
+		},
+		"a new line": func(lines []string) { lines[2] = longPrompt("q3", 2) },
+		"shorter":    func(lines []string) { lines[1], lines[2], lines[3] = "", "", "" },
+	}
+	for name, change := range tests {
+		for at := 1; at <= 3; at++ {
+			t.Run(fmt.Sprintf("%s, batch %d", name, at), func(t *testing.T) {
+				t.Parallel()
+				folder := t.TempDir()
+				path := historyFile(t, folder, before...)
+				after := slices.Clone(before)
+				change(after)
+				batches := 0
+				history := &hookedHistory{History: claudecode.NewHistory(folder), hook: func() error {
+					if batches++; batches == at {
+						return os.WriteFile(path, []byte(strings.Join(after, "\n")), 0o600)
+					}
+					return nil
+				}}
+				db := openTestDB(t)
+				im := newImporter(db, []agentlog.History{history})
+				for range 3 {
+					importOnce(t, im)
+					assert.Zero(t, im.state().FilesFailed)
+				}
+				fresh := openTestDB(t)
+				importOnce(t, newImporter(fresh, []agentlog.History{claudecode.NewHistory(folder)}))
+				assert.Equal(t, dump(t, fresh), dump(t, db))
+			})
+		}
+	}
+}
+
+func bashCall(id, command string, minute int) string {
+	return fmt.Sprintf(`{"type":"assistant","uuid":"c%s","timestamp":%q,"version":"2.1.0","message":{"id":"m%s","model":"model","usage":{},"content":[{"type":"tool_use","id":%q,"name":"Bash","input":{"command":%q}}]}}`,
+		id, start.Add(time.Duration(minute)*time.Minute).Format(time.RFC3339), id, id, command)
+}
+
+func bashResult(id, output string, minute int) string {
+	return fmt.Sprintf(`{"type":"user","uuid":"r%s","timestamp":%q,"version":"2.1.0","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":%q}]}}`,
+		id, start.Add(time.Duration(minute)*time.Minute).Format(time.RFC3339), id, output)
+}
+
+// The check of a command does not depend on what is stored of its text, when the result comes
+// in a later round.
+func TestImporter_ChecksACommandWithHiddenText(t *testing.T) {
+	t.Parallel()
+	for name, command := range map[string]string{
+		"short": "go test ./...",
+		"long":  "echo " + strings.Repeat("x ", 20_000) + "\ngo test ./... # " + strings.Repeat("y ", 20_000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			folder := t.TempDir()
+			path := historyFile(t, folder, promptLine("p1", 0), bashCall("t1", command, 1), "")
+			db := openTestDB(t)
+			require.NoError(t, db.setConsents(context.Background(), nil, SettingsChange{HideText: ptr(true)}, 1))
+			im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
+			importOnce(t, im)
+			appendTo(t, path, bashResult("t1", "--- FAIL: TestPrices (0.00s)\nFAIL\tshop\t0.1s\nFAIL", 2)+"\n")
+			importOnce(t, im)
+			var tool, verdict string
+			var text *string
+			require.NoError(t, db.file.ReadDB().QueryRow("SELECT coalesce(check_tool, ''), coalesce(check_verdict, ''), command FROM commands").Scan(&tool, &verdict, &text))
+			assert.Equal(t, "go test failed", tool+" "+verdict)
+			assert.Nil(t, text)
+			assert.Empty(t, im.running)
+		})
+	}
+}
+
+// A request lasts until the result of its last step, also when the next one started before.
+func TestImporter_AResultAfterTheNextPrompt(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), bashCall("t1", "make", 1), promptLine("p2", 2), "")
+	db := openTestDB(t)
+	im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
+	importOnce(t, im)
+	appendTo(t, path, bashResult("t1", "ok", 5)+"\n")
+	importOnce(t, im)
+	fresh := openTestDB(t)
+	importOnce(t, newImporter(fresh, []agentlog.History{claudecode.NewHistory(folder)}))
+	for _, db := range []*DB{db, fresh} {
+		var end int64
+		require.NoError(t, db.file.ReadDB().QueryRow("SELECT ended_at FROM requests WHERE number = 1").Scan(&end))
+		assert.Equal(t, start.Add(5*time.Minute).UnixMicro(), end)
+	}
+}
+
+// What cannot be listed does not stop the rest, and says nothing about files that are gone.
+func TestImporter_APartOfTheHistoryCannotBeListed(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), "")
+	history := &hookedHistory{History: claudecode.NewHistory(folder), hook: func() error { return nil }}
+	db := openTestDB(t)
+	im := newImporter(db, []agentlog.History{history})
+	importOnce(t, im)
+	history.listErr = errors.New("no")
+	require.NoError(t, os.Rename(path, filepath.Join(filepath.Dir(path), "b.jsonl")))
+	_, err := im.once(context.Background(), true, time.Now().Add(time.Hour))
+	require.ErrorIs(t, err, history.listErr)
+	assert.Equal(t, 2, countRequests(t, db))
+	var missing int
+	require.NoError(t, db.file.ReadDB().QueryRow("SELECT sum(missing) FROM sources").Scan(&missing))
+	assert.Zero(t, missing)
+}
+
+// The user reads this count as "files that need a look": one that is gone needs none.
+func TestImporter_ForgetsAFailedFileThatIsGone(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), "")
+	im := newImporter(openTestDB(t), []agentlog.History{&brokenHistory{claudecode.NewHistory(folder), path}})
+	importOnce(t, im)
+	require.Equal(t, 1, im.state().FilesFailed)
+	require.NoError(t, os.Remove(path))
+	importOnce(t, im)
+	assert.Zero(t, im.state().FilesFailed)
+}
