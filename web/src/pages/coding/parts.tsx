@@ -120,23 +120,6 @@ export function CheckResult({ check }: { check: NonNullable<CodingStep['check']>
   return <span className={`shrink-0 text-xs font-medium ${tone}`}>{label}</span>;
 }
 
-/** Text with `code` parts, as the change to copy has them. */
-export function WithCode({ text }: { text: string }) {
-  return (
-    <>
-      {text.split('`').map((part, index) =>
-        index % 2 === 1 ? (
-          <code key={index} className="rounded-[3px] bg-code px-1 font-mono text-[0.92em]">
-            {part}
-          </code>
-        ) : (
-          part
-        )
-      )}
-    </>
-  );
-}
-
 /** A select for one filter. `all` is what it says while nothing is chosen. */
 export function FilterSelect({
   all,

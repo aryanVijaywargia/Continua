@@ -34,7 +34,7 @@ export function SkillNameForm({
   };
   return (
     <form onSubmit={submit} noValidate>
-      <label htmlFor={id} className="block text-[13px] font-medium text-fg">
+      <label htmlFor={id} className="block font-medium text-fg">
         Name of the skill
       </label>
       <input
@@ -49,7 +49,7 @@ export function SkillNameForm({
           setTyped(event.target.value);
           setBad(false);
         }}
-        className="mt-1.5 h-8 w-full rounded-[7px] border border-line-strong bg-ground px-2.5 font-mono text-[13px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent aria-[invalid=true]:border-err"
+        className="mt-1.5 h-8 w-full max-md:h-10 rounded-[8px] border border-line-strong bg-ground px-2.5 font-mono text-[13px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent aria-[invalid=true]:border-err"
       />
       {bad ? (
         <p id={`${id}-bad`} role="alert" className="m-0 mt-1 text-xs text-err">
