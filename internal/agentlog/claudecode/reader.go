@@ -33,6 +33,8 @@ type reader struct {
 
 	branch   string
 	branchAt time.Time
+	// copied is the folder in the records that a fork copied.
+	copied string
 	// typed is the command that the last prompt was, until the model answers.
 	typed string
 }
@@ -85,6 +87,8 @@ func (r *reader) Batch() (batch *agentlog.Batch, saved string, err error) {
 	r.Text(agentlog.Branch, 0, r.branchAt, r.branch)
 	r.branch = ""
 	batch = r.Take()
+	batch.Folder = cmp.Or(batch.Folder, r.copied)
+	r.copied = ""
 	data, err := json.Marshal(&r.state)
 	if err != nil {
 		return nil, "", fmt.Errorf("encode the state of a reader: %w", err)
@@ -147,7 +151,10 @@ func (r *reader) message(rec *record, at time.Time) {
 // describe takes the fields that all kinds of records can have.
 func (r *reader) describe(rec *record) {
 	r.Version(rec.Version)
-	if r.Part.Folder == "" {
+	switch {
+	case rec.ForkedFrom != nil: // Where the agent of the other session worked.
+		r.copied = cmp.Or(r.copied, rec.Cwd)
+	case r.Part.Folder == "":
 		r.Part.Folder = rec.Cwd
 	}
 }

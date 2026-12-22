@@ -142,8 +142,13 @@ func (w *world) connect(t *testing.T, opts mcpserver.Options) *mcp.ClientSession
 	}
 	server, err := mcpserver.New(&opts)
 	require.NoError(t, err)
+	return connect(t, server)
+}
+
+func connect(t *testing.T, server *mcp.Server) *mcp.ClientSession {
+	t.Helper()
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
-	_, err = server.Connect(context.Background(), serverTransport, nil)
+	_, err := server.Connect(context.Background(), serverTransport, nil)
 	require.NoError(t, err)
 	client, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(context.Background(), clientTransport, nil)
 	require.NoError(t, err)

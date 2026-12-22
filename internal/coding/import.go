@@ -18,8 +18,6 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/price"
-	"github.com/continua-ai/continua/internal/ai/redact"
-	"github.com/continua-ai/continua/internal/coding/shell"
 )
 
 // ErrMoved reports that another process has read the history file further meanwhile.
@@ -572,8 +570,7 @@ func (u *Update) command(command *agentlog.Command, start time.Time) error {
 	if !u.hide && (start.IsZero() || !start.Before(u.expired)) {
 		row.Command = orNull(clean(agentlog.Input, command.Text).text)
 		row.Evidence = orNull(clean(agentlog.StepTitle, command.Evidence).text)
-		// The secrets go first: with other digits they are no known pattern any more.
-		line := shell.Parse(redact.NewSecrets().Redact(command.Text))
+		line := ParseCommand(command.Text)
 		row.Normalized = orNull(line.Normalized())
 		if main := line.Main(); main != nil {
 			row.Program, row.Subcommand = orNull(main.Program), orNull(main.Subcommand)

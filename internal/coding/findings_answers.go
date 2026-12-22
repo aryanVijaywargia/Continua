@@ -23,6 +23,8 @@ type Case struct {
 	// FeedsPipe is nil for a case that is no check.
 	FeedsPipe   *bool
 	AfterChange bool
+	// Project is as in Proof.
+	Project string
 }
 
 // Cases reads one page of the cases of a finding, the newest first, and counts all.
@@ -39,7 +41,7 @@ func (db *DB) Cases(ctx context.Context, f *Finding, limit, offset int) (cases [
 func (db *DB) casesOf(ctx context.Context, all []*run, limit, offset int) (cases []Case, total int, err error) {
 	first := min(offset, len(all))
 	for _, r := range all[first:min(first+limit, len(all))] {
-		c := Case{Step: r.ref, SessionTitle: r.session.Title, At: r.at, Command: shorten(r.text, maxPrompt), Evidence: r.evidence}
+		c := Case{Step: r.ref, SessionTitle: r.session.Title, At: r.at, Command: shorten(r.text, maxPrompt), Evidence: r.evidence, Project: r.session.Repository.ID}
 		if r.tool != "" {
 			c.FeedsPipe = &r.feedsPipe
 		} else if r.class != "" || r.extension != "" {

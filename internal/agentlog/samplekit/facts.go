@@ -213,6 +213,8 @@ func (b *builder) lantern() {
 		run(bash("pnpm "+foreignWord+":build", foreignWord+" built", time.Second))
 		run(bash("cat docs/"+foreignWord+".md", strings.Repeat("The "+foreignWord+" is a lamp.\n", 2_000), time.Second))
 		run(call{name: "mcp__" + foreignWord + "__find", input: record{"query": foreignWord}, result: foreignWord + " found", took: time.Second})
+		// A server that harbor-api has too, with a tool that only this project used.
+		run(call{name: "mcp__tracker__" + foreignWord, input: record{"id": i}, result: foreignWord + " found", took: time.Second})
 		t.answer(&answer{text: "The " + foreignWord + " is described.", tokens: tokens(3, 300, 21_000, 40)})
 		b.add(t)
 	}

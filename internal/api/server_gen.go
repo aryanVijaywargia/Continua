@@ -2388,7 +2388,9 @@ type CodingOverview struct {
 
 // CodingPreviousTotals defines model for CodingPreviousTotals.
 type CodingPreviousTotals struct {
-	// ActiveMs How long the main agents worked, as the `length_ms` of a session
+	// ActiveMs How long the main agents worked, as the `length_ms` of a session. Sessions at the
+	// same time all count, so a day can have more than 24 hours: these are hours of
+	// agents, not of the user.
 	ActiveMs int64 `json:"active_ms"`
 
 	// EstimatedCost Absent when no answer has a known price
@@ -2917,7 +2919,9 @@ type CodingTokens struct {
 
 // CodingTotals What some sessions add up to in the period
 type CodingTotals struct {
-	// ActiveMs How long the main agents worked, as the `length_ms` of a session
+	// ActiveMs How long the main agents worked, as the `length_ms` of a session. Sessions at the
+	// same time all count, so a day can have more than 24 hours: these are hours of
+	// agents, not of the user.
 	ActiveMs int64 `json:"active_ms"`
 
 	// EstimatedCost Absent when no answer has a known price

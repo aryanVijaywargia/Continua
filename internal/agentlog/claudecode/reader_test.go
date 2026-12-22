@@ -241,6 +241,15 @@ func TestReader_SkillsWithoutACall(t *testing.T) {
 	}
 }
 
+// A fork can have the folder of the other session in what it copied.
+func TestReader_FolderOfAFork(t *testing.T) {
+	t.Parallel()
+	copied := `"cwd":"/home/dev/other","forkedFrom":{"sessionId":"o","messageUuid":"u1"},`
+	batch := readLines(t, mainFile, user(1, "Plan it", copied), user(2, "Go on", `"cwd":"/home/dev/shop",`))
+	assert.Equal(t, "/home/dev/shop", batch.Folder)
+	assert.Equal(t, "/home/dev/other", readLines(t, mainFile, user(1, "Plan it", copied)).Folder)
+}
+
 func TestReader_Title(t *testing.T) {
 	t.Parallel()
 	ai := func(title string) string { return fmt.Sprintf(`{"type":"ai-title","aiTitle":%q}`, title) }

@@ -186,6 +186,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.hasRequestStmt, err = db.PrepareContext(ctx, hasRequest); err != nil {
 		return nil, fmt.Errorf("error preparing query HasRequest: %w", err)
 	}
+	if q.hasSharedSessionsStmt, err = db.PrepareContext(ctx, hasSharedSessions); err != nil {
+		return nil, fmt.Errorf("error preparing query HasSharedSessions: %w", err)
+	}
+	if q.hasTextBeforeStmt, err = db.PrepareContext(ctx, hasTextBefore); err != nil {
+		return nil, fmt.Errorf("error preparing query HasTextBefore: %w", err)
+	}
 	if q.hereHasNameStmt, err = db.PrepareContext(ctx, hereHasName); err != nil {
 		return nil, fmt.Errorf("error preparing query HereHasName: %w", err)
 	}
@@ -273,6 +279,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listNotableStepsStmt, err = db.PrepareContext(ctx, listNotableSteps); err != nil {
 		return nil, fmt.Errorf("error preparing query ListNotableSteps: %w", err)
 	}
+	if q.listRefusedCommandsStmt, err = db.PrepareContext(ctx, listRefusedCommands); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRefusedCommands: %w", err)
+	}
 	if q.listRequestSpansStmt, err = db.PrepareContext(ctx, listRequestSpans); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRequestSpans: %w", err)
 	}
@@ -284,6 +293,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listRunsOfCommandStmt, err = db.PrepareContext(ctx, listRunsOfCommand); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRunsOfCommand: %w", err)
+	}
+	if q.listRunsOfProgramStmt, err = db.PrepareContext(ctx, listRunsOfProgram); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRunsOfProgram: %w", err)
 	}
 	if q.listSessionIDsStmt, err = db.PrepareContext(ctx, listSessionIDs); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionIDs: %w", err)
@@ -317,6 +329,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listTypedRequestsStmt, err = db.PrepareContext(ctx, listTypedRequests); err != nil {
 		return nil, fmt.Errorf("error preparing query ListTypedRequests: %w", err)
+	}
+	if q.listUsedExtensionsStmt, err = db.PrepareContext(ctx, listUsedExtensions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListUsedExtensions: %w", err)
 	}
 	if q.listVersionsStmt, err = db.PrepareContext(ctx, listVersions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListVersions: %w", err)
@@ -374,6 +389,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.searchSessionsStmt, err = db.PrepareContext(ctx, searchSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query SearchSessions: %w", err)
+	}
+	if q.searchWordsStmt, err = db.PrepareContext(ctx, searchWords); err != nil {
+		return nil, fmt.Errorf("error preparing query SearchWords: %w", err)
+	}
+	if q.sessionOfSourceStmt, err = db.PrepareContext(ctx, sessionOfSource); err != nil {
+		return nil, fmt.Errorf("error preparing query SessionOfSource: %w", err)
 	}
 	if q.setCostStmt, err = db.PrepareContext(ctx, setCost); err != nil {
 		return nil, fmt.Errorf("error preparing query SetCost: %w", err)
@@ -743,6 +764,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing hasRequestStmt: %w", cerr)
 		}
 	}
+	if q.hasSharedSessionsStmt != nil {
+		if cerr := q.hasSharedSessionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hasSharedSessionsStmt: %w", cerr)
+		}
+	}
+	if q.hasTextBeforeStmt != nil {
+		if cerr := q.hasTextBeforeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hasTextBeforeStmt: %w", cerr)
+		}
+	}
 	if q.hereHasNameStmt != nil {
 		if cerr := q.hereHasNameStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing hereHasNameStmt: %w", cerr)
@@ -888,6 +919,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listNotableStepsStmt: %w", cerr)
 		}
 	}
+	if q.listRefusedCommandsStmt != nil {
+		if cerr := q.listRefusedCommandsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRefusedCommandsStmt: %w", cerr)
+		}
+	}
 	if q.listRequestSpansStmt != nil {
 		if cerr := q.listRequestSpansStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listRequestSpansStmt: %w", cerr)
@@ -906,6 +942,11 @@ func (q *Queries) Close() error {
 	if q.listRunsOfCommandStmt != nil {
 		if cerr := q.listRunsOfCommandStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listRunsOfCommandStmt: %w", cerr)
+		}
+	}
+	if q.listRunsOfProgramStmt != nil {
+		if cerr := q.listRunsOfProgramStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRunsOfProgramStmt: %w", cerr)
 		}
 	}
 	if q.listSessionIDsStmt != nil {
@@ -961,6 +1002,11 @@ func (q *Queries) Close() error {
 	if q.listTypedRequestsStmt != nil {
 		if cerr := q.listTypedRequestsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listTypedRequestsStmt: %w", cerr)
+		}
+	}
+	if q.listUsedExtensionsStmt != nil {
+		if cerr := q.listUsedExtensionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listUsedExtensionsStmt: %w", cerr)
 		}
 	}
 	if q.listVersionsStmt != nil {
@@ -1056,6 +1102,16 @@ func (q *Queries) Close() error {
 	if q.searchSessionsStmt != nil {
 		if cerr := q.searchSessionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing searchSessionsStmt: %w", cerr)
+		}
+	}
+	if q.searchWordsStmt != nil {
+		if cerr := q.searchWordsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing searchWordsStmt: %w", cerr)
+		}
+	}
+	if q.sessionOfSourceStmt != nil {
+		if cerr := q.sessionOfSourceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing sessionOfSourceStmt: %w", cerr)
 		}
 	}
 	if q.setCostStmt != nil {
@@ -1306,6 +1362,8 @@ type Queries struct {
 	hasOldTextStmt               *sql.Stmt
 	hasPathStmt                  *sql.Stmt
 	hasRequestStmt               *sql.Stmt
+	hasSharedSessionsStmt        *sql.Stmt
+	hasTextBeforeStmt            *sql.Stmt
 	hereHasNameStmt              *sql.Stmt
 	hideCommandsStmt             *sql.Stmt
 	hideRepositoriesStmt         *sql.Stmt
@@ -1335,10 +1393,12 @@ type Queries struct {
 	listListedStmt               *sql.Stmt
 	listModelsStmt               *sql.Stmt
 	listNotableStepsStmt         *sql.Stmt
+	listRefusedCommandsStmt      *sql.Stmt
 	listRequestSpansStmt         *sql.Stmt
 	listRequestStartsStmt        *sql.Stmt
 	listRequestsStmt             *sql.Stmt
 	listRunsOfCommandStmt        *sql.Stmt
+	listRunsOfProgramStmt        *sql.Stmt
 	listSessionIDsStmt           *sql.Stmt
 	listSessionRequestTimesStmt  *sql.Stmt
 	listSessionRowsStmt          *sql.Stmt
@@ -1350,6 +1410,7 @@ type Queries struct {
 	listSubagentRowsStmt         *sql.Stmt
 	listSubagentStartsStmt       *sql.Stmt
 	listTypedRequestsStmt        *sql.Stmt
+	listUsedExtensionsStmt       *sql.Stmt
 	listVersionsStmt             *sql.Stmt
 	listWrongOwnersStmt          *sql.Stmt
 	longestCommandStmt           *sql.Stmt
@@ -1369,6 +1430,8 @@ type Queries struct {
 	sameFirstMessageStmt         *sql.Stmt
 	searchSessionStmt            *sql.Stmt
 	searchSessionsStmt           *sql.Stmt
+	searchWordsStmt              *sql.Stmt
+	sessionOfSourceStmt          *sql.Stmt
 	setCostStmt                  *sql.Stmt
 	setDecisionStmt              *sql.Stmt
 	setFollowedStmt              *sql.Stmt
@@ -1460,6 +1523,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		hasOldTextStmt:               q.hasOldTextStmt,
 		hasPathStmt:                  q.hasPathStmt,
 		hasRequestStmt:               q.hasRequestStmt,
+		hasSharedSessionsStmt:        q.hasSharedSessionsStmt,
+		hasTextBeforeStmt:            q.hasTextBeforeStmt,
 		hereHasNameStmt:              q.hereHasNameStmt,
 		hideCommandsStmt:             q.hideCommandsStmt,
 		hideRepositoriesStmt:         q.hideRepositoriesStmt,
@@ -1489,10 +1554,12 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listListedStmt:               q.listListedStmt,
 		listModelsStmt:               q.listModelsStmt,
 		listNotableStepsStmt:         q.listNotableStepsStmt,
+		listRefusedCommandsStmt:      q.listRefusedCommandsStmt,
 		listRequestSpansStmt:         q.listRequestSpansStmt,
 		listRequestStartsStmt:        q.listRequestStartsStmt,
 		listRequestsStmt:             q.listRequestsStmt,
 		listRunsOfCommandStmt:        q.listRunsOfCommandStmt,
+		listRunsOfProgramStmt:        q.listRunsOfProgramStmt,
 		listSessionIDsStmt:           q.listSessionIDsStmt,
 		listSessionRequestTimesStmt:  q.listSessionRequestTimesStmt,
 		listSessionRowsStmt:          q.listSessionRowsStmt,
@@ -1504,6 +1571,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSubagentRowsStmt:         q.listSubagentRowsStmt,
 		listSubagentStartsStmt:       q.listSubagentStartsStmt,
 		listTypedRequestsStmt:        q.listTypedRequestsStmt,
+		listUsedExtensionsStmt:       q.listUsedExtensionsStmt,
 		listVersionsStmt:             q.listVersionsStmt,
 		listWrongOwnersStmt:          q.listWrongOwnersStmt,
 		longestCommandStmt:           q.longestCommandStmt,
@@ -1523,6 +1591,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		sameFirstMessageStmt:         q.sameFirstMessageStmt,
 		searchSessionStmt:            q.searchSessionStmt,
 		searchSessionsStmt:           q.searchSessionsStmt,
+		searchWordsStmt:              q.searchWordsStmt,
+		sessionOfSourceStmt:          q.sessionOfSourceStmt,
 		setCostStmt:                  q.setCostStmt,
 		setDecisionStmt:              q.setDecisionStmt,
 		setFollowedStmt:              q.setFollowedStmt,
