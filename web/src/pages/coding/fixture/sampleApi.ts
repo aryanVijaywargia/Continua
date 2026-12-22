@@ -27,7 +27,7 @@ import type {
 } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
 import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from './plans';
-import { findPlace } from '../session/FoundText';
+import { findPlace } from '../session/findPlace';
 import { writeDraft } from './drafts';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
