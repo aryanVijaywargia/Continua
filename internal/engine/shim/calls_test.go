@@ -542,6 +542,22 @@ func TestAnEqualCallBeforeTheAnswer(t *testing.T) {
 	}
 	const before = "This call did not run: when you made it, an equal call had no answer yet"
 
+	t.Run("the agent cancels the second call", func(t *testing.T) {
+		t.Parallel()
+		f, server, s, release := start(t)
+		s.call(1)
+		running(t, server, 1)
+		s.call(2)
+		s.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}`)
+		s.send(ping)
+		assert.Equal(t, doneLine(9), s.next())
+		time.Sleep(50 * time.Millisecond) // the wait of the second call ends in the background
+		close(release)
+		assert.Equal(t, doneLine(1), s.next())
+		assert.False(t, *requireSent[completeRequest](t, f, "complete", 1).Undelivered, "the first call has its answer")
+		s.call(3)
+		assert.Equal(t, doneLine(3), s.next(), "a call after the answer runs")
+	})
 	t.Run("the first call ends in time", func(t *testing.T) {
 		t.Parallel()
 		f, server, s, release := start(t)

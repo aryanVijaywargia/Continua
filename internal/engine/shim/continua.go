@@ -127,9 +127,10 @@ func retryable(err error) bool {
 		return true // continua is down, or the connection broke
 	}
 	switch answered.code {
-	case "executor_not_attached", "answer_unread", "engine_owned_elsewhere", "engine_schema_outdated":
+	case "executor_not_attached", "answer_unread", "executor_attached", "engine_owned_elsewhere", "engine_schema_outdated":
 		// Until continua sees the attachment, another session says whether the agent has its
-		// result, or the other continua process ends.
+		// result, or the other continua process ends. A continua before #738 answers
+		// executor_attached to a withdrawal, until it sees the end of the attachment.
 		return true
 	}
 	return answered.status >= http.StatusInternalServerError && answered.status != http.StatusNotImplemented

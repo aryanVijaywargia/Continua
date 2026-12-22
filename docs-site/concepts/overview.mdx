@@ -247,6 +247,8 @@ Some clients give an MCP server only a few variables of their environment, so se
 - **Two sessions of one agent.** While one session gets the recorded result of a write, an equal
   write of another session waits up to 5 seconds, until Continua knows whether the agent has the
   result. After that the agent gets an error and can make the call again.
+  When a session is killed before Continua knows, the next equal call gets the recorded result
+  again, with a note that it did not run.
 - **The end of the agent.** The calls that run are `in_doubt` at once, so the next agent on the
   same run does not repeat them. The command waits up to 30 seconds for their results and
   records them. It also withdraws the calls that have no answer from Continua yet. So when

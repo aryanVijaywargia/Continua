@@ -347,7 +347,9 @@ func begin(
 			}
 			b := newBeginning(tx, engine, &run, keyed, waited)
 			b.lost = lost
-			if answer, err = b.answer(ctx); err != nil || answer.Action != ActionReplay || !b.tellsRead(&answer.Step) {
+			answer, err = b.answer(ctx)
+			// A begin that comes again, maybe late, tells nothing new about what the agent has.
+			if err != nil || b.again || answer.Action != ActionReplay || !b.tellsRead(&answer.Step) {
 				return err
 			}
 			return tx.KeepUnreadAnswer(ctx, &answer.Step, c.ClientCallID)

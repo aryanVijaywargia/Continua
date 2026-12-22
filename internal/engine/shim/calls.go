@@ -183,6 +183,12 @@ func (s *shim) awaitEqual(c, first *call) {
 		case <-ctx.Done():
 		case <-s.attached.Done():
 		}
+		if c.waiting.Err() != nil {
+			// The agent cancelled this call, so the answer of first is the one that it wants.
+			s.drop(c)
+			c.stop()
+			return
+		}
 		reason := "This call did not run, because " + errAgentGone.Error() + "."
 		if s.attached.Err() == nil {
 			reason = first.denyEqual(s.cfg.FailOpen)
@@ -489,8 +495,12 @@ func (s *shim) notBegun(c *call, away bool, err error) {
 		s.refuse(c, "This call did not run, because "+s.client.cause(err)+".")
 	case unsure:
 		// An earlier pass can have made the call, and continua can have its result.
-		s.refuse(c, "This call was not sent to the MCP server, because "+s.client.cause(err)+
-			". Make sure that Continua runs (`continua serve`), and make the same call again: it gets the result if the call ran before.")
+		advice := ". Make sure that Continua runs (`continua serve`), and make the same call again"
+		if answered != nil {
+			advice = ". Make the same call again"
+		}
+		s.refuse(c, "This call was not sent to the MCP server, because "+s.client.cause(err)+advice+
+			": it gets the result if the call ran before.")
 	default:
 		advice := ". Start Continua with `continua serve` and call the tool again."
 		if !s.cfg.FailOpen {
@@ -544,19 +554,20 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 		s.drop(c)
 		return
 	}
+	var line []byte
 	if answer.Truncated != nil && *answer.Truncated {
-		s.refuse(c, "This call ran before, in this run or in the run that it replays, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
-		s.tellRead(c, recorded)
-		return
-	}
-	result := answer.Result
-	if answer.Reason != nil {
-		result = withNote(result, "Continua: "+*answer.Reason)
+		line = toolErrorLine(c.id, c.meta.ProtocolVersion, "This call ran before, in this run or in the run that it "+
+			"replays, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
+	} else {
+		result := answer.Result
+		if answer.Reason != nil {
+			result = withNote(result, "Continua: "+*answer.Reason)
+		}
+		line = resultLine(c.id, result)
 	}
 	// The next equal call waits until the agent got the result or lost it: a lost one goes
 	// back to continua for that call.
 	release := s.passes.hold(c.key)
-	line := resultLine(c.id, result)
 	c.ends(line, fromRecord)
 	repeated := c.wasRepeated()
 	s.free(c)

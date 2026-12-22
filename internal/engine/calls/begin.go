@@ -29,6 +29,8 @@ type beginning struct {
 	// lost is true after the wait for a session that is gone, and did not say whether the agent
 	// got its answer (unread).
 	lost bool
+	// again is true when the caller sent the begin before (repeated).
+	again bool
 	// diverged is true when the call missed the replay set of its run and runs anyway.
 	diverged bool
 }
@@ -123,6 +125,7 @@ func (b *beginning) repeated(ctx context.Context) (a Answer, found bool, err err
 		if !b.sameCall(&st) {
 			return Answer{}, false, b.reused()
 		}
+		b.again = true
 		a, err := known.answer(ctx, &st)
 		return a, true, err
 	}

@@ -345,6 +345,13 @@ func TestAnUnreadResultHoldsUpTheOtherSession(t *testing.T) {
 		{"the agent has it", func(_ *fixture, one *connection, call *calls.Call, answer *calls.Answer) {
 			one.got(call, answer)
 		}, calls.ActionExecute, 100 * time.Millisecond},
+		{"the agent has it, and the begin comes again late", func(f *fixture, one *connection, call *calls.Call, answer *calls.Answer) {
+			one.got(call, answer)
+			again, err := calls.Resolve(context.Background(), f.engine, one.project, call)
+			if err != nil || again.Action != calls.ActionReplay {
+				panic(fmt.Sprint(again.Action, err))
+			}
+		}, calls.ActionExecute, 100 * time.Millisecond},
 		{"the agent does not get it", func(_ *fixture, one *connection, call *calls.Call, answer *calls.Answer) {
 			one.end(call, answer, calls.Completion{Result: answer.Value, Undelivered: &undelivered})
 		}, calls.ActionReplay, 100 * time.Millisecond},

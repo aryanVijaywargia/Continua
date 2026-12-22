@@ -34,10 +34,11 @@ ATTACH_TIMEOUT = 45.0
 _FIRST_RETRY_DELAY = 0.05
 _MAX_RETRY_DELAY = 1.0
 
-# The refusals that end: the server sees the attachment, or the other process that
+# The refusals that end: the server sees the attachment or its end, or the other process that
 # owns the engine stops.
 _RETRYABLE_CODES = {
     "executor_not_attached",
+    "executor_attached",
     "engine_owned_elsewhere",
     "engine_schema_outdated",
 }
