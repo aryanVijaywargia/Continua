@@ -78,6 +78,18 @@ var negatives = []struct {
 	{"name with sk-", "sk-learn-is-a-python-library-name"},
 	{"numeric ids", `{"order_id":4532015112830366,"spanId":"4532015112830366","ids":[4532015112830366]}`},
 	{"numeric ids in text", "order_id=4532015112830366 \"span_id\": \"4532015112830366\""},
+	{"required fields", `{"required":["password","email"],"enum":["api_key","oauth2","token"]}`},
+	{"names of two keys", `["access_token","refresh_token"]`},
+	{"flags in a sentence", "Error: --password is required. Use --token or --api-key to sign in, --password-file /run/pw to read it"},
+	{"flags with variables", `run --password "$PASSWORD" --token $TOKEN --secret-name prod-db --api-key <your-key>`},
+	{"help of a command", "  --password string   password of the user"},
+	{"flags in JSON without a value", `["--password","--port","80"]`},
+	{"port of a container", "docker run --name mysql -p3306:3306 mysql -p"},
+	{"curl without a user", "curl -s https://a.dev:8080/x -H 'Accept: a:b'"},
+	{"key of a struct", "client := New(Options{APIKey: key}); const { api_key: key } = config"},
+	{"name of a tool", `{"name":"get_api_key","description":"Gets the key","value":"none"}`},
+	{"YAML key without a value", "secrets: |\nport: 1"},
+	{"encoded URL", "https://a.dev/?u=https%3A%2F%2Fb.dev%2Fkey%3A1"},
 	{"UUID of digits", "20945334-9714-4835-9186-123976611848"},
 	{"traceparent of digits", "00-047cbca448803e0e5ed829e045487911-3558174113473922-01"},
 }
@@ -189,6 +201,8 @@ func TestRedactTakesLinearTime(t *testing.T) {
 		{"token:~~~~~~~~~~~~~~~~~~~~~~~~"}, {"password "}, {`token:"token:\"token:\\\"`}, {`"secret":{"a":`}, {`token:["a",`}, {"secret:[[["},
 		{"cookie:"}, {"cookie:a="}, {"-----BEGIN A-----\n"}, {"eyJaaaaaaaa."}, {"http://a:"}, {"a@a.a."}, {"4111 "}, {"id=4111111111111111 "},
 		{"+1 2 3 "}, {"0.12345678"}, {`\n`}, {`\`}, {"token=a", "\v"}, {"token=a", "\u00a0"}, {`token="`, "\v"},
+		{"--password "}, {`--token "`, "\v"}, {"password: |\n  "}, {"password: |\n  a"}, {"password: |\n  ", " "}, {"token%3D"}, {"%22token%22%3A"},
+		{`["token","`}, {`name: token value: `}, {"curl "}, {"curl -u a:"}, {"mysql "}, {"mysql -p"}, {"mysql -", "\v"},
 	} {
 		part := shape[0] + shape[1]
 		var ratio float64

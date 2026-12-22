@@ -165,7 +165,9 @@ func (p *patterns) isCode(key, value string) bool {
 	// password: password, and the name of a variable, such as DB_PASSWORD or, for a token,
 	// maxTokens: a password can be SuperSecret.
 	isVariable := p.classOf(key) == tokenKey || strings.Contains(name, "_") && strings.ToUpper(name) == name
-	return normalKey(name) == normalKey(key) || isVariable && p.classOf(name) != plainKey
+	// api_key: key takes the variable key.
+	isLastWord := (name == "key" || name == "token") && strings.HasSuffix(normalKey(key), name)
+	return normalKey(name) == normalKey(key) || isLastWord || isVariable && p.classOf(name) != plainKey
 }
 
 // isIDKey reports whether key names an identifier, such as order_id.

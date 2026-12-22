@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -16,6 +17,8 @@ type pairs struct {
 	// wordEnd and listEnd are the ends of the last unquoted value and of the last object or
 	// array. A key inside one does not read it again, so the time stays linear.
 	wordEnd, listEnd int
+	// encodedAt is the next encoded & or quote after the last value that asked for it.
+	encodedAt int
 }
 
 // findPairs returns the positions of the secrets after a key in text, in order and apart.
@@ -27,9 +30,19 @@ func findPairs(p *patterns, text string) [][2]int {
 			break
 		}
 		key, sign := text[at+match[2]:at+match[3]], text[at+match[4]:at+match[5]]
+		if start := at + match[2]; start > 0 && text[start-1] == '%' {
+			key = key[min(len(key), 2):] // The end of %26, before a key in an encoded query.
+		}
 		at += match[1]
 		c := p.classOf(key)
 		if c == plainKey || sign == "::" {
+			continue
+		}
+		if start, end, ok := s.block(at); ok {
+			if p.isSecret(c, text[start:end]) {
+				s.found = append(s.found, [2]int{start, end})
+			}
+			at = end
 			continue
 		}
 		if sign != "=>" && s.opensList(at) {
@@ -39,6 +52,9 @@ func findPairs(p *patterns, text string) [][2]int {
 			continue
 		}
 		start, end, quoted := s.value(at)
+		if sign[0] == '%' {
+			end = s.encodedEnd(start, end)
+		}
 		at = start
 		if end < len(text) && text[end] == ' ' && p.startsRedacted(text[end+1:]) {
 			continue // The scheme of an Authorization header.
@@ -50,9 +66,14 @@ func findPairs(p *patterns, text string) [][2]int {
 		}
 	}
 	// A key inside a list finds its value for the second time.
-	slices.SortFunc(s.found, func(a, b [2]int) int { return a[0] - b[0] })
+	return apart(s.found)
+}
+
+// apart sorts found and removes each position that overlaps the one before it.
+func apart(found [][2]int) [][2]int {
+	slices.SortFunc(found, func(a, b [2]int) int { return a[0] - b[0] })
 	end := 0
-	return slices.DeleteFunc(s.found, func(at [2]int) bool {
+	return slices.DeleteFunc(found, func(at [2]int) bool {
 		if at[0] < end {
 			return true
 		}
@@ -60,6 +81,20 @@ func findPairs(p *patterns, text string) [][2]int {
 		return false
 	})
 }
+
+// encodedEnd returns where the value from start to end of a URL-encoded query ends: at a %26,
+// which is an encoded &, or at an encoded quote.
+func (s *pairs) encodedEnd(start, end int) int {
+	if start >= s.encodedAt {
+		s.encodedAt = len(s.text)
+		if at := encodedMark.FindStringIndex(s.text[start:]); at != nil {
+			s.encodedAt = start + at[0]
+		}
+	}
+	return min(end, s.encodedAt)
+}
+
+var encodedMark = regexp.MustCompile(`%2[267]`)
 
 // value returns the position of the value that starts at i, without its quotes.
 func (s *pairs) value(i int) (start, end int, quoted bool) {

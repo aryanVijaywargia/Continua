@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `continua mcp wrap --header` and `continua mcp add --header` expand only `${NAME}`. A bare `$NAME` is now literal text: write `${NAME}` for an environment variable (#585)
 
 ### Fixed
+- **Redact secrets and PII** also finds a secret in a YAML block, in a URL-encoded query, after a flag such as `--password` or `mysql -p`, in `curl -u user:password`, and in a header or variable that is stored as a name and a value or as a pair, in JSON, Python and YAML. Go and JavaScript code such as `APIKey: key` stays (#670)
 - On SQLite, saving traces no longer slows down with each batch on a new data file: the search index wrote and merged once for each new trace, and read all of its data for each merge (#826)
 - On SQLite, deleting a small project from a large data file no longer stops all other writes for seconds. On a file of 1,000,000 spans the longest wait fell from 2.5 s to under 0.1 s (#770)
 - A span or trace that costs less than $0.0000005 keeps its cost: Postgres stored it as 0, and SQLite rounded the total of the trace to 0 (#373)
