@@ -387,3 +387,15 @@ func TestSteps_TenThousand(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, detail.Requests, 100)
 }
+
+// A session is live while the agent adds records to it, whenever Continua read the file.
+func TestSessions_Live(t *testing.T) {
+	db := openTestDB(t)
+	store(t, db, mainFile("now"), &newHistory("/home/dev/shop", time.Now()).prompt("a").answer(1).Batch)
+	store(t, db, mainFile("before"), &newHistory("/home/dev/shop", time.Now().Add(-time.Hour)).prompt("b").answer(1).Batch)
+	page, err := db.Sessions(context.Background(), &SessionQuery{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	assert.True(t, page.Sessions[0].Live)
+	assert.False(t, page.Sessions[1].Live)
+}

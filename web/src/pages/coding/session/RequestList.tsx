@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { CodingRequest, CodingSession } from '../../../api/coding';
 import { formatDuration } from '../../../utils/format';
 import { FactLine } from '../parts';
@@ -20,6 +21,10 @@ export function RequestList({
   showInherited: boolean;
 }) {
   const shown = requests.filter((request) => showInherited || !request.inherited);
+  const selectedRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedId]);
   return (
     <nav aria-label="Requests">
       {continuedFrom ? (
@@ -39,6 +44,7 @@ export function RequestList({
         {shown.map((request) => (
           <li key={request.id}>
             <button
+              ref={request.id === selectedId ? selectedRef : undefined}
               type="button"
               aria-current={request.id === selectedId ? 'true' : undefined}
               onClick={() => onSelect(request.number)}

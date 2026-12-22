@@ -17,7 +17,7 @@ import (
 var ErrNotFound = errors.New("coding: not found")
 
 const (
-	// liveFor is how long a session counts as live after its history file changed.
+	// liveFor is how long a session counts as live after its last record.
 	liveFor = 2 * time.Minute
 	// longWait is when a command is a problem because it took so long. The view
 	// step_details has the same number.
@@ -219,7 +219,7 @@ func (db *DB) allSessions(ctx context.Context) ([]Session, error) {
 			Title: oneLine(rows[i].Title), Branch: deref(rows[i].Branch),
 			Repository: repositoryOf(deref(row.Repository), deref(rows[i].RepositoryName), deref(rows[i].RepositoryPath)),
 			StartedAt:  timeOf(deref(row.StartedAt)), LastActivity: timeOf(deref(row.LastActivityAt)),
-			Live:   now.Sub(timeOf(rows[i].ModifiedAt)) < liveFor,
+			Live:   now.Sub(timeOf(deref(row.LastActivityAt))) < liveFor,
 			Length: microseconds(row.LengthUs),
 			Tokens: agentlog.Tokens{
 				Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,

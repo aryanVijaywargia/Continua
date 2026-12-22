@@ -358,7 +358,6 @@ func (q *Queries) ListRequests(ctx context.Context, source int64) ([]ListRequest
 const listSessionRows = `-- name: ListSessionRows :many
 SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessions.file_name, sessions.repository, sessions.agent_version, sessions.first_unshared_at, sessions.last_message_at, sessions.shares_messages, sessions.started_at, sessions.last_activity_at, sessions.length_us, sessions.longest_command_us, sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens, sessions.request_count, sessions.step_count, sessions.unmarked_failures, sessions.blocked_calls, sessions.compactions, sessions.subagent_output_tokens, sessions.continued_from, sessions.inherited_steps,
        main.missing AS main_missing,
-       CAST(coalesce((SELECT max(sources.modified_at) FROM sources WHERE sources.session = sessions.id), 0) AS INTEGER) AS modified_at,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
        repositories.name AS repository_name,
        repositories.path AS repository_path,
@@ -381,7 +380,6 @@ ORDER BY sessions.last_activity_at DESC, sessions.public_id
 type ListSessionRowsRow struct {
 	Session        Session
 	MainMissing    *int64
-	ModifiedAt     int64
 	Subagents      int64
 	RepositoryName *string
 	RepositoryPath *string
@@ -428,7 +426,6 @@ func (q *Queries) ListSessionRows(ctx context.Context) ([]ListSessionRowsRow, er
 			&i.Session.ContinuedFrom,
 			&i.Session.InheritedSteps,
 			&i.MainMissing,
-			&i.ModifiedAt,
 			&i.Subagents,
 			&i.RepositoryName,
 			&i.RepositoryPath,

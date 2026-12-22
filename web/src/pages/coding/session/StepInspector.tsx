@@ -103,7 +103,8 @@ function StepBody({ session, step }: { session: CodingSession; step: CodingStep 
   const tokens = step.tokens;
   const facts: Array<readonly [string, ReactNode]> = [
     ['Started', <DateTime key="started" value={step.started_at} />],
-    ['Took', formatDuration(step.latency_ms)],
+    // The history has no start of an answer that came in one piece.
+    ...(step.latency_ms === 0 ? [] : [['Took', formatDuration(step.latency_ms)] as const]),
     ...(step.kind === 'TOOL' ? [['The log says', markText(step)] as const] : []),
     ...(step.model ? [['Model', step.model] as const] : []),
     ...(tokens && !step.counted_in

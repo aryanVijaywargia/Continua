@@ -3,7 +3,6 @@
 -- that the agent or the user gave, else the first prompt that no other session has.
 SELECT sqlc.embed(sessions),
        main.missing AS main_missing,
-       CAST(coalesce((SELECT max(sources.modified_at) FROM sources WHERE sources.session = sessions.id), 0) AS INTEGER) AS modified_at,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
        repositories.name AS repository_name,
        repositories.path AS repository_path,

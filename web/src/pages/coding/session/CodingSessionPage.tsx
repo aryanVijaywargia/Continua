@@ -207,6 +207,7 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
                 <SubagentSteps
                   key={subagent.id}
                   sessionId={session.id}
+                  folder={session.repository.path}
                   showAll={showAll}
                   subagent={subagent}
                   subagents={detail.subagents}
@@ -395,6 +396,7 @@ function RequestSteps({
         <StepLane
           key={request.id}
           sessionId={detail.session.id}
+          folder={detail.session.repository.path}
           lane={{ request_id: request.id }}
           startedAt={request.started_at}
           lengthMs={request.length_ms}

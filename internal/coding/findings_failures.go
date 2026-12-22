@@ -100,13 +100,12 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 		}
 	}
 	failedSessions := len(sessionsOf(before))
-	everywhere := g.workingSessions(&f)
+	usual, places := g.usual(key, &f)
 	best, bestSessions := "", 0
 	for _, command := range sortedKeys(worked) {
 		sessions := len(inSessions[command])
-		// Both shares are of sessions: those with the failure, and all of the group.
-		common := sessions*len(g.sessions) >= moreCommon*len(everywhere[command])*failedSessions
-		if sessions >= findingSessions && sessions*2 >= failedSessions && common && sessions > bestSessions {
+		more := sessions*places >= moreCommon*usual[command]*failedSessions
+		if sessions >= findingSessions && sessions*2 >= failedSessions && more && sessions > bestSessions {
 			best, bestSessions = command, sessions
 		}
 	}
@@ -138,19 +137,27 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	return f, true
 }
 
-// workingSessions returns the sessions in which each command worked before the change.
-func (g *group) workingSessions(f *Finding) map[string]map[*Session]bool {
-	sessions := map[string]map[*Session]bool{}
+// usual counts, before the change, how often each command worked within the next commands of
+// any other command, or of the start of a history file. Places that this failure is near do
+// not count, nor do those with no command after them.
+func (g *group) usual(key string, f *Finding) (worked map[string]int, places int) {
+	worked = map[string]int{}
 	for _, lane := range g.lanes {
-		for _, r := range lane {
-			if !r.worked() || r.normalized == "" || !f.counts(r.at) {
+		for i := range lane {
+			next := lane[i:min(i+soon, len(lane))]
+			around := lane[max(0, i-soon-1):min(i+soon, len(lane))]
+			if !f.counts(lane[i].at) || slices.ContainsFunc(around, func(r *run) bool { return r.failure() == key }) {
 				continue
 			}
-			if sessions[r.normalized] == nil {
-				sessions[r.normalized] = map[*Session]bool{}
+			places++
+			seen := map[string]bool{}
+			for _, r := range next {
+				if r.worked() && !seen[r.normalized] {
+					seen[r.normalized] = true
+					worked[r.normalized]++
+				}
 			}
-			sessions[r.normalized][r.session] = true
 		}
 	}
-	return sessions
+	return worked, places
 }

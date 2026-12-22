@@ -172,6 +172,18 @@ func TestFindings_WorkedInstead(t *testing.T) {
 	assert.Nil(t, cases[0].FeedsPipe)
 }
 
+// A failure that every session has is still one: what worked is rare after other commands.
+func TestFindings_WorkedInsteadInEverySession(t *testing.T) {
+	const worked = "pnpm --filter web check"
+	db := openTestDB(t)
+	var histories []*history
+	for i := range 6 {
+		histories = append(histories, failThen(9-i, missingScript, agentlog.Failed, worked, "ls", "pwd", "ls src", "make a", "make b", "make c", "ls"))
+	}
+	storeAll(t, db, histories...)
+	assert.Equal(t, worked, theFinding(t, db, FindingWorkedInstead).WorkedInstead.Worked)
+}
+
 // quietDays returns sessions that only look around.
 func quietDays() (histories []*history) {
 	for i := range 8 {
@@ -246,6 +258,15 @@ func TestFindings_RepeatedChain(t *testing.T) {
 	}, f.Repeated, "chains that overlap are one, and reading does not count")
 	assert.Equal(t, 3, f.Sessions)
 	assert.Empty(t, f.Change)
+}
+
+func TestFindings_RepeatedChainWithoutWhatFailed(t *testing.T) {
+	db := openTestDB(t)
+	for i := range 3 {
+		h := doing(9-i, "a", "make migrate").sh("pnpm run test:web", missingScript, agentlog.Failed).sh("make seed", "", agentlog.OK).sh("make serve", "", agentlog.OK)
+		store(t, db, mainFile(fmt.Sprintf("s%d", i)), &h.Batch)
+	}
+	assert.Equal(t, []string{"make migrate", "make seed", "make serve"}, theFinding(t, db, FindingRepeated).Repeated.Commands)
 }
 
 func TestFindings_RepeatedLongCommand(t *testing.T) {

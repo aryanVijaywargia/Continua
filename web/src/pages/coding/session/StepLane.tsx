@@ -12,6 +12,8 @@ import { MAIN_AGENT, type SessionView } from './selection';
 
 interface LaneProps {
   sessionId: string;
+  /** The folder of the repository, which the paths in it leave out. */
+  folder?: string;
   lane: { request_id: string } | { subagent_id: string };
   /** The time that the lane covers, for the bars at the right. */
   startedAt: string;
@@ -68,6 +70,9 @@ export function StepLane(props: LaneProps) {
       <ol className="m-0 list-none p-0">
         {foldSteps(steps).map((group) => {
           if (group.kind === 'step') return row(group.step);
+          if (group.kind === 'silent') {
+            return showAll || isSelected(group.step) ? row(group.step) : null;
+          }
           if (showAll) return group.steps.map(row);
           const id = group.steps[0].id;
           const open = openFolds.has(id) || group.steps.some(isSelected);
@@ -163,7 +168,7 @@ function StepRow({
         className={`${ROW} group scroll-mb-[70vh] scroll-mt-24 aria-[current]:bg-sel aria-[current]:shadow-[inset_3px_0_0_var(--mark)] lg:scroll-mb-24`}
       >
         <StartedAt laneStart={lane.startedAt} time={step.started_at} />
-        <StepText step={step} subagent={subagent} />
+        <StepText folder={lane.folder} step={step} subagent={subagent} />
         <span className="flex items-center gap-3">
           <StepResult step={step} />
           <StepTime laneMs={lane.lengthMs} laneStart={lane.startedAt} step={step} />
@@ -224,7 +229,15 @@ export function SubagentSteps({
   );
 }
 
-function StepText({ step, subagent }: { step: CodingStep; subagent?: CodingSubagent }) {
+function StepText({
+  folder,
+  step,
+  subagent,
+}: {
+  folder?: string;
+  step: CodingStep;
+  subagent?: CodingSubagent;
+}) {
   if (step.kind === 'LLM') {
     return <span className="truncate text-[13.5px] text-fg">{step.title ?? 'Answer'}</span>;
   }
@@ -235,11 +248,12 @@ function StepText({ step, subagent }: { step: CodingStep; subagent?: CodingSubag
       </span>
     );
   }
+  const inFolder = folder && step.title?.startsWith(`${folder}/`);
   return (
     <span className="flex min-w-0 items-baseline gap-2 font-mono text-xs">
       <span className="shrink-0 text-fg-3">{step.name}</span>
       <span className={`truncate ${subagent ? 'font-sans text-[13px]' : ''} text-fg`}>
-        {step.title}
+        {inFolder ? step.title?.slice(folder.length + 1) : step.title}
       </span>
     </span>
   );
@@ -282,7 +296,7 @@ function StepTime({
   return (
     <>
       <span className="w-[58px] text-right font-mono text-[11px] tabular-nums text-fg-2">
-        {step.latency_ms == null ? '' : formatDuration(step.latency_ms)}
+        {step.latency_ms ? formatDuration(step.latency_ms) : ''}
       </span>
       <span
         aria-hidden="true"

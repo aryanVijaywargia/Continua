@@ -55,13 +55,14 @@ func (g *group) repeated() []Finding {
 }
 
 // workLanes returns the commands that change something, one time for each row of equal ones.
-// A call that was blocked is not work.
+// A call that was blocked is not work, nor is one that failed for a known reason: a draft would
+// tell the agent to run it again.
 func (g *group) workLanes() [][]*run {
 	lanes := make([][]*run, 0, len(g.lanes))
 	for _, lane := range g.lanes {
 		var work []*run
 		for _, r := range lane {
-			if r.readsOnly || r.normalized == "" || r.blocked() {
+			if r.readsOnly || r.normalized == "" || r.blocked() || r.failure() != "" {
 				continue
 			}
 			if len(work) == 0 || work[len(work)-1].normalized != r.normalized {

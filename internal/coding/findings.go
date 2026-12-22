@@ -25,8 +25,8 @@ const (
 	findingDays     = 2
 	// soon is how many shell calls after a failure can have worked instead.
 	soon = 3
-	// moreCommon is how much more common a command has to be after the failure than in all
-	// sessions. A command that is common everywhere follows every failure.
+	// moreCommon is how much more common a command has to be soon after the failure than soon
+	// after anything else. A command that is common everywhere follows every failure.
 	moreCommon = 2
 	// comparedChecks is how many failed checks after the change a comparison needs, and
 	// comparedShare how far the understood parts of both sides can differ.

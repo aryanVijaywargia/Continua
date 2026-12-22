@@ -10,7 +10,7 @@ import type {
 import { AGENT_NAMES, factText, plural } from './words';
 
 /** Above this many failed checks, one square stands for several. */
-const MAX_SQUARES = 120;
+const MAX_SQUARES = 40;
 
 const FACT_TONES: Record<CodingFactKind, string> = {
   unmarked_failures: 'bg-err',
