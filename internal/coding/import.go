@@ -216,7 +216,7 @@ func (u *Update) Reset() error {
 	clear(u.messages)
 	u.source.ReadOffset, u.source.Repository, u.source.AgentVersion = 0, nil, nil
 	for _, remove := range []func(context.Context, int64) error{
-		u.q.DeleteSourceTexts, u.q.DeleteSourceCommands, u.q.DeleteSourceListed, u.q.DeleteSourceSteps, u.q.DeleteSourceRequests,
+		u.q.DeleteSourceTexts, u.q.DeleteSourceWorkElsewhere, u.q.DeleteSourceCommands, u.q.DeleteSourceListed, u.q.DeleteSourceSteps, u.q.DeleteSourceRequests,
 		u.q.DeleteSourceMessages, u.q.DeleteSourceUnknowns, u.q.DeleteSourceVersions, u.q.ClearSource,
 	} {
 		if err := remove(u.ctx, u.source.ID); err != nil {
@@ -302,6 +302,11 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 	}
 	for i := range batch.Commands {
 		if err := u.command(&batch.Commands[i], starts[batch.Commands[i].Seq]); err != nil {
+			return err
+		}
+	}
+	for _, at := range batch.Elsewhere {
+		if err := u.q.AddWorkElsewhere(u.ctx, codingsqlite.AddWorkElsewhereParams{Source: u.source.ID, At: at.UnixMicro()}); err != nil {
 			return err
 		}
 	}
@@ -560,8 +565,8 @@ func (u *Update) command(command *agentlog.Command, start time.Time) error {
 	row := codingsqlite.UpsertCommandParams{
 		Source: u.source.ID, Seq: command.Seq, ErrorClass: orNull(command.ErrorClass),
 		CheckTool: orNull(command.CheckTool), CheckVerdict: orNull(command.CheckVerdict), FeedsPipe: flag(command.FeedsPipe),
-		CheckByMain: flag(command.CheckByMain),
-		ReadsOnly:   flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
+		CheckByMain: flag(command.CheckByMain), RanNothing: flag(command.RanNothing),
+		ReadsOnly: flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
 	}
 	if command.ExitCode != nil {
 		code := int64(*command.ExitCode)

@@ -154,6 +154,8 @@ func (s *Session) Times(kind FactKind) int {
 		return 0
 	case kind == FailedAgain:
 		return int(s.row.FailedAgain)
+	case kind == SaidPassed:
+		return int(s.row.SaidWrongly)
 	case kind == UnmarkedFailures:
 		return int(s.row.UnmarkedFailures)
 	case kind == BlockedCalls:

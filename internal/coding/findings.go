@@ -191,6 +191,8 @@ type run struct {
 	checkByMain                                     bool
 	// extension is the skill or the MCP server of a call that failed, and "" for a command.
 	extension string
+	// said is what the last test run showed, for an answer that says that the tests pass.
+	said Shown
 	// bytes is the size of a large result.
 	bytes        int64
 	checkVersion int64
@@ -244,6 +246,8 @@ type group struct {
 	skills   []skillUse
 	// outputs has the calls with a large result, by what they called.
 	outputs map[string][]*run
+	// said has the answers that say that the tests pass.
+	said []*run
 	// compacted has when a session that filled its context again and again did it last.
 	compacted map[*Session]time.Time
 	answers   *answers
@@ -622,6 +626,7 @@ func (db *DB) groups(ctx context.Context, all []Session, said *answers) ([]*grou
 			g.compacted[sessions[row.Session]] = timeOf(row.At)
 		}
 	}
+	rows.addSaid(sessions, bySession)
 	return groups, nil
 }
 

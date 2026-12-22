@@ -20,6 +20,7 @@ describe('the made-up coding sessions', () => {
       new Set([
         'ended_failing',
         'failed_again',
+        'said_passed',
         'unmarked_failures',
         'long_wait',
         'blocked_calls',

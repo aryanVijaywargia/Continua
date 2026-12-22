@@ -45,13 +45,15 @@ ORDER BY sources.session, sources.subagent_id <> '', steps.name;
 -- files of one session have, only the one that counts.
 SELECT sources.session, sources.subagent_id, step_details.source, step_details.seq, step_details.request,
        step_details.kind, step_details.is_command, step_details.started_at, step_details.ended_at,
-       step_details.problem, step_details.title, step_details.counted_in, step_details.check_tool
+       step_details.problem, step_details.title, step_details.counted_in, step_details.check_tool, said_passed.shown
 FROM sources
 JOIN step_details ON step_details.source = sources.id
+LEFT JOIN said_passed ON said_passed.source = step_details.source AND said_passed.seq = step_details.seq
 LEFT JOIN sources AS owner ON owner.id = step_details.counted_in
 WHERE sources.session IN (sqlc.slice(sessions))
   AND (owner.id IS NULL OR owner.session <> sources.session)
-  AND (step_details.problem <> '' OR step_details.kind = 'COMPACTION')
+  AND (step_details.problem <> '' OR step_details.kind = 'COMPACTION'
+       OR (sources.session, step_details.source, step_details.seq) IN (SELECT id, said_wrongly_source, said_wrongly_seq FROM sessions WHERE said_wrongly > 0))
 ORDER BY step_details.started_at, step_details.source, step_details.seq;
 
 -- name: ListRequests :many

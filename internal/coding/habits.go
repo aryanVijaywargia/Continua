@@ -55,6 +55,7 @@ const (
 	HabitCompactions      HabitKind = "repeated_compactions"
 	HabitUnused           HabitKind = "unused_extension"
 	HabitFailingExtension HabitKind = "failing_extension"
+	HabitSaidPassed       HabitKind = "said_passed"
 )
 
 // Habit is something that came back and for which the histories have no better way, unlike a
@@ -84,6 +85,8 @@ type Habit struct {
 	Bytes               int64
 	FirstSeen, LastSeen time.Time
 	StillTrue           Truth
+	// Said is only there for HabitSaidPassed.
+	Said *Said
 	// Decision has no state while the user did not decide.
 	Decision Decision
 
@@ -257,6 +260,7 @@ func (all *rows) addOutputs(sessions map[int64]*Session, groups map[int64]*group
 func (g *group) habits(failures []Finding) []Habit {
 	habits := g.failingCommands(failures)
 	habits = append(habits, g.refusedCommands()...)
+	habits = append(habits, g.saidWrongly()...)
 	for _, key := range sortedKeys(g.outputs) {
 		cases := g.outputs[key]
 		if !cameBack(cases) || g.wasRefused(cases) { // Another way to read it is no advice then.

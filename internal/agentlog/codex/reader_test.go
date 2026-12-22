@@ -224,6 +224,20 @@ func TestReader_Prompts(t *testing.T) {
 	assert.Len(t, twice.Requests, 2, "the same words again")
 }
 
+// What the user ran in the prompt of Codex is in no step.
+func TestReader_Elsewhere(t *testing.T) {
+	t.Parallel()
+	for _, ran := range []string{
+		user(2, "<user_shell_command>\n<command>go test</command>\n</user_shell_command>"),
+		itemOf(2, `"type":"CommandExecution","id":"exec-1","source":"user_shell","command":["bash","-lc","go test"],"exit_code":0`),
+	} {
+		batch := readLines(t, mainFile, meta(""), user(1, "do it"), ran)
+		assert.Len(t, batch.Elsewhere, 1)
+		assert.Empty(t, batch.Steps)
+		assert.Len(t, batch.Requests, 1)
+	}
+}
+
 func TestReader_Tokens(t *testing.T) {
 	t.Parallel()
 	count := func(n, total, last int) string {

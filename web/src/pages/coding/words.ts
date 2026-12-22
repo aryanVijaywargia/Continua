@@ -60,6 +60,7 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 export const PROBLEM_FACTS = [
   'ended_failing',
   'failed_again',
+  'said_passed',
   'unmarked_failures',
   'blocked_calls',
 ] as const satisfies readonly CodingFactKind[];
@@ -89,6 +90,11 @@ export const PROBLEM_WORDS: Record<ProblemFact, { title: string; short: string; 
     short: 'kept running a command that failed',
     why: 'One command failed three times or more, and the agent changed no file between the tries. Each try costs time and tokens.',
   },
+  said_passed: {
+    title: 'Said that the tests pass, and no test run showed it',
+    short: 'said the tests pass without proof',
+    why: 'The agent ended with the words that the tests pass. The last test run before that had failed or had no test in it, or no test ran at all.',
+  },
   unmarked_failures: {
     title: 'A check failed, and the log did not say so',
     short: 'a check failed without a mark',
@@ -104,11 +110,18 @@ export const PROBLEM_WORDS: Record<ProblemFact, { title: string; short: string; 
 export const FACT_FILTERS: Record<CodingFactKind, string> = {
   ended_failing: 'Ended on a failed check',
   failed_again: 'Failed again and again',
+  said_passed: 'Said that tests pass',
   unmarked_failures: 'Failed without a mark',
   long_wait: 'Long wait',
   blocked_calls: 'Blocked calls',
   subagent_output: 'Mostly subagents',
   compacted: 'Compacted',
+};
+
+const LAST_TEST_RUN: Record<NonNullable<CodingFact['shown']>, string> = {
+  failed: 'the last run had failed',
+  no_tests: 'the last run had no test in it',
+  not_run: 'no test ran',
 };
 
 export function factText(fact: CodingFact): string {
@@ -118,6 +131,8 @@ export function factText(fact: CodingFact): string {
       return `The last run of ${fact.label ?? 'a check'} failed`;
     case 'failed_again':
       return `${fact.label ?? 'One command'} failed ${count} times`;
+    case 'said_passed':
+      return `Said that the tests pass, but ${LAST_TEST_RUN[fact.shown ?? 'failed']}`;
     case 'unmarked_failures':
       return `${plural(count, 'check')} failed without a mark`;
     case 'long_wait':

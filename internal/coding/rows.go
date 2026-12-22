@@ -23,6 +23,7 @@ type rows struct {
 	invoked     []codingsqlite.ListInvokedSkillsRow
 	outputs     []codingsqlite.ListLargeOutputsRow
 	compactions []codingsqlite.ListLastCompactionsRow
+	said        []codingsqlite.ListSaidRow
 	blocks      *blocks
 }
 
@@ -75,6 +76,13 @@ func (db *DB) readRows(ctx context.Context, sessions []int64) (*rows, error) {
 			return fmt.Errorf("read the compactions: %w", err)
 		}
 		return nil
+	})
+	reads.Go(func() (err error) {
+		r.said, err = inParts(ctx, "answers about tests", sessions, db.q.ListSaid)
+		slices.SortStableFunc(r.said, func(a, b codingsqlite.ListSaidRow) int {
+			return cmp.Or(cmp.Compare(a.At, b.At), cmp.Compare(a.Source, b.Source))
+		})
+		return err
 	})
 	return r, reads.Wait()
 }

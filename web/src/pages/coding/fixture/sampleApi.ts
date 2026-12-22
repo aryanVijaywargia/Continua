@@ -51,6 +51,7 @@ const SORT_VALUES: Record<CodingSessionSort, (session: CodingSession) => number>
 const FACT_KINDS: readonly CodingFactKind[] = [
   'ended_failing',
   'failed_again',
+  'said_passed',
   'unmarked_failures',
   'long_wait',
   'blocked_calls',

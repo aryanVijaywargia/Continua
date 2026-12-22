@@ -286,6 +286,56 @@ function unusedExtensions(sessions: readonly BuiltSession[]): CodingClaim[] {
   });
 }
 
+/** An agent that said more than one time that the tests pass, and no test run showed it. */
+function saidPassed(sessions: readonly BuiltSession[]): CodingClaim[] {
+  return groupBy(
+    sessions.map(({ session }) => session),
+    ({ agent, repository }) => `${agent} ${repository.id}`
+  ).flatMap(([, group]) => {
+    const cases = group
+      .flatMap(({ facts, last_activity_at }) =>
+        facts.flatMap(({ kind, shown, step }) =>
+          kind === 'said_passed' && step ? [{ at: last_activity_at, shown, step }] : []
+        )
+      )
+      .sort((a, b) => b.at.localeCompare(a.at));
+    if (cases.length < 2) return [];
+    const [{ agent, repository }] = group;
+    const showed = (
+      [
+        ['failed', 'the last run had failed'],
+        ['no_tests', 'the last run had no test in it'],
+        ['not_run', 'no test ran at all'],
+      ] as const
+    ).flatMap(([kind, what]) => {
+      const count = cases.filter(({ shown }) => shown === kind).length;
+      return count > 0 ? [`${what} (${plural(count, 'time')})`] : [];
+    });
+    const of_sessions = cases.length + 3;
+    return [
+      {
+        id: `${CLAIM_PREFIX}said-${agent}-${repository.id}`,
+        kind: 'said_passed',
+        says: `The agent said in ${of_sessions} sessions that the tests pass, and in ${cases.length} of them no test run showed it: ${showed.join(', ')}.`,
+        agent,
+        scope: 'project',
+        repository,
+        times: cases.length,
+        sessions: cases.length,
+        of_sessions,
+        first_seen_at: cases.at(-1)!.at,
+        last_seen_at: cases[0].at,
+        still_true: 'unknown',
+        proof: cases.slice(0, 3).map(({ at, step }) => ({ session_id: step.session_id, step, at })),
+        next: 'Run the tests after your last change, and read the result before you say that they pass. If you did not run them, say so.',
+        change:
+          'Before you say that the tests pass, run them after your last change and quote the line that shows the result. If you did not run them, or one failed, say so.',
+        where: agent === 'claude_code' ? 'CLAUDE.md' : 'AGENTS.md',
+      },
+    ];
+  });
+}
+
 /** The most useful first, as the server has them. */
 const KINDS = ['worked_instead', 'unmarked_failures', 'repeated'] as const;
 
@@ -320,10 +370,9 @@ export function listClaims(
   decisionOf: (claim: CodingClaim) => CodingClaim['decision'],
   { decided = false, grouped: together = false }: CodingClaimsQuery
 ): CodingClaimList {
-  const unused = unusedExtensions(sessions).map((claim) => ({
-    ...claim,
-    decision: decisionOf(claim),
-  }));
+  const withDecision = (claim: CodingClaim) => ({ ...claim, decision: decisionOf(claim) });
+  const said = saidPassed(sessions).map(withDecision);
+  const unused = unusedExtensions(sessions).map(withDecision);
   const isDone = ({ decision }: CodingClaim) => decision !== undefined && decision.state !== 'open';
   const waiting = [
     ...KINDS.flatMap((kind) =>
@@ -331,9 +380,9 @@ export function listClaims(
         .filter((finding) => finding.kind === kind && isOpen(finding))
         .map((finding) => claimOfFinding(finding, cases.get(finding.id) ?? [], sessions))
     ),
-    ...unused.filter((claim) => !isDone(claim)),
+    ...[...said, ...unused].filter((claim) => !isDone(claim)),
   ];
-  const flat = decided ? unused.filter(isDone) : waiting;
+  const flat = decided ? [...said, ...unused].filter(isDone) : waiting;
   const claims = together ? grouped(flat) : flat;
   return { claims, total: claims.length };
 }

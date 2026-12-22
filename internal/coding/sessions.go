@@ -36,23 +36,26 @@ const (
 	EndedFailing     FactKind = "ended_failing"
 	FailedAgain      FactKind = "failed_again"
 	UnmarkedFailures FactKind = "unmarked_failures"
+	SaidPassed       FactKind = "said_passed"
 	BlockedCalls     FactKind = "blocked_calls"
 	LongWait         FactKind = "long_wait"
 	SubagentOutput   FactKind = "subagent_output"
 	Compacted        FactKind = "compacted"
 )
 
-var factKinds = []FactKind{EndedFailing, FailedAgain, UnmarkedFailures, BlockedCalls, LongWait, SubagentOutput, Compacted}
+var factKinds = []FactKind{EndedFailing, FailedAgain, SaidPassed, UnmarkedFailures, BlockedCalls, LongWait, SubagentOutput, Compacted}
 
 // problemFacts are the facts that make a session one with a problem. The others are worth a
 // look, but nothing went wrong.
-var problemFacts = []FactKind{EndedFailing, FailedAgain, UnmarkedFailures, BlockedCalls}
+var problemFacts = []FactKind{EndedFailing, FailedAgain, SaidPassed, UnmarkedFailures, BlockedCalls}
 
 // Fact is something about a session, a request or a subagent that is worth a look.
 type Fact struct {
 	Kind FactKind
 	// Count is 0 for EndedFailing, LongWait and SubagentOutput.
 	Count int
+	// Shown is what the last test run before the step showed, for SaidPassed.
+	Shown Shown
 	// Duration is that of the longest command, for LongWait.
 	Duration time.Duration
 	// Label is the command, for LongWait and FailedAgain, and the name of the check, for
@@ -381,6 +384,8 @@ func (s *Session) has(kind FactKind) bool {
 		return s.row.FailedCheckSource != nil && !s.Live
 	case FailedAgain:
 		return s.row.FailedAgain > 0
+	case SaidPassed:
+		return s.row.SaidWrongly > 0
 	case UnmarkedFailures:
 		return s.row.UnmarkedFailures > 0
 	case LongWait:
@@ -433,6 +438,10 @@ type notableStep struct {
 	endedFailing string
 	// failedAgain is how often the command failed, for the first of the failures.
 	failedAgain int
+	// saidWrongly is how often the agent said without ground that the tests pass, for the first
+	// such answer.
+	saidWrongly int
+	shown       Shown
 	source      int64
 	request     int64
 }
@@ -452,6 +461,9 @@ func notableOf(row *codingsqlite.ListNotableStepsRow, session *Session) notableS
 	}
 	if isStep(session.row.FailedAgainSource, session.row.FailedAgainSeq) {
 		step.failedAgain = int(session.row.FailedAgain)
+	}
+	if isStep(session.row.SaidWronglySource, session.row.SaidWronglySeq) {
+		step.saidWrongly, step.shown = int(session.row.SaidWrongly), Shown(deref(row.Shown))
 	}
 	return step
 }
@@ -481,6 +493,10 @@ func factsOf(steps []notableStep, output, bySubagents int64) []Fact {
 		if step.failedAgain > 0 {
 			fact := add(FailedAgain, step)
 			fact.Count, fact.Label = step.failedAgain, step.title
+		}
+		if step.saidWrongly > 0 {
+			fact := add(SaidPassed, step)
+			fact.Count, fact.Shown = step.saidWrongly, step.shown
 		}
 		if step.isCommand && step.took >= longWait {
 			if fact := add(LongWait, step); step.took > fact.Duration {

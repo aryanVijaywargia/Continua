@@ -235,6 +235,9 @@ func (r *reader) user(rec *record, at time.Time) {
 	if rec.IsMeta && strings.HasPrefix(text, expansion) {
 		r.expanded(text)
 	}
+	if rec.IsCompactSummary && r.state.Request == nil || strings.HasPrefix(text, "<bash-input>") {
+		r.Part.Elsewhere = append(r.Part.Elsewhere, at)
+	}
 	if isResult || !isPrompt(rec) || rec.IsSidechain && !r.subagent {
 		return
 	}
@@ -551,6 +554,11 @@ func (r *reader) system(rec *record, at time.Time) {
 	if !systemSubtypes[rec.Subtype] {
 		r.Unknown(agentlog.Subtype, rec.Subtype)
 	}
+	for _, hook := range rec.HookInfos {
+		if testsByHook.MatchString(hook.Command) {
+			r.Part.Elsewhere = append(r.Part.Elsewhere, at)
+		}
+	}
 	if rec.Subtype != "compact_boundary" || rec.UUID == "" || r.Step(rec.UUID) != nil {
 		return
 	}
@@ -567,6 +575,10 @@ func (r *reader) attachment(rec *record) {
 	}
 	if !attachmentTypes[a.Type] {
 		r.Unknown(agentlog.Subtype, a.Type)
+	}
+	if strings.HasPrefix(a.Type, "hook_") && !slices.Contains([]string{"SessionStart", "UserPromptSubmit"}, a.HookEvent) && !r.state.Last.IsZero() &&
+		testsByHook.MatchString(strings.Join([]string{a.Command, a.Stdout, a.Stderr, string(a.Content)}, "\n")) {
+		r.Part.Elsewhere = append(r.Part.Elsewhere, r.state.Last)
 	}
 	switch a.Type {
 	case "hook_blocking_error":
@@ -598,6 +610,9 @@ func (r *reader) attachment(rec *record) {
 		}
 	}
 }
+
+// testsByHook is in a hook that can have run tests, or in what it says.
+var testsByHook = regexp.MustCompile(`(?i)(\b|_)(tests?|specs?|pytest|vitest|jest|pass(ed|es|ing)?|ok|check|verify)(\b|_)|[✓✔✅]`)
 
 // skillLine is a line that starts a skill. A description can have lists of its own, whose
 // items are private text and rarely one word.
