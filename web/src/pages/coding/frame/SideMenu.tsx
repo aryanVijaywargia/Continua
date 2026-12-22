@@ -52,7 +52,8 @@ export function SideMenu() {
         </Section>
       </nav>
       <ProjectPicker />
-      <div className="mt-auto flex flex-col gap-px border-t border-line pt-3">
+      {/* Stays in view below a long list of projects. */}
+      <div className="sticky bottom-0 mt-auto flex flex-col gap-px border-t border-line bg-rail pt-3 -mb-3 pb-3 min-[920px]:-bottom-3">
         <div className={ROW} title="Every step of a session, and its raw log">
           <span className="flex-1">Advanced view</span>
           <Switch label="Advanced view" on={advanced} onChange={setAdvanced} />

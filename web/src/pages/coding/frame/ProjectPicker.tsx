@@ -1,93 +1,127 @@
 import { useState } from 'react';
-import { Check } from 'lucide-react';
-import { useCodingFacets, useProjectCounts } from '../queries';
-import { Label } from '../kit';
+import { ChevronsUpDown, Folder, List, ListTree } from 'lucide-react';
+import { Waiting } from '../kit';
+import { ProjectIcon, ProjectName } from '../ProjectIcon';
+import { fullName, useProjectLook, useProjects } from '../projectLook';
+import { useScopeName } from '../useScopeName';
 import { useCodingView } from '../view';
+import { LatestSessions } from './LatestSessions';
+import { NotLoaded } from './NotLoaded';
+import { ProjectFolders } from './ProjectFolders';
+import { ProjectPopover } from './ProjectPopover';
+import { useKept } from './useKept';
 
-/** With more projects than this, the list scrolls and has a field to find one. */
-const MANY = 8;
+type Layout = 'projects' | 'latest';
+const isLayout = (value: unknown): value is Layout => value === 'projects' || value === 'latest';
+const isIds = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((id) => typeof id === 'string');
+const NO_PINS: string[] = [];
+/** The icons of more projects than this say nothing. */
+const ICONS = 3;
 
-/** The projects: tick some to combine them, or click a name to see only that one. */
+/** What every page is about: a button that chooses the projects, and their last sessions. */
 export function ProjectPicker() {
-  const { projects: chosen, query, setProjects } = useCodingView();
-  const known = useCodingFacets().data?.repositories ?? [];
-  const counts = useProjectCounts(query);
-  const [filter, setFilter] = useState('');
-  const all = known.map(({ value }) => value);
-  const isOn = (id: string) => chosen.length === 0 || chosen.includes(id);
-  /** All of them ticked, or none, is the same as no filter. */
-  const choose = (ids: readonly string[]) =>
-    setProjects(all.every((id) => ids.includes(id)) ? [] : ids);
-  const toggle = (id: string) =>
-    choose(isOn(id) ? all.filter((other) => other !== id && isOn(other)) : [...chosen, id]);
-  const showOnly = (id: string) => setProjects(chosen.length === 1 && chosen[0] === id ? [] : [id]);
+  const { projects: chosen, setProjects } = useCodingView();
+  const { isError, isFetching, projects: known, refetch } = useProjects();
+  const scopeName = useScopeName();
+  const lookOf = useProjectLook();
+  const [layout, setLayout] = useKept('localStorage', 'continua_coding_list', isLayout, 'projects');
+  const [pins, setPins] = useKept('localStorage', 'continua_coding_pins', isIds, NO_PINS);
+  const [isOpen, setIsOpen] = useState(false);
+  const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  const close = (backToButton: boolean) => {
+    setIsOpen(false);
+    if (backToButton) button?.focus();
+  };
 
+  if (!known) {
+    if (!isError) return <Waiting className="h-[30px] max-[919px]:h-10" />;
+    return <NotLoaded what="projects" onRetry={() => void refetch()} retrying={isFetching} />;
+  }
   if (known.length === 0) return null;
-  const text = filter.trim().toLowerCase();
-  const shown = known.filter(({ label, value }) => (label ?? value).toLowerCase().includes(text));
+
+  const isPinned = ({ id }: { id: string }) => pins.includes(id);
+  const projects = [...known.filter(isPinned), ...known.filter((project) => !isPinned(project))];
+  const picked = projects.filter(({ id }) => chosen.includes(id));
+  const [only] = picked;
+  const name = picked.length === 1 ? fullName(only) : scopeName;
+  /** All of them, one by one, is the same as no filter. */
+  const toggle = (id: string) => {
+    const next = chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id];
+    setProjects(known.every((project) => next.includes(project.id)) ? [] : next);
+  };
+  const other = layout === 'projects' ? 'latest' : 'projects';
+  const switchLabel = layout === 'projects' ? 'Show the latest sessions' : 'Group by project';
 
   return (
-    <div role="group" aria-label="Projects" className="flex flex-col gap-0.5">
-      <div className="flex h-7 items-center justify-between pl-2 pr-1">
-        <Label as="div">Projects</Label>
+    <div role="group" aria-label="Projects">
+      <div className="mb-1.5 flex items-center gap-0.5">
+        <button
+          ref={setButton}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={isOpen}
+          aria-label={`Projects: ${name}`}
+          onClick={() => setIsOpen(true)}
+          className="flex min-h-[30px] min-w-0 flex-1 items-center gap-[9px] rounded-[6px] border border-line bg-raised px-[7px] text-left font-medium text-fg hover:bg-hover aria-expanded:bg-hover max-[919px]:min-h-[40px]"
+        >
+          {picked.length === 0 ? (
+            <Folder aria-hidden="true" strokeWidth={1.75} className="h-4 w-4 shrink-0" />
+          ) : (
+            <span className="flex shrink-0">
+              {picked.slice(0, ICONS).map(({ id, name: ofIcon }) => (
+                <span
+                  key={id}
+                  className="flex rounded-[25%] bg-raised [&+&]:-ml-0.5 [&+&]:ring-2 [&+&]:ring-raised"
+                >
+                  <ProjectIcon name={ofIcon} tint={lookOf(id).tint} />
+                </span>
+              ))}
+            </span>
+          )}
+          {picked.length === 1 ? (
+            <ProjectName name={only.name} hint={only.hint} />
+          ) : (
+            <span className="truncate">{scopeName}</span>
+          )}
+          <ChevronsUpDown aria-hidden="true" className="ml-auto h-3.5 w-3.5 shrink-0 text-fg-3" />
+        </button>
         <button
           type="button"
-          aria-pressed={chosen.length === 0}
-          onClick={() => setProjects([])}
-          className="rounded-[6px] px-2 py-0.5 text-xs font-medium text-fg-3 hover:bg-hover hover:text-fg aria-pressed:text-fg max-md:py-2"
+          aria-label={switchLabel}
+          title={switchLabel}
+          onClick={() => setLayout(other)}
+          className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-hover hover:text-fg max-[919px]:h-10 max-[919px]:w-10"
         >
-          All
+          {layout === 'projects' ? (
+            <ListTree aria-hidden="true" strokeWidth={1.75} className="h-4 w-4" />
+          ) : (
+            <List aria-hidden="true" strokeWidth={1.75} className="h-4 w-4" />
+          )}
         </button>
       </div>
-      {known.length > MANY ? (
-        <input
-          type="search"
-          aria-label="Find a project"
-          placeholder="Find a project"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          className="mx-2 mb-1.5 rounded-[6px] border border-line bg-raised px-2 py-1 text-xs placeholder:text-fg-3"
+      {layout === 'projects' ? (
+        <ProjectFolders projects={projects} pins={pins} />
+      ) : (
+        <LatestSessions projects={projects} />
+      )}
+      {isOpen && button ? (
+        <ProjectPopover
+          anchor={button}
+          projects={projects}
+          chosen={chosen}
+          pins={pins}
+          onOnly={(id) => {
+            setProjects(id === undefined ? [] : [id]);
+            close(true);
+          }}
+          onToggle={toggle}
+          onPin={(id) =>
+            setPins(pins.includes(id) ? pins.filter((other) => other !== id) : [...pins, id])
+          }
+          onClose={close}
         />
       ) : null}
-      <ul className="m-0 max-h-[290px] list-none overflow-y-auto p-0">
-        {shown.map(({ label, value }) => {
-          const name = label ?? value;
-          return (
-            <li key={value} className="flex items-center gap-2 rounded-[6px] px-2 hover:bg-hover">
-              <label className="relative -m-1.5 inline-flex shrink-0 cursor-pointer p-1.5 max-md:-m-3 max-md:p-3">
-                <input
-                  type="checkbox"
-                  aria-label={`Include ${name}`}
-                  checked={isOn(value)}
-                  onChange={() => toggle(value)}
-                  className="h-3.5 w-3.5 cursor-pointer appearance-none rounded-[4px] border border-line-strong bg-raised checked:border-transparent checked:bg-bar"
-                />
-                <Check
-                  aria-hidden="true"
-                  strokeWidth={3}
-                  className={`pointer-events-none absolute left-[8px] top-[8px] h-2.5 w-2.5 text-fg max-md:left-[14px] max-md:top-[14px] ${isOn(value) ? '' : 'hidden'}`}
-                />
-              </label>
-              <button
-                type="button"
-                title={`Show only ${name}`}
-                onClick={() => showOnly(value)}
-                className={`min-h-[28px] min-w-0 flex-1 truncate text-left max-md:min-h-[40px] ${
-                  isOn(value) ? 'text-fg' : 'text-fg-3'
-                }`}
-              >
-                {name}
-              </button>
-              <span className="text-right text-xs tabular-nums text-fg-3">
-                {counts?.get(value) ?? (counts ? 0 : '')}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="m-0 px-2 pt-1.5 text-xs leading-[1.4] text-fg-3">
-        Tick boxes to combine projects. Click a name to see only that one.
-      </p>
     </div>
   );
 }

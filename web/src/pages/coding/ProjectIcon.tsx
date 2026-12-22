@@ -25,3 +25,15 @@ export function ProjectIcon({
     </span>
   );
 }
+
+/** The name of a project, with what tells it from another one of the same name. */
+export function ProjectName({ hint, name }: { hint?: string; name: string }) {
+  return (
+    <>
+      <span className="min-w-0 truncate">{name}</span>
+      {hint ? (
+        <span className="max-w-[45%] shrink-0 truncate text-xs font-normal text-fg-3">{hint}</span>
+      ) : null}
+    </>
+  );
+}

@@ -3,7 +3,8 @@ import type { CodingFact, CodingFinding } from '../../api/coding';
 import { findingFor } from './problemFinding';
 import { columnsOf } from './home/columns';
 import { differenceText } from './home/compare';
-import { factText, plainSentence, sentenceParts, serverName, toolName } from './words';
+import { projectHints } from './projectLook';
+import { factText, plainSentence, sentenceParts, serverName, shortAge, toolName } from './words';
 
 describe('a sentence of the server', () => {
   it('has its commands apart from the words', () => {
@@ -107,4 +108,33 @@ describe('the columns of all time', () => {
       columns.reduce((all, column) => all + column[key], 0);
     expect([sum('sessions'), sum('withProblems'), sum('tokens')]).toEqual([1, 1, 3]);
   });
+});
+
+describe('two projects of one name', () => {
+  const hintsOf = (...paths: Array<string | undefined>) => {
+    const hints = projectHints(paths.map((path, index) => ({ id: `${index}`, name: 'api', path })));
+    return paths.map((_, index) => hints.get(`${index}`));
+  };
+
+  it('have the folder above as a hint when it tells them apart', () => {
+    expect(hintsOf('~/work/api', '~/copies/api')).toEqual(['work', 'copies']);
+    expect(hintsOf('C:\\work\\api', 'C:\\old\\api')).toEqual(['work', 'old']);
+    expect(hintsOf('~/a/src/api', '~/b/src/api', '~/work/api')).toEqual([
+      undefined,
+      undefined,
+      'work',
+    ]);
+  });
+
+  it('have no hint when a folder is not known, and neither has a name of its own', () => {
+    expect(hintsOf('~/work/api', undefined)).toEqual([undefined, undefined]);
+    expect(hintsOf('~/work/api')).toEqual([undefined]);
+  });
+});
+
+it('says how long ago in a few letters', () => {
+  const now = new Date('2026-12-15T12:00:00Z');
+  const ages = ['2026-12-15T11:59:40Z', '2026-12-15T11:36:00Z', '2026-12-15T09:00:00Z'];
+  expect(ages.map((time) => shortAge(time, now))).toEqual(['now', '24m', '3h']);
+  expect(shortAge('2026-12-10T11:00:00Z', now)).toBe('5d');
 });

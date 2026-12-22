@@ -1,0 +1,235 @@
+import { useMemo, useState } from 'react';
+import { ChevronRight, ListFilter, Pin, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import type { CodingLatestSessions } from '../../../api/coding';
+import { useLatestSessions } from '../activity';
+import { ProjectIcon, ProjectName } from '../ProjectIcon';
+import { fullName, isUnused, UNUSED_DAYS, useProjectLook, type Project } from '../projectLook';
+import { useCodingView } from '../view';
+import { PATHS, plural, problemOf, whenInSentence } from '../words';
+import { NotLoaded } from './NotLoaded';
+import { RedDot, SessionLink } from './SessionLink';
+import { useKept } from './useKept';
+
+const FEW = 3;
+/** The most that the server gives. */
+const MANY = 10;
+const SLIM =
+  'flex min-h-[28px] items-center gap-[7px] !pl-8 text-[12.5px] text-fg-2 hover:text-fg max-[919px]:min-h-[40px]';
+const MORE =
+  'min-h-[28px] rounded-[6px] px-2 text-left text-xs text-fg-3 hover:bg-hover hover:text-fg max-[919px]:min-h-[40px]';
+/** Gives its place to the button of the line while the mouse is there. */
+const GIVES_WAY =
+  '[@media(hover:hover)]:group-hover/line:opacity-0 group-has-[[data-only]:focus-visible]/line:opacity-0';
+
+type Folds = Record<string, boolean>;
+const isFolds = (value: unknown): value is Folds =>
+  typeof value === 'object' &&
+  value !== null &&
+  Object.values(value).every((isOpen) => typeof isOpen === 'boolean');
+const NO_FOLDS: Folds = {};
+
+/** Each project with its last sessions in the chosen time. */
+export function ProjectFolders({
+  pins,
+  projects,
+}: {
+  pins: readonly string[];
+  /** In the order of the list. */
+  projects: readonly Project[];
+}) {
+  const { projects: chosen, query } = useCodingView();
+  const [folds, setFolds] = useKept('sessionStorage', 'continua_coding_folds', isFolds, NO_FOLDS);
+  const [wide, setWide] = useState<readonly string[]>([]);
+  const [showsUnused, setShowsUnused] = useState(false);
+  // Only the project that was the first one starts open. The next one does not open by itself.
+  const [start] = useState(projects[0].id);
+  // For all projects, so that another choice of them shows at once.
+  const { agent, from } = query;
+  const filter = useMemo(
+    () => ({ ...(agent ? { agent } : {}), ...(from ? { from } : {}) }),
+    [agent, from]
+  );
+  const latest = useLatestSessions(filter, wide.length > 0 ? MANY : FEW);
+  const now = new Date(latest.dataUpdatedAt);
+
+  const listed = projects.filter(({ id }) => chosen.length === 0 || chosen.includes(id));
+  const isAside = ({ id, lastUsed }: Project) =>
+    isUnused(lastUsed) && !pins.includes(id) && !chosen.includes(id);
+  const unused = listed.filter(isAside);
+
+  const folder = (project: Project) => {
+    const { id } = project;
+    const isOpen = folds[id] ?? (id === start || chosen.includes(id));
+    const isWide = wide.includes(id);
+    return (
+      <Folder
+        key={id}
+        project={project}
+        pinned={pins.includes(id)}
+        now={now}
+        // `null` for no session in the chosen time, and nothing while nobody knows.
+        latest={
+          latest.data &&
+          (latest.data.projects.find(({ repository }) => repository.id === id) ?? null)
+        }
+        waiting={latest.isPending}
+        isOpen={isOpen}
+        onOpen={() => setFolds({ ...folds, [id]: !isOpen })}
+        isWide={isWide}
+        onWide={() => setWide(isWide ? wide.filter((other) => other !== id) : [...wide, id])}
+      />
+    );
+  };
+
+  return (
+    <>
+      {latest.isError && !latest.data ? (
+        <NotLoaded
+          what="sessions"
+          onRetry={() => void latest.refetch()}
+          retrying={latest.isFetching}
+        />
+      ) : null}
+      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+        {listed.filter((project) => !isAside(project)).map(folder)}
+      </ul>
+      {unused.length > 0 ? (
+        <>
+          <button
+            type="button"
+            aria-expanded={showsUnused}
+            onClick={() => setShowsUnused(!showsUnused)}
+            className={`mt-1 flex w-full items-center justify-between ${MORE}`}
+          >
+            {unused.length} not used for {UNUSED_DAYS} days
+            <Chevron isOpen={showsUnused} />
+          </button>
+          {showsUnused ? (
+            <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">{unused.map(folder)}</ul>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+const Chevron = ({ isOpen }: { isOpen: boolean }) => (
+  <ChevronRight
+    aria-hidden="true"
+    className={`h-3 w-3 shrink-0 text-fg-3 transition-transform ${isOpen ? 'rotate-90' : ''}`}
+  />
+);
+
+function Folder({
+  isOpen,
+  isWide,
+  latest,
+  now,
+  onOpen,
+  onWide,
+  pinned,
+  project,
+  waiting,
+}: {
+  isOpen: boolean;
+  isWide: boolean;
+  latest: CodingLatestSessions['projects'][number] | null | undefined;
+  now: Date;
+  onOpen: () => void;
+  onWide: () => void;
+  pinned: boolean;
+  project: Project;
+  waiting: boolean;
+}) {
+  const { projects: chosen, setProjects } = useCodingView();
+  const { tint } = useProjectLook()(project.id);
+  const { hint, id, lastUsed, name, path } = project;
+  const sessions = latest?.sessions ?? [];
+  const total = latest?.total ?? 0;
+  const isOnly = chosen.length === 1 && chosen[0] === id;
+  const onlyLabel = isOnly ? 'Show all projects' : `Show only ${fullName(project)}`;
+  const showOnly = () => setProjects([id]);
+
+  return (
+    <li>
+      <div className="group/line relative flex items-center rounded-[6px] hover:bg-hover">
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          title={`${path ? `${path}\n` : ''}Last used ${whenInSentence(lastUsed)}`}
+          onClick={onOpen}
+          className="flex min-h-[32px] min-w-0 flex-1 items-center gap-2 rounded-[6px] px-2 text-left font-medium text-fg max-[919px]:min-h-[40px]"
+        >
+          <ProjectIcon name={name} tint={tint} />
+          <ProjectName name={name} hint={hint} />
+          <span className="flex-1" />
+          {pinned ? (
+            <Pin
+              role="img"
+              aria-label="pinned"
+              className={`h-[11px] w-[11px] shrink-0 text-fg-3 ${GIVES_WAY}`}
+            />
+          ) : null}
+          {!isOpen && sessions[0] && problemOf(sessions[0]) ? (
+            <RedDot label="the last session had a problem" className={GIVES_WAY} />
+          ) : null}
+          {!isOpen && total > 0 ? (
+            <span className={`shrink-0 text-xs font-normal tabular-nums text-fg-3 ${GIVES_WAY}`}>
+              {total.toLocaleString('en-US')}
+              <span className="sr-only"> {total === 1 ? 'session' : 'sessions'}</span>
+            </span>
+          ) : null}
+          <Chevron isOpen={isOpen} />
+        </button>
+        <button
+          type="button"
+          data-only=""
+          aria-label={onlyLabel}
+          title={onlyLabel}
+          onClick={isOnly ? () => setProjects([]) : showOnly}
+          className="inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-sel hover:text-fg max-[919px]:h-10 max-[919px]:w-10 [@media(hover:hover)]:absolute [@media(hover:hover)]:right-6 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-hover/line:opacity-100"
+        >
+          {isOnly ? (
+            <X aria-hidden="true" className="h-3.5 w-3.5" />
+          ) : (
+            <ListFilter aria-hidden="true" className="h-3.5 w-3.5" />
+          )}
+        </button>
+      </div>
+      {isOpen && waiting ? (
+        <div aria-hidden="true" className="h-[84px] max-[919px]:h-[120px]" />
+      ) : null}
+      {isOpen && latest === null ? (
+        <p className="m-0 pb-1.5 pl-8 pt-1 text-xs text-fg-3">No sessions in this time</p>
+      ) : null}
+      {isOpen && latest ? (
+        <>
+          <ul aria-label={`Sessions of ${fullName(project)}`} className="m-0 list-none p-0">
+            {sessions.slice(0, isWide ? MANY : FEW).map((session) => (
+              <li key={session.id}>
+                <SessionLink session={session} now={now} className={SLIM} />
+              </li>
+            ))}
+          </ul>
+          {total > FEW ? (
+            <div className="flex items-center justify-between pl-6">
+              {isWide && total > MANY ? (
+                <Link
+                  to={PATHS.sessions}
+                  onClick={showOnly}
+                  className={`inline-flex items-center ${MORE}`}
+                >
+                  All {plural(total, 'session')}
+                </Link>
+              ) : null}
+              <button type="button" aria-expanded={isWide} onClick={onWide} className={MORE}>
+                {isWide ? 'Show less' : `Show ${Math.min(MANY, total) - FEW} more`}
+              </button>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </li>
+  );
+}

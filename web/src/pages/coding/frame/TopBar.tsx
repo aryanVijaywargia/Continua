@@ -3,8 +3,8 @@ import { X } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import type { CodingAgentId } from '../../../api/coding';
 import { Segmented } from '../kit';
-import { ProjectIcon } from '../ProjectIcon';
-import { useProjectLook } from '../projectLook';
+import { ProjectIcon, ProjectName } from '../ProjectIcon';
+import { fullName, useProjectLook, useProjects } from '../projectLook';
 import { useCodingFacets } from '../queries';
 import { useScopeName } from '../useScopeName';
 import { PERIODS, useCodingView } from '../view';
@@ -68,22 +68,22 @@ function Projects() {
   const { projects, setProjects } = useCodingView();
   const scopeName = useScopeName();
   const lookOf = useProjectLook();
-  const known = useCodingFacets().data?.repositories ?? [];
+  const known = useProjects().projects;
   if (projects.length === 0 || projects.length > NAMED) {
     return <span className="text-xs text-fg-3">{scopeName}</span>;
   }
   return projects.map((id) => {
-    const name = known.find(({ value }) => value === id)?.label ?? '1 project';
+    const { hint, name } = known?.find((project) => project.id === id) ?? { name: '1 project' };
     return (
       <button
         key={id}
         type="button"
-        aria-label={`Leave out ${name}`}
+        aria-label={`Leave out ${fullName({ hint, name })}`}
         onClick={() => setProjects(projects.filter((other) => other !== id))}
         className="inline-flex min-h-[28px] min-w-0 items-center gap-1.5 rounded-[6px] bg-sel px-2 text-xs font-medium text-fg hover:bg-bar max-md:min-h-[40px]"
       >
         <ProjectIcon name={name} size={14} tint={lookOf(id).tint} />
-        <span className="truncate">{name}</span>
+        <ProjectName name={name} hint={hint} />
         <X aria-hidden="true" className="h-3 w-3 shrink-0 text-fg-3" />
       </button>
     );

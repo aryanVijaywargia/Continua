@@ -30,7 +30,7 @@ import { TopBar } from './TopBar';
 
 const WIDE = '(min-width: 920px)';
 const RAIL =
-  'border-line bg-rail px-2.5 py-3 min-[920px]:sticky min-[920px]:top-0 min-[920px]:flex min-[920px]:h-screen min-[920px]:w-[248px] min-[920px]:shrink-0 min-[920px]:flex-col min-[920px]:gap-3 min-[920px]:overflow-y-auto max-[919px]:border-b min-[920px]:border-r';
+  'border-line bg-rail px-2.5 py-3 min-[920px]:sticky min-[920px]:top-0 min-[920px]:flex min-[920px]:h-screen min-[920px]:w-[248px] min-[920px]:shrink-0 min-[920px]:flex-col min-[920px]:gap-3 min-[920px]:overflow-y-auto min-[920px]:[scroll-padding-bottom:150px] max-[919px]:border-b min-[920px]:border-r';
 const RAIL_HEAD = 'flex h-8 items-center gap-1 pl-2 max-[919px]:h-10';
 /** As high as the bar with one line, so that nothing moves when it comes. */
 const BAR = 'min-h-[53px] border-b border-line bg-ground';

@@ -88,18 +88,6 @@ export function useCodingFacets() {
   });
 }
 
-/** How many sessions each project has in the chosen time, also the projects that are not chosen. */
-export function useProjectCounts({ agent, from }: CodingFilter) {
-  const api = useCodingApi();
-  const query = { ...(agent ? { agent } : {}), ...(from ? { from } : {}) };
-  const { data } = useQuery({
-    queryKey: [...CODING_KEY, 'facets', query],
-    queryFn: async () => (await api.listSessions({ ...query, limit: 1 })).facets,
-    refetchInterval: LIST_POLL_MS,
-  });
-  return data && new Map(data.repositories.map(({ count, value }) => [value, count]));
-}
-
 export function useCodingOverview(query: CodingFilter) {
   const api = useCodingApi();
   return useQuery({
