@@ -1,6 +1,6 @@
 /** The data of the charts. */
 
-import { hashKey, useQuery } from '@tanstack/react-query';
+import { hashKey, keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { CodingActivitySplit, CodingActivityStep, CodingFilter } from '../../api/coding';
 import { useCodingApi } from './CodingApiContext';
 import { CODING_KEY, LIST_POLL_MS } from './queries';

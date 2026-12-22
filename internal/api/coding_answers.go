@@ -113,6 +113,18 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 		return CodingProblemCount{Kind: CodingFactKind(problem.Kind), Sessions: problem.Sessions, Times: problem.Times}
 	})
 	mapped.Spent.Tokens, mapped.Spent.SessionsWithoutTokens = codingTokens(overview.Total.Tokens), overview.WithoutTokens
+	spentOn := func(spent coding.SpentOn) CodingSpentOn {
+		part := CodingSpentOn{Tokens: spent.Tokens}
+		if spent.Nanos != 0 || spent.Tokens == 0 && overview.Total.Spent.Nanos != 0 {
+			usd := float64(spent.Nanos) / 1e9
+			part.Usd = &usd
+		}
+		return part
+	}
+	mapped.Spent.ByPurpose = mapAll(answers.Purposes(&overview.For), func(purpose *answers.Purpose) CodingPurposePart {
+		return CodingPurposePart{Purpose: CodingPurposePartPurpose(purpose.Name), Spent: spentOn(purpose.SpentOn)}
+	})
+	mapped.Spent.LongConversations = spentOn(overview.For.Long)
 	if overview.Previous != nil {
 		past := overview.Previous
 		previous := codingTotals(&past.Totals)

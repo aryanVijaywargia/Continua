@@ -831,12 +831,12 @@ func TestFindings_AreKept(t *testing.T) {
 	storeAll(t, db, day(9, "a").sh("go test ./... | tail", failOutput, agentlog.OK),
 		day(8, "b").sh("go test ./... | tail", failOutput, agentlog.OK).sh("ls", "", agentlog.OK))
 	assert.Empty(t, findingsOf(t, db, FindingUnmarked))
-	settings, err := db.Settings(context.Background())
+	settings, err := db.textState(context.Background())
 	require.NoError(t, err)
 	_, kept, _ := db.found.get(settings)
 	assert.True(t, kept)
 	hidden := settings
-	hidden.HideText = true
+	hidden.settings.HideText = true
 	_, kept, _ = db.found.get(hidden)
 	assert.False(t, kept, "another process can have hidden the text")
 

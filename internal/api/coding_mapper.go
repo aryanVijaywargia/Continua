@@ -129,7 +129,7 @@ func codingMatch(match *coding.Match) CodingMatch {
 		mapped.Step = codingStepRef(match.Step)
 	}
 	if match.Kind == agentlog.Answer && match.Role == agentlog.Output {
-		mapped.In = Answer
+		mapped.In = CodingMatchInAnswer
 	}
 	return mapped
 }

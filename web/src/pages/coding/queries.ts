@@ -47,7 +47,7 @@ export function useCodingStatus(pollMs: number | false = false) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'status'],
-    queryFn: () => api.getStatus(),
+    queryFn: ({ signal }) => api.getStatus(signal),
     refetchInterval: (query) => (query.state.data?.state === 'importing' ? IMPORT_POLL_MS : pollMs),
   });
 }
@@ -82,7 +82,7 @@ export function useCodingFacets() {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'facets'],
-    queryFn: async () => (await api.listSessions({ limit: 1 })).facets,
+    queryFn: async ({ signal }) => (await api.listSessions({ limit: 1 }, signal)).facets,
     staleTime: FRESH_MS,
     refetchInterval: LIST_POLL_MS,
   });
@@ -92,7 +92,7 @@ export function useCodingOverview(query: CodingFilter) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'overview', query],
-    queryFn: () => api.getOverview(query),
+    queryFn: ({ signal }) => api.getOverview(query, signal),
     staleTime: FRESH_MS,
     refetchInterval: LIST_POLL_MS,
   });
@@ -103,15 +103,15 @@ export function useSomeCodingSessions(query: CodingSessionsQuery, enabled = true
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'some-sessions', query],
-    queryFn: () => api.listSessions(query),
+    queryFn: ({ signal }) => api.listSessions(query, signal),
     enabled,
     refetchInterval: LIST_POLL_MS,
   });
 }
 
-/** The list is from before the last things that the agents did until the server says otherwise. */
-const whileOutdated = ({ state }: { state: { data?: { outdated: boolean } } }) =>
-  state.data?.outdated ? SEARCH_POLL_MS : false;
+/** An outdated list is from before the last things that the agents did, and the new one comes soon. */
+const searchPoll = ({ state }: { state: { data?: { outdated: boolean } } }) =>
+  state.data?.outdated ? SEARCH_POLL_MS : LIST_POLL_MS;
 
 /** The most that the server gives. */
 const CLAIMS = 200;
@@ -124,9 +124,10 @@ export function useCodingClaims(query: CodingFilter, decided = false) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'claims', query, decided],
-    queryFn: () => api.listClaims({ ...query, grouped: true, decided, limit: CLAIMS }),
+    queryFn: ({ signal }) =>
+      api.listClaims({ ...query, grouped: true, decided, limit: CLAIMS }, signal),
     staleTime: FRESH_MS,
-    refetchInterval: whileOutdated,
+    refetchInterval: searchPoll,
   });
 }
 
@@ -134,7 +135,7 @@ export function useCodingSession(id: string) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'session', id],
-    queryFn: () => api.getSession(id),
+    queryFn: ({ signal }) => api.getSession(id, signal),
     refetchInterval: ({ state }) => (state.data?.session.live ? LIVE_POLL_MS : LIST_POLL_MS),
   });
 }
@@ -179,12 +180,8 @@ export function useCodingSteps(
   }, [client, lane, sessionId, state]);
   return useInfiniteQuery({
     queryKey,
-    queryFn: ({ pageParam }) =>
-      api.listSteps(sessionId, {
-        ...lane,
-        after: pageParam,
-        limit: STEP_PAGE_SIZE,
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      api.listSteps(sessionId, { ...lane, after: pageParam, limit: STEP_PAGE_SIZE }, signal),
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_after,
   });
@@ -195,7 +192,7 @@ export function useCodingStepText({ ended_at, has_output, id }: CodingStep) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'step-text', id, ended_at, has_output],
-    queryFn: () => api.getStepText(id),
+    queryFn: ({ signal }) => api.getStepText(id, signal),
     // The same step, because the inspector starts anew for another one.
     placeholderData: keepPreviousData,
   });
@@ -205,7 +202,7 @@ export function useCodingRequestText(requestId: string, enabled: boolean) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'request-text', requestId],
-    queryFn: () => api.getRequestText(requestId),
+    queryFn: ({ signal }) => api.getRequestText(requestId, signal),
     enabled,
   });
 }
@@ -214,9 +211,9 @@ export function useCodingFindings(query: CodingFilter = {}) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'findings', query],
-    queryFn: () => api.listFindings(query),
+    queryFn: ({ signal }) => api.listFindings(query, signal),
     staleTime: FRESH_MS,
-    refetchInterval: whileOutdated,
+    refetchInterval: searchPoll,
   });
 }
 
@@ -224,7 +221,7 @@ export function useCodingFinding(id: string) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'finding', id],
-    queryFn: () => api.getFinding(id, { limit: FINDING_CASES }),
+    queryFn: ({ signal }) => api.getFinding(id, { limit: FINDING_CASES }, signal),
   });
 }
 
@@ -233,7 +230,7 @@ export function useCodingDraft(findingId: string, kind: CodingDraftKind) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'draft', findingId, kind],
-    queryFn: () => api.getDraft(findingId, kind),
+    queryFn: ({ signal }) => api.getDraft(findingId, kind, signal),
     staleTime: Infinity,
   });
 }
@@ -257,7 +254,7 @@ export function useCodingExtensions(query: CodingFilter) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'extensions', query],
-    queryFn: () => api.listExtensions(query),
+    queryFn: ({ signal }) => api.listExtensions(query, signal),
     staleTime: FRESH_MS,
   });
 }
@@ -266,7 +263,7 @@ export function useCodingHealth() {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'health'],
-    queryFn: () => api.getHealth(),
+    queryFn: ({ signal }) => api.getHealth(signal),
     refetchInterval: LIST_POLL_MS,
   });
 }

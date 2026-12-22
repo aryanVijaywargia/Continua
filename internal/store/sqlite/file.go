@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -66,12 +67,15 @@ type Component struct {
 	Prepare func(ctx context.Context, write *sql.DB) (io.Closer, error)
 	// MapReads is for a file whose reads go through very many pages: each page that is not in the
 	// small cache of a connection takes a system call, and on a busy computer those take most of the
-	// time. The map counts as memory of the process, but the system can take it back at any time.
+	// time. The map counts as memory of the process, but the system can take it back at any time. When
+	// another program shortens the file meanwhile, a read of the map ends the process: nothing may do
+	// that with an open database. Windows does not map: it can't shorten a mapped file, so Rebuild
+	// would leave what it removes.
 	MapReads bool
 }
 
 func (c *Component) readPragmas() string {
-	if c.MapReads {
+	if c.MapReads && runtime.GOOS != "windows" {
 		return readPragmas + mapPragma
 	}
 	return readPragmas

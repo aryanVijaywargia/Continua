@@ -56,6 +56,9 @@ const (
 	HabitUnused           HabitKind = "unused_extension"
 	HabitFailingExtension HabitKind = "failing_extension"
 	HabitSaidPassed       HabitKind = "said_passed"
+	HabitLongSessions     HabitKind = "long_sessions"
+	HabitLostCache        HabitKind = "lost_cache"
+	HabitLargeSetup       HabitKind = "large_setup"
 )
 
 // Habit is something that came back and for which the histories have no better way, unlike a
@@ -66,7 +69,7 @@ type Habit struct {
 	Agent agentlog.Agent
 	// Repository is zero when the habit is one of the whole setup of the user.
 	Repository Repository
-	// Name is the command, the call or the extension. It is "" for HabitCompactions.
+	// Name is the command, the call or the extension. It is "" for a habit of whole sessions.
 	Name string
 	// Extension is "" for a habit without one.
 	Extension agentlog.ExtensionKind
@@ -87,6 +90,8 @@ type Habit struct {
 	StillTrue           Truth
 	// Said is only there for HabitSaidPassed.
 	Said *Said
+	// Spending is only there for HabitLongSessions, HabitLostCache and HabitLargeSetup.
+	Spending *SpendingOf
 	// Decision has no state while the user did not decide.
 	Decision Decision
 
@@ -261,6 +266,7 @@ func (g *group) habits(failures []Finding) []Habit {
 	habits := g.failingCommands(failures)
 	habits = append(habits, g.refusedCommands()...)
 	habits = append(habits, g.saidWrongly()...)
+	habits = append(habits, g.spendingHabits()...)
 	for _, key := range sortedKeys(g.outputs) {
 		cases := g.outputs[key]
 		if !cameBack(cases) || g.wasRefused(cases) { // Another way to read it is no advice then.

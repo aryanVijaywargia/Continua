@@ -127,7 +127,7 @@ func (q *Queries) ListFirstUses(ctx context.Context) ([]ListFirstUsesRow, error)
 }
 
 const listSessionTotals = `-- name: ListSessionTotals :many
-SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessions.file_name, sessions.repository, sessions.agent_version, sessions.first_unshared_at, sessions.last_message_at, sessions.shares_messages, sessions.started_at, sessions.last_activity_at, sessions.length_us, sessions.longest_command_us, sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens, sessions.request_count, sessions.step_count, sessions.unmarked_failures, sessions.blocked_calls, sessions.compactions, sessions.subagent_output_tokens, sessions.continued_from, sessions.inherited_steps, sessions.follows_key, sessions.machine, sessions.cost_nanos, sessions.unpriced_answers, sessions.failed_check_source, sessions.failed_check_seq, sessions.failed_again, sessions.failed_again_source, sessions.failed_again_seq, sessions.said_wrongly, sessions.said_wrongly_source, sessions.said_wrongly_seq,
+SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessions.file_name, sessions.repository, sessions.agent_version, sessions.first_unshared_at, sessions.last_message_at, sessions.shares_messages, sessions.started_at, sessions.last_activity_at, sessions.length_us, sessions.longest_command_us, sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens, sessions.request_count, sessions.step_count, sessions.unmarked_failures, sessions.blocked_calls, sessions.compactions, sessions.subagent_output_tokens, sessions.continued_from, sessions.inherited_steps, sessions.follows_key, sessions.machine, sessions.cost_nanos, sessions.unpriced_answers, sessions.failed_check_source, sessions.failed_check_seq, sessions.failed_again, sessions.failed_again_source, sessions.failed_again_seq, sessions.said_wrongly, sessions.said_wrongly_source, sessions.said_wrongly_seq, sessions.main_nanos, sessions.setup_nanos, sessions.lost_nanos, sessions.long_nanos, sessions.setup_tokens, sessions.lost_times, sessions.lost_by_pause, sessions.lost_by_model, sessions.long_source, sessions.long_seq, sessions.lost_source, sessions.lost_seq,
        project.id AS project_id, project.name AS project_name, project.path AS project_path,
        repositories.name AS folder_name, repositories.path AS folder_path
 FROM sessions
@@ -195,6 +195,18 @@ func (q *Queries) ListSessionTotals(ctx context.Context) ([]ListSessionTotalsRow
 			&i.Session.SaidWrongly,
 			&i.Session.SaidWronglySource,
 			&i.Session.SaidWronglySeq,
+			&i.Session.MainNanos,
+			&i.Session.SetupNanos,
+			&i.Session.LostNanos,
+			&i.Session.LongNanos,
+			&i.Session.SetupTokens,
+			&i.Session.LostTimes,
+			&i.Session.LostByPause,
+			&i.Session.LostByModel,
+			&i.Session.LongSource,
+			&i.Session.LongSeq,
+			&i.Session.LostSource,
+			&i.Session.LostSeq,
 			&i.ProjectID,
 			&i.ProjectName,
 			&i.ProjectPath,

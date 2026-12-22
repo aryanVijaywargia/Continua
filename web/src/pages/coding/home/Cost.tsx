@@ -1,14 +1,16 @@
-import type { CodingOverview, CodingTotals } from '../../../api/coding';
+import type { CodingCost, CodingOverview, CodingSpentOn, CodingTotals } from '../../../api/coding';
 import { LegendItem } from '../charts/parts';
-import { Bar, Card, CardHead, NUMBER, TD, TH } from '../kit';
+import { Bar, Card, CardHead, DUO, NUMBER, TD, TH } from '../kit';
 import { useSomeCodingSessions } from '../queries';
 import { SessionsTable } from '../SessionsTable';
 import { useCodingView } from '../view';
-import { allTokens, costText, modelName, plural } from '../words';
+import { allTokens, costText, modelName, plural, PURPOSE_WORDS } from '../words';
 import { tokensText } from './amounts';
 
 const COSTLY = 8;
 const COSTLY_TITLE = ['The sessions with the most output', 'The most expensive sessions'];
+/** From this part of the cost, long conversations are worth a sentence. */
+const LONG_SHARE = 0.1;
 /** The kinds of tokens in the order of the bar on the card. */
 const TOKEN_KINDS = [
   { kind: 'cache_read', name: 'The same chat, read again' },
@@ -46,7 +48,6 @@ export function Cost({
     priced && !part.estimated_cost ? null : value(part) / total;
   const by = priced ? 'Est. cost' : 'Tokens';
   const models = [...done.by_model].sort((a, b) => value(b.totals) - value(a.totals));
-  const projects = [...done.by_project].sort((a, b) => value(b.totals) - value(a.totals));
 
   return (
     <>
@@ -71,7 +72,8 @@ export function Cost({
           </div>
         )}
       </Card>
-      <div className="grid items-start gap-3 lg:grid-cols-2">
+      <div className={DUO}>
+        <Purposes spent={spent} cost={priced ? estimated_cost : undefined} />
         <Card labelledBy="cost-model">
           <CardHead id="cost-model" title="By model" />
           <ShareTable
@@ -80,19 +82,6 @@ export function Cost({
             rows={models.map(({ model, totals }) => ({
               key: model,
               name: modelName(model),
-              value: text(totals),
-              share: share(totals),
-            }))}
-          />
-        </Card>
-        <Card labelledBy="cost-project">
-          <CardHead id="cost-project" title="By project" />
-          <ShareTable
-            by={by}
-            first="Project"
-            rows={projects.map(({ repository, totals }) => ({
-              key: repository.id,
-              name: repository.name,
               value: text(totals),
               share: share(totals),
             }))}
@@ -109,6 +98,54 @@ export function Cost({
   );
 }
 
+/** What the tokens were for, the largest part first. */
+function Purposes({
+  cost,
+  spent,
+}: {
+  /** Absent when the tokens are what counts. */
+  cost?: CodingCost;
+  spent: CodingOverview['spent'];
+}) {
+  const value = ({ tokens, usd }: CodingSpentOn) => (cost ? (usd ?? 0) : tokens);
+  const text = ({ tokens, usd }: CodingSpentOn) => {
+    if (!cost) return tokensText(tokens);
+    return costText(usd === undefined ? undefined : { ...cost, usd });
+  };
+  const total = spent.by_purpose.reduce((sum, part) => sum + value(part.spent), 0);
+  if (total === 0) return null;
+  const parts = spent.by_purpose
+    .filter((part) => part.spent.tokens > 0)
+    .sort((a, b) => value(b.spent) - value(a.spent));
+  const long = value(spent.long_conversations) / total;
+  return (
+    <Card labelledBy="cost-purpose">
+      <CardHead id="cost-purpose" title="Where your tokens went" />
+      <ShareTable
+        by={cost ? 'Est. cost' : 'Tokens'}
+        first="What for"
+        rows={parts.map(({ purpose, spent: part }) => ({
+          key: purpose,
+          name: PURPOSE_WORDS[purpose].name,
+          why: PURPOSE_WORDS[purpose].why,
+          value: text(part),
+          share: cost && part.usd === undefined ? null : value(part) / total,
+        }))}
+      />
+      {long >= LONG_SHARE ? (
+        <p className="m-0 mt-3 rounded-[8px] bg-soft px-3 py-2.5">
+          Answers in conversations of more than 200,000 tokens took{' '}
+          <strong className="font-semibold">
+            {text(spent.long_conversations)} ({Math.round(long * 100)}%)
+          </strong>
+          . Each of them reads the whole conversation again. When a new task does not need it, a new
+          session keeps the answers small.
+        </p>
+      ) : null}
+    </Card>
+  );
+}
+
 function ShareTable({
   by,
   first,
@@ -119,6 +156,7 @@ function ShareTable({
   rows: ReadonlyArray<{
     key: string;
     name: string;
+    why?: string;
     share: number | null;
     value: string;
   }>;
@@ -139,10 +177,15 @@ function ShareTable({
         </tr>
       </thead>
       <tbody>
-        {rows.map(({ key, name, share, value }) => (
+        {rows.map(({ key, name, share, value, why }) => (
           <tr key={key}>
             <th scope="row" className={`${TD} text-left font-medium [overflow-wrap:anywhere]`}>
               {name}
+              {why ? (
+                <span className="mb-1 block text-xs font-normal text-fg-3">
+                  {why}
+                </span>
+              ) : null}
             </th>
             <td className={`${TD} ${NUMBER}`}>{value}</td>
             <td className={TD}>

@@ -53,6 +53,10 @@ func TestOf(t *testing.T) {
 			}
 			require.NotNil(t, got)
 			assert.InDelta(t, tt.dollars, float64(*got)/1e9, 1e-9)
+			parts := PartsOf(&tt.answer)
+			assert.Equal(t, *got, parts.Read+parts.Written+parts.Output)
+			assert.Equal(t, tt.answer.Tokens.CacheRead > 0, parts.Read > 0)
+			assert.Equal(t, tt.answer.Tokens.Output > 0, parts.Output > 0)
 		})
 	}
 }

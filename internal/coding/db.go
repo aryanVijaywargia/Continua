@@ -46,17 +46,16 @@ type DB struct {
 	// q runs the reads on the read pool, and writeQ holds each query prepared on the write
 	// connection.
 	q, writeQ *codingsqlite.Queries
-	// search is the pool for the search of findings and habits. It takes all connections of a pool
+	// searchDB is the pool for the search of findings and habits. It takes all connections of a pool
 	// for a while, and no page should wait for that. It is nil for a file that is open for reads only.
-	search   *sql.DB
+	searchDB *sql.DB
 	found    *foundCache
 	sessions *sessionsCache
 	// only is the project whose findings and habits are looked for, or "" for all.
 	only    string
 	folders *folders
 	// quick is true for what Quick returned.
-	quick bool
-	// background is nil for a file that is open for reads only.
+	quick      bool
 	background *background
 }
 
@@ -78,10 +77,10 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		return nil, err
 	}
 	db.file, db.q = file, codingsqlite.New(file.ReadDB())
-	if db.search, err = file.MoreReads(); err != nil {
+	if db.searchDB, err = file.MoreReads(); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	db.search.SetConnMaxIdleTime(idleSearch)
+	db.searchDB.SetConnMaxIdleTime(idleSearch)
 	if err := errors.Join(db.nameMachine(ctx), db.finishRemoval(ctx)); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
@@ -140,7 +139,7 @@ func openReadOnly(ctx context.Context, path string, setup ...string) (*DB, error
 	if err != nil {
 		return nil, err
 	}
-	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB()), found: &foundCache{}, folders: &folders{}}, nil
+	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB()), found: &foundCache{}, sessions: &sessionsCache{}, folders: &folders{}, background: newBackground()}, nil
 }
 
 // nameMachine gives the machine that Continua runs on the name of its host.
@@ -165,12 +164,10 @@ func (db *DB) Only(project string) { db.only = project }
 
 // Close closes the file.
 func (db *DB) Close() error {
-	if db.background != nil {
-		db.background.close()
-	}
+	db.background.close()
 	var err error
-	if db.search != nil {
-		err = db.search.Close()
+	if db.searchDB != nil {
+		err = db.searchDB.Close()
 	}
 	return errors.Join(err, db.file.Close())
 }
@@ -216,7 +213,11 @@ func (db *DB) Settings(ctx context.Context) (Settings, error) {
 	if err != nil {
 		return Settings{}, fmt.Errorf("read the settings: %w", err)
 	}
-	return Settings{HideText: row.HideText == 1, KeepTextDays: int(row.KeepTextDays)}, nil
+	return settingsOf(&row), nil
+}
+
+func settingsOf(row *codingsqlite.Setting) Settings {
+	return Settings{HideText: row.HideText == 1, KeepTextDays: int(row.KeepTextDays)}
 }
 
 // Consents reads which agents the user lets Continua read.
@@ -390,7 +391,7 @@ func changeSettings(ctx context.Context, q *codingsqlite.Queries, change Setting
 		return q.ReadAllAgain(ctx)
 	}
 	// The rebuild cannot be part of this transaction. The flag makes Open do it after a crash.
-	return errors.Join(q.HideTexts(ctx), q.HideCommands(ctx), q.HideSummaries(ctx), q.HideRepositories(ctx), q.SetRebuildNeeded(ctx, 1))
+	return errors.Join(q.HideTexts(ctx), q.HideCommands(ctx), q.HideSummaries(ctx), q.HideRepositories(ctx), q.NoteRemoval(ctx))
 }
 
 // finishRemoval rebuilds the file when text was removed from its tables, whose bytes are
@@ -405,7 +406,7 @@ func (db *DB) finishRemoval(ctx context.Context) error {
 	if settings.RebuildNeeded == 0 {
 		return nil
 	}
-	return db.file.Rebuild(ctx, func(tx *sql.Tx) error { return db.writeQ.WithTx(tx).SetRebuildNeeded(ctx, 0) })
+	return db.file.Rebuild(ctx, func(tx *sql.Tx) error { return db.writeQ.WithTx(tx).NoteRebuild(ctx) })
 }
 
 func flag(set bool) int64 {

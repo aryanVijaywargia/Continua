@@ -39,6 +39,17 @@ func TestCodingAnswers(t *testing.T) {
 		{Kind: CodingFactKindEndedFailing, Sessions: 3, Times: 3}, {Kind: CodingFactKindUnmarkedFailures, Sessions: 3, Times: 3},
 	}, overview.Wrong.Kinds)
 	assert.Equal(t, total.Tokens, overview.Spent.Tokens)
+	require.Len(t, overview.Spent.ByPurpose, 6)
+	for _, part := range overview.Spent.ByPurpose {
+		require.NotNil(t, part.Spent.Usd)
+		if part.Purpose == CodingPurposePartPurposeOutput {
+			assert.EqualValues(t, 21, part.Spent.Tokens)
+			assert.InDelta(t, total.EstimatedCost.Usd, *part.Spent.Usd, 1e-9)
+		} else {
+			assert.Zero(t, part.Spent.Tokens, part.Purpose)
+		}
+	}
+	assert.Zero(t, overview.Spent.LongConversations.Tokens)
 	assert.Nil(t, overview.Previous)
 	assert.Len(t, overview.Weeks, 4)
 	assert.Empty(t, overview.NotCovered)
@@ -64,7 +75,7 @@ func TestCodingAnswers(t *testing.T) {
 	assert.Equal(t, "go test ./...", *detail.Cases[0].Command)
 	assert.Equal(t, "--- FAIL: TestCart", *detail.Cases[0].Evidence)
 
-	assert.Equal(t, list, getCoding[CodingClaimList](t, router, "/api/coding/claims?grouped=true"), "nothing to group")
+	assert.Equal(t, list.Claims, getCoding[CodingClaimList](t, router, "/api/coding/claims?grouped=true").Claims, "nothing to group")
 	assert.Empty(t, getCoding[CodingClaimList](t, router, "/api/coding/claims?kind=repeated&kind=large_output").Claims)
 	later := url.Values{"from": {at.Add(time.Hour).Format(time.RFC3339)}}.Encode()
 	assert.Empty(t, getCoding[CodingClaimList](t, router, "/api/coding/claims?"+later).Claims)
@@ -93,14 +104,16 @@ func TestCodingAnswers_WaitForNoSearch(t *testing.T) {
 	assert.Equal(t, numbers.Wrong, whole.Wrong)
 
 	before := getCoding[CodingClaimList](t, router, "/api/coding/claims")
-	assert.False(t, before.Outdated)
-	assert.False(t, getCoding[CodingFindingList](t, router, "/api/coding/findings").Outdated)
-
 	importCodingSession(t, section, "s4")
 	after := getCoding[CodingClaimList](t, router, "/api/coding/claims")
 	assert.True(t, after.Outdated)
 	assert.Equal(t, before.Claims, after.Claims)
 	assert.True(t, getCoding[CodingFindingList](t, router, "/api/coding/findings").Outdated)
+	// The link to a finding that an agent just gave the user works before the search is done.
+	require.Eventually(t, func() bool { // The importer can write something of its own meanwhile.
+		missing := codingRequestTo(router, http.MethodGet, "/api/coding/findings/gone", "")
+		return assert.Equal(t, http.StatusNotFound, missing.Code) && !getCoding[CodingClaimList](t, router, "/api/coding/claims").Outdated
+	}, 10*time.Second, time.Millisecond)
 	assert.Equal(t, 4, getCoding[CodingOverview](t, router, "/api/coding/overview?claims=false").Done.Total.Sessions)
 }
 

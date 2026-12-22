@@ -35,6 +35,7 @@ const TYPES: Partial<Record<Suggestion['claim']['kind'], string>> = {
   unmarked_failures: 'Problem',
   worked_instead: 'Problem',
   said_passed: 'Problem',
+  long_sessions: 'Cost',
   repeated: 'Repeated work',
   unused_extension: 'Clean up',
 };

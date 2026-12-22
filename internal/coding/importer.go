@@ -525,10 +525,7 @@ var errTextLost = errors.New("coding: the text of a running command is not store
 func (im *importer) importSafely(ctx context.Context, history agentlog.History, file *agentlog.File) (err error) {
 	defer func() {
 		if cause := recover(); cause != nil {
-			err = errors.New("the reader panicked")
-			if bug, ok := cause.(runtime.Error); ok { // Other values can have text of the file.
-				err = fmt.Errorf("the reader panicked: %w", bug)
-			}
+			err = panicked("the reader", cause)
 		}
 	}()
 	err = im.importFile(ctx, history, file, false)
@@ -742,4 +739,12 @@ func orEmpty(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// panicked is the error for what stopped a part of the program.
+func panicked(part string, cause any) error {
+	if bug, ok := cause.(runtime.Error); ok { // Other values can have text of the user.
+		return fmt.Errorf("%s panicked: %w", part, bug)
+	}
+	return fmt.Errorf("%s panicked", part)
 }
