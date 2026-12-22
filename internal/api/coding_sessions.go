@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"unicode/utf8"
 
-	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
 )
 
@@ -59,6 +58,8 @@ func writeCodingError(w http.ResponseWriter, err error) {
 }
 
 // ListCodingSessions handles GET /api/coding/sessions.
+//
+//nolint:gocritic // hugeParam: ServerInterface takes the parameters by value.
 func (s *Server) ListCodingSessions(w http.ResponseWriter, r *http.Request, params ListCodingSessionsParams) {
 	if utf8.RuneCountInString(valueOf(params.Q)) > maxCodingSearch {
 		writeError(w, http.StatusBadRequest, "invalid_request", "q has at most 200 characters.")
@@ -66,8 +67,8 @@ func (s *Server) ListCodingSessions(w http.ResponseWriter, r *http.Request, para
 	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		page, err := db.Sessions(r.Context(), &coding.SessionQuery{
-			Agent: agentlog.Agent(valueOf(params.Agent)), Repository: valueOf(params.Repository),
-			Fact: coding.FactKind(valueOf(params.Fact)), Since: valueOf(params.Since), Text: valueOf(params.Q),
+			Filter: codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To),
+			Fact:   coding.FactKind(valueOf(params.Fact)), Problem: valueOf(params.Problem), Text: valueOf(params.Q),
 			Sort:   coding.Sort(valueOf(params.Sort)),
 			Limit:  int(normalizeLimit(params.Limit, defaultCodingSessions, maxCodingSessions)),
 			Offset: max(0, valueOf(params.Offset)),
@@ -78,6 +79,7 @@ func (s *Server) ListCodingSessions(w http.ResponseWriter, r *http.Request, para
 		list := CodingSessionList{Sessions: mapAll(page.Sessions, s.codingSession), Total: page.Total}
 		list.Facets.Agents = mapAll(page.Agents, codingFacet)
 		list.Facets.Repositories = mapAll(page.Repositories, codingFacet)
+		list.Facets.Machines = mapAll(page.Machines, codingFacet)
 		list.Facets.Facts = mapAll(page.Facts, codingFacet)
 		return list, nil
 	})
@@ -151,8 +153,12 @@ func (s *Server) GetCodingRequestText(w http.ResponseWriter, r *http.Request, id
 
 // ListCodingExtensions handles GET /api/coding/extensions.
 func (s *Server) ListCodingExtensions(w http.ResponseWriter, r *http.Request, params ListCodingExtensionsParams) {
+	if refusesProblem(w, r) {
+		return
+	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
-		extensions, sessions, err := db.Extensions(r.Context(), agentlog.Agent(valueOf(params.Agent)), valueOf(params.Repository))
+		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
+		extensions, sessions, err := db.Extensions(r.Context(), &filter)
 		return CodingExtensionList{Extensions: mapAll(extensions, codingExtension), SessionCount: sessions}, err
 	})
 }

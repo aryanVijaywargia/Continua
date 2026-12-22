@@ -32,3 +32,10 @@ UPDATE repositories SET name = NULL, path = NULL;
 -- No reader has version 0, so the reader starts again at every file that is still there. A
 -- part of a file that a reader found before this no longer fits the offset.
 UPDATE sources SET reader_version = 0, read_offset = 0;
+
+-- name: NameMachine :exec
+-- The user can give the machine another name, so a name that is there stays.
+UPDATE machines SET name = sqlc.arg(name) WHERE here = 1 AND name = '';
+
+-- name: HereHasName :one
+SELECT EXISTS (SELECT 1 FROM machines WHERE here = 1 AND name <> '');

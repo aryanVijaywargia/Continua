@@ -210,7 +210,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 	im.report(total, 0)
 	if time.Since(im.expiredAt) >= expireEvery {
 		im.expiredAt = time.Now()
-		if err := im.db.ExpireText(ctx); err != nil {
+		if err := errors.Join(im.db.FindProjects(ctx), im.db.ExpireText(ctx)); err != nil {
 			im.expiredAt = im.expiredAt.Add(fullEvery - expireEvery) // Not again in every round.
 			return false, errors.Join(listErrs, err)
 		}
@@ -438,6 +438,8 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 			if err != nil {
 				return err
 			}
+			// This can wait for a slow disk, and the transaction that asks again must not.
+			db.folders.projectOf(repositoryFolder(part.batch.Folder))
 			if err := db.Import(ctx, &file.Source, part.apply); err != nil {
 				return err
 			}

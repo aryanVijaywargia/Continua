@@ -26,7 +26,8 @@ SELECT count(*) FROM sources WHERE session = ?;
 SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ?);
 
 -- name: InsertSession :one
-INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING *;
+INSERT INTO sessions (agent, public_id, main_key, file_name, machine)
+VALUES (?, ?, ?, ?, (SELECT machines.id FROM machines WHERE machines.here = 1)) RETURNING *;
 
 -- name: SetFollows :exec
 UPDATE sessions SET follows_key = sqlc.arg(follows_key) WHERE id = sqlc.arg(id);
@@ -78,16 +79,50 @@ INSERT INTO repositories (id, name, path) VALUES (?, ?, ?)
 ON CONFLICT (id) DO UPDATE
 SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.path, repositories.path);
 
+-- name: ProjectOf :one
+SELECT project FROM repositories WHERE id = ?;
+
+-- name: HasPath :one
+SELECT EXISTS (SELECT 1 FROM repositories WHERE id = ? AND path IS NOT NULL);
+
+-- name: SetProject :exec
+UPDATE repositories SET project = sqlc.narg(project) WHERE id = sqlc.arg(id);
+
+-- name: MoveFolders :exec
+UPDATE repositories SET project = sqlc.narg(project) WHERE project = sqlc.arg(before);
+
+-- name: ListFolders :many
+SELECT * FROM repositories WHERE path IS NOT NULL ORDER BY id;
+
 -- name: ClearSource :exec
 UPDATE sources
 SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_version = NULL,
     read_offset = 0, fingerprint = '', reader_state = ''
 WHERE id = ?;
 
+-- name: ListFormerFolders :many
+-- The folders whose project is another one: what the user said about their findings is still
+-- under the id of the folder.
+SELECT id, project FROM repositories WHERE project <> id ORDER BY id;
+
+-- name: ClearUnusedRepositories :exec
+-- A folder keeps its name and its path while a file or a session is in it, and a project while
+-- one of its folders does.
+UPDATE repositories SET name = NULL, path = NULL
+WHERE NOT EXISTS (
+    SELECT 1 FROM repositories AS folder
+    WHERE (folder.id = repositories.id OR folder.project = repositories.id)
+      AND (EXISTS (SELECT 1 FROM sources WHERE sources.repository = folder.id)
+        OR EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = folder.id)));
+
 -- name: DeleteUnusedRepositories :exec
+-- The id of a folder stays while its project has a file or a session, for ListFormerFolders.
 DELETE FROM repositories
-WHERE NOT EXISTS (SELECT 1 FROM sources WHERE sources.repository = repositories.id)
-  AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = repositories.id);
+WHERE NOT EXISTS (
+    SELECT 1 FROM repositories AS folder
+    WHERE (folder.id = repositories.id OR folder.project IN (repositories.id, repositories.project))
+      AND (EXISTS (SELECT 1 FROM sources WHERE sources.repository = folder.id)
+        OR EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = folder.id)));
 
 -- name: DeleteSourceSteps :exec
 DELETE FROM steps WHERE source = ?;

@@ -110,6 +110,8 @@ type Finding struct {
 	// cases has the newest first.
 	cases []*run
 	hint  string
+	// answeredAs is the id that finding_answers has for it.
+	answeredAs string
 }
 
 // Unmarked counts the failed runs of a check.
@@ -222,7 +224,9 @@ type skillUse struct {
 type group struct {
 	agent      agentlog.Agent
 	repository Repository
-	sessions   []*Session
+	// folders has the ids of the other folders that are or were a part of it.
+	folders  []string
+	sessions []*Session
 	// lanes has the commands of each history file in their order.
 	lanes    [][]*run
 	requests []*run
@@ -295,6 +299,17 @@ func (db *DB) Findings(ctx context.Context) ([]Finding, error) {
 	}
 	db.found.put(findings, settings, writes)
 	return findings, nil
+}
+
+// FindingsOf returns the findings with a case that the filter picks, in the order of Findings.
+// The numbers of such a finding are still those of all its cases.
+func (db *DB) FindingsOf(ctx context.Context, filter *Filter) ([]Finding, error) {
+	findings, err := db.Findings(ctx)
+	return slices.DeleteFunc(findings, func(f Finding) bool {
+		return !slices.ContainsFunc(f.cases, func(r *run) bool {
+			return filter.covers(r.at) && filter.hasProject(r.session) && filter.hasAgent(r.session) && filter.hasMachine(r.session)
+		})
+	}), err
 }
 
 func (db *DB) find(ctx context.Context, settings Settings) ([]Finding, error) {
@@ -380,18 +395,29 @@ func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, 
 	if err != nil {
 		return nil, err
 	}
+	former, err := db.q.ListFormerFolders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the folders of the projects: %w", err)
+	}
+	folders := map[string][]string{}
+	for _, row := range former {
+		folders[*row.Project] = append(folders[*row.Project], row.ID)
+	}
 	var groups []*group
 	byKey, bySession := map[[2]string]*group{}, map[int64]*group{}
 	sessions := make(map[int64]*Session, len(all))
 	for i := range all {
 		session := &all[i]
-		if session.Repository.ID == "" {
+		if session.row.Repository == nil {
 			continue
 		}
 		key := [2]string{session.Repository.ID, string(session.Agent)}
 		g := byKey[key]
 		if g == nil {
-			g = &group{agent: session.Agent, repository: session.Repository, answers: answers, now: time.Now()}
+			g = &group{
+				agent: session.Agent, repository: session.Repository, folders: folders[session.Repository.ID],
+				answers: answers, now: time.Now(),
+			}
 			byKey[key] = g
 			groups = append(groups, g)
 		}
@@ -528,7 +554,19 @@ func (g *group) finding(kind FindingKind, key ...string) Finding {
 	parts := append([]string{g.repository.ID, string(g.agent), string(kind)}, key...)
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	f := Finding{ID: hex.EncodeToString(sum[:8]), Kind: kind, Agent: g.agent, Repository: g.repository}
-	f.Decision, f.Review = g.answers[f.ID].decision, g.answers[f.ID].review
+	f.answeredAs = f.ID
+	if _, ok := g.answers[f.ID]; !ok {
+		// The user can have answered before the folder became a part of this project.
+		for _, folder := range g.folders {
+			parts[0] = folder
+			sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+			if id := hex.EncodeToString(sum[:8]); g.answers[id].decision.State != "" {
+				f.answeredAs = id
+				break
+			}
+		}
+	}
+	f.Decision, f.Review = g.answers[f.answeredAs].decision, g.answers[f.answeredAs].review
 	if f.Decision.State == "" {
 		f.Decision.State = DecisionOpen
 	}

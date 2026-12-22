@@ -13,6 +13,7 @@ import type {
   CodingExtension,
   CodingFacetValue,
   CodingFactKind,
+  CodingFilter,
   CodingFinding,
   CodingFindingDetail,
   CodingMatch,
@@ -223,10 +224,13 @@ class SampleApi implements CodingApi {
       facets: {
         agents: count(matching('agent').map((session) => ({ value: session.agent }))),
         repositories: count(
-          matching('repository').map(({ repository }) => ({
+          matching('project').map(({ repository }) => ({
             value: repository.id,
             label: repository.name,
           }))
+        ),
+        machines: count(
+          matching('machine').map(({ machine }) => ({ value: machine.id, label: machine.name }))
         ),
         facts: FACT_KINDS.flatMap((kind): CodingFacetValue[] => {
           const total = matching('fact').filter((session) => hasFact(session, kind)).length;
@@ -424,7 +428,7 @@ class SampleApi implements CodingApi {
     return writeDraft(found, kind);
   }
 
-  async listExtensions(query: { agent?: CodingAgentId; repository?: string }) {
+  async listExtensions(query: CodingFilter) {
     this.requireConsent();
     const sessions = this.visible().filter(({ session }) => matches(session, query));
     const keys = [...new Set(sessions.flatMap(({ session }) => LISTED_EXTENSIONS[session.agent]))];
@@ -589,15 +593,20 @@ const notFound = () => new ApiError(404, 'not_found', 'Resource not found');
 const hasFact = (session: CodingSession, kind: CodingFactKind) =>
   session.facts.some((fact) => fact.kind === kind);
 
+const PROBLEM_FACTS: CodingFactKind[] = ['unmarked_failures', 'blocked_calls'];
+
 function matches(session: CodingSession, query: CodingSessionsQuery): boolean {
   const text = [session.title, session.repository.name, session.branch, session.id]
     .join('\n')
     .toLowerCase();
   return (
-    (!query.agent || session.agent === query.agent) &&
-    (!query.repository || session.repository.id === query.repository) &&
+    (!query.agent || query.agent.includes(session.agent)) &&
+    (!query.project || query.project.includes(session.repository.id)) &&
+    (!query.machine || query.machine.includes(session.machine.id)) &&
     (!query.fact || hasFact(session, query.fact)) &&
-    (!query.since || session.last_activity_at >= query.since) &&
+    (!query.problem || PROBLEM_FACTS.some((kind) => hasFact(session, kind))) &&
+    (!query.from || session.last_activity_at >= query.from) &&
+    (!query.to || session.started_at < query.to) &&
     (!query.q || session.found !== undefined || text.includes(query.q.toLowerCase()))
   );
 }

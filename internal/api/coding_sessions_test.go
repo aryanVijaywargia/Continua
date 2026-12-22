@@ -285,3 +285,38 @@ func TestHomePaths(t *testing.T) {
 		assert.Equal(t, want, homePaths(text))
 	}
 }
+
+func TestCodingFilters(t *testing.T) {
+	router, section := newCodingRouter(t)
+	storeCodingSession(t, section, "s1")
+	session := getCoding[CodingSessionList](t, router, "/api/coding/sessions").Sessions[0]
+	assert.NotEmpty(t, session.Machine.Id)
+	day := func(days int) string { return session.StartedAt.AddDate(0, 0, days).Format(time.RFC3339) }
+	for query, want := range map[string]int{
+		"":                                 1,
+		"project=" + session.Repository.Id: 1,
+		"project=other&project=" + session.Repository.Id: 1,
+		"project=none":                      0,
+		"agent=codex":                       0,
+		"agent=codex&agent=claude_code":     1,
+		"machine=" + session.Machine.Id:     1,
+		"machine=other":                     0,
+		"from=" + day(-1) + "&to=" + day(1): 1,
+		"from=" + day(1):                    0,
+		"to=" + day(-1):                     0,
+	} {
+		assert.Len(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions?"+query).Sessions, want, query)
+		assert.Equal(t, want, getCoding[CodingExtensionList](t, router, "/api/coding/extensions?"+query).SessionCount, query)
+	}
+	assert.Len(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions?problem=true").Sessions, 1)
+	for _, path := range []string{"extensions", "findings"} {
+		rec := codingRequestTo(router, http.MethodGet, "/api/coding/"+path+"?problem=true", "")
+		assert.Equal(t, http.StatusBadRequest, rec.Code, path)
+	}
+	for _, path := range []string{"sessions", "extensions", "findings"} {
+		rec := codingRequestTo(router, http.MethodGet, "/api/coding/"+path+"?from=yesterday", "")
+		assert.Equal(t, http.StatusBadRequest, rec.Code, path)
+	}
+	// The home folder is no project.
+	assert.Equal(t, CodingRepository{Id: "none", Name: "No project"}, codingRepository(coding.Repository{}))
+}

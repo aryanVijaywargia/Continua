@@ -442,6 +442,23 @@ func TestFindings_WorktreesAreOneRepository(t *testing.T) {
 	assert.Equal(t, 3, f.Sessions)
 	assert.Equal(t, "shop", f.Repository.Name)
 	assert.Equal(t, "/home/dev/shop", f.Repository.Path)
+
+	for name, tt := range map[string]struct {
+		filter Filter
+		want   int
+	}{
+		"its project":     {Filter{Projects: []string{"other", f.Repository.ID}, Agents: []agentlog.Agent{agentlog.ClaudeCode}}, 1},
+		"another project": {Filter{Projects: []string{"other"}}, 0},
+		"another agent":   {Filter{Agents: []agentlog.Agent{agentlog.Codex}}, 0},
+		"another machine": {Filter{Machines: []string{"other"}}, 0},
+		"its last case":   {Filter{From: f.LastSeen}, 1},
+		"after it":        {Filter{From: f.LastSeen.Add(time.Second)}, 0},
+		"before it":       {Filter{To: f.FirstSeen}, 0},
+	} {
+		found, err := db.FindingsOf(context.Background(), &tt.filter)
+		require.NoError(t, err)
+		assert.Len(t, found, tt.want, name)
+	}
 }
 
 func TestRepositoryFolder(t *testing.T) {

@@ -101,9 +101,11 @@ func TestExpireText(t *testing.T) {
 	check := func() {
 		t.Helper()
 		assert.Empty(t, filesWith(t, path, "canary"))
-		assert.Empty(t, filesWith(t, path, "oldshop"))
+		assert.Empty(t, filesWith(t, path, "/home/dev/oldshop"))
 		detail, err := db.Session(ctx, "old")
 		require.NoError(t, err)
+		assert.Equal(t, "oldshop", detail.Session.Repository.Name, "a list of projects needs names")
+		assert.Empty(t, detail.Session.Repository.Path)
 		assert.Empty(t, detail.Session.Title)
 		assert.Equal(t, before.Session.Steps, detail.Session.Steps)
 		text, err := db.RequestText(ctx, detail.Requests[0].ID)
@@ -124,7 +126,7 @@ func TestExpireText(t *testing.T) {
 }
 
 // A file can be read again before the daily look for old text. What it held then leaves the
-// file too, and a session that goes on brings the name of its repository back.
+// file too, and a session that goes on brings the path of its repository back.
 func TestExpireText_BeforeAFileIsReadAgain(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "coding.db")
@@ -140,16 +142,16 @@ func TestExpireText_BeforeAFileIsReadAgain(t *testing.T) {
 	store(t, db, mainFile("old"), &again.Batch)
 	require.NoError(t, db.ExpireText(ctx))
 	assert.Empty(t, filesWith(t, path, "canary"))
-	name := func() string {
+	folder := func() string {
 		detail, err := db.Session(ctx, "old")
 		require.NoError(t, err)
-		return detail.Session.Repository.Name
+		return detail.Session.Repository.Path
 	}
-	assert.NotEqual(t, "shop", name())
+	assert.Empty(t, folder())
 	require.NoError(t, db.Import(ctx, mainFile("old"), func(u *Update) error {
 		more := agentlog.Batch{Folder: "/home/dev/shop"}
 		return u.Apply(&more, 100, &Position{Offset: 200, ModTime: time.Now()})
 	}))
-	assert.Equal(t, "shop", name())
+	assert.Equal(t, "/home/dev/shop", folder())
 	require.NoError(t, db.Close())
 }
