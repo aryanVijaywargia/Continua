@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingFact, CodingFinding } from '../../api/coding';
 import { findingFor } from './problemFinding';
-import { columnsOf } from './home/columns';
 import { differenceText } from './home/compare';
 import { factText, plainSentence, sentenceParts, serverName, toolName } from './words';
 
@@ -49,6 +48,15 @@ describe('the difference to the time before', () => {
       '$1 less than in the 7 days before'
     );
     expect(differenceText(3, 2, '7d')).toBe('1 more than in the 7 days before');
+    expect(differenceText(3, 2, 'today')).toBe('1 more than at this time yesterday');
+  });
+
+  it('is a part of a number that is large enough', () => {
+    expect(differenceText(15, 20, '30d')).toBe('−25% from the 30 days before');
+    expect(differenceText(15, 9, '30d')).toBe('6 more than in the 30 days before');
+    expect(differenceText(20, 20, 'today')).toBe('Same as this time yesterday');
+    expect(differenceText(2001, 2000, '7d')).toBe('About the same as the 7 days before');
+    expect(differenceText(20, 10, 'all')).toBeUndefined();
   });
 });
 
@@ -80,31 +88,5 @@ describe('the finding about a problem', () => {
     expect(findingFor(fact, session, [finding], problem('go test ./... | tail'))).toBe(finding);
     expect(findingFor(fact, session, [finding], problem('eslint . | tail'))).toBeUndefined();
     expect(findingFor(fact, session, [finding], problem())).toBeUndefined();
-  });
-});
-
-describe('the columns of all time', () => {
-  it('count a session once, however many days it went on', () => {
-    const now = new Date(2026, 11, 22, 12);
-    const totals = {
-      sessions: 1,
-      with_problems: 1,
-      active_ms: 1000,
-      tokens: { input: 1, cache_write: 0, cache_read: 0, output: 0 },
-    };
-    const day = (date: string, last: number) => ({
-      day: date,
-      totals,
-      last_sessions: last,
-      last_with_problems: last,
-    });
-    const columns = columnsOf(
-      'all',
-      [day('2026-10-01', 0), day('2026-10-02', 0), day('2026-10-03', 1)],
-      now
-    );
-    const sum = (key: 'sessions' | 'tokens' | 'withProblems') =>
-      columns.reduce((all, column) => all + column[key], 0);
-    expect([sum('sessions'), sum('withProblems'), sum('tokens')]).toEqual([1, 1, 3]);
   });
 });

@@ -276,16 +276,6 @@ export function Outcome({ session }: { session: CodingSession }) {
 
 const upperFirst = (text: string) => text[0].toUpperCase() + text.slice(1);
 
-/** The block of the charts, for a legend or a row. */
-export function OutcomeMark({ bad }: { bad: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-block h-[7px] w-[7px] shrink-0 self-center rounded-full ${bad ? 'bg-alarm' : 'bg-block'}`}
-    />
-  );
-}
-
 export function LiveMark() {
   return (
     <span className="inline-flex shrink-0 items-center gap-2 text-xs font-medium text-accent">

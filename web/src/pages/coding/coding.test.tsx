@@ -16,7 +16,7 @@ import { codingRoutes } from './codingRoutes';
 import { CHANGE_TEXT } from './fixture/findings';
 import { createSampleApi } from './fixture/sampleApi';
 import { StartPage } from './StartPage';
-import type { Period } from './view';
+import { periodStart, type Period } from './view';
 import { PATHS, sessionPath, stepPath } from './words';
 
 // jsdom has no layout, so no way to scroll.
@@ -65,6 +65,27 @@ const rowTitles = () =>
       .map((link) => link.textContent)
   );
 
+/** One of the four numbers of Home, as soon as it has this value. */
+function findNumber(name: string, value: string) {
+  return waitFor(() => {
+    const cards = screen.getByRole('group', { name: 'What the chart shows' });
+    const card = within(cards).getByRole('button', { name: new RegExp(`^${name}`) });
+    within(card).getByText(value);
+    return card;
+  });
+}
+
+/** The chosen projects and period, which the bar above each page shows. */
+function expectScope(projects: string, period: string) {
+  const bar = screen.getByRole('group', { name: 'Period' }).parentElement!;
+  expect(bar).toHaveTextContent(projects);
+  expect(within(bar).getByRole('button', { name: period })).toHaveAttribute('aria-pressed', 'true');
+}
+
+/** How many sessions of today there are, which depends on the time of the day. */
+const countToday = async (api: CodingApi) =>
+  (await api.listSessions({ from: periodStart('today') })).total;
+
 async function idOf(api: CodingApi, title: string): Promise<string> {
   const { sessions } = await api.listSessions({ q: title });
   return sessions.find((session) => session.title?.includes(title))!.id;
@@ -93,7 +114,7 @@ describe('the first visit', () => {
     await user.click(screen.getByRole('checkbox', { name: /Gemini CLI/ }));
     await user.click(screen.getByRole('button', { name: 'Read my sessions' }));
 
-    expect(await screen.findByText(/your agents worked in 28 sessions/)).toBeInTheDocument();
+    expect(await findNumber('Sessions', '28')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Codex/ })).not.toBeInTheDocument();
   });
 
@@ -121,8 +142,9 @@ describe('Home', () => {
     api.listClaims = never;
     api.listFindings = never;
     open('/agents', api);
-    expect(await screen.findByText(/your agents worked in \d+ sessions/)).toBeInTheDocument();
-    expect(await screen.findByRole('group', { name: 'Pick a question' })).toBeInTheDocument();
+    expect(await findNumber('Sessions', '44')).toBeInTheDocument();
+    expect(await screen.findByText(/sessions had a problem/)).toHaveTextContent(/^23 of 44/);
+    expect(await screen.findByRole('group', { name: 'Sessions over time' })).toBeInTheDocument();
     expect(screen.queryByText(/Nothing to change right now/)).not.toBeInTheDocument();
   });
 
@@ -130,9 +152,9 @@ describe('Home', () => {
     const api = createSampleApi();
     api.getOverview = never;
     open('/agents', api);
-    const next = await screen.findByRole('region', { name: 'Do next, to make your setup better' });
-    expect(await within(next).findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
-    expect(screen.queryByText(/your agents/)).not.toBeInTheDocument();
+    const next = await screen.findByRole('region', { name: 'Do next' });
+    expect(await within(next).findAllByRole('link', { name: /^Open: / })).toHaveLength(4);
+    expect(screen.queryByText(/sessions had a problem/)).not.toBeInTheDocument();
   });
 
   it('shows the frame before anything is known', () => {
@@ -156,7 +178,7 @@ describe('Home', () => {
       open('/agents', api);
       expect(await screen.findByText(/Nothing to change right now/)).toBeInTheDocument();
       await act(() => vi.advanceTimersByTimeAsync(5000));
-      expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
+      expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(4);
       const asked = listClaims.mock.calls.length;
       await act(() => vi.advanceTimersByTimeAsync(60_000));
       expect(listClaims.mock.calls.length).toBe(asked);
@@ -194,22 +216,24 @@ describe('Home', () => {
 
   it('counts the chosen time and compares it with the time before', async () => {
     keepView({ advanced: false, period: '7d' });
-    const { user } = open('/agents');
-    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
-      'All projects, last 7 days'
+    const { api, user } = open('/agents');
+    expect(await findNumber('Sessions', '29')).toHaveTextContent(
+      '21 more than in the 7 days before'
     );
-    expect(await screen.findByText(/your agents worked in 29 sessions/)).toHaveTextContent(
-      /12 of them had a problem, up from 8 in the 7 days before\./
+    expectScope('All projects', '7 days');
+    expect(await findNumber('With a problem', '12')).toHaveTextContent(
+      '41% of sessions, before 100%'
     );
     await user.click(screen.getByRole('button', { name: 'Today' }));
-    expect(await screen.findByText(/^Today your agents worked in 6 sessions/)).toBeInTheDocument();
+    expect(await findNumber('Sessions', `${await countToday(api)}`)).toBeInTheDocument();
   });
 
   it('shows only the projects that are ticked, on each page', async () => {
     keepView();
     const { user } = open('/agents');
     await user.click(await screen.findByRole('button', { name: /^harbor-api/ }));
-    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(/^harbor-api,/);
+    expect(await findNumber('Sessions', '10')).toBeInTheDocument();
+    expectScope('harbor-api', 'All');
     await user.click(screen.getByRole('checkbox', { name: /ferry-maps/ }));
     await user.click(screen.getByRole('link', { name: 'Sessions' }));
     expect(await screen.findByText('15 sessions')).toBeInTheDocument();
@@ -217,7 +241,7 @@ describe('Home', () => {
 
   it('answers what went wrong with groups that lead to a proof', async () => {
     const { router, user } = open('/agents');
-    await user.click(await screen.findByRole('button', { name: /What went wrong/ }));
+    await user.click(await screen.findByRole('button', { name: /^With a problem/ }));
     expect(router.state.location.search).toBe('?look=wrong');
     const titles = await screen.findAllByRole('heading', { level: 3 });
     expect(titles.map((title) => title.textContent)).toEqual([
@@ -231,12 +255,15 @@ describe('Home', () => {
 
   it('never shows a cost of 0 for a model without a price', async () => {
     const { user } = open('/agents?look=cost');
+    expect(await findNumber('Estimated cost', '$16.00')).toHaveTextContent('or more');
     const models = await screen.findByRole('region', { name: 'By model' });
     const row = within(models).getByRole('rowheader', { name: 'gemini-3-pro' }).closest('tr')!;
     expect(row).toHaveTextContent('no known price');
     expect(row).not.toHaveTextContent('%');
     await user.click(screen.getByRole('button', { name: /Gemini CLI/ }));
     expect(await screen.findByText(/knows no list price/)).toBeInTheDocument();
+    expect(await findNumber('Estimated cost', 'Not known')).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Tokens over time' })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('$0');
   });
 
@@ -249,10 +276,8 @@ describe('Home', () => {
       previous: { ...overview.done.total, sessions: 40, with_problems: 7, from: '', to: '' },
     });
     open('/agents', api);
-    expect(await screen.findByRole('region', { name: 'In short' })).toHaveTextContent(
-      /had a problem, up from 7 at this time yesterday\./
-    );
-    expect(screen.getByText('4 more than at this time yesterday')).toBeInTheDocument();
+    expect(await findNumber('Sessions', '44')).toHaveTextContent('+10% from this time yesterday');
+    expect(await findNumber('With a problem', '23')).toHaveTextContent('yesterday 18%');
   });
 
   it('leads to the open suggestions', async () => {
@@ -263,7 +288,7 @@ describe('Home', () => {
         'go test failed 18 times, and the agent got no error for 11 of them'
       )
     ).toBeVisible();
-    await user.click(within(next).getByRole('link', { name: 'All 7 suggestions' }));
+    await user.click(within(next).getByRole('link', { name: /^All 7/ }));
     expect(router.state.location.pathname).toBe(PATHS.suggestions);
   });
 
@@ -273,7 +298,7 @@ describe('Home', () => {
     const { user } = open('/agents', api);
     expect(await screen.findByText('Could not count your sessions.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText(/your agents worked in 44 sessions/)).toBeInTheDocument();
+    expect(await findNumber('Sessions', '44')).toBeInTheDocument();
     expect(getOverview).toHaveBeenCalledTimes(2);
   });
 });
@@ -282,7 +307,7 @@ describe('the chosen projects, agent and time', () => {
   it('never shows the numbers of one time under the name of another', async () => {
     const api = createSampleApi();
     const { user } = open('/agents', api);
-    expect(await screen.findByText(/your agents worked in 44 sessions/)).toBeInTheDocument();
+    expect(await findNumber('Sessions', '44')).toBeInTheDocument();
     let answer = () => {};
     const getOverview = api.getOverview.bind(api);
     api.getOverview = async (query) => {
@@ -290,10 +315,11 @@ describe('the chosen projects, agent and time', () => {
       return getOverview(query);
     };
     await user.click(screen.getByRole('button', { name: 'Today' }));
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All projects, today');
-    expect(screen.queryByText(/your agents worked in/)).not.toBeInTheDocument();
+    expectScope('All projects', 'Today');
+    expect(screen.queryByText('44')).not.toBeInTheDocument();
+    expect(screen.queryByText(/sessions had a problem/)).not.toBeInTheDocument();
     act(() => answer());
-    expect(await screen.findByText(/^Today your agents worked in 6 sessions/)).toBeInTheDocument();
+    expect(await findNumber('Sessions', `${await countToday(api)}`)).toBeInTheDocument();
   });
 
   it('lets go of a project and an agent that have no session any more', async () => {
@@ -306,8 +332,8 @@ describe('the chosen projects, agent and time', () => {
       return { ...list, facets: { ...list.facets, agents } };
     };
     open('/agents', api);
-    expect(await screen.findByText(/your agents worked in 44 sessions/)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All projects, all time');
+    expect(await findNumber('Sessions', '44')).toBeInTheDocument();
+    expectScope('All projects', 'All');
   });
 
   it('starts with everything when the browser holds something that it does not know', async () => {
@@ -316,45 +342,139 @@ describe('the chosen projects, agent and time', () => {
       JSON.stringify({ projects: 'harbor-api', period: 'century', agent: 'toString' })
     );
     open('/agents');
-    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
-      'All projects, last 7 days'
-    );
-    expect(await screen.findByText(/your agents worked in 29 sessions/)).toBeInTheDocument();
+    expect(await findNumber('Sessions', '29')).toBeInTheDocument();
+    expectScope('All projects', '7 days');
   });
 
-  it('counts by hour when an hour has too many sessions for a block each', async () => {
+  it('counts today by hour, however many sessions an hour has', async () => {
     keepView({ period: 'today' });
     const api = createSampleApi();
-    const listSessions = api.listSessions.bind(api);
-    api.listSessions = async (query, signal) => {
-      const list = await listSessions(query, signal);
-      const now = new Date().toISOString();
-      const sessions = Array.from({ length: 25 }, (_, index) => ({
-        ...list.sessions[0],
-        id: `s${index}`,
-        last_activity_at: now,
-      }));
-      return { ...list, sessions };
+    const getActivity = api.getActivity.bind(api);
+    api.getActivity = async (query, signal) => {
+      const activity = await getActivity(query, signal);
+      if (query.step !== 'hour') return activity;
+      const values = { ...activity.values, sessions: activity.slots.map(() => 25) };
+      return { ...activity, values };
     };
     open('/agents', api);
-    expect(
-      await screen.findByRole('img', { name: /^Today from \d\d:00: 25 sessions/ })
-    ).toBeInTheDocument();
+    const chart = await screen.findByRole('group', { name: 'Sessions over time' });
+    expect(within(chart).getAllByRole('button', { name: /, \d+:00: 25$/ })).toHaveLength(24);
   });
 
-  it('says so when the sessions of the picture do not come', async () => {
+  it('says so when the numbers of the chart do not come', async () => {
     const api = createSampleApi();
-    const listSessions = api.listSessions.bind(api);
+    const getActivity = api.getActivity.bind(api);
     let fails = true;
-    api.listSessions = async (query, signal) => {
-      if (fails && query.limit === 200) throw new Error('Busy.');
-      return listSessions(query, signal);
+    api.getActivity = async (query, signal) => {
+      if (fails && query.split) throw new Error('Busy.');
+      return getActivity(query, signal);
     };
     const { user } = open('/agents', api);
-    expect(await screen.findByText('Could not load the sessions.')).toBeInTheDocument();
+    expect(await screen.findByText('Could not load the chart.')).toBeInTheDocument();
+    expect(await findNumber('Sessions', '44')).toBeInTheDocument();
     fails = false;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText(/^Each block is one session/)).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Sessions over time' })).toBeInTheDocument();
+  });
+});
+
+describe('the charts of Home', () => {
+  const filtersOf = (search: string) => Object.fromEntries(new URLSearchParams(search));
+  const findChart = (name: string) => screen.findByRole('group', { name: `${name} over time` });
+  /** The last column in which something happened. */
+  const lastColumn = (chart: HTMLElement) =>
+    within(chart)
+      .getAllByRole('button')
+      .filter((column) => !/: (0|0 of 0)$/.test(column.getAttribute('aria-label')!))
+      .at(-1)!;
+
+  it('open the sessions of a day from its column, in place of the chosen time', async () => {
+    keepView({ period: '30d' });
+    const { router, user } = open('/agents');
+    const column = lastColumn(await findChart('Sessions'));
+    const count = /: (\d+)/.exec(column.getAttribute('aria-label')!)![1];
+    await user.click(column);
+    expect(router.state.location.pathname).toBe(PATHS.sessions);
+    const filters = filtersOf(router.state.location.search);
+    expect(Object.keys(filters)).toEqual(['from', 'to']);
+    expect(Date.parse(filters.to) - Date.parse(filters.from)).toBe(24 * 3_600_000);
+    expect(await screen.findByText(new RegExp(`^${count} sessions? found$`))).toBeInTheDocument();
+  });
+
+  it('keep the number that is picked in the link of a column', async () => {
+    const { router, user } = open('/agents?look=wrong');
+    const wrong = await findChart('Sessions with a problem');
+    await user.click(within(wrong).getAllByRole('button', { name: /: [1-9]\d* of \d+/ })[0]);
+    expect(filtersOf(router.state.location.search)).toMatchObject({ problem: '1' });
+    await act(() => router.navigate('/agents?look=cost'));
+    await user.click(lastColumn(await findChart('Estimated cost')));
+    expect(filtersOf(router.state.location.search)).toMatchObject({ sort: 'estimated_cost' });
+  });
+
+  it('lead from a kind and a model to their sessions', async () => {
+    const { router, user } = open('/agents?look=wrong');
+    const chart = await screen.findByRole('region', { name: 'Sessions with a problem' });
+    await user.click(await within(chart).findByRole('link', { name: /^A check failed without/ }));
+    expect(router.state.location.search).toBe('?fact=unmarked_failures');
+
+    await act(() => router.navigate('/agents'));
+    const sessions = await screen.findByRole('region', { name: 'Sessions' });
+    await user.click(within(sessions).getByRole('button', { name: 'Model' }));
+    await user.click(await within(sessions).findByRole('link', { name: /^Opus 5\.6/ }));
+    expect(router.state.location.search).toBe('?model=claude-opus-5-6');
+  });
+
+  it('show only the project or the agent that is clicked, and split it by the next thing', async () => {
+    const { user } = open('/agents');
+    const chart = await screen.findByRole('region', { name: 'Sessions' });
+    await user.click(await within(chart).findByRole('button', { name: /^harbor-api/ }));
+    expect(await findNumber('Sessions', '10')).toBeInTheDocument();
+    expectScope('harbor-api', 'All');
+    expect(within(chart).queryByRole('button', { name: 'Project' })).not.toBeInTheDocument();
+    expect(within(chart).getByRole('button', { name: 'Model' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+
+  it('say that there is no line of the weeks yet when the first session is new', async () => {
+    const api = createSampleApi();
+    const getActivity = api.getActivity.bind(api);
+    api.getActivity = async (query, signal) => {
+      const activity = await getActivity(query, signal);
+      if (query.step !== 'week') return activity;
+      const { sessions } = activity.values;
+      const values = { ...activity.values, sessions: sessions.map(() => 0) };
+      values.sessions[sessions.length - 1] = 4;
+      values.with_problems = values.sessions.map((count) => count / 4);
+      return { ...activity, values };
+    };
+    open('/agents', api);
+    expect(await screen.findByText(/less than 3 weeks old/)).toHaveTextContent(
+      'In the last 7 days, 1 of 4 sessions had a problem.'
+    );
+  });
+
+  it('say what came after a change that the person made', async () => {
+    open('/agents');
+    const better = await screen.findByRole('region', { name: 'Is your setup getting better?' });
+    expect(await within(better).findByText(/^Still measuring: \d+ of the 20/)).toBeInTheDocument();
+  });
+
+  it('leave that out without a change', async () => {
+    const api = createSampleApi();
+    const listFindings = api.listFindings.bind(api);
+    api.listFindings = async (query) => {
+      const list = await listFindings(query);
+      return {
+        ...list,
+        findings: list.findings.filter(({ decision }) => decision.state === 'open'),
+      };
+    };
+    open('/agents', api);
+    await screen.findByRole('region', { name: 'Is your setup getting better?' });
+    await screen.findAllByRole('link', { name: /^Open: / });
+    expect(screen.queryByText('Did your change help?')).not.toBeInTheDocument();
   });
 });
 
@@ -438,6 +558,30 @@ describe('the session list', () => {
     expect(await screen.findByText(/^No session matches/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear the search' }));
     expect(await screen.findByText('10 sessions')).toBeInTheDocument();
+  });
+
+  it('shows the time and the model of a link as filters that a click takes out', async () => {
+    keepView({ period: 'today' });
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 25);
+    const link = `from=${start.toISOString()}&to=${now.toISOString()}&model=claude-opus-5-6`;
+    const { api, router, user } = open(`${PATHS.sessions}?${link}`);
+    const { total } = await api.listSessions({ model: 'claude-opus-5-6' });
+    expect(total).toBeLessThan(44);
+    expect(await screen.findByText(`${total} sessions found`)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Leave out the filter Opus 5.6' }));
+    expect(await screen.findByText('44 sessions found')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Leave out the filter \d+ \w+ to \d+ / }));
+    expect(await screen.findByText(`${await countToday(api)} sessions`)).toBeInTheDocument();
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('lets go of the time of a link when the person chooses a period', async () => {
+    const { router, user } = open(`${PATHS.sessions}?from=2020-01-01&to=2020-01-02&problem=1`);
+    expect(await screen.findByText(/^No session matches/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '30 days' }));
+    expect(await screen.findByText('23 sessions found')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?problem=1');
   });
 
   it('keeps the chosen problem in its list when no session has it', async () => {

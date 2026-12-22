@@ -120,14 +120,14 @@ export function StackedChart({
                 ) : null}
                 {slots.length <= FEW && totals[index] > 0 ? (
                   <span
-                    className="absolute mb-[3px] text-[11px] leading-[16px] text-fg-3"
+                    className="absolute z-[1] mb-[3px] bg-panel px-0.5 text-[11px] leading-[16px] text-fg-3"
                     style={{ bottom: `${(totals[index] / top) * 100}%` }}
                   >
                     {text(index)}
                   </span>
                 ) : null}
                 <span
-                  className="relative flex h-full w-[min(68%,56px)] flex-col-reverse gap-0.5 transition-opacity motion-reduce:transition-none"
+                  className="relative flex h-full w-[min(68%,56px)] flex-col-reverse transition-opacity motion-reduce:transition-none"
                   style={{
                     opacity: shown === undefined || shown === index ? 1 : 0.4,
                   }}
@@ -136,16 +136,22 @@ export function StackedChart({
                     values[index] > 0 ? (
                       <span
                         key={id}
-                        className="block min-h-px shrink-0 rounded-[1px] last:rounded-t-[3px]"
+                        // The space between two parts is in the lower one, so the column has its height.
+                        className="block min-h-[3px] shrink-0 rounded-[1px] border-t-2 border-transparent bg-clip-padding last:min-h-px last:rounded-t-[3px] last:border-t-0"
                         style={{
-                          background: color,
+                          backgroundColor: color,
                           height: `${(values[index] / top) * 100}%`,
                         }}
                       />
                     ) : null
                   )}
                 </span>
-                <span className="absolute top-[calc(100%+5px)] whitespace-nowrap text-[11px] leading-[16px] text-fg-3">
+                <span
+                  // The last name would stick out of the card on a phone.
+                  className={`absolute top-[calc(100%+5px)] whitespace-nowrap text-[11px] leading-[16px] text-fg-3 ${
+                    index === slots.length - 1 && slots.length > FEW ? 'right-0' : ''
+                  }`}
+                >
                   {(slots.length - 1 - index) % step === 0 ? slot.label : ''}
                 </span>
               </button>
