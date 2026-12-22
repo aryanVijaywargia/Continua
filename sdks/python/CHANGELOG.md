@@ -8,8 +8,11 @@
   dropped and counted. Before, the queue grew without a limit. `ingest()` waits for space
   and drops nothing.
 - `flush()` and `shutdown()` take a `timeout` and return a `FlushResult` with the items that
-  were sent, failed, are pending, and were dropped. `shutdown()` waits at most 30 seconds unless you pass
-  another timeout. New `client.stats()` counts all items.
+  were sent, failed, are pending, and were dropped since the last flush. `shutdown()` waits
+  at most 30 seconds unless you pass another timeout. New `client.stats()` counts all items.
+- A request has at most `batch_size` items, so one that the server refuses loses no more.
+  After three requests in a row that fail with all their retries, the rest of that flush is
+  dropped and counted.
 - `408`, `429`, and a broken connection are retried, after the time of a `Retry-After`
   header if there is one. Before, such a batch was dropped at once.
 - Items added after `shutdown()` are dropped. A forked child starts with an empty queue and
