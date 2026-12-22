@@ -12,13 +12,13 @@ JOIN sources ON sources.id = commands.source
 WHERE messages.counted_in IS NULL
 ORDER BY steps.source, steps.seq;
 
--- name: ListFirstBlocks :many
--- The first call of each request that was refused, by the user, a rule, a hook or the system.
-SELECT steps.source, steps.request, CAST(min(steps.seq) AS INTEGER) AS seq
+-- name: ListBlocks :many
+-- The calls that were refused, by the user, a rule, a hook or the system.
+SELECT steps.source, steps.request, steps.seq
 FROM steps
 LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
 WHERE steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission'
-GROUP BY steps.source, steps.request;
+ORDER BY steps.source, steps.seq;
 
 -- name: ListTypedRequests :many
 -- The prompts that a person typed, without inherited ones and without those whose text is gone.

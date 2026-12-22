@@ -120,6 +120,48 @@ func TestCheck_Structure(t *testing.T) {
 	}
 }
 
+// Agents put a check in one line with other commands. The output counts as that of the check
+// when the others cannot print something like it.
+func TestCheck_OtherCommandsOfTheLine(t *testing.T) {
+	for line, want := range map[string]Verdict{
+		"sed -i 's/a/b/' row.go && go test ./... | tail":                                         Failed,
+		"sed -n '/FAIL/p' old.log; go test ./... | tail":                                         Unknown,
+		"perl -0pi -e 's/a/b/' row.go; go test ./... | tail":                                     Failed,
+		"perl -ne 'print' old.log; go test ./... | tail":                                         Unknown,
+		"./seed > seed.txt 2>&1; go test ./... | tail":                                           Failed,
+		"./seed > /dev/stderr; go test ./... | tail":                                             Unknown,
+		"./seed; go test ./... | tail":                                                           Unknown,
+		"go test ./a > all.txt; ./seed >> all.txt; tail all.txt":                                 Unknown,
+		"python3 - <<'EOF'\np = 'row.go'\nprint('changed', p)\nEOF\ngo test ./... | tail":        Failed,
+		"python3 -c 'print(len(\"abc\"))' && go test ./... | tail":                               Failed,
+		"python3 - <<'EOF'\nprint(open('row.go').read())\nEOF\ngo test ./... | tail":             Unknown,
+		"python3 - <<'EOF'\nprint(f'{text}')\nEOF\ngo test ./... | tail":                         Unknown,
+		"python3 - <<'EOF'\nprint('old:', open('old.log').read())\nEOF\ngo test ./... | tail":    Unknown,
+		"python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['x'])\nEOF\ngo test ./... | tail": Unknown,
+		"python2 -c 'print text'; go test ./... | tail":                                          Unknown,
+		"python3 seed.py; go test ./... | tail":                                                  Unknown,
+		"node -e 'console.log(\"done\")'; go test ./... | tail":                                  Failed,
+		"node -p 'text'; go test ./... | tail":                                                   Unknown,
+		"cat row.go; go test ./... | tail":                                                       Failed,
+		"head -n 20 row.go table.ts; go test ./... | tail":                                       Failed,
+		"cat row.go old.log; go test ./... | tail":                                               Unknown,
+		"cat \"$file\"; go test ./... | tail":                                                    Unknown,
+		"cat /tmp/copy.go; go test ./... | tail":                                                 Unknown,
+		"cat <<'EOF'\n--- FAIL: TestA\nEOF\ngo test ./... | tail":                                Unknown,
+		"grep -rn --include '*.go' FAIL . ; go test ./... | tail":                                Failed,
+		"grep -c FAIL old.go; go test ./... | tail":                                              Failed,
+		"grep FAIL notes; go test ./... | tail":                                                  Unknown,
+		"grep -n FAIL old.log; go test ./... | tail":                                             Unknown,
+		"find . -name '*.go'; go test ./... | tail":                                              Failed,
+		"find . -name old -exec cat {} +; go test ./... | tail":                                  Unknown,
+	} {
+		check := Parse(line).Check(Result{Output: goFailed})
+		if assert.NotNil(t, check, line) {
+			assert.Equal(t, want, check.Verdict, line)
+		}
+	}
+}
+
 func TestCheck_Tools(t *testing.T) {
 	tests := []struct {
 		line, tool string

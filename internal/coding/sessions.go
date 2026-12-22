@@ -401,7 +401,7 @@ func factsOf(steps []notableStep, output, bySubagents int64) []Fact {
 
 // oneLine returns the first line of a text that has words.
 func oneLine(text string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	line, _, _ := strings.Cut(insideTags(text), "\n")
 	return shorten(strings.Join(strings.Fields(line), " "), maxTitle)
 }
 

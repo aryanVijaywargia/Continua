@@ -293,6 +293,28 @@ describe('a session', () => {
     await waitFor(() => expect(orphans.querySelector('[aria-current]')).toHaveTextContent('Grep'));
   });
 
+  it('shows the first of many subagents without a start', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'nested tables');
+    const getSession = api.getSession.bind(api);
+    api.getSession = async (sessionId) => {
+      const detail = await getSession(sessionId);
+      const [subagent] = detail.subagents;
+      const orphan = (n: number) => ({ ...subagent, id: `orphan-${n}`, parent_step: undefined });
+      return {
+        ...detail,
+        subagents: [...detail.subagents, ...Array.from({ length: 30 }, (_, n) => orphan(n))],
+      };
+    };
+    const { user } = open(`/agents/sessions/${id}`, api);
+    const orphans = await screen.findByRole('region', { name: 'Subagents without a start' });
+    const total = (await api.getSession(id)).subagents.length;
+    expect(orphans).toHaveTextContent(`which step started 30 of the ${total} subagents.`);
+    expect(within(orphans).getAllByRole('button', { expanded: false })).toHaveLength(20);
+    await user.click(within(orphans).getByRole('button', { name: 'Show all 30' }));
+    expect(within(orphans).getAllByRole('button', { expanded: false })).toHaveLength(30);
+  });
+
   it('closes a folded line over the open step', async () => {
     const api = createSampleApi();
     const { user } = open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);

@@ -177,6 +177,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAnswersStmt, err = db.PrepareContext(ctx, listAnswers); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnswers: %w", err)
 	}
+	if q.listBlocksStmt, err = db.PrepareContext(ctx, listBlocks); err != nil {
+		return nil, fmt.Errorf("error preparing query ListBlocks: %w", err)
+	}
 	if q.listCommandRunsStmt, err = db.PrepareContext(ctx, listCommandRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCommandRuns: %w", err)
 	}
@@ -188,9 +191,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listExtensionUsesStmt, err = db.PrepareContext(ctx, listExtensionUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListExtensionUses: %w", err)
-	}
-	if q.listFirstBlocksStmt, err = db.PrepareContext(ctx, listFirstBlocks); err != nil {
-		return nil, fmt.Errorf("error preparing query ListFirstBlocks: %w", err)
 	}
 	if q.listListedStmt, err = db.PrepareContext(ctx, listListed); err != nil {
 		return nil, fmt.Errorf("error preparing query ListListed: %w", err)
@@ -584,6 +584,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAnswersStmt: %w", cerr)
 		}
 	}
+	if q.listBlocksStmt != nil {
+		if cerr := q.listBlocksStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listBlocksStmt: %w", cerr)
+		}
+	}
 	if q.listCommandRunsStmt != nil {
 		if cerr := q.listCommandRunsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listCommandRunsStmt: %w", cerr)
@@ -602,11 +607,6 @@ func (q *Queries) Close() error {
 	if q.listExtensionUsesStmt != nil {
 		if cerr := q.listExtensionUsesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listExtensionUsesStmt: %w", cerr)
-		}
-	}
-	if q.listFirstBlocksStmt != nil {
-		if cerr := q.listFirstBlocksStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listFirstBlocksStmt: %w", cerr)
 		}
 	}
 	if q.listListedStmt != nil {
@@ -919,11 +919,11 @@ type Queries struct {
 	insertSourceStmt             *sql.Stmt
 	isDeletedStmt                *sql.Stmt
 	listAnswersStmt              *sql.Stmt
+	listBlocksStmt               *sql.Stmt
 	listCommandRunsStmt          *sql.Stmt
 	listConsentsStmt             *sql.Stmt
 	listDeletedStmt              *sql.Stmt
 	listExtensionUsesStmt        *sql.Stmt
-	listFirstBlocksStmt          *sql.Stmt
 	listListedStmt               *sql.Stmt
 	listModelsStmt               *sql.Stmt
 	listNotableStepsStmt         *sql.Stmt
@@ -1025,11 +1025,11 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertSourceStmt:             q.insertSourceStmt,
 		isDeletedStmt:                q.isDeletedStmt,
 		listAnswersStmt:              q.listAnswersStmt,
+		listBlocksStmt:               q.listBlocksStmt,
 		listCommandRunsStmt:          q.listCommandRunsStmt,
 		listConsentsStmt:             q.listConsentsStmt,
 		listDeletedStmt:              q.listDeletedStmt,
 		listExtensionUsesStmt:        q.listExtensionUsesStmt,
-		listFirstBlocksStmt:          q.listFirstBlocksStmt,
 		listListedStmt:               q.listListedStmt,
 		listModelsStmt:               q.listModelsStmt,
 		listNotableStepsStmt:         q.listNotableStepsStmt,

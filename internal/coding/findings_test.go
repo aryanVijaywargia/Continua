@@ -290,6 +290,50 @@ func TestFindings_RepeatedChainEndsAtARefusal(t *testing.T) {
 	assert.Equal(t, []string{"make migrate", "make seed", "make serve"}, theFinding(t, db, FindingRepeated).Repeated.Commands)
 }
 
+// One refusal at the start of a long request says nothing about the work much later.
+func TestFindings_RepeatedChainLongAfterARefusal(t *testing.T) {
+	for calls, want := range map[int]int{afterRefusal - 2: 0, afterRefusal: 1} {
+		db := openTestDB(t)
+		histories := make([]*history, 3)
+		for i := range histories {
+			h := day(9-i, "a").sh("rm -rf cache", "", agentlog.Denied)
+			for range calls {
+				h.sh("ls", "", agentlog.OK)
+			}
+			histories[i] = h.sh("make migrate", "", agentlog.OK).sh("make seed", "", agentlog.OK).sh("make serve", "", agentlog.OK)
+		}
+		storeAll(t, db, histories...)
+		assert.Len(t, findingsOf(t, db, FindingRepeated), want, "%d calls after the refusal", calls)
+	}
+}
+
+// An agent makes a new worktree for each task, and all of them are the same repository.
+func TestFindings_WorktreesAreOneRepository(t *testing.T) {
+	db := openTestDB(t)
+	for i, folder := range []string{"/home/dev/shop", "/home/dev/shop/.claude/worktrees/one", "/home/dev/shop/.worktrees/two/web"} {
+		h := doing(9-i, "a", "make migrate", "make seed", "make serve")
+		h.Folder = folder
+		store(t, db, mainFile(fmt.Sprintf("s%d", i)), &h.Batch)
+	}
+	f := theFinding(t, db, FindingRepeated)
+	assert.Equal(t, 3, f.Sessions)
+	assert.Equal(t, "shop", f.Repository.Name)
+	assert.Equal(t, "/home/dev/shop", f.Repository.Path)
+}
+
+func TestRepositoryFolder(t *testing.T) {
+	for folder, want := range map[string]string{
+		"/home/dev/shop":                         "/home/dev/shop",
+		"/home/dev/shop/web":                     "/home/dev/shop/web",
+		"/home/dev/shop/.claude/worktrees":       "/home/dev/shop/.claude/worktrees",
+		"/home/dev/shop/.claude/worktrees/a/web": "/home/dev/shop",
+		"/a/.claude/worktrees/b/.worktrees/c":    "/a",
+		"":                                       "",
+	} {
+		assert.Equal(t, want, repositoryFolder(folder), folder)
+	}
+}
+
 func TestFindings_RepeatedLongCommand(t *testing.T) {
 	db := openTestDB(t)
 	long := func(tag int) string {

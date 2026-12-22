@@ -26,6 +26,8 @@ import { StepInspector } from './StepInspector';
 import { StepLane, SubagentSteps } from './StepLane';
 
 const WIDE = '(min-width: 1024px)';
+// How many subagents without a start the page shows at first. A session can have hundreds.
+const firstOrphans = 20;
 
 export function CodingSessionPage() {
   const { id = '' } = useParams();
@@ -58,6 +60,7 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
   const [search, setSearch] = useSearchParams();
   const [showAll, setShowAll] = useState(false);
   const [showInherited, setShowInherited] = useState(false);
+  const [allOrphans, setAllOrphans] = useState(false);
   const view = readSessionView(detail, search);
   const { request, step } = view;
 
@@ -141,6 +144,9 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
   ) : null;
   const selectStep = (selected: CodingStep) => openStep(selected);
   const orphans = detail.subagents.filter((subagent) => !subagent.parent_step);
+  const shownOrphans = allOrphans
+    ? orphans
+    : orphans.filter((subagent, i) => i < firstOrphans || view.path.has(subagent.id));
   const problemList = (
     <ProblemList detail={detail} onSelect={(problem) => openStep(problem.step)} />
   );
@@ -200,10 +206,9 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
           {orphans.length > 0 ? (
             <section aria-label="Subagents without a start" className="border-t border-line pt-4">
               <p className="m-0 px-5 pb-2 text-[13px] text-fg-2">
-                The history does not say which step started{' '}
-                {orphans.length === 1 ? 'this subagent' : 'these subagents'}.
+                {orphanText(orphans.length, detail.subagents.length)}
               </p>
-              {orphans.map((subagent) => (
+              {shownOrphans.map((subagent) => (
                 <SubagentSteps
                   key={subagent.id}
                   sessionId={session.id}
@@ -215,6 +220,15 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
                   onSelect={selectStep}
                 />
               ))}
+              {shownOrphans.length < orphans.length ? (
+                <button
+                  type="button"
+                  onClick={() => setAllOrphans(true)}
+                  className="ml-5 mt-1 text-[13px] text-fg-2 underline hover:text-fg"
+                >
+                  Show all {orphans.length}
+                </button>
+              ) : null}
             </section>
           ) : null}
         </div>
@@ -409,4 +423,10 @@ function RequestSteps({
       </div>
     </section>
   );
+}
+
+function orphanText(orphans: number, subagents: number): string {
+  if (subagents === 1) return 'The history does not say which step started this subagent.';
+  if (orphans === subagents) return 'The history does not say which step started these subagents.';
+  return `The history does not say which step started ${orphans} of the ${subagents} subagents.`;
 }

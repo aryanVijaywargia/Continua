@@ -50,6 +50,21 @@ func TestClean_CutsTheMiddle(t *testing.T) {
 	assert.Equal(t, cleanText{text: "short\x00\uFFFD", originalBytes: 9}, short)
 }
 
+func TestClean_ATitleIsTheTextInsideTags(t *testing.T) {
+	for text, want := range map[string]string{
+		"<task>\nSort the ships\nby name\n</task>":                        "Sort the ships",
+		"<context a=\"b\"></context>\n<job>\n<step>Sort</step></job> now": "Sort",
+		"<div> is not in the middle":                                      "<div> is not in the middle",
+		"<br></br>":                                                       "<br></br>",
+		"Why does <b>this</b> fail?":                                      "Why does <b>this</b> fail?",
+		"<a> or <b>":                                                      "<a> or <b>",
+	} {
+		assert.Equal(t, want, clean(agentlog.Title, text).text)
+		assert.Equal(t, want, oneLine(text))
+	}
+	assert.Equal(t, "<task>echo</task>", clean(agentlog.StepTitle, "<task>echo</task>").text)
+}
+
 func TestClean_ATitleIsOneShortLine(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "go test ./...", clean(agentlog.StepTitle, "\n  go   test ./...\n| tail").text)

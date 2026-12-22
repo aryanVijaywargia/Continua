@@ -8,7 +8,7 @@ import (
 
 // CheckVersion changes when Check can give another answer for the same command. Counts of
 // two versions cannot be compared.
-const CheckVersion = 1
+const CheckVersion = 2
 
 // Verdict is what the output of a check shows.
 type Verdict string
@@ -320,7 +320,7 @@ func (t *tool) failure(output string) string {
 // the check, or another command of the line prints text that this package does not know.
 func (l *Line) hidesOutput(check *Command) bool {
 	return check.background || slices.ContainsFunc(l.Commands, func(c Command) bool {
-		if c.pipeline == check.pipeline || c.readsPipe || c.isQuiet() {
+		if c.pipeline == check.pipeline || c.readsPipe || c.isQuiet() || c.writesFile() && c.writesTo != check.writesTo {
 			return false
 		}
 		return !readsFileOf(&c, check)
@@ -330,27 +330,6 @@ func (l *Line) hidesOutput(check *Command) bool {
 // readsFileOf is true for a command that shows the file with the output of the check.
 func readsFileOf(c, check *Command) bool {
 	return check.writesTo != "" && slices.Contains(c.Args, check.writesTo)
-}
-
-var (
-	quietPrograms = []string{
-		"chmod", "cp", "date", "echo", "git", "gofmt", "kill", "ln", "ls", "mkdir", "mv", "pip", "pkill",
-		"printf", "pwd", "rm", "touch", "wc", "which",
-	}
-	quietSubcommands = []string{"clean", "ci", "download", "fetch", "generate", "i", "install", "mod", "sync", "tidy"}
-)
-
-// isQuiet is true for a command that prints nothing that can be taken for the output of a
-// check, and for a check itself.
-func (c *Command) isQuiet() bool {
-	if c.Program == "git" {
-		return !slices.Contains([]string{"diff", "grep", "log", "show"}, c.Subcommand) ||
-			slices.Contains(c.Args, "--stat") || slices.Contains(c.Args, "--oneline")
-	}
-	script := c.script()
-	return c.prepares() || slices.Contains(quietPrograms, c.Program) || directTool(c) != nil ||
-		slices.Contains(quietSubcommands, c.Subcommand) ||
-		script != "" && (checkScript.MatchString(script) || quietScript.MatchString(script))
 }
 
 // showsEnd is true when the end of the output of the check, which says how it went, is there.

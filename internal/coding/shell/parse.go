@@ -43,6 +43,8 @@ type Command struct {
 	pipeline int
 	// writesTo is the file that gets the output.
 	writesTo string
+	// inline is the script of an interpreter that is in the line itself.
+	inline string
 }
 
 // Line is one command line, as an agent gives it to the shell.
@@ -74,6 +76,8 @@ type place struct {
 	pipeline                                  int
 	// writesTo is the file that gets the output of a group.
 	writesTo string
+	// input is the here-document that the statement reads.
+	input string
 }
 
 // options are the settings of the shell that change which commands decide.
@@ -111,6 +115,11 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 	}
 	if file := p.outputFile(stmt.Redirs); file != "" {
 		at.writesTo = file
+	}
+	for _, redirect := range stmt.Redirs {
+		if redirect.Hdoc != nil {
+			at.input = p.word(redirect.Hdoc)
+		}
 	}
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.CallExpr:
@@ -203,6 +212,7 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 		background: at.background,
 		pipeline:   at.pipeline,
 		writesTo:   at.writesTo,
+		inline:     inlineScript(program, args, at.input),
 	})
 }
 

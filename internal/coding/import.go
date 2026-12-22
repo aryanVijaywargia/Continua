@@ -10,6 +10,7 @@ import (
 	"maps"
 	"math"
 	"path"
+	"regexp"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -285,10 +286,22 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 	})
 }
 
+// worktree is where agents put a second working copy of a repository, inside the first one.
+var worktree = regexp.MustCompile(`^(.+?)/(\.claude/worktrees|\.worktrees)/[^/]+(/.*)?$`)
+
+// repositoryFolder returns the folder that stands for the repository of a session. A worktree
+// inside the repository is no other one: what comes back in two worktrees came back in it.
+func repositoryFolder(folder string) string {
+	if found := worktree.FindStringSubmatch(folder); found != nil {
+		return found[1]
+	}
+	return folder
+}
+
 // describe stores what the batch says about the whole file, and through it about the session.
 func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
-	if batch.Folder != "" {
-		sum := sha256.Sum256([]byte(batch.Folder))
+	if folder := repositoryFolder(batch.Folder); folder != "" {
+		sum := sha256.Sum256([]byte(folder))
 		repository := codingsqlite.UpsertRepositoryParams{ID: hex.EncodeToString(sum[:8])}
 		if u.source.Repository != nil {
 			repository.ID = *u.source.Repository
@@ -296,7 +309,7 @@ func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
 		// The name can have expired with the older sessions, and a new part brings it back.
 		isOfFolder := repository.ID == hex.EncodeToString(sum[:8])
 		if isOfFolder && !u.hide && !to.ModTime.Before(u.expired) {
-			folder := clean(agentlog.Branch, batch.Folder).text
+			folder = clean(agentlog.Branch, folder).text
 			name := path.Base(folder)
 			repository.Name, repository.Path = &name, &folder
 		}

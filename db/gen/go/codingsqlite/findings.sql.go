@@ -45,6 +45,44 @@ func (q *Queries) ListAnswers(ctx context.Context) ([]FindingAnswer, error) {
 	return items, nil
 }
 
+const listBlocks = `-- name: ListBlocks :many
+SELECT steps.source, steps.request, steps.seq
+FROM steps
+LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+WHERE steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission'
+ORDER BY steps.source, steps.seq
+`
+
+type ListBlocksRow struct {
+	Source  int64
+	Request int64
+	Seq     int64
+}
+
+// The calls that were refused, by the user, a rule, a hook or the system.
+func (q *Queries) ListBlocks(ctx context.Context) ([]ListBlocksRow, error) {
+	rows, err := q.query(ctx, q.listBlocksStmt, listBlocks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBlocksRow{}
+	for rows.Next() {
+		var i ListBlocksRow
+		if err := rows.Scan(&i.Source, &i.Request, &i.Seq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommandRuns = `-- name: ListCommandRuns :many
 SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.request, steps.started_at,
        CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
@@ -110,44 +148,6 @@ func (q *Queries) ListCommandRuns(ctx context.Context) ([]ListCommandRunsRow, er
 			&i.ReadsOnly,
 			&i.CheckVersion,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listFirstBlocks = `-- name: ListFirstBlocks :many
-SELECT steps.source, steps.request, CAST(min(steps.seq) AS INTEGER) AS seq
-FROM steps
-LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
-WHERE steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission'
-GROUP BY steps.source, steps.request
-`
-
-type ListFirstBlocksRow struct {
-	Source  int64
-	Request int64
-	Seq     int64
-}
-
-// The first call of each request that was refused, by the user, a rule, a hook or the system.
-func (q *Queries) ListFirstBlocks(ctx context.Context) ([]ListFirstBlocksRow, error) {
-	rows, err := q.query(ctx, q.listFirstBlocksStmt, listFirstBlocks)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListFirstBlocksRow{}
-	for rows.Next() {
-		var i ListFirstBlocksRow
-		if err := rows.Scan(&i.Source, &i.Request, &i.Seq); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
