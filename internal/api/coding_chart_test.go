@@ -74,6 +74,10 @@ func TestCodingActivity(t *testing.T) {
 	assert.Equal(t, 3, getCoding[CodingSessionList](t, router, "/api/coding/sessions?model=claude-opus-5-6").Total)
 	assert.Zero(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions?model=other").Total)
 
+	latest := getCoding[CodingLatestSessions](t, router, "/api/coding/sessions/latest?per_project=2")
+	require.Len(t, latest.Projects, 1)
+	assert.Equal(t, []any{"shop", 3, 2}, []any{latest.Projects[0].Repository.Name, latest.Projects[0].Total, len(latest.Projects[0].Sessions)})
+
 	for _, target := range []string{
 		"/api/coding/activity?time_zone=Mars/Base", "/api/coding/activity/hours?time_zone=../passwd", "/api/coding/activity?step=year",
 		"/api/coding/activity?split=color", "/api/coding/activity?step=hour&from=2020-01-01T00:00:00Z",

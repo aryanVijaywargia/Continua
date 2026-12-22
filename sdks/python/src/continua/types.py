@@ -4825,6 +4825,14 @@ class CodingSession(BaseModel):
     found: CodingFound | None = None
 
 
+class CodingProjectSessions(BaseModel):
+    repository: CodingRepository
+    total: int = Field(..., description="How many of its sessions match the filters")
+    sessions: list[CodingSession] = Field(
+        ..., description="The last ones, the newest first"
+    )
+
+
 class CodingSessionList(BaseModel):
     sessions: list[CodingSession]
     total: int = Field(..., description="How many sessions match the filters")
@@ -4967,3 +4975,7 @@ class RunDigest(BaseModel):
     calls_omitted: int = Field(
         ..., description="Number of calls left out of `calls` after the second one"
     )
+
+
+class CodingLatestSessions(BaseModel):
+    projects: list[CodingProjectSessions]

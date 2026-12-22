@@ -11,13 +11,15 @@ import (
 )
 
 const (
-	defaultCodingSessions = 50
-	maxCodingSessions     = 200
-	defaultCodingSteps    = 200
-	maxCodingSteps        = 500
-	defaultCodingMatches  = 100
-	maxCodingMatches      = 200
-	maxCodingSearch       = 200
+	defaultCodingSessions   = 50
+	defaultCodingPerProject = 3
+	maxCodingPerProject     = 10
+	maxCodingSessions       = 200
+	defaultCodingSteps      = 200
+	maxCodingSteps          = 500
+	defaultCodingMatches    = 100
+	maxCodingMatches        = 200
+	maxCodingSearch         = 200
 )
 
 // readCoding answers with what read returns.
@@ -91,6 +93,22 @@ func (s *Server) ListCodingSessions(w http.ResponseWriter, r *http.Request, para
 		list.Facets.Machines = mapAll(page.Machines, codingFacet)
 		list.Facets.Facts = mapAll(page.Facts, codingFacet)
 		return list, nil
+	})
+}
+
+// ListLatestCodingSessions handles GET /api/coding/sessions/latest.
+func (s *Server) ListLatestCodingSessions(w http.ResponseWriter, r *http.Request, params ListLatestCodingSessionsParams) {
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
+		projects, err := db.Latest(r.Context(), &filter, int(normalizeLimit(params.PerProject, defaultCodingPerProject, maxCodingPerProject)))
+		if err != nil {
+			return nil, err
+		}
+		return CodingLatestSessions{Projects: mapAll(projects, func(project *coding.ProjectSessions) CodingProjectSessions {
+			return CodingProjectSessions{
+				Repository: codingRepository(project.Repository), Total: project.Total, Sessions: mapAll(project.Sessions, s.codingSession),
+			}
+		})}, nil
 	})
 }
 

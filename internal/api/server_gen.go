@@ -2410,6 +2410,11 @@ type CodingImport struct {
 	StartedAt *time.Time `json:"started_at,omitempty"`
 }
 
+// CodingLatestSessions defines model for CodingLatestSessions.
+type CodingLatestSessions struct {
+	Projects []CodingProjectSessions `json:"projects"`
+}
+
 // CodingMachine A machine that sessions ran on
 type CodingMachine struct {
 	Id string `json:"id"`
@@ -2599,6 +2604,19 @@ type CodingProjectPart struct {
 
 	// Totals What some sessions add up to in the period
 	Totals CodingTotals `json:"totals"`
+}
+
+// CodingProjectSessions defines model for CodingProjectSessions.
+type CodingProjectSessions struct {
+	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
+	// folder without Git. A session in the home folder has no project.
+	Repository CodingRepository `json:"repository"`
+
+	// Sessions The last ones, the newest first
+	Sessions []CodingSession `json:"sessions"`
+
+	// Total How many of its sessions match the filters
+	Total int `json:"total"`
 }
 
 // CodingProof defines model for CodingProof.
@@ -6250,6 +6268,29 @@ type ListCodingSessionsParams struct {
 // ListCodingSessionsParamsSort defines parameters for ListCodingSessions.
 type ListCodingSessionsParamsSort string
 
+// ListLatestCodingSessionsParams defines parameters for ListLatestCodingSessions.
+type ListLatestCodingSessionsParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
+
+	// PerProject How many sessions of each project the answer has at most
+	PerProject *int `form:"per_project,omitempty" json:"per_project,omitempty"`
+}
+
 // ListCodingMatchesParams defines parameters for ListCodingMatches.
 type ListCodingMatchesParams struct {
 	// Q The text; the case of the letters A to Z does not matter
@@ -6967,6 +7008,9 @@ type ServerInterface interface {
 	// List the sessions of all coding agents
 	// (GET /api/coding/sessions)
 	ListCodingSessions(w http.ResponseWriter, r *http.Request, params ListCodingSessionsParams)
+	// List every project with its last sessions
+	// (GET /api/coding/sessions/latest)
+	ListLatestCodingSessions(w http.ResponseWriter, r *http.Request, params ListLatestCodingSessionsParams)
 	// Delete one session from Continua
 	// (DELETE /api/coding/sessions/{id})
 	DeleteCodingSession(w http.ResponseWriter, r *http.Request, id CodingSessionId)
@@ -7417,6 +7461,12 @@ func (_ Unimplemented) GetCodingRequestText(w http.ResponseWriter, r *http.Reque
 // List the sessions of all coding agents
 // (GET /api/coding/sessions)
 func (_ Unimplemented) ListCodingSessions(w http.ResponseWriter, r *http.Request, params ListCodingSessionsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List every project with its last sessions
+// (GET /api/coding/sessions/latest)
+func (_ Unimplemented) ListLatestCodingSessions(w http.ResponseWriter, r *http.Request, params ListLatestCodingSessionsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -9438,6 +9488,79 @@ func (siw *ServerInterfaceWrapper) ListCodingSessions(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListCodingSessions(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListLatestCodingSessions operation middleware
+func (siw *ServerInterfaceWrapper) ListLatestCodingSessions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListLatestCodingSessionsParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "per_project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "per_project", r.URL.Query(), &params.PerProject)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "per_project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListLatestCodingSessions(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12711,6 +12834,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/sessions", wrapper.ListCodingSessions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/sessions/latest", wrapper.ListLatestCodingSessions)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/coding/sessions/{id}", wrapper.DeleteCodingSession)

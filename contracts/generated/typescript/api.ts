@@ -2313,6 +2313,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/sessions/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every project with its last sessions */
+        get: operations["listLatestCodingSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/sessions/{id}": {
         parameters: {
             query?: never;
@@ -5879,6 +5896,16 @@ export interface components {
             /** @description The text to show, when it is not the value */
             label?: string;
             count: number;
+        };
+        CodingLatestSessions: {
+            projects: components["schemas"]["CodingProjectSessions"][];
+        };
+        CodingProjectSessions: {
+            repository: components["schemas"]["CodingRepository"];
+            /** @description How many of its sessions match the filters */
+            total: number;
+            /** @description The last ones, the newest first */
+            sessions: components["schemas"]["CodingSession"][];
         };
         CodingSessionList: {
             sessions: components["schemas"]["CodingSession"][];
@@ -11077,6 +11104,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodingSessionList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listLatestCodingSessions: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
+                /** @description How many sessions of each project the answer has at most */
+                per_project?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The projects, the one that was used last first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingLatestSessions"];
                 };
             };
             400: components["responses"]["InvalidRequest"];

@@ -4622,6 +4622,41 @@ paths:
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
 
+  /api/coding/sessions/latest:
+    get:
+      operationId: listLatestCodingSessions
+      summary: List every project with its last sessions
+      tags: [Coding agents]
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
+        - name: per_project
+          in: query
+          description: How many sessions of each project the answer has at most
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10
+            default: 3
+      responses:
+        '200':
+          description: The projects, the one that was used last first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingLatestSessions'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
   /api/coding/sessions/{id}:
     get:
       operationId: getCodingSession
@@ -11020,6 +11055,30 @@ components:
           description: The text to show, when it is not the value
         count:
           type: integer
+
+    CodingLatestSessions:
+      type: object
+      required: [projects]
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingProjectSessions'
+
+    CodingProjectSessions:
+      type: object
+      required: [repository, total, sessions]
+      properties:
+        repository:
+          $ref: '#/components/schemas/CodingRepository'
+        total:
+          type: integer
+          description: How many of its sessions match the filters
+        sessions:
+          type: array
+          description: The last ones, the newest first
+          items:
+            $ref: '#/components/schemas/CodingSession'
 
     CodingSessionList:
       type: object
