@@ -6378,6 +6378,11 @@ export interface components {
                 tokens: components["schemas"]["CodingTokens"];
                 /** @description How many sessions have no token count in their history. They are not in the sum. */
                 sessions_without_tokens: number;
+                /** @description What the tokens were for, always with all purposes. They add up to `tokens`, and
+                 *     their `usd` to the estimated cost.
+                 *      */
+                by_purpose: components["schemas"]["CodingPurposePart"][];
+                long_conversations: components["schemas"]["CodingSpentOn"];
             };
             previous?: components["schemas"]["CodingPreviousTotals"];
             /** @description The four weeks before `to`, or before now, the oldest first. They follow the filters,
@@ -6395,6 +6400,35 @@ export interface components {
              * @description The time of the newest step that Continua has read. Absent without one.
              */
             read_up_to?: string;
+        };
+        /** @description A part of what was spent. For `long_conversations` it is all of the answers of main agents
+         *     that read more than 200,000 tokens each, and these tokens are also in `by_purpose`.
+         *      */
+        CodingSpentOn: {
+            /** Format: int64 */
+            tokens: number;
+            /**
+             * Format: double
+             * @description The estimate at list prices. Absent when no answer of this part has a known price.
+             */
+            usd?: number;
+        };
+        CodingPurposePart: {
+            /**
+             * @description - `history`: the main agent read the conversation so far again, from the cache
+             *     - `setup`: what is there before the work begins, beside the prompt, such as instructions,
+             *       skills and the lists of tools, each time that the main agent read it. A session that
+             *       goes on from another one does not say how large it is, and has it in the others
+             *     - `lost_cache`: the main agent had read it before, and it was paid again as new text,
+             *       because the cache did not have it any more
+             *     - `new_text`: prompts, files and results that were new to the main agent
+             *     - `output`: what the main agent wrote
+             *     - `subagents`: everything that subagents read and wrote
+             *
+             * @enum {string}
+             */
+            purpose: "history" | "setup" | "lost_cache" | "new_text" | "output" | "subagents";
+            spent: components["schemas"]["CodingSpentOn"];
         };
         /** @description What the agents did. The parts of `by_agent` and `by_project` add up to the total. A
          *     session is in the part of each day on which it did something, and of each model that
@@ -6550,12 +6584,15 @@ export interface components {
          *     - `refused_command`: the user, a rule or a hook refused a command again and again.
          *     - `large_output`: the same call put a large result into the context again and again.
          *     - `repeated_compactions`: sessions filled their context more than one time.
+         *     - `long_sessions`: answers in long conversations took a large part of the estimated cost.
+         *     - `lost_cache`: a large part of the estimated cost paid again for text that was read before.
+         *     - `large_setup`: sessions begin with many tokens, which took a large part of the estimated cost.
          *     - `unused_extension`: a skill or an MCP server that many sessions had and none used.
          *     - `failing_extension`: many calls of a skill or an MCP server fail.
          *
          * @enum {string}
          */
-        CodingClaimKind: "worked_instead" | "unmarked_failures" | "repeated" | "not_seen_again" | "failing_command" | "said_passed" | "refused_command" | "large_output" | "repeated_compactions" | "unused_extension" | "failing_extension";
+        CodingClaimKind: "worked_instead" | "unmarked_failures" | "repeated" | "not_seen_again" | "failing_command" | "said_passed" | "refused_command" | "large_output" | "repeated_compactions" | "long_sessions" | "lost_cache" | "large_setup" | "unused_extension" | "failing_extension";
         CodingClaim: {
             /** @description Stays the same while the claim is about the same thing */
             id: string;

@@ -103,6 +103,18 @@ type Session struct {
 	SaidWrongly          int64
 	SaidWronglySource    *int64
 	SaidWronglySeq       *int64
+	MainNanos            int64
+	SetupNanos           int64
+	LostNanos            int64
+	LongNanos            int64
+	SetupTokens          int64
+	LostTimes            int64
+	LostByPause          int64
+	LostByModel          int64
+	LongSource           *int64
+	LongSeq              *int64
+	LostSource           *int64
+	LostSeq              *int64
 }
 
 type Setting struct {

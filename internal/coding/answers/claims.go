@@ -203,6 +203,8 @@ func (c *Claim) About() string {
 		return short(c.habit.Name)
 	case c.Kind == string(coding.HabitSaidPassed):
 		return "the tests pass"
+	case c.habit != nil && c.habit.Spending != nil:
+		return aboutSpending[c.habit.Kind]
 	case c.finding == nil:
 		return "the context"
 	}
@@ -261,7 +263,8 @@ func (c *Claim) Cases(ctx context.Context, db *coding.DB, limit, offset int) (ca
 // kindOrder has the kinds by how much an agent can do with them right now.
 var kindOrder = []string{
 	string(coding.FindingWorkedInstead), string(coding.HabitSaidPassed), string(coding.FindingUnmarked), string(coding.HabitFailing),
-	string(coding.HabitFailingExtension), string(coding.HabitLargeOutput), string(coding.FindingRepeated),
+	string(coding.HabitFailingExtension), string(coding.HabitLongSessions), string(coding.HabitLostCache),
+	string(coding.HabitLargeOutput), string(coding.HabitLargeSetup), string(coding.FindingRepeated),
 	string(coding.HabitUnused), string(coding.HabitRefused), string(coding.HabitCompactions), string(coding.FindingNotSeenAgain),
 }
 
@@ -307,6 +310,8 @@ func (c *Claim) Question() string {
 		return "Which commands do agents try here that I refuse?"
 	case c.Kind == string(coding.HabitLargeOutput), c.Kind == string(coding.HabitCompactions):
 		return "What fills the context in this project?"
+	case c.habit != nil && c.habit.Spending != nil:
+		return "Where did my tokens go in this project?"
 	case c.Kind == string(coding.HabitUnused):
 		return "Which skills and servers can I switch off?"
 	case c.Kind == string(coding.HabitFailingExtension):
@@ -443,6 +448,8 @@ func ofHabit(h *coding.Habit) Claim {
 		c.Next = "Do not read all of it. " + less(h.Name)
 		c.Change = "Do not read all that " + what + " returns. " + less(h.Name)
 		c.Where = InstructionFile(h.Agent)
+	case coding.HabitLongSessions, coding.HabitLostCache, coding.HabitLargeSetup:
+		c.spending(h)
 	case coding.HabitCompactions:
 		c.Says = fmt.Sprintf("%d of %s filled the context at least two times, so the agent had to go on from a summary.",
 			h.Sessions, sessions(h.OfSessions))

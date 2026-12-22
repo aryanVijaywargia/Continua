@@ -47,7 +47,7 @@ func assertActivity(t *testing.T, db *DB) {
 	assert.Zero(t, wrong, "sessions whose rows are not their totals")
 
 	kept := activityRows(t, db)
-	migration, err := fs.ReadFile(codingschema.Migrations, "0011_activity.sql")
+	migration, err := fs.ReadFile(codingschema.Migrations, "0012_activity.sql")
 	require.NoError(t, err)
 	require.NoError(t, db.file.WithSQLTx(context.Background(), func(tx *sql.Tx) error {
 		_, err := tx.Exec("DROP TABLE activity;\n" + string(migration))

@@ -196,6 +196,98 @@ func (q *Queries) LastCheck(ctx context.Context, session int64) (LastCheckRow, e
 	return i, err
 }
 
+const listAnswersOfSession = `-- name: ListAnswersOfSession :many
+SELECT steps.source, steps.seq, steps.request, steps.name, steps.started_at, CAST(coalesce(steps.ended_at, steps.started_at) AS INTEGER) AS ended_at,
+       CAST(steps.kind = 'COMPACTION' AS INTEGER) AS is_compaction, CAST(sources.subagent_id = '' AS INTEGER) AS is_main,
+       CAST(messages.counted_in IS NOT NULL AS INTEGER) AS is_inherited, CAST(sessions.follows_key IS NOT NULL AS INTEGER) AS goes_on,
+       steps.input_tokens, steps.cache_write_tokens, steps.cache_write_long_tokens, steps.cache_read_tokens, steps.output_tokens, steps.fast,
+       steps.cost_nanos, steps.setup_tokens, steps.history_tokens, steps.lost_tokens,
+       steps.setup_nanos, steps.history_nanos, steps.lost_nanos, steps.output_nanos
+FROM sources
+JOIN sessions ON sessions.id = sources.session
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ? AND steps.kind <> 'TOOL'
+ORDER BY steps.source, steps.seq
+`
+
+type ListAnswersOfSessionRow struct {
+	Source               int64
+	Seq                  int64
+	Request              int64
+	Name                 string
+	StartedAt            int64
+	EndedAt              int64
+	IsCompaction         int64
+	IsMain               int64
+	IsInherited          int64
+	GoesOn               int64
+	InputTokens          int64
+	CacheWriteTokens     int64
+	CacheWriteLongTokens int64
+	CacheReadTokens      int64
+	OutputTokens         int64
+	Fast                 int64
+	CostNanos            *int64
+	SetupTokens          int64
+	HistoryTokens        int64
+	LostTokens           int64
+	SetupNanos           int64
+	HistoryNanos         int64
+	LostNanos            int64
+	OutputNanos          int64
+}
+
+// The answers and the compactions of a session and its subagents, also inherited ones, in the order
+// of each file.
+func (q *Queries) ListAnswersOfSession(ctx context.Context, session int64) ([]ListAnswersOfSessionRow, error) {
+	rows, err := q.query(ctx, q.listAnswersOfSessionStmt, listAnswersOfSession, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAnswersOfSessionRow{}
+	for rows.Next() {
+		var i ListAnswersOfSessionRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.Seq,
+			&i.Request,
+			&i.Name,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.IsCompaction,
+			&i.IsMain,
+			&i.IsInherited,
+			&i.GoesOn,
+			&i.InputTokens,
+			&i.CacheWriteTokens,
+			&i.CacheWriteLongTokens,
+			&i.CacheReadTokens,
+			&i.OutputTokens,
+			&i.Fast,
+			&i.CostNanos,
+			&i.SetupTokens,
+			&i.HistoryTokens,
+			&i.LostTokens,
+			&i.SetupNanos,
+			&i.HistoryNanos,
+			&i.LostNanos,
+			&i.OutputNanos,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChanges = `-- name: ListChanges :many
 SELECT steps.name, steps.started_at, CAST(coalesce(steps.ended_at, steps.started_at) AS INTEGER) AS ended_at, commands.command
 FROM sources
@@ -548,6 +640,24 @@ func (q *Queries) LongestCommand(ctx context.Context, session int64) (int64, err
 	return length_us, err
 }
 
+const promptBytes = `-- name: PromptBytes :one
+SELECT CAST(coalesce(sum(original_bytes), 0) AS INTEGER) FROM texts
+WHERE source = ?1 AND role = 'prompt' AND n <= ?2
+`
+
+type PromptBytesParams struct {
+	Source  int64
+	Request int64
+}
+
+// How long the prompts up to one request were, before anything was cut.
+func (q *Queries) PromptBytes(ctx context.Context, arg PromptBytesParams) (int64, error) {
+	row := q.queryRow(ctx, q.promptBytesStmt, promptBytes, arg.Source, arg.Request)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const ranWithoutResult = `-- name: RanWithoutResult :one
 SELECT CAST(EXISTS (
     SELECT 1 FROM sources
@@ -675,6 +785,41 @@ func (q *Queries) SetSharedMessageRange(ctx context.Context, id int64) error {
 	return err
 }
 
+const setSpentOn = `-- name: SetSpentOn :exec
+UPDATE steps
+SET setup_tokens = ?1, history_tokens = ?2, lost_tokens = ?3,
+    setup_nanos = ?4, history_nanos = ?5, lost_nanos = ?6,
+    output_nanos = ?7
+WHERE source = ?8 AND seq = ?9
+`
+
+type SetSpentOnParams struct {
+	SetupTokens   int64
+	HistoryTokens int64
+	LostTokens    int64
+	SetupNanos    int64
+	HistoryNanos  int64
+	LostNanos     int64
+	OutputNanos   int64
+	Source        int64
+	Seq           int64
+}
+
+func (q *Queries) SetSpentOn(ctx context.Context, arg SetSpentOnParams) error {
+	_, err := q.exec(ctx, q.setSpentOnStmt, setSpentOn,
+		arg.SetupTokens,
+		arg.HistoryTokens,
+		arg.LostTokens,
+		arg.SetupNanos,
+		arg.HistoryNanos,
+		arg.LostNanos,
+		arg.OutputNanos,
+		arg.Source,
+		arg.Seq,
+	)
+	return err
+}
+
 const setTotals = `-- name: SetTotals :exec
 UPDATE sessions
 SET started_at = coalesce(?1, (SELECT min(at) FROM messages WHERE messages.session = sessions.id)),
@@ -701,9 +846,21 @@ SET started_at = coalesce(?1, (SELECT min(at) FROM messages WHERE messages.sessi
     said_wrongly = ?22,
     said_wrongly_source = ?23,
     said_wrongly_seq = ?24,
-    continued_from = ?25,
-    inherited_steps = ?26
-WHERE sessions.id = ?27
+    main_nanos = ?25,
+    setup_nanos = ?26,
+    lost_nanos = ?27,
+    long_nanos = ?28,
+    setup_tokens = ?29,
+    lost_times = ?30,
+    lost_by_pause = ?31,
+    lost_by_model = ?32,
+    long_source = ?33,
+    long_seq = ?34,
+    lost_source = ?35,
+    lost_seq = ?36,
+    continued_from = ?37,
+    inherited_steps = ?38
+WHERE sessions.id = ?39
 `
 
 type SetTotalsParams struct {
@@ -731,6 +888,18 @@ type SetTotalsParams struct {
 	SaidWrongly          int64
 	SaidWronglySource    *int64
 	SaidWronglySeq       *int64
+	MainNanos            int64
+	SetupNanos           int64
+	LostNanos            int64
+	LongNanos            int64
+	SetupTokens          int64
+	LostTimes            int64
+	LostByPause          int64
+	LostByModel          int64
+	LongSource           *int64
+	LongSeq              *int64
+	LostSource           *int64
+	LostSeq              *int64
 	ContinuedFrom        *int64
 	InheritedSteps       int64
 	ID                   int64
@@ -764,6 +933,18 @@ func (q *Queries) SetTotals(ctx context.Context, arg SetTotalsParams) error {
 		arg.SaidWrongly,
 		arg.SaidWronglySource,
 		arg.SaidWronglySeq,
+		arg.MainNanos,
+		arg.SetupNanos,
+		arg.LostNanos,
+		arg.LongNanos,
+		arg.SetupTokens,
+		arg.LostTimes,
+		arg.LostByPause,
+		arg.LostByModel,
+		arg.LongSource,
+		arg.LongSeq,
+		arg.LostSource,
+		arg.LostSeq,
 		arg.ContinuedFrom,
 		arg.InheritedSteps,
 		arg.ID,

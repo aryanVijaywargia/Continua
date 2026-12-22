@@ -40,7 +40,23 @@ SELECT sources.session,
        CAST(sum(steps.output_tokens) AS INTEGER) AS output_tokens,
        CAST(coalesce(sum(steps.cost_nanos), 0) AS INTEGER) AS cost_nanos,
        CAST(coalesce(sum(steps.cost_nanos IS NULL AND steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens
-           + steps.output_tokens > 0), 0) AS INTEGER) AS unpriced_answers
+           + steps.output_tokens > 0), 0) AS INTEGER) AS unpriced_answers,
+       -- What the tokens of the main agent were for, and all of the subagents.
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.setup_tokens END), 0) AS INTEGER) AS setup_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.history_tokens END), 0) AS INTEGER) AS history_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.lost_tokens END), 0) AS INTEGER) AS lost_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.setup_nanos END), 0) AS INTEGER) AS setup_nanos,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.history_nanos END), 0) AS INTEGER) AS history_nanos,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.lost_nanos END), 0) AS INTEGER) AS lost_nanos,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.output_nanos END), 0) AS INTEGER) AS output_nanos,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id <> '' THEN steps.output_tokens END), 0) AS INTEGER) AS subagent_output_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id <> ''
+           THEN steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens + steps.output_tokens END), 0) AS INTEGER) AS subagent_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id <> '' THEN steps.cost_nanos END), 0) AS INTEGER) AS subagent_nanos,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' AND steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens > CAST(sqlc.arg(long_context) AS INTEGER)
+           THEN steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens + steps.output_tokens END), 0) AS INTEGER) AS long_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' AND steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens > CAST(sqlc.arg(long_context) AS INTEGER)
+           THEN steps.cost_nanos END), 0) AS INTEGER) AS long_nanos
 FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source

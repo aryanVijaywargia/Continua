@@ -285,6 +285,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAnswersStmt, err = db.PrepareContext(ctx, listAnswers); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnswers: %w", err)
 	}
+	if q.listAnswersOfSessionStmt, err = db.PrepareContext(ctx, listAnswersOfSession); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAnswersOfSession: %w", err)
+	}
 	if q.listBlocksStmt, err = db.PrepareContext(ctx, listBlocks); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBlocks: %w", err)
 	}
@@ -453,6 +456,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.projectOfStmt, err = db.PrepareContext(ctx, projectOf); err != nil {
 		return nil, fmt.Errorf("error preparing query ProjectOf: %w", err)
 	}
+	if q.promptBytesStmt, err = db.PrepareContext(ctx, promptBytes); err != nil {
+		return nil, fmt.Errorf("error preparing query PromptBytes: %w", err)
+	}
 	if q.publicIDTakenStmt, err = db.PrepareContext(ctx, publicIDTaken); err != nil {
 		return nil, fmt.Errorf("error preparing query PublicIDTaken: %w", err)
 	}
@@ -539,6 +545,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setSharedMessageRangeStmt, err = db.PrepareContext(ctx, setSharedMessageRange); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSharedMessageRange: %w", err)
+	}
+	if q.setSpentOnStmt, err = db.PrepareContext(ctx, setSpentOn); err != nil {
+		return nil, fmt.Errorf("error preparing query SetSpentOn: %w", err)
 	}
 	if q.setSubagentStmt, err = db.PrepareContext(ctx, setSubagent); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSubagent: %w", err)
@@ -1031,6 +1040,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAnswersStmt: %w", cerr)
 		}
 	}
+	if q.listAnswersOfSessionStmt != nil {
+		if cerr := q.listAnswersOfSessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAnswersOfSessionStmt: %w", cerr)
+		}
+	}
 	if q.listBlocksStmt != nil {
 		if cerr := q.listBlocksStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listBlocksStmt: %w", cerr)
@@ -1311,6 +1325,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing projectOfStmt: %w", cerr)
 		}
 	}
+	if q.promptBytesStmt != nil {
+		if cerr := q.promptBytesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing promptBytesStmt: %w", cerr)
+		}
+	}
 	if q.publicIDTakenStmt != nil {
 		if cerr := q.publicIDTakenStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing publicIDTakenStmt: %w", cerr)
@@ -1454,6 +1473,11 @@ func (q *Queries) Close() error {
 	if q.setSharedMessageRangeStmt != nil {
 		if cerr := q.setSharedMessageRangeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setSharedMessageRangeStmt: %w", cerr)
+		}
+	}
+	if q.setSpentOnStmt != nil {
+		if cerr := q.setSpentOnStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setSpentOnStmt: %w", cerr)
 		}
 	}
 	if q.setSubagentStmt != nil {
@@ -1667,6 +1691,7 @@ type Queries struct {
 	listActivityStmt              *sql.Stmt
 	listAllowedProjectsStmt       *sql.Stmt
 	listAnswersStmt               *sql.Stmt
+	listAnswersOfSessionStmt      *sql.Stmt
 	listBlocksStmt                *sql.Stmt
 	listCallsForTestsStmt         *sql.Stmt
 	listChangesStmt               *sql.Stmt
@@ -1723,6 +1748,7 @@ type Queries struct {
 	nameMachineStmt               *sql.Stmt
 	nameSkillOfPluginStmt         *sql.Stmt
 	projectOfStmt                 *sql.Stmt
+	promptBytesStmt               *sql.Stmt
 	publicIDTakenStmt             *sql.Stmt
 	ranWithoutResultStmt          *sql.Stmt
 	readAllAgainStmt              *sql.Stmt
@@ -1752,6 +1778,7 @@ type Queries struct {
 	setRebuildNeededStmt          *sql.Stmt
 	setReviewStmt                 *sql.Stmt
 	setSharedMessageRangeStmt     *sql.Stmt
+	setSpentOnStmt                *sql.Stmt
 	setSubagentStmt               *sql.Stmt
 	setSummaryStmt                *sql.Stmt
 	setTotalsStmt                 *sql.Stmt
@@ -1862,6 +1889,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listActivityStmt:              q.listActivityStmt,
 		listAllowedProjectsStmt:       q.listAllowedProjectsStmt,
 		listAnswersStmt:               q.listAnswersStmt,
+		listAnswersOfSessionStmt:      q.listAnswersOfSessionStmt,
 		listBlocksStmt:                q.listBlocksStmt,
 		listCallsForTestsStmt:         q.listCallsForTestsStmt,
 		listChangesStmt:               q.listChangesStmt,
@@ -1918,6 +1946,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		nameMachineStmt:               q.nameMachineStmt,
 		nameSkillOfPluginStmt:         q.nameSkillOfPluginStmt,
 		projectOfStmt:                 q.projectOfStmt,
+		promptBytesStmt:               q.promptBytesStmt,
 		publicIDTakenStmt:             q.publicIDTakenStmt,
 		ranWithoutResultStmt:          q.ranWithoutResultStmt,
 		readAllAgainStmt:              q.readAllAgainStmt,
@@ -1947,6 +1976,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setRebuildNeededStmt:          q.setRebuildNeededStmt,
 		setReviewStmt:                 q.setReviewStmt,
 		setSharedMessageRangeStmt:     q.setSharedMessageRangeStmt,
+		setSpentOnStmt:                q.setSpentOnStmt,
 		setSubagentStmt:               q.setSubagentStmt,
 		setSummaryStmt:                q.setSummaryStmt,
 		setTotalsStmt:                 q.setTotalsStmt,

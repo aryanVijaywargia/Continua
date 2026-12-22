@@ -93,10 +93,10 @@ func TestCodingSessions(t *testing.T) {
 	require.NotNil(t, found)
 	matches := getCoding[CodingMatchList](t, router, "/api/coding/sessions/s1/matches?q=GO+test")
 	assert.Equal(t, CodingMatchList{Matches: []CodingMatch{found.Best}, Total: found.Total}, matches)
-	assert.Equal(t, CodingMatch{In: Input, Name: present("Bash"), Step: found.Best.Step, Text: "go test", After: " ./..."}, found.Best)
+	assert.Equal(t, CodingMatch{In: CodingMatchInInput, Name: present("Bash"), Step: found.Best.Step, Text: "go test", After: " ./..."}, found.Best)
 	assert.Equal(t, "s1", found.Best.Step.SessionId)
 	prompts := getCoding[CodingMatchList](t, router, "/api/coding/sessions/s1/matches?q=fix").Matches
-	assert.Equal(t, []CodingMatch{{In: Prompt, RequestNumber: present(1), Text: "Fix", After: " the <cart>"}}, prompts)
+	assert.Equal(t, []CodingMatch{{In: CodingMatchInPrompt, RequestNumber: present(1), Text: "Fix", After: " the <cart>"}}, prompts)
 	long := strings.Repeat("a", 201)
 	for _, target := range []string{"/s1/matches?q=", "/s1/matches?q=" + long, "?q=" + long} {
 		assert.Equal(t, http.StatusBadRequest, codingRequestTo(router, http.MethodGet, "/api/coding/sessions"+target, "").Code)

@@ -78,6 +78,8 @@ type Overview struct {
 	Total                              Totals
 	ByAgent, ByProject, ByModel, ByDay []Part
 	Problems                           []ProblemCount
+	// For says what the tokens were for.
+	For coding.Spending
 	// WithoutTokens is how many sessions have no token count, so the sum is too low.
 	WithoutTokens int
 	// Previous has the period before, or is nil: the period has no start, or nothing is that old.
@@ -110,6 +112,9 @@ func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Over
 		return nil, err
 	}
 	overview := &Overview{Total: totalsOf(activity)}
+	for i := range activity.Slots {
+		overview.For = overview.For.Add(&activity.Slots[i].For)
+	}
 	overview.addParts(activity)
 	for _, kind := range coding.ProblemKinds() {
 		problem := ProblemCount{Kind: kind}
