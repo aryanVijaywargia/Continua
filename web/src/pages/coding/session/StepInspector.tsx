@@ -99,7 +99,7 @@ function IconButton({
 }
 
 function StepBody({ session, step }: { session: CodingSession; step: CodingStep }) {
-  const textQuery = useCodingStepText(step.id);
+  const textQuery = useCodingStepText(step);
   const tokens = step.tokens;
   const facts: Array<readonly [string, ReactNode]> = [
     ['Started', <DateTime key="started" value={step.started_at} />],

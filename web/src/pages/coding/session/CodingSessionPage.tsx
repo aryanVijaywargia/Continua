@@ -281,8 +281,8 @@ function SessionHeader({ detail: { session } }: { detail: CodingSessionDetail })
       )}
       {session.source_missing ? (
         <p className="m-0 max-w-prose text-[13px] text-fg-2">
-          {AGENT_NAMES[session.agent]} has deleted its own file of this session. This is Continua’s
-          copy.
+          The file of this session is no longer in the folder of {AGENT_NAMES[session.agent]}. This
+          is Continua’s copy.
         </p>
       ) : null}
       <PageHeaderStats

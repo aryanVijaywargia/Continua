@@ -2330,10 +2330,8 @@ type CodingStep struct {
 	// when the log has no result.
 	LatencyMs *int64 `json:"latency_ms,omitempty"`
 
-	// Mark What the log says about a tool call. `ok` means only that the result has no error mark;
-	// `CodingCheck` says what the output shows. `denied`: the user or a permission rule
-	// refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
-	// it. `no_result`: the log ends without a result.
+	// Mark What the log says about the call. Absent for an answer, for a compaction, and for a
+	// call that can still run: it has no result yet, and its session is live.
 	Mark  *CodingMark `json:"mark,omitempty"`
 	Model *string     `json:"model,omitempty"`
 

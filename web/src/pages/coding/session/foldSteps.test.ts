@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingStep } from '../../../api/coding';
-import { foldSteps } from './foldSteps';
+import { foldSteps, isSilent } from './foldSteps';
 
 const step = (seq: number, over: Partial<CodingStep>): CodingStep => ({
   id: `1-${seq}`,
@@ -28,20 +28,21 @@ describe('foldSteps', () => {
       step(5, { kind: 'LLM', title: 'Done.' }),
     ]);
     expect(groups.map((group) => group.kind)).toEqual(['folded', 'step']);
-    expect(groups[0]).toMatchObject({ summary: 'Read, Edit' });
+    expect(groups[0]).toMatchObject({ summary: 'Read, Edit', tools: [{ seq: 2 }, { seq: 4 }] });
   });
 
-  it('marks the others, so that the page can leave them out', () => {
+  it('folds nothing around one tool or a problem', () => {
     const groups = foldSteps([
       silent(1),
       step(2, { mark: 'error', problem: 'error' }),
       silent(3),
       step(4, {}),
     ]);
-    expect(groups.map((group) => group.kind)).toEqual(['silent', 'step', 'silent', 'step']);
+    expect(groups.map((group) => group.kind)).toEqual(['step', 'step', 'step', 'step']);
   });
 
-  it('keeps an answer whose words are hidden', () => {
-    expect(foldSteps([step(1, { kind: 'LLM' })])[0].kind).toBe('step');
+  it('takes an answer whose words are hidden for one with words', () => {
+    expect(isSilent(silent(1))).toBe(true);
+    expect(isSilent(step(1, { kind: 'LLM' }))).toBe(false);
   });
 });

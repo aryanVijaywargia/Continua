@@ -23,7 +23,14 @@ export function RequestList({
   const shown = requests.filter((request) => showInherited || !request.inherited);
   const selectedRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    selectedRef.current?.scrollIntoView?.({ block: 'nearest' });
+    // Not scrollIntoView, which also moves the page.
+    const selected = selectedRef.current;
+    const list = selected?.offsetParent;
+    if (!selected || !list) return;
+    const top = selected.offsetTop;
+    const bottom = top + selected.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
   }, [selectedId]);
   return (
     <nav aria-label="Requests">

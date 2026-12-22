@@ -7,7 +7,7 @@ import { formatDuration, formatTokens } from '../../../utils/format';
 import { CheckResult } from '../parts';
 import { useCodingSteps } from '../queries';
 import { markText, plural } from '../words';
-import { foldSteps } from './foldSteps';
+import { foldSteps, isSilent } from './foldSteps';
 import { MAIN_AGENT, type SessionView } from './selection';
 
 interface LaneProps {
@@ -36,6 +36,8 @@ export function StepLane(props: LaneProps) {
   const stepsQuery = useCodingSteps(sessionId, lane, `${stepCount} ${lengthMs}`);
   const steps = stepsQuery.data?.pages.flatMap((page) => page.steps) ?? [];
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(new Set());
+  // A line with the selected step in it is open, until the user closes it over that step.
+  const [closedOver, setClosedOver] = useState<string>();
   const laneId = 'subagent_id' in lane ? lane.subagent_id : undefined;
   const isSelected = (step: CodingStep) =>
     view.step?.seq === step.seq && view.step.subagentId === laneId;
@@ -57,38 +59,41 @@ export function StepLane(props: LaneProps) {
       </LoadErrorState>
     );
   }
-  const toggleFold = (id: string) => {
+  const toggleFold = (id: string, open: boolean, selected?: CodingStep) => {
     const next = new Set(openFolds);
-    if (!next.delete(id)) next.add(id);
+    if (open) next.delete(id);
+    else next.add(id);
     setOpenFolds(next);
+    setClosedOver(open ? selected?.id : undefined);
   };
-  const row = (step: CodingStep) => (
-    <StepRow key={step.id} {...props} step={step} isSelected={isSelected(step)} />
-  );
+  const row = (step: CodingStep) =>
+    showAll || isSelected(step) || !isSilent(step) ? (
+      <StepRow key={step.id} {...props} step={step} isSelected={isSelected(step)} />
+    ) : null;
   return (
     <>
       <ol className="m-0 list-none p-0">
         {foldSteps(steps).map((group) => {
           if (group.kind === 'step') return row(group.step);
-          if (group.kind === 'silent') {
-            return showAll || isSelected(group.step) ? row(group.step) : null;
-          }
           if (showAll) return group.steps.map(row);
-          const id = group.steps[0].id;
-          const open = openFolds.has(id) || group.steps.some(isSelected);
+          const [first] = group.tools;
+          const id = first.id;
+          const selected = group.steps.find(isSelected);
+          const open = openFolds.has(id) || (selected != null && selected.id !== closedOver);
           return (
             <Fragment key={id}>
               <li>
                 <button
                   type="button"
                   // J and K go through a closed line to the step behind it, and past an open one.
-                  {...(open ? {} : stepPlace(group.steps[0], group.steps.at(-1)))}
+                  {...(open ? {} : stepPlace(first, group.tools.at(-1)))}
+                  aria-current={selected && !open ? 'true' : undefined}
                   aria-expanded={open}
-                  aria-label={`${group.steps.length} steps: ${group.summary}`}
-                  onClick={() => toggleFold(id)}
-                  className={`${ROW} text-fg-3 hover:text-fg`}
+                  aria-label={`${group.tools.length} steps: ${group.summary}`}
+                  onClick={() => toggleFold(id, open, selected)}
+                  className={`${ROW} ${SELECTED_ROW} text-fg-3 hover:text-fg`}
                 >
-                  <StartedAt laneStart={props.startedAt} time={group.steps[0].started_at} />
+                  <StartedAt laneStart={props.startedAt} time={first.started_at} />
                   <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
                     <ChevronRight
                       aria-hidden="true"
@@ -126,6 +131,8 @@ export function StepLane(props: LaneProps) {
 
 const ROW =
   'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-[5px] text-left hover:bg-hover sm:grid-cols-[38px_minmax(0,1fr)_auto] sm:px-5';
+
+const SELECTED_ROW = 'aria-[current]:bg-sel aria-[current]:shadow-[inset_3px_0_0_var(--mark)]';
 
 /** The browser lays out and paints such a row only near the screen, so a long lane stays fast. */
 const OFFSCREEN_ROW = '[content-visibility:auto] [contain-intrinsic-block-size:auto_28px]';
@@ -165,7 +172,7 @@ function StepRow({
         {...stepPlace(step)}
         aria-current={isSelected ? 'true' : undefined}
         onClick={() => lane.onSelect(step)}
-        className={`${ROW} group scroll-mb-[70vh] scroll-mt-24 aria-[current]:bg-sel aria-[current]:shadow-[inset_3px_0_0_var(--mark)] lg:scroll-mb-24`}
+        className={`${ROW} group scroll-mb-[70vh] scroll-mt-24 ${SELECTED_ROW} lg:scroll-mb-24`}
       >
         <StartedAt laneStart={lane.startedAt} time={step.started_at} />
         <StepText folder={lane.folder} step={step} subagent={subagent} />

@@ -4059,7 +4059,10 @@ class CodingStep(BaseModel):
         None,
         description="From the call to its result, with the time that a person needed to allow it. Absent\nwhen the log has no result.\n",
     )
-    mark: CodingMark | None = None
+    mark: CodingMark | None = Field(
+        None,
+        description="What the log says about the call. Absent for an answer, for a compaction, and for a\ncall that can still run: it has no result yet, and its session is live.\n",
+    )
     check: CodingCheck | None = None
     problem: CodingProblemKind | None = Field(
         None, description="Why the step is worth a look. Absent for a quiet step."

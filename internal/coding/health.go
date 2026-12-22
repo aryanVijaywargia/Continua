@@ -1,9 +1,13 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 )
@@ -53,19 +57,45 @@ func (db *DB) Health(ctx context.Context) ([]AgentHealth, error) {
 			KnownRecords: row.KnownRecords, SkippedLines: row.SkippedLines,
 		}
 		for _, unknown := range unknowns {
-			if unknown.Agent == row.Agent {
-				agent.Unknown = append(agent.Unknown, Unknown{
-					Level: unknown.Level, Name: unknown.Name, Count: unknown.Total, FirstVersion: unknown.FirstVersion,
-				})
+			if unknown.Agent != row.Agent {
+				continue
+			}
+			i := slices.IndexFunc(agent.Unknown, func(u Unknown) bool { return u.Level == unknown.Level && u.Name == unknown.Name })
+			if i < 0 {
+				i = len(agent.Unknown)
+				agent.Unknown = append(agent.Unknown, Unknown{Level: unknown.Level, Name: unknown.Name, FirstVersion: unknown.FirstVersion})
+			}
+			known := &agent.Unknown[i]
+			known.Count += unknown.Total
+			if compareVersions(unknown.FirstVersion, known.FirstVersion) < 0 {
+				known.FirstVersion = unknown.FirstVersion
 			}
 		}
+		slices.SortFunc(agent.Unknown, func(a, b Unknown) int {
+			return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Level, b.Level))
+		})
 		for _, version := range versions {
 			if version.Agent == row.Agent {
 				agent.Versions = append(agent.Versions, VersionUse{Version: version.Version, Sessions: version.Sessions})
 			}
 		}
+		slices.SortStableFunc(agent.Versions, func(a, b VersionUse) int {
+			return cmp.Or(cmp.Compare(b.Sessions, a.Sessions), compareVersions(b.Version, a.Version))
+		})
 	}
 	return agents, nil
+}
+
+// compareVersions compares versions such as 2.1.99 and 2.1.100 by their numbers.
+func compareVersions(a, b string) int {
+	return slices.CompareFunc(strings.Split(a, "."), strings.Split(b, "."), func(a, b string) int {
+		x, errX := strconv.Atoi(a)
+		y, errY := strconv.Atoi(b)
+		if errX != nil || errY != nil {
+			return cmp.Compare(a, b)
+		}
+		return cmp.Compare(x, y)
+	})
 }
 
 // Overview says what is in the file.

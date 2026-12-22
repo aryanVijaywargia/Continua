@@ -107,14 +107,14 @@ func codingSubagent(subagent *coding.Subagent) CodingSubagent {
 
 func codingProblem(problem *coding.ProblemStep) CodingProblem {
 	return CodingProblem{
-		Kind: CodingProblemKind(problem.Problem), Step: *codingStepRef(&problem.Step), At: problem.At, Title: present(problem.Title),
+		Kind: CodingProblemKind(problem.Problem), Step: *codingStepRef(&problem.Step), At: problem.At, Title: present(homePaths(problem.Title)),
 	}
 }
 
 func codingStep(step *coding.Step) CodingStep {
 	mapped := CodingStep{
 		Id: step.Ref.ID, SessionId: step.Ref.SessionID, SubagentId: present(step.Ref.SubagentID), Seq: step.Ref.Seq,
-		RequestId: present(step.RequestID), Kind: CodingStepKind(step.Kind), Name: step.Name, Title: present(step.Title),
+		RequestId: present(step.RequestID), Kind: CodingStepKind(step.Kind), Name: step.Name, Title: present(homePaths(step.Title)),
 		StartedAt: step.StartedAt, EndedAt: step.EndedAt, Mark: present(CodingMark(step.Mark)),
 		Problem: present(CodingProblemKind(step.Problem)), StartedSubagentId: present(step.StartedSubagent),
 		Inherited: step.Inherited, CountedIn: present(step.CountedIn), HasInput: step.HasInput, HasOutput: step.HasOutput,

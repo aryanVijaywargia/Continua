@@ -219,7 +219,6 @@ func (s *Service) DeleteSession(ctx context.Context, id string) error {
 	if s.db == nil {
 		return s.missing()
 	}
-	s.pause()
-	defer s.read(ctx)
+	defer s.read(ctx, s.pause())
 	return s.db.DeleteSession(ctx, id)
 }

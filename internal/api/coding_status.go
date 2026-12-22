@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
@@ -120,12 +122,15 @@ func (s *Server) DeleteCodingSession(w http.ResponseWriter, r *http.Request, id 
 
 // GetCodingHealth handles GET /api/coding/health.
 func (s *Server) GetCodingHealth(w http.ResponseWriter, r *http.Request) {
+	var progress coding.Progress
+	if s.coding != nil {
+		progress, _ = s.coding.Progress() // Not in the function below, which holds the section's lock.
+	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		agents, err := db.Health(r.Context())
 		if err != nil {
 			return nil, err
 		}
-		progress, _ := s.coding.Progress()
 		health := CodingHealth{Agents: mapAll(agents, s.codingAgentHealth), LastReadAt: present(progress.LastReadAt)}
 		if len(health.Agents) > 0 {
 			health.Agents[0].FilesFailed = progress.FilesFailed // Version 1 reads one agent.
@@ -187,11 +192,8 @@ func codingAgentSource(history agentlog.History, consented bool) CodingAgentSour
 		Agent: CodingAgentId(history.Agent()), Consented: consented, Folder: present(homePath(history.Folder())),
 		DeletesAfterDays: present(codingDeletesAfterDays[history.Agent()]),
 	}
-	files, _ := history.Files(false) // What cannot be listed is not found.
-	source.Found, source.Files = len(files) > 0, len(files)
-	for i := range files {
-		source.Bytes += files[i].Size
-	}
+	source.Files, source.Bytes = history.Count()
+	source.Found = source.Files > 0
 	return source
 }
 
@@ -202,6 +204,30 @@ func homePath(path string) string {
 		return filepath.Join("~", rest)
 	}
 	return path
+}
+
+// homePaths writes ~ for the home folder in every path of a text, as homePath does in one.
+func homePaths(text string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || len(home) < 2 {
+		return text
+	}
+	home += string(os.PathSeparator)
+	var out strings.Builder
+	for {
+		before, after, found := strings.Cut(text, home)
+		out.WriteString(before)
+		if !found {
+			return out.String()
+		}
+		// Not in the middle of a longer path, such as /backup/home/me/.
+		if last, _ := utf8.DecodeLastRuneInString(before); before != "" && (unicode.IsLetter(last) || unicode.IsDigit(last) || strings.ContainsRune("._-~", last)) {
+			out.WriteString(home)
+		} else {
+			out.WriteString("~" + string(os.PathSeparator))
+		}
+		text = after
+	}
 }
 
 func codingSettings(settings coding.Settings) CodingSettings {

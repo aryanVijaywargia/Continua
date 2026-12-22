@@ -202,6 +202,11 @@ func count(values []FacetValue, value, label string) []FacetValue {
 	return values
 }
 
+// isLive reports whether an agent still works in a session with this last activity.
+func isLive(lastActivity *int64, now time.Time) bool {
+	return now.Sub(timeOf(deref(lastActivity))) < liveFor
+}
+
 // allSessions reads every session without its models and facts, the last activity first.
 func (db *DB) allSessions(ctx context.Context) ([]Session, error) {
 	rows, err := db.q.ListSessionRows(ctx)
@@ -219,7 +224,7 @@ func (db *DB) allSessions(ctx context.Context) ([]Session, error) {
 			Title: oneLine(rows[i].Title), Branch: deref(rows[i].Branch),
 			Repository: repositoryOf(deref(row.Repository), deref(rows[i].RepositoryName), deref(rows[i].RepositoryPath)),
 			StartedAt:  timeOf(deref(row.StartedAt)), LastActivity: timeOf(deref(row.LastActivityAt)),
-			Live:   now.Sub(timeOf(deref(row.LastActivityAt))) < liveFor,
+			Live:   isLive(row.LastActivityAt, now),
 			Length: microseconds(row.LengthUs),
 			Tokens: agentlog.Tokens{
 				Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,

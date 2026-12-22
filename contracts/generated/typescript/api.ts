@@ -5744,6 +5744,9 @@ export interface components {
              *
              */
             latency_ms?: number;
+            /** @description What the log says about the call. Absent for an answer, for a compaction, and for a
+             *     call that can still run: it has no result yet, and its session is live.
+             *      */
             mark?: components["schemas"]["CodingMark"];
             check?: components["schemas"]["CodingCheck"];
             /** @description Why the step is worth a look. Absent for a quiet step. */

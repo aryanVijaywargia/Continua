@@ -89,6 +89,9 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	inSessions := map[string]map[*Session]bool{}
 	for _, failure := range before {
 		for _, next := range failure.next[:min(soon, len(failure.next))] {
+			if failure.afterBlock || next.afterBlock {
+				break
+			}
 			if !next.worked() || next.normalized == "" || next.normalized == failure.normalized || !f.counts(next.at) {
 				continue
 			}

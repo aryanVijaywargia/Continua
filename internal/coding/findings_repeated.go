@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/continua-ai/continua/internal/agentlog"
 )
 
 const (
@@ -55,14 +57,19 @@ func (g *group) repeated() []Finding {
 }
 
 // workLanes returns the commands that change something, one time for each row of equal ones.
-// A call that was blocked is not work, nor is one that failed for a known reason: a draft would
-// tell the agent to run it again.
+// One that failed is not work, because a draft would tell the agent to run it again; only a
+// check can fail. A lane ends at a call that was refused.
 func (g *group) workLanes() [][]*run {
 	lanes := make([][]*run, 0, len(g.lanes))
 	for _, lane := range g.lanes {
 		var work []*run
 		for _, r := range lane {
-			if r.readsOnly || r.normalized == "" || r.blocked() || r.failure() != "" {
+			if r.afterBlock {
+				lanes = append(lanes, work)
+				work = nil
+				continue
+			}
+			if r.readsOnly || r.normalized == "" || r.mark == agentlog.Failed && r.tool == "" {
 				continue
 			}
 			if len(work) == 0 || work[len(work)-1].normalized != r.normalized {

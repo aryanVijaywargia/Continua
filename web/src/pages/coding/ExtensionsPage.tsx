@@ -20,7 +20,7 @@ export function ExtensionsPage() {
   const { agent, repository } = readSessionsSearch(search);
   const extensionsQuery = useCodingExtensions({ agent, repository });
   const facets = useCodingFacets().data;
-  const { extensions = [], session_count = 0 } = extensionsQuery.data ?? {};
+  const { extensions = [], session_count } = extensionsQuery.data ?? {};
   const setFilter = (key: string, value: string | undefined) => {
     const next = new URLSearchParams(search);
     if (value) next.set(key, value);
@@ -32,7 +32,7 @@ export function ExtensionsPage() {
     <>
       <PageHeader
         title="Skills and MCP servers"
-        description={`What your agents could use, and what they did use, in ${plural(session_count, 'session')}.`}
+        description={`What your agents could use, and what they did use${session_count === undefined ? '' : `, in ${plural(session_count, 'session')}`}.`}
         actions={
           <>
             <FilterSelect
@@ -56,7 +56,7 @@ export function ExtensionsPage() {
           </>
         }
       />
-      {extensionsQuery.isError ? (
+      {extensionsQuery.isError && !extensionsQuery.data ? (
         <LoadErrorState onRetry={() => void extensionsQuery.refetch()}>
           Could not load the skills and servers: {extensionsQuery.error.message}
         </LoadErrorState>

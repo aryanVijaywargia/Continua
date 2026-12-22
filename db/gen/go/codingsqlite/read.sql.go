@@ -47,7 +47,7 @@ FROM source_versions
 JOIN sources ON sources.id = source_versions.source
 JOIN sessions ON sessions.id = sources.session
 GROUP BY sessions.agent, source_versions.version
-ORDER BY sessions DESC, source_versions.version DESC
+ORDER BY sessions DESC
 `
 
 type CountVersionsRow struct {
@@ -80,7 +80,7 @@ func (q *Queries) CountVersions(ctx context.Context) ([]CountVersionsRow, error)
 }
 
 const getSourceID = `-- name: GetSourceID :one
-SELECT sources.id FROM sources
+SELECT sources.id, sessions.last_activity_at FROM sources
 JOIN sessions ON sessions.id = sources.session
 WHERE sessions.public_id = ?1 AND sources.subagent_id = ?2
 `
@@ -90,11 +90,16 @@ type GetSourceIDParams struct {
 	Subagent string
 }
 
-func (q *Queries) GetSourceID(ctx context.Context, arg GetSourceIDParams) (int64, error) {
+type GetSourceIDRow struct {
+	ID             int64
+	LastActivityAt *int64
+}
+
+func (q *Queries) GetSourceID(ctx context.Context, arg GetSourceIDParams) (GetSourceIDRow, error) {
 	row := q.queryRow(ctx, q.getSourceIDStmt, getSourceID, arg.Session, arg.Subagent)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
+	var i GetSourceIDRow
+	err := row.Scan(&i.ID, &i.LastActivityAt)
+	return i, err
 }
 
 const listExtensionUses = `-- name: ListExtensionUses :many
@@ -237,7 +242,9 @@ SELECT sources.session, sources.subagent_id, step_details.source, step_details.s
        step_details.problem, step_details.title, step_details.counted_in
 FROM sources
 JOIN step_details ON step_details.source = sources.id
+LEFT JOIN sources AS owner ON owner.id = step_details.counted_in
 WHERE sources.session IN (/*SLICE:sessions*/?)
+  AND (owner.id IS NULL OR owner.session <> sources.session)
   AND (step_details.problem <> '' OR step_details.kind = 'COMPACTION')
 ORDER BY step_details.started_at, step_details.source, step_details.seq
 `
@@ -257,7 +264,8 @@ type ListNotableStepsRow struct {
 	CountedIn  *int64
 }
 
-// The steps that a fact or a problem of these sessions can be made of.
+// The steps that a fact or a problem of these sessions can be made of. Of a step that several
+// files of one session have, only the one that counts.
 func (q *Queries) ListNotableSteps(ctx context.Context, sessions []int64) ([]ListNotableStepsRow, error) {
 	query := listNotableSteps
 	var queryParams []interface{}
@@ -448,14 +456,15 @@ func (q *Queries) ListSessionRows(ctx context.Context) ([]ListSessionRowsRow, er
 const listSteps = `-- name: ListSteps :many
 SELECT step_details.source, step_details.seq, step_details.request, step_details.source_id, step_details.kind, step_details.name, step_details.message, step_details.started_at, step_details.ended_at, step_details.mark, step_details.is_command, step_details.input_tokens, step_details.cache_write_tokens, step_details.cache_read_tokens, step_details.output_tokens, step_details.started_subagent, step_details.skill, step_details.problem, step_details.counted_in, step_details.check_tool, step_details.check_verdict, step_details.evidence, step_details.feeds_pipe, step_details.title,
        owner_session.public_id AS owner,
-       started.subagent_id AS starts,
+       CAST(coalesce((SELECT started.subagent_id FROM sources AS started
+        WHERE started.session = sources.session AND started.id <> sources.id AND started.started_by = step_details.source_id
+        ORDER BY started.id LIMIT 1), '') AS TEXT) AS starts,
        CAST(EXISTS (SELECT 1 FROM texts WHERE texts.source = step_details.source AND texts.role = 'input' AND texts.n = step_details.seq) AS INTEGER) AS has_input,
        CAST(EXISTS (SELECT 1 FROM texts WHERE texts.source = step_details.source AND texts.role = 'output' AND texts.n = step_details.seq) AS INTEGER) AS has_output
 FROM step_details
 JOIN sources ON sources.id = step_details.source
 LEFT JOIN sources AS owner ON owner.id = step_details.counted_in
 LEFT JOIN sessions AS owner_session ON owner_session.id = owner.session
-LEFT JOIN sources AS started ON started.session = sources.session AND started.id <> sources.id AND started.started_by = step_details.source_id
 WHERE step_details.source = ?1 AND step_details.seq > ?2
   AND step_details.request = coalesce(?3, step_details.request)
   AND step_details.problem = coalesce(?4, step_details.problem)
@@ -474,7 +483,7 @@ type ListStepsParams struct {
 type ListStepsRow struct {
 	StepDetail StepDetail
 	Owner      *string
-	Starts     *string
+	Starts     string
 	HasInput   int64
 	HasOutput  int64
 }
@@ -590,7 +599,9 @@ JOIN sources AS parent ON parent.session = sources.session AND parent.id <> sour
 JOIN steps ON steps.source = parent.id AND (
     steps.source_id = sources.started_by
     OR (sources.started_by IS NULL AND steps.started_subagent = sources.subagent_id))
-WHERE sources.session = ? AND sources.subagent_id <> ''
+JOIN messages ON messages.id = steps.message
+LEFT JOIN sources AS owner ON owner.id = messages.counted_in
+WHERE sources.session = ? AND sources.subagent_id <> '' AND (owner.id IS NULL OR owner.session <> sources.session)
 `
 
 type ListSubagentStartsRow struct {
@@ -601,7 +612,8 @@ type ListSubagentStartsRow struct {
 }
 
 // The step that started each subagent. In old versions only the result of the call names the
-// subagent.
+// subagent. A subagent that starts with a copy of its parent has the step too, and did not
+// start itself or another one with it.
 func (q *Queries) ListSubagentStarts(ctx context.Context, session int64) ([]ListSubagentStartsRow, error) {
 	rows, err := q.query(ctx, q.listSubagentStartsStmt, listSubagentStarts, session)
 	if err != nil {
@@ -765,7 +777,9 @@ SELECT steps.source, steps.request, count(*) AS steps,
        CAST(sum(steps.output_tokens) AS INTEGER) AS output_tokens
 FROM sources
 JOIN steps ON steps.source = sources.id
-WHERE sources.session = ?
+JOIN messages ON messages.id = steps.message
+LEFT JOIN sources AS owner ON owner.id = messages.counted_in
+WHERE sources.session = ? AND (owner.id IS NULL OR owner.session <> sources.session)
 GROUP BY steps.source, steps.request
 `
 
@@ -781,7 +795,8 @@ type SumStepsRow struct {
 	OutputTokens     int64
 }
 
-// The steps of each request and of each subagent, with those that are copies.
+// The steps of each request and of each subagent, with those that are copies from another
+// session. A step that several files of this session have counts in one of them.
 func (q *Queries) SumSteps(ctx context.Context, session int64) ([]SumStepsRow, error) {
 	rows, err := q.query(ctx, q.sumStepsStmt, sumSteps, session)
 	if err != nil {
@@ -818,12 +833,11 @@ func (q *Queries) SumSteps(ctx context.Context, session int64) ([]SumStepsRow, e
 const sumUnknowns = `-- name: SumUnknowns :many
 SELECT sessions.agent, unknowns.level, unknowns.name,
        CAST(sum(unknowns.count) AS INTEGER) AS total,
-       CAST(min(unknowns.first_version) AS TEXT) AS first_version
+       unknowns.first_version
 FROM unknowns
 JOIN sources ON sources.id = unknowns.source
 JOIN sessions ON sessions.id = sources.session
-GROUP BY sessions.agent, unknowns.level, unknowns.name
-ORDER BY total DESC, unknowns.name
+GROUP BY sessions.agent, unknowns.level, unknowns.name, unknowns.first_version
 `
 
 type SumUnknownsRow struct {
@@ -834,6 +848,7 @@ type SumUnknownsRow struct {
 	FirstVersion string
 }
 
+// One row for each version, because SQL compares versions as texts.
 func (q *Queries) SumUnknowns(ctx context.Context) ([]SumUnknownsRow, error) {
 	rows, err := q.query(ctx, q.sumUnknownsStmt, sumUnknowns)
 	if err != nil {

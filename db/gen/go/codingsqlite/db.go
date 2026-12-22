@@ -144,6 +144,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getTextStmt, err = db.PrepareContext(ctx, getText); err != nil {
 		return nil, fmt.Errorf("error preparing query GetText: %w", err)
 	}
+	if q.hasOldTextStmt, err = db.PrepareContext(ctx, hasOldText); err != nil {
+		return nil, fmt.Errorf("error preparing query HasOldText: %w", err)
+	}
 	if q.hasRequestStmt, err = db.PrepareContext(ctx, hasRequest); err != nil {
 		return nil, fmt.Errorf("error preparing query HasRequest: %w", err)
 	}
@@ -185,6 +188,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listExtensionUsesStmt, err = db.PrepareContext(ctx, listExtensionUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListExtensionUses: %w", err)
+	}
+	if q.listFirstBlocksStmt, err = db.PrepareContext(ctx, listFirstBlocks); err != nil {
+		return nil, fmt.Errorf("error preparing query ListFirstBlocks: %w", err)
 	}
 	if q.listListedStmt, err = db.PrepareContext(ctx, listListed); err != nil {
 		return nil, fmt.Errorf("error preparing query ListListed: %w", err)
@@ -523,6 +529,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getTextStmt: %w", cerr)
 		}
 	}
+	if q.hasOldTextStmt != nil {
+		if cerr := q.hasOldTextStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hasOldTextStmt: %w", cerr)
+		}
+	}
 	if q.hasRequestStmt != nil {
 		if cerr := q.hasRequestStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing hasRequestStmt: %w", cerr)
@@ -591,6 +602,11 @@ func (q *Queries) Close() error {
 	if q.listExtensionUsesStmt != nil {
 		if cerr := q.listExtensionUsesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listExtensionUsesStmt: %w", cerr)
+		}
+	}
+	if q.listFirstBlocksStmt != nil {
+		if cerr := q.listFirstBlocksStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listFirstBlocksStmt: %w", cerr)
 		}
 	}
 	if q.listListedStmt != nil {
@@ -892,6 +908,7 @@ type Queries struct {
 	getSourceIDStmt              *sql.Stmt
 	getStepStmt                  *sql.Stmt
 	getTextStmt                  *sql.Stmt
+	hasOldTextStmt               *sql.Stmt
 	hasRequestStmt               *sql.Stmt
 	hideCommandsStmt             *sql.Stmt
 	hideRepositoriesStmt         *sql.Stmt
@@ -906,6 +923,7 @@ type Queries struct {
 	listConsentsStmt             *sql.Stmt
 	listDeletedStmt              *sql.Stmt
 	listExtensionUsesStmt        *sql.Stmt
+	listFirstBlocksStmt          *sql.Stmt
 	listListedStmt               *sql.Stmt
 	listModelsStmt               *sql.Stmt
 	listNotableStepsStmt         *sql.Stmt
@@ -996,6 +1014,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getSourceIDStmt:              q.getSourceIDStmt,
 		getStepStmt:                  q.getStepStmt,
 		getTextStmt:                  q.getTextStmt,
+		hasOldTextStmt:               q.hasOldTextStmt,
 		hasRequestStmt:               q.hasRequestStmt,
 		hideCommandsStmt:             q.hideCommandsStmt,
 		hideRepositoriesStmt:         q.hideRepositoriesStmt,
@@ -1010,6 +1029,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listConsentsStmt:             q.listConsentsStmt,
 		listDeletedStmt:              q.listDeletedStmt,
 		listExtensionUsesStmt:        q.listExtensionUsesStmt,
+		listFirstBlocksStmt:          q.listFirstBlocksStmt,
 		listListedStmt:               q.listListedStmt,
 		listModelsStmt:               q.listModelsStmt,
 		listNotableStepsStmt:         q.listNotableStepsStmt,

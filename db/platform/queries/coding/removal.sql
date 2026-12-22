@@ -16,6 +16,9 @@ SELECT main_key FROM deleted_sessions;
 -- name: ExpireTexts :execrows
 UPDATE texts SET state = 'expired', text = NULL, cut = 0, masked = 0 WHERE state = 'stored' AND at < sqlc.arg(before);
 
+-- name: HasOldText :one
+SELECT EXISTS (SELECT 1 FROM texts WHERE source = sqlc.arg(source) AND state = 'stored' AND at < sqlc.arg(before));
+
 -- name: ExpireCommands :execrows
 UPDATE commands SET command = NULL, program = NULL, subcommand = NULL, normalized = NULL, evidence = NULL
 WHERE command IS NOT NULL

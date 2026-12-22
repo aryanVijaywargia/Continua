@@ -18,33 +18,43 @@ import type {
   CodingReviewRequest,
   CodingSessionList,
   CodingSessionsQuery,
+  CodingStatus,
+  CodingStep,
 } from '../../api/coding';
 import { useCodingApi } from './CodingApiContext';
 
 const IMPORT_POLL_MS = 1000;
 /** How often an open page looks for what the agents did meanwhile. */
 const LIVE_POLL_MS = 5000;
-const LIST_POLL_MS = 15_000;
+export const LIST_POLL_MS = 15_000;
 const SESSION_PAGE_SIZE = 50;
 const STEP_PAGE_SIZE = 200;
 const FINDING_CASES = 200;
 /** Every query of the section starts with this key, so one call can refresh them all. */
 const CODING_KEY = ['coding'] as const;
 
-export function useCodingStatus() {
+/** `pollMs` is for a page whose numbers grow while the agents work. */
+export function useCodingStatus(pollMs: number | false = false) {
   const api = useCodingApi();
   return useQuery({
     queryKey: [...CODING_KEY, 'status'],
     queryFn: () => api.getStatus(),
-    refetchInterval: (query) => (query.state.data?.state === 'importing' ? IMPORT_POLL_MS : false),
+    refetchInterval: (query) => (query.state.data?.state === 'importing' ? IMPORT_POLL_MS : pollMs),
   });
 }
 
 /** The sessions page by page. `sessionsRead` makes the list grow while the first import runs. */
 export function useCodingSessions(query: CodingSessionsQuery, sessionsRead?: number) {
   const api = useCodingApi();
+  const client = useQueryClient();
+  const shownRead = useRef(sessionsRead);
+  useEffect(() => {
+    if (shownRead.current === sessionsRead) return;
+    shownRead.current = sessionsRead;
+    void client.invalidateQueries({ queryKey: [...CODING_KEY, 'sessions'] });
+  }, [client, sessionsRead]);
   return useInfiniteQuery({
-    queryKey: [...CODING_KEY, 'sessions', query, sessionsRead],
+    queryKey: [...CODING_KEY, 'sessions', query],
     queryFn: ({ pageParam }) =>
       api.listSessions({ ...query, offset: pageParam, limit: SESSION_PAGE_SIZE }),
     initialPageParam: 0,
@@ -53,8 +63,7 @@ export function useCodingSessions(query: CodingSessionsQuery, sessionsRead?: num
       return page.sessions.length > 0 && loaded < page.total ? loaded : undefined;
     },
     placeholderData: keepPreviousData,
-    // The first page is enough to see a new session. A longer list stays as the user reads it.
-    refetchInterval: ({ state }) => (state.data?.pages.length === 1 ? LIST_POLL_MS : false),
+    refetchInterval: LIST_POLL_MS,
   });
 }
 
@@ -103,11 +112,14 @@ export function useCodingSteps(
   });
 }
 
-export function useCodingStepText(stepId: string) {
+/** The text of a step, read again when the step gets its result. */
+export function useCodingStepText({ ended_at, has_output, id }: CodingStep) {
   const api = useCodingApi();
   return useQuery({
-    queryKey: [...CODING_KEY, 'step-text', stepId],
-    queryFn: () => api.getStepText(stepId),
+    queryKey: [...CODING_KEY, 'step-text', id, ended_at, has_output],
+    queryFn: () => api.getStepText(id),
+    // The same step, because the inspector starts anew for another one.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -175,6 +187,7 @@ export function useCodingHealth() {
   return useQuery({
     queryKey: [...CODING_KEY, 'health'],
     queryFn: () => api.getHealth(),
+    refetchInterval: LIST_POLL_MS,
   });
 }
 
@@ -207,13 +220,21 @@ function useCodingMutation<Input, Output>(
 export const useGiveConsent = () =>
   useCodingMutation((api, body: Parameters<CodingApi['giveConsent']>[0]) => api.giveConsent(body));
 
+/** Whether text goes away when it is kept for `next` days instead of `now`. 0 is for ever. */
+export const isShorter = (next: number, now = 0) => next !== 0 && (now === 0 || next < now);
+
 const forgetClosedPages = (client: QueryClient) =>
   client.removeQueries({ queryKey: CODING_KEY, type: 'inactive' });
 
 export const useUpdateCodingSettings = () =>
   useCodingMutation(
     (api, body: Parameters<CodingApi['updateSettings']>[0]) => api.updateSettings(body),
-    forgetClosedPages
+    (client, { hide_text, keep_text_days }) => {
+      const status = client.getQueryData<CodingStatus>([...CODING_KEY, 'status']);
+      const shorter =
+        keep_text_days !== undefined && isShorter(keep_text_days, status?.settings.keep_text_days);
+      if (hide_text || shorter) forgetClosedPages(client);
+    }
   );
 
 export const useDeleteCodingData = () =>

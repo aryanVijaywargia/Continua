@@ -98,6 +98,22 @@ func (q *Queries) GetSessionByPublicID(ctx context.Context, publicID string) (Se
 	return i, err
 }
 
+const hasOldText = `-- name: HasOldText :one
+SELECT EXISTS (SELECT 1 FROM texts WHERE source = ?1 AND state = 'stored' AND at < ?2)
+`
+
+type HasOldTextParams struct {
+	Source int64
+	Before int64
+}
+
+func (q *Queries) HasOldText(ctx context.Context, arg HasOldTextParams) (int64, error) {
+	row := q.queryRow(ctx, q.hasOldTextStmt, hasOldText, arg.Source, arg.Before)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const isDeleted = `-- name: IsDeleted :one
 SELECT EXISTS (SELECT 1 FROM deleted_sessions WHERE main_key = ?)
 `

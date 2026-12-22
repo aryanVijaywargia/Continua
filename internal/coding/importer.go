@@ -201,10 +201,11 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 	}
 	im.report(total, 0)
 	if time.Since(im.expiredAt) >= expireEvery {
+		im.expiredAt = time.Now()
 		if err := im.db.ExpireText(ctx); err != nil {
+			im.expiredAt = im.expiredAt.Add(fullEvery - expireEvery) // Not again in every round.
 			return false, errors.Join(listErrs, err)
 		}
-		im.expiredAt = time.Now()
 	}
 	return false, listErrs
 }

@@ -200,7 +200,7 @@ func (db *DB) addRequests(ctx context.Context, detail *SessionDetail, partOf fun
 	if err != nil {
 		return err
 	}
-	rows, err := db.q.ListRequests(ctx, source)
+	rows, err := db.q.ListRequests(ctx, source.ID)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func (db *DB) addRequests(ctx context.Context, detail *SessionDetail, partOf fun
 		prompt := deref(row.Prompt)
 		shown := shorten(prompt, maxPrompt)
 		detail.Requests = append(detail.Requests, Request{
-			ID: publicID(source, row.Number), Number: row.Number, Prompt: shown, PromptCut: shown != prompt,
+			ID: publicID(source.ID, row.Number), Number: row.Number, Prompt: shown, PromptCut: shown != prompt,
 			StartedAt: timeOf(row.StartedAt), EndedAt: timeOf(row.EndedAt), Tokens: sum.tokens, Steps: sum.steps,
 			FirstSeq: row.FirstSeq, Inherited: row.CountedIn != nil, Facts: sum.facts(),
 		})

@@ -69,6 +69,8 @@ func TestReader_Marks(t *testing.T) {
 		{name: "good", output: "done", want: agentlog.OK},
 		{name: "an exit code", output: "Exit code 2\nno", isError: true, want: agentlog.Failed},
 		{name: "refused, as a text", output: "The user doesn't want to proceed with this tool use.", isError: true, want: agentlog.Denied},
+		{name: "not allowed yet", output: "This command requires approval", isError: true, want: agentlog.Denied},
+		{name: "not granted yet", output: "Claude requested permissions to write to /a, but you haven't granted it yet.", isError: true, want: agentlog.Denied},
 		{name: "refused, as a kind", output: "no", isError: true, fields: `"toolDenialKind":"permission-rule",`, want: agentlog.Denied},
 		{name: "stopped, as a kind", output: "no", isError: true, fields: `"toolDenialKind":"interrupted",`, want: agentlog.Interrupted},
 		{name: "stopped", output: "half", fields: `"toolUseResult":{"interrupted":true},`, want: agentlog.Interrupted},

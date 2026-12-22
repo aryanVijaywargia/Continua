@@ -20,12 +20,12 @@ export function CodingLayout() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {statusQuery.isError ? (
+      {status ? (
+        <Section status={status} />
+      ) : statusQuery.isError ? (
         <LoadErrorState onRetry={() => void statusQuery.refetch()}>
           Could not load the coding agents: {statusQuery.error.message}
         </LoadErrorState>
-      ) : status ? (
-        <Section status={status} />
       ) : null}
     </div>
   );
@@ -56,7 +56,7 @@ function Section({ status }: { status: CodingStatus }) {
 }
 
 function ImportStrip({ progress }: { progress: NonNullable<CodingStatus['import']> }) {
-  const share = progress.files_total === 0 ? 1 : progress.files_done / progress.files_total;
+  const share = progress.files_total === 0 ? 0 : progress.files_done / progress.files_total;
   return (
     <div className="relative border-b border-line px-5 py-2 text-xs text-fg-2">
       <span role="status">

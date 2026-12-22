@@ -587,7 +587,11 @@ func markOf(rec *record, isError, interrupted bool, output string) agentlog.Mark
 		return agentlog.HookBlocked
 	case textOf(rec.ToolUseResult) == "User rejected tool use",
 		strings.HasPrefix(output, "The user doesn't want to proceed with this tool use"),
-		strings.HasPrefix(output, "Permission to use ") && strings.Contains(output, "has been denied"):
+		strings.HasPrefix(output, "Permission to use ") && strings.Contains(output, "has been denied"),
+		strings.HasPrefix(output, "Claude requested permissions ") && strings.Contains(output, "haven't granted it yet"),
+		strings.HasPrefix(output, "This command requires approval"),
+		strings.HasPrefix(output, "This Bash command contains multiple operations") && strings.Contains(output, "require approval"),
+		strings.HasPrefix(output, "This Bash command contains multiple operations") && strings.Contains(output, "requires approval"):
 		return agentlog.Denied
 	case interrupted && !strings.Contains(output, "timed out"):
 		return agentlog.Interrupted

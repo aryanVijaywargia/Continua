@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"path"
 	"time"
 
@@ -161,6 +162,14 @@ func (u *Update) Reset() error {
 	if err := u.removing(); err != nil {
 		return err
 	}
+	// Expiry looks only at the stored rows, and these are gone before it comes.
+	if old, err := u.q.HasOldText(u.ctx, codingsqlite.HasOldTextParams{Source: u.source.ID, Before: u.expiredBefore()}); err != nil {
+		return fmt.Errorf("look for old text of a history file: %w", err)
+	} else if old != 0 {
+		if err := u.q.SetRebuildNeeded(u.ctx, 1); err != nil {
+			return err
+		}
+	}
 	clear(u.messages)
 	u.source.ReadOffset, u.source.Repository, u.source.AgentVersion = 0, nil, nil
 	for _, remove := range []func(context.Context, int64) error{
@@ -172,6 +181,14 @@ func (u *Update) Reset() error {
 		}
 	}
 	return u.q.DescribeSession(u.ctx, u.session.ID)
+}
+
+// expiredBefore is expired as the store has it, before every text when all is kept.
+func (u *Update) expiredBefore() int64 {
+	if u.expired.IsZero() {
+		return math.MinInt64
+	}
+	return u.expired.UnixMicro()
 }
 
 // removing notes the sessions that share messages with this one, before some of its messages
@@ -270,10 +287,15 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 
 // describe stores what the batch says about the whole file, and through it about the session.
 func (u *Update) describe(batch *agentlog.Batch, to *Position) error {
-	if batch.Folder != "" && u.source.Repository == nil {
+	if batch.Folder != "" {
 		sum := sha256.Sum256([]byte(batch.Folder))
 		repository := codingsqlite.UpsertRepositoryParams{ID: hex.EncodeToString(sum[:8])}
-		if !u.hide {
+		if u.source.Repository != nil {
+			repository.ID = *u.source.Repository
+		}
+		// The name can have expired with the older sessions, and a new part brings it back.
+		isOfFolder := repository.ID == hex.EncodeToString(sum[:8])
+		if isOfFolder && !u.hide && !to.ModTime.Before(u.expired) {
 			folder := clean(agentlog.Branch, batch.Folder).text
 			name := path.Base(folder)
 			repository.Name, repository.Path = &name, &folder

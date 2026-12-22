@@ -35,6 +35,8 @@ type History struct {
 	mu sync.Mutex
 	// last is what the last look found in each folder, by its path.
 	last map[string]listing
+	// counted is the same for Count.
+	counted map[string]listing
 }
 
 // listing is what is in one folder.
@@ -94,21 +96,40 @@ func (h *History) NewReader(source *agentlog.Source, state string, stored agentl
 func (h *History) Files(all bool) ([]agentlog.File, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	look := &look{root: h.folder, all: all, last: h.last, now: make(map[string]listing, len(h.last))}
-	for _, project := range look.folder(nil, noSource) {
-		sessions := look.folder([]string{project}, func(name string) (agentlog.Source, bool) {
+	look := &look{all: all, last: h.last}
+	h.last = look.files(h.folder)
+	return look.found, errors.Join(look.failed...)
+}
+
+// Count implements agentlog.History.
+func (h *History) Count() (files int, bytes int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	look := &look{last: h.counted, onlyCount: true}
+	h.counted = look.files(h.folder)
+	for i := range look.found {
+		bytes += look.found[i].Size
+	}
+	return len(look.found), bytes
+}
+
+// files finds the files of all sessions in the history folder root, and returns what is in
+// each folder, for the next look.
+func (l *look) files(root string) map[string]listing {
+	l.root, l.now = root, make(map[string]listing, len(l.last))
+	for _, project := range l.folder(nil, noSource) {
+		sessions := l.folder([]string{project}, func(name string) (agentlog.Source, bool) {
 			session, ok := strings.CutSuffix(name, ".jsonl")
 			key := keyOf(project, name)
 			return agentlog.Source{Agent: agentlog.ClaudeCode, SessionID: session, Key: key, MainKey: key}, ok
 		})
 		for _, session := range sessions {
-			look.subagents([]string{project, session, "subagents"}, agentlog.Source{
+			l.subagents([]string{project, session, "subagents"}, agentlog.Source{
 				Agent: agentlog.ClaudeCode, SessionID: session, MainKey: keyOf(project, session+".jsonl"),
 			})
 		}
 	}
-	h.last = look.now
-	return look.found, errors.Join(look.failed...)
+	return l.now
 }
 
 func noSource(string) (agentlog.Source, bool) { return agentlog.Source{}, false }
@@ -119,6 +140,8 @@ type look struct {
 	root      string
 	all       bool
 	last, now map[string]listing
+	// onlyCount leaves the files closed. The sources have no Subagent then.
+	onlyCount bool
 	found     []agentlog.File
 	// failed has what could not be read. The rest of the history does not depend on it.
 	failed []error
@@ -132,6 +155,9 @@ func (l *look) subagents(place []string, session agentlog.Source) {
 		id, isFile := strings.CutSuffix(id, ".jsonl")
 		if !isAgent || !isFile {
 			return agentlog.Source{}, false
+		}
+		if l.onlyCount {
+			return session, true
 		}
 		about := l.meta(append(slices.Clone(place), "agent-"+id+".meta.json"))
 		source := session

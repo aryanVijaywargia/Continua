@@ -43,6 +43,7 @@ type Step struct {
 	StartedAt time.Time
 	// EndedAt is nil for a call without a result.
 	EndedAt *time.Time
+	// Mark is "" for a call that can still run: it has no result, and its session is live.
 	Mark    agentlog.Mark
 	Check   *Check
 	Problem Problem
@@ -83,26 +84,31 @@ func (db *DB) Steps(ctx context.Context, query *StepQuery) (*StepPage, error) {
 	var request *int64
 	if query.RequestID != "" {
 		of, number, ok := parseID(query.RequestID)
-		if !ok || of != source {
+		if !ok || of != source.ID {
 			return nil, ErrNotFound
 		}
 		request = &number
 	}
 	problem := orNull(string(query.Problem))
-	total, err := db.q.CountSteps(ctx, codingsqlite.CountStepsParams{Source: source, Request: request, Problem: problem})
+	total, err := db.q.CountSteps(ctx, codingsqlite.CountStepsParams{Source: source.ID, Request: request, Problem: problem})
 	if err != nil {
 		return nil, fmt.Errorf("count the steps: %w", err)
 	}
 	// One more row than the page has says whether there are more.
 	rows, err := db.q.ListSteps(ctx, codingsqlite.ListStepsParams{
-		Source: source, After: query.After, Request: request, Problem: problem, MaxRows: int64(query.Limit) + 1,
+		Source: source.ID, After: query.After, Request: request, Problem: problem, MaxRows: int64(query.Limit) + 1,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read the steps: %w", err)
 	}
 	page := &StepPage{Total: total, More: len(rows) > query.Limit}
+	live := isLive(source.LastActivityAt, time.Now())
 	for i := range rows[:min(len(rows), query.Limit)] {
-		page.Steps = append(page.Steps, stepOf(&rows[i], query))
+		step := stepOf(&rows[i], query)
+		if live && step.Mark == agentlog.NoResult {
+			step.Mark = ""
+		}
+		page.Steps = append(page.Steps, step)
 	}
 	return page, nil
 }
@@ -113,7 +119,7 @@ func stepOf(row *codingsqlite.ListStepsRow, query *StepQuery) Step {
 		Ref:  StepRef{ID: publicID(detail.Source, detail.Seq), SessionID: query.SessionID, SubagentID: query.SubagentID, Seq: detail.Seq},
 		Kind: agentlog.Kind(detail.Kind), Name: detail.Name, Title: deref(detail.Title),
 		StartedAt: timeOf(detail.StartedAt), Mark: agentlog.Mark(deref(detail.Mark)), Problem: Problem(detail.Problem),
-		StartedSubagent: deref(row.Starts), Inherited: detail.CountedIn != nil, CountedIn: deref(row.Owner),
+		StartedSubagent: row.Starts, Inherited: detail.CountedIn != nil, CountedIn: deref(row.Owner),
 		HasInput: row.HasInput == 1, HasOutput: row.HasOutput == 1,
 	}
 	if step.StartedSubagent == "" {

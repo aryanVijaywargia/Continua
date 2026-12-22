@@ -178,6 +178,9 @@ type run struct {
 	tool, verdict                                   string
 	feedsPipe, readsOnly                            bool
 	checkVersion                                    int64
+	// afterBlock is true for a call that was refused and for what the agent did after it in the
+	// same request, which can be a way around the refusal. It teaches nothing.
+	afterBlock bool
 	// next has the shell commands that the same agent ran after it.
 	next []*run
 }
@@ -422,6 +425,14 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 	if err != nil {
 		return fmt.Errorf("read the commands: %w", err)
 	}
+	blocks, err := db.q.ListFirstBlocks(ctx)
+	if err != nil {
+		return fmt.Errorf("read the refused calls: %w", err)
+	}
+	blocked := make(map[[2]int64]int64, len(blocks))
+	for _, block := range blocks {
+		blocked[[2]int64{block.Source, block.Request}] = block.Seq
+	}
 	for start := 0; start < len(rows); {
 		end := start + 1
 		for end < len(rows) && rows[end].Source == rows[start].Source {
@@ -431,6 +442,7 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 			lane := make([]*run, 0, end-start)
 			for i := start; i < end; i++ {
 				row, session := &rows[i], sessions[rows[i].Session]
+				block, refused := blocked[[2]int64{row.Source, row.Request}]
 				lane = append(lane, &run{
 					session: session, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), mark: agentlog.Mark(row.Mark),
 					ref:  StepRef{ID: publicID(row.Source, row.Seq), SessionID: session.ID, SubagentID: row.SubagentID, Seq: row.Seq},
@@ -438,6 +450,7 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 					normalized: deref(row.Normalized), evidence: deref(row.Evidence), class: shell.ErrorClass(deref(row.ErrorClass)),
 					tool: deref(row.CheckTool), verdict: deref(row.CheckVerdict), feedsPipe: row.FeedsPipe == 1,
 					readsOnly: row.ReadsOnly == 1, checkVersion: row.CheckVersion,
+					afterBlock: refused && row.Seq >= block,
 				})
 			}
 			for i := range lane {
