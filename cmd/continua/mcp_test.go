@@ -99,7 +99,22 @@ func (a *testAgent) nextRecorded(id int) string {
 	a.t.Helper()
 	texts := a.nextTexts(id, false)
 	require.Len(a.t, texts, 2)
-	assert.Equal(a.t, "Continua: This call did not run. This is the recorded result of an earlier equal call.", texts[1])
+	assert.Equal(a.t, recordedNote, texts[1])
+	return texts[0]
+}
+
+const recordedNote = "Continua: This call did not run. This is the recorded result of an earlier equal call."
+
+// nextTakenOver returns the text of the next line, which is the recorded result of a call
+// whose begin lost its answer. The shim gives the result back in the background. When that is
+// done before the agent makes the call again, continua adds the note to it.
+func (a *testAgent) nextTakenOver(id int) string {
+	a.t.Helper()
+	texts := a.nextTexts(id, false)
+	require.NotEmpty(a.t, texts)
+	if len(texts) > 1 {
+		assert.Equal(a.t, []string{recordedNote}, texts[1:])
+	}
 	return texts[0]
 }
 
@@ -642,7 +657,7 @@ func TestWrapTakesOverALostBegin(t *testing.T) {
 			<-proxy.held
 			server = tt.lose(t, a, proxy, process, server, env)
 			a.call(2, "append_line", appendArgs(path, "one"))
-			assert.Equal(t, "appended one", a.nextResult(2, false))
+			assert.Equal(t, "appended one", a.nextTakenOver(2))
 			assert.Equal(t, []string{"one"}, linesOf(path))
 			a.call(3, "append_line", appendArgs(path, "one"))
 			assert.Equal(t, "appended one", a.nextResult(3, false))
