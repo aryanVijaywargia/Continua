@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -67,6 +68,43 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	return db, nil
 }
 
+// OpenReadOnly opens the file for reads, also while a server has it open. It changes nothing, and
+// fails with ErrNoConsent when there is no file, or when the user lets Continua read no agent.
+// Each write on it fails. It does not have the text that is too old, and that of a session that
+// goes on in another project.
+func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
+	db, err := openReadOnly(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	agents, err := db.Consents(ctx)
+	if err == nil && len(agents) == 0 {
+		err = ErrNoConsent
+	}
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	hide, err := db.hiding(ctx, time.Now())
+	if err == nil && hide == nil {
+		return db, nil
+	}
+	if err := errors.Join(err, db.Close()); err != nil {
+		return nil, err
+	}
+	return openReadOnly(ctx, path, hide...)
+}
+
+func openReadOnly(ctx context.Context, path string, setup ...string) (*DB, error) {
+	file, err := sqlite.OpenFileReadOnly(ctx, path, sqlite.Component{Name: SchemaComponent, Migrations: codingschema.Migrations}, setup...)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrNoConsent
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB())}, nil
+}
+
 // nameMachine gives the machine that Continua runs on the name of its host.
 func (db *DB) nameMachine(ctx context.Context) error {
 	named, err := db.q.HereHasName(ctx)
@@ -88,6 +126,9 @@ func (db *DB) Close() error { return db.file.Close() }
 
 // write runs fn in one write transaction.
 func (db *DB) write(ctx context.Context, fn func(*codingsqlite.Queries) error) error {
+	if db.writeQ == nil {
+		return sqlite.ErrReadOnly
+	}
 	defer db.found.drop()
 	return db.file.WithSQLTx(ctx, func(tx *sql.Tx) error { return fn(db.writeQ.WithTx(tx)) })
 }

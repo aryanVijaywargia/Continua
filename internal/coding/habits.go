@@ -113,6 +113,8 @@ func (db *DB) HabitCases(ctx context.Context, h *Habit, limit, offset int) (case
 type Proof struct {
 	Step StepRef
 	At   time.Time
+	// Project is the id of its Repository, because a habit of the whole setup has cases in many.
+	Project string
 }
 
 // Proof returns the newest case of each of the last sessions.
@@ -126,7 +128,7 @@ func proofOf(cases []*run, limit int) (proof []Proof) {
 	for _, r := range cases {
 		if len(proof) < limit && !seen[r.session] {
 			seen[r.session] = true
-			proof = append(proof, Proof{Step: r.ref, At: r.at})
+			proof = append(proof, Proof{Step: r.ref, At: r.at, Project: r.session.Repository.ID})
 		}
 	}
 	return proof
@@ -219,6 +221,8 @@ func (db *DB) addOutputs(ctx context.Context, sessions map[int64]*Session, group
 		case row.Command == nil && row.Title != nil:
 			text = row.Name + " " + *row.Title
 			key = text
+		case row.Command != nil:
+			key = workOf(shell.Parse(text))
 		}
 		if key == "" {
 			continue
@@ -257,7 +261,7 @@ func (g *group) habits(failures []Finding) []Habit {
 	habits = append(habits, g.refusedCommands()...)
 	for _, key := range sortedKeys(g.outputs) {
 		cases := g.outputs[key]
-		if !cameBack(cases) {
+		if !cameBack(cases) || g.wasRefused(cases) { // Another way to read it is no advice then.
 			continue
 		}
 		h := g.habit(HabitLargeOutput, key, cases)
@@ -401,6 +405,10 @@ func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session, sa
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the uses of extensions: %w", err)
 	}
+	all, err := db.q.ListUsedExtensions(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the names of used extensions: %w", err)
+	}
 	invoked, err := db.q.ListInvokedSkills(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the skills in use: %w", err)
@@ -424,9 +432,14 @@ func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session, sa
 		}
 		key, _ := usedExtension(uses[i].Name, uses[i].Skill)
 		at := placeOf(s, key)
-		used[at.extensionOf] = true
 		times[at] += int(uses[i].Uses)
 		calls[at] = append(calls[at], &run{session: s, at: timeOf(uses[i].LastAt)})
+	}
+	for _, row := range all {
+		if s := sessions[row.Session]; s != nil {
+			key, _ := usedExtension(row.Name, row.Skill)
+			used[extensionOf{s.Agent, key}] = true
+		}
 	}
 	for _, row := range invoked {
 		if s := sessions[row.Session]; s != nil {

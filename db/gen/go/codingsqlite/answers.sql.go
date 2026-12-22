@@ -7,7 +7,34 @@ package codingsqlite
 
 import (
 	"context"
+	"strings"
 )
+
+const hasSharedSessions = `-- name: HasSharedSessions :one
+SELECT CAST(count(DISTINCT coalesce(repositories.project, repositories.id, '')) > 1 AS INTEGER)
+FROM sessions
+LEFT JOIN repositories ON repositories.id = sessions.repository
+WHERE sessions.shares_messages = 1
+`
+
+// Whether sessions of two projects have the same messages, or can have them.
+func (q *Queries) HasSharedSessions(ctx context.Context) (int64, error) {
+	row := q.queryRow(ctx, q.hasSharedSessionsStmt, hasSharedSessions)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const hasTextBefore = `-- name: HasTextBefore :one
+SELECT EXISTS (SELECT 1 FROM texts WHERE state = 'stored' AND at < CAST(?1 AS INTEGER))
+`
+
+func (q *Queries) HasTextBefore(ctx context.Context, before int64) (int64, error) {
+	row := q.queryRow(ctx, q.hasTextBeforeStmt, hasTextBefore, before)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
 
 const listFailedExtensionCalls = `-- name: ListFailedExtensionCalls :many
 SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.request, steps.name, steps.skill, steps.started_at
@@ -165,6 +192,41 @@ func (q *Queries) ListLargeOutputs(ctx context.Context, leastBytes int64) ([]Lis
 	return items, nil
 }
 
+const listRefusedCommands = `-- name: ListRefusedCommands :many
+SELECT sources.session, CAST(refused_commands.command AS TEXT) AS command
+FROM refused_commands
+JOIN sources ON sources.id = refused_commands.source
+`
+
+type ListRefusedCommandsRow struct {
+	Session int64
+	Command string
+}
+
+// What was not allowed, also in a session that runs. The text can be one that no answer may have.
+func (q *Queries) ListRefusedCommands(ctx context.Context) ([]ListRefusedCommandsRow, error) {
+	rows, err := q.query(ctx, q.listRefusedCommandsStmt, listRefusedCommands)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRefusedCommandsRow{}
+	for rows.Next() {
+		var i ListRefusedCommandsRow
+		if err := rows.Scan(&i.Session, &i.Command); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRequestSpans = `-- name: ListRequestSpans :many
 SELECT sources.session, requests.started_at, requests.ended_at
 FROM requests
@@ -210,6 +272,81 @@ func (q *Queries) ListRequestSpans(ctx context.Context, arg ListRequestSpansPara
 	return items, nil
 }
 
+const listRunsOfProgram = `-- name: ListRunsOfProgram :many
+SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.request, steps.started_at,
+       CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
+       commands.command, commands.normalized, commands.evidence, commands.error_class,
+       commands.check_tool, commands.check_verdict, commands.feeds_pipe
+FROM commands
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+JOIN sources ON sources.id = commands.source
+WHERE commands.program = ?1 AND coalesce(commands.subcommand, '') = CAST(?2 AS TEXT)
+  AND messages.counted_in IS NULL
+ORDER BY steps.started_at DESC, steps.source, steps.seq DESC
+`
+
+type ListRunsOfProgramParams struct {
+	Program    *string
+	Subcommand string
+}
+
+type ListRunsOfProgramRow struct {
+	Session      int64
+	SubagentID   string
+	Source       int64
+	Seq          int64
+	Request      int64
+	StartedAt    int64
+	Mark         string
+	Command      *string
+	Normalized   *string
+	Evidence     *string
+	ErrorClass   *string
+	CheckTool    *string
+	CheckVerdict *string
+	FeedsPipe    int64
+}
+
+// The runs of a program with its subcommand, without inherited ones, the newest first.
+func (q *Queries) ListRunsOfProgram(ctx context.Context, arg ListRunsOfProgramParams) ([]ListRunsOfProgramRow, error) {
+	rows, err := q.query(ctx, q.listRunsOfProgramStmt, listRunsOfProgram, arg.Program, arg.Subcommand)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunsOfProgramRow{}
+	for rows.Next() {
+		var i ListRunsOfProgramRow
+		if err := rows.Scan(
+			&i.Session,
+			&i.SubagentID,
+			&i.Source,
+			&i.Seq,
+			&i.Request,
+			&i.StartedAt,
+			&i.Mark,
+			&i.Command,
+			&i.Normalized,
+			&i.Evidence,
+			&i.ErrorClass,
+			&i.CheckTool,
+			&i.CheckVerdict,
+			&i.FeedsPipe,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSkippedLines = `-- name: ListSkippedLines :many
 SELECT session, CAST(sum(skipped_lines) AS INTEGER) AS lines FROM sources WHERE skipped_lines > 0 GROUP BY session
 `
@@ -240,6 +377,174 @@ func (q *Queries) ListSkippedLines(ctx context.Context) ([]ListSkippedLinesRow, 
 		return nil, err
 	}
 	return items, nil
+}
+
+const listUsedExtensions = `-- name: ListUsedExtensions :many
+SELECT DISTINCT sources.session, used_extensions.name, used_extensions.skill
+FROM used_extensions
+JOIN sources ON sources.id = used_extensions.source
+`
+
+type ListUsedExtensionsRow struct {
+	Session int64
+	Name    string
+	Skill   *string
+}
+
+// What each session used, also with a name that no answer may have.
+func (q *Queries) ListUsedExtensions(ctx context.Context) ([]ListUsedExtensionsRow, error) {
+	rows, err := q.query(ctx, q.listUsedExtensionsStmt, listUsedExtensions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsedExtensionsRow{}
+	for rows.Next() {
+		var i ListUsedExtensionsRow
+		if err := rows.Scan(&i.Session, &i.Name, &i.Skill); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchWords = `-- name: SearchWords :many
+SELECT sources.session, hits.source, hits.role, hits.n, hits.at,
+       coalesce(steps.name, '') AS name, coalesce(steps.kind, '') AS kind, sources.subagent_id, CAST(hits.has AS INTEGER) AS has
+FROM (
+    SELECT source, role, n, at,
+         1 * (coalesce(instr(lower(texts.text), ?1), 0) > 0
+               OR (CAST(?2 AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), ?2) > 0))
+         + 2 * (coalesce(instr(lower(texts.text), ?3), 0) > 0
+               OR (CAST(?4 AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), ?4) > 0))
+         + 4 * (coalesce(instr(lower(texts.text), ?5), 0) > 0
+               OR (CAST(?6 AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), ?6) > 0))
+         + 8 * (coalesce(instr(lower(texts.text), ?7), 0) > 0
+               OR (CAST(?8 AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), ?8) > 0))
+         + 16 * (coalesce(instr(lower(texts.text), ?9), 0) > 0
+               OR (CAST(?10 AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), ?10) > 0))
+         + 32 * (coalesce(instr(lower(texts.text), ?11), 0) > 0
+               OR (CAST(?12 AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), ?12) > 0)) AS has
+    FROM texts WHERE role IN ('title', 'prompt', 'input', 'output') AND state = 'stored'
+) AS hits
+JOIN sources ON sources.id = hits.source
+LEFT JOIN requests ON hits.role = 'prompt' AND requests.source = hits.source AND requests.number = hits.n
+LEFT JOIN steps ON hits.role IN ('input', 'output') AND steps.source = hits.source AND steps.seq = hits.n
+LEFT JOIN messages ON messages.id = coalesce(requests.message, steps.message)
+WHERE hits.has > 0 AND (hits.role = 'title' OR messages.id IS NOT NULL) AND messages.counted_in IS NULL
+  AND (hits.role <> 'prompt' OR sources.subagent_id = '')
+  AND sources.session IN (/*SLICE:sessions*/?)
+ORDER BY hits.at DESC, hits.source, hits.n
+`
+
+type SearchWordsParams struct {
+	Word1    *string
+	Escaped1 *string
+	Word2    *string
+	Escaped2 *string
+	Word3    *string
+	Escaped3 *string
+	Word4    *string
+	Escaped4 *string
+	Word5    *string
+	Escaped5 *string
+	Word6    *string
+	Escaped6 *string
+	Sessions []int64
+}
+
+type SearchWordsRow struct {
+	Session    int64
+	Source     int64
+	Role       string
+	N          int64
+	At         int64
+	Name       string
+	Kind       string
+	SubagentID string
+	Has        int64
+}
+
+// The texts of these sessions that have at least one of six words, in lower case; NULL is no word.
+// Bit n of has is 1 when the text has word n + 1. The input of a tool is JSON and has a word with a
+// quote or a backslash only in its escaped form, which is NULL when that is equal. An inherited text
+// counts in the session that owns it.
+func (q *Queries) SearchWords(ctx context.Context, arg SearchWordsParams) ([]SearchWordsRow, error) {
+	query := searchWords
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Word1)
+	queryParams = append(queryParams, arg.Escaped1)
+	queryParams = append(queryParams, arg.Word2)
+	queryParams = append(queryParams, arg.Escaped2)
+	queryParams = append(queryParams, arg.Word3)
+	queryParams = append(queryParams, arg.Escaped3)
+	queryParams = append(queryParams, arg.Word4)
+	queryParams = append(queryParams, arg.Escaped4)
+	queryParams = append(queryParams, arg.Word5)
+	queryParams = append(queryParams, arg.Escaped5)
+	queryParams = append(queryParams, arg.Word6)
+	queryParams = append(queryParams, arg.Escaped6)
+	if len(arg.Sessions) > 0 {
+		for _, v := range arg.Sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(arg.Sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchWordsRow{}
+	for rows.Next() {
+		var i SearchWordsRow
+		if err := rows.Scan(
+			&i.Session,
+			&i.Source,
+			&i.Role,
+			&i.N,
+			&i.At,
+			&i.Name,
+			&i.Kind,
+			&i.SubagentID,
+			&i.Has,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sessionOfSource = `-- name: SessionOfSource :one
+SELECT sessions.public_id, sources.subagent_id FROM sources JOIN sessions ON sessions.id = sources.session WHERE sources.id = ?
+`
+
+type SessionOfSourceRow struct {
+	PublicID   string
+	SubagentID string
+}
+
+func (q *Queries) SessionOfSource(ctx context.Context, id int64) (SessionOfSourceRow, error) {
+	row := q.queryRow(ctx, q.sessionOfSourceStmt, sessionOfSource, id)
+	var i SessionOfSourceRow
+	err := row.Scan(&i.PublicID, &i.SubagentID)
+	return i, err
 }
 
 const sumActivity = `-- name: SumActivity :many

@@ -64,12 +64,14 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -137,27 +139,60 @@ func Open(ctx context.Context, path string) (*Store, error) {
 // file's schema version must be the one this binary migrates to: an older one fails
 // with ErrSchemaTooOld, a newer one with ErrSchemaTooNew. Close releases the store.
 func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
+	file, err := OpenFileReadOnly(ctx, path, Component{Name: "platform", Migrations: schema.Platform})
+	if err != nil {
+		return nil, err
+	}
+	return &Store{File: file, q: platformsqlite.New(file.read)}, nil
+}
+
+// OpenFileReadOnly opens the SQLite file at path for reads, as OpenReadOnly does, when it has
+// the component in the version that this binary migrates to. It does not prepare the component.
+// Each connection runs the statements of setup first, which can make temporary views.
+func OpenFileReadOnly(ctx context.Context, path string, component Component, setup ...string) (*File, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	if err := checkSchemaVersion(ctx, path); err != nil {
+	if err := checkSchemaVersion(ctx, path, component); err != nil {
 		return nil, err
 	}
-	read, err := sql.Open("sqlite", fileURI(path)+"?mode=rw&"+readPragmas)
+	connector, err := moderncsqlite.NewConnector(fileURI(path) + "?mode=rw&" + readPragmas)
 	if err != nil {
 		return nil, fmt.Errorf("open %s for reads: %w", path, err)
 	}
+	read := sql.OpenDB(setupConnector{Connector: connector, setup: setup})
 	read.SetMaxOpenConns(readConns)
 	read.SetMaxIdleConns(readConns)
-	return &Store{File: &File{path: path, read: read}, q: platformsqlite.New(read)}, nil
+	return &File{path: path, read: read}, nil
 }
 
-// checkSchemaVersion fails unless the platform schema of the file at path has the
-// version that this binary migrates to.
-func checkSchemaVersion(ctx context.Context, path string) error {
-	migrations, err := fs.Glob(schema.Platform, "*.sql")
+// setupConnector opens query-only connections that have run some statements before.
+type setupConnector struct {
+	driver.Connector
+	setup []string
+}
+
+func (c setupConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil || len(c.setup) == 0 {
+		return conn, err
+	}
+	// A query-only connection makes no temporary view either.
+	statements := slices.Concat([]string{"PRAGMA query_only = 0"}, c.setup, []string{"PRAGMA query_only = 1"})
+	for _, statement := range statements {
+		if _, err := conn.(driver.ExecerContext).ExecContext(ctx, statement, nil); err != nil {
+			return nil, errors.Join(fmt.Errorf("set up a connection: %w", err), conn.Close())
+		}
+	}
+	return conn, nil
+}
+
+// checkSchemaVersion fails unless the component of the file at path has the version that this
+// binary migrates to.
+func checkSchemaVersion(ctx context.Context, path string, component Component) error {
+	migrations, err := fs.Glob(component.Migrations, "*.sql")
 	if err != nil {
-		return fmt.Errorf("list platform migrations: %w", err)
+		return fmt.Errorf("list %s migrations: %w", component.Name, err)
 	}
 	versions, err := SchemaVersions(ctx, path)
 	var sqliteErr *moderncsqlite.Error
@@ -167,12 +202,12 @@ func checkSchemaVersion(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	version := versions["platform"]
+	version := versions[component.Name]
 	switch {
 	case version > len(migrations):
-		return fmt.Errorf("%w: %s has platform schema version %d, this binary knows %d", ErrSchemaTooNew, path, version, len(migrations))
+		return fmt.Errorf("%w: %s has %s schema version %d, this binary knows %d", ErrSchemaTooNew, path, component.Name, version, len(migrations))
 	case version < len(migrations):
-		return fmt.Errorf("%w: %s has platform schema version %d, this binary migrates to %d", ErrSchemaTooOld, path, version, len(migrations))
+		return fmt.Errorf("%w: %s has %s schema version %d, this binary migrates to %d", ErrSchemaTooOld, path, component.Name, version, len(migrations))
 	}
 	return nil
 }

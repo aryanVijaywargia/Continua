@@ -11,6 +11,17 @@ import (
 
 // instructions are what a client tells its model about the server.
 func (s *server) instructions() string {
+	switch {
+	case s.Coding == nil:
+		return s.traceInstructions()
+	case s.Open == nil:
+		return codingInstructions
+	default:
+		return codingInstructions + "\n\n" + s.traceInstructions()
+	}
+}
+
+func (s *server) traceInstructions() string {
 	payloads := "Set include_payload to true on a call only when you need that text."
 	if s.NoPayloads {
 		payloads = "This server never returns that text."

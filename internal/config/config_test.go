@@ -309,7 +309,7 @@ func TestLoad_AIFlags(t *testing.T) {
 			Enabled: true, Provider: "ollama", Model: "qwen3:8b",
 			CredentialsFile: filepath.Join(userHome, ".continua", "credentials.json"),
 		}},
-		{name: "disabled wins", preview: "1", disabled: "1", provider: "ollama"},
+		{name: "disabled wins", preview: "1", disabled: "1", provider: "ollama", want: config.AIConfig{Disabled: true}},
 		{name: "a bad provider with the routes off is not read", provider: "acme"},
 		{name: "a bad provider", preview: "1", provider: "acme", wantErr: "CONTINUA_AI_PROVIDER"},
 		{name: "a bad flag", preview: "yes please", wantErr: "CONTINUA_AI_PREVIEW must be 1 or 0"},

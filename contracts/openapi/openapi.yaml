@@ -11592,7 +11592,10 @@ components:
         active_ms:
           type: integer
           format: int64
-          description: How long the main agents worked, as the `length_ms` of a session
+          description: |
+            How long the main agents worked, as the `length_ms` of a session. Sessions at the
+            same time all count, so a day can have more than 24 hours: these are hours of
+            agents, not of the user.
         tokens:
           $ref: '#/components/schemas/CodingTokens'
         estimated_cost:

@@ -73,6 +73,9 @@ type AIConfig struct {
 	// CONTINUA_AI_PREVIEW is true and CONTINUA_AI_DISABLED is not (#625 removes the
 	// preview flag).
 	Enabled bool
+	// Disabled is CONTINUA_AI_DISABLED. It also stops the tools about coding agents, which are no
+	// part of the preview.
+	Disabled bool
 	// Provider, BaseURL, Model and FastModel come from CONTINUA_AI_PROVIDER,
 	// CONTINUA_AI_BASE_URL, CONTINUA_AI_MODEL and CONTINUA_AI_FAST_MODEL.
 	Provider  string
@@ -262,7 +265,7 @@ func loadAIConfig() (AIConfig, error) {
 		return AIConfig{}, err
 	}
 	if !preview || disabled {
-		return AIConfig{}, nil
+		return AIConfig{Disabled: disabled}, nil
 	}
 
 	cfg := AIConfig{

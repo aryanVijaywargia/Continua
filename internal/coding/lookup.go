@@ -1,0 +1,374 @@
+package coding
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"math/bits"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/ai/redact"
+	"github.com/continua-ai/continua/internal/coding/shell"
+)
+
+// ErrNoProject is the answer to a question about the home folder, which is no project.
+var ErrNoProject = errors.New("this folder is no project")
+
+// ProjectAt returns the project that a folder of this machine is in. It fails with ErrNotFound
+// when no session was there.
+func (db *DB) ProjectAt(ctx context.Context, folder string) (*Repository, error) {
+	folder = repositoryFolder(folder)
+	project, there := db.folders.projectOf(folder)
+	if there && project == "" {
+		return nil, ErrNoProject
+	}
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		if s := &all[i]; s.Repository.ID == repositoryID(project) {
+			return &s.Repository, nil
+		}
+	}
+	if there {
+		// A Mac finds a folder also by a name in another case. Only the server learned these names.
+		looked := map[string]bool{}
+		for i := range all {
+			r := &all[i].Repository
+			if r.Path != "" && !looked[r.Path] && sameFolder(r.Path, project) {
+				return r, nil
+			}
+			looked[r.Path] = true
+		}
+		// Sessions of another project were here before, such as in a worktree of it.
+		return nil, ErrNotFound
+	}
+	// The folder is gone, and can be a part of a project that is only known by its id.
+	for i := range all {
+		if s := &all[i]; s.row.Repository != nil && *s.row.Repository == repositoryID(folder) && s.Repository.ID != "" {
+			return &s.Repository, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+// ParseCommand parses a line as the import does, so that it can be compared with the stored ones.
+func ParseCommand(text string) *shell.Line {
+	// The secrets go first: with other digits they are no known pattern any more.
+	return shell.Parse(redact.NewSecrets().Redact(text))
+}
+
+// workOf returns what is the same in two lines that do the same work. For a line that only reads,
+// that is what it reads: two files are not the same work.
+func workOf(line *shell.Line) string {
+	if main := line.Main(); main != nil && line.ReadsOnly() {
+		return strings.Join(append([]string{main.Program}, main.Args...), " ")
+	}
+	return line.Normalized()
+}
+
+// sameWork reports whether a run did what the line does: with other paths and numbers, with
+// another option of the same subcommand, or as the same check.
+func (r *run) sameWork(work string, line *shell.Line) bool {
+	main := line.Main()
+	if main == nil {
+		return false
+	}
+	if r.program == "" || line.ReadsOnly() {
+		return r.normalized == work || r.text != "" && r.program != "" && workOf(shell.Parse(r.text)) == work
+	}
+	if r.normalized == work || main.Subcommand != "" && r.program == main.Program && r.subcommand == main.Subcommand {
+		return true
+	}
+	check := line.Check(shell.Result{})
+	return check != nil && r.tool == check.Tool
+}
+
+func concerns(cases []*run, line *shell.Line) bool {
+	work := workOf(line)
+	return slices.ContainsFunc(cases, func(r *run) bool { return r.sameWork(work, line) })
+}
+
+// Concerns reports whether the finding came from what the line does.
+func (f *Finding) Concerns(line *shell.Line) bool { return concerns(f.cases, line) }
+
+// Concerns reports whether the habit came from what the line does.
+func (h *Habit) Concerns(line *shell.Line) bool { return concerns(h.cases, line) }
+
+// CommandHistory is how a command went before.
+type CommandHistory struct {
+	// Exact is false when only the program and its subcommand are the same.
+	Exact           bool
+	Times, Sessions int
+	// Same is how many of these had the same words, and not other paths, numbers or texts.
+	Same int
+	// Failed counts the checks that failed without an error too, and Unknown those without a result.
+	Failed, Unknown int
+	// Refused counts what the user, a rule or a hook refused, and NotPermitted what the system did.
+	Refused, NotPermitted int
+	// AfterRefusal is how many runs came after a refused call, before the user typed again. They can
+	// be a way around it, so nothing else says how they went.
+	AfterRefusal int
+	Last         time.Time
+	// LastFailed is nil when it never failed, and LastError "" when its text is gone too.
+	LastFailed *Proof
+	LastError  string
+}
+
+// History says how a line went before in a project, without the sessions that still run. It is
+// nil when no session ran it, or when the text of those that did is gone.
+func (db *DB) History(ctx context.Context, project string, line *shell.Line) (*CommandHistory, error) {
+	main := line.Main()
+	if main == nil {
+		return nil, nil
+	}
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sessions := map[int64]*Session{}
+	for i := range all {
+		if s := &all[i]; s.Repository.ID == project && !s.Live {
+			sessions[s.row.ID] = s
+		}
+	}
+	rows, err := db.q.ListRunsOfProgram(ctx, codingsqlite.ListRunsOfProgramParams{Program: &main.Program, Subcommand: main.Subcommand})
+	if err != nil {
+		return nil, fmt.Errorf("read the runs of a command: %w", err)
+	}
+	blocks, err := db.blocks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	work, reads := workOf(line), line.ReadsOnly()
+	var exact, alike []*run
+	words := 0
+	for i := range rows {
+		row := &rows[i]
+		s := sessions[row.Session]
+		if s == nil {
+			continue
+		}
+		r := &run{
+			session: s, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), mark: agentlog.Mark(row.Mark),
+			ref:      StepRef{ID: publicID(row.Source, row.Seq), SessionID: s.ID, SubagentID: row.SubagentID, Seq: row.Seq},
+			evidence: deref(row.Evidence), class: shell.ErrorClass(deref(row.ErrorClass)), verdict: deref(row.CheckVerdict),
+		}
+		_, r.nearBlock = blocks.cover(row.Session, row.Source, row.Request, row.Seq, row.StartedAt)
+		same := deref(row.Normalized) == work
+		var before *shell.Line
+		if same || reads {
+			before = shell.Parse(deref(row.Command))
+			same = same && !reads || reads && workOf(before) == work
+		}
+		if same {
+			exact = append(exact, r)
+			if m := before.Main(); m != nil && m.Program == main.Program && slices.Equal(m.Args, main.Args) {
+				words++
+			}
+		} else if main.Subcommand != "" && !reads {
+			alike = append(alike, r)
+		}
+	}
+	runs := exact
+	if len(exact) == 0 {
+		runs = alike
+	}
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	history := &CommandHistory{Exact: len(exact) > 0, Same: words, Times: len(runs), Sessions: len(sessionsOf(runs)), Last: runs[0].at}
+	for _, r := range runs { // The newest is first.
+		switch {
+		case r.class == shell.Permission:
+			history.NotPermitted++
+		case r.blocked():
+			history.Refused++
+		case r.nearBlock:
+			history.AfterRefusal++
+		case r.mark == agentlog.Failed || r.unmarked():
+			history.Failed++
+			if history.LastFailed == nil {
+				history.LastFailed = &Proof{Step: r.ref, At: r.at, Project: project}
+				if history.LastError, err = db.errorOf(ctx, r); err != nil {
+					return nil, err
+				}
+			}
+		case r.mark != agentlog.OK:
+			history.Unknown++
+		}
+	}
+	return history, nil
+}
+
+// WasRefused reports whether a command of the line was refused in any session of the project, also
+// in one that still runs.
+func (db *DB) WasRefused(ctx context.Context, project string, line *shell.Line) (bool, error) {
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return false, err
+	}
+	in := map[int64]bool{}
+	for i := range all {
+		in[all[i].row.ID] = all[i].Repository.ID == project
+	}
+	rows, err := db.q.ListRefusedCommands(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read the refused commands: %w", err)
+	}
+	return slices.ContainsFunc(rows, func(row codingsqlite.ListRefusedCommandsRow) bool {
+		return in[row.Session] && line.SharesWork(shell.Parse(row.Command))
+	}), nil
+}
+
+// errorOf returns the line of the output that shows why a run failed.
+func (db *DB) errorOf(ctx context.Context, r *run) (string, error) {
+	if r.evidence != "" {
+		return r.evidence, nil
+	}
+	output, err := db.text(ctx, r.source, agentlog.Output, r.ref.Seq)
+	if err != nil {
+		return "", err
+	}
+	return shorten(shell.ErrorLine(output.Text), titleLimit), nil
+}
+
+// MaxWords is how many words SearchWords takes.
+const MaxWords = 6
+
+// WordsFound is a session with the words of a search. They can be in different texts of it.
+type WordsFound struct {
+	Session Session
+	// Total is how many texts have at least one of the words, without the title.
+	Total int
+	// Best has the texts with the most words, the newest first. It is empty when only the title
+	// has them.
+	Best []Match
+}
+
+// SearchWords finds the sessions that have each of the words, in any order, those with the most
+// words in one text first and then the newest. It leaves out the sessions that still run: one of
+// them is asking. It returns the first ones, and how many there are.
+func (db *DB) SearchWords(ctx context.Context, filter *Filter, words []string, limit, matches int) ([]WordsFound, int, error) {
+	if len(words) == 0 || len(words) > MaxWords {
+		return nil, 0, fmt.Errorf("search for %d words", len(words))
+	}
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	picked, err := db.pick(ctx, all, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	var ids []int64
+	for id, s := range picked {
+		if !s.Live {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	params := codingsqlite.SearchWordsParams{}
+	for i, at := range []struct{ word, escaped **string }{
+		{&params.Word1, &params.Escaped1}, {&params.Word2, &params.Escaped2}, {&params.Word3, &params.Escaped3},
+		{&params.Word4, &params.Escaped4}, {&params.Word5, &params.Escaped5}, {&params.Word6, &params.Escaped6},
+	}[:len(words)] {
+		word := needleOf(words[i])
+		*at.word, *at.escaped = &word.plain, word.escaped
+	}
+	hits := map[int64][]codingsqlite.SearchWordsRow{}
+	for chunk := range slices.Chunk(ids, maxIDs) {
+		params.Sessions = chunk
+		rows, err := db.q.SearchWords(ctx, params)
+		if err != nil {
+			return nil, 0, fmt.Errorf("search the texts: %w", err)
+		}
+		for i := range rows {
+			hits[rows[i].Session] = append(hits[rows[i].Session], rows[i])
+		}
+	}
+	type found struct {
+		session *Session
+		most    int
+		rows    []codingsqlite.SearchWordsRow
+	}
+	var sessions []found
+	for id, rows := range hits {
+		has, f := int64(0), found{session: picked[id], rows: rows}
+		for i := range rows {
+			has |= rows[i].Has
+			f.most = max(f.most, bits.OnesCount64(uint64(rows[i].Has)))
+		}
+		if has == 1<<len(words)-1 {
+			sessions = append(sessions, f)
+		}
+	}
+	slices.SortFunc(sessions, func(a, b found) int {
+		return cmp.Or(cmp.Compare(b.most, a.most), b.session.LastActivity.Compare(a.session.LastActivity), cmp.Compare(a.session.ID, b.session.ID))
+	})
+	var result []WordsFound
+	for _, f := range sessions[:min(limit, len(sessions))] {
+		rows := slices.DeleteFunc(f.rows, func(row codingsqlite.SearchWordsRow) bool { return row.Role == string(agentlog.Title) })
+		slices.SortStableFunc(rows, func(a, b codingsqlite.SearchWordsRow) int {
+			return cmp.Compare(bits.OnesCount64(uint64(b.Has)), bits.OnesCount64(uint64(a.Has)))
+		})
+		one := WordsFound{Session: *f.session, Total: len(rows)}
+		for i := range rows[:min(matches, len(rows))] {
+			row := &rows[i]
+			match, err := db.match(ctx, f.session.ID, needleOf(longestOf(words, row.Has)), &codingsqlite.SearchSessionRow{
+				Source: row.Source, Role: row.Role, N: row.N, Name: row.Name, Kind: row.Kind, SubagentID: row.SubagentID,
+			})
+			if err != nil {
+				return nil, 0, err
+			}
+			if match.Text != "" {
+				one.Best = append(one.Best, match)
+			}
+		}
+		result = append(result, one)
+	}
+	return result, len(sessions), nil
+}
+
+// longestOf returns the longest of the words that has says, which is the one that says the most.
+func longestOf(words []string, has int64) (longest string) {
+	for i, word := range words {
+		if has&(1<<i) != 0 && len(word) > len(longest) {
+			longest = word
+		}
+	}
+	return longest
+}
+
+// Whose returns the session of a step or a request, and the subagent, or "".
+func (db *DB) Whose(ctx context.Context, id string) (session, subagent string, err error) {
+	source, _, ok := parseID(strings.TrimSpace(id))
+	if !ok {
+		return "", "", ErrNotFound
+	}
+	row, err := db.q.SessionOfSource(ctx, source)
+	return row.PublicID, row.SubagentID, notFound(err)
+}
+
+// Step reads one step without its text.
+func (db *DB) Step(ctx context.Context, id string) (*Step, error) {
+	session, subagent, err := db.Whose(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	_, seq, _ := parseID(id)
+	page, err := db.Steps(ctx, &StepQuery{SessionID: session, SubagentID: subagent, After: seq - 1, Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	if len(page.Steps) == 0 || page.Steps[0].Ref.Seq != seq {
+		return nil, ErrNotFound
+	}
+	return &page.Steps[0], nil
+}

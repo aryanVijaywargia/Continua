@@ -3303,7 +3303,7 @@ class CodingTotals(BaseModel):
     )
     active_ms: int = Field(
         ...,
-        description="How long the main agents worked, as the `length_ms` of a session",
+        description="How long the main agents worked, as the `length_ms` of a session. Sessions at the\nsame time all count, so a day can have more than 24 hours: these are hours of\nagents, not of the user.\n",
     )
     tokens: CodingTokens
     estimated_cost: CodingCost | None = Field(
