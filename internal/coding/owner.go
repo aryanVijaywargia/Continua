@@ -15,6 +15,11 @@ import (
 // messages only, and finish applies it to every session that the change can reach, so the
 // order in which the files are read does not matter.
 func (u *Update) finish() error {
+	if u.removed {
+		if err := u.q.DeleteUnusedRepositories(u.ctx); err != nil {
+			return err
+		}
+	}
 	shared, err := u.addedShared()
 	if err != nil {
 		return err

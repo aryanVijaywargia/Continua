@@ -81,7 +81,7 @@ func (s *Service) Consent(ctx context.Context, agents []agentlog.Agent, change S
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
-		s.open(ctx)
+		s.open(context.WithoutCancel(ctx)) // A file that is there without a consent would stay.
 		if s.openErr != nil {
 			return s.openErr
 		}

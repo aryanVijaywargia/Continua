@@ -149,7 +149,7 @@ func (u *Update) Reset() error {
 			return fmt.Errorf("remove the old rows of a history file: %w", err)
 		}
 	}
-	return nil
+	return u.q.DescribeSession(u.ctx, u.session.ID)
 }
 
 // removing notes the sessions that share messages with this one, before some of its messages

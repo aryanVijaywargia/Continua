@@ -64,7 +64,8 @@ func (q *Queries) AddVersion(ctx context.Context, arg AddVersionParams) error {
 
 const clearSource = `-- name: ClearSource :exec
 UPDATE sources
-SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_version = NULL
+SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_version = NULL,
+    read_offset = 0, fingerprint = '', reader_state = ''
 WHERE id = ?
 `
 
@@ -173,6 +174,17 @@ type DeleteTextParams struct {
 
 func (q *Queries) DeleteText(ctx context.Context, arg DeleteTextParams) error {
 	_, err := q.exec(ctx, q.deleteTextStmt, deleteText, arg.Source, arg.Role, arg.N)
+	return err
+}
+
+const deleteUnusedRepositories = `-- name: DeleteUnusedRepositories :exec
+DELETE FROM repositories
+WHERE NOT EXISTS (SELECT 1 FROM sources WHERE sources.repository = repositories.id)
+  AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = repositories.id)
+`
+
+func (q *Queries) DeleteUnusedRepositories(ctx context.Context) error {
+	_, err := q.exec(ctx, q.deleteUnusedRepositoriesStmt, deleteUnusedRepositories)
 	return err
 }
 

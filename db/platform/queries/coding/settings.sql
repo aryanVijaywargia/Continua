@@ -29,5 +29,6 @@ UPDATE commands SET command = NULL, program = NULL, subcommand = NULL, normalize
 UPDATE repositories SET name = NULL, path = NULL;
 
 -- name: ReadAllAgain :exec
--- No reader has version 0, so the reader starts again at every file that is still there.
-UPDATE sources SET reader_version = 0;
+-- No reader has version 0, so the reader starts again at every file that is still there. A
+-- part of a file that a reader found before this no longer fits the offset.
+UPDATE sources SET reader_version = 0, read_offset = 0;

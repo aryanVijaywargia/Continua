@@ -81,6 +81,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteTextStmt, err = db.PrepareContext(ctx, deleteText); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteText: %w", err)
 	}
+	if q.deleteUnusedRepositoriesStmt, err = db.PrepareContext(ctx, deleteUnusedRepositories); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteUnusedRepositories: %w", err)
+	}
 	if q.describeSessionStmt, err = db.PrepareContext(ctx, describeSession); err != nil {
 		return nil, fmt.Errorf("error preparing query DescribeSession: %w", err)
 	}
@@ -296,6 +299,11 @@ func (q *Queries) Close() error {
 	if q.deleteTextStmt != nil {
 		if cerr := q.deleteTextStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteTextStmt: %w", cerr)
+		}
+	}
+	if q.deleteUnusedRepositoriesStmt != nil {
+		if cerr := q.deleteUnusedRepositoriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteUnusedRepositoriesStmt: %w", cerr)
 		}
 	}
 	if q.describeSessionStmt != nil {
@@ -530,129 +538,131 @@ func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, ar
 }
 
 type Queries struct {
-	db                        DBTX
-	tx                        *sql.Tx
-	addConsentStmt            *sql.Stmt
-	addListedStmt             *sql.Stmt
-	addUnknownStmt            *sql.Stmt
-	addVersionStmt            *sql.Stmt
-	clearSourceStmt           *sql.Stmt
-	continuedFromStmt         *sql.Stmt
-	countInheritedStepsStmt   *sql.Stmt
-	deleteConsentsStmt        *sql.Stmt
-	deleteMessageStmt         *sql.Stmt
-	deleteRequestStmt         *sql.Stmt
-	deleteSourceCommandsStmt  *sql.Stmt
-	deleteSourceListedStmt    *sql.Stmt
-	deleteSourceMessagesStmt  *sql.Stmt
-	deleteSourceRequestsStmt  *sql.Stmt
-	deleteSourceStepsStmt     *sql.Stmt
-	deleteSourceTextsStmt     *sql.Stmt
-	deleteSourceUnknownsStmt  *sql.Stmt
-	deleteSourceVersionsStmt  *sql.Stmt
-	deleteTextStmt            *sql.Stmt
-	describeSessionStmt       *sql.Stmt
-	describeSourceStmt        *sql.Stmt
-	getMessageStmt            *sql.Stmt
-	getSessionByMainKeyStmt   *sql.Stmt
-	getSettingsStmt           *sql.Stmt
-	getSourceStmt             *sql.Stmt
-	getStepStmt               *sql.Stmt
-	getTextStmt               *sql.Stmt
-	hideCommandsStmt          *sql.Stmt
-	hideRepositoriesStmt      *sql.Stmt
-	hideTextsStmt             *sql.Stmt
-	inAnotherSourceStmt       *sql.Stmt
-	insertMessageStmt         *sql.Stmt
-	insertSessionStmt         *sql.Stmt
-	insertSourceStmt          *sql.Stmt
-	listConsentsStmt          *sql.Stmt
-	listWrongOwnersStmt       *sql.Stmt
-	longestCommandStmt        *sql.Stmt
-	publicIDTakenStmt         *sql.Stmt
-	readAllAgainStmt          *sql.Stmt
-	requestTotalsStmt         *sql.Stmt
-	sameFirstMessageStmt      *sql.Stmt
-	setHideTextStmt           *sql.Stmt
-	setKeepTextDaysStmt       *sql.Stmt
-	setLastMessageStmt        *sql.Stmt
-	setMessageRangeStmt       *sql.Stmt
-	setOwnerStmt              *sql.Stmt
-	setRebuildNeededStmt      *sql.Stmt
-	setSharedMessageRangeStmt *sql.Stmt
-	setSubagentStmt           *sql.Stmt
-	setTotalsStmt             *sql.Stmt
-	sharingSessionsStmt       *sql.Stmt
-	stepTotalsStmt            *sql.Stmt
-	updateSourceStmt          *sql.Stmt
-	upsertCommandStmt         *sql.Stmt
-	upsertRepositoryStmt      *sql.Stmt
-	upsertRequestStmt         *sql.Stmt
-	upsertStepStmt            *sql.Stmt
-	upsertTextStmt            *sql.Stmt
+	db                           DBTX
+	tx                           *sql.Tx
+	addConsentStmt               *sql.Stmt
+	addListedStmt                *sql.Stmt
+	addUnknownStmt               *sql.Stmt
+	addVersionStmt               *sql.Stmt
+	clearSourceStmt              *sql.Stmt
+	continuedFromStmt            *sql.Stmt
+	countInheritedStepsStmt      *sql.Stmt
+	deleteConsentsStmt           *sql.Stmt
+	deleteMessageStmt            *sql.Stmt
+	deleteRequestStmt            *sql.Stmt
+	deleteSourceCommandsStmt     *sql.Stmt
+	deleteSourceListedStmt       *sql.Stmt
+	deleteSourceMessagesStmt     *sql.Stmt
+	deleteSourceRequestsStmt     *sql.Stmt
+	deleteSourceStepsStmt        *sql.Stmt
+	deleteSourceTextsStmt        *sql.Stmt
+	deleteSourceUnknownsStmt     *sql.Stmt
+	deleteSourceVersionsStmt     *sql.Stmt
+	deleteTextStmt               *sql.Stmt
+	deleteUnusedRepositoriesStmt *sql.Stmt
+	describeSessionStmt          *sql.Stmt
+	describeSourceStmt           *sql.Stmt
+	getMessageStmt               *sql.Stmt
+	getSessionByMainKeyStmt      *sql.Stmt
+	getSettingsStmt              *sql.Stmt
+	getSourceStmt                *sql.Stmt
+	getStepStmt                  *sql.Stmt
+	getTextStmt                  *sql.Stmt
+	hideCommandsStmt             *sql.Stmt
+	hideRepositoriesStmt         *sql.Stmt
+	hideTextsStmt                *sql.Stmt
+	inAnotherSourceStmt          *sql.Stmt
+	insertMessageStmt            *sql.Stmt
+	insertSessionStmt            *sql.Stmt
+	insertSourceStmt             *sql.Stmt
+	listConsentsStmt             *sql.Stmt
+	listWrongOwnersStmt          *sql.Stmt
+	longestCommandStmt           *sql.Stmt
+	publicIDTakenStmt            *sql.Stmt
+	readAllAgainStmt             *sql.Stmt
+	requestTotalsStmt            *sql.Stmt
+	sameFirstMessageStmt         *sql.Stmt
+	setHideTextStmt              *sql.Stmt
+	setKeepTextDaysStmt          *sql.Stmt
+	setLastMessageStmt           *sql.Stmt
+	setMessageRangeStmt          *sql.Stmt
+	setOwnerStmt                 *sql.Stmt
+	setRebuildNeededStmt         *sql.Stmt
+	setSharedMessageRangeStmt    *sql.Stmt
+	setSubagentStmt              *sql.Stmt
+	setTotalsStmt                *sql.Stmt
+	sharingSessionsStmt          *sql.Stmt
+	stepTotalsStmt               *sql.Stmt
+	updateSourceStmt             *sql.Stmt
+	upsertCommandStmt            *sql.Stmt
+	upsertRepositoryStmt         *sql.Stmt
+	upsertRequestStmt            *sql.Stmt
+	upsertStepStmt               *sql.Stmt
+	upsertTextStmt               *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
-		db:                        tx,
-		tx:                        tx,
-		addConsentStmt:            q.addConsentStmt,
-		addListedStmt:             q.addListedStmt,
-		addUnknownStmt:            q.addUnknownStmt,
-		addVersionStmt:            q.addVersionStmt,
-		clearSourceStmt:           q.clearSourceStmt,
-		continuedFromStmt:         q.continuedFromStmt,
-		countInheritedStepsStmt:   q.countInheritedStepsStmt,
-		deleteConsentsStmt:        q.deleteConsentsStmt,
-		deleteMessageStmt:         q.deleteMessageStmt,
-		deleteRequestStmt:         q.deleteRequestStmt,
-		deleteSourceCommandsStmt:  q.deleteSourceCommandsStmt,
-		deleteSourceListedStmt:    q.deleteSourceListedStmt,
-		deleteSourceMessagesStmt:  q.deleteSourceMessagesStmt,
-		deleteSourceRequestsStmt:  q.deleteSourceRequestsStmt,
-		deleteSourceStepsStmt:     q.deleteSourceStepsStmt,
-		deleteSourceTextsStmt:     q.deleteSourceTextsStmt,
-		deleteSourceUnknownsStmt:  q.deleteSourceUnknownsStmt,
-		deleteSourceVersionsStmt:  q.deleteSourceVersionsStmt,
-		deleteTextStmt:            q.deleteTextStmt,
-		describeSessionStmt:       q.describeSessionStmt,
-		describeSourceStmt:        q.describeSourceStmt,
-		getMessageStmt:            q.getMessageStmt,
-		getSessionByMainKeyStmt:   q.getSessionByMainKeyStmt,
-		getSettingsStmt:           q.getSettingsStmt,
-		getSourceStmt:             q.getSourceStmt,
-		getStepStmt:               q.getStepStmt,
-		getTextStmt:               q.getTextStmt,
-		hideCommandsStmt:          q.hideCommandsStmt,
-		hideRepositoriesStmt:      q.hideRepositoriesStmt,
-		hideTextsStmt:             q.hideTextsStmt,
-		inAnotherSourceStmt:       q.inAnotherSourceStmt,
-		insertMessageStmt:         q.insertMessageStmt,
-		insertSessionStmt:         q.insertSessionStmt,
-		insertSourceStmt:          q.insertSourceStmt,
-		listConsentsStmt:          q.listConsentsStmt,
-		listWrongOwnersStmt:       q.listWrongOwnersStmt,
-		longestCommandStmt:        q.longestCommandStmt,
-		publicIDTakenStmt:         q.publicIDTakenStmt,
-		readAllAgainStmt:          q.readAllAgainStmt,
-		requestTotalsStmt:         q.requestTotalsStmt,
-		sameFirstMessageStmt:      q.sameFirstMessageStmt,
-		setHideTextStmt:           q.setHideTextStmt,
-		setKeepTextDaysStmt:       q.setKeepTextDaysStmt,
-		setLastMessageStmt:        q.setLastMessageStmt,
-		setMessageRangeStmt:       q.setMessageRangeStmt,
-		setOwnerStmt:              q.setOwnerStmt,
-		setRebuildNeededStmt:      q.setRebuildNeededStmt,
-		setSharedMessageRangeStmt: q.setSharedMessageRangeStmt,
-		setSubagentStmt:           q.setSubagentStmt,
-		setTotalsStmt:             q.setTotalsStmt,
-		sharingSessionsStmt:       q.sharingSessionsStmt,
-		stepTotalsStmt:            q.stepTotalsStmt,
-		updateSourceStmt:          q.updateSourceStmt,
-		upsertCommandStmt:         q.upsertCommandStmt,
-		upsertRepositoryStmt:      q.upsertRepositoryStmt,
-		upsertRequestStmt:         q.upsertRequestStmt,
-		upsertStepStmt:            q.upsertStepStmt,
-		upsertTextStmt:            q.upsertTextStmt,
+		db:                           tx,
+		tx:                           tx,
+		addConsentStmt:               q.addConsentStmt,
+		addListedStmt:                q.addListedStmt,
+		addUnknownStmt:               q.addUnknownStmt,
+		addVersionStmt:               q.addVersionStmt,
+		clearSourceStmt:              q.clearSourceStmt,
+		continuedFromStmt:            q.continuedFromStmt,
+		countInheritedStepsStmt:      q.countInheritedStepsStmt,
+		deleteConsentsStmt:           q.deleteConsentsStmt,
+		deleteMessageStmt:            q.deleteMessageStmt,
+		deleteRequestStmt:            q.deleteRequestStmt,
+		deleteSourceCommandsStmt:     q.deleteSourceCommandsStmt,
+		deleteSourceListedStmt:       q.deleteSourceListedStmt,
+		deleteSourceMessagesStmt:     q.deleteSourceMessagesStmt,
+		deleteSourceRequestsStmt:     q.deleteSourceRequestsStmt,
+		deleteSourceStepsStmt:        q.deleteSourceStepsStmt,
+		deleteSourceTextsStmt:        q.deleteSourceTextsStmt,
+		deleteSourceUnknownsStmt:     q.deleteSourceUnknownsStmt,
+		deleteSourceVersionsStmt:     q.deleteSourceVersionsStmt,
+		deleteTextStmt:               q.deleteTextStmt,
+		deleteUnusedRepositoriesStmt: q.deleteUnusedRepositoriesStmt,
+		describeSessionStmt:          q.describeSessionStmt,
+		describeSourceStmt:           q.describeSourceStmt,
+		getMessageStmt:               q.getMessageStmt,
+		getSessionByMainKeyStmt:      q.getSessionByMainKeyStmt,
+		getSettingsStmt:              q.getSettingsStmt,
+		getSourceStmt:                q.getSourceStmt,
+		getStepStmt:                  q.getStepStmt,
+		getTextStmt:                  q.getTextStmt,
+		hideCommandsStmt:             q.hideCommandsStmt,
+		hideRepositoriesStmt:         q.hideRepositoriesStmt,
+		hideTextsStmt:                q.hideTextsStmt,
+		inAnotherSourceStmt:          q.inAnotherSourceStmt,
+		insertMessageStmt:            q.insertMessageStmt,
+		insertSessionStmt:            q.insertSessionStmt,
+		insertSourceStmt:             q.insertSourceStmt,
+		listConsentsStmt:             q.listConsentsStmt,
+		listWrongOwnersStmt:          q.listWrongOwnersStmt,
+		longestCommandStmt:           q.longestCommandStmt,
+		publicIDTakenStmt:            q.publicIDTakenStmt,
+		readAllAgainStmt:             q.readAllAgainStmt,
+		requestTotalsStmt:            q.requestTotalsStmt,
+		sameFirstMessageStmt:         q.sameFirstMessageStmt,
+		setHideTextStmt:              q.setHideTextStmt,
+		setKeepTextDaysStmt:          q.setKeepTextDaysStmt,
+		setLastMessageStmt:           q.setLastMessageStmt,
+		setMessageRangeStmt:          q.setMessageRangeStmt,
+		setOwnerStmt:                 q.setOwnerStmt,
+		setRebuildNeededStmt:         q.setRebuildNeededStmt,
+		setSharedMessageRangeStmt:    q.setSharedMessageRangeStmt,
+		setSubagentStmt:              q.setSubagentStmt,
+		setTotalsStmt:                q.setTotalsStmt,
+		sharingSessionsStmt:          q.sharingSessionsStmt,
+		stepTotalsStmt:               q.stepTotalsStmt,
+		updateSourceStmt:             q.updateSourceStmt,
+		upsertCommandStmt:            q.upsertCommandStmt,
+		upsertRepositoryStmt:         q.upsertRepositoryStmt,
+		upsertRequestStmt:            q.upsertRequestStmt,
+		upsertStepStmt:               q.upsertStepStmt,
+		upsertTextStmt:               q.upsertTextStmt,
 	}
 }

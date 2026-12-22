@@ -103,10 +103,11 @@ func (q *Queries) ListConsents(ctx context.Context) ([]Consent, error) {
 }
 
 const readAllAgain = `-- name: ReadAllAgain :exec
-UPDATE sources SET reader_version = 0
+UPDATE sources SET reader_version = 0, read_offset = 0
 `
 
-// No reader has version 0, so the reader starts again at every file that is still there.
+// No reader has version 0, so the reader starts again at every file that is still there. A
+// part of a file that a reader found before this no longer fits the offset.
 func (q *Queries) ReadAllAgain(ctx context.Context) error {
 	_, err := q.exec(ctx, q.readAllAgainStmt, readAllAgain)
 	return err

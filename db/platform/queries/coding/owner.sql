@@ -110,7 +110,7 @@ SELECT owner.session FROM messages
 JOIN sources ON sources.id = messages.source
 JOIN sources AS owner ON owner.id = messages.counted_in
 WHERE messages.session = ? AND sources.subagent_id = '' AND owner.session <> messages.session
-ORDER BY messages.at DESC, messages.id DESC
+ORDER BY messages.at DESC, messages.key DESC
 LIMIT 1;
 
 -- name: CountInheritedSteps :one

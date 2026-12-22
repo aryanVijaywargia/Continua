@@ -414,6 +414,43 @@ func TestOwner_TheSameFirstMessage(t *testing.T) {
 	assert.Equal(t, dump(t, whole), dump(t, parts))
 }
 
+// The session that another one continues does not depend on how the file is cut into parts,
+// also when all messages have one time.
+func TestOwner_ContinuedFromAtOneTime(t *testing.T) {
+	t.Parallel()
+	files := map[string][]turn{
+		"x": {{"t1", 0}, {"t3", 0}},
+		"y": {{"t1", 0}, {"t2", 0}, {"t4", 0}},
+		"c": {{"t1", 0}, {"t2", 0}, {"t5", 0}},
+	}
+	whole, parts := openTestDB(t), openTestDB(t)
+	for _, id := range []string{"x", "y", "c"} {
+		turns := files[id]
+		store(t, whole, mainFile(id), batchOf(1, turns...))
+		for i := range turns {
+			require.NoError(t, parts.Import(context.Background(), mainFile(id), func(u *Update) error {
+				to := &Position{Offset: int64(100 * (i + 1) / len(turns)), Size: 100, ModTime: start, ReaderVersion: 1}
+				return u.Apply(batchOf(i+1, turns[i]), int64(100*i/len(turns)), to)
+			}))
+		}
+	}
+	assert.Equal(t, dump(t, whole), dump(t, parts))
+}
+
+// A file that is empty now leaves nothing behind, and is read from its start later.
+func TestReset_LeavesNothing(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	store(t, db, mainFile("a"), batchOf(1, turn{"t1", 0}))
+	require.NoError(t, db.Import(context.Background(), mainFile("a"), func(u *Update) error { return u.Reset() }))
+	position, err := db.Position(context.Background(), mainFile("a").Key)
+	require.NoError(t, err)
+	assert.Zero(t, position.Offset)
+	for _, line := range dump(t, db) {
+		assert.NotContains(t, line, "shop")
+	}
+}
+
 // Two servers can read one file. The second one to store a part finds that the position
 // moved, and stores nothing.
 func TestApply_FailsAtAnotherPosition(t *testing.T) {
@@ -545,6 +582,10 @@ func TestService_HidingTheTextRemovesIt(t *testing.T) {
 	position, err := s.db.Position(ctx, mainFile("a").Key)
 	require.NoError(t, err)
 	assert.Zero(t, position.ReaderVersion)
+	// A part that a reader found before the changes does not count as read.
+	require.ErrorIs(t, s.db.Import(ctx, mainFile("a"), func(u *Update) error {
+		return u.Apply(batchOf(2, turn{"t2", 1}), 100, &Position{Offset: 200, ReaderVersion: 1})
+	}), ErrMoved)
 	require.NoError(t, s.Close())
 }
 

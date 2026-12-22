@@ -51,8 +51,14 @@ SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.
 
 -- name: ClearSource :exec
 UPDATE sources
-SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_version = NULL
+SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_version = NULL,
+    read_offset = 0, fingerprint = '', reader_state = ''
 WHERE id = ?;
+
+-- name: DeleteUnusedRepositories :exec
+DELETE FROM repositories
+WHERE NOT EXISTS (SELECT 1 FROM sources WHERE sources.repository = repositories.id)
+  AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = repositories.id);
 
 -- name: DeleteSourceSteps :exec
 DELETE FROM steps WHERE source = ?;
