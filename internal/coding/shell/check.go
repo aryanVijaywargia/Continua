@@ -74,7 +74,9 @@ func lines(patterns ...string) []*regexp.Regexp {
 func line(pattern string) *regexp.Regexp { return regexp.MustCompile(`(?m)` + pattern) }
 
 // goError needs the column, because a line of Go's log package has only the file and the line.
-const goError = `^\S*\.go:\d+:\d+: .+`
+// The path in such a pattern has no colon, because `grep -n` puts a file and a number before
+// the lines of an old log.
+const goError = `^[^\s:]*\.go:\d+:\d+: .+`
 
 // Programs also print lines that start with `error: `, so these need what only rustc and cargo
 // add to it.
@@ -95,7 +97,7 @@ var tools = []tool{
 	{
 		name:   "golangci-lint",
 		runs:   program("golangci-lint"),
-		failed: lines(`^\S+\.go:\d+:\d+: .+\(\w+\)$`, `^[1-9]\d* issues:$`),
+		failed: lines(`^[^\s:]+\.go:\d+:\d+: .+\(\w+\)$`, `^[1-9]\d* issues:$`),
 		passed: line(`^0 issues\.$`),
 	},
 	{
@@ -143,7 +145,7 @@ var tools = []tool{
 	{
 		name: "tsc",
 		runs: program("tsc", "vue-tsc"),
-		failed: lines(`^\S.*\(\d+,\d+\): error TS\d+: .*`, `^\S+:\d+:\d+ - error TS\d+: .*`,
+		failed: lines(`^[^\s:'"][^:'"]*\(\d+,\d+\): error TS\d+: .*`, `^[^\s:]+:\d+:\d+ - error TS\d+: .*`,
 			`^error TS\d+: .*`, `^Found [1-9]\d* errors?\b.*`),
 		passed: line(`^Found 0 errors\b`),
 	},
@@ -167,7 +169,7 @@ var tools = []tool{
 	{
 		name:   "mypy",
 		runs:   program("mypy"),
-		failed: lines(`^\S+\.pyi?:\d+(:\d+)?: error: .*`, `^Found [1-9]\d* errors? in .*`),
+		failed: lines(`^[^\s:]+\.pyi?:\d+(:\d+)?: error: .*`, `^Found [1-9]\d* errors? in .*`),
 		passed: line(`^Success: no issues found`),
 	},
 	{
@@ -203,7 +205,7 @@ var tools = []tool{
 	{
 		name:   "xcodebuild",
 		runs:   program("xcodebuild"),
-		failed: lines(`^\S+:\d+:\d+: error: .*`, `^\*\* \w+( \w+)* FAILED \*\*$`),
+		failed: lines(`^[^\s:]+:\d+:\d+: error: .*`, `^\*\* \w+( \w+)* FAILED \*\*$`),
 		passed: line(`^\*\* \w+( \w+)* SUCCEEDED \*\*$`),
 	},
 	{
@@ -320,7 +322,7 @@ func (t *tool) failure(output string) string {
 // the check, or another command of the line prints text that this package does not know.
 func (l *Line) hidesOutput(check *Command) bool {
 	return check.background || slices.ContainsFunc(l.Commands, func(c Command) bool {
-		if c.pipeline == check.pipeline || c.readsPipe || c.isQuiet() || c.writesFile() && c.writesTo != check.writesTo {
+		if c.pipeline == check.pipeline || c.isQuiet() || c.writesElsewhere(check) {
 			return false
 		}
 		return !readsFileOf(&c, check)

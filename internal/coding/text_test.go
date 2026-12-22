@@ -62,6 +62,7 @@ func TestClean_ATitleIsTheTextInsideTags(t *testing.T) {
 		assert.Equal(t, want, clean(agentlog.Title, text).text)
 		assert.Equal(t, want, oneLine(text))
 	}
+	assert.Equal(t, "Sort the ships", oneLine("<task>\nSort the ships\n"+strings.Repeat("by name\n", 200)), "the end is cut")
 	assert.Equal(t, "<task>echo</task>", clean(agentlog.StepTitle, "<task>echo</task>").text)
 }
 

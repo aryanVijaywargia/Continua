@@ -289,10 +289,13 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 // worktree is where agents put a second working copy of a repository, inside the first one.
 var worktree = regexp.MustCompile(`^(.+?)/(\.claude/worktrees|\.worktrees)/[^/]+(/.*)?$`)
 
+// homeFolder has worktrees of many repositories, and is none.
+var homeFolder = regexp.MustCompile(`^(/|/root|/(home|Users)(/[^/]+)?)$`)
+
 // repositoryFolder returns the folder that stands for the repository of a session. A worktree
 // inside the repository is no other one: what comes back in two worktrees came back in it.
 func repositoryFolder(folder string) string {
-	if found := worktree.FindStringSubmatch(folder); found != nil {
+	if found := worktree.FindStringSubmatch(folder); len(found) > 1 && !homeFolder.MatchString(found[1]) {
 		return found[1]
 	}
 	return folder

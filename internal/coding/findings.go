@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding/shell"
 )
@@ -26,9 +25,6 @@ const (
 	findingDays     = 2
 	// soon is how many shell calls after a failure can have worked instead.
 	soon = 3
-	// afterRefusal is how many shell calls after a refused call can be a way around it, and
-	// teach nothing. One request can have hundreds of calls, and the later ones are other work.
-	afterRefusal = 20
 	// moreCommon is how much more common a command has to be soon after the failure than soon
 	// after anything else. A command that is common everywhere follows every failure.
 	moreCommon = 2
@@ -182,8 +178,8 @@ type run struct {
 	tool, verdict                                   string
 	feedsPipe, readsOnly                            bool
 	checkVersion                                    int64
-	// afterBlock is true for a call that was refused and for the next ones of the same request,
-	// which can be a way around the refusal. They teach nothing.
+	// afterBlock is true for a call that was refused and for what the agent did after it in the
+	// same request, which can be a way around the refusal. It teaches nothing.
 	afterBlock bool
 	// next has the shell commands that the same agent ran after it.
 	next []*run
@@ -429,16 +425,13 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 	if err != nil {
 		return fmt.Errorf("read the commands: %w", err)
 	}
-	refused, err := db.q.ListBlocks(ctx)
+	blocks, err := db.q.ListFirstBlocks(ctx)
 	if err != nil {
 		return fmt.Errorf("read the refused calls: %w", err)
 	}
-	blocks := map[int64]*refusals{}
-	for _, block := range refused {
-		if blocks[block.Source] == nil {
-			blocks[block.Source] = &refusals{}
-		}
-		blocks[block.Source].calls = append(blocks[block.Source].calls, block)
+	blocked := make(map[[2]int64]int64, len(blocks))
+	for _, block := range blocks {
+		blocked[[2]int64{block.Source, block.Request}] = block.Seq
 	}
 	for start := 0; start < len(rows); {
 		end := start + 1
@@ -449,6 +442,7 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 			lane := make([]*run, 0, end-start)
 			for i := start; i < end; i++ {
 				row, session := &rows[i], sessions[rows[i].Session]
+				block, refused := blocked[[2]int64{row.Source, row.Request}]
 				lane = append(lane, &run{
 					session: session, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), mark: agentlog.Mark(row.Mark),
 					ref:  StepRef{ID: publicID(row.Source, row.Seq), SessionID: session.ID, SubagentID: row.SubagentID, Seq: row.Seq},
@@ -456,7 +450,7 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 					normalized: deref(row.Normalized), evidence: deref(row.Evidence), class: shell.ErrorClass(deref(row.ErrorClass)),
 					tool: deref(row.CheckTool), verdict: deref(row.CheckVerdict), feedsPipe: row.FeedsPipe == 1,
 					readsOnly: row.ReadsOnly == 1, checkVersion: row.CheckVersion,
-					afterBlock: blocks[row.Source].isNear(row.Request, row.Seq),
+					afterBlock: refused && row.Seq >= block,
 				})
 			}
 			for i := range lane {
@@ -467,35 +461,6 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 		start = end
 	}
 	return nil
-}
-
-// refusals are the refused calls of one history file, in their order.
-type refusals struct {
-	calls []codingsqlite.ListBlocksRow
-	// request is that of the last refused call that isNear has passed, and left how many
-	// shell calls after it are still near.
-	request int64
-	left    int
-}
-
-// isNear reports whether a shell call is a refused one or one of the next in its request. The
-// caller asks for all shell calls of the file in their order.
-func (r *refusals) isNear(request, seq int64) bool {
-	if r == nil {
-		return false
-	}
-	for len(r.calls) > 0 && r.calls[0].Seq <= seq {
-		r.request, r.left = r.calls[0].Request, afterRefusal
-		if r.calls[0].Seq == seq {
-			r.left++
-		}
-		r.calls = r.calls[1:]
-	}
-	if r.left == 0 || r.request != request {
-		return false
-	}
-	r.left--
-	return true
 }
 
 // finding returns a finding with what all kinds have. key says what came back.

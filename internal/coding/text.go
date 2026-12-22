@@ -52,11 +52,15 @@ func clean(role agentlog.Role, text string) cleanText {
 	}
 }
 
+// aboutTag is the size from which a text is about more than the tag at its start.
+const aboutTag = 1000
+
 var openingTag = regexp.MustCompile(`^<([A-Za-z][\w:.-]*)(\s[^<>]*)?>`)
 
 // insideTags returns the text in the first tag that has some. Programs that start an agent put
-// their prompt between tags such as `<task>`, and those say nothing in a title. A text that
-// starts with a tag and does not close it is about the tag, and stays as it is.
+// their prompt between tags such as `<task>`, and those say nothing in a title. A short text
+// that starts with a tag and does not close it is about the tag, and stays as it is. The end
+// of a long one can be cut.
 func insideTags(text string) string {
 	for {
 		text = strings.TrimSpace(text)
@@ -66,7 +70,7 @@ func insideTags(text string) string {
 		}
 		inside, after, closed := strings.Cut(text[len(tag[0]):], "</"+tag[1]+">")
 		switch {
-		case !closed:
+		case !closed && len(inside) < aboutTag:
 			return text
 		case strings.TrimSpace(inside) != "":
 			text = inside
