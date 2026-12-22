@@ -913,6 +913,8 @@ func TestWasRefused_AfterAHookBlock(t *testing.T) {
 		{"git add .env", "git add a.go", "git add b.go", agentlog.OK, false},
 		{"git add .env", "git add a.go", "git add .env", agentlog.OK, true},
 		{"git add .env", "git add a.go", "git add .", agentlog.OK, true},
+		{"git add 'my secrets.yml'", "git add a.go", `git add "my secrets.yml"`, agentlog.OK, true},
+		{"xargs git add <<< secrets.yml", "git add a.go", "git add secrets.yml", agentlog.OK, true},
 		{"go test ./e2e | tail -5", "go test ./cart", "go test ./shop", agentlog.OK, false},
 		{"go test ./e2e | tail -5", "go test ./cart", "go test ./shop", agentlog.Failed, false},
 		{"go test ./e2e | tail -5", "go test ./cart", "go test ./e2e", agentlog.OK, true},

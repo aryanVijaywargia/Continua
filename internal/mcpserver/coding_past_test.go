@@ -225,6 +225,7 @@ func TestCoding_LongGroup(t *testing.T) {
 
 	last := c.ask(t, "coding_open", map[string]any{"id": ids[outputs-2]})
 	assert.NotEmpty(t, last["claim"].(map[string]any)["change"])
+	assert.EqualValues(t, outputs-1, last["claim"].(map[string]any)["same_change_total"], "the others of the group")
 }
 
 // The agent can tell the user what to do about a file of another version of Continua.

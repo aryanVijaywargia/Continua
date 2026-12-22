@@ -194,7 +194,7 @@ func TestCheckup_NotAllowed(t *testing.T) {
 		c = newCheckupClient(t, can, "")
 		answer := c.ask(t, "coding_checkup", nil)
 		assert.Contains(t, answer["says"], "cannot show the question")
-		assert.Equal(t, consoleURL+"/agents", answer["url"])
+		assert.Equal(t, consoleURL+"/agents/settings", answer["url"])
 	}
 	for _, args := range []map[string]any{{"allow_read": "accept"}, {"summary": "x"}} {
 		_, failed := c.call(t, "coding_checkup", args)

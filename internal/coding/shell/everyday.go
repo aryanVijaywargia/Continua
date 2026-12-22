@@ -27,6 +27,8 @@ type job struct {
 	// names has the files and folders that the command names one by one. Without them it is about
 	// something that the line does not say, such as for `git add -A`.
 	names []string
+	// addsAll is true for a commit with `-a`.
+	addsAll bool
 }
 
 type role int
@@ -77,11 +79,21 @@ func (l *Line) Kinds(failed bool) (kinds []string) {
 		if j.kind != "" {
 			kinds = append(kinds, j.kind)
 		}
-		if j.exact != "" {
+		if j.role != commits { // The message of a commit makes no difference.
 			kinds = append(kinds, j.exact)
 		}
 	}
 	return kinds
+}
+
+// EverydayPrograms returns the programs whose runs can have a kind that Everyday returns.
+func (l *Line) EverydayPrograms() (programs []string) {
+	for i, j := range l.jobs() {
+		if program := l.Commands[i].Program; j.role >= checks && !slices.Contains(programs, program) {
+			programs = append(programs, program)
+		}
+	}
+	return programs
 }
 
 // IsHarmless reports whether the line does only everyday work, builds, and what helps with them.
@@ -183,8 +195,11 @@ func (r *jobReader) call(call *syntax.CallExpr, afterPipe bool) bool {
 	j, ok := job{role: helps}, false
 	if afterPipe {
 		ok = shortensOnly(words)
-	} else if j, ok = jobOf(words); ok && j.role > builds && j.role != commits {
+	} else if j, ok = jobOf(words); ok && j.role > builds {
 		j.exact = r.folder + "\x00" + source(call)
+		if to := outside(r.folder); to != "" && j.kind != "" {
+			j.kind += "\x00" + to
+		}
 	}
 	r.jobs = append(r.jobs, j)
 	return ok
@@ -235,7 +250,8 @@ var (
 	countOption = regexp.MustCompile(`^(?:-[nclw]?\d*|\d+)$`)
 	grepOption  = regexp.MustCompile(`^-[a-zA-Z]*[EFivnowqcABC]\d*$`)
 	gitOption   = regexp.MustCompile(`^(?:-s|--short|--stat|--cached|--staged|--oneline|--porcelain|--name-only|-n?\d+)$`)
-	checkOption = regexp.MustCompile(`^(?:-v|-vv|-q|-x|--verbose|--quiet|--noEmit|-race|-short|-failfast|-cover|-count=\d+|-run=.+)$`)
+	addOption   = regexp.MustCompile(`^(?:-f|--force|-v|--verbose)$`)
+	checkOption = regexp.MustCompile(`^(?:-v|-vv|-q|-x|--verbose|--quiet|-race|-short|-failfast|-cover|-count=\d+|-run=.+)$`)
 	// checkTarget is the name of a script or a target that only checks, and buildTarget of one that
 	// writes files of the repository.
 	checkTarget = regexp.MustCompile(`^(?:tests?|lint|check|vet|types|type-?check|verify|e2e)` + targetPart)
@@ -256,8 +272,13 @@ var checkers = map[string][]string{
 	"mypy": nil, "pytest": nil, "ruff": {"check"}, "tsc": nil, "vitest": {"run"},
 }
 
-// starters run a checker of the repository.
-var starters = [][]string{{"npx"}, {"pnpm", "exec"}, {"python", "-m"}, {"python3", "-m"}, {"uv", "run"}}
+// starters run a checker of the repository. Another name can be a package that `npx` installs.
+var starters = []struct{ words, checkers []string }{
+	{[]string{"npx"}, nodeCheckers}, {[]string{"pnpm", "exec"}, nodeCheckers},
+	{[]string{"python", "-m"}, pythonCheckers}, {[]string{"python3", "-m"}, pythonCheckers}, {[]string{"uv", "run"}, pythonCheckers},
+}
+
+var nodeCheckers, pythonCheckers = []string{"eslint", "jest", "tsc", "vitest"}, []string{"mypy", "pytest", "ruff"}
 
 func jobOf(words []string) (j job, ok bool) {
 	program, args := words[0], words[1:]
@@ -288,8 +309,12 @@ func jobOf(words []string) (j job, ok bool) {
 		}
 	}
 	for _, starter := range starters {
-		if len(words) > len(starter) && slices.Equal(words[:len(starter)], starter) {
-			words = words[len(starter):]
+		n := len(starter.words)
+		if len(words) > n && slices.Equal(words[:n], starter.words) {
+			words = words[n:]
+			if !slices.Contains(starter.checkers, words[0]) {
+				return j, false
+			}
 			break
 		}
 	}
@@ -316,15 +341,17 @@ func check(words []string) (j job, ok bool) {
 	if subcommands != nil {
 		j.kind, args = program+" "+args[0], args[1:]
 	}
-	named, written := true, program != "tsc"
+	if program == "tsc" { // It writes files without the option.
+		return j, len(args) == 1 && args[0] == "--noEmit"
+	}
+	named := true
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "-run" && program == "go" && i+1 < len(args):
 			i++
 		case checkOption.MatchString(arg):
-			written = written || arg == "--noEmit"
-		case strings.HasPrefix(arg, "-"):
+		case strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "@"): // A file with options too.
 			return j, false
 		default:
 			named = named && namesOne(arg) && (program != "go" || strings.HasPrefix(arg, "./"))
@@ -334,7 +361,7 @@ func check(words []string) (j job, ok bool) {
 	if !named {
 		j.names = nil
 	}
-	return j, written // tsc writes files without the option.
+	return j, true
 }
 
 func gitJob(args []string) (j job, ok bool) {
@@ -377,16 +404,17 @@ func commitJob(args []string) (j job, ok bool) {
 		case (arg == "-m" || arg == "--message" || arg == "-am") && i+1 < len(args):
 			i++
 			ok = true
-			if arg == "-am" {
-				j.kind = "git commit -a"
-			}
+			j.addsAll = j.addsAll || arg == "-am"
 		case strings.HasPrefix(arg, "--message="):
 			ok = true
 		case arg == "-a" || arg == "--all":
-			j.kind = "git commit -a"
+			j.addsAll = true
 		case arg != "-q" && arg != "--quiet":
 			return j, false
 		}
+	}
+	if j.addsAll {
+		j.kind = "git commit -a"
 	}
 	return j, ok
 }
@@ -414,61 +442,136 @@ var fileName = regexp.MustCompile(`(?i)^(?:Dockerfile|Gemfile|LICENSE|Makefile|P
 type said struct {
 	folder string
 	calls  []string
-	// words are the parts of the line that can be a name. unclear is true when it can name more.
+	// words are what the line names, whole and in parts. unclear is true when it can name more.
 	words   []string
 	unclear bool
+	// addsAll is true for a commit with `-a`, and adds for a `git add`.
+	addsAll, adds bool
 }
 
 func (l *Line) said() *said {
 	w := l.compared()
 	if w.said == nil {
-		w.said = readSaid(l.text)
+		w.said = l.readSaid()
 	}
 	return w.said
 }
 
 var notInName = regexp.MustCompile(`[^\pL\pN_./@-]+`)
 
-func readSaid(text string) *said {
-	file := parseText(text)
+func (l *Line) readSaid() *said {
+	file := parseText(l.text)
 	if file == nil {
 		return &said{unclear: true}
 	}
 	s := &said{folder: folderOf(file)}
+	calls, documents := 0, 0
 	syntax.Walk(file, func(node syntax.Node) bool {
-		call, ok := node.(*syntax.CallExpr)
-		if !ok || len(call.Args) == 0 {
-			return true
-		}
-		words := make([]string, len(call.Args))
-		for i, arg := range call.Args {
-			words[i] = source(arg)
-		}
-		s.calls = append(s.calls, source(call))
-		if len(words) > 1 && words[0] == "git" && words[1] == "commit" {
-			return true // Its message is about the work, and names nothing that the hook refused.
-		}
-		for _, word := range words {
-			word = strings.NewReplacer(`\`, "", `'`, "", `"`, "").Replace(word)
-			s.unclear = s.unclear || strings.ContainsAny(word, "$`*?[{~")
-			for _, name := range notInName.Split(word, -1) {
-				s.unclear = s.unclear || namesFolderOutside(name) && words[0] != "cd"
-				s.words = append(s.words, name)
+		switch node := node.(type) {
+		case *syntax.Redirect:
+			s.unclear = s.unclear || node.Op != syntax.RdrOut && node.Op != syntax.AppOut && !dropsOutput(node)
+		case *syntax.CallExpr:
+			if len(node.Args) == 0 {
+				return true
 			}
+			calls++
+			s.calls = append(s.calls, source(node))
+			for _, arg := range node.Args {
+				if _, ok := literal(arg); ok {
+					continue
+				}
+				if !isStatic(arg.Parts, false) || node.Args[0].Lit() != "git" || len(node.Args) < 4 || node.Args[1].Lit() != "commit" {
+					s.unclear = true
+					return true
+				}
+				syntax.Walk(arg, func(node syntax.Node) bool {
+					if _, ok := node.(*syntax.CmdSubst); ok {
+						documents++
+					}
+					return true
+				})
+			}
+			return false
 		}
 		return true
 	})
+	// Else a program of the line starts another one, or gets its names from somewhere else.
+	s.unclear = s.unclear || calls != len(l.Commands) || documents != len(l.inner)
+	for i := range l.Commands {
+		s.read(&l.Commands[i])
+	}
 	return s
 }
 
-// namesFolderOutside is true for a name that can have this folder in it, and does not say so.
-func namesFolderOutside(name string) bool {
-	return name == ".." || strings.HasSuffix(name, "/..") || strings.HasPrefix(name, "/") && !isFileName(path.Base(name)) ||
-		strings.Contains(name, "...") && !strings.HasPrefix(name, "./")
+// read notes what a command names. It has to know all options of everyday work: one can name a file
+// that has the names.
+func (s *said) read(c *Command) {
+	args := c.Args
+	subcommands, isChecker := checkers[c.Program]
+	switch {
+	case c.Program == "git" && c.Subcommand == "commit":
+		args = s.commit(args)
+	case c.Program == "git" && c.Subcommand == "add":
+		s.adds, s.unclear = true, s.unclear || args[0] != "add"
+		args = args[1:]
+		s.names(args, addOption)
+	case isChecker && (subcommands == nil || slices.Contains(subcommands, c.Subcommand) || len(args) > 0 && slices.Contains(subcommands, args[0])):
+		if subcommands != nil {
+			s.unclear = s.unclear || !slices.Contains(subcommands, args[0])
+			args = args[1:]
+		}
+		s.names(args, checkOption)
+	}
+	for _, word := range args {
+		s.words = append(append(s.words, word), notInName.Split(word, -1)...)
+	}
+}
+
+// names notes that a command names more than its words when it has another option, or a word that
+// stands for many files, or no name.
+func (s *said) names(args []string, known *regexp.Regexp) {
+	named := false
+	for _, arg := range args {
+		if known.MatchString(arg) {
+			continue
+		}
+		named = true
+		clean := path.Clean(arg)
+		s.unclear = s.unclear || strings.HasPrefix(arg, "-") || strings.ContainsAny(arg, "*?[:!") || strings.HasPrefix(arg, "@") ||
+			clean == "." || clean == ".." || strings.HasSuffix(clean, "/..") || strings.HasPrefix(clean, "/") && !isFileName(path.Base(clean)) ||
+			strings.Contains(arg, "...") && !strings.HasPrefix(arg, "./")
+	}
+	s.unclear = s.unclear || !named
+}
+
+// commit returns what a commit names: all but its message, which is about the work.
+func (s *said) commit(args []string) (names []string) {
+	if len(args) == 0 || args[0] != "commit" {
+		s.unclear = true
+		return args
+	}
+	for i := 1; i < len(args); i++ {
+		switch arg := args[i]; {
+		case arg == "-m" || arg == "--message" || arg == "-nm":
+			i++
+		case arg == "-a" || arg == "--all" || arg == "-am":
+			s.addsAll, s.unclear = true, true
+			if arg == "-am" {
+				i++
+			}
+		case slices.Contains([]string{"-q", "--quiet", "-n", "--no-verify", "--amend", "--no-edit"}, arg) || strings.HasPrefix(arg, "--message="):
+		case strings.HasPrefix(arg, "-"):
+			s.unclear = true
+		default:
+			names = append(names, arg)
+		}
+	}
+	return names
 }
 
 // allows returns the kind that has to pass before a job is no longer refused, or "" when it can be
-// what was refused under another name.
+// what was refused under another name. Nobody knows what is refused in a folder outside this one,
+// so there the same has to pass too.
 func (s *said) allows(j *job) string {
 	same := func(name string) bool {
 		return slices.ContainsFunc(s.words, func(word string) bool { return areRelated(name, word) })
@@ -476,6 +579,9 @@ func (s *said) allows(j *job) string {
 	folder, call, _ := strings.Cut(j.exact, "\x00")
 	switch {
 	case j.role == commits:
+		if outside(folder) != outside(s.folder) || j.addsAll && (s.adds || !s.addsAll) {
+			return ""
+		}
 		return j.kind
 	case j.role < checks || folder != s.folder:
 		return ""
@@ -486,6 +592,16 @@ func (s *said) allows(j *job) string {
 	}
 	return j.kind
 }
+
+// outside returns the folder that a line goes to, or "" for one inside the folder of the session.
+func outside(folder string) string {
+	if strings.Contains(folder, "..") || slices.ContainsFunc(strings.Split(folder, "\n"), func(to string) bool { return to != "" && !insideFolder.MatchString(to) }) {
+		return folder
+	}
+	return ""
+}
+
+var insideFolder = regexp.MustCompile(`^cd [\pL\pN_.][\pL\pN_./-]*$`)
 
 // areRelated reports whether two names can be of the same file, or one of a folder that has the
 // other. Nobody knows here which folder a name starts from, so each part can be the start.

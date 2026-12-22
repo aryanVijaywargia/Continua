@@ -58,7 +58,8 @@ type pass struct {
 }
 
 // add notes a run that shows that nothing refuses its everyday work. One near a refusal can be a way
-// around it, and of a line that failed only a check says that it ran.
+// around it, and of a line that failed only the checks count. A commit before a pipe can have failed
+// without a mark, but the hook of the agent let it run.
 func (p passes) add(r *run, line *shell.Line) {
 	failed := r.mark == agentlog.Failed
 	if r.nearBlock || r.blocked() || r.mark != agentlog.OK && !failed {
@@ -116,12 +117,23 @@ type project struct {
 	refused map[refusedLine]*refusal
 	// was and stays have the answers of wasRefused and staysRefused by the command.
 	was, stays map[string]bool
+	// lines has each command as shell.Parse read it.
+	lines map[string]*shell.Line
 	// passed has the runs that passed, once it was needed.
 	passed passes
 }
 
 func newProject() *project {
-	return &project{refused: map[refusedLine]*refusal{}, was: map[string]bool{}, stays: map[string]bool{}}
+	return &project{refused: map[refusedLine]*refusal{}, was: map[string]bool{}, stays: map[string]bool{}, lines: map[string]*shell.Line{}}
+}
+
+func (p *project) parse(command string) *shell.Line {
+	line := p.lines[command]
+	if line == nil {
+		line = shell.Parse(command)
+		p.lines[command] = line
+	}
+	return line
 }
 
 func (p *project) refuse(r *run) {
@@ -166,7 +178,7 @@ func (p *project) remember(answers map[string]bool, command string, find func(*s
 	}
 	answer, known := answers[command]
 	if !known {
-		answer = find(shell.Parse(command))
+		answer = find(p.parse(command))
 		answers[command] = answer
 	}
 	return answer
@@ -180,7 +192,7 @@ func (p *project) passes() passes {
 			for _, lane := range g.lanes {
 				for _, r := range lane {
 					if r.text != "" {
-						p.passed.add(r, shell.Parse(r.text))
+						p.passed.add(r, p.parse(r.text))
 					}
 				}
 			}
@@ -200,7 +212,7 @@ func (p *project) withoutWaysAround(lane []*run) [][]*run {
 	var lanes [][]*run
 	var others []*run
 	for len(lane) > 0 {
-		end := slices.IndexFunc(lane, func(r *run) bool { return !shell.Parse(r.text).IsHarmless() })
+		end := slices.IndexFunc(lane, func(r *run) bool { return !p.parse(r.text).IsHarmless() })
 		if end < 0 {
 			end = len(lane)
 		}
@@ -265,12 +277,8 @@ func (db *DB) passes(ctx context.Context, sessions map[int64]*Session, line *she
 	if err != nil {
 		return nil, err
 	}
-	programs := map[string]bool{}
-	for i := range line.Commands {
-		programs[line.Commands[i].Program] = true
-	}
 	passed := passes{}
-	for _, program := range sortedKeys(programs) {
+	for _, program := range line.EverydayPrograms() {
 		rows, err := db.q.ListRunsWith(ctx, program)
 		if err != nil {
 			return nil, fmt.Errorf("read the runs of a program: %w", err)

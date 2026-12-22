@@ -16,7 +16,7 @@ type works struct {
 	// It is what jobs returns, once it was asked.
 	everyday []job
 	asked    bool
-	// said is what refusedWords returns, once it was asked.
+	// said is what the method said returns, once it was asked.
 	said *said
 }
 

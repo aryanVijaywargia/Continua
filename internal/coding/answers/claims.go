@@ -229,7 +229,11 @@ func Pick(claims []Claim, id string) (*Claim, error) {
 		}
 		same := claims[i].SameChange
 		if j := slices.IndexFunc(same, func(c Claim) bool { return c.ID == id }); j >= 0 {
-			return &same[j], nil
+			picked := same[j]
+			first := claims[i]
+			first.SameChange = nil
+			picked.SameChange = append([]Claim{first}, slices.Delete(slices.Clone(same), j, j+1)...)
+			return &picked, nil
 		}
 	}
 	return nil, coding.ErrNotFound
