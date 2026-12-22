@@ -46,6 +46,14 @@ func TestSummarize(t *testing.T) {
 	assert.Empty(t, all.NotCovered)
 	assert.WithinDuration(t, time.Now().Add(-24*time.Hour), all.ReadUpTo, time.Hour)
 
+	assert.Equal(t, coding.SpentOn{Tokens: tokens.Input + tokens.CacheWrite + tokens.CacheRead + tokens.Output, Nanos: spent.Nanos}, all.For.All(), "nothing is missing and nothing counts twice")
+	for _, purpose := range Purposes(&all.For) {
+		assert.GreaterOrEqual(t, purpose.Tokens, int64(0), purpose.Name)
+		assert.GreaterOrEqual(t, purpose.Nanos, int64(0), purpose.Name)
+	}
+	assert.Greater(t, all.For.History.Tokens, int64(16*400_000/2), "the long sessions read it again and again")
+	assert.InDelta(t, 16*420_903, all.For.Long.Tokens, 16*100)
+
 	require.Len(t, all.ByAgent, 1)
 	assert.Equal(t, all.Total, all.ByAgent[0].Totals)
 	require.Len(t, all.ByProject, 1)

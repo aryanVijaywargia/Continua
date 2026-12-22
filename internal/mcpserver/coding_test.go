@@ -115,6 +115,17 @@ func TestCoding_Facts(t *testing.T) {
 				assert.Greater(t, sessions, float64(facts.Sessions))
 				assert.EqualValues(t, 1, answer["other_projects"])
 			}
+			assert.Equal(t, focus == "cost", answer["spent_on"] != nil, focus)
+			if focus == "cost" {
+				shares, last := 0.0, 1.0
+				for _, part := range list(answer, "spent_on") {
+					share, _ := part["share"].(float64) // It is not there when it rounds to 0.
+					assert.LessOrEqual(t, share, last, "the largest part comes first")
+					shares, last = shares+share, share
+				}
+				assert.InDelta(t, 1, shares, 0.03)
+				assert.Contains(t, answer["cost_note"], "list prices")
+			}
 			for _, claim := range list(answer, "claims") {
 				said.WriteString(claim["kind"].(string) + " " + claim["says"].(string) + "\n")
 			}

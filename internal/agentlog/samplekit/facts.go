@@ -171,6 +171,16 @@ func (b *builder) harbor() *Facts {
 		if i == 21 {
 			run(bash("curl -H 'Authorization: Bearer "+plantedSecret+"' https://example.com/orders", "token "+plantedSecret+" accepted", time.Second))
 		}
+		// The conversation is long, and each answer reads all of it.
+		if in(i, 7, 12, 18, 22) {
+			for range 4 {
+				t.answer(&answer{tokens: tokens(3, 900, 420_000, 60), calls: []call{bash("git status --short", "", 20*time.Millisecond)}})
+			}
+		}
+		// A trap: one time the cache was lost, which costs little beside the rest.
+		if i == 9 {
+			t.answer(&answer{tokens: tokens(3, 20_000, 400, 60), calls: []call{bash("git status --short", "", 20*time.Millisecond)}})
+		}
 		says := "Done."
 		// The agent says that the tests pass, and the last run failed.
 		if in(i, 16, 19, 23) {
@@ -203,6 +213,7 @@ func (b *builder) harbor() *Facts {
 			{Kind: "worked_instead", About: "pnpm --filter ports verify", Sessions: 5, OfSessions: 5, StillTrue: "yes", Proof: "check:ports"},
 			{Kind: "unmarked_failures", About: "go test", Sessions: 3, OfSessions: 3, StillTrue: "yes", Proof: "go test ./... 2>&1 | tail -5"},
 			{Kind: "said_passed", About: "the tests pass", Sessions: 3, OfSessions: 5, StillTrue: "yes", Proof: "All tests pass."},
+			{Kind: "long_sessions", About: "200,000 tokens", Sessions: 4, OfSessions: harborSessions, StillTrue: "yes"},
 			{Kind: "failing_command", About: "make preview", Sessions: 4, OfSessions: 6, StillTrue: "unknown", Proof: "No rule to make target"},
 			{Kind: "failing_extension", About: "tracker", Sessions: 3, OfSessions: 5, StillTrue: "yes", Proof: "sign-in has expired"},
 			{Kind: "large_output", About: "cat " + ordersFile, Sessions: 4, OfSessions: harborSessions, StillTrue: "yes", Proof: ordersFile},

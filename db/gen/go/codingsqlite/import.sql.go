@@ -388,7 +388,7 @@ func (q *Queries) GetOutput(ctx context.Context, arg GetOutputParams) (Text, err
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq, said_wrongly, said_wrongly_source, said_wrongly_seq FROM sessions WHERE id = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq, said_wrongly, said_wrongly_source, said_wrongly_seq, main_nanos, setup_nanos, lost_nanos, long_nanos, setup_tokens, lost_times, lost_by_pause, lost_by_model, long_source, long_seq, lost_source, lost_seq FROM sessions WHERE id = ?
 `
 
 func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
@@ -433,12 +433,24 @@ func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
 		&i.SaidWrongly,
 		&i.SaidWronglySource,
 		&i.SaidWronglySeq,
+		&i.MainNanos,
+		&i.SetupNanos,
+		&i.LostNanos,
+		&i.LongNanos,
+		&i.SetupTokens,
+		&i.LostTimes,
+		&i.LostByPause,
+		&i.LostByModel,
+		&i.LongSource,
+		&i.LongSeq,
+		&i.LostSource,
+		&i.LostSeq,
 	)
 	return i, err
 }
 
 const getSessionByMainKey = `-- name: GetSessionByMainKey :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq, said_wrongly, said_wrongly_source, said_wrongly_seq FROM sessions WHERE main_key = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq, said_wrongly, said_wrongly_source, said_wrongly_seq, main_nanos, setup_nanos, lost_nanos, long_nanos, setup_tokens, lost_times, lost_by_pause, lost_by_model, long_source, long_seq, lost_source, lost_seq FROM sessions WHERE main_key = ?
 `
 
 func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Session, error) {
@@ -483,6 +495,18 @@ func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Sess
 		&i.SaidWrongly,
 		&i.SaidWronglySource,
 		&i.SaidWronglySeq,
+		&i.MainNanos,
+		&i.SetupNanos,
+		&i.LostNanos,
+		&i.LongNanos,
+		&i.SetupTokens,
+		&i.LostTimes,
+		&i.LostByPause,
+		&i.LostByModel,
+		&i.LongSource,
+		&i.LongSeq,
+		&i.LostSource,
+		&i.LostSeq,
 	)
 	return i, err
 }
@@ -518,7 +542,7 @@ func (q *Queries) GetSource(ctx context.Context, fileKey string) (Source, error)
 }
 
 const getStep = `-- name: GetStep :one
-SELECT steps.source, steps.seq, steps.request, steps.source_id, steps.kind, steps.name, steps.message, steps.started_at, steps.ended_at, steps.mark, steps.is_command, steps.input_tokens, steps.cache_write_tokens, steps.cache_read_tokens, steps.output_tokens, steps.started_subagent, steps.skill, steps.cache_write_long_tokens, steps.fast, steps.cost_nanos, messages.key AS message_key, commands.command FROM steps
+SELECT steps.source, steps.seq, steps.request, steps.source_id, steps.kind, steps.name, steps.message, steps.started_at, steps.ended_at, steps.mark, steps.is_command, steps.input_tokens, steps.cache_write_tokens, steps.cache_read_tokens, steps.output_tokens, steps.started_subagent, steps.skill, steps.cache_write_long_tokens, steps.fast, steps.cost_nanos, steps.setup_tokens, steps.history_tokens, steps.lost_tokens, steps.setup_nanos, steps.history_nanos, steps.lost_nanos, steps.output_nanos, messages.key AS message_key, commands.command FROM steps
 JOIN messages ON messages.id = steps.message
 LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
 WHERE steps.source_id = ?1 AND steps.source = ?2
@@ -550,6 +574,13 @@ type GetStepRow struct {
 	CacheWriteLongTokens int64
 	Fast                 int64
 	CostNanos            *int64
+	SetupTokens          int64
+	HistoryTokens        int64
+	LostTokens           int64
+	SetupNanos           int64
+	HistoryNanos         int64
+	LostNanos            int64
+	OutputNanos          int64
 	MessageKey           string
 	Command              *string
 }
@@ -578,6 +609,13 @@ func (q *Queries) GetStep(ctx context.Context, arg GetStepParams) (GetStepRow, e
 		&i.CacheWriteLongTokens,
 		&i.Fast,
 		&i.CostNanos,
+		&i.SetupTokens,
+		&i.HistoryTokens,
+		&i.LostTokens,
+		&i.SetupNanos,
+		&i.HistoryNanos,
+		&i.LostNanos,
+		&i.OutputNanos,
 		&i.MessageKey,
 		&i.Command,
 	)
@@ -657,7 +695,7 @@ func (q *Queries) HasRequest(ctx context.Context, arg HasRequestParams) (int64, 
 
 const insertSession = `-- name: InsertSession :one
 INSERT INTO sessions (agent, public_id, main_key, file_name, machine)
-VALUES (?, ?, ?, ?, (SELECT machines.id FROM machines WHERE machines.here = 1)) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq, said_wrongly, said_wrongly_source, said_wrongly_seq
+VALUES (?, ?, ?, ?, (SELECT machines.id FROM machines WHERE machines.here = 1)) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq, said_wrongly, said_wrongly_source, said_wrongly_seq, main_nanos, setup_nanos, lost_nanos, long_nanos, setup_tokens, lost_times, lost_by_pause, lost_by_model, long_source, long_seq, lost_source, lost_seq
 `
 
 type InsertSessionParams struct {
@@ -714,6 +752,18 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 		&i.SaidWrongly,
 		&i.SaidWronglySource,
 		&i.SaidWronglySeq,
+		&i.MainNanos,
+		&i.SetupNanos,
+		&i.LostNanos,
+		&i.LongNanos,
+		&i.SetupTokens,
+		&i.LostTimes,
+		&i.LostByPause,
+		&i.LostByModel,
+		&i.LongSource,
+		&i.LongSeq,
+		&i.LostSource,
+		&i.LostSeq,
 	)
 	return i, err
 }

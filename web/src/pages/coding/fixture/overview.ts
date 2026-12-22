@@ -85,6 +85,36 @@ function daysBefore(from: string, to: string) {
   return { from: earlier(from), to: earlier(to) };
 }
 
+type Spent = CodingOverview['spent'];
+
+/** Which part of the tokens and of the cost each purpose has in the sample. */
+const PURPOSES: ReadonlyArray<[Spent['by_purpose'][number]['purpose'], number, number]> = [
+  ['history', 0.71, 0.38],
+  ['setup', 0.15, 0.11],
+  ['lost_cache', 0.02, 0.09],
+  ['new_text', 0.04, 0.16],
+  ['output', 0.01, 0.12],
+  ['subagents', 0.07, 0.14],
+];
+
+function spentOn(
+  sessions: readonly CodingSession[]
+): Pick<Spent, 'by_purpose' | 'long_conversations'> {
+  const tokens = allTokens(addTokens(sessions.map((session) => session.tokens)));
+  const usd = addCosts(sessions.map(({ estimated_cost }) => estimated_cost))?.usd;
+  const part = (ofTokens: number, ofCost: number) => ({
+    tokens: Math.round(tokens * ofTokens),
+    ...(usd === undefined ? {} : { usd: usd * ofCost }),
+  });
+  return {
+    by_purpose: PURPOSES.map(([purpose, ofTokens, ofCost]) => ({
+      purpose,
+      spent: part(ofTokens, ofCost),
+    })),
+    long_conversations: part(0.44, 0.31),
+  };
+}
+
 export function writeOverview({
   claims,
   matches,
@@ -156,6 +186,7 @@ export function writeOverview({
     spent: {
       tokens: addTokens(chosen.map(({ tokens }) => tokens)),
       sessions_without_tokens: chosen.filter(({ tokens }) => allTokens(tokens) === 0).length,
+      ...spentOn(chosen),
     },
     ...(before && past.length > 0 ? { previous: { ...before, ...totalsOf(past) } } : {}),
     weeks: Array.from({ length: WEEKS }, (_, index) => {
@@ -336,6 +367,46 @@ function saidPassed(sessions: readonly BuiltSession[]): CodingClaim[] {
   });
 }
 
+/** The project whose long conversations took a large part of what it cost. */
+function longSessions(sessions: readonly BuiltSession[]): CodingClaim[] {
+  const largest = groupBy(
+    sessions.map(({ session }) => session).filter(({ estimated_cost }) => estimated_cost),
+    ({ agent, repository }) => `${agent} ${repository.id}`
+  )[0]?.[1];
+  if (!largest) return [];
+  const byCost = [...largest].sort((a, b) => b.estimated_cost!.usd - a.estimated_cost!.usd);
+  const cases = byCost
+    .slice(0, 4)
+    .sort((a, b) => b.last_activity_at.localeCompare(a.last_activity_at));
+  if (cases.length < 3) return [];
+  const [{ agent, repository }] = cases;
+  const usd = addCosts(largest.map(({ estimated_cost }) => estimated_cost))!.usd;
+  const took = 0.34 * usd;
+  return [
+    {
+      id: `${CLAIM_PREFIX}long-${agent}-${repository.id}`,
+      kind: 'long_sessions',
+      says: `${cases.length} of ${largest.length} sessions went on past 200,000 tokens, where each answer reads the whole conversation again. These answers took 34% of the estimated cost ($${took.toFixed(2)} of $${usd.toFixed(2)}).`,
+      agent,
+      scope: 'project',
+      repository,
+      times: cases.length,
+      sessions: cases.length,
+      of_sessions: largest.length,
+      first_seen_at: cases.at(-1)!.last_activity_at,
+      last_seen_at: cases[0].last_activity_at,
+      still_true: 'yes',
+      proof: cases
+        .slice(0, 3)
+        .map(({ id, last_activity_at }) => ({ session_id: id, at: last_activity_at })),
+      next: 'When the user begins a new task in a long conversation, suggest a new session and write a short summary for it.',
+      change:
+        'When a new task begins in a long conversation, suggest a new session, and write a short summary of what it needs to know.',
+      where: agent === 'claude_code' ? 'CLAUDE.md' : 'AGENTS.md',
+    },
+  ];
+}
+
 /** The most useful first, as the server has them. */
 const KINDS = ['worked_instead', 'unmarked_failures', 'repeated'] as const;
 
@@ -371,7 +442,7 @@ export function listClaims(
   { decided = false, grouped: together = false }: CodingClaimsQuery
 ): CodingClaimList {
   const withDecision = (claim: CodingClaim) => ({ ...claim, decision: decisionOf(claim) });
-  const said = saidPassed(sessions).map(withDecision);
+  const said = [...saidPassed(sessions), ...longSessions(sessions)].map(withDecision);
   const unused = unusedExtensions(sessions).map(withDecision);
   const isDone = ({ decision }: CodingClaim) => decision !== undefined && decision.state !== 'open';
   const waiting = [

@@ -49,6 +49,7 @@ const KIND_CHIPS: Partial<Record<CodingClaim['kind'], { text: string; tone: Chip
   unmarked_failures: { text: 'A problem that comes back', tone: 'bad' },
   worked_instead: { text: 'A problem that comes back', tone: 'bad' },
   said_passed: { text: 'A problem that comes back', tone: 'bad' },
+  long_sessions: { text: 'A large part of the cost', tone: 'accent' },
   repeated: { text: 'Something you repeat', tone: 'accent' },
 };
 
