@@ -1,0 +1,6 @@
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+case "${1:-}" in
+check) for t in tests/*.sh; do sh "$t" || exit 1; done ;;
+*) echo "usage: ./dev check" >&2; exit 2 ;;
+esac

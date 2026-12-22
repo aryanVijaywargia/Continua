@@ -1,0 +1,3 @@
+#!/bin/sh
+# Lists the routes.
+cut -f1,2 "$(dirname "$0")/../data/rates.tsv" | tr '\t' ' '

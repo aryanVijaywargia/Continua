@@ -1,0 +1,3 @@
+#!/bin/sh
+# Prints how many different items an invoice has.
+wc -l < "$1" | tr -d ' '
