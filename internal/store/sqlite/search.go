@@ -311,7 +311,7 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 			CROSS JOIN span_vec v ON v.doc_id = d.doc_id`
 		snippet, orderBy = "NULL", "vec_distance_cosine(v.embedding, @near), s.start_time DESC, s.id DESC"
 	case search.InPayloads:
-		args = append(args, sql.Named("match", ftsTokens(query)), sql.Named("redacted", search.PayloadsRedacted))
+		args = append(args, sql.Named("match", ftsTokens(query)), sql.Named("redacted", payloadForm(search.PayloadsRedacted)))
 		// The index holds no text, so the caller makes the snippets. A document past the
 		// cursor can be one of an index of the other form, which a delete left behind.
 		with = `WITH found AS MATERIALIZED (

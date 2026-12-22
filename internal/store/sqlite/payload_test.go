@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	rules "github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/sqlite"
@@ -219,13 +220,27 @@ func TestPayloadIndexOfRedactedText(t *testing.T) {
 	assert.Equal(t, 1, w.count(t, "SELECT count(*) FROM fts_payload_docs"))
 }
 
+// An index that older rules redacted can hold a secret that they did not find.
+func TestPayloadIndexOfOlderRulesIsMadeAgain(t *testing.T) {
+	w := newPayloadWorld(t)
+	w.span(t, w.project, w.trace, "s1", `"run hunter2"`, "")
+	w.index(t, true, func(text string) string { return text }) // the older rules
+	_, err := w.db.Exec("UPDATE fts_payload_state SET redacted = 1")
+	require.NoError(t, err)
+	assert.Empty(t, w.find(t, w.project, "hunter2", true))
+
+	assert.InDelta(t, 1, w.index(t, true, func(text string) string { return strings.ReplaceAll(text, "hunter2", "") }), 0)
+	assert.Empty(t, w.find(t, w.project, "hunter2", true))
+	assert.Equal(t, []string{"s1"}, w.find(t, w.project, "run", true))
+}
+
 // A document that the delete of an index of the other form left behind is not found: the
 // new index has not read its span.
 func TestPayloadIndexHidesDocumentsPastItsCursor(t *testing.T) {
 	w := newPayloadWorld(t)
 	w.span(t, w.project, w.trace, "s1", `"the secret hunter2"`, ``)
 	require.Equal(t, 1.0, w.index(t, false, nil))
-	_, err := w.db.Exec("UPDATE fts_payload_state SET redacted = 1, spans_through = 0, rows_read = 0")
+	_, err := w.db.Exec("UPDATE fts_payload_state SET redacted = ?, spans_through = 0, rows_read = 0", rules.Version)
 	require.NoError(t, err)
 	assert.Empty(t, w.find(t, w.project, "hunter2", true))
 	require.Equal(t, 1.0, w.index(t, true, redact))

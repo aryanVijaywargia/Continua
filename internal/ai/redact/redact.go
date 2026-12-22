@@ -37,6 +37,10 @@ import (
 	"unicode/utf8"
 )
 
+// Version counts the changes of the rules that find more secrets. Raise it with such a
+// change: the search index of payload text holds redacted text, and is made again then.
+const Version = 2
+
 // kind names what a placeholder stands for.
 type kind string
 
