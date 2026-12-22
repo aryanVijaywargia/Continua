@@ -97,9 +97,11 @@ func (s *suite) record(run spec) (*record, error) {
 type report struct {
 	questions, tasks map[string]*totals // By arm.
 	// solved is how often a task was solved, by its name and the arm.
-	solved  map[string]map[string]int
-	peeked  []string
-	missing int
+	solved map[string]map[string]int
+	peeked []string
+	// estimated has the runs whose price is not from Claude Code.
+	estimated []string
+	missing   int
 }
 
 func (s *suite) sum(all []record) *report {
@@ -113,6 +115,9 @@ func (s *suite) sum(all []record) *report {
 	}
 	for i := range all {
 		one := &all[i]
+		if one.PriceEstimated && !one.Peeked {
+			r.estimated = append(r.estimated, one.String())
+		}
 		switch {
 		case one.Peeked:
 			r.peeked = append(r.peeked, one.String())
@@ -234,6 +239,9 @@ func (s *suite) markdown(all []record) string {
 	}
 	if len(r.peeked) > 0 {
 		fmt.Fprintf(&b, "\nThese runs looked at files of the test and count for nothing: %s.\n", strings.Join(r.peeked, ", "))
+	}
+	if len(r.estimated) > 0 {
+		fmt.Fprintf(&b, "\nClaude Code gave no price for these runs, and theirs is an estimate that is a little too low: %s.\n", strings.Join(r.estimated, ", "))
 	}
 	b.WriteString("\n## Every run\n\n| Run | Result | Answer, or what is wrong | Tokens | Calls to Continua |\n|---|---|---|---|---|\n")
 	for i := range all {

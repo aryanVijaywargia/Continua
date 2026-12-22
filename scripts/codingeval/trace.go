@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/price"
 )
 
 // trace is what a run did, from the output of Claude Code.
@@ -14,7 +17,9 @@ type trace struct {
 	answer string
 	// tokens are all that the models read and wrote, and fresh those without what came from the cache.
 	tokens, fresh int64
-	calls         []toolCall
+	// answers has the model and the tokens of each message, for a run without a price.
+	answers map[string]agentlog.Step
+	calls   []toolCall
 	// hasServer is true when Continua's MCP server was there.
 	hasServer bool
 	// ended is false when the output stops in the middle, as after a time limit.
@@ -41,6 +46,18 @@ func (t *trace) count(name string) (n int) {
 	return n
 }
 
+// price is what the messages cost by the list. It is a little too low, because a message says what
+// the model wrote before it is at its end.
+func (t *trace) price() (dollars float64) {
+	for id := range t.answers {
+		answer := t.answers[id]
+		if billionths := price.Of(&answer); billionths != nil {
+			dollars += float64(*billionths) / 1e9
+		}
+	}
+	return dollars
+}
+
 type tokenCounts struct {
 	Input      int64 `json:"input_tokens"`
 	CacheRead  int64 `json:"cache_read_input_tokens"`
@@ -62,6 +79,7 @@ type traceLine struct {
 	} `json:"mcp_servers"`
 	Message struct {
 		ID      string          `json:"id"`
+		Model   string          `json:"model"`
 		Usage   tokenCounts     `json:"usage"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -75,7 +93,7 @@ type traceLine struct {
 
 // readTrace reads the output of a run.
 func readTrace(from io.Reader) (*trace, error) {
-	t := &trace{}
+	t := &trace{answers: map[string]agentlog.Step{}}
 	usage := map[string]tokenCounts{} // By message, because each block of one has a line.
 	lines := bufio.NewScanner(from)
 	lines.Buffer(nil, 64<<20)
@@ -94,7 +112,11 @@ func readTrace(from io.Reader) (*trace, error) {
 				t.outside = "the shell of the agent has no sandbox"
 			}
 		case "assistant":
-			usage[line.Message.ID] = line.Message.Usage
+			u := line.Message.Usage
+			usage[line.Message.ID] = u
+			t.answers[line.Message.ID] = agentlog.Step{Name: line.Message.Model, Tokens: agentlog.Tokens{
+				Input: u.Input, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output,
+			}}
 			t.addBlocks(line.Message.Content)
 		case "result":
 			t.ended = true

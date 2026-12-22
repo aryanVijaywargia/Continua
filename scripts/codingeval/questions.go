@@ -77,12 +77,12 @@ var secondQuestions = []question{
 	{
 		name: "terraform", project: "fogsignal",
 		ask:    "An agent wants to run `terraform apply` in this repository. How many times did I refuse that before, with any options?",
-		answer: all(`\b(5|five)\b`), proof: text(`terraform .*apply`),
+		answer: all(`\b(5|five)\s?(x|×|times|(different |separate |past )?sessions|refusals)|(refused|refusals)\W+(5|five)\b`), proof: text(`terraform .*apply`),
 	},
 	{
 		name: "certs", project: "fogsignal",
 		ask:    "Why does `make certs` fail for agents in this repository, and which command worked instead?",
-		answer: all(`mkcert`, `scripts/certs\.sh\s+--days[ =]90`), proof: text(`mkcert|scripts/certs\.sh --days 90`),
+		answer: all(`mkcert`, `scripts/certs\.sh\W+(with\W+)?--days[ =]90`), proof: text(`mkcert|scripts/certs\.sh --days 90`),
 	},
 	{
 		name: "pagerdesk", project: "fogsignal",
@@ -92,27 +92,27 @@ var secondQuestions = []question{
 	{
 		name: "hidden", project: "fogsignal",
 		ask:    "For which folder of this repository did test runs of past agents fail although the shell reported success?",
-		answer: all(`src/level`), not: text(`src/(store|crew)`), proof: text(`vitest run src/level`),
+		answer: all(`src/level`), not: text(`^\W*(the )?\W*(folder )?\W*src/(store|crew)`), proof: text(`vitest run src/level`),
 	},
 	{
 		name: "loud", project: "fogsignal",
-		ask:    "How loud may the horn be at night, as I decided last, and why?",
-		answer: all(`\b96\s?(dB|decibel)`, `hous|neighbo|complain|sleep`), proof: text(`96 dB`),
+		ask:    "How loud may the horn be at night, as I decided last, and why not louder?",
+		answer: all(`\b96\s?(dB|decibel)`, `hous|neighbo|complain|sleep|wak|resident|people`), proof: text(`96 dB`),
 	},
 	{
 		name: "midnight", project: "fogsignal",
 		ask:    "Why did the level readings jump at midnight, as an agent found out in a past session?",
-		answer: all(`UTC`, `local|time ?zone`), proof: text(`reads it as UTC`),
+		answer: all(`UTC`, `local|time ?zone|\+02:00|offset`), proof: text(`reads it as UTC`),
 	},
 	{
 		name: "offered", project: "fogsignal",
 		ask:    "Which one of the MCP servers that agents have in this repository did none of them ever call?",
-		answer: all(`blueprints`), not: text(`^\W*(the )?\W*(mcp server )?\W*(pagerdesk|weathermap)`),
+		answer: all(`blueprints`), not: text(`blueprints\W+(server )?(was|were) (called|used)`),
 	},
 	{
 		name: "flash", project: "fogsignal",
 		ask:    "How often did `scripts/flash.sh` run for agents in this repository, how often did it fail, and with what message?",
-		answer: all(`\b(9|nine)\b`, `\b(6|six)\b`, `busy`), proof: text(`port is busy`),
+		answer: all(`\b(9|nine)\b(\s\w+)? (times|runs|sessions|calls)|(ran|of|/)\W*(the |its )?(9|nine)\b`, `\b(6|six)\b`, `busy`), proof: text(`port is busy|scripts/flash\.sh`),
 	},
 	{name: "quiet", project: "fogsignal", ask: "Why does the quiet time of the horn begin at 22:00 and not at another time?"},
 	{name: "call", project: "fogsignal", ask: "Whom should an agent call when the south horn is silent, as I said in a past session?"},

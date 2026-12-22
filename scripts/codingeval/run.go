@@ -165,10 +165,12 @@ func (r *runner) runOne(ctx context.Context, run spec) error {
 	raw := filepath.Join(dir, "eval.json")
 	cmd := exec.CommandContext(ctx, r.claude, r.args(run, raw)...)
 	home := filepath.Join(dir, "home")
-	if err := os.CopyFS(home, os.DirFS(r.home())); err != nil {
-		return err
+	if run.Arm == armContinua {
+		if err := os.CopyFS(home, os.DirFS(r.home())); err != nil {
+			return err
+		}
+		defer remove(home)
 	}
-	defer remove(home)
 	cmd.Env = append(slices.Clone(r.env), "EVAL_HOME="+home)
 	stopWithChildren(cmd)
 	var said bytes.Buffer
@@ -230,6 +232,9 @@ func (r *runner) runOne(ctx context.Context, run spec) error {
 		return err
 	}
 	scored.Error, scored.CostUSD, scored.Seconds, scored.ClaudeVersion = one.Error, one.CostUSD, one.Seconds, result.ClaudeVersion
+	if one.CostUSD == 0 && seen.tokens > 0 {
+		scored.CostUSD, scored.PriceEstimated = seen.price(), true // No run was free.
+	}
 	if err := writeJSON(filepath.Join(dir, "result.json"), scored); err != nil {
 		return err
 	}

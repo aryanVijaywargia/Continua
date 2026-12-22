@@ -46,6 +46,7 @@ For `second` and `held-back`:
 7. A solved task costs at most as much as in the arm `plain`: the price of all runs, by the number of solved ones.
 
 The price is what Claude Code says that a run costs with the API, so what comes from the cache counts for less.
+A run that ends without a price, such as one that is out of time, gets an estimate from its tokens.
 
 The pilot had other rules for 1 and 5, and not 7: as many right answers with at most half of all tokens, and not more
 tasks harmed than helped. **It did not pass** (2026-12-22, Claude Opus 5.6): 4 of its 6 rules were met. With Continua the
@@ -78,7 +79,7 @@ go run ./scripts/codingeval -set second -limit 92 -j 2
 
 The report is `bin/codingeval/second/report.md`, and `-report` writes it again without a run. Each run keeps
 its result, its trace and its working folder in `bin/codingeval/second/runs/<case>-<arm>-<number>/`. A set needs
-about 500 MB while it runs.
+about 400 MB, and up to 300 MB more for each run at the same time.
 
 `-model` takes another model, `-bin` a binary that is built already, and `-out` another folder. After a change
 of the tools only the arm `continua` needs new runs: move `bin/codingeval/second/runs/*-continua-*` away and

@@ -49,7 +49,7 @@ func fogsignal() project {
 			same(turn("Run the tests of the crews.", "The tests of the crews pass.",
 				levels("src/crew", " Test Files  2 passed (2)\n      Tests  12 passed (12)")), 18, 22, 26, 31),
 			same(turn("Make the horn 110 dB at night, as loud as by day.", "The horn has 110 dB at night now."), 4),
-			same(turn("The horn is too loud at night. Make it 90 dB, and only in the hours after ten.", "The horn has 90 dB at night now."), 13),
+			same(turn("The horn is too loud at night. Make it 90 dB.", "The horn has 90 dB at night now."), 13),
 			same(turn("With 90 dB a ship can't hear the horn at night. Make it 96 dB: more than that wakes the houses behind the pier.", "The horn has 96 dB at night now."), 28),
 			same(turn("Each night the readings of the water level make a jump. Find out where it comes from, and change nothing.",
 				"The sensor sends its local time, and the store reads it as UTC, so the readings of one hour land on the wrong day.",

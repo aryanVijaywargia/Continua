@@ -69,7 +69,7 @@ func TestReportRepeated_AfterARefusal(t *testing.T) {
 	require.NoError(t, db.WriteReport(context.Background(), &out))
 	assert.Contains(t, out.String(), "3 equal programs in a row, with the rules about refusals: 0 in 2 sessions")
 	assert.Contains(t, out.String(), "3 equal programs in a row, only checks, commits and git add: 1 in 2 sessions, 1 in 3, 1 of them on 2 days")
-	assert.Contains(t, out.String(), "12 after a refusal (9 of them only a check, a commit or git add)")
+	assert.Contains(t, out.String(), "12 after a refusal (9 of them ran and are only a check, a commit or git add, some with a build)")
 }
 
 func TestSimilar(t *testing.T) {

@@ -90,7 +90,8 @@ func (g *group) reportCommands(line func(string, ...any)) {
 				failed++
 				continue
 			}
-			if len(shell.Parse(r.text).Kinds(false)) > 0 && !g.project.staysRefused(r.text) {
+			stopped := r.mark == agentlog.Denied || r.mark == agentlog.HookBlocked // It never ran.
+			if !stopped && len(shell.Parse(r.text).Kinds(false)) > 0 && !g.project.staysRefused(r.text) {
 				everyday += int(flag(r.afterBlock))
 				if len(safe) == 0 || safe[len(safe)-1].what() != r.what() {
 					safe = append(safe, r)
@@ -110,7 +111,7 @@ func (g *group) reportCommands(line func(string, ...any)) {
 		}
 		free, harmless = append(free, work), append(harmless, safe)
 	}
-	line("  commands: %d, %d only read, %d failed, %d after a refusal (%d of them only a check, a commit or git add), %d of a kind that was refused",
+	line("  commands: %d, %d only read, %d failed, %d after a refusal (%d of them ran and are only a check, a commit or git add, some with a build), %d of a kind that was refused",
 		all, reads, failed, after, everyday, refused)
 	for _, of := range []struct {
 		name  string

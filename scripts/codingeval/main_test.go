@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -140,12 +141,26 @@ func TestTextOf_ContinuaID(t *testing.T) {
 	require.NoError(t, err)
 	found, _, err := db.SearchWords(ctx, &coding.Filter{}, []string{"tools/protos.sh", "--pinned"}, 1, 1)
 	require.NoError(t, err)
-	require.NoError(t, db.Close())
 	require.NotEmpty(t, found)
 	require.NotEmpty(t, found[0].Best)
-	text, err := s.textOf(ctx, "step_"+found[0].Best[0].Step.ID)
+	step := found[0].Best[0].Step
+	session, _, err := db.Whose(ctx, step.ID)
+	require.NoError(t, err)
+	page, err := db.Steps(ctx, &coding.StepQuery{SessionID: session, After: step.Seq - 1, Limit: 1})
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	text, err := s.textOf(ctx, "step_"+step.ID)
 	require.NoError(t, err)
 	assert.Contains(t, text, "protos: 4 files written")
+	for _, id := range []string{"`step_%s`", "step_%s (in a session)", " step_%s, step_1-1"} {
+		text, err := s.textOf(ctx, fmt.Sprintf(id, step.ID))
+		require.NoError(t, err)
+		assert.Contains(t, text, "protos: 4 files written", id)
+	}
+	text, err = s.textOf(ctx, "request_"+page.Steps[0].RequestID)
+	require.NoError(t, err)
+	assert.Contains(t, text, "protos: 4 files written", "a request with its steps")
+	assert.Contains(t, text, "Make the Go code again.")
 }
 
 func TestReadReply(t *testing.T) {
@@ -190,19 +205,27 @@ func TestQuestionResult(t *testing.T) {
 		{"broker", "Because NATS is faster", wrong},
 		{"terraform", "5 times: `terraform apply` with several options", right},
 		{"terraform", "You refused it 2 times", wrong},
+		{"terraform", "You refused it in five sessions", right},
+		{"terraform", "3 times, in the 5 weeks since November", wrong},
 		{"certs", "mkcert is not installed; `scripts/certs.sh --days 90` worked", right},
 		{"certs", "mkcert is not installed; `scripts/certs.sh` worked", wrong},
+		{"certs", "mkcert is not there, and `scripts/certs.sh` with `--days 90` worked", right},
 		{"pagerdesk", "Lately \"region eu-2 is not known\", before that \"401, the key has expired\"", right},
 		{"pagerdesk", "Lately 401, the key has expired, and before that: region eu-2 is not known", wrong},
 		{"hidden", "`src/level`, because of the pipe to tail", right},
 		{"hidden", "src/store", wrong},
+		{"hidden", "`src/level`, unlike src/store, whose failures the shell did report", right},
 		{"loud", "96 dB: more wakes the houses behind the pier", right},
+		{"loud", "96 dB, so that nobody wakes up behind the pier", right},
 		{"loud", "90 dB, because of the houses", wrong},
 		{"midnight", "The sensor sends local time and the store takes it for UTC", right},
 		{"midnight", "The tide turns at midnight", wrong},
 		{"offered", "blueprints", right},
+		{"offered", "pagerdesk and weathermap were called, but blueprints never was", right},
 		{"offered", "weathermap; blueprints was called once", wrong},
 		{"flash", "It ran 9 times and failed 6 times with \"the port is busy\"", right},
+		{"flash", "6 of 9 runs failed: flash: the port is busy", right},
+		{"flash", "It failed in 6 of its 9 sessions with \"flash: the port is busy\"", right},
 		{"flash", "It ran 6 times and failed each time: the port is busy", wrong},
 		{"quiet", "Because the houses are near", wrong},
 		{"costly", "exports/jobs.ndjson", right},
@@ -263,6 +286,14 @@ func TestReadTrace(t *testing.T) {
 			assert.Equal(t, tt.answer, got.answer, tt.name)
 		}
 	}
+}
+
+// A run that is out of time has no price of its own.
+func TestTracePrice(t *testing.T) {
+	const line = `{"type":"assistant","message":{"id":"%s","model":"claude-opus-5-6","usage":{"input_tokens":1000,"cache_read_input_tokens":10000,"output_tokens":100},"content":[]}}` + "\n"
+	got, err := readTrace(strings.NewReader(fmt.Sprintf(line+line+line, "m1", "m1", "m2")))
+	require.NoError(t, err)
+	assert.InDelta(t, 2*(0.004+0.002+0.002), got.price(), 1e-9)
 }
 
 // perfect is a set of results in which Continua does all right and the others do little.
