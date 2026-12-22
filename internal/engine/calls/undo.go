@@ -32,8 +32,8 @@ type undo struct {
 //   - A model call and a compensation have none.
 //
 // The arguments are those that went upstream: the ones of an approval with edits, when the step
-// has them. No claim of a gate decision completes a step yet (#589). The one of supply_result has
-// to store the undo for the supplied result, and use_recorded serves a recorded one.
+// has them. The claim of a supply_result completes a write in doubt too, and stores the undo for
+// the supplied result (prepareSupplied). A use_recorded serves a recorded one.
 //
 // It reads outside of the transaction, because the arguments and the policy can be large. The
 // call holds the step, so neither its arguments nor the policy version of its run change until
@@ -50,6 +50,46 @@ func prepareUndo(ctx context.Context, engine *supervisor.Supervisor, runID uuid.
 		return undo{state: manual.State, spec: manual.Spec}
 	}
 	return prepared
+}
+
+// errSuppliedNow reports that a user supplied the result of a write in doubt after the claim
+// looked for one. The claim then starts again, and prepares the undo.
+var errSuppliedNow = errors.New("the result was supplied during the claim")
+
+// completesInDoubt reports whether the claim of the decision on the gate completes the step: it
+// is a write in doubt, and a user supplied the result that it gave.
+func completesInDoubt(st *journal.Step, gate *journal.Gate) bool {
+	return st.Status == journal.StepStatusInDoubt && gate.Status == journal.GateStatusApproved &&
+		gate.Decision.Verdict == journal.GateVerdictSupplyResult
+}
+
+// prepareSupplied is prepareUndo for the claim of a decision that completes the step
+// (completesInDoubt). It returns nil when there is no such decision yet, or none at all.
+func prepareSupplied(ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64) (*undo, error) {
+	reads, err := engine.Journal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st, err := reads.Step(ctx, runID, seq)
+	if errors.Is(err, journal.ErrNotFound) || err == nil && st.GateID == nil {
+		return nil, nil // the claim refuses a step that is not there
+	}
+	if err != nil {
+		return nil, err
+	}
+	gate, err := reads.GetGate(ctx, projectID, *st.GateID)
+	if errors.Is(err, journal.ErrNotFound) || err == nil && !completesInDoubt(&st, &gate) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	result, err := reads.Value(ctx, *gate.Decision.SuppliedOutput)
+	if err != nil {
+		return nil, err
+	}
+	prepared := prepareUndo(ctx, engine, runID, seq, &Completion{Result: result})
+	return &prepared, nil
 }
 
 func readUndo(ctx context.Context, engine *supervisor.Supervisor, runID uuid.UUID, seq int64, c *Completion) (undo, error) {

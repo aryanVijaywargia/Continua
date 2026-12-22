@@ -2,10 +2,14 @@
 
 ## Unreleased
 
-Fixed: a trace keeps the input that `set_input()` sets inside the `with TraceContext(...)`
-block. Before, only an input set before the block was sent. A string with a lone surrogate, for
-example from JSON that was cut inside an emoji, no longer drops its record: the surrogate
-becomes U+FFFD (#767).
+- New `continua.run(name, key)` and `@continua.tool`: a program that died and runs again
+  with the same key gets the recorded results of its tool calls, and a write that may have
+  run waits for a decision of the user. See
+  [Durable runs](https://www.continua.in/docs/sdk/python/durable-runs).
+- Fixed: a trace keeps the input that `set_input()` sets inside the `with TraceContext(...)`
+  block. Before, only an input set before the block was sent. A string with a lone surrogate, for
+  example from JSON that was cut inside an emoji, no longer drops its record: the surrogate
+  becomes U+FFFD (#767).
 
 ## 0.2.0
 

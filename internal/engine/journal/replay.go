@@ -21,6 +21,8 @@ type ReplaySet struct {
 	RunID       uuid.UUID
 	SourceRunID uuid.UUID
 	ThroughSeq  int64
+	// Overridden has the seqs of the steps whose output the fork replaced.
+	Overridden []int64
 }
 
 // ReplaySet returns the replay set of r. replaying is false for a live run, and for a replay
@@ -37,6 +39,9 @@ func (r *Run) ReplaySet() (set *ReplaySet, replaying bool) {
 	if r.ReplayThroughSeq != nil {
 		set.ThroughSeq = *r.ReplayThroughSeq
 	}
+	for i := range r.Overrides {
+		set.Overridden = append(set.Overridden, r.Overrides[i].Seq)
+	}
 	return set, true
 }
 
@@ -47,6 +52,7 @@ func (r reader) ReplayHit(ctx context.Context, set *ReplaySet, c *PassCall) (Ste
 	row, err := r.q.GetReplayHit(ctx, enginesqlite.GetReplayHitParams{
 		SourceRunID: set.SourceRunID, ThroughSeq: set.ThroughSeq, Server: c.Server, Tool: c.Tool,
 		ArgsHash: &c.ArgsHash, StepName: c.StepName, Kind: string(c.Kind), RunID: set.RunID,
+		Overridden: set.Overridden,
 	})
 	if err != nil {
 		return Step{}, rowErr(err, fmt.Sprintf("recorded step %q of run %s", c.Key, set.SourceRunID))
@@ -74,7 +80,7 @@ func (r reader) ReplayCandidates(ctx context.Context, set *ReplaySet, c *PassCal
 // steps of the source from the first each time; a cursor could keep where it got to.
 func (r reader) ReplaySetLeft(ctx context.Context, set *ReplaySet) (bool, error) {
 	_, err := r.q.GetReplayStepLeft(ctx, enginesqlite.GetReplayStepLeftParams{
-		SourceRunID: set.SourceRunID, ThroughSeq: set.ThroughSeq, RunID: set.RunID,
+		SourceRunID: set.SourceRunID, ThroughSeq: set.ThroughSeq, RunID: set.RunID, Overridden: set.Overridden,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

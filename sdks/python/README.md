@@ -52,6 +52,28 @@ def answer_question(question: str) -> str:
         return answer
 ```
 
+## Durable runs
+
+`continua.run` makes the calls of `@continua.tool` functions durable. When the program dies,
+run it again with the same key: the calls that finished return their recorded results and do
+not run again.
+
+```python
+import continua
+
+
+@continua.tool
+def refund(order_id: str) -> str:
+    return payments.refund(order_id)
+
+
+with continua.run("refund-agent", key="ticket-17"):
+    refund("order-1")
+```
+
+See the [guide](https://www.continua.in/docs/sdk/python/durable-runs) and
+[`examples/durable_run.py`](examples/durable_run.py).
+
 ## Configuration
 
 `Continua.init()`, `EngineControlClient`, and `ActivityWorker` take the same three

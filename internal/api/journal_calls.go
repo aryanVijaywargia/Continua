@@ -255,6 +255,33 @@ func (s *Server) beginCall(
 	writeJSON(w, http.StatusOK, answerToAPI(&answer))
 }
 
+// ClaimCall implements ServerInterface. It holds the request until the gate of the call is
+// decided, wait_ms passes, the client goes or the server stops.
+func (s *Server) ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
+	engine, projectID, ok := s.engineV2Project(w, r)
+	if !ok {
+		return
+	}
+	var req CallClaimRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	wait, ok := gateWait(w, req.WaitMs)
+	if !ok {
+		return
+	}
+	answer, err := calls.Claim(r.Context(), engine, projectID, id, seq,
+		calls.Claimant{ClientCallID: req.ClientCallId, ExecutorID: req.ExecutorId}, wait)
+	switch {
+	case err != nil:
+		writeEngineV2Error(w, r, err)
+	case answer.Action == calls.ActionWait:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		writeJSON(w, http.StatusOK, answerToAPI(&answer))
+	}
+}
+
 // CompleteCall implements ServerInterface.
 func (s *Server) CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
 	engine, projectID, ok := s.engineV2Project(w, r)

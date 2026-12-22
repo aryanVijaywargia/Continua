@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/proc"
 	"github.com/continua-ai/continua/internal/ingest"
@@ -435,6 +436,18 @@ func TestCompletionsOnTheWire(t *testing.T) {
 		step := postOK[RunStep](t, f, runPath+"/calls/1:complete", `{"client_call_id":"c1",`+tt.body+`}`)
 		assert.Equal(t, tt.status, step.Status, tt.name)
 		assert.Equal(t, tt.errMsg, step.Error, tt.name)
+	}
+}
+
+// A new pass gets the result of a step with a name also with other arguments. The answer says so.
+// A step that differs from the source of a replay is another case: a user decided on it.
+func TestAnswerWithOtherArguments(t *testing.T) {
+	t.Parallel()
+	for _, resumed := range []bool{true, false} {
+		answer := answerToAPI(&calls.Answer{Action: calls.ActionReplay, Step: journal.Step{
+			Resumed: resumed, Diverged: true, Output: &journal.PayloadRef{},
+		}})
+		assert.Equal(t, resumed, *answer.Diverged)
 	}
 }
 

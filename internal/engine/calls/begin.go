@@ -132,9 +132,10 @@ func (b *beginning) reused() error {
 }
 
 func (b *beginning) answerHolder(ctx context.Context, st *journal.Step) (Answer, error) {
-	// A step that the call resumed keeps the occurrence that the earlier pass counted.
+	// A step that the call resumed, or took over to run it again, keeps the occurrence that the
+	// call before it counted.
 	if !equal(st.ExecutorID, &b.call.ExecutorID) || !equal(st.PassID, &b.call.PassID) ||
-		!st.Resumed && !equal(st.Occurrence, &b.call.Occurrence) {
+		!st.Resumed && st.Attempt <= 1 && !equal(st.Occurrence, &b.call.Occurrence) {
 		return Answer{}, b.reused()
 	}
 	a, err := b.answerFor(ctx, st)
@@ -230,7 +231,7 @@ func (b *beginning) atOccurrence(ctx context.Context, sameArgs bool) (a Answer, 
 		// A step that did not go upstream leaves nothing. A call that takes its gate over
 		// is #588.
 		open := st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt
-		if st.ExecutorID == nil || !b.sameCall(st) || b.sameArgs(st) != sameArgs || !open && !hasOutcome(st) {
+		if st.ExecutorID == nil || !b.sameCall(st) || b.sameArgs(st) != sameArgs || !open && !leavesOutcome(st) {
 			continue
 		}
 		if left, err := b.left(ctx, st); err != nil {
@@ -333,7 +334,7 @@ func (b *beginning) owed(ctx context.Context) (a Answer, found bool, err error) 
 		return Answer{}, false, err
 	}
 	for i := range steps {
-		if st := &steps[i]; b.sameCall(st) && b.sameArgs(st) && hasOutcome(st) {
+		if st := &steps[i]; b.sameCall(st) && b.sameArgs(st) && leavesOutcome(st) {
 			a, err := b.resume(ctx, st)
 			if a.Action == ActionReplay {
 				a.Reason = recorded
@@ -402,12 +403,24 @@ func (b *beginning) replay(ctx context.Context, st *journal.Step) (Answer, error
 // resume gives the call the outcome of a step of an earlier pass.
 func (b *beginning) resume(ctx context.Context, st *journal.Step) (Answer, error) {
 	st.Resumed, st.Diverged = true, !b.sameArgs(st)
-	if st.Diverged {
-		if err := b.tx.KeepPassCall(ctx, b.lookup, st, false); err != nil {
-			return Answer{}, err
-		}
+	if err := b.keepWhoseStep(ctx, st); err != nil {
+		return Answer{}, err
 	}
 	return b.take(ctx, st)
+}
+
+// keepWhoseStep records whether the outcome of the step goes to a call with other arguments. The
+// call with the arguments of the step ran then, so it does not run in this pass (heldUp). A claim
+// does not say which arguments its call has, so this happens before the call waits.
+func (b *beginning) keepWhoseStep(ctx context.Context, st *journal.Step) error {
+	switch {
+	case b.call.StepName == nil:
+		return nil // each call has the arguments of its step
+	case b.sameArgs(st):
+		return b.tx.DropPassCall(ctx, b.call.PassID, st, false)
+	default:
+		return b.tx.KeepPassCall(ctx, b.lookup, st, false)
+	}
 }
 
 // runAgain gives the call a read that ran when its executor died, or an idempotent write in
@@ -454,8 +467,8 @@ func (b *beginning) take(ctx context.Context, st *journal.Step) (Answer, error) 
 // run is in doubt (inDoubt), also when the executor of that one is live again: its result is
 // still not known. It fails while nobody knows whether an equal write that runs is in
 // doubt. A step with a name is equal with any arguments. It is denied too when another call
-// of the pass got its outcome, and when the pass was denied for its name: then nothing
-// tells whether a call that found no outcome with its arguments ran before.
+// of the pass got its outcome, and when the pass was denied for its name (deniedForName): then
+// nothing tells whether a call that found no outcome with its arguments ran before.
 func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error) {
 	if b.call.effect() != journal.StepEffectWrite {
 		return Answer{}, false, nil
@@ -486,17 +499,42 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 	} else if !errors.Is(err, journal.ErrNotFound) {
 		return Answer{}, false, err
 	}
-	denied, err := b.tx.StepsDenied(ctx, b.lookup)
-	if err != nil {
+	if st, err := b.deniedForName(ctx); err != nil {
 		return Answer{}, false, err
-	}
-	for i := range denied {
-		if b.sameCall(&denied[i]) {
-			a, err := b.deny(ctx, &denied[i], notToldApart)
-			return a, true, err
-		}
+	} else if st != nil {
+		a, err := b.deny(ctx, st, notToldApart)
+		return a, true, err
 	}
 	return Answer{}, false, b.leaving()
+}
+
+// deniedForName returns a step with the name of the call for which the pass was denied, while
+// the call can be one that ran before, or while a later pass could take the call for another
+// one. The call is new after the pass got the outcome of each step with the name, and when the
+// pass does not count a call that got the step of an earlier call. Then the next pass counts
+// the same, and finds the step also with other arguments.
+func (b *beginning) deniedForName(ctx context.Context) (*journal.Step, error) {
+	denied, err := b.tx.StepsDenied(ctx, b.lookup)
+	if err != nil {
+		return nil, err
+	}
+	first := slices.IndexFunc(denied, func(st journal.Step) bool { return b.sameCall(&st) })
+	if first < 0 {
+		return nil, nil
+	}
+	if each, err := b.tx.HasEachStep(ctx, b.lookup, b.call.Occurrence); !each || err != nil {
+		return &denied[first], err
+	}
+	owed, err := b.tx.StepsOwed(ctx, b.lookup)
+	if err != nil {
+		return nil, err
+	}
+	for i := range owed {
+		if st := &owed[i]; b.sameCall(st) && st.Status != journal.StepStatusAbandoned {
+			return st, nil
+		}
+	}
+	return nil, nil
 }
 
 // deny denies the call because of the step, for good: a begin that the caller sends again
@@ -515,6 +553,14 @@ func (b *beginning) sameCall(st *journal.Step) bool {
 }
 
 func (b *beginning) sameArgs(st *journal.Step) bool { return equal(st.ArgsHash, &b.call.argsHash) }
+
+// leavesOutcome reports whether another call can get the outcome of the step. A read that failed
+// leaves none: it runs again. The queries GetOldestOutcome, GetReplayHit and GetReplayStepLeft say
+// the same.
+func leavesOutcome(st *journal.Step) bool {
+	failedRead := st.Effect == journal.StepEffectRead && (st.IsError || st.Status == journal.StepStatusFailed)
+	return hasOutcome(st) && !failedRead
+}
 
 // hasOutcome reports whether the call of the step ended, with a result or an error.
 func hasOutcome(st *journal.Step) bool {
@@ -657,12 +703,26 @@ const (
 	WaitsInDoubt = mayHaveRun + "This call did not run: it waits for a decision in Continua. " + checkIt
 )
 
-// expiredReasons deny a call whose gate expired without a decision, and denies the call on
-// timeout, by the kind of the gate.
-var expiredReasons = map[journal.GateKind]string{
-	journal.GateKindApproval:   "This call did not run: nobody approved it in time.",
-	journal.GateKindDivergence: "This call did not run: it differs from the recorded run, and nobody decided in time.",
-	journal.GateKindInDoubt:    mayHaveRun + "Nobody decided in time, so this call does not run. " + checkIt,
+// expired is the reason to deny a call whose gate expired without a decision, and denies the call
+// on timeout.
+func expired(st *journal.Step, gate *journal.Gate) string {
+	switch gate.Kind {
+	case journal.GateKindApproval:
+		return "This call did not run: nobody approved it in time."
+	case journal.GateKindDivergence:
+		return "This call did not run: it differs from the recorded run, and nobody decided in time."
+	case journal.GateKindInDoubt:
+	}
+	return heldBy(st) + "Nobody decided in time, so this call does not run. " + checkIt
+}
+
+// heldBy is mayHaveRun for the write in doubt st. A step with a name also holds the calls of its
+// name that have other arguments.
+func heldBy(st *journal.Step) string {
+	if st.StepName == nil {
+		return mayHaveRun
+	}
+	return "The call " + st.StepKey + " may have run before, and its result was lost. "
 }
 
 // inDoubt answers a call that meets an equal write in doubt: it may have run, and its result
@@ -672,7 +732,8 @@ var expiredReasons = map[journal.GateKind]string{
 //     as a read does (runAgain). It keeps its idempotency key.
 //   - Any other call waits on the in_doubt gate of the step. The first call that meets the step
 //     opens the gate, and each later one waits on the same gate. A user checks the target
-//     system and decides; the claim of the decision is #589.
+//     system and decides, and the first of the calls that claims the decision takes the step
+//     (Claim). A step that ran after an approval and is in doubt again gets a new gate.
 //
 // The step stays with its call, whose late result can still settle it: that cancels the gate
 // (settleGate). The pass of a call that waits counts as denied for the step, as after a
@@ -685,7 +746,9 @@ func (b *beginning) inDoubt(ctx context.Context, st *journal.Step) (Answer, erro
 			return b.runAgain(ctx, st)
 		}
 	}
-	if st.GateID == nil {
+	if asks, err := b.asks(ctx, st); err != nil {
+		return Answer{}, err
+	} else if !asks {
 		gate, err := b.openGate(ctx, st, journal.GateKindInDoubt, nil, st.RunID)
 		if err != nil {
 			return Answer{}, err
@@ -695,10 +758,23 @@ func (b *beginning) inDoubt(ctx context.Context, st *journal.Step) (Answer, erro
 			return Answer{}, err
 		}
 	}
+	if err := b.keepWhoseStep(ctx, st); err != nil {
+		return Answer{}, err
+	}
 	if err := b.tx.DenyCall(ctx, st, b.call.ClientCallID, b.call.PassID); err != nil {
 		return Answer{}, err
 	}
 	return b.answerFor(ctx, st)
+}
+
+// asks reports whether the step in doubt has a gate for that. A gate that a claim consumed is
+// about the call before it ran.
+func (b *beginning) asks(ctx context.Context, st *journal.Step) (bool, error) {
+	if st.GateID == nil {
+		return false, nil
+	}
+	gate, err := b.tx.Gate(ctx, *st.GateID)
+	return err == nil && gate.Status != journal.GateStatusConsumed, err
 }
 
 // openGate opens a pending gate of this kind for the step, which holds it. origin is the run
@@ -706,10 +782,14 @@ func (b *beginning) inDoubt(ctx context.Context, st *journal.Step) (Answer, erro
 func (b *beginning) openGate(
 	ctx context.Context, st *journal.Step, kind journal.GateKind, candidates []int64, origin uuid.UUID,
 ) (journal.Gate, error) {
+	input := st.Input
+	if st.EffectiveInput != nil {
+		input = st.EffectiveInput // a write in doubt ran with edits, and an approval sends them again
+	}
 	return b.tx.InsertGate(ctx, &journal.Gate{
 		ProjectID: b.run.ProjectID, Kind: kind, Status: journal.GateStatusPending,
 		RunID: st.RunID, Seq: st.Seq, OriginRunID: origin, Server: st.Server,
-		Tool: st.Tool, ArgsHash: st.ArgsHash, Input: st.Input, Candidates: candidates,
+		Tool: st.Tool, ArgsHash: st.ArgsHash, Input: input, Candidates: candidates,
 		OnTimeout: journal.GateTimeoutDeny, ExpiresAt: b.tx.Now().Add(gateTimeout),
 	})
 }
@@ -730,7 +810,9 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 		}
 		return deny(st, reason), nil
 	case journal.StepStatusInDoubt:
-		if st.GateID != nil {
+		if asks, err := b.asks(ctx, st); err != nil {
+			return Answer{}, err
+		} else if asks {
 			return b.wait(ctx, st)
 		}
 		return deny(st, inDoubtReason), nil
@@ -752,7 +834,7 @@ func (b *beginning) wait(ctx context.Context, st *journal.Step) (Answer, error) 
 	}
 	gate.ExpireOnRead(b.tx.Now())
 	if gate.Status == journal.GateStatusExpired && gate.OnTimeout == journal.GateTimeoutDeny {
-		return deny(st, expiredReasons[gate.Kind]), nil
+		return deny(st, expired(st, &gate)), nil
 	}
 	return Answer{Step: *st, Action: ActionWait, Gate: &gate}, nil
 }

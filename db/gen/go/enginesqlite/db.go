@@ -42,8 +42,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countStepsInKeyRangeStmt, err = db.PrepareContext(ctx, countStepsInKeyRange); err != nil {
 		return nil, fmt.Errorf("error preparing query CountStepsInKeyRange: %w", err)
 	}
+	if q.countStepsOfNameStmt, err = db.PrepareContext(ctx, countStepsOfName); err != nil {
+		return nil, fmt.Errorf("error preparing query CountStepsOfName: %w", err)
+	}
 	if q.createRunStmt, err = db.PrepareContext(ctx, createRun); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateRun: %w", err)
+	}
+	if q.deleteDeniedCallStmt, err = db.PrepareContext(ctx, deleteDeniedCall); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteDeniedCall: %w", err)
 	}
 	if q.deletePassCallStmt, err = db.PrepareContext(ctx, deletePassCall); err != nil {
 		return nil, fmt.Errorf("error preparing query DeletePassCall: %w", err)
@@ -119,6 +125,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getRunByTraceIDStmt, err = db.PrepareContext(ctx, getRunByTraceID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetRunByTraceID: %w", err)
+	}
+	if q.getRunHolderStmt, err = db.PrepareContext(ctx, getRunHolder); err != nil {
+		return nil, fmt.Errorf("error preparing query GetRunHolder: %w", err)
 	}
 	if q.getStepStmt, err = db.PrepareContext(ctx, getStep); err != nil {
 		return nil, fmt.Errorf("error preparing query GetStep: %w", err)
@@ -269,9 +278,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing countStepsInKeyRangeStmt: %w", cerr)
 		}
 	}
+	if q.countStepsOfNameStmt != nil {
+		if cerr := q.countStepsOfNameStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countStepsOfNameStmt: %w", cerr)
+		}
+	}
 	if q.createRunStmt != nil {
 		if cerr := q.createRunStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing createRunStmt: %w", cerr)
+		}
+	}
+	if q.deleteDeniedCallStmt != nil {
+		if cerr := q.deleteDeniedCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteDeniedCallStmt: %w", cerr)
 		}
 	}
 	if q.deletePassCallStmt != nil {
@@ -397,6 +416,11 @@ func (q *Queries) Close() error {
 	if q.getRunByTraceIDStmt != nil {
 		if cerr := q.getRunByTraceIDStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getRunByTraceIDStmt: %w", cerr)
+		}
+	}
+	if q.getRunHolderStmt != nil {
+		if cerr := q.getRunHolderStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getRunHolderStmt: %w", cerr)
 		}
 	}
 	if q.getStepStmt != nil {
@@ -634,7 +658,9 @@ type Queries struct {
 	countRunStepsStmt              *sql.Stmt
 	countRunsStmt                  *sql.Stmt
 	countStepsInKeyRangeStmt       *sql.Stmt
+	countStepsOfNameStmt           *sql.Stmt
 	createRunStmt                  *sql.Stmt
+	deleteDeniedCallStmt           *sql.Stmt
 	deletePassCallStmt             *sql.Stmt
 	deleteUnreferencedPayloadsStmt *sql.Stmt
 	endRunTraceStmt                *sql.Stmt
@@ -660,6 +686,7 @@ type Queries struct {
 	getRunByProcessStmt            *sql.Stmt
 	getRunByTakenTraceStmt         *sql.Stmt
 	getRunByTraceIDStmt            *sql.Stmt
+	getRunHolderStmt               *sql.Stmt
 	getStepStmt                    *sql.Stmt
 	getStepByClientCallIDStmt      *sql.Stmt
 	getStepByKeyStmt               *sql.Stmt
@@ -710,7 +737,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countRunStepsStmt:              q.countRunStepsStmt,
 		countRunsStmt:                  q.countRunsStmt,
 		countStepsInKeyRangeStmt:       q.countStepsInKeyRangeStmt,
+		countStepsOfNameStmt:           q.countStepsOfNameStmt,
 		createRunStmt:                  q.createRunStmt,
+		deleteDeniedCallStmt:           q.deleteDeniedCallStmt,
 		deletePassCallStmt:             q.deletePassCallStmt,
 		deleteUnreferencedPayloadsStmt: q.deleteUnreferencedPayloadsStmt,
 		endRunTraceStmt:                q.endRunTraceStmt,
@@ -736,6 +765,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getRunByProcessStmt:            q.getRunByProcessStmt,
 		getRunByTakenTraceStmt:         q.getRunByTakenTraceStmt,
 		getRunByTraceIDStmt:            q.getRunByTraceIDStmt,
+		getRunHolderStmt:               q.getRunHolderStmt,
 		getStepStmt:                    q.getStepStmt,
 		getStepByClientCallIDStmt:      q.getStepByClientCallIDStmt,
 		getStepByKeyStmt:               q.getStepByKeyStmt,

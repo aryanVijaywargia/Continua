@@ -158,6 +158,7 @@
               "sdk/python/overview",
               "sdk/python/installation",
               "sdk/python/tracing",
+              "sdk/python/durable-runs",
               "sdk/python/span-events",
               "sdk/python/sessions",
               "sdk/python/batching-and-ingest-modes",

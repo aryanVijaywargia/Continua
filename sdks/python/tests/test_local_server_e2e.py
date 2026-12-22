@@ -9,13 +9,6 @@ To run it: make e2e-sqlite
 
 from __future__ import annotations
 
-import os
-import signal
-import socket
-import subprocess
-import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -24,53 +17,9 @@ import pytest
 
 from continua import Continua, span, trace
 
-CONTINUA_BIN = os.environ.get("CONTINUA_BIN", "")
+from tests.local_server import CONTINUA_BIN, free_port, running_server
 
 pytestmark = pytest.mark.skipif(not CONTINUA_BIN, reason="CONTINUA_BIN is not set")
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-@contextmanager
-def running_server(home: Path, port: int) -> Iterator[str]:
-    """Run `continua` with no subcommand, as a user does, until the block ends."""
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in {"DATABASE_URL", "HOST", "CONTINUA_AUTH_TOKEN", "LOG_LEVEL"}
-    }
-    env.update({"CONTINUA_HOME": str(home), "PORT": str(port)})
-    endpoint = f"http://127.0.0.1:{port}"
-    server = subprocess.Popen(
-        [CONTINUA_BIN],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    try:
-        deadline = time.monotonic() + 30
-        while True:
-            if server.poll() is not None:
-                pytest.fail(f"continua exited with {server.returncode}:\n{server.stdout.read()}")
-            try:
-                if httpx.get(f"{endpoint}/api/health", timeout=1.0).status_code == 200:
-                    break
-            except httpx.RequestError:
-                pass
-            if time.monotonic() > deadline:
-                pytest.fail("continua did not answer /api/health in 30 s")
-            time.sleep(0.1)
-        yield endpoint
-    finally:
-        server.send_signal(signal.SIGINT)
-        output, _ = server.communicate(timeout=30)
-    assert server.returncode == 0, output
-    assert f"Data: {home / 'continua.db'}" in output
 
 
 def stored_trace(endpoint: str, name: str) -> dict[str, Any]:

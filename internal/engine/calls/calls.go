@@ -19,7 +19,8 @@
 // gone for the supervisor. The steps of an agent that lives, or whose executor may still attach
 // again, are not touched: two agents that work in one run at the same time both run their
 // calls. The server sees a death a little late, so a write that another live agent made too
-// waits for that agent a moment (leaveWait) before it runs.
+// waits for that agent a moment (leaveWait) before it runs. Two passes of an SDK program do not
+// live at the same time: one SDK executor holds a run (holdsRun).
 //
 // A write runs at most once without a decision of a user. A write that ran when its
 // executor died may have reached the upstream, so nobody gets Execute for it again, and
@@ -278,10 +279,13 @@ func begin(
 			// In the transaction: if the attachment ends from here on, the marking finds
 			// the step that this transaction writes.
 			if engine.Liveness(c.ExecutorID) != supervisor.LivenessLive {
-				return fmt.Errorf("executor %q: %w", c.ExecutorID, ErrNotAttached)
+				return notAttached(ctx, tx, c.ExecutorID)
 			}
 			run, err := findRun(ctx, tx, prepared)
 			if err != nil {
+				return err
+			}
+			if err := holdsRun(ctx, tx, run.ID, c.ExecutorID); err != nil {
 				return err
 			}
 			if ended(&run) {
@@ -328,7 +332,8 @@ func begin(
 }
 
 // value returns the value that the caller needs: the arguments to send, or the recorded
-// result. It reads a large one after the transaction.
+// result. It reads a large one after the transaction. input is the arguments of the call when
+// the caller sent them, else nil.
 func value(
 	ctx context.Context, engine *supervisor.Supervisor, a *Answer, input *journal.PreparedPayload,
 ) (json.RawMessage, error) {
@@ -344,10 +349,10 @@ func value(
 	case ActionWait, ActionDeny:
 		return nil, nil
 	}
-	switch ref.SHA256 {
-	case "":
+	switch {
+	case ref.SHA256 == "":
 		return ref.Value, nil
-	case input.SHA256():
+	case input != nil && ref.SHA256 == input.SHA256():
 		return input.Value(), nil
 	}
 	reads, err := engine.Journal(ctx)

@@ -1381,6 +1381,12 @@ type CallBeginRequest struct {
 	// an agent makes it again, and a later pass makes the two once. In a new run the
 	// pass has no earlier call, so it starts again at 1 there too.
 	//
+	// With a `step_name`, do not count a call that got a step which the pass had before,
+	// such as the call that gets an undelivered outcome again. A later pass gets that step
+	// once. After a pass was denied for a name, or did not get an outcome of it, a new
+	// write of that name runs only when the pass has the outcome of each step of the name,
+	// and its number follows the numbers of those steps. Until then it is denied.
+	//
 	// A caller that compares arguments in its own way, such as by their text, can
 	// count other numbers than by the `args_hash` of the server. A new pass still gets
 	// each recorded result once.
@@ -1433,6 +1439,10 @@ type CallBeginRequest struct {
 type CallBeginResponse struct {
 	Action CallAction `json:"action"`
 
+	// Diverged For `replay`. True when the step has a `step_name` and ran with other arguments than
+	// this call has. A caller that sees it warns: the name can stand for two steps.
+	Diverged *bool `json:"diverged,omitempty"`
+
 	// EffectiveArgs For `execute`. The arguments to send upstream; a human may have edited them at a gate.
 	EffectiveArgs interface{} `json:"effective_args,omitempty"`
 	Gate          *Gate       `json:"gate,omitempty"`
@@ -1473,8 +1483,11 @@ type CallBeginResponse struct {
 
 // CallClaimRequest defines model for CallClaimRequest.
 type CallClaimRequest struct {
-	// ClientCallId The caller that began the step, or that adopted its gate
+	// ClientCallId The call that got `wait` for the step
 	ClientCallId string `json:"client_call_id"`
+
+	// ExecutorId The attached executor of the caller, which runs the call after an approval
+	ExecutorId string `json:"executor_id"`
 
 	// WaitMs How long to wait for a decision, in milliseconds
 	WaitMs *int `json:"wait_ms,omitempty"`
@@ -1518,8 +1531,11 @@ type CallWithdrawRequest struct {
 	ExecutorId   string `json:"executor_id"`
 }
 
-// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
+// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+// SDK run
 type ClientInfo struct {
+	// Key The key of an SDK run. An SDK sends it.
+	Key     *string `json:"key,omitempty"`
 	Name    string  `json:"name"`
 	Version *string `json:"version,omitempty"`
 }
@@ -2104,7 +2120,8 @@ type Executor struct {
 	Attached     bool    `json:"attached"`
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
-	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
+	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+	// SDK run
 	ClientInfo   *ClientInfo       `json:"client_info,omitempty"`
 	Cwd          string            `json:"cwd"`
 	ExecutorId   string            `json:"executor_id"`
@@ -2151,7 +2168,8 @@ type ExecutorRegisterRequest struct {
 	// Without a `capture_group`, the `pass_id` tells the agents apart for sure.
 	CaptureGroup *string `json:"capture_group,omitempty"`
 
-	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`
+	// ClientInfo The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+	// SDK run
 	ClientInfo *ClientInfo `json:"client_info,omitempty"`
 	Cwd        string      `json:"cwd"`
 
@@ -5196,7 +5214,7 @@ type ServerInterface interface {
 	// Abandon a call before it goes upstream
 	// (POST /v1/runs/{id}/calls/{seq}:abandon)
 	AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
-	// Wait for the decision on a call's gate and claim it (not implemented yet)
+	// Wait for the decision on a call's gate and claim it
 	// (POST /v1/runs/{id}/calls/{seq}:claim)
 	ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
 	// Record the result of a call
@@ -5724,7 +5742,7 @@ func (_ Unimplemented) AbandonCall(w http.ResponseWriter, r *http.Request, id Ru
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Wait for the decision on a call's gate and claim it (not implemented yet)
+// Wait for the decision on a call's gate and claim it
 // (POST /v1/runs/{id}/calls/{seq}:claim)
 func (_ Unimplemented) ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
 	w.WriteHeader(http.StatusNotImplemented)

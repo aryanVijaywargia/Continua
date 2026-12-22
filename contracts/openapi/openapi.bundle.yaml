@@ -1497,7 +1497,8 @@ paths:
            another pass for it any more. Rule 6 is next.
         3. A gone agent left a step with the same arguments and `occurrence`. A recorded
            result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
-           read that has neither runs again. A write that is `in_doubt` is held as in
+           read that has neither runs again. A read that failed, or whose result has
+           `is_error`, has no outcome for any rule: the call runs as a new step. A write that is `in_doubt` is held as in
            rule 6.
         4. A gone agent left an outcome for the same arguments at another `occurrence`. The
            call gets the oldest one.
@@ -1615,21 +1616,33 @@ paths:
   /v1/runs/{id}/calls/{seq}:claim:
     post:
       operationId: claimCall
-      summary: Wait for the decision on a call's gate and claim it (not implemented yet)
+      summary: Wait for the decision on a call's gate and claim it
       description: |
-        Long poll for the caller that holds the step's gate, named by `client_call_id`.
-        While the gate is `pending`, it answers `204` when `wait_ms` passes. Once the
-        gate is decided, it claims the decision in one transaction and answers as
-        beginCall does:
+        Long poll for a caller whose begin was answered with `wait`, named by its
+        `client_call_id`. While the gate is `pending`, it answers `204` when `wait_ms`
+        passes. Once the gate is decided, it claims the decision in one transaction and
+        answers as beginCall does:
 
         - `execute` for `approve` and `go_live`, and for an expired gate with
           `on_timeout: allow`. The gate becomes `consumed`, the step `running`, and the
-          caller its claimant. `effective_args` has any edits from the decision.
-        - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream.
+          caller its claimant. `effective_args` has any edits from the decision. `go_live`
+          also drops the rest of the replay set, as releaseRun does.
+        - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream, and the
+          gate becomes `consumed`.
         - `deny` for `reject`, for an expired gate with `on_timeout: deny`, for a
-          cancelled gate, and for a step whose gate a retried call adopted.
+          cancelled gate, and for a step whose gate a retried call adopted. `gate` has the
+          decision.
 
-        A repeated claim by the same caller gets the same answer.
+        The step of an `in_doubt` gate belongs to the earlier call that may have run. Every
+        call that got `wait` for it can claim the decision; the first one takes the step,
+        and runs it with the arguments that may have run. A later one gets the outcome, or
+        `deny` while there is none. When the claimant dies while the call runs, the write is
+        `in_doubt` again, and the next equal call opens a new gate: one approval runs one
+        call. After `reject` the step stays `in_doubt`, and each equal call of the run is
+        denied.
+
+        A repeated claim by the same caller gets the same answer. The executor needs its
+        attachment, as for beginCall.
       tags:
         - Calls
       parameters:
@@ -1732,9 +1745,11 @@ paths:
         the caller whose `client_call_id` got `execute` for the step from beginCall or
         claimCall. The step must be `running`, or `in_doubt` because the caller lost its
         attachment. It becomes `abandoned`, which a retry treats as not run: the same call
-        gets a new step, or what an earlier pass left for it. A `consumed` gate becomes
-        `approved` again, and a pending `in_doubt` gate of the step `cancelled`. A repeated
-        request changes nothing and returns the step. A step that the caller completed with
+        gets a new step, or what an earlier pass left for it. A pending `in_doubt` gate of
+        the step becomes `cancelled`. A write with an `attempt` over 1 becomes `in_doubt`
+        instead: this attempt did not run, but an earlier one may have. An approval is used
+        up then, and the next equal call waits on a new gate. A repeated request changes
+        nothing and returns the step. A step that the caller completed with
         `outcome_unknown` went upstream, so it stays `in_doubt` and the request gets
         `409 call_not_held`.
       tags:
@@ -1750,7 +1765,7 @@ paths:
               $ref: '#/components/schemas/CallAbandonRequest'
       responses:
         '200':
-          description: The abandoned step
+          description: The step, `abandoned` or `in_doubt`
           content:
             application/json:
               schema:
@@ -2245,6 +2260,15 @@ paths:
         CLI undo run, or an SDK process. Registering the same `executor_id` again
         updates the record, for example with `client_info` after the agent's
         `initialize`. A `run_id` that names no run gets `404`.
+
+        One executor of kind `sdk` holds a run at a time, because two passes of one program
+        would both run its writes. It takes the run when it registers with the `run_id`. That
+        gets `409` with code `run_busy` while the executor that holds the run is attached, and
+        during the start grace, when that one can still attach again: try again. Once a later
+        executor took the run, each begin, claim and registration of the earlier one gets
+        `409` with code `run_taken`. All executors of kind `sdk` of a run have the same
+        `client_info.name` and `client_info.key`: another one gets `409` with code
+        `run_has_other_key`.
 
         An `executor_id` belongs to one process for its whole life. A new process must
         not reuse the id of an earlier one: the server would take the calls of the
@@ -4535,7 +4559,8 @@ components:
         run (code `run_ended`), or a claim or abandon by a caller that does not hold the
         step. Code `executor_not_attached` means that the executor of a call holds no
         attachment, and `executor_attached` that the executor of a withdrawal still holds
-        one. Code `client_call_id_reused` means that another call has this
+        one. Codes `run_busy`, `run_taken` and `run_has_other_key` are for the executors of kind
+        `sdk`: see registerExecutor. Code `client_call_id_reused` means that another call has this
         `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
         `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
         and `run_not_armed` for bindRun. Code `invalid_policy` means that the
@@ -9321,6 +9346,12 @@ components:
             an agent makes it again, and a later pass makes the two once. In a new run the
             pass has no earlier call, so it starts again at 1 there too.
 
+            With a `step_name`, do not count a call that got a step which the pass had before,
+            such as the call that gets an undelivered outcome again. A later pass gets that step
+            once. After a pass was denied for a name, or did not get an outcome of it, a new
+            write of that name runs only when the pass has the outcome of each step of the name,
+            and its number follows the numbers of those steps. Until then it is denied.
+
             A caller that compares arguments in its own way, such as by their text, can
             count other numbers than by the `args_hash` of the server. A new pass still gets
             each recorded result once.
@@ -9408,6 +9439,11 @@ components:
         resumed:
           type: boolean
           description: For `replay`. True when the result comes from an earlier pass of this run, not from a source run.
+        diverged:
+          type: boolean
+          description: |
+            For `replay`. True when the step has a `step_name` and ran with other arguments than
+            this call has. A caller that sees it warns: the name can stand for two steps.
         truncated:
           type: boolean
           description: |
@@ -9418,7 +9454,9 @@ components:
           description: For `replay`. The recorded step.
         gate:
           $ref: '#/components/schemas/Gate'
-          description: For `wait`. The gate the call waits on. The caller polls claimCall for the decision.
+          description: |
+            For `wait`: the gate the call waits on. The caller polls claimCall for the decision.
+            For a `deny` of claimCall: the gate with the decision.
         hold_for_ms:
           type: integer
           format: int64
@@ -9436,11 +9474,16 @@ components:
       type: object
       required:
         - client_call_id
+        - executor_id
       properties:
         client_call_id:
           type: string
           minLength: 1
-          description: The caller that began the step, or that adopted its gate
+          description: The call that got `wait` for the step
+        executor_id:
+          type: string
+          minLength: 1
+          description: The attached executor of the caller, which runs the call after an approval
         wait_ms:
           type: integer
           minimum: 0
@@ -9739,7 +9782,9 @@ components:
         - ExecutorKindSdk
     ClientInfo:
       type: object
-      description: The MCP `clientInfo` that the agent sent in `initialize`
+      description: |
+        The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+        SDK run
       required:
         - name
       properties:
@@ -9747,6 +9792,9 @@ components:
           type: string
         version:
           type: string
+        key:
+          type: string
+          description: The key of an SDK run. An SDK sends it.
     ExecutorRegisterRequest:
       type: object
       required:

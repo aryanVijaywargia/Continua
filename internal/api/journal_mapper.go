@@ -204,7 +204,8 @@ func answerToAPI(a *calls.Answer) CallBeginResponse {
 		key := calls.IdempotencyKey(st)
 		out.IdempotencyKey, out.EffectiveArgs = &key, a.Value
 	case calls.ActionReplay:
-		out.Result, out.IsError, out.Resumed = a.Value, &st.IsError, &st.Resumed
+		diverged := st.Resumed && st.Diverged
+		out.Result, out.IsError, out.Resumed, out.Diverged = a.Value, &st.IsError, &st.Resumed, &diverged
 		if a.Reason != "" {
 			out.Reason = &a.Reason
 		}
@@ -220,6 +221,10 @@ func answerToAPI(a *calls.Answer) CallBeginResponse {
 		out.Gate = &gate
 	case calls.ActionDeny:
 		out.Reason = &a.Reason
+		if a.Gate != nil {
+			gate := gateToAPI(a.Gate)
+			out.Gate = &gate
+		}
 	}
 	return out
 }

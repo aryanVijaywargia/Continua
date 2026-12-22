@@ -37,7 +37,6 @@ func TestEngineV2RoutesAnswerNotImplemented(t *testing.T) {
 	run := "/v1/runs/" + uuid.NewString()
 
 	routes := []struct{ method, path, operation string }{
-		{http.MethodPost, run + "/calls/7:claim", "claimCall"},
 		{http.MethodGet, run + "/undo", "getUndoPlan"},
 		{http.MethodPost, run + "/undo", "undoRun"},
 		{http.MethodPost, run + "/undo/7:done", "markUndoDone"},
@@ -365,6 +364,9 @@ func TestEngineV2ErrorCodes(t *testing.T) {
 		{&calls.RunChangedError{}, http.StatusConflict, "run_changed"},
 		{calls.ErrOtherProject, http.StatusConflict, "run_in_other_project"},
 		{calls.ErrNotAttached, http.StatusConflict, "executor_not_attached"},
+		{calls.ErrRunBusy, http.StatusConflict, "run_busy"},
+		{calls.ErrRunTaken, http.StatusConflict, "run_taken"},
+		{calls.ErrOtherProgram, http.StatusConflict, "run_has_other_key"},
 		{calls.ErrAttached, http.StatusConflict, "executor_attached"},
 		{calls.ErrCallIDReused, http.StatusConflict, "client_call_id_reused"},
 		{calls.ErrNotHeld, http.StatusConflict, "call_not_held"},
