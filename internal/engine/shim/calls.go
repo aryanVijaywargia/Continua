@@ -183,12 +183,6 @@ func (s *shim) awaitEqual(c, first *call) {
 		case <-ctx.Done():
 		case <-s.attached.Done():
 		}
-		if c.waiting.Err() != nil {
-			// The agent cancelled this call, so the answer of first is the one that it wants.
-			s.drop(c)
-			c.stop()
-			return
-		}
 		reason := "This call did not run, because " + errAgentGone.Error() + "."
 		if s.attached.Err() == nil {
 			reason = first.denyEqual(s.cfg.FailOpen)
