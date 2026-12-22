@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding/shell"
 )
 
 // failures finds the commands that failed in several sessions: those that were not seen
@@ -96,7 +97,7 @@ func (r *run) replaces(failure *run) bool {
 func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	f := g.finding(FindingWorkedInstead, key)
 	before, after := f.split(failed)
-	if !cameBack(before) {
+	if !cameBack(before) || g.wasRefused(before) {
 		return Finding{}, false
 	}
 	worked := map[string][]*run{}
@@ -121,6 +122,9 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	elsewhere, others := g.elsewhere(sessionsOf(failed), &f)
 	best, bestSessions := "", 0
 	for _, command := range sortedKeys(worked) {
+		if g.wasRefused(worked[command]) {
+			continue
+		}
 		sessions := len(inSessions[command])
 		more := sessions*places >= moreCommon*usual[command]*failedSessions &&
 			sessions*others >= moreCommon*elsewhere[command]*failedSessions
@@ -155,6 +159,15 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	}
 	g.sinceChange(&f, chances, after)
 	return f, true
+}
+
+// wasRefused reports whether one of these commands was refused in any session of the project. Then
+// neither it nor another one in its place is good advice.
+func (g *group) wasRefused(runs []*run) bool {
+	return slices.ContainsFunc(runs, func(r *run) bool {
+		line := shell.Parse(r.text)
+		return slices.ContainsFunc(g.project.refused, line.SharesWork)
+	})
 }
 
 // elsewhere counts, before the change, in how many of the sessions without the failure each

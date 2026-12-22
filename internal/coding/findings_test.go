@@ -765,3 +765,15 @@ func TestFindings_AreKept(t *testing.T) {
 	_, kept, _ = db.found.get(settings)
 	assert.False(t, kept, "a search that began before a write must not be kept")
 }
+
+// A refusal days later says that neither command is to run without the user.
+func TestFindings_NoWorkedInsteadAfterALaterRefusal(t *testing.T) {
+	const worked = "pnpm --filter web check"
+	for _, refused := range []string{"pnpm run test:web", worked, "cd web && " + worked} {
+		db := openTestDB(t)
+		storeAll(t, db, append(quietDays(),
+			failThen(9, missingScript, agentlog.Failed, worked), failThen(8, missingScript, agentlog.Failed, worked),
+			failThen(7, missingScript, agentlog.Failed, worked), day(3, "y").sh(refused, "", agentlog.Denied))...)
+		assert.Empty(t, findingsOf(t, db, FindingWorkedInstead), refused)
+	}
+}
