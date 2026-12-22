@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -336,39 +338,72 @@ func TestReader_MoreWaysToUseASkill(t *testing.T) {
 // The agent writes a prompt with two skills as two, and it is one request.
 func TestReader_TwoSkillsAreOneRequest(t *testing.T) {
 	t.Parallel()
-	lines := func(second int, ids ...string) []string {
-		typed := func(n int, skill, id string) string {
-			return user(n, "<command-name>/"+skill+"</command-name>\n<command-args>now</command-args>", `"promptId":"`+id+`",`)
-		}
-		text := func(n int) string { return user(n, "Base directory for this skill: /s\n\nText.", `"isMeta":true,`) }
-		all := []string{typed(1, "tidy", ids[0]), text(2), typed(3, "notes", ids[1]), text(4), says(5, "Done.")}
-		all[2] = strings.Replace(all[2], "09:03:00", fmt.Sprintf("09:01:%02d", second), 1)
-		return all
+	typed := func(n int, skill, id string) string {
+		return user(n, "<command-name>/"+skill+"</command-name>\n<command-args>now</command-args>", `"promptId":"`+id+`",`)
 	}
+	at := func(l, clock string) string { return regexp.MustCompile(`09:\d\d:\d\d`).ReplaceAllString(l, clock) }
+	text := func(n int) string { return user(n, "Base directory for this skill: /s\n\nText.", `"isMeta":true,`) }
 	for name, test := range map[string]struct {
-		lines []string
-		want  []string
+		between  []string
+		second   string
+		after    []string
+		requests int
 	}{
-		"the same prompt":     {lines(30, "p", "p"), []string{"/tidy now", "\n/notes now"}},
-		"another prompt":      {lines(0, "p", "q"), []string{"/tidy now", "/notes now"}},
-		"no id, at once":      {lines(1, "", ""), []string{"/tidy now", "\n/notes now"}},
-		"no id, a later time": {lines(9, "", ""), []string{"/tidy now", "/notes now"}},
+		"the same prompt":     {nil, at(typed(4, "notes", "p"), "09:01:30"), []string{text(5)}, 1},
+		"another prompt":      {nil, at(typed(4, "notes", "q"), "09:01:00"), []string{text(5)}, 2},
+		"no id, at once":      {nil, at(typed(4, "notes", ""), "09:01:01"), []string{text(5)}, 1},
+		"no id, a later time": {nil, at(typed(4, "notes", ""), "09:01:09"), []string{text(5)}, 2},
+		"much later":          {nil, at(typed(4, "notes", "p"), "09:30:00"), []string{text(5)}, 2},
+		"interrupted":         {[]string{user(3, "[Request interrupted by user]", "")}, at(typed(4, "notes", "p"), "09:01:30"), []string{text(5)}, 2},
+		"a local command":     {nil, at(typed(4, "cost", "p"), "09:01:30"), []string{user(5, "<local-command-stdout>$1</local-command-stdout>", "")}, 1},
+		"written again":       {nil, at(typed(4, "notes", "p"), "09:01:30"), []string{text(5), at(typed(4, "notes", "p"), "09:01:30")}, 1},
 	} {
-		saved, texts, numbers := "", []string(nil), map[int]bool{}
-		for _, l := range test.lines {
-			r, err := newReader(mainFile, saved, nothingStored{})
-			require.NoError(t, err)
-			r.Line([]byte(l))
-			var batch *agentlog.Batch
-			batch, saved, err = r.Batch()
-			require.NoError(t, err)
-			texts = append(texts, textsOf(batch, agentlog.Prompt)...)
-			for i := range batch.Requests {
-				numbers[batch.Requests[i].Number] = true
+		lines := append([]string{typed(1, "tidy", "p"), text(2)}, test.between...)
+		lines = append(append(lines, test.second), test.after...)
+		if name == "no id, at once" || name == "no id, a later time" {
+			lines[0] = typed(1, "tidy", "")
+		}
+		if name == "written again" { // After more records than the state keeps.
+			for i := range recentRecords + 1 {
+				lines = slices.Insert(lines, 4, strings.Replace(line(5, "system", `"subtype":"x"`), `"u5"`, fmt.Sprintf(`"x%d"`, i), 1))
 			}
 		}
-		assert.Equal(t, test.want, texts, name)
-		assert.Len(t, numbers, map[bool]int{true: 1, false: 2}[strings.HasPrefix(test.want[1], "\n")], name)
+		lines = append(lines, says(6, "Done."))
+		for _, byLine := range []bool{false, true} {
+			parts := [][]string{lines}
+			if byLine {
+				parts = nil
+				for _, l := range lines {
+					parts = append(parts, []string{l})
+				}
+			}
+			saved, numbers, answered, used := "", map[int]bool{}, 0, []string(nil)
+			for _, part := range parts {
+				r, err := newReader(mainFile, saved, nothingStored{})
+				require.NoError(t, err)
+				for _, l := range part {
+					r.Line([]byte(l))
+				}
+				var batch *agentlog.Batch
+				batch, saved, err = r.Batch()
+				require.NoError(t, err)
+				for i := range batch.Requests {
+					numbers[batch.Requests[i].Number] = true
+				}
+				for _, number := range batch.Dropped {
+					delete(numbers, number)
+				}
+				for i := range batch.Steps {
+					answered = batch.Steps[i].Request
+				}
+				for _, invoked := range batch.Invoked {
+					used = append(used, invoked.Skill)
+				}
+			}
+			assert.Len(t, numbers, test.requests, "%s, line by line: %t", name, byLine)
+			assert.Equal(t, test.requests, answered, "%s, line by line: %t", name, byLine)
+			assert.Len(t, used, 1, "%s, line by line: %t", name, byLine)
+		}
 	}
 }
 

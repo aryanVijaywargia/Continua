@@ -50,6 +50,8 @@ type state struct {
 	Skill string `json:"skill,omitempty"`
 	// Expanded is true when the text of that skill came, so that the model has it.
 	Expanded bool `json:"expanded,omitempty"`
+	// Joined has the ids of the other prompts that are in the current request.
+	Joined []string `json:"joined,omitempty"`
 	// Read has the call that first read the file of a skill, by the skill. It is empty for one
 	// that the session started in another way, or whose file it changed.
 	Read map[string]string `json:"read,omitempty"`
@@ -262,6 +264,9 @@ func (r *reader) user(rec *record, at time.Time) {
 		r.dropCommand()
 		return
 	}
+	if strings.HasPrefix(text, interruption) {
+		r.unanswered(at)
+	}
 	for _, prefix := range notPrompts {
 		if strings.HasPrefix(text, prefix) {
 			return
@@ -272,9 +277,11 @@ func (r *reader) user(rec *record, at time.Time) {
 	}
 }
 
+const interruption = "[Request interrupted by user"
+
 // notPrompts are the starts of the texts that the agent writes in the name of the user.
 var notPrompts = []string{
-	"[Request interrupted by user", "<task-notification>", "<local-command-caveat>",
+	interruption, "<task-notification>", "<local-command-caveat>",
 	"<bash-input>", "<bash-stdout>", "<bash-stderr>",
 }
 
@@ -313,17 +320,14 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 		r.Unknown(agentlog.MissingField, "uuid")
 		return
 	}
-	if r.HasRequest(rec.UUID) || r.Err != nil {
+	if r.HasRequest(rec.UUID) || slices.Contains(r.state.Joined, rec.UUID) || r.Err != nil {
 		return
 	}
 	next := &build.Request{Changed: true}
-	if r.state.Expanded { // The model did not answer in between.
-		r.invoked(r.state.Skill, at)
-	}
 	name, isCommand := between(text, "<command-name>", "</command-name>")
 	isCommand = isCommand && strings.HasPrefix(text, "<command-")
 	goesOn := isCommand && r.goesOn(rec, at)
-	r.typed, r.state.Skill, r.state.Expanded = "", "", false
+	r.unanswered(at)
 	if isCommand {
 		args, _ := between(text, "<command-args>", "</command-args>")
 		text, next.Command = strings.TrimSpace(name+" "+args), true
@@ -332,10 +336,12 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 		}
 	}
 	if goesOn {
-		r.AddText(agentlog.Prompt, int64(r.state.Request.Number), at, "\n"+text)
+		r.state.Joined = append(r.state.Joined, rec.UUID)
+		r.AddText(agentlog.Prompt, int64(r.state.Request.Number), at, text)
 		return
 	}
 	r.EndRequest()
+	r.state.Joined = nil
 	next.Request = agentlog.Request{
 		Number: 1, RecordID: rec.UUID, PromptID: rec.PromptID, Typed: !r.subagent && isTyped(rec),
 		CopyKey: rec.copyKey(), Start: at, End: at,
@@ -354,6 +360,17 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 	r.title(fromPrompt, text)
 }
 
+// unanswered ends a prompt that got no answer. A skill that it started is still in use.
+func (r *reader) unanswered(at time.Time) {
+	if r.state.Expanded {
+		r.invoked(r.state.Skill, at)
+	}
+	r.typed, r.state.Skill, r.state.Expanded = "", "", false
+}
+
+// joinWithin is how long the agent can take to load the skills of one prompt.
+const joinWithin = time.Minute
+
 // goesOn reports whether a command is in the same prompt as the skill before it: the agent writes
 // "/tidy /notes" as two prompts, each with the text of its skill.
 func (r *reader) goesOn(rec *record, at time.Time) bool {
@@ -362,7 +379,7 @@ func (r *reader) goesOn(rec *record, at time.Time) bool {
 		return false
 	}
 	if rec.PromptID != "" && current.PromptID != "" {
-		return rec.PromptID == current.PromptID
+		return rec.PromptID == current.PromptID && at.Sub(current.Start) <= joinWithin
 	}
 	return at.Sub(current.Start) <= time.Second
 }
@@ -388,7 +405,7 @@ func between(text, start, end string) (string, bool) {
 // printed something, and the model never saw it.
 func (r *reader) dropCommand() {
 	current := r.state.Request
-	if current == nil || !current.Command || current.FirstSeq != 0 {
+	if current == nil || !current.Command || current.FirstSeq != 0 || len(r.state.Joined) > 0 {
 		return
 	}
 	number := int64(current.Number)
@@ -662,7 +679,7 @@ func (r *reader) ran(s *build.Step, output *string) {
 // markOf says what the log says about a call with a result.
 func markOf(rec *record, isError, interrupted bool, output string) agentlog.Mark {
 	switch {
-	case rec.ToolDenialKind == "interrupted", strings.HasPrefix(output, "[Request interrupted by user"):
+	case rec.ToolDenialKind == "interrupted", strings.HasPrefix(output, interruption):
 		return agentlog.Interrupted
 	// The agent gives such a call the same kind as one that a rule of the user refused.
 	case isError && strings.HasPrefix(output, "PreToolUse:") && strings.Contains(output, "hook error"):
