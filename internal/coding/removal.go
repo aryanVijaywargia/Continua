@@ -75,19 +75,37 @@ func (db *DB) Deleted(ctx context.Context) (Deleted, error) {
 // Has reports whether a file belongs to what the user deleted.
 func (d Deleted) Has(source *agentlog.Source) bool {
 	_, isOfDeleted := d[source.MainKey]
-	return isOfDeleted || d[source.Key] || slices.ContainsFunc(source.Parents, func(parent string) bool { return d[parent] })
+	return isOfDeleted || d.hasThread(source)
+}
+
+// hasThread reports whether the user deleted the file itself, or one that it is below.
+func (d Deleted) hasThread(source *agentlog.Source) bool {
+	return d[source.Key] || d[source.MainKey] || slices.ContainsFunc(source.Parents, func(parent string) bool { return d[parent] })
 }
 
 // rememberDeleted adds the files that are left out because of their session or a parent: later
 // the history can say that they belong to another session. What is stored of them goes, because
 // the history can say only after the import of a file which subagent it is from.
-func (db *DB) rememberDeleted(ctx context.Context, keys []string) error {
-	if len(keys) == 0 {
+//
+// A main file that was not there is no parent that the user deleted. When it goes away again,
+// its subagents seem to be of the deleted session, so one that is stored in another session
+// stays.
+func (db *DB) rememberDeleted(ctx context.Context, deleted Deleted, files []agentlog.Source) error {
+	if len(files) == 0 {
 		return nil
 	}
 	err := db.write(ctx, func(q *codingsqlite.Queries) error {
 		now := time.Now().UnixMicro()
-		for _, key := range keys {
+		for i := range files {
+			key := files[i].Key
+			if !deleted.hasThread(&files[i]) {
+				main, err := q.GetMainKeyOfFile(ctx, key)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				} else if err == nil && main != files[i].MainKey {
+					continue
+				}
+			}
 			if err := q.RememberDeletedFile(ctx, codingsqlite.RememberDeletedFileParams{MainKey: key, DeletedAt: now}); err != nil {
 				return err
 			}

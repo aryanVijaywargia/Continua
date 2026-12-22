@@ -104,6 +104,23 @@ type pipeline struct {
 	parts []span
 	// any is true when a failure of any part is that of the pipeline.
 	any bool
+	// others are the commands that can have the result instead, as in the other branches of an
+	// `if`.
+	others []span
+}
+
+// result returns the commands that $? can be from.
+func (l pipeline) result() []span {
+	if l.any || len(l.parts) == 0 {
+		return slices.Concat(l.parts, l.others)
+	}
+	return slices.Concat(l.parts[len(l.parts)-1:], l.others)
+}
+
+// or returns the result of a line that runs one of the two.
+func (l pipeline) or(other pipeline) pipeline {
+	l.others = slices.Concat(l.others, other.parts, other.others)
+	return l
 }
 
 // place is where a statement is in its line.
@@ -182,9 +199,12 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 	case *syntax.BinaryCmd:
 		p.binary(cmd, at, set)
 	case *syntax.Subshell:
-		inner, codes := *set, maps.Clone(p.codes)
+		inner, codes, first := *set, maps.Clone(p.codes), len(p.commands)
 		p.statements(cmd.Stmts, at, &inner)
 		p.codes = codes
+		if inner.errexit || slices.ContainsFunc(p.commands[first:], func(c Command) bool { return c.Program == "exit" }) {
+			p.last = pipeline{parts: []span{{first, len(p.commands)}}} // Any command can end it.
+		}
 	case *syntax.Block:
 		p.statements(cmd.Stmts, at, set)
 	case *syntax.TimeClause:
@@ -201,9 +221,15 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 		at.repeats = true
 		p.statements(cmd.Do, at, set)
 	case *syntax.CaseClause:
+		before, last := p.last, pipeline{}
 		for _, item := range cmd.Items {
+			p.last = before
 			p.statements(item.Stmts, at, set)
+			if len(item.Stmts) > 0 {
+				last = p.last.or(last)
+			}
 		}
+		p.last = last
 	}
 	// The body of a function runs somewhere else, and the other clauses run no program.
 }
@@ -229,13 +255,17 @@ func (p *parser) binary(cmd *syntax.BinaryCmd, at place, set *options) {
 			parts = p.last.parts
 		}
 		p.statement(cmd.Y, right, set)
-		p.last = pipeline{append(parts, span{middle, len(p.commands)}), set.pipefail}
+		p.last = pipeline{parts: append(parts, span{middle, len(p.commands)}), any: set.pipefail}
 		p.codes = codes
 		return
 	}
 	p.statement(cmd.X, left, set)
+	x := p.last
 	right.after = p.when(at, first, (cmd.Op == syntax.OrStmt) != cmd.X.Negated)
 	p.statement(cmd.Y, right, set)
+	if cmd.Op == syntax.AndStmt { // After a failure of the left side, the right one does not run.
+		p.last = p.last.or(x)
+	}
 }
 
 // when adds to the conditions of a place that the commands since first have failed, or not.
@@ -253,9 +283,12 @@ func (p *parser) splitPipeline(at place) (left, right int) {
 }
 
 func (p *parser) branches(cmd *syntax.IfClause, at place, set *options) {
+	last := pipeline{}
+	defer func() { p.last = last }()
 	for clause := cmd; clause != nil; clause = clause.Else {
 		if len(clause.Cond) == 0 { // The last else.
 			p.statements(clause.Then, at, set)
+			last = p.last.or(last)
 			return
 		}
 		first, negated := len(p.commands), clause.Cond[len(clause.Cond)-1].Negated
@@ -263,7 +296,9 @@ func (p *parser) branches(cmd *syntax.IfClause, at place, set *options) {
 		then := at
 		then.after = p.when(at, first, negated)
 		at.after = p.when(at, first, !negated)
+		condition := p.last
 		p.statements(clause.Then, then, set)
+		last, p.last = p.last.or(last), condition
 	}
 }
 
@@ -287,20 +322,17 @@ func (p *parser) resultOf(code string) []span {
 		if name[1] != "?" {
 			return p.codes[name[1]]
 		}
-		if p.last.any || len(parts) == 0 {
-			return parts
-		}
-		return parts[len(parts)-1:]
+		return p.last.result()
 	case name[1] == "pipestatus": // That of zsh, which counts from 1.
 		index--
 	}
 	if name[2] != "" && err != nil || name[2] == "" && index < 0 {
-		return parts // All of them, or one that only the shell knows.
+		return slices.Concat(parts, p.last.others) // All of them, or one that only the shell knows.
 	}
 	if index < 0 || index >= len(parts) {
-		return nil
+		return p.last.others
 	}
-	return parts[index : index+1]
+	return slices.Concat(parts[index:index+1], p.last.others)
 }
 
 func (p *parser) assign(variables []*syntax.Assign) {
