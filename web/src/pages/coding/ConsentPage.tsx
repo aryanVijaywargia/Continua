@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { Lock } from 'lucide-react';
 import type { CodingAgentId, CodingStatus } from '../../api/coding';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { formatBytes } from '../../utils/format';
-import { Action, PageTitle } from './kit';
+import { Action, Card, PageTitle } from './kit';
 import { useGiveConsent } from './queries';
+import { ONE_CARD_PAGE, Problem } from './Row';
 import { AGENT_NAMES, plural } from './words';
 
 /** The first visit. Continua counts the history files here, but opens none before the click. */
@@ -24,83 +26,98 @@ export function ConsentPage({ status }: { status: CodingStatus }) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[760px] px-4 pb-16 pt-10 md:px-8 md:pt-16">
-      <PageTitle>See what your coding agents did</PageTitle>
-      <p className="m-0 mt-3 max-w-[58ch] text-[17px] leading-[1.5] text-fg-2">
-        What they worked on, what went wrong without a warning, and what it cost. Continua reads the
-        history that your agents already keep on this computer.
-      </p>
-
-      {found.length === 0 ? (
-        <p className="mt-8 leading-[1.5] text-fg-2">
-          No sessions yet. Continua looked for the folders of {listOfAgents} and found none. Work
-          with one of them once, and open this page again.
+    <div className={ONE_CARD_PAGE}>
+      <Card className="!p-4 md:!p-6">
+        <PageTitle>See what your coding agents did</PageTitle>
+        <p className="m-0 mt-1.5 text-fg-2">
+          What they worked on, what went wrong without a warning, and what it cost. Continua reads
+          the history that your agents already keep on this computer.
         </p>
-      ) : (
-        <fieldset className="mt-9 border-0 p-0">
-          <legend className="p-0 text-xs font-bold uppercase tracking-[0.06em] text-fg-3">
-            Found on this computer
-          </legend>
-          <div className="mt-2 border-t border-line-strong">
+
+        {found.length === 0 ? (
+          <p className="m-0 mt-5 border-t border-line pt-4 text-fg-2">
+            No sessions yet. Continua looked for the folders of {listOfAgents} and found none. Work
+            with one of them once, and open this page again.
+          </p>
+        ) : (
+          <fieldset className="m-0 mt-5 min-w-0 border-0 p-0">
+            <legend className="mb-1 p-0 text-xs font-medium text-fg-3">
+              Found on this computer
+            </legend>
             {found.map((source) => (
-              <label
+              <Choice
                 key={source.agent}
-                className="flex cursor-pointer flex-wrap items-baseline gap-x-3 border-b border-line py-3 hover:bg-soft"
+                checked={chosen.has(source.agent)}
+                onChange={() => toggle(source.agent)}
+                title={AGENT_NAMES[source.agent]}
+                end={`${plural(source.files, 'file')}, ${formatBytes(source.bytes)}`}
               >
-                <input
-                  type="checkbox"
-                  checked={chosen.has(source.agent)}
-                  onChange={() => toggle(source.agent)}
-                  className="h-4 w-4 translate-y-0.5 accent-[var(--accent)]"
-                />
-                <span className="w-32 font-bold text-fg">{AGENT_NAMES[source.agent]}</span>
-                <span className="text-[13px] text-fg-2">
-                  {plural(source.files, 'file')}, {formatBytes(source.bytes)}
-                </span>
-                <span className="ml-auto font-mono text-[12.5px] text-fg-3">{source.folder}</span>
+                <span className="block break-all font-mono">{source.folder}</span>
                 {source.deletes_after_days ? (
-                  <span className="basis-full pl-7 pt-1 text-[13px] text-fg-2">
+                  <span className="block">
                     {AGENT_NAMES[source.agent]} deletes its own history after{' '}
                     {source.deletes_after_days} days by default. Continua keeps a copy.
                   </span>
                 ) : null}
-              </label>
+              </Choice>
             ))}
-          </div>
-        </fieldset>
-      )}
+          </fieldset>
+        )}
 
-      <label className="mt-6 flex max-w-[58ch] cursor-pointer items-start gap-3 text-[13px] leading-5 text-fg-2">
-        <input
-          type="checkbox"
-          checked={hideText}
-          onChange={(event) => setHideText(event.target.checked)}
-          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
-        />
-        <span>
-          <span className="font-bold text-fg">Store no text.</span> Keep only numbers, times and
-          names of tools, without prompts, commands and results.
-        </span>
-      </label>
+        <div className="mt-3 border-t border-line-strong pt-1.5">
+          <Choice checked={hideText} onChange={() => setHideText(!hideText)} title="Store no text">
+            Keep only numbers, times and names of tools, without prompts, commands and results.
+          </Choice>
+        </div>
 
-      <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2">
         <Action
           main
+          className="mt-3 w-full !min-h-[40px] !text-[13px]"
           disabled={chosen.size === 0}
           busy={consent.isPending}
           onClick={() => consent.mutate({ agents: [...chosen], hide_text: hideText })}
         >
           Read my sessions
         </Action>
-        <span className="text-[13px] text-fg-3">
+        {consent.isError ? <Problem>{consent.error.message}</Problem> : null}
+        <p className="m-0 mt-3 flex items-center justify-center gap-1.5 text-xs text-fg-3">
+          <Lock aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
           The copy stays on this computer. You can delete it at any time.
-        </span>
-      </div>
-      {consent.isError ? (
-        <p role="alert" className="mt-3 text-[13px] text-err">
-          {consent.error.message}
         </p>
-      ) : null}
+      </Card>
     </div>
+  );
+}
+
+function Choice({
+  checked,
+  children,
+  end,
+  onChange,
+  title,
+}: {
+  checked: boolean;
+  children: ReactNode;
+  /** At the end of the line of the title. */
+  end?: string;
+  onChange: () => void;
+  title: string;
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 border-line py-2.5 [&+&]:border-t">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={onChange}
+        className="m-0 mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--block)]"
+      />
+      <span className="min-w-0 flex-1 text-xs leading-[1.5] text-fg-3">
+        <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <span className="text-[13px] font-medium text-fg">{title}</span>
+          {end ? <span className="text-fg-2">{end}</span> : null}
+        </span>
+        {children}
+      </span>
+    </label>
   );
 }

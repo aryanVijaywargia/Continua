@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Dialog } from '../../components/ui/Dialog';
-import { Action, SECOND_ACTION } from './kit';
+import { Action, HERO, SECOND_ACTION } from './kit';
 
 /** Asks once more before a step that cannot be undone. */
 export function ConfirmDialog({
@@ -26,12 +26,12 @@ export function ConfirmDialog({
       onClose={onClose}
       closeOnBackdrop
       overlayClassName="app-overlay-enter fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4"
-      className="logbook w-full max-w-md rounded-[12px] border border-line-strong !bg-raised p-6"
+      className="logbook w-full max-w-md rounded-[10px] border border-line-strong !bg-raised p-5"
     >
-      <h2 className="m-0 text-lg font-bold text-fg">{title}</h2>
+      <h2 className={HERO}>{title}</h2>
       <div className="mt-2 leading-[1.5] text-fg-2">{children}</div>
       {error ? (
-        <p role="alert" className="mt-3 text-[13px] text-err">
+        <p role="alert" className="m-0 mt-3 text-xs text-err">
           {error.message}
         </p>
       ) : null}

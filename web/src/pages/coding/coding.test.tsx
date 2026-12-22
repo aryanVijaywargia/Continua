@@ -1300,6 +1300,16 @@ describe('the other pages', () => {
     expect(screen.queryByRole('group', { name: 'Period' })).not.toBeInTheDocument();
   });
 
+  it('copies the command, and each question by itself', async () => {
+    const { user } = open(PATHS.connect);
+    await user.click(await screen.findByRole('button', { name: 'Copy the command' }));
+    expect(await navigator.clipboard.readText()).toMatch(/^claude mcp add .* --tools coding/);
+    await user.click(
+      screen.getByRole('button', { name: 'Copy “How did we solve this error before?”' })
+    );
+    expect(await navigator.clipboard.readText()).toBe('How did we solve this error before?');
+  });
+
   it('says which agents Continua reads already', async () => {
     const api = createSampleApi();
     await api.giveConsent({ agents: ['claude_code'] });
@@ -1328,6 +1338,18 @@ describe('the other pages', () => {
     const gemini = name.parentElement!.parentElement!.parentElement!;
     expect(gemini).toHaveTextContent('0.31.0 not checked yet');
     expect(gemini).toHaveTextContent('plan_update ×41');
+    // Only the agent with a warning starts open.
+    expect(within(agents).getByText(/marked “numbers not checked”/)).toBeVisible();
+    expect(within(agents).getByText(/1 broken line left out/)).not.toBeVisible();
+  });
+
+  it('says so when the projects do not come, and shows the other settings', async () => {
+    const api = createSampleApi();
+    vi.spyOn(api, 'listSessions').mockRejectedValue(new Error('locked'));
+    open('/agents/settings', api);
+    const projects = await screen.findByRole('region', { name: 'Projects' });
+    expect(await within(projects).findByRole('alert')).toHaveTextContent('locked');
+    expect(screen.getByRole('button', { name: 'Delete all sessions' })).toBeInTheDocument();
   });
 
   it('deletes the text only after a second question, and then shows none', async () => {

@@ -9,8 +9,20 @@ import { useElementHeight } from '../../../hooks/useElementWidth';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { BarPlaceContext } from '../barPlace';
 import { ConsentPage } from '../ConsentPage';
-import { Code, LoadError, MAIN_ACTION, PAGE, PageTitle, STACK, Waiting } from '../kit';
+import {
+  Bar,
+  Card,
+  Code,
+  LoadError,
+  MAIN_ACTION,
+  PAGE,
+  PageTitle,
+  QUIET_ACTION,
+  STACK,
+  Waiting,
+} from '../kit';
 import { LIST_POLL_MS, useCodingFacets, useCodingStatus, useRefreshCoding } from '../queries';
+import { ONE_CARD_PAGE } from '../Row';
 import { CameFromContext, CodingViewContext, useCodingViewState, type CodingView } from '../view';
 import { PATHS, plural, whenInSentence } from '../words';
 import { SideMenu } from './SideMenu';
@@ -54,7 +66,7 @@ export function CodingFrame() {
       <header className="flex h-[53px] items-center gap-3 border-b border-line bg-rail px-3 md:px-6">
         <Brand />
         <span className="flex-1" />
-        <Link to="/traces" className="text-xs font-medium text-fg-2 hover:text-fg">
+        <Link to="/traces" className={QUIET_ACTION}>
           Traces and engine
         </Link>
         <ThemeMenu />
@@ -62,20 +74,25 @@ export function CodingFrame() {
       <main>
         {status?.state === 'consent_needed' ? (
           <ConsentPage status={status} />
-        ) : status ? (
-          <div className={PAGE}>
-            <PageTitle lead={status.message}>
-              {status.state === 'failed' ? 'Coding agents could not open' : 'Not available here'}
-            </PageTitle>
-          </div>
         ) : (
-          <div className={PAGE}>
-            <LoadError
-              title="Could not load the coding agents."
-              error={statusQuery.error}
-              onRetry={() => void statusQuery.refetch()}
-              retrying={statusQuery.isFetching}
-            />
+          <div className={ONE_CARD_PAGE}>
+            {status ? (
+              <Card className="!p-4 md:!p-6">
+                <PageTitle>
+                  {status.state === 'failed'
+                    ? 'Coding agents could not open'
+                    : 'Not available here'}
+                </PageTitle>
+                <p className="m-0 mt-1.5 text-fg-2 [overflow-wrap:anywhere]">{status.message}</p>
+              </Card>
+            ) : (
+              <LoadError
+                title="Could not load the coding agents."
+                error={statusQuery.error}
+                onRetry={() => void statusQuery.refetch()}
+                retrying={statusQuery.isFetching}
+              />
+            )}
           </div>
         )}
       </main>
@@ -227,16 +244,14 @@ function Brand() {
 function ImportStrip({ progress }: { progress: NonNullable<CodingStatus['import']> }) {
   const share = progress.files_total === 0 ? 0 : progress.files_done / progress.files_total;
   return (
-    <div className="relative border-b border-line px-3 py-2 text-xs text-fg-2 md:px-6">
-      <span role="status">
-        Reading your sessions: {progress.files_done} of {plural(progress.files_total, 'file')}. You
-        can use the pages while this runs.
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-xs text-fg-3 md:px-6">
+      <span role="status" className="text-fg-2">
+        Reading your sessions: {progress.files_done} of {plural(progress.files_total, 'file')}
       </span>
-      <span
-        aria-hidden="true"
-        className="absolute inset-x-0 bottom-[-1px] h-0.5 origin-left bg-accent transition-transform duration-300"
-        style={{ transform: `scaleX(${share})` }}
-      />
+      <span className="w-[120px]">
+        <Bar share={share} />
+      </span>
+      You can use the pages while this runs.
     </div>
   );
 }

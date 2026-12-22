@@ -4,8 +4,8 @@ import { formatBytes } from '../../../utils/format';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { SECOND_ACTION, Segmented } from '../kit';
 import { isShorter, useDeleteCodingData, useUpdateCodingSettings } from '../queries';
+import { Group, Problem, Row } from '../Row';
 import { plural } from '../words';
-import { Group, Row } from './Row';
 
 const KEEP_CHOICES = [
   { value: '30', label: '30 days' },
@@ -34,7 +34,7 @@ export function StoredText({ status }: { status: CodingStatus }) {
   return (
     <Group
       title="What Continua keeps"
-      lead={`${plural(status.import?.sessions ?? 0, 'session')}, ${formatBytes(status.stored_bytes)}, in a file of its own on this computer.`}
+      note={`${plural(status.import?.sessions ?? 0, 'session')}, ${formatBytes(status.stored_bytes)}, in a file of its own on this computer`}
     >
       <Row
         title="Keep text for"
@@ -81,11 +81,7 @@ export function StoredText({ status }: { status: CodingStatus }) {
           Delete all sessions
         </button>
       </Row>
-      {update.isError ? (
-        <p role="alert" className="mt-3 text-[13px] text-err">
-          {update.error.message}
-        </p>
-      ) : null}
+      {update.isError ? <Problem>{update.error.message}</Problem> : null}
       {asking === 'hide' ? (
         <ConfirmDialog
           title="Delete the text of all sessions?"
