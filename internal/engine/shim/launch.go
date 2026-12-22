@@ -59,6 +59,8 @@ var ErrRunGiven = errors.New(RunIDVariable + " is set. `continua run` starts a n
 //
 // A continua that is not there does not stop the command. Then the run is not recorded, and
 // Stderr says so.
+//
+// The signals stay caught after Launch, so the program must end then.
 func Launch(cfg *LaunchConfig) (exitCode int, err error) {
 	if id := os.Getenv(RunIDVariable); id != "" && id != os.Getenv(launchedVariable) {
 		return 0, ErrRunGiven
@@ -74,7 +76,8 @@ func Launch(cfg *LaunchConfig) (exitCode int, err error) {
 			signal.Notify(signals, sig)
 		}
 	}
-	defer signal.Stop(signals)
+	// Nothing stops this: the process ends after Launch, and a Ctrl-C until then would end it by
+	// the signal, so the exit code of the command would be lost.
 	l := &launch{cfg: cfg, client: newClient(&cfg.Continua), signals: signals}
 	sig, err := l.create()
 	if sig != 0 {

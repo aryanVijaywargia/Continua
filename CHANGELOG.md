@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Redact secrets and PII** also finds a secret in a YAML block, in a URL-encoded query, after a flag such as `--password` or `mysql -p`, in `curl -u user:password`, and in a header or variable that is stored as a name and a value or as a pair, in JSON, Python and YAML. Go and JavaScript code such as `APIKey: key` stays (#670)
+- With **Redact secrets and PII** on, the search in payload text makes its index again after an update that finds more secrets. Before, a search could still match a secret that the older version did not find.
+- `continua run` keeps the exit code of the command when a Ctrl+C comes just as the command ends. Before, a Ctrl+C in the last moment ended `continua run` by the signal.
 - The Engine runs page reads a run without the arguments and results of its steps, and loads a value when you open it: a run of 600 steps with large results is now 0.4 MB for each read in place of 9 MB. The new `include_values=false` of `GET /v1/runs/{id}` and the new `GET /v1/runs/{id}/steps/{seq}` do this (#695)
 - The console keeps the digits of large integers in the recorded values of a run, also when you edit an output and fork, compare arguments or supply a result. Before, 9007199254740993 became 9007199254740992 (#695)
 - A stored value of a run that does not match its hash is an error (`500 payload_damaged`), for the console and for an agent that would get it again. Before, the damaged value was served (#695)

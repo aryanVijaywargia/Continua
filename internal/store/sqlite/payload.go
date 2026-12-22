@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
+	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/store"
 )
 
@@ -37,6 +38,16 @@ var _ store.PayloadStore = (*Store)(nil)
 
 // payloadSpan is the stored payload of a span, by rowid.
 type payloadSpan = platformsqlite.ListNewPayloadSpansRow
+
+// payloadForm is the form of an index in its state: 0 for the text as it is, and else the
+// version of the rules that redacted it. So an index with secrets that older rules did not
+// find is made again.
+func payloadForm(redacted bool) int64 {
+	if redacted {
+		return redact.Version
+	}
+	return 0
+}
 
 // IndexPayloads implements store.PayloadStore. One catch-up runs for a project at a time,
 // so two searches do not take the write lock twice as often. A second caller waits for the
@@ -116,7 +127,7 @@ func payloadSteps(ctx context.Context, deadline time.Time, step func() (bool, ti
 // text, in steps until deadline.
 func (s *Store) preparePayloadIndex(ctx context.Context, projectID uuid.UUID, redacted bool, deadline time.Time) (bool, error) {
 	state, err := s.q.GetPayloadState(ctx, projectID)
-	if err == nil && (state.Redacted == 1) == redacted {
+	if err == nil && state.Redacted == payloadForm(redacted) {
 		return true, nil
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -145,7 +156,7 @@ func (s *Store) preparePayloadIndex(ctx context.Context, projectID uuid.UUID, re
 		return false, nil
 	}
 	err = s.writeTx(ctx, func(tx *Tx) error {
-		return tx.q.CreatePayloadState(ctx, platformsqlite.CreatePayloadStateParams{ProjectID: projectID, Redacted: *boolInt(&redacted)})
+		return tx.q.CreatePayloadState(ctx, platformsqlite.CreatePayloadStateParams{ProjectID: projectID, Redacted: payloadForm(redacted)})
 	})
 	if isForeignKeyViolation(err) {
 		return false, store.ErrNotFound
@@ -172,7 +183,7 @@ type payloadRead struct {
 // at least. It returns nil when the project has no index of the form.
 func readPayloadBatch(ctx context.Context, q *platformsqlite.Queries, projectID uuid.UUID, redacted bool) (*payloadRead, error) {
 	state, err := q.GetPayloadState(ctx, projectID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (state.Redacted == 1) != redacted {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && state.Redacted != payloadForm(redacted) {
 		return nil, nil
 	}
 	if err != nil {
@@ -380,7 +391,7 @@ func (s *Store) payloadCoverage(ctx context.Context, projectID uuid.UUID, redact
 		return 1, nil
 	}
 	state, err := s.q.GetPayloadState(ctx, projectID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (state.Redacted == 1) != redacted {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && state.Redacted != payloadForm(redacted) {
 		return 0, nil
 	}
 	if err != nil {
