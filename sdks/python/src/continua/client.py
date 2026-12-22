@@ -6,16 +6,20 @@ import atexit
 import dataclasses
 import datetime
 import decimal
+import email.utils
 import enum
 import json
 import logging
 import math
 import operator
+import os
 import random
 import re
 import time
 import uuid
+import weakref
 from collections.abc import Iterable, Iterator, Mapping
+from functools import cached_property
 from pathlib import PurePath
 from typing import Any
 
@@ -23,7 +27,7 @@ import httpx
 from pydantic import BaseModel
 
 from ._connection import resolve_connection
-from .batch import BatchQueue
+from .batch import DEFAULT_MAX_QUEUE_SIZE, BatchQueue, DeliveryStats, FlushResult
 from .exceptions import (
     AuthenticationError,
     NetworkError,
@@ -41,10 +45,16 @@ _atexit_registered: bool = False
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_BASE_DELAY = 1.0  # seconds
 DEFAULT_MAX_DELAY = 30.0  # seconds
+# How long shutdown(), and so the exit of the program, waits for the server.
+DEFAULT_SHUTDOWN_TIMEOUT = 30.0  # seconds
+# The answers that a retry can change, besides 5xx: a timeout and too many requests.
+_RETRY_STATUSES = (408, 429)
 
 # The server answers 413 to an ingest body over 5 MiB (internal/api/server.go MaxBodySize).
 # Requests are packed to 4 MiB, so JSON framing and encoder differences stay under it.
 _MAX_REQUEST_BYTES = 4 * 1024 * 1024
+# Requests that fail in a row before a flush gives up on the rest of the queue.
+_MAX_FAILED_REQUESTS = 3
 # The server keeps at most 64 KiB of a payload. A cut stays above that, so the server
 # still truncates the payload and marks it truncated.
 _PAYLOAD_CUT_BYTES = 128 * 1024
@@ -87,6 +97,14 @@ def _module_shutdown() -> None:
         _current_client = None
 
 
+def _reconnect_in_child(ref: weakref.ref[Continua]) -> None:
+    """Give a forked child its own connections: two processes cannot share one."""
+    client = ref()
+    if client is not None:
+        # Kept, not closed: the parent still uses it. The next request makes a new one.
+        client._parent_client = client.__dict__.pop("_client", None)
+
+
 def _get_client_if_initialized() -> Continua | None:
     """Return the global client when initialized, otherwise None."""
     return Continua._instance
@@ -122,6 +140,7 @@ class Continua:
         max_retries: int = DEFAULT_MAX_RETRIES,
         base_delay: float = DEFAULT_BASE_DELAY,
         max_delay: float = DEFAULT_MAX_DELAY,
+        max_queue_size: int = DEFAULT_MAX_QUEUE_SIZE,
     ) -> None:
         """Create a new Continua client.
 
@@ -132,11 +151,13 @@ class Continua:
                 CONTINUA_PROJECT, else the server's "default" project
             token: Bearer token for a server with CONTINUA_AUTH_TOKEN set.
                 Defaults to CONTINUA_AUTH_TOKEN
-            batch_size: Maximum items before auto-flush
+            batch_size: Queued items that start a flush before the interval ends
             flush_interval: Seconds between auto-flushes
             max_retries: Maximum retry attempts for transient errors
             base_delay: Base delay for exponential backoff (seconds)
             max_delay: Maximum delay between retries (seconds)
+            max_queue_size: Most items that wait in the queue. When the server is slow or
+                down and the queue is full, new items are dropped and counted in stats()
         """
         global _current_client, _atexit_registered
 
@@ -145,15 +166,19 @@ class Continua:
         self.base_delay = base_delay
         self.max_delay = max_delay
 
-        self._client = httpx.Client(
-            base_url=self.endpoint,
-            headers=self.headers,
-            timeout=30.0,
-        )
+        self._max_request_items = max(batch_size, 1)
+        # Requests of this flush that failed in a row, each after its retries.
+        self._failed_requests = 0
+        # In a forked child: the connections of the parent.
+        self._parent_client: httpx.Client | None = None
+        if hasattr(os, "register_at_fork"):
+            this = weakref.ref(self)
+            os.register_at_fork(after_in_child=lambda: _reconnect_in_child(this))
         self._batch = BatchQueue(
             flush_callback=self._send_batch,
             batch_size=batch_size,
             flush_interval=flush_interval,
+            max_queue_size=max_queue_size,
         )
         self._batch.start()
 
@@ -162,6 +187,10 @@ class Continua:
         if not _atexit_registered:
             atexit.register(_module_shutdown)
             _atexit_registered = True
+
+    @cached_property
+    def _client(self) -> httpx.Client:
+        return httpx.Client(base_url=self.endpoint, headers=self.headers, timeout=30.0)
 
     @classmethod
     def init(cls, endpoint: str | None = None, **kwargs: Any) -> Continua:
@@ -203,9 +232,21 @@ class Continua:
         """Add an event to the batch queue."""
         self._batch.add_event(event)
 
-    def flush(self) -> None:
-        """Flush all pending items immediately."""
-        self._batch.flush()
+    def flush(self, timeout: float | None = None) -> FlushResult:
+        """Send what is queued now and wait until that is done.
+
+        Args:
+            timeout: Most seconds to wait. None waits until all retries are done
+
+        Returns:
+            How many items were sent, failed, and were dropped since the last flush(), and
+            how many are still pending
+        """
+        return self._batch.flush(timeout)
+
+    def stats(self) -> DeliveryStats:
+        """Return how many items are queued, sent, failed, and dropped since the start."""
+        return self._batch.stats()
 
     def ingest(
         self,
@@ -214,18 +255,25 @@ class Continua:
         spans: list[dict[str, Any]] | None = None,
         events: list[dict[str, Any]] | None = None,
         flush: bool = False,
-    ) -> None:
+    ) -> FlushResult | None:
         """Add traces, spans, and events to the batch queue for ingestion.
 
         This method adds items to the batch queue, which will be flushed
         automatically based on batch_size and flush_interval settings.
         Use flush=True for immediate send (useful for dev scripts).
 
+        When the queue is full, it waits until the client sent some items. The other methods
+        that add items drop them then. Don't call it from a log handler: the thread that
+        sends can wait for the lock of that handler.
+
         Args:
             traces: List of trace dictionaries to ingest
             spans: List of span dictionaries to ingest
             events: List of event dictionaries to ingest
             flush: If True, flush immediately after adding items
+
+        Returns:
+            The result of the flush, with flush=True
 
         Example:
             # Add to batch queue (will be flushed automatically)
@@ -238,67 +286,102 @@ class Continua:
             client.ingest(traces=[...], flush=True)
         """
         for trace in traces or []:
-            self._batch.add_trace(trace)
+            self._batch.add_trace(trace, wait=True)
         for span in spans or []:
-            self._batch.add_span(span)
+            self._batch.add_span(span, wait=True)
         for event in events or []:
-            self._batch.add_event(event)
+            self._batch.add_event(event, wait=True)
 
-        if flush:
-            self.flush()
+        return self.flush() if flush else None
 
-    def shutdown(self) -> None:
-        """Shutdown the client gracefully."""
+    def shutdown(self, timeout: float | None = DEFAULT_SHUTDOWN_TIMEOUT) -> FlushResult:
+        """Send the queued items and close the client. Items added later are dropped.
+
+        The SDK does this when the program exits. A second call does nothing.
+
+        Args:
+            timeout: Most seconds to wait. None waits until all retries are done
+
+        Returns:
+            How many items were sent, failed, and are lost because the time ended (pending)
+        """
         global _current_client
-        self._do_shutdown()
+        result = self._do_shutdown(timeout)
         if _current_client is self:
             _current_client = None
+        return result
 
-    def _do_shutdown(self) -> None:
+    def _do_shutdown(self, timeout: float | None = DEFAULT_SHUTDOWN_TIMEOUT) -> FlushResult:
         """Internal shutdown logic."""
-        self._batch.shutdown()
-        self._client.close()
+        result = self._batch.shutdown(timeout)
+        if "_client" in self.__dict__:
+            self._client.close()
+        return result
 
     def _send_batch(
         self,
         traces: list[dict[str, Any]],
         spans: list[dict[str, Any]],
         events: list[dict[str, Any]],
-    ) -> None:
-        """Send queued items in requests that each fit under the server body limit."""
+    ) -> int:
+        """Send queued items in requests that each fit under the server body limit.
+
+        When the server is down, the first request has all its retries, the next ones have
+        none, and after _MAX_FAILED_REQUESTS the rest is dropped. A long queue would
+        otherwise block the client for many minutes.
+
+        Returns how many items the server stored.
+        """
         items = (
             [("traces", item) for item in traces]
             + [("spans", item) for item in spans]
             + [("events", item) for item in events]
         )
-        for chunk in _pack_by_size(items):
-            self._send_chunk(chunk)
+        sent = 0
+        tried = 0
+        self._failed_requests = 0
+        for chunk in _pack(items, self._max_request_items):
+            sent += self._send_chunk(chunk)
+            tried += len(chunk)
+            if self._failed_requests >= _MAX_FAILED_REQUESTS and tried < len(items):
+                logger.error(
+                    "Continua: dropped the other %d queued items: %d requests in a row failed",
+                    len(items) - tried,
+                    self._failed_requests,
+                )
+                break
+        return sent
 
-    def _send_chunk(self, chunk: list[tuple[str, bytes]]) -> None:
-        """Send one ingest request, splitting it again if the server answers 413."""
+    def _send_chunk(self, chunk: list[tuple[str, bytes]]) -> int:
+        """Send one ingest request, splitting it again if the server answers 413.
+
+        Returns how many items the server stored.
+        """
         try:
             self._send_with_retry("/v1/ingest", _request_body(chunk))
-        except (AuthenticationError, ValidationError, RateLimitError, NetworkError) as e:
+            return len(chunk)
+        except Exception as e:
             cause = e.__cause__
             too_large = (
                 isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code == 413
             )
             if too_large and len(chunk) > 1:
                 middle = len(chunk) // 2
-                self._send_chunk(chunk[:middle])
-                self._send_chunk(chunk[middle:])
-                return
+                return self._send_chunk(chunk[:middle]) + self._send_chunk(chunk[middle:])
             # Log but don't raise - we don't want to crash the application
             kinds = [kind for kind, _ in chunk]
             dropped = ", ".join(
                 f"{kinds.count(kind)} {kind}" for kind in ("traces", "spans", "events")
             )
             logger.error("Continua: dropped %s: %s", dropped, e)
+            return 0
 
     def _send_with_retry(self, path: str, body: bytes) -> httpx.Response:
         """POST a JSON body to path, with exponential backoff retry.
 
-        Every attempt sends the same bytes, so a retry keeps the body's batch_key.
+        Every attempt sends the same bytes, so a retry keeps the body's batch_key and the
+        server stores the batch once. A retry waits as long as a Retry-After header asks,
+        max_delay at most. After a request that failed so, the next ones have no retries.
 
         Args:
             path: API path to call
@@ -309,13 +392,16 @@ class Continua:
 
         Raises:
             AuthenticationError: On 401 (no retry)
-            RateLimitError: On 429 (no retry in this version)
+            RateLimitError: On 429, after all retries exhausted
             ValidationError: On 400 (no retry)
             NetworkError: After all retries exhausted
         """
         last_exception: Exception | None = None
+        retry_after: float | None = None
 
-        for attempt in range(self.max_retries + 1):
+        max_retries = 0 if self._failed_requests else self.max_retries
+
+        for attempt in range(max_retries + 1):
             try:
                 # The same Content-Type header that httpx sets for json=.
                 response = self._client.post(
@@ -326,13 +412,6 @@ class Continua:
                 if response.status_code == 401:
                     raise AuthenticationError()
 
-                if response.status_code == 429:
-                    retry_after = response.headers.get("Retry-After")
-                    retry_seconds = int(retry_after) if retry_after else None
-                    raise RateLimitError(
-                        "Rate limit exceeded", retry_after=retry_seconds
-                    )
-
                 if response.status_code == 400:
                     try:
                         error_body = response.json()
@@ -342,39 +421,42 @@ class Continua:
                     raise ValidationError("Request validation failed", details=details)
 
                 response.raise_for_status()
+                self._failed_requests = 0
                 return response
 
-            except (AuthenticationError, RateLimitError, ValidationError):
+            except (AuthenticationError, ValidationError):
                 # Don't retry these errors
                 raise
 
-            except (httpx.ConnectError, httpx.TimeoutException) as e:
-                # Transient errors - retry with backoff
-                last_exception = e
-                if attempt < self.max_retries:
-                    delay = self._calculate_backoff(attempt)
-                    time.sleep(delay)
-                continue
+            except httpx.TransportError as e:
+                # The connection failed, broke or timed out.
+                last_exception, retry_after = e, None
 
             except httpx.HTTPStatusError as e:
-                # 5xx errors - retry with backoff
-                if e.response.status_code >= 500:
-                    last_exception = e
-                    if attempt < self.max_retries:
-                        delay = self._calculate_backoff(attempt)
-                        time.sleep(delay)
-                    continue
-                # Other HTTP errors - don't retry
-                raise NetworkError(
-                    f"HTTP error {e.response.status_code}",
-                    retry_count=attempt,
-                    cause=e,
-                )
+                status = e.response.status_code
+                if status < 500 and status not in _RETRY_STATUSES:
+                    raise NetworkError(f"HTTP error {status}", retry_count=attempt, cause=e)
+                last_exception = e
+                retry_after = _retry_after_seconds(e.response.headers.get("Retry-After"))
 
-        # All retries exhausted
+            if attempt < max_retries:
+                delay = self._calculate_backoff(attempt)
+                if retry_after is not None:
+                    delay = min(max(delay, retry_after), self.max_delay)
+                time.sleep(delay)
+
+        self._failed_requests += 1
+        if (
+            isinstance(last_exception, httpx.HTTPStatusError)
+            and last_exception.response.status_code == 429
+        ):
+            raise RateLimitError(
+                "Rate limit exceeded",
+                retry_after=None if retry_after is None else math.ceil(retry_after),
+            )
         raise NetworkError(
             "Request failed after retries",
-            retry_count=self.max_retries,
+            retry_count=max_retries,
             cause=last_exception,
         )
 
@@ -394,6 +476,23 @@ class Continua:
         delay += jitter
         # Cap at max_delay
         return float(min(delay, self.max_delay))
+
+
+def _retry_after_seconds(header: str | None) -> float | None:
+    """Return the seconds that a Retry-After header asks for: a number or an HTTP date."""
+    if not header:
+        return None
+    try:
+        return max(float(int(header)), 0.0)
+    except (ValueError, OverflowError):
+        pass
+    try:
+        at = email.utils.parsedate_to_datetime(header)
+    except (ValueError, OverflowError):
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=datetime.timezone.utc)
+    return max((at - datetime.datetime.now(datetime.timezone.utc)).total_seconds(), 0.0)
 
 
 def _json_bytes(value: Any) -> bytes:
@@ -637,11 +736,12 @@ def _cut_object(value: dict[str, Any]) -> dict[str, Any]:
     return cut
 
 
-def _pack_by_size(
-    items: Iterable[tuple[str, dict[str, Any]]],
+def _pack(
+    items: Iterable[tuple[str, dict[str, Any]]], max_items: int
 ) -> Iterator[list[tuple[str, bytes]]]:
-    """Encode items (see _encode_item) and group them, in order, into chunks whose encoded
-    size stays under _MAX_REQUEST_BYTES.
+    """Encode items (see _encode_item) and group them, in order, into chunks of at most
+    max_items whose encoded size stays under _MAX_REQUEST_BYTES. The server refuses a whole
+    request for one invalid item, so a request must not hold a long queue.
     """
     chunk: list[tuple[str, bytes]] = []
     chunk_bytes = 0
@@ -649,7 +749,8 @@ def _pack_by_size(
         encoded = _encode_item(kind, item)
         if encoded is None:
             continue
-        if chunk and chunk_bytes + len(encoded) > _MAX_REQUEST_BYTES:
+        full = len(chunk) >= max_items or chunk_bytes + len(encoded) > _MAX_REQUEST_BYTES
+        if chunk and full:
             yield chunk
             chunk, chunk_bytes = [], 0
         chunk.append((kind, encoded))
@@ -661,7 +762,7 @@ def _pack_by_size(
 def _request_body(chunk: list[tuple[str, bytes]]) -> bytes:
     """Join encoded items into one ingest request body with a new batch_key.
 
-    The body holds the bytes that _pack_by_size measured, so nothing is encoded twice.
+    The body holds the bytes that _pack measured, so nothing is encoded twice.
     """
     fields = [b'"batch_key":' + _json_bytes(str(uuid.uuid4()))]
     for kind in ("traces", "spans", "events"):

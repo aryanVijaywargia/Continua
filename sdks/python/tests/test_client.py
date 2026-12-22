@@ -220,13 +220,13 @@ def test_a_retry_sends_the_same_bytes_and_batch_key(mocked_client):
 
 def test_the_measured_bytes_are_sent_when_the_caller_changes_the_record_later(mocked_client):
     """The body is built from the bytes measured for each record, so it is not encoded again."""
-    from continua.client import _pack_by_size
+    from continua.client import _pack
 
     client, mock_client = mocked_client
     mock_client.post.return_value = _ingest_response(200)
     span = {"trace_id": "t1", "span_id": "s1", "name": "step", "metadata": {"k": "v"}}
 
-    [chunk] = _pack_by_size([("spans", span)])
+    [chunk] = _pack([("spans", span)], max_items=100)
     span["metadata"]["when"] = datetime.now(timezone.utc)
     client._send_chunk(chunk)
 

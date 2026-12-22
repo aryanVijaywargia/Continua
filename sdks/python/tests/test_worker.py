@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -339,11 +340,18 @@ def test_reports_send_back_the_claimed_attempt() -> None:
     assert [payload["attempt"] for payload in client.payloads_for("/fail")] == [2]
 
 
+def _nan_message() -> str:
+    with pytest.raises(ValueError) as error:
+        json.dumps(float("nan"), allow_nan=False)
+    return str(error.value)
+
+
 @pytest.mark.parametrize(
     ("output", "message"),
     [
         ({"s": {1, 2}}, "TypeError: Object of type set is not JSON serializable"),
-        ({"x": float("nan")}, "ValueError: Out of range float values are not JSON compliant"),
+        # Python 3.13.18 adds the value to the message.
+        ({"x": float("nan")}, f"ValueError: {_nan_message()}"),
         ({"a": ["\x00"]}, "ValueError: activity output contains a NUL character"),
         ({"\x00": 1}, "ValueError: activity output contains a NUL character"),
     ],

@@ -35,6 +35,7 @@ __version__ = "0.2.0"
 from ._connection import resolve_connection
 from ._run import RunContext, run
 from ._tool import tool
+from .batch import DeliveryStats, FlushResult
 from .client import Continua
 from .engine_control import EngineControlClient
 from .exceptions import (
@@ -64,6 +65,8 @@ from .worker import ActivityTaskContext, ActivityWorker, NonRetryableError
 __all__ = [
     # Core client
     "Continua",
+    "DeliveryStats",
+    "FlushResult",
     "EngineControlClient",
     "resolve_connection",
     # Decorators and context managers

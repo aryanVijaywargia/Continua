@@ -52,7 +52,7 @@ class TestCustomExceptions:
     def test_rate_limit_error_on_429(self):
         """Scenario: Rate limit error
         WHEN the API returns 429 Too Many Requests
-        THEN RateLimitError is raised
+        THEN RateLimitError is raised after the retries
         AND the error includes retry-after information if available
         """
         with patch("continua.client.httpx.Client") as mock_client_class:
@@ -74,7 +74,10 @@ class TestCustomExceptions:
             Continua._instance = None
             client = Continua(endpoint="http://localhost:8080")
 
-            with pytest.raises(RateLimitError) as exc_info:
+            with (
+                patch("continua.client.time.sleep") as mock_sleep,
+                pytest.raises(RateLimitError) as exc_info,
+            ):
                 client._send_with_retry(
                     "/v1/ingest",
                     b'{"batch_key":"test","traces":[{"trace_id":"t1","name":"test"}]}',
@@ -83,6 +86,8 @@ class TestCustomExceptions:
             # Error should include retry-after info
             error = exc_info.value
             assert hasattr(error, "retry_after") and error.retry_after == 60
+            # Each retry waits as long as the server asks, max_delay at most.
+            assert [call.args[0] for call in mock_sleep.call_args_list] == [30.0] * 3
             client._batch.shutdown()
 
     def test_validation_error_on_400(self):
