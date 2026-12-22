@@ -125,7 +125,7 @@ func (im *importer) run(ctx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	var lastFull time.Time
-	lastErr := ""
+	searched, lastErr := false, ""
 	for {
 		select {
 		case <-ctx.Done():
@@ -149,9 +149,14 @@ func (im *importer) run(ctx context.Context) {
 		}
 		if more {
 			timer.Reset(0)
-		} else {
-			timer.Reset(im.round)
+			continue
 		}
+		if !searched && err == nil {
+			// The first page that somebody opens does not have to wait for it.
+			searched = true
+			im.db.SearchLater()
+		}
+		timer.Reset(im.round)
 	}
 }
 
@@ -497,7 +502,7 @@ func (db *DB) markMissing(ctx context.Context, agent agentlog.Agent, files []age
 	if len(sources) == 0 {
 		return nil
 	}
-	err = db.write(ctx, func(q *codingsqlite.Queries) error {
+	err = db.add(ctx, func(q *codingsqlite.Queries) error {
 		for _, source := range sources {
 			if err := q.SetMissing(ctx, codingsqlite.SetMissingParams{Missing: 1 - source.Missing, ID: source.ID}); err != nil {
 				return err
@@ -520,10 +525,7 @@ var errTextLost = errors.New("coding: the text of a running command is not store
 func (im *importer) importSafely(ctx context.Context, history agentlog.History, file *agentlog.File) (err error) {
 	defer func() {
 		if cause := recover(); cause != nil {
-			err = errors.New("the reader panicked")
-			if bug, ok := cause.(runtime.Error); ok { // Other values can have text of the file.
-				err = fmt.Errorf("the reader panicked: %w", bug)
-			}
+			err = panicked("the reader", cause)
 		}
 	}()
 	err = im.importFile(ctx, history, file, false)
@@ -737,4 +739,12 @@ func orEmpty(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// panicked is the error for what stopped a part of the program.
+func panicked(part string, cause any) error {
+	if bug, ok := cause.(runtime.Error); ok { // Other values can have text of the user.
+		return fmt.Errorf("%s panicked: %w", part, bug)
+	}
+	return fmt.Errorf("%s panicked", part)
 }

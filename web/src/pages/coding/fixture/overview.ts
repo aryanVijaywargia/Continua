@@ -24,7 +24,6 @@ export const CLAIM_PREFIX = 'claim_';
 const WEEKS = 4;
 const DAY_MS = 24 * 3_600_000;
 const WEEK_MS = 7 * DAY_MS;
-const CLAIMS_SHOWN = 5;
 /** Something that no session used is worth a word after so many sessions. */
 const UNUSED_SESSIONS = 10;
 
@@ -116,13 +115,11 @@ function spentOn(
 }
 
 export function writeOverview({
-  claims,
   matches,
   now,
   query,
   sessions,
 }: {
-  claims: CodingClaimList;
   matches: (session: CodingSession, query: CodingFilter) => boolean;
   now: number;
   query: CodingFilter;
@@ -205,8 +202,6 @@ export function writeOverview({
         ),
       };
     }),
-    claims: claims.claims.slice(0, CLAIMS_SHOWN),
-    claim_total: claims.total,
     not_covered: [
       'Sessions in the cloud and on other computers.',
       'Sessions that the agents deleted before Continua read them.',
@@ -455,5 +450,5 @@ export function listClaims(
   ];
   const flat = decided ? [...said, ...unused].filter(isDone) : waiting;
   const claims = together ? grouped(flat) : flat;
-  return { claims, total: claims.length };
+  return { claims, total: claims.length, outdated: false };
 }

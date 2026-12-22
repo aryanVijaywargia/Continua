@@ -105,55 +105,6 @@ func (q *Queries) ListFailedExtensionCalls(ctx context.Context) ([]ListFailedExt
 	return items, nil
 }
 
-const listFirstModelUses = `-- name: ListFirstModelUses :many
-SELECT sources.session, steps.name, CAST(min(steps.started_at) AS INTEGER) AS first_at
-FROM steps
-JOIN messages ON messages.id = steps.message
-JOIN sources ON sources.id = steps.source
-WHERE messages.counted_in IS NULL AND steps.kind = 'LLM' AND sources.session IN (/*SLICE:sessions*/?)
-GROUP BY sources.session, steps.name
-`
-
-type ListFirstModelUsesRow struct {
-	Session int64
-	Name    string
-	FirstAt int64
-}
-
-// When each of these sessions first got an answer of each model.
-func (q *Queries) ListFirstModelUses(ctx context.Context, sessions []int64) ([]ListFirstModelUsesRow, error) {
-	query := listFirstModelUses
-	var queryParams []interface{}
-	if len(sessions) > 0 {
-		for _, v := range sessions {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
-	}
-	rows, err := q.query(ctx, nil, query, queryParams...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListFirstModelUsesRow{}
-	for rows.Next() {
-		var i ListFirstModelUsesRow
-		if err := rows.Scan(&i.Session, &i.Name, &i.FirstAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listLargeOutputs = `-- name: ListLargeOutputs :many
 SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.request, steps.name, steps.started_at,
        texts.original_bytes, commands.command, commands.normalized, title.text AS title

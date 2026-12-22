@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -30,6 +31,9 @@ const (
 	// OS file cache serves what they miss: the measured reads took as long, or 0.3 ms
 	// more.
 	readPragmas = "_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=cache_size(-500)"
+	// mapPragma lets SQLite read the file through a memory map, as Component.MapReads says. SQLite
+	// maps less of a larger file, and reads the rest as usual.
+	mapPragma = "&_pragma=mmap_size(2147418112)"
 	// readConns is the size of the read pool.
 	readConns = 4
 	// optimizeInterval is how often a file refreshes the planner's statistics.
@@ -41,6 +45,7 @@ const (
 // on a File, and internal/coding has a File of its own.
 type File struct {
 	path  string
+	reads string // the pragmas of its read connections
 	write *sql.DB
 	read  *sql.DB
 	// prepared holds the statements that Component.Prepare made on the write connection.
@@ -60,6 +65,20 @@ type Component struct {
 	// migrations. The file closes what it returns before it closes the connection. A nil
 	// Prepare prepares nothing.
 	Prepare func(ctx context.Context, write *sql.DB) (io.Closer, error)
+	// MapReads is for a file whose reads go through very many pages: each page that is not in the
+	// small cache of a connection takes a system call, and on a busy computer those take most of the
+	// time. The map counts as memory of the process, but the system can take it back at any time. When
+	// another program shortens the file meanwhile, a read of the map ends the process: nothing may do
+	// that with an open database. Windows does not map: it can't shorten a mapped file, so Rebuild
+	// would leave what it removes.
+	MapReads bool
+}
+
+func (c *Component) readPragmas() string {
+	if c.MapReads && runtime.GOOS != "windows" {
+		return readPragmas + mapPragma
+	}
+	return readPragmas
 }
 
 // OpenFile opens the SQLite file at path, and creates it and its directory when they do not
@@ -71,7 +90,7 @@ func OpenFile(ctx context.Context, path string, component Component) (*File, err
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create the directory of %s: %w", path, err)
 	}
-	f := &File{path: path, stopOptimize: make(chan struct{}), optimizeDone: make(chan struct{})}
+	f := &File{path: path, reads: component.readPragmas(), stopOptimize: make(chan struct{}), optimizeDone: make(chan struct{})}
 	if err := f.open(ctx, component); err != nil {
 		return nil, errors.Join(err, f.closeDBs())
 	}
@@ -115,12 +134,20 @@ func (f *File) open(ctx context.Context, component Component) error {
 		f.prepared = prepared
 	}
 
-	if f.read, err = sql.Open("sqlite", file+readPragmas); err != nil {
-		return fmt.Errorf("open %s for reads: %w", f.path, err)
+	f.read, err = f.MoreReads()
+	return err
+}
+
+// MoreReads returns another pool like that of ReadDB, for reads that take so long that the others
+// would wait for a connection. The caller closes it before the file.
+func (f *File) MoreReads() (*sql.DB, error) {
+	read, err := sql.Open("sqlite", fileURI(f.path)+"?"+f.reads)
+	if err != nil {
+		return nil, fmt.Errorf("open %s for reads: %w", f.path, err)
 	}
-	f.read.SetMaxOpenConns(readConns)
-	f.read.SetMaxIdleConns(readConns)
-	return nil
+	read.SetMaxOpenConns(readConns)
+	read.SetMaxIdleConns(readConns)
+	return read, nil
 }
 
 // createOwnerOnly creates an empty file at path, with mode 0600, when there is none: an

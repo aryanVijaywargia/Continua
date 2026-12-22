@@ -15,9 +15,9 @@ import { SuggestionsPage } from './suggestions/SuggestionsPage';
 import { ToolsPage } from './tools/ToolsPage';
 import { PATHS } from './words';
 
-/** The routes of the coding agents section, which has a frame of its own. */
+/** The routes below `/agents`, the coding agents section, which has a frame of its own. */
 export const codingRoutes = (
-  <Route path="/agents" element={<CodingFrame />}>
+  <Route element={<CodingFrame />}>
     <Route index element={<HomePage />} />
     <Route path="sessions" element={<CodingSessionsPage />} />
     <Route path="sessions/:id" element={<CodingSessionPage />} />

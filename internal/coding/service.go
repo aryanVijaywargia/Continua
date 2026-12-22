@@ -114,13 +114,17 @@ func (s *Service) read(ctx context.Context, last *importer) {
 	}(s.importer)
 }
 
-// pause stops the importer, so that nothing is written while the user's decision takes
-// effect. It returns the importer that ran, or nil.
+// pause stops the importer and the search for findings, so that nothing is written while the user's
+// decision takes effect, and nobody reads when the file is rebuilt. It returns the importer that ran,
+// or nil.
 func (s *Service) pause() *importer {
 	last := s.importer
 	if last != nil {
 		s.stopImporter()
 		s.importer, s.stopImporter = nil, nil
+	}
+	if s.db != nil {
+		s.db.stopSearching()
 	}
 	return last
 }

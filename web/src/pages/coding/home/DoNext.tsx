@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import type { CodingOverview } from '../../../api/coding';
+import type { CodingWeek } from '../../../api/coding';
 import { Label, LoadError, Planned, SECOND_ACTION, Sentence, TEXT_LINK, WaitingRows } from '../kit';
 import { ScopeChip } from '../suggestions/ScopeChip';
 import { suggestionPath, useSuggestions } from '../suggestions/useSuggestions';
@@ -8,14 +8,14 @@ import { modelName, PATHS, plainSentence } from '../words';
 const SHOWN = 3;
 const NEW_MODEL_MS = 14 * 24 * 3_600_000;
 
-/** The first suggestions, which make the setup of the person better. */
-export function DoNext({ overview }: { overview: CodingOverview }) {
+/** The first suggestions, which make the setup of the person better. `weeks` can come after them. */
+export function DoNext({ weeks = [] }: { weeks?: CodingWeek[] }) {
   const { claimsQuery, findingsQuery, open } = useSuggestions();
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const since = Date.now() - NEW_MODEL_MS;
   // In the first week that Continua knows, every model would be a new one.
-  const firstWeek = overview.weeks.findIndex(({ sessions }) => sessions > 0);
-  const newest = overview.weeks
+  const firstWeek = weeks.findIndex(({ sessions }) => sessions > 0);
+  const newest = weeks
     .slice(firstWeek + 1)
     .flatMap(({ new_models }) => new_models)
     .at(-1);

@@ -409,7 +409,6 @@ class SampleApi implements CodingApi {
       matches,
       query,
       now: this.now,
-      claims: await this.listClaims({ ...query, grouped: true }),
     });
   }
 
@@ -434,7 +433,7 @@ class SampleApi implements CodingApi {
           Number(b.decision.state === 'open') - Number(a.decision.state === 'open') ||
           b.last_seen_at.localeCompare(a.last_seen_at)
       );
-    return { findings };
+    return { findings, outdated: false };
   }
 
   async getFinding(

@@ -67,15 +67,6 @@ WHERE messages.counted_in IS NULL
 GROUP BY sources.session, steps.started_at / 60000000, in_period, model
 ORDER BY sources.session, started_at;
 
--- name: ListFirstModelUses :many
--- When each of these sessions first got an answer of each model.
-SELECT sources.session, steps.name, CAST(min(steps.started_at) AS INTEGER) AS first_at
-FROM steps
-JOIN messages ON messages.id = steps.message
-JOIN sources ON sources.id = steps.source
-WHERE messages.counted_in IS NULL AND steps.kind = 'LLM' AND sources.session IN (sqlc.slice(sessions))
-GROUP BY sources.session, steps.name;
-
 -- name: ListRequestSpans :many
 -- When the main agent of each session worked, in a period.
 SELECT sources.session, requests.started_at, requests.ended_at

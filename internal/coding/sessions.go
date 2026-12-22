@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -303,8 +304,42 @@ func isLive(lastActivity *int64, now time.Time) bool {
 	return now.Sub(timeOf(deref(lastActivity))) < liveFor
 }
 
-// allSessions reads every session without its models and facts, the last activity first.
+// allSessions returns every session without its models and facts, the last activity first. The
+// caller can change the list, but not what a row or a link points to.
 func (db *DB) allSessions(ctx context.Context) ([]Session, error) {
+	if db.background == nil {
+		return db.readSessions(ctx)
+	}
+	return db.sessions.get(db.found.written(), func() ([]Session, error) { return db.readSessions(ctx) })
+}
+
+// maxSessionsAge is how long the list of all sessions is good without a write of this process.
+// Another one can write too.
+const maxSessionsAge = time.Second
+
+// sessionsCache keeps the list for the reads of one page: each of them starts with it.
+type sessionsCache struct {
+	mu     sync.Mutex
+	at     time.Time
+	writes int
+	all    []Session
+}
+
+func (c *sessionsCache) get(writes int, read func() ([]Session, error)) ([]Session, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.at.IsZero() || c.writes != writes || time.Since(c.at) >= maxSessionsAge {
+		at := time.Now()
+		all, err := read()
+		if err != nil {
+			return nil, err
+		}
+		c.at, c.writes, c.all = at, writes, all
+	}
+	return slices.Clone(c.all), nil
+}
+
+func (db *DB) readSessions(ctx context.Context) ([]Session, error) {
 	rows, err := db.q.ListSessionRows(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the sessions: %w", err)

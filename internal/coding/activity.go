@@ -17,9 +17,6 @@ type Activity struct {
 	Sessions []*Session
 	Slots    []Slot
 	Spans    []Span
-	// FirstUse says when each model first answered in the projects of the filter, with its agents
-	// and on its machines. The period does not count, so a model of last year is not new.
-	FirstUse map[string]time.Time
 }
 
 // Slot is what a session did in a minute, from the first step in it. Model is "" for what is no
@@ -51,14 +48,9 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 	if err != nil {
 		return nil, err
 	}
-	activity := &Activity{FirstUse: map[string]time.Time{}}
-	var anyTime []int64
+	activity := &Activity{}
 	for i := range all {
-		s := &all[i]
-		if filter.hasProject(s) && filter.hasAgent(s) && filter.hasMachine(s) {
-			anyTime = append(anyTime, s.row.ID)
-		}
-		if picked[s.row.ID] != nil {
+		if s := &all[i]; picked[s.row.ID] != nil {
 			activity.Sessions = append(activity.Sessions, s)
 		}
 	}
@@ -108,15 +100,6 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 			if work.from < to && work.to > from {
 				activity.Spans = append(activity.Spans, Span{Session: picked[id], From: timeOf(max(from, work.from)), To: timeOf(min(to, work.to))})
 			}
-		}
-	}
-	models, err := inParts(ctx, "first uses of the models", anyTime, db.q.ListFirstModelUses)
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range models {
-		if first, ok := activity.FirstUse[row.Name]; !ok || timeOf(row.FirstAt).Before(first) {
-			activity.FirstUse[row.Name] = timeOf(row.FirstAt)
 		}
 	}
 	return activity, nil

@@ -2032,6 +2032,10 @@ type CodingClaimKind string
 type CodingClaimList struct {
 	Claims []CodingClaim `json:"claims"`
 
+	// Outdated True when the agents did something since Continua last searched all sessions. The list is
+	// from before that, and the server searches again on its own, so ask again after some seconds.
+	Outdated bool `json:"outdated"`
+
 	// Total How many claims match, also those after `limit`
 	Total int `json:"total"`
 }
@@ -2384,6 +2388,10 @@ type CodingFindingKind string
 // CodingFindingList defines model for CodingFindingList.
 type CodingFindingList struct {
 	Findings []CodingFinding `json:"findings"`
+
+	// Outdated True when the agents did something since Continua last searched all sessions. The list is
+	// from before that, and the server searches again on its own, so ask again after some seconds.
+	Outdated bool `json:"outdated"`
 }
 
 // CodingFound Where the text of a search is in a session. Only in a list that was asked for with `q`,
@@ -2515,10 +2523,10 @@ type CodingNotSeenAgain struct {
 // CodingOverview defines model for CodingOverview.
 type CodingOverview struct {
 	// ClaimTotal How many claims there are when they are `grouped`
-	ClaimTotal int `json:"claim_total"`
+	ClaimTotal *int `json:"claim_total,omitempty"`
 
 	// Claims The first claims, as `/api/coding/claims` returns them with `grouped`
-	Claims []CodingClaim `json:"claims"`
+	Claims *[]CodingClaim `json:"claims,omitempty"`
 
 	// Done What the agents did. The parts of `by_agent` and `by_project` add up to the total. A
 	// session is in the part of each day on which it did something, and of each model that
@@ -6286,6 +6294,10 @@ type GetCodingOverviewParams struct {
 	// To Only the sessions that started, or have a step that started, before this time, and with
 	// `from` in the time between them
 	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
+
+	// Claims With false, the answer has no `claims` and no `claim_total`, and does not wait for
+	// them. The first time they can take many times longer than all the numbers.
+	Claims *bool `form:"claims,omitempty" json:"claims,omitempty"`
 }
 
 // ListCodingSessionsParams defines parameters for ListCodingSessions.
@@ -9367,6 +9379,14 @@ func (siw *ServerInterfaceWrapper) GetCodingOverview(w http.ResponseWriter, r *h
 	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "claims" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "claims", r.URL.Query(), &params.Claims)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "claims", Err: err})
 		return
 	}
 

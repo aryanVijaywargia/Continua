@@ -315,9 +315,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listFailedOftenStmt, err = db.PrepareContext(ctx, listFailedOften); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFailedOften: %w", err)
 	}
-	if q.listFirstModelUsesStmt, err = db.PrepareContext(ctx, listFirstModelUses); err != nil {
-		return nil, fmt.Errorf("error preparing query ListFirstModelUses: %w", err)
-	}
 	if q.listFirstUsesStmt, err = db.PrepareContext(ctx, listFirstUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFirstUses: %w", err)
 	}
@@ -453,6 +450,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.nameSkillOfPluginStmt, err = db.PrepareContext(ctx, nameSkillOfPlugin); err != nil {
 		return nil, fmt.Errorf("error preparing query NameSkillOfPlugin: %w", err)
 	}
+	if q.noteRebuildStmt, err = db.PrepareContext(ctx, noteRebuild); err != nil {
+		return nil, fmt.Errorf("error preparing query NoteRebuild: %w", err)
+	}
+	if q.noteRemovalStmt, err = db.PrepareContext(ctx, noteRemoval); err != nil {
+		return nil, fmt.Errorf("error preparing query NoteRemoval: %w", err)
+	}
 	if q.projectOfStmt, err = db.PrepareContext(ctx, projectOf); err != nil {
 		return nil, fmt.Errorf("error preparing query ProjectOf: %w", err)
 	}
@@ -536,9 +539,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setProjectStmt, err = db.PrepareContext(ctx, setProject); err != nil {
 		return nil, fmt.Errorf("error preparing query SetProject: %w", err)
-	}
-	if q.setRebuildNeededStmt, err = db.PrepareContext(ctx, setRebuildNeeded); err != nil {
-		return nil, fmt.Errorf("error preparing query SetRebuildNeeded: %w", err)
 	}
 	if q.setReviewStmt, err = db.PrepareContext(ctx, setReview); err != nil {
 		return nil, fmt.Errorf("error preparing query SetReview: %w", err)
@@ -1090,11 +1090,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listFailedOftenStmt: %w", cerr)
 		}
 	}
-	if q.listFirstModelUsesStmt != nil {
-		if cerr := q.listFirstModelUsesStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listFirstModelUsesStmt: %w", cerr)
-		}
-	}
 	if q.listFirstUsesStmt != nil {
 		if cerr := q.listFirstUsesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listFirstUsesStmt: %w", cerr)
@@ -1320,6 +1315,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing nameSkillOfPluginStmt: %w", cerr)
 		}
 	}
+	if q.noteRebuildStmt != nil {
+		if cerr := q.noteRebuildStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing noteRebuildStmt: %w", cerr)
+		}
+	}
+	if q.noteRemovalStmt != nil {
+		if cerr := q.noteRemovalStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing noteRemovalStmt: %w", cerr)
+		}
+	}
 	if q.projectOfStmt != nil {
 		if cerr := q.projectOfStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing projectOfStmt: %w", cerr)
@@ -1458,11 +1463,6 @@ func (q *Queries) Close() error {
 	if q.setProjectStmt != nil {
 		if cerr := q.setProjectStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setProjectStmt: %w", cerr)
-		}
-	}
-	if q.setRebuildNeededStmt != nil {
-		if cerr := q.setRebuildNeededStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing setRebuildNeededStmt: %w", cerr)
 		}
 	}
 	if q.setReviewStmt != nil {
@@ -1701,7 +1701,6 @@ type Queries struct {
 	listExtensionUsesStmt         *sql.Stmt
 	listFailedExtensionCallsStmt  *sql.Stmt
 	listFailedOftenStmt           *sql.Stmt
-	listFirstModelUsesStmt        *sql.Stmt
 	listFirstUsesStmt             *sql.Stmt
 	listFoldersStmt               *sql.Stmt
 	listFormerFoldersStmt         *sql.Stmt
@@ -1747,6 +1746,8 @@ type Queries struct {
 	moveFoldersStmt               *sql.Stmt
 	nameMachineStmt               *sql.Stmt
 	nameSkillOfPluginStmt         *sql.Stmt
+	noteRebuildStmt               *sql.Stmt
+	noteRemovalStmt               *sql.Stmt
 	projectOfStmt                 *sql.Stmt
 	promptBytesStmt               *sql.Stmt
 	publicIDTakenStmt             *sql.Stmt
@@ -1775,7 +1776,6 @@ type Queries struct {
 	setOwnerStmt                  *sql.Stmt
 	setPriceVersionStmt           *sql.Stmt
 	setProjectStmt                *sql.Stmt
-	setRebuildNeededStmt          *sql.Stmt
 	setReviewStmt                 *sql.Stmt
 	setSharedMessageRangeStmt     *sql.Stmt
 	setSpentOnStmt                *sql.Stmt
@@ -1899,7 +1899,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listExtensionUsesStmt:         q.listExtensionUsesStmt,
 		listFailedExtensionCallsStmt:  q.listFailedExtensionCallsStmt,
 		listFailedOftenStmt:           q.listFailedOftenStmt,
-		listFirstModelUsesStmt:        q.listFirstModelUsesStmt,
 		listFirstUsesStmt:             q.listFirstUsesStmt,
 		listFoldersStmt:               q.listFoldersStmt,
 		listFormerFoldersStmt:         q.listFormerFoldersStmt,
@@ -1945,6 +1944,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		moveFoldersStmt:               q.moveFoldersStmt,
 		nameMachineStmt:               q.nameMachineStmt,
 		nameSkillOfPluginStmt:         q.nameSkillOfPluginStmt,
+		noteRebuildStmt:               q.noteRebuildStmt,
+		noteRemovalStmt:               q.noteRemovalStmt,
 		projectOfStmt:                 q.projectOfStmt,
 		promptBytesStmt:               q.promptBytesStmt,
 		publicIDTakenStmt:             q.publicIDTakenStmt,
@@ -1973,7 +1974,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setOwnerStmt:                  q.setOwnerStmt,
 		setPriceVersionStmt:           q.setPriceVersionStmt,
 		setProjectStmt:                q.setProjectStmt,
-		setRebuildNeededStmt:          q.setRebuildNeededStmt,
 		setReviewStmt:                 q.setReviewStmt,
 		setSharedMessageRangeStmt:     q.setSharedMessageRangeStmt,
 		setSpentOnStmt:                q.setSpentOnStmt,

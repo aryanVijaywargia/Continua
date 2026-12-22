@@ -36,9 +36,15 @@ func newCodingRouter(t *testing.T, histories ...agentlog.History) (http.Handler,
 // without an error mark.
 func storeCodingSession(t *testing.T, section *coding.Service, id string) {
 	t.Helper()
+	require.NoError(t, section.Consent(context.Background(), []agentlog.Agent{agentlog.ClaudeCode}, coding.SettingsChange{}))
+	importCodingSession(t, section, id)
+}
+
+// importCodingSession stores the session as the importer does, after the user said yes.
+func importCodingSession(t *testing.T, section *coding.Service, id string) {
+	t.Helper()
 	at := time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -7) // Old text is not stored.
 	ctx := context.Background()
-	require.NoError(t, section.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, coding.SettingsChange{}))
 	source := &agentlog.Source{Agent: agentlog.ClaudeCode, Key: "key-" + id, SessionID: id, MainKey: "key-" + id}
 	batch := &agentlog.Batch{
 		Folder: "/home/dev/shop", Version: "1.0.0", Versions: []string{"1.0.0"}, Records: 4, KnownRecords: 4,

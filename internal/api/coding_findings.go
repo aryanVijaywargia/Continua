@@ -27,8 +27,9 @@ func (s *Server) ListCodingFindings(w http.ResponseWriter, r *http.Request, para
 	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
+		outdated := db.IsOutdated()
 		findings, err := db.FindingsOf(r.Context(), &filter)
-		return CodingFindingList{Findings: mapAll(findings, codingFinding)}, err
+		return CodingFindingList{Findings: mapAll(findings, codingFinding), Outdated: outdated}, err
 	})
 }
 

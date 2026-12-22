@@ -22,7 +22,9 @@ const (
 	maxCodingSearch         = 200
 )
 
-// readCoding answers with what read returns.
+// readCoding answers with what read returns. No page waits for a search that is only needed because an
+// agent did something new, except for a finding that only a new search knows: an agent can have given
+// the user the link to it.
 func (s *Server) readCoding(w http.ResponseWriter, read func(*coding.DB) (any, error)) {
 	if s.coding == nil {
 		writeCodingUnavailable(w)
@@ -30,7 +32,9 @@ func (s *Server) readCoding(w http.ResponseWriter, read func(*coding.DB) (any, e
 	}
 	var answer any
 	err := s.coding.View(func(db *coding.DB) (err error) {
-		answer, err = read(db)
+		if answer, err = read(db.Quick()); errors.Is(err, coding.ErrNotFound) && db.IsOutdated() {
+			answer, err = read(db)
+		}
 		return err
 	})
 	if err != nil {

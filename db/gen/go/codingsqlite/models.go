@@ -125,6 +125,7 @@ type Setting struct {
 	LastSource    int64
 	PriceVersion  int64
 	TotalsVersion int64
+	Removals      int64
 }
 
 type Source struct {

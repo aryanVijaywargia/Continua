@@ -8,7 +8,7 @@ import { PageErrorBoundary } from '../../../components/ui/PageErrorBoundary';
 import { useElementHeight } from '../../../hooks/useElementWidth';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { ConsentPage } from '../ConsentPage';
-import { Code, LoadError, MAIN_ACTION, PAGE, PageTitle } from '../kit';
+import { Code, LoadError, MAIN_ACTION, PAGE, PageTitle, Waiting } from '../kit';
 import { LIST_POLL_MS, useCodingFacets, useCodingStatus, useRefreshCoding } from '../queries';
 import { CameFromContext, CodingViewContext, useCodingViewState, type CodingView } from '../view';
 import { PATHS, plural, whenInSentence } from '../words';
@@ -16,6 +16,8 @@ import { SideMenu } from './SideMenu';
 import { TopBar } from './TopBar';
 
 const WIDE = '(min-width: 920px)';
+const RAIL =
+  'border-line bg-rail px-3 py-3 min-[920px]:sticky min-[920px]:top-0 min-[920px]:flex min-[920px]:h-screen min-[920px]:w-[250px] min-[920px]:shrink-0 min-[920px]:flex-col min-[920px]:gap-[18px] min-[920px]:overflow-y-auto min-[920px]:pb-3.5 min-[920px]:pt-4 max-[919px]:border-b min-[920px]:border-r';
 
 /**
  * The frame of the coding agents section: the side menu, the filters, and one page. Nothing is
@@ -42,6 +44,7 @@ export function CodingFrame() {
       />
     );
   }
+  if (!status && !statusQuery.isError) return <WaitingFrame />;
   return (
     <div className="logbook min-h-screen">
       <header className="flex items-center gap-3 border-b border-line bg-rail px-4 py-3 md:px-8">
@@ -61,7 +64,7 @@ export function CodingFrame() {
               {status.state === 'failed' ? 'Coding agents could not open' : 'Not available here'}
             </PageTitle>
           </div>
-        ) : statusQuery.isError ? (
+        ) : (
           <div className={PAGE}>
             <LoadError
               title="Could not load the coding agents."
@@ -70,7 +73,28 @@ export function CodingFrame() {
               retrying={statusQuery.isFetching}
             />
           </div>
-        ) : null}
+        )}
+      </main>
+    </div>
+  );
+}
+
+/** The frame while nobody knows yet whether there is something to show in it. */
+function WaitingFrame() {
+  return (
+    <div className="logbook min-h-screen min-[920px]:flex min-[920px]:items-start">
+      <aside className={RAIL}>
+        <div className="flex items-center gap-1 pl-2">
+          <Brand />
+          <span className="flex-1" />
+          <ThemeMenu />
+        </div>
+      </aside>
+      <main aria-busy="true" className="min-w-0 flex-1">
+        <div className={PAGE}>
+          <Waiting className="h-9 max-w-[420px]" />
+          <Waiting className="mt-6 h-[240px]" />
+        </div>
       </main>
     </div>
   );
@@ -123,13 +147,7 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
           >
             Skip to the page
           </button>
-          <aside
-            className={
-              isWide
-                ? 'sticky top-0 flex h-screen w-[250px] shrink-0 flex-col gap-[18px] overflow-y-auto border-r border-line bg-rail px-3 pb-3.5 pt-4'
-                : 'border-b border-line bg-rail px-3 py-3'
-            }
-          >
+          <aside className={RAIL}>
             <div className="flex items-center gap-1 pl-2">
               <Brand />
               <span className="flex-1" />

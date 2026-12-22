@@ -77,7 +77,7 @@ func (db *DB) Quarters(ctx context.Context, filter *Filter) ([]Quarter, error) {
 }
 
 // FirstUses says when each model first answered in the projects of the filter, with its agents and
-// on its machines, as Activity.FirstUse does. The period does not count.
+// on its machines. The period does not count, so a model of last year is not new.
 func (db *DB) FirstUses(ctx context.Context, filter *Filter) (map[string]time.Time, error) {
 	picked, err := db.pickAnyTime(ctx, filter)
 	if err != nil {

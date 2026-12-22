@@ -7,8 +7,12 @@ UPDATE settings SET hide_text = sqlc.arg(hide_text);
 -- name: SetKeepTextDays :exec
 UPDATE settings SET keep_text_days = sqlc.arg(days);
 
--- name: SetRebuildNeeded :exec
-UPDATE settings SET rebuild_needed = sqlc.arg(needed);
+-- name: NoteRemoval :exec
+-- Text went out of the tables, and the file needs a rebuild.
+UPDATE settings SET rebuild_needed = 1, removals = removals + 1;
+
+-- name: NoteRebuild :exec
+UPDATE settings SET rebuild_needed = 0;
 
 -- name: ListConsents :many
 SELECT * FROM consents ORDER BY agent;

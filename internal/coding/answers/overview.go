@@ -97,11 +97,11 @@ type Overview struct {
 
 // Summarize answers for the sessions that the filter picks.
 func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Overview, error) {
-	var activity *coding.Activity
+	var overview *Overview
 	var claims []Claim
 	var reads errgroup.Group
 	reads.Go(func() (err error) {
-		activity, err = db.Activity(ctx, filter)
+		overview, err = Count(ctx, db, filter)
 		return err
 	})
 	reads.Go(func() (err error) {
@@ -111,11 +111,60 @@ func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Over
 	if err := reads.Wait(); err != nil {
 		return nil, err
 	}
+	claims = Grouped(claims)
+	overview.Claims, overview.ClaimTotal = claims[:min(topClaims, len(claims))], len(claims)
+	return overview, nil
+}
+
+// Count is Summarize without the claims, which can take much longer.
+func Count(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Overview, error) {
+	now := time.Now()
+	var activity, before *coding.Activity
+	var firstUse map[string]time.Time
+	var counts []coding.Count
+	var limits *coding.Limits
+	past, last := pastOf(filter, now), weeksOf(filter, now)
+	var reads errgroup.Group
+	reads.Go(func() (err error) {
+		activity, err = db.Activity(ctx, filter)
+		return err
+	})
+	reads.Go(func() (err error) {
+		firstUse, err = db.FirstUses(ctx, filter)
+		return err
+	})
+	reads.Go(func() (err error) {
+		if past != nil {
+			before, err = db.Activity(ctx, past)
+		}
+		return err
+	})
+	reads.Go(func() (err error) {
+		counts, err = db.Counts(ctx, last)
+		return err
+	})
+	reads.Go(func() (err error) {
+		limits, err = db.Limits(ctx, filter)
+		return err
+	})
+	if err := reads.Wait(); err != nil {
+		return nil, err
+	}
 	overview := &Overview{Total: totalsOf(activity)}
 	for i := range activity.Slots {
 		overview.For = overview.For.Add(&activity.Slots[i].For)
 	}
-	overview.addParts(activity)
+	overview.addParts(activity, firstUse)
+	overview.addProblems(activity)
+	if before != nil && len(before.Sessions) > 0 {
+		overview.Previous = &Past{From: past.From, To: past.To, Totals: totalsOf(before)}
+	}
+	overview.addWeeks(last, counts, firstUse)
+	overview.addLimits(limits, activity, now)
+	return overview, nil
+}
+
+func (o *Overview) addProblems(activity *coding.Activity) {
 	for _, kind := range coding.ProblemKinds() {
 		problem := ProblemCount{Kind: kind}
 		for _, s := range activity.Sessions {
@@ -125,19 +174,9 @@ func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Over
 			}
 		}
 		if problem.Sessions > 0 {
-			overview.Problems = append(overview.Problems, problem)
+			o.Problems = append(o.Problems, problem)
 		}
 	}
-	now := time.Now()
-	if err := overview.addPast(ctx, db, filter, activity.FirstUse, now); err != nil {
-		return nil, err
-	}
-	claims = Grouped(claims)
-	overview.Claims, overview.ClaimTotal = claims[:min(topClaims, len(claims))], len(claims)
-	if err := overview.addLimits(ctx, db, filter, activity, now); err != nil {
-		return nil, err
-	}
-	return overview, nil
 }
 
 func totalsOf(activity *coding.Activity) Totals {
@@ -193,7 +232,7 @@ func (p *parts[K]) list(set func(K, *Part), order func(a, b *Part) int) []Part {
 	return list
 }
 
-func (o *Overview) addParts(activity *coding.Activity) {
+func (o *Overview) addParts(activity *coding.Activity, firstUse map[string]time.Time) {
 	agents, projects, models, days := newParts[agentlog.Agent](), newParts[coding.Repository](), newParts[string](), newParts[time.Time]()
 	for _, s := range activity.Sessions {
 		agents.of(s.Agent, s)
@@ -236,7 +275,7 @@ func (o *Overview) addParts(activity *coding.Activity) {
 	}
 	o.ByAgent = agents.list(func(key agentlog.Agent, part *Part) { part.Agent = key }, bySessions)
 	o.ByProject = projects.list(func(key coding.Repository, part *Part) { part.Repository = key }, bySessions)
-	o.ByModel = models.list(func(key string, part *Part) { part.Model, part.FirstSeen = key, activity.FirstUse[key] }, bySessions)
+	o.ByModel = models.list(func(key string, part *Part) { part.Model, part.FirstSeen = key, firstUse[key] }, bySessions)
 	o.ByDay = days.list(func(key time.Time, part *Part) { part.Day = key }, func(a, b *Part) int { return a.Day.Compare(b.Day) })
 }
 
@@ -283,32 +322,36 @@ func daysBefore(from, to time.Time) (earlierFrom, earlierTo time.Time) {
 	return from.AddDate(0, 0, -days), to.AddDate(0, 0, -days)
 }
 
-// addPast adds the period before, and the last weeks.
-func (o *Overview) addPast(ctx context.Context, db *coding.DB, filter *coding.Filter, firstUse map[string]time.Time, now time.Time) error {
-	end := now
-	if !filter.To.IsZero() {
-		end = earlier(filter.To, now)
+// endOf is the end of the period of a filter, or now.
+func endOf(filter *coding.Filter, now time.Time) time.Time {
+	if filter.To.IsZero() {
+		return now
 	}
-	if !filter.From.IsZero() && filter.From.Before(end) {
-		before := *filter
-		before.From, before.To = daysBefore(filter.From, end)
-		activity, err := db.Activity(ctx, &before)
-		if err != nil {
-			return err
-		}
-		if len(activity.Sessions) > 0 {
-			o.Previous = &Past{From: before.From, To: before.To, Totals: totalsOf(activity)}
-		}
+	return earlier(filter.To, now)
+}
+
+// pastOf returns the filter for the period before, or nil when the period has no start.
+func pastOf(filter *coding.Filter, now time.Time) *coding.Filter {
+	end := endOf(filter, now)
+	if filter.From.IsZero() || !filter.From.Before(end) {
+		return nil
 	}
-	filters := make([]coding.Filter, weeks)
+	past := *filter
+	past.From, past.To = daysBefore(filter.From, end)
+	return &past
+}
+
+// weeksOf returns a filter for each of the last weeks.
+func weeksOf(filter *coding.Filter, now time.Time) []coding.Filter {
+	end, filters := endOf(filter, now), make([]coding.Filter, weeks)
 	for i := range filters {
 		filters[i] = *filter
 		filters[i].From, filters[i].To = end.Add(-time.Duration(weeks-i)*week), end.Add(-time.Duration(weeks-i-1)*week)
 	}
-	counts, err := db.Counts(ctx, filters)
-	if err != nil {
-		return err
-	}
+	return filters
+}
+
+func (o *Overview) addWeeks(filters []coding.Filter, counts []coding.Count, firstUse map[string]time.Time) {
 	for i, count := range counts {
 		w := Week{From: filters[i].From, To: filters[i].To, Count: count}
 		for model, at := range firstUse {
@@ -319,11 +362,10 @@ func (o *Overview) addPast(ctx context.Context, db *coding.DB, filter *coding.Fi
 		sortUses(w.NewModels)
 		o.Weeks = append(o.Weeks, w)
 	}
-	return nil
 }
 
 // addLimits says what the numbers do not have.
-func (o *Overview) addLimits(ctx context.Context, db *coding.DB, filter *coding.Filter, activity *coding.Activity, now time.Time) error {
+func (o *Overview) addLimits(limits *coding.Limits, activity *coding.Activity, now time.Time) {
 	live := 0
 	for _, s := range activity.Sessions {
 		if s.Tokens == (agentlog.Tokens{}) && !s.OnlyInherited() {
@@ -332,10 +374,6 @@ func (o *Overview) addLimits(ctx context.Context, db *coding.DB, filter *coding.
 		if s.Live {
 			live++
 		}
-	}
-	limits, err := db.Limits(ctx, filter)
-	if err != nil {
-		return err
 	}
 	o.ReadUpTo = limits.ReadUpTo
 	say := func(when bool, format string, args ...any) {
@@ -349,5 +387,4 @@ func (o *Overview) addLimits(ctx context.Context, db *coding.DB, filter *coding.
 	say(!limits.HideText && limits.KeepTextDays > 0 && now.Sub(limits.Oldest) > time.Duration(limits.KeepTextDays)*24*time.Hour,
 		"The text of steps older than %d days is deleted, so what is said about commands and requests is newer than that.", limits.KeepTextDays)
 	say(limits.SkippedLines > 0, "%s of the histories could not be read.", counted(int(limits.SkippedLines), "line"))
-	return nil
 }

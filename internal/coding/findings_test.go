@@ -702,6 +702,20 @@ func TestDecide_KeepsWhatWasFound(t *testing.T) {
 		assert.Equal(t, decision.State, kept.findings[0].Decision.State)
 	}
 
+	for _, review := range []Review{{Verdict: "wrong", Reason: "no"}, {Verdict: "right"}, {}} {
+		at, id := db.found.at, theFinding(t, db, FindingUnmarked).ID
+		f, err := db.Review(ctx, id, review)
+		require.NoError(t, err)
+		assert.Equal(t, review, f.Review)
+		assert.Equal(t, at, db.found.at, "nobody searched")
+		kept, err := db.findAll(ctx)
+		require.NoError(t, err)
+		db.found.drop()
+		again, err := db.findAll(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, again, kept, review.Verdict)
+	}
+
 	db.found.drop()
 	require.NoError(t, db.Decide(ctx, ids, &Decision{State: DecisionOpen}))
 	assert.Zero(t, db.found.at, "it does not search to store the decision")
@@ -817,12 +831,12 @@ func TestFindings_AreKept(t *testing.T) {
 	storeAll(t, db, day(9, "a").sh("go test ./... | tail", failOutput, agentlog.OK),
 		day(8, "b").sh("go test ./... | tail", failOutput, agentlog.OK).sh("ls", "", agentlog.OK))
 	assert.Empty(t, findingsOf(t, db, FindingUnmarked))
-	settings, err := db.Settings(context.Background())
+	settings, err := db.textState(context.Background())
 	require.NoError(t, err)
 	_, kept, _ := db.found.get(settings)
 	assert.True(t, kept)
 	hidden := settings
-	hidden.HideText = true
+	hidden.settings.HideText = true
 	_, kept, _ = db.found.get(hidden)
 	assert.False(t, kept, "another process can have hidden the text")
 
@@ -834,9 +848,9 @@ func TestFindings_AreKept(t *testing.T) {
 		assert.Nil(t, r.next)
 	}
 
-	_, _, writes := db.found.get(settings)
+	began := db.found.begin(settings)
 	db.found.drop()
-	db.found.put(foundAll{findings: []Finding{*f}}, settings, writes)
+	db.found.put(foundAll{findings: []Finding{*f}}, began)
 	_, kept, _ = db.found.get(settings)
 	assert.False(t, kept, "a search that began before a write must not be kept")
 }
