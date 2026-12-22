@@ -1,4 +1,7 @@
-/** The charts of the made-up sessions. Each session counts as if it did all of it at its start. */
+/**
+ * The charts of the made-up sessions. As on the server, a session is in each slot in which it
+ * worked, so one that goes over midnight is on both days. Its tokens are all where it began.
+ */
 
 import type {
   CodingActivity,
@@ -59,12 +62,11 @@ function aboutOf(split: CodingActivitySplit, session: CodingSession) {
   }
 }
 
-const valuesOf = (slots: ReadonlyArray<readonly CodingSession[]>): CodingActivityValues => ({
-  sessions: slots.map((sessions) => sessions.length),
-  with_problems: slots.map(withProblems),
-  tokens: slots.map((sessions) => sum(sessions.map(({ tokens }) => allTokens(tokens)))),
-  estimated_cost_usd: slots.map((sessions) => sum(sessions.map(costOf))),
-});
+/** The same limits as those of the list that a column opens. */
+const isIn = (
+  { from, to }: CodingActivity['slots'][number],
+  { last_activity_at, started_at }: CodingSession
+) => last_activity_at >= from && started_at < to;
 
 /** `sessions` are those that match the filters of the query. */
 export function drawActivity(
@@ -77,14 +79,18 @@ export function drawActivity(
   const slots = start
     ? slotsOf(step, new Date(start), to ? new Date(to) : addDays(new Date(now), 1))
     : [];
-  const inSlot = (session: CodingSession) =>
-    // One that began before the first slot did its work in it.
-    Math.max(
-      0,
-      slots.findIndex(({ to: end }) => session.started_at < end)
+  const valuesOf = (group: readonly CodingSession[]): CodingActivityValues => {
+    const there = slots.map((slot) => group.filter((session) => isIn(slot, session)));
+    const begun = slots.map((_, index) =>
+      there[index].filter((session) => index === 0 || !isIn(slots[index - 1], session))
     );
-  const bySlot = (group: readonly CodingSession[]) =>
-    slots.map((_, slot) => group.filter((session) => inSlot(session) === slot));
+    return {
+      sessions: there.map((sessions) => sessions.length),
+      with_problems: there.map(withProblems),
+      tokens: begun.map((sessions) => sum(sessions.map(({ tokens }) => allTokens(tokens)))),
+      estimated_cost_usd: begun.map((sessions) => sum(sessions.map(costOf))),
+    };
+  };
 
   interface Group {
     about: Partial<CodingActivitySeries>;
@@ -114,10 +120,10 @@ export function drawActivity(
       ({ estimated_cost }) => !estimated_cost || estimated_cost.partial
     ),
     slots,
-    values: valuesOf(bySlot(oldestFirst)),
+    values: valuesOf(oldestFirst),
     series: [...groups.values()]
       .map(({ about, all, main }): CodingActivitySeries => {
-        const stacked = valuesOf(bySlot(main));
+        const stacked = valuesOf(main);
         return {
           ...about,
           total: {
@@ -126,7 +132,7 @@ export function drawActivity(
             tokens: sum(all.map(({ tokens }) => allTokens(tokens))),
             estimated_cost_usd: sum(all.map(costOf)),
           },
-          values: valuesOf(bySlot(all)),
+          values: valuesOf(all),
           stacked_sessions: stacked.sessions,
           stacked_with_problems: stacked.with_problems,
         };
