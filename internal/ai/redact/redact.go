@@ -142,11 +142,27 @@ type Redactor struct {
 	// placeholders maps each replaced value to its placeholder.
 	placeholders map[string]string
 	counts       map[kind]int
+	secretsOnly  bool
 }
 
 // New returns a Redactor whose placeholders count from 1.
 func New() *Redactor {
 	return &Redactor{placeholders: map[string]string{}, counts: map[kind]int{}}
+}
+
+// NewSecrets returns a Redactor that replaces secrets only and keeps personal data. The coding
+// agents section uses it for text that stays on this machine.
+func NewSecrets() *Redactor {
+	r := New()
+	r.secretsOnly = true
+	return r
+}
+
+// Count returns how many different values the Redactor has replaced.
+func (r *Redactor) Count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.placeholders)
 }
 
 // Redact returns text with each secret and each piece of personal data replaced. A text that
@@ -172,6 +188,9 @@ func (r *Redactor) redactText(text string) string {
 	folded := strings.ToLower(strings.ToUpper(text))
 	apply := func(rules []rule) {
 		for i := range rules {
+			if r.secretsOnly && rules[i].kind != secret {
+				continue
+			}
 			if rules[i].words == nil || hasAny(folded, rules[i].words) {
 				text = r.apply(p, &rules[i], text)
 			}

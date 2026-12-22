@@ -20,8 +20,10 @@ import (
 
 	pgmigrations "github.com/continua-ai/continua/db/platform/migrations/postgres"
 	"github.com/continua-ai/continua/db/schema"
+	codingschema "github.com/continua-ai/continua/db/schema/coding"
 	engineschema "github.com/continua-ai/continua/db/schema/engine"
 	enginemigrations "github.com/continua-ai/continua/engine/db/migrations/postgres"
+	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
@@ -41,8 +43,9 @@ func doctorCmd() *cobra.Command {
 		Long: `Print the version, where the data is and its size, the schema versions, whether
 a program has the SQLite file open, whether the port is free or a Continua server answers
 on it, and the engine: on SQLite the version of the engine journal's tables, and whether
-Go workflows can run. It exits with status 1 when a check finds a problem that stops the
-server or the engine from starting.
+Go workflows can run. When there is a file of the coding agents section, it prints its size
+and schema version too. It exits with status 1 when a check finds a problem that stops the
+server, the engine or that section from starting.
 
 doctor writes no data: it does not create the SQLite file and applies no migration. When
 no program has the file open and a crash left its WAL file behind, SQLite moves that WAL
@@ -79,6 +82,7 @@ func runDoctor(ctx context.Context, out io.Writer) error {
 	r.line("Version", "%s (commit %s, built %s)", version, commit, date)
 	if cfg.Database.URL == "" {
 		doctorJournal(r, doctorSQLite(ctx, r, cfg.Database.Path))
+		doctorCoding(ctx, r, cfg.Database.CodingFile())
 	} else {
 		doctorPostgres(ctx, r, cfg.Database)
 		r.line("Engine", "Go workflows can run: DATABASE_URL is set")
@@ -166,6 +170,36 @@ func doctorJournal(r *doctorReport, versions map[string]int) {
 			goWorkflows)
 	default:
 		r.line("Engine", "journal: engine schema %d. %s", version, goWorkflows)
+	}
+}
+
+// doctorCoding reports the file of the coding agents section. Without the user's consent
+// there is none, and nothing to report. A problem with it does not stop the server, but its
+// data cannot be read.
+func doctorCoding(ctx context.Context, r *doctorReport, path string) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	file, wal, err := sqlite.Sizes(path)
+	if err != nil {
+		r.problem("Coding", "%v", err)
+		return
+	}
+	known, err := fs.Glob(codingschema.Migrations, "*.sql")
+	if err != nil {
+		r.problem("Coding", "%v", err)
+		return
+	}
+	versions, err := sqlite.SchemaVersions(ctx, path)
+	switch version := versions[coding.SchemaComponent]; {
+	case sqlite.IsNotADatabase(err):
+		r.problem("Coding", "%s: %v: run continua reset to start over (this deletes the data)", path, err)
+	case err != nil:
+		r.problem("Coding", "%s: %v", path, err)
+	case version > len(known):
+		r.problem("Coding", "%s has coding schema %d, this binary knows %d: run a newer continua", path, version, len(known))
+	default:
+		r.line("Coding", "%s, %s, coding schema %d", path, byteSize(file+wal), version)
 	}
 }
 

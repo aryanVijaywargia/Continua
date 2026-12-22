@@ -52,6 +52,8 @@ linters:
               desc: use the store.Store interface and the domain types of internal/store
             - pkg: github.com/continua-ai/continua/db/gen/go/enginesqlite
               desc: use internal/engine/journal, the only code that reads or writes the engine_* tables
+            - pkg: github.com/continua-ai/continua/db/gen/go/codingsqlite
+              desc: use internal/coding, the only code that reads or writes coding.db
             - pkg: github.com/continua-ai/continua/internal/store/pg
               desc: use the store.Store interface; only cmd/continua wires the Postgres store
             - pkg: modernc.org/sqlite

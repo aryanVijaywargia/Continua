@@ -21,12 +21,14 @@ func resetCmd() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "reset",
-		Short: "Delete the data file and every trace in it (SQLite)",
-		Long: `Delete the SQLite file $CONTINUA_HOME/continua.db, with every trace in it, and its
-WAL and shared-memory files, and no other file: it keeps the empty lock files. The next
-start creates an empty file. reset asks first; --yes deletes without asking, and is
-needed when stdin is not a terminal. It refuses while a server or another program has
-the file open: stop it first. A file that is not an SQLite database goes too.
+		Short: "Delete the data files and everything in them (SQLite)",
+		Long: `Delete the SQLite file $CONTINUA_HOME/continua.db, with every trace in it, and
+coding.db next to it, with the sessions that Continua read of your coding agents and your
+consent to read them. The WAL and shared-memory files go too, and no other file: reset
+keeps the empty lock files, and the agents' own histories. The next start creates an empty
+continua.db. reset asks first; --yes deletes without asking, and is needed when stdin is
+not a terminal. It refuses while a server or another program has one of the files open:
+stop it first. A file that is not an SQLite database goes too.
 
 With DATABASE_URL reset refuses: it does not delete a Postgres database.`,
 		Args: cobra.NoArgs,
@@ -46,7 +48,7 @@ func isTerminal(in io.Reader) bool {
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 
-// runReset deletes the SQLite file and its companions once the user confirms on in, a
+// runReset deletes the SQLite files and their companions once the user confirms on in, a
 // terminal, or with yes set. Any answer but y or yes deletes nothing.
 func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, yes bool) error {
 	cfg, err := config.Load()
@@ -57,9 +59,18 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 		return errors.New("reset deletes the SQLite file, and DATABASE_URL is set: continua does not " +
 			"delete a Postgres database. Unset DATABASE_URL to reset the file in CONTINUA_HOME")
 	}
-	path := cfg.Database.Path
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(out, "Nothing to reset: %s does not exist.\n", path)
+	files := []dataFile{
+		{path: cfg.Database.Path, holds: "every trace in it", after: " The next start creates an empty file."},
+		{path: cfg.Database.CodingFile(), holds: "every session of your coding agents in it"},
+	}
+	var found []dataFile
+	for _, file := range files {
+		if _, err := os.Stat(file.path); !errors.Is(err, fs.ErrNotExist) {
+			found = append(found, file)
+		}
+	}
+	if len(found) == 0 {
+		fmt.Fprintf(out, "Nothing to reset: %s does not exist.\n", cfg.Database.Path)
 		return nil
 	}
 	// Before the check below: InUse can move a WAL that a crash left into the file.
@@ -67,39 +78,63 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 		return errors.New("reset asks before it deletes, and stdin is not a terminal: " +
 			"run continua reset --yes to delete without asking")
 	}
-	inUse, err := sqlite.InUse(ctx, path)
-	if err != nil {
-		return err
-	}
-	if inUse {
-		return errInUse(path)
-	}
-
-	if !yes {
-		file, wal, err := sqlite.Sizes(path)
+	for _, file := range found {
+		inUse, err := sqlite.InUse(ctx, file.path)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Delete %s (%s) and every trace in it? This cannot be undone. [y/N] ",
-			path, byteSize(file+wal))
-		answer, err := bufio.NewReader(in).ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
+		if inUse {
+			return errInUse(file.path)
+		}
+	}
+
+	if !yes {
+		confirmed, err := confirmReset(in, out, found)
+		if err != nil {
 			return err
 		}
-		if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
+		if !confirmed {
 			fmt.Fprintln(out, "Nothing deleted.")
 			return nil
 		}
 	}
 
-	if err := sqlite.Delete(ctx, path); err != nil {
-		if errors.Is(err, sqlite.ErrInUse) {
-			return errInUse(path)
+	for _, file := range found {
+		if err := sqlite.Delete(ctx, file.path); err != nil {
+			if errors.Is(err, sqlite.ErrInUse) {
+				return errInUse(file.path)
+			}
+			return err
 		}
-		return err
+		fmt.Fprintf(out, "Deleted %s.%s\n", file.path, file.after)
 	}
-	fmt.Fprintf(out, "Deleted %s. The next start creates an empty file.\n", path)
 	return nil
+}
+
+// dataFile is one file that reset deletes.
+type dataFile struct {
+	path string
+	// holds says what goes with the file, and after what comes once it is gone.
+	holds, after string
+}
+
+// confirmReset asks on out whether to delete the files, and reads the answer from in.
+func confirmReset(in io.Reader, out io.Writer, files []dataFile) (bool, error) {
+	questions := make([]string, len(files))
+	for i, file := range files {
+		size, wal, err := sqlite.Sizes(file.path)
+		if err != nil {
+			return false, err
+		}
+		questions[i] = fmt.Sprintf("%s (%s) and %s", file.path, byteSize(size+wal), file.holds)
+	}
+	fmt.Fprintf(out, "Delete %s? This cannot be undone. [y/N] ", strings.Join(questions, ", and "))
+	answer, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes", nil
 }
 
 func errInUse(path string) error {

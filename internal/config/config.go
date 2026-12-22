@@ -95,6 +95,16 @@ func (d DatabaseConfig) MCPServersFile() string {
 	return filepath.Join(filepath.Dir(d.Path), "mcp-servers.json")
 }
 
+// CodingFile is $CONTINUA_HOME/coding.db, which has what the coding agents section read of
+// the session histories (internal/coding). It is "" when the data is in Postgres, where the
+// section does not run.
+func (d DatabaseConfig) CodingFile() string {
+	if d.Path == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(d.Path), "coding.db")
+}
+
 // RetentionEnabled reports whether the maintenance timer runs engine retention.
 func (c EngineConfig) RetentionEnabled() bool {
 	return c.ProjectionRetentionAfter > 0 || c.HistoryRetentionAfter > 0

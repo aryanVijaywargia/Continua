@@ -149,6 +149,18 @@ func TestRedactKeepsPlaceholdersStable(t *testing.T) {
 	assert.Equal(t, "[EMAIL_1]", redact.New().Redact("bob@example.com"), "a new Redactor counts from 1")
 }
 
+// NewSecrets replaces the secrets of a text and no personal data, and counts them.
+func TestNewSecretsKeepsPersonalData(t *testing.T) {
+	t.Parallel()
+	const personal = "ann@example.com, +1 415-555-0132, 4111 1111 1111 1111"
+	r := redact.NewSecrets()
+	assert.Equal(t, personal, r.Redact(personal))
+	assert.Equal(t, `{"card":4111111111111111,"password":"[SECRET_1]"}`, r.Redact(`{"card":4111111111111111,"password":"hunter2"}`))
+	assert.Equal(t, 1, r.Count())
+	assert.Equal(t, "password=[SECRET_1] token=[SECRET_2]", r.Redact("password=hunter2 token=abc123def456"))
+	assert.Equal(t, 2, r.Count())
+}
+
 // Redacting a JSON document keeps it valid JSON.
 func TestRedactKeepsJSONValid(t *testing.T) {
 	t.Parallel()

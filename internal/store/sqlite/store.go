@@ -1,7 +1,8 @@
 // Package sqlite implements store.Store on one SQLite file, and applies the platform
-// migrations of db/schema to it.
+// migrations of db/schema to it. File is the part that knows no table: the connections, the
+// write gate and the migrations. internal/coding keeps its own file with it.
 //
-// Connections. A Store opens the file twice: one write connection (MaxOpenConns 1,
+// Connections. A File opens the file twice: one write connection (MaxOpenConns 1,
 // _txlock=immediate) and a pool of query_only read connections. Every write
 // transaction opens with BEGIN IMMEDIATE, so it holds the database's one write lock
 // from its first statement: a transaction that reads and then writes cannot fail with
@@ -65,9 +66,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
-	"log/slog"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -83,25 +83,6 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 )
 
-const (
-	// writePragmas configure the write connection. analysis_limit bounds the rows
-	// that PRAGMA optimize reads per index.
-	writePragmas = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)" +
-		"&_pragma=checkpoint_fullfsync(1)&_pragma=foreign_keys(1)&_pragma=analysis_limit(1000)&_txlock=immediate"
-	// readPragmas configure the read connections. Open has switched the file to WAL
-	// before the first of them opens. A scan, such as a semantic search, fills a read
-	// connection's page cache, and modernc.org/sqlite's allocator keeps that memory
-	// when the server is idle again. A 4 KiB page takes an 8 KiB slot there, so the
-	// four caches at SQLite's default of 2 MB held about 13 MB (#737). At 500 KiB the
-	// OS file cache serves what they miss: the measured reads took as long, or 0.3 ms
-	// more.
-	readPragmas = "_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=cache_size(-500)"
-	// readConns is the size of the read pool.
-	readConns = 4
-	// optimizeInterval is how often the store refreshes the planner's statistics.
-	optimizeInterval = time.Hour
-)
-
 // ErrReadOnly reports a write to a store that OpenReadOnly opened.
 var ErrReadOnly = errors.New("sqlite: the store is open read-only")
 
@@ -111,9 +92,7 @@ var ErrSchemaTooOld = errors.New("database schema is older than this binary")
 
 // Store implements store.Store on one SQLite file.
 type Store struct {
-	path  string
-	write *sql.DB
-	read  *sql.DB
+	*File
 	// q runs the reads on the read pool.
 	q *platformsqlite.Queries
 	// writeQ holds every query prepared once on the write connection. A write
@@ -123,11 +102,6 @@ type Store struct {
 	// payloadLocks holds a chan struct{} of capacity 1 for each project whose payload index
 	// catches up. It holds a value while a catch-up runs.
 	payloadLocks sync.Map
-
-	stopOptimize chan struct{}
-	optimizeDone chan struct{}
-	closeOnce    sync.Once
-	closeErr     error
 }
 
 var _ store.Store = (*Store)(nil)
@@ -137,16 +111,20 @@ var _ store.Store = (*Store)(nil)
 // SQLITE_BUSY after 5 s when another program holds the file's write lock (see the
 // package comment). Close releases the store.
 func Open(ctx context.Context, path string) (*Store, error) {
-	// The file holds the user's traces: the directory and the file are the owner's only.
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create the directory of %s: %w", path, err)
+	s := &Store{}
+	file, err := OpenFile(ctx, path, Component{
+		Name:       "platform",
+		Migrations: schema.Platform,
+		Prepare: func(ctx context.Context, write *sql.DB) (io.Closer, error) {
+			var err error
+			s.writeQ, err = platformsqlite.Prepare(ctx, write)
+			return s.writeQ, err
+		},
+	})
+	if err != nil {
+		return nil, err
 	}
-	s := &Store{path: path, stopOptimize: make(chan struct{}), optimizeDone: make(chan struct{})}
-	if err := s.open(ctx); err != nil {
-		return nil, errors.Join(err, s.closeDBs())
-	}
-	// Close stops the loop and waits for it.
-	go s.optimizeEvery(optimizeInterval)
+	s.File, s.q = file, platformsqlite.New(file.read)
 	return s, nil
 }
 
@@ -171,7 +149,7 @@ func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
 	}
 	read.SetMaxOpenConns(readConns)
 	read.SetMaxIdleConns(readConns)
-	return &Store{path: path, read: read, q: platformsqlite.New(read)}, nil
+	return &Store{File: &File{path: path, read: read}, q: platformsqlite.New(read)}, nil
 }
 
 // checkSchemaVersion fails unless the platform schema of the file at path has the
@@ -199,135 +177,6 @@ func checkSchemaVersion(ctx context.Context, path string) error {
 	return nil
 }
 
-// open opens both connection pools. It holds the write gate while it creates the file,
-// opens the first connection, migrates and gathers statistics, as a write transaction
-// would. A reset that deletes the file holds the gate too, so the file that the store
-// opens is the one that it created with mode 0600, or one that was there before.
-func (s *Store) open(ctx context.Context) error {
-	unlock, err := s.lockGate(ctx)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if err := createOwnerOnly(s.path); err != nil {
-		return err
-	}
-
-	file := fileURI(s.path) + "?"
-	if s.write, err = sql.Open("sqlite", file+writePragmas); err != nil {
-		return fmt.Errorf("open %s: %w", s.path, err)
-	}
-	s.write.SetMaxOpenConns(1)
-	if err := Migrate(ctx, s.write, "platform", schema.Platform); err != nil {
-		return err
-	}
-	// 0x10002 checks every table, not only those this connection has queried: SQLite's
-	// advice for a connection that has just opened.
-	if _, err := s.write.ExecContext(ctx, "PRAGMA optimize=0x10002"); err != nil {
-		return fmt.Errorf("gather planner statistics: %w", err)
-	}
-	if s.writeQ, err = platformsqlite.Prepare(ctx, s.write); err != nil {
-		return fmt.Errorf("prepare the queries on the write connection: %w", err)
-	}
-
-	if s.read, err = sql.Open("sqlite", file+readPragmas); err != nil {
-		return fmt.Errorf("open %s for reads: %w", s.path, err)
-	}
-	s.read.SetMaxOpenConns(readConns)
-	s.read.SetMaxIdleConns(readConns)
-	s.q = platformsqlite.New(s.read)
-	return nil
-}
-
-// createOwnerOnly creates an empty file at path, with mode 0600, when there is none: an
-// empty file is an empty database. SQLite gives the WAL and shared-memory files the mode
-// of the database file, so they are the owner's only too. A file that exists keeps its
-// mode.
-func createOwnerOnly(path string) error {
-	if err := createExclusive(path); !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	return nil
-}
-
-// createExclusive creates an empty file at path, with mode 0600, and fails with
-// fs.ErrExist when path exists.
-func createExclusive(path string) error {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return fmt.Errorf("create %s: %w", path, err)
-	}
-	return f.Close()
-}
-
-// fileURI returns the file: URI of path. The URI form lets a path hold '?', '#' or '%',
-// and EscapedPath escapes them, and a Windows path's backslashes, as %HH, which SQLite
-// decodes.
-func fileURI(path string) string {
-	return "file:" + (&url.URL{Path: path}).EscapedPath()
-}
-
-// Close stops the store's background work, refreshes the planner's statistics, and
-// closes the file. The store must not be used after Close. A second Close does nothing
-// and returns the first one's result.
-func (s *Store) Close() error {
-	s.closeOnce.Do(func() {
-		if s.write == nil {
-			// OpenReadOnly opened no write connection and started no background work.
-			s.closeErr = s.closeDBs()
-			return
-		}
-		close(s.stopOptimize)
-		<-s.optimizeDone
-		s.closeErr = errors.Join(s.optimize(context.Background()), s.closeDBs())
-	})
-	return s.closeErr
-}
-
-// closeDBs closes the prepared statements and then both connection pools.
-func (s *Store) closeDBs() error {
-	var err error
-	if s.writeQ != nil {
-		err = s.writeQ.Close()
-	}
-	if s.read != nil {
-		err = errors.Join(err, s.read.Close())
-	}
-	if s.write != nil {
-		err = errors.Join(err, s.write.Close())
-	}
-	return err
-}
-
-// optimizeEvery runs PRAGMA optimize every interval until Close, as SQLite advises for
-// a long-lived connection: the planner then has statistics for a file that has grown
-// since it opened. It closes optimizeDone when it returns.
-func (s *Store) optimizeEvery(interval time.Duration) {
-	defer close(s.optimizeDone)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-s.stopOptimize:
-			return
-		case <-ticker.C:
-			if err := s.optimize(context.Background()); err != nil {
-				slog.Warn("sqlite_optimize_failed", "path", s.path, "err", err)
-			}
-		}
-	}
-}
-
-// optimize runs PRAGMA optimize, which may write statistics, as a writer.
-func (s *Store) optimize(ctx context.Context) error {
-	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
-		if _, err := conn.ExecContext(ctx, "PRAGMA optimize"); err != nil {
-			return fmt.Errorf("gather planner statistics: %w", err)
-		}
-		return nil
-	})
-}
-
 // WithTx implements store.Store. A transaction that waited past busy_timeout for a
 // writer outside the write gate fails with a *store.ConflictError.
 func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
@@ -353,12 +202,6 @@ func (s *Store) WriteDB() *sql.DB {
 	return s.write
 }
 
-// ReadDB lets the engine journal run its own queries without the write connection. Its
-// connections are query_only: a write on them fails.
-func (s *Store) ReadDB() *sql.DB {
-	return s.read
-}
-
 // writeTx runs fn in one write transaction and commits when fn returns nil.
 func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 	return s.withWriteConn(ctx, func(conn *sql.Conn) error { return inWriteTx(ctx, conn, s.writeQ, fn) })
@@ -367,53 +210,18 @@ func (s *Store) writeTx(ctx context.Context, fn func(*Tx) error) error {
 // inWriteTx runs fn in one transaction on the write connection. q holds the prepared
 // platform queries.
 func inWriteTx(ctx context.Context, conn *sql.Conn, q *platformsqlite.Queries, fn func(*Tx) error) error {
-	sqlTx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return conflictOrErr(fmt.Errorf("begin transaction: %w", err))
-	}
-	defer func() { _ = sqlTx.Rollback() }()
-
-	// The write lock is held from here to the commit, so a transaction that commits
-	// later reads a later clock, as Postgres's NOW() does for a later transaction.
-	tx := &Tx{q: q.WithTx(sqlTx), sql: sqlTx, now: time.Now().UnixMicro()}
-	if err := fn(tx); err != nil {
-		return conflictOrErr(err)
-	}
-	if err := tx.q.IndexNewRows(ctx); err != nil {
-		return conflictOrErr(fmt.Errorf("index new rows: %w", err))
-	}
-	if err := sqlTx.Commit(); err != nil {
-		return conflictOrErr(fmt.Errorf("commit transaction: %w", err))
-	}
-	return nil
-}
-
-// withWriteConn runs fn on the write connection, which one writer of this process has
-// at a time, while that writer holds the write gate.
-func (s *Store) withWriteConn(ctx context.Context, fn func(*sql.Conn) error) error {
-	if s.write == nil {
-		return ErrReadOnly
-	}
-	conn, err := s.write.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("take the write connection: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-	unlock, err := s.lockGate(ctx)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return fn(conn)
-}
-
-// lockGate takes the write gate.
-func (s *Store) lockGate(ctx context.Context) (unlock func(), err error) {
-	unlock, err = filelock.Lock(ctx, gatePath(s.path))
-	if err != nil {
-		return nil, fmt.Errorf("take the write gate: %w", err)
-	}
-	return unlock, nil
+	return inSQLTx(ctx, conn, func(sqlTx *sql.Tx) error {
+		// The write lock is held from here to the commit, so a transaction that commits
+		// later reads a later clock, as Postgres's NOW() does for a later transaction.
+		tx := &Tx{q: q.WithTx(sqlTx), sql: sqlTx, now: time.Now().UnixMicro()}
+		if err := fn(tx); err != nil {
+			return err
+		}
+		if err := tx.q.IndexNewRows(ctx); err != nil {
+			return fmt.Errorf("index new rows: %w", err)
+		}
+		return nil
+	})
 }
 
 // TryLock implements store.Store with an OS file lock on <file>.lock-<key>: one holder

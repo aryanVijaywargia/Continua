@@ -1,0 +1,71 @@
+package coding
+
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+)
+
+// A secret can lie across every place where a long text is cut: none of its parts is stored.
+func TestClean_ASecretAtEachPlace(t *testing.T) {
+	t.Parallel()
+	key := "sk" + "_live_" + strings.Repeat("a1b2c3", 6)
+	const size = 100 << 10
+	filler := strings.Repeat("a line of output\n", size/17)
+	for at := 0; at <= len(filler); at += 7 {
+		// All places near a cut, and some of the others.
+		near := false
+		for _, cut := range []int{
+			dataLimit - dataLimit/4, dataLimit - dataLimit/4 + cutMargin,
+			len(filler) - dataLimit/4, len(filler) - dataLimit/4 - cutMargin,
+		} {
+			near = near || max(at-cut, cut-at) < 100
+		}
+		if !near && at%(7*512) != 0 {
+			continue
+		}
+		c := clean(agentlog.Output, filler[:at]+" "+key+" "+filler[at:])
+		assert.NotContains(t, c.text, "live_", "at %d", at)
+		assert.NotContains(t, c.text, key[len(key)-12:], "at %d", at)
+		assert.True(t, c.cut)
+		assert.Equal(t, int64(len(filler)+len(key)+2), c.originalBytes)
+		assert.Less(t, len(c.text), dataLimit+100)
+	}
+}
+
+func TestClean_CutsTheMiddle(t *testing.T) {
+	t.Parallel()
+	text := "start" + strings.Repeat("é", 50<<10) + "end"
+	c := clean(agentlog.Output, text)
+	assert.True(t, strings.HasPrefix(c.text, "starté"))
+	assert.True(t, strings.HasSuffix(c.text, "éend"))
+	assert.Regexp(t, `é\n\[\.\.\. \d+ bytes left out \.\.\.\]\né`, c.text)
+	assert.True(t, utf8.ValidString(c.text))
+
+	short := clean(agentlog.Output, "short\x00\xff")
+	assert.Equal(t, cleanText{text: "short\x00\uFFFD", originalBytes: 9}, short)
+}
+
+func TestClean_ATitleIsOneShortLine(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "go test ./...", clean(agentlog.StepTitle, "\n  go   test ./...\n| tail").text)
+	long := clean(agentlog.Title, strings.Repeat("ü", 300)).text
+	assert.Equal(t, strings.Repeat("ü", titleLimit-1)+"…", long)
+	assert.Equal(t, strings.Repeat("ü", titleLimit), clean(agentlog.Title, strings.Repeat("ü", titleLimit)).text)
+}
+
+func TestAdd_KeepsTheLimit(t *testing.T) {
+	t.Parallel()
+	sum := cleanAnswer("one").add(cleanAnswer("two"), proseLimit)
+	assert.Equal(t, cleanText{text: "one\n\ntwo", originalBytes: 6}, sum)
+	for range 4 {
+		sum = sum.add(cleanAnswer(strings.Repeat("x", 60<<10)), proseLimit)
+	}
+	assert.True(t, sum.cut)
+	assert.Less(t, len(sum.text), proseLimit+100)
+	assert.Equal(t, int64(6+4*(60<<10)), sum.originalBytes)
+}

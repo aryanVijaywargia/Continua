@@ -173,3 +173,16 @@ sql:
               import: "github.com/google/uuid"
               type: "UUID"
               pointer: true
+  # The coding agents section: a file of its own, coding.db, so its schema stands alone.
+  # internal/coding is the only code that uses these queries.
+  - engine: "sqlite"
+    queries: "queries/coding/"
+    schema: "../schema/coding/"
+    gen:
+      go:
+        package: "codingsqlite"
+        out: "../gen/go/codingsqlite"
+        emit_prepared_queries: true
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        omit_unused_structs: true

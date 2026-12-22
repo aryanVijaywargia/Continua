@@ -1,0 +1,125 @@
+-- name: GetMessage :one
+SELECT id FROM messages WHERE key = ? AND source = ?;
+
+-- name: InsertMessage :one
+INSERT INTO messages (source, session, key, at) VALUES (?, ?, ?, ?) RETURNING id;
+
+-- name: DeleteMessage :exec
+DELETE FROM messages WHERE id = ?;
+
+-- name: InAnotherSource :one
+SELECT EXISTS (SELECT 1 FROM messages WHERE key = sqlc.arg(key) AND source <> sqlc.arg(source));
+
+-- name: SharingSessions :many
+-- The session and those that have one of its messages too.
+SELECT DISTINCT other.session FROM messages AS mine
+JOIN messages AS other ON other.key = mine.key
+WHERE mine.session = ?;
+
+-- name: SetMessageRange :exec
+-- For a session that shares no message.
+UPDATE sessions
+SET first_unshared_at = (SELECT min(at) FROM messages WHERE messages.session = sessions.id),
+    last_message_at = (SELECT max(at) FROM messages WHERE messages.session = sessions.id),
+    shares_messages = 0
+WHERE sessions.id = ?;
+
+-- name: SetLastMessage :exec
+UPDATE sessions
+SET last_message_at = (SELECT max(at) FROM messages WHERE messages.session = sessions.id)
+WHERE sessions.id = ?;
+
+-- name: SetSharedMessageRange :exec
+UPDATE sessions
+SET first_unshared_at = (
+        SELECT min(mine.at) FROM messages AS mine
+        WHERE mine.session = sessions.id AND NOT EXISTS (
+            SELECT 1 FROM messages AS other WHERE other.key = mine.key AND other.session <> mine.session)),
+    last_message_at = (SELECT max(mine.at) FROM messages AS mine WHERE mine.session = sessions.id),
+    shares_messages = EXISTS (
+        SELECT 1 FROM messages AS mine JOIN messages AS other ON other.key = mine.key AND other.source <> mine.source
+        WHERE mine.session = sessions.id)
+WHERE sessions.id = ?;
+
+-- name: SetOwners :exec
+-- Gives each message of the session its owner, in every source that has it. The order says
+-- who owns a message: a session whose messages are all in others too, because it is what the
+-- others continued; else the one that went on first; else the one that ended first; else
+-- the smaller id. In one session the main file goes before its subagents.
+UPDATE messages
+SET counted_in = nullif((
+        SELECT holder.source FROM messages AS holder
+        JOIN sessions ON sessions.id = holder.session
+        JOIN sources ON sources.id = holder.source
+        WHERE holder.key = messages.key
+        ORDER BY sessions.first_unshared_at IS NOT NULL, sessions.first_unshared_at,
+                 sessions.last_message_at, sessions.public_id, sources.subagent_id
+        LIMIT 1), messages.source)
+WHERE messages.key IN (SELECT mine.key FROM messages AS mine WHERE mine.session = sqlc.arg(session));
+
+-- name: StepTotals :one
+-- The steps of a session and its subagents that count in it. A time of 0 stands for none.
+SELECT count(*) AS steps,
+       CAST(coalesce(min(steps.started_at), 0) AS INTEGER) AS first_at,
+       CAST(coalesce(max(max(steps.started_at, coalesce(steps.ended_at, 0))), 0) AS INTEGER) AS last_at,
+       CAST(coalesce(sum(steps.input_tokens), 0) AS INTEGER) AS input_tokens,
+       CAST(coalesce(sum(steps.cache_write_tokens), 0) AS INTEGER) AS cache_write_tokens,
+       CAST(coalesce(sum(steps.cache_read_tokens), 0) AS INTEGER) AS cache_read_tokens,
+       CAST(coalesce(sum(steps.output_tokens), 0) AS INTEGER) AS output_tokens
+FROM sources
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ? AND messages.counted_in IS NULL;
+
+-- name: LongestCommand :one
+-- -1 stands for a session without a command that returned.
+SELECT CAST(coalesce(max(steps.ended_at - steps.started_at), -1) AS INTEGER) AS length_us
+FROM sources
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ? AND messages.counted_in IS NULL AND steps.is_command = 1;
+
+-- name: RequestTotals :one
+-- The prompts of the main file that count in the session, and the time from each to the end
+-- of its last step.
+SELECT count(*) AS requests,
+       CAST(coalesce(min(requests.started_at), 0) AS INTEGER) AS first_at,
+       CAST(coalesce(max(requests.ended_at), 0) AS INTEGER) AS last_at,
+       CAST(coalesce(sum(requests.ended_at - requests.started_at), 0) AS INTEGER) AS length_us
+FROM sources
+JOIN requests ON requests.source = sources.id
+JOIN messages ON messages.id = requests.message
+WHERE sources.session = ? AND sources.subagent_id = '' AND messages.counted_in IS NULL;
+
+-- name: ContinuedFrom :one
+SELECT owner.session FROM messages
+JOIN sources ON sources.id = messages.source
+JOIN sources AS owner ON owner.id = messages.counted_in
+WHERE messages.session = ? AND sources.subagent_id = '' AND owner.session <> messages.session
+ORDER BY messages.at DESC, messages.id DESC
+LIMIT 1;
+
+-- name: CountInheritedSteps :one
+SELECT count(*) FROM sources
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+JOIN sources AS owner ON owner.id = messages.counted_in
+WHERE sources.session = ? AND sources.subagent_id = '' AND owner.session <> sources.session;
+
+-- name: SetTotals :exec
+-- A session that inherited everything has the times of its messages, so it still has a place
+-- in the list.
+UPDATE sessions
+SET started_at = coalesce(sqlc.narg(started_at), (SELECT min(at) FROM messages WHERE messages.session = sessions.id)),
+    last_activity_at = coalesce(sqlc.narg(last_activity_at), sessions.last_message_at),
+    length_us = sqlc.arg(length_us),
+    longest_command_us = sqlc.narg(longest_command_us),
+    input_tokens = sqlc.arg(input_tokens),
+    cache_write_tokens = sqlc.arg(cache_write_tokens),
+    cache_read_tokens = sqlc.arg(cache_read_tokens),
+    output_tokens = sqlc.arg(output_tokens),
+    request_count = sqlc.arg(request_count),
+    step_count = sqlc.arg(step_count),
+    continued_from = sqlc.narg(continued_from),
+    inherited_steps = sqlc.arg(inherited_steps)
+WHERE sessions.id = sqlc.arg(id);
