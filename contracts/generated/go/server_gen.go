@@ -242,8 +242,8 @@ const (
 
 // Defines values for CodingExtensionKind.
 const (
-	McpServer CodingExtensionKind = "mcp_server"
-	Skill     CodingExtensionKind = "skill"
+	CodingExtensionKindMcpServer CodingExtensionKind = "mcp_server"
+	CodingExtensionKindSkill     CodingExtensionKind = "skill"
 )
 
 // Defines values for CodingFactShown.
@@ -340,6 +340,34 @@ const (
 	N0  CodingSettingsUpdateKeepTextDays = 0
 	N30 CodingSettingsUpdateKeepTextDays = 30
 	N90 CodingSettingsUpdateKeepTextDays = 90
+)
+
+// Defines values for CodingSetupItemKind.
+const (
+	CodingSetupItemKindMcpServer CodingSetupItemKind = "mcp_server"
+	CodingSetupItemKindRule      CodingSetupItemKind = "rule"
+	CodingSetupItemKindSkill     CodingSetupItemKind = "skill"
+)
+
+// Defines values for CodingSetupItemReason.
+const (
+	Double  CodingSetupItemReason = "double"
+	Missing CodingSetupItemReason = "missing"
+	OldRule CodingSetupItemReason = "old_rule"
+	Unused  CodingSetupItemReason = "unused"
+)
+
+// Defines values for CodingSetupItemState.
+const (
+	Kept CodingSetupItemState = "kept"
+	Off  CodingSetupItemState = "off"
+)
+
+// Defines values for CodingSetupRequestAction.
+const (
+	BringBack CodingSetupRequestAction = "bring_back"
+	Keep      CodingSetupRequestAction = "keep"
+	SwitchOff CodingSetupRequestAction = "switch_off"
 )
 
 // Defines values for CodingStatusState.
@@ -2066,6 +2094,19 @@ type CodingClaimList struct {
 	Total int `json:"total"`
 }
 
+// CodingCleanUp defines model for CodingCleanUp.
+type CodingCleanUp struct {
+	// Done What the user switched off with Continua or keeps, the last first. It also has what they
+	// switched off in a project that Continua may not read any more.
+	Done []CodingSetupItem `json:"done"`
+
+	// Items What can go
+	Items []CodingSetupItem `json:"items"`
+
+	// Reading True while Continua has not read all sessions. It does not say what is unused then.
+	Reading bool `json:"reading"`
+}
+
 // CodingComparison The check before and after the user applied the change, for the same repository, agent,
 // check and detector version. Only `unmarked_failures` has it.
 type CodingComparison struct {
@@ -3005,6 +3046,83 @@ type CodingSettingsUpdate struct {
 
 // CodingSettingsUpdateKeepTextDays The days to keep text; 0 keeps it for ever
 type CodingSettingsUpdateKeepTextDays int
+
+// CodingSetupItem A skill, an MCP server or a rule of an instruction file. An item of `items` has a `change`
+// when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
+type CodingSetupItem struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// At When the user decided
+	At *time.Time `json:"at,omitempty"`
+
+	// ByHand What the user can do when Continua does not change it
+	ByHand *string `json:"by_hand,omitempty"`
+
+	// Change What Continua changes after a yes
+	Change *string             `json:"change,omitempty"`
+	Id     string              `json:"id"`
+	Kind   CodingSetupItemKind `json:"kind"`
+
+	// Name The name, or the text of a rule
+	Name string `json:"name"`
+
+	// Reason - `unused`: no session used it
+	// - `double`: the same server or the same rule is there two times
+	// - `missing`: the program of the server is not there any more
+	// - `old_rule`: the rule names a command or a file that the project does not have any
+	//   more. It can be better to correct it than to take it out
+	Reason *CodingSetupItemReason `json:"reason,omitempty"`
+
+	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
+	// folder without Git. A session in the home folder has no project.
+	Repository *CodingRepository `json:"repository,omitempty"`
+
+	// Says Why it can go, or what was done, in plain sentences
+	Says  string                `json:"says"`
+	State *CodingSetupItemState `json:"state,omitempty"`
+}
+
+// CodingSetupItemKind defines model for CodingSetupItem.Kind.
+type CodingSetupItemKind string
+
+// CodingSetupItemReason - `unused`: no session used it
+//   - `double`: the same server or the same rule is there two times
+//   - `missing`: the program of the server is not there any more
+//   - `old_rule`: the rule names a command or a file that the project does not have any
+//     more. It can be better to correct it than to take it out
+type CodingSetupItemReason string
+
+// CodingSetupItemState defines model for CodingSetupItem.State.
+type CodingSetupItemState string
+
+// CodingSetupRequest defines model for CodingSetupRequest.
+type CodingSetupRequest struct {
+	Action CodingSetupRequestAction `json:"action"`
+
+	// Ids Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`
+	Ids []string `json:"ids"`
+}
+
+// CodingSetupRequestAction defines model for CodingSetupRequest.Action.
+type CodingSetupRequestAction string
+
+// CodingSetupResult defines model for CodingSetupResult.
+type CodingSetupResult struct {
+	// Change The id to bring it back, after `switch_off` and `keep`
+	Change *string `json:"change,omitempty"`
+	Done   bool    `json:"done"`
+	Id     string  `json:"id"`
+	Name   *string `json:"name,omitempty"`
+
+	// Problem Why it is not done
+	Problem *string `json:"problem,omitempty"`
+}
+
+// CodingSetupResults defines model for CodingSetupResults.
+type CodingSetupResults struct {
+	Results []CodingSetupResult `json:"results"`
+}
 
 // CodingSinceChange What came after the user applied the change, for `worked_instead` and `repeated`. It
 // gives no verdict.
@@ -6288,6 +6406,16 @@ type GetCodingClaimParams struct {
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// GetCodingCleanUpParams defines parameters for GetCodingCleanUp.
+type GetCodingCleanUpParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+}
+
 // ListCodingExtensionsParams defines parameters for ListCodingExtensions.
 type ListCodingExtensionsParams struct {
 	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
@@ -6773,6 +6901,9 @@ type StartAIRunJSONRequestBody = AIRunRequest
 // QueryAnalyticsJSONRequestBody defines body for QueryAnalytics for application/json ContentType.
 type QueryAnalyticsJSONRequestBody = AnalyticsQueryRequest
 
+// ChangeCodingSetupJSONRequestBody defines body for ChangeCodingSetup for application/json ContentType.
+type ChangeCodingSetupJSONRequestBody = CodingSetupRequest
+
 // GiveCodingConsentJSONRequestBody defines body for GiveCodingConsent for application/json ContentType.
 type GiveCodingConsentJSONRequestBody = CodingConsentRequest
 
@@ -7110,6 +7241,12 @@ type ServerInterface interface {
 	// Read one claim with its cases
 	// (GET /api/coding/claims/{id})
 	GetCodingClaim(w http.ResponseWriter, r *http.Request, id string, params GetCodingClaimParams)
+	// Show what can go from the setup of the coding agents
+	// (GET /api/coding/clean-up)
+	GetCodingCleanUp(w http.ResponseWriter, r *http.Request, params GetCodingCleanUpParams)
+	// Switch off, keep or bring back something in the setup
+	// (PUT /api/coding/clean-up)
+	ChangeCodingSetup(w http.ResponseWriter, r *http.Request)
 	// Let Continua read the session histories
 	// (POST /api/coding/consent)
 	GiveCodingConsent(w http.ResponseWriter, r *http.Request)
@@ -7533,6 +7670,18 @@ func (_ Unimplemented) ListCodingClaims(w http.ResponseWriter, r *http.Request, 
 // Read one claim with its cases
 // (GET /api/coding/claims/{id})
 func (_ Unimplemented) GetCodingClaim(w http.ResponseWriter, r *http.Request, id string, params GetCodingClaimParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Show what can go from the setup of the coding agents
+// (GET /api/coding/clean-up)
+func (_ Unimplemented) GetCodingCleanUp(w http.ResponseWriter, r *http.Request, params GetCodingCleanUpParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Switch off, keep or bring back something in the setup
+// (PUT /api/coding/clean-up)
+func (_ Unimplemented) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -9077,6 +9226,67 @@ func (siw *ServerInterfaceWrapper) GetCodingClaim(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCodingClaim(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingCleanUp operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingCleanUp(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCodingCleanUpParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingCleanUp(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChangeCodingSetup operation middleware
+func (siw *ServerInterfaceWrapper) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeCodingSetup(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13053,6 +13263,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/claims/{id}", wrapper.GetCodingClaim)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/clean-up", wrapper.GetCodingCleanUp)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/coding/clean-up", wrapper.ChangeCodingSetup)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/coding/consent", wrapper.GiveCodingConsent)

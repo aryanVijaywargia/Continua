@@ -147,6 +147,11 @@ func (f *Finding) Proof(limit int) []Proof { return proofOf(f.cases, limit) }
 // Proof returns the newest case of each of the last sessions.
 func (h *Habit) Proof(limit int) []Proof { return proofOf(h.cases, limit) }
 
+// SeenIn reports whether a case is from one of these projects.
+func (h *Habit) SeenIn(projects ...string) bool {
+	return slices.ContainsFunc(h.cases, func(r *run) bool { return slices.Contains(projects, r.session.Repository.ID) })
+}
+
 func proofOf(cases []*run, limit int) (proof []Proof) {
 	seen := map[*Session]bool{}
 	for _, r := range cases {

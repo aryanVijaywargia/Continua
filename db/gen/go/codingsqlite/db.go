@@ -45,6 +45,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addSaidStmt, err = db.PrepareContext(ctx, addSaid); err != nil {
 		return nil, fmt.Errorf("error preparing query AddSaid: %w", err)
 	}
+	if q.addSetupChangeStmt, err = db.PrepareContext(ctx, addSetupChange); err != nil {
+		return nil, fmt.Errorf("error preparing query AddSetupChange: %w", err)
+	}
 	if q.addStartStmt, err = db.PrepareContext(ctx, addStart); err != nil {
 		return nil, fmt.Errorf("error preparing query AddStart: %w", err)
 	}
@@ -132,6 +135,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteSessionStmt, err = db.PrepareContext(ctx, deleteSession); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSession: %w", err)
 	}
+	if q.deleteSetupChangeStmt, err = db.PrepareContext(ctx, deleteSetupChange); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteSetupChange: %w", err)
+	}
 	if q.deleteSourceStmt, err = db.PrepareContext(ctx, deleteSource); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteSource: %w", err)
 	}
@@ -179,6 +185,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.describeSourceStmt, err = db.PrepareContext(ctx, describeSource); err != nil {
 		return nil, fmt.Errorf("error preparing query DescribeSource: %w", err)
+	}
+	if q.endSetupChangeStmt, err = db.PrepareContext(ctx, endSetupChange); err != nil {
+		return nil, fmt.Errorf("error preparing query EndSetupChange: %w", err)
+	}
+	if q.endSetupChangesStmt, err = db.PrepareContext(ctx, endSetupChanges); err != nil {
+		return nil, fmt.Errorf("error preparing query EndSetupChanges: %w", err)
 	}
 	if q.expireCommandsStmt, err = db.PrepareContext(ctx, expireCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query ExpireCommands: %w", err)
@@ -426,6 +438,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listSessionsOfModelStmt, err = db.PrepareContext(ctx, listSessionsOfModel); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionsOfModel: %w", err)
 	}
+	if q.listSetupChangesStmt, err = db.PrepareContext(ctx, listSetupChanges); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSetupChanges: %w", err)
+	}
 	if q.listSkillUsesStmt, err = db.PrepareContext(ctx, listSkillUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSkillUses: %w", err)
 	}
@@ -576,6 +591,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setReviewStmt, err = db.PrepareContext(ctx, setReview); err != nil {
 		return nil, fmt.Errorf("error preparing query SetReview: %w", err)
 	}
+	if q.setSetupEditStmt, err = db.PrepareContext(ctx, setSetupEdit); err != nil {
+		return nil, fmt.Errorf("error preparing query SetSetupEdit: %w", err)
+	}
 	if q.setSharedMessageRangeStmt, err = db.PrepareContext(ctx, setSharedMessageRange); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSharedMessageRange: %w", err)
 	}
@@ -671,6 +689,11 @@ func (q *Queries) Close() error {
 	if q.addSaidStmt != nil {
 		if cerr := q.addSaidStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addSaidStmt: %w", cerr)
+		}
+	}
+	if q.addSetupChangeStmt != nil {
+		if cerr := q.addSetupChangeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing addSetupChangeStmt: %w", cerr)
 		}
 	}
 	if q.addStartStmt != nil {
@@ -818,6 +841,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteSessionStmt: %w", cerr)
 		}
 	}
+	if q.deleteSetupChangeStmt != nil {
+		if cerr := q.deleteSetupChangeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteSetupChangeStmt: %w", cerr)
+		}
+	}
 	if q.deleteSourceStmt != nil {
 		if cerr := q.deleteSourceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteSourceStmt: %w", cerr)
@@ -896,6 +924,16 @@ func (q *Queries) Close() error {
 	if q.describeSourceStmt != nil {
 		if cerr := q.describeSourceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing describeSourceStmt: %w", cerr)
+		}
+	}
+	if q.endSetupChangeStmt != nil {
+		if cerr := q.endSetupChangeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing endSetupChangeStmt: %w", cerr)
+		}
+	}
+	if q.endSetupChangesStmt != nil {
+		if cerr := q.endSetupChangesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing endSetupChangesStmt: %w", cerr)
 		}
 	}
 	if q.expireCommandsStmt != nil {
@@ -1308,6 +1346,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listSessionsOfModelStmt: %w", cerr)
 		}
 	}
+	if q.listSetupChangesStmt != nil {
+		if cerr := q.listSetupChangesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSetupChangesStmt: %w", cerr)
+		}
+	}
 	if q.listSkillUsesStmt != nil {
 		if cerr := q.listSkillUsesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSkillUsesStmt: %w", cerr)
@@ -1558,6 +1601,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setReviewStmt: %w", cerr)
 		}
 	}
+	if q.setSetupEditStmt != nil {
+		if cerr := q.setSetupEditStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setSetupEditStmt: %w", cerr)
+		}
+	}
 	if q.setSharedMessageRangeStmt != nil {
 		if cerr := q.setSharedMessageRangeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setSharedMessageRangeStmt: %w", cerr)
@@ -1699,6 +1747,7 @@ type Queries struct {
 	addProjectConsentStmt         *sql.Stmt
 	addRemoteStmt                 *sql.Stmt
 	addSaidStmt                   *sql.Stmt
+	addSetupChangeStmt            *sql.Stmt
 	addStartStmt                  *sql.Stmt
 	addStepTitleStmt              *sql.Stmt
 	addUnknownStmt                *sql.Stmt
@@ -1728,6 +1777,7 @@ type Queries struct {
 	deleteRequestStmt             *sql.Stmt
 	deleteSaidStmt                *sql.Stmt
 	deleteSessionStmt             *sql.Stmt
+	deleteSetupChangeStmt         *sql.Stmt
 	deleteSourceStmt              *sql.Stmt
 	deleteSourceCommandsStmt      *sql.Stmt
 	deleteSourceListedStmt        *sql.Stmt
@@ -1744,6 +1794,8 @@ type Queries struct {
 	deleteUnusedRepositoriesStmt  *sql.Stmt
 	describeSessionStmt           *sql.Stmt
 	describeSourceStmt            *sql.Stmt
+	endSetupChangeStmt            *sql.Stmt
+	endSetupChangesStmt           *sql.Stmt
 	expireCommandsStmt            *sql.Stmt
 	expireRepositoriesStmt        *sql.Stmt
 	expireSummariesStmt           *sql.Stmt
@@ -1826,6 +1878,7 @@ type Queries struct {
 	listSessionStepTimesStmt      *sql.Stmt
 	listSessionTotalsStmt         *sql.Stmt
 	listSessionsOfModelStmt       *sql.Stmt
+	listSetupChangesStmt          *sql.Stmt
 	listSkillUsesStmt             *sql.Stmt
 	listSkippedLinesStmt          *sql.Stmt
 	listSourcesStmt               *sql.Stmt
@@ -1876,6 +1929,7 @@ type Queries struct {
 	setProjectStmt                *sql.Stmt
 	setRemoteStmt                 *sql.Stmt
 	setReviewStmt                 *sql.Stmt
+	setSetupEditStmt              *sql.Stmt
 	setSharedMessageRangeStmt     *sql.Stmt
 	setSpentOnStmt                *sql.Stmt
 	setSubagentStmt               *sql.Stmt
@@ -1908,6 +1962,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		addProjectConsentStmt:         q.addProjectConsentStmt,
 		addRemoteStmt:                 q.addRemoteStmt,
 		addSaidStmt:                   q.addSaidStmt,
+		addSetupChangeStmt:            q.addSetupChangeStmt,
 		addStartStmt:                  q.addStartStmt,
 		addStepTitleStmt:              q.addStepTitleStmt,
 		addUnknownStmt:                q.addUnknownStmt,
@@ -1937,6 +1992,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteRequestStmt:             q.deleteRequestStmt,
 		deleteSaidStmt:                q.deleteSaidStmt,
 		deleteSessionStmt:             q.deleteSessionStmt,
+		deleteSetupChangeStmt:         q.deleteSetupChangeStmt,
 		deleteSourceStmt:              q.deleteSourceStmt,
 		deleteSourceCommandsStmt:      q.deleteSourceCommandsStmt,
 		deleteSourceListedStmt:        q.deleteSourceListedStmt,
@@ -1953,6 +2009,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteUnusedRepositoriesStmt:  q.deleteUnusedRepositoriesStmt,
 		describeSessionStmt:           q.describeSessionStmt,
 		describeSourceStmt:            q.describeSourceStmt,
+		endSetupChangeStmt:            q.endSetupChangeStmt,
+		endSetupChangesStmt:           q.endSetupChangesStmt,
 		expireCommandsStmt:            q.expireCommandsStmt,
 		expireRepositoriesStmt:        q.expireRepositoriesStmt,
 		expireSummariesStmt:           q.expireSummariesStmt,
@@ -2035,6 +2093,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSessionStepTimesStmt:      q.listSessionStepTimesStmt,
 		listSessionTotalsStmt:         q.listSessionTotalsStmt,
 		listSessionsOfModelStmt:       q.listSessionsOfModelStmt,
+		listSetupChangesStmt:          q.listSetupChangesStmt,
 		listSkillUsesStmt:             q.listSkillUsesStmt,
 		listSkippedLinesStmt:          q.listSkippedLinesStmt,
 		listSourcesStmt:               q.listSourcesStmt,
@@ -2085,6 +2144,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setProjectStmt:                q.setProjectStmt,
 		setRemoteStmt:                 q.setRemoteStmt,
 		setReviewStmt:                 q.setReviewStmt,
+		setSetupEditStmt:              q.setSetupEditStmt,
 		setSharedMessageRangeStmt:     q.setSharedMessageRangeStmt,
 		setSpentOnStmt:                q.setSpentOnStmt,
 		setSubagentStmt:               q.setSubagentStmt,

@@ -9,7 +9,7 @@ import type {
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { formatDuration, formatTokens } from '../../../utils/format';
 import { isTypingTarget } from '../../traces/keyboard';
-import { SectionTitle } from '../kit';
+import { Card, CardHead, QUIET_ACTION, TEXT_LINK } from '../kit';
 import { useCodingRequestText } from '../queries';
 import { SearchBox } from '../SearchBox';
 import { plural } from '../words';
@@ -23,7 +23,8 @@ import { SessionStrip } from './SessionStrip';
 import { StepInspector } from './StepInspector';
 import { StepLane, SubagentSteps } from './StepLane';
 
-const WIDE = '(min-width: 1024px)';
+/** From here, the three columns fit beside the side menu. */
+const WIDE = '(min-width: 1181px)';
 // How many subagents without a start the page shows at first. A session can have hundreds.
 const firstOrphans = 20;
 
@@ -149,7 +150,6 @@ export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
       placeholder="Search in this session"
       value={q}
       onChange={find}
-      widthClass="w-full"
     />
   );
   const matchList = q ? (
@@ -172,26 +172,24 @@ export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
   );
 
   return (
-    <section aria-labelledby="steps-title" className="px-4 pb-14 md:px-8">
-      <SectionTitle id="steps-title">Step by step</SectionTitle>
-      <p className="m-0 mb-3 mt-1 max-w-[76ch] text-[13px] text-fg-2">
-        Each part of the line is one of your requests, as wide as the work on it took. A mark is a
-        step that is worth a look.
-      </p>
-      <div className="border-b border-line pb-3">
-        <SessionStrip
-          detail={detail}
-          onRequest={openRequest}
-          onProblem={(problem) => openStep(problem.step)}
-          selectedRequestId={request?.id}
-          step={step}
-        />
-      </div>
-      <div className="grid flex-1 border-b border-line lg:grid-cols-[232px_minmax(0,1fr)_minmax(300px,30%)]">
+    <Card labelledBy="steps-title" className="!pb-0">
+      <CardHead
+        id="steps-title"
+        title="Step by step"
+        note="Each block is one of your requests, as wide as the work on it took. A mark is a step that is worth a look."
+      />
+      <SessionStrip
+        detail={detail}
+        onRequest={openRequest}
+        onProblem={(problem) => openStep(problem.step)}
+        selectedRequestId={request?.id}
+        step={step}
+      />
+      <div className="-mx-3 mt-3.5 grid border-t border-line md:-mx-4 min-[1181px]:grid-cols-[248px_minmax(0,1fr)_minmax(300px,30%)]">
         {isWide ? (
           <div className="border-r border-line">
             <div className="sticky top-[var(--top)] max-h-[calc(100vh-var(--top))] overflow-y-auto">
-              <div className="border-b border-line p-2">{searchBox}</div>
+              <div className="p-1.5 pb-0">{searchBox}</div>
               {matchList ?? (
                 <RequestList
                   continuedFrom={session.continued_from}
@@ -206,16 +204,18 @@ export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
           </div>
         ) : (
           <div className="border-b border-line">
-            <div className="border-b border-line p-2">{searchBox}</div>
+            <div className="p-1.5 pb-0">{searchBox}</div>
             {matchList ? (
-              <div className="relative max-h-[40vh] overflow-y-auto border-b border-line">
+              <div className="relative mt-1.5 max-h-[40vh] overflow-y-auto border-t border-line">
                 {matchList}
               </div>
             ) : null}
-            <RequestSelect requests={requests} selected={request} onSelect={openRequest} />
+            <div className="p-1.5">
+              <RequestSelect requests={requests} selected={request} onSelect={openRequest} />
+            </div>
             {problems.length > 0 ? (
               <details>
-                <summary className="cursor-pointer px-4 py-2.5 text-[13px] font-medium text-fg">
+                <summary className="cursor-pointer px-4 py-2.5 font-medium text-fg">
                   {detail.problem_total} to look at in this session
                 </summary>
                 {problemList}
@@ -223,7 +223,7 @@ export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
             ) : null}
           </div>
         )}
-        <div ref={stepsRef} className="min-w-0 pb-16">
+        <div ref={stepsRef} className="min-w-0 pb-4">
           {request ? (
             <RequestSteps
               detail={detail}
@@ -235,11 +235,11 @@ export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
               onToggleAll={() => setShowAll((all) => !all)}
             />
           ) : (
-            <p className="px-5 py-6 text-[13px] text-fg-2">This session has no requests.</p>
+            <p className="m-0 px-4 py-4 text-fg-2">This session has no requests.</p>
           )}
           {orphans.length > 0 ? (
             <section aria-label="Subagents without a start" className="border-t border-line pt-4">
-              <p className="m-0 px-5 pb-2 text-[13px] text-fg-2">
+              <p className="m-0 px-4 pb-2 text-fg-2">
                 {orphanText(orphans.length, detail.subagents.length)}
               </p>
               {shownOrphans.map((subagent) => (
@@ -258,7 +258,7 @@ export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
                 <button
                   type="button"
                   onClick={() => setAllOrphans(true)}
-                  className="ml-5 mt-1 text-[13px] text-fg-2 underline hover:text-fg"
+                  className={`ml-4 mt-1 max-md:min-h-[40px] ${TEXT_LINK}`}
                 >
                   Show all {orphans.length}
                 </button>
@@ -276,7 +276,7 @@ export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
           <Sheet>{inspector}</Sheet>
         ) : null}
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -294,7 +294,7 @@ function Sheet({ children }: { children: ReactNode }) {
     <div
       ref={sheetRef}
       tabIndex={-1}
-      className="app-sheet-enter fixed inset-x-0 bottom-0 z-50 max-h-[68vh] overflow-y-auto border-t border-line-strong bg-panel shadow-[0_-12px_32px_-18px_rgba(0,0,0,0.4)] focus-visible:!outline-none"
+      className="app-sheet-enter fixed inset-x-0 bottom-0 z-50 max-h-[68vh] overflow-y-auto rounded-t-[10px] border-t border-line-strong bg-panel min-[920px]:left-[248px] shadow-[0_-12px_32px_-18px_rgba(0,0,0,0.4)] focus-visible:!outline-none"
     >
       {children}
     </div>
@@ -315,7 +315,7 @@ function RequestSelect({
       aria-label="Request"
       value={selected?.number}
       onChange={(event) => onSelect(Number(event.target.value))}
-      className="block h-10 w-full truncate border-0 border-b border-line bg-panel px-4 text-[13px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+      className="block h-8 w-full truncate rounded-[8px] border border-line-strong bg-raised px-2 text-fg max-md:h-10"
     >
       {requests.map((request) => (
         <option key={request.id} value={request.number}>
@@ -357,16 +357,16 @@ function RequestSteps({
   );
   return (
     <section aria-label={`Request ${request.number}`}>
-      <div className="border-b border-line px-5 py-4">
+      <div className="px-4 pb-2.5 pt-3.5">
         {prompt ? (
-          <p className="m-0 max-w-[72ch] whitespace-pre-wrap text-[15px] leading-[23px] text-fg">
+          <p className="m-0 max-w-[80ch] whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">
             {place ? <FoundText place={place} scrollTo={scrollTo} text={prompt} /> : prompt}
           </p>
         ) : null}
         {isCut ? (
           <p className="m-0 mt-1 text-xs text-fg-3">Only this part of the prompt is here.</p>
         ) : null}
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-fg-3">
+        <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-fg-3">
           <span>{formatDuration(request.length_ms)}</span>
           <span>{plural(request.step_count, 'step')}</span>
           <span>{formatTokens(request.tokens.output)} output</span>
@@ -374,13 +374,13 @@ function RequestSteps({
             type="button"
             aria-pressed={showAll}
             onClick={onToggleAll}
-            className="ml-auto font-sans text-xs text-accent hover:underline"
+            className={`-mr-2 ml-auto ${QUIET_ACTION}`}
           >
             {showAll ? 'Fold quiet steps' : 'Show every step'}
           </button>
         </div>
       </div>
-      <div className="py-2">
+      <div className="px-1.5">
         <StepLane
           key={request.id}
           sessionId={detail.session.id}

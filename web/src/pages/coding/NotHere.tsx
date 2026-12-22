@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { PAGE, PageTitle, SECOND_ACTION } from './kit';
+import { Card, PageTitle, SECOND_ACTION } from './kit';
+import { NARROW_PAGE } from './Row';
 
 /** A page whose content does not exist, with a way out. */
 export function NotHere({
@@ -15,11 +16,14 @@ export function NotHere({
   title: string;
 }) {
   return (
-    <div className={PAGE}>
-      <PageTitle lead={children}>{title}</PageTitle>
-      <Link to={linkTo} className={`mt-5 ${SECOND_ACTION}`}>
-        {linkLabel}
-      </Link>
+    <div className={NARROW_PAGE}>
+      <PageTitle>{title}</PageTitle>
+      <Card>
+        <p className="m-0 mt-1 text-fg-2">{children}</p>
+        <Link to={linkTo} className={`mt-3 ${SECOND_ACTION}`}>
+          {linkLabel}
+        </Link>
+      </Card>
     </div>
   );
 }

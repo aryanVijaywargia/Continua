@@ -39,6 +39,8 @@ func TestCodingRoutes_WithoutTheSection(t *testing.T) {
 		{http.MethodGet, "/api/coding/claims/claim_1", ""},
 		{http.MethodGet, "/api/coding/extensions", ""},
 		{http.MethodGet, "/api/coding/health", ""},
+		{http.MethodGet, "/api/coding/clean-up", ""},
+		{http.MethodPut, "/api/coding/clean-up", `{"action":"keep","ids":["setup_1"]}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+tt.target, func(t *testing.T) {

@@ -33,6 +33,13 @@ export function verdictOf(
   return verdictOfUnused(listed_sessions, period);
 }
 
+/** When it was last used, or what it says that nobody used it. */
+export const lastUseOrVerdict = (
+  extension: CodingExtension,
+  period: Period,
+  ever?: CodingExtension
+) => (extension.uses > 0 ? lastUseText(extension) : verdictOf(extension, period, ever).text);
+
 const verdictOfUnused = (sessions: number, period: Period) =>
   sessions < ENOUGH_SESSIONS
     ? ({ text: 'No use yet, too few sessions to tell', tone: 'plain' } as const)

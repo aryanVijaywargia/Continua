@@ -243,7 +243,8 @@ type Permission struct {
 
 func (p *Permission) none() bool { return len(p.Agents) == 0 && len(p.Projects) == 0 }
 
-func (p *Permission) covers(agent agentlog.Agent, project string) bool {
+// Covers reports whether it may read the sessions of this agent in a project.
+func (p *Permission) Covers(agent agentlog.Agent, project string) bool {
 	return slices.Contains(p.Agents, agent) || slices.Contains(p.Projects[agent], project)
 }
 

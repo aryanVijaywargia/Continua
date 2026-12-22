@@ -1,14 +1,17 @@
+import { useEffect, useRef } from 'react';
+import { X } from 'lucide-react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import type { CodingFactKind, CodingSessionSort, CodingStatus } from '../../api/coding';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { Action, LoadError, PAGE, PageTitle, SECOND_ACTION, WaitingRows } from './kit';
+import { focusPage } from './focusPage';
+import { Action, Card, LoadError, PAGE, PageTitle, SECOND_ACTION, STACK, Waiting } from './kit';
 import { FilterSelect } from './parts';
 import { useCodingSessions } from './queries';
 import { SearchBox } from './SearchBox';
 import { SessionsTable } from './SessionsTable';
-import { readSessionsSearch, SORT_NAMES } from './sessionsSearch';
+import { readSessionsSearch, SORT_NAMES, timeText } from './sessionsSearch';
 import { useCodingView } from './view';
-import { FACT_FILTERS, plural } from './words';
+import { FACT_FILTERS, modelName, plural } from './words';
 
 const PROBLEM = 'problem';
 
@@ -16,10 +19,13 @@ const PROBLEM = 'problem';
 export function CodingSessionsPage() {
   useDocumentTitle('Sessions of coding agents');
   const status = useOutletContext<CodingStatus>();
-  const { query: scope } = useCodingView();
+  const { period, query: scope } = useCodingView();
   const [search, setSearch] = useSearchParams();
   const own = readSessionsSearch(search);
-  const query = { ...scope, ...own };
+  const time = timeText(own);
+  // A time in the address is in place of the chosen period, not only the part in both.
+  const { from, to } = time ? own : scope;
+  const query = { ...scope, ...own, from, to };
   // A search waits for the end of the import, because it reads all stored text each time.
   const sessionsRead = own.q && status.state === 'importing' ? undefined : status.import?.sessions;
   const sessionsQuery = useCodingSessions(query, sessionsRead);
@@ -32,7 +38,7 @@ export function CodingSessionsPage() {
     own.fact && !facts.some(({ value }) => value === own.fact)
       ? [...facts, { value: own.fact, count: 0 }]
       : facts;
-  const filtered = Boolean(own.fact || own.problem || own.q);
+  const filtered = Boolean(own.fact || own.problem || own.q || own.model || time);
 
   const change = (values: Record<string, string | undefined>) =>
     setSearch(
@@ -47,19 +53,25 @@ export function CodingSessionsPage() {
       { replace: true }
     );
 
+  const shownPeriod = useRef(period);
+  useEffect(() => {
+    if (shownPeriod.current === period) return;
+    shownPeriod.current = period;
+    change({ from: undefined, to: undefined });
+  });
+
   return (
-    <div className={PAGE}>
-      <PageTitle lead="Every session in the time and the projects that you chose. Search finds commands, files and words in all of their text.">
-        Sessions
-      </PageTitle>
-      <div className="mt-5 flex flex-wrap items-center gap-2.5">
-        <SearchBox
-          label="Search inside sessions"
-          placeholder="Search inside sessions: a command, a file, a word you typed"
-          value={own.q ?? ''}
-          onChange={(q) => change({ q: q || undefined })}
-          widthClass="min-w-0 flex-[1_1_300px] !h-[38px] !rounded-[9px] !border-line-strong"
-        />
+    <div className={`${PAGE} ${STACK}`}>
+      <PageTitle>Sessions</PageTitle>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+        <div className="min-w-0 flex-[1_1_260px] max-md:basis-full">
+          <SearchBox
+            label="Search inside sessions"
+            placeholder="A command, a file, or a word you typed"
+            value={own.q ?? ''}
+            onChange={(q) => change({ q: q || undefined })}
+          />
+        </div>
         <FilterSelect
           label="Show"
           all="All sessions"
@@ -89,9 +101,23 @@ export function CodingSessionsPage() {
             .map(([value, label]) => ({ value, label }))}
         />
       </div>
-      <p role="status" className="m-0 mb-1 mt-5 text-[13px] font-semibold text-fg-2">
+      {time || own.model ? (
+        <div className="-mt-1 flex flex-wrap gap-2">
+          {time ? (
+            <FilterChip onRemove={() => change({ from: undefined, to: undefined })}>
+              {time}
+            </FilterChip>
+          ) : null}
+          {own.model ? (
+            <FilterChip onRemove={() => change({ model: undefined })}>
+              {modelName(own.model)}
+            </FilterChip>
+          ) : null}
+        </div>
+      ) : null}
+      <p role="status" className="m-0 -mt-1 text-xs tabular-nums text-fg-3">
         {total === undefined
-          ? ' '
+          ? '\u00a0'
           : sessionsQuery.isPlaceholderData
             ? own.q
               ? 'Searching'
@@ -105,9 +131,9 @@ export function CodingSessionsPage() {
           onRetry={() => void sessionsQuery.refetch()}
         />
       ) : sessionsQuery.isPending ? (
-        <WaitingRows rows={8} />
+        <Waiting className="h-[620px]" />
       ) : sessions.length === 0 && !sessionsQuery.isPlaceholderData ? (
-        <div className="border-t border-line py-9 text-fg-2">
+        <Card className="!py-6 text-fg-2">
           <p className="m-0">
             {filtered
               ? 'No session matches. Try another word, a longer period, or more projects.'
@@ -117,38 +143,69 @@ export function CodingSessionsPage() {
             <button
               type="button"
               className={`mt-3 ${SECOND_ACTION}`}
-              onClick={() => change({ problem: undefined, fact: undefined, q: undefined })}
+              onClick={() => {
+                change({
+                  problem: undefined,
+                  fact: undefined,
+                  q: undefined,
+                  from: undefined,
+                  to: undefined,
+                  model: undefined,
+                });
+                focusPage();
+              }}
             >
               Clear the search
             </button>
           ) : null}
-        </div>
+        </Card>
       ) : (
-        <div aria-busy={sessionsQuery.isPlaceholderData} className="aria-busy:opacity-50">
-          <SessionsTable
-            keys
-            byWait={own.sort === 'longest_wait'}
-            label="Sessions"
-            q={own.q}
-            sessions={sessions}
-          />
-        </div>
-      )}
-      {sessionsQuery.hasNextPage ? (
-        <div className="flex items-center gap-3 py-4">
-          <Action
-            busy={sessionsQuery.isFetchingNextPage}
-            onClick={() => void sessionsQuery.fetchNextPage()}
-          >
-            Show more
-          </Action>
-          {sessionsQuery.isFetchNextPageError ? (
-            <span role="alert" className="text-err">
-              {sessionsQuery.error.message}
-            </span>
+        <Card className="!pb-1.5 !pt-1">
+          <div aria-busy={sessionsQuery.isPlaceholderData} className="aria-busy:opacity-50">
+            <SessionsTable
+              keys
+              label="Sessions"
+              onSort={(sort) => change({ sort })}
+              q={own.q}
+              sessions={sessions}
+              sort={own.sort}
+            />
+          </div>
+          {sessionsQuery.hasNextPage ? (
+            <div className="flex items-center gap-3 border-t border-line py-2">
+              <Action
+                busy={sessionsQuery.isFetchingNextPage}
+                onClick={() => void sessionsQuery.fetchNextPage()}
+              >
+                Show more
+              </Action>
+              {sessionsQuery.isFetchNextPageError ? (
+                <span role="alert" className="text-err">
+                  {sessionsQuery.error.message}
+                </span>
+              ) : null}
+            </div>
           ) : null}
-        </div>
-      ) : null}
+        </Card>
+      )}
     </div>
+  );
+}
+
+/** A filter that a chart led to. A click takes it out. */
+function FilterChip({ children, onRemove }: { children: string; onRemove: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={`Leave out the filter ${children}`}
+      onClick={() => {
+        onRemove();
+        focusPage();
+      }}
+      className="inline-flex min-h-[28px] min-w-0 items-center gap-1.5 rounded-[6px] bg-sel px-2 text-xs font-medium text-fg hover:bg-bar max-md:min-h-[40px]"
+    >
+      <span className="truncate">{children}</span>
+      <X aria-hidden="true" className="h-3 w-3 shrink-0 text-fg-3" />
+    </button>
   );
 }

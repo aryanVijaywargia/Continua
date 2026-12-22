@@ -42,6 +42,7 @@ export const PATHS = {
   tools: '/agents/tools',
   evals: '/agents/evals',
   suggestions: '/agents/suggestions',
+  cleanUp: '/agents/clean-up',
   connect: '/agents/connect',
   settings: '/agents/settings',
 } as const;
@@ -357,6 +358,15 @@ export function whenText(time: string, now = new Date()): string {
 /** The same time inside a sentence: "today, 09:12". */
 export const whenInSentence = (time: string) =>
   whenText(time).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase());
+
+/** How long ago, as short as it gets: "now", "24m", "3h" or "5d". */
+export function shortAge(time: string, now: Date): string {
+  const minutes = Math.floor((now.getTime() - Date.parse(time)) / 60_000);
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
 
 /** "Opus 5.6" for claude-opus-5-6. Other names stay as the log has them. */
 export function modelName(model: string | undefined): string {

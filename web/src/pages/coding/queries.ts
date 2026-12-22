@@ -20,8 +20,10 @@ import type {
   CodingReviewRequest,
   CodingSameProject,
   CodingFilter,
+  CodingLatestSessions,
   CodingSessionList,
   CodingSessionsQuery,
+  CodingSetupRequest,
   CodingStatus,
   CodingStep,
 } from '../../api/coding';
@@ -41,7 +43,7 @@ const FINDING_CASES = 200;
 /** The most that the contract allows. */
 export const MAX_LIMIT = 200;
 /** Every query of the section starts with this key, so one call can refresh them all. */
-const CODING_KEY = ['coding'] as const;
+export const CODING_KEY = ['coding'] as const;
 
 /** `pollMs` is for a page whose numbers grow while the agents work. */
 export function useCodingStatus(pollMs: number | false = false) {
@@ -98,18 +100,6 @@ export function useCodingProjects() {
     staleTime: FRESH_MS,
     refetchInterval: LIST_POLL_MS,
   });
-}
-
-/** How many sessions each project has in the chosen time, also the projects that are not chosen. */
-export function useProjectCounts({ agent, from }: CodingFilter) {
-  const api = useCodingApi();
-  const query = { ...(agent ? { agent } : {}), ...(from ? { from } : {}) };
-  const { data } = useQuery({
-    queryKey: [...CODING_KEY, 'facets', query],
-    queryFn: async ({ signal }) => (await api.listSessions({ ...query, limit: 1 }, signal)).facets,
-    refetchInterval: LIST_POLL_MS,
-  });
-  return data && new Map(data.repositories.map(({ count, value }) => [value, count]));
 }
 
 export function useCodingOverview(query: CodingFilter) {
@@ -387,6 +377,17 @@ export const useDeleteCodingSession = () =>
             })),
           }
       );
+      client.setQueriesData<CodingLatestSessions>(
+        { queryKey: [...CODING_KEY, 'latest'] },
+        (latest) =>
+          latest && {
+            ...latest,
+            projects: latest.projects.flatMap((project) => {
+              const sessions = project.sessions.filter((session) => session.id !== id);
+              return sessions.length > 0 ? { ...project, sessions } : [];
+            }),
+          }
+      );
     }
   );
 
@@ -412,6 +413,20 @@ function showDecision(client: QueryClient, { ids, reason, skill, state }: Coding
 
 export const useDecideCoding = () =>
   useCodingMutation((api, body: CodingDecisionRequest) => api.decide(body), showDecision);
+
+/** What can go from the setup. The server reads the files each time, so it is not asked again on its own. */
+export function useCodingCleanUp({ agent, project }: CodingFilter, enabled = true) {
+  const api = useCodingApi();
+  const query = { ...(project ? { project } : {}), ...(agent ? { agent } : {}) };
+  return useQuery({
+    queryKey: [...CODING_KEY, 'clean-up', query],
+    queryFn: ({ signal }) => api.getCleanUp(query, signal),
+    enabled,
+  });
+}
+
+export const useChangeCodingSetup = () =>
+  useCodingMutation((api, body: CodingSetupRequest) => api.changeSetup(body));
 
 export const useReviewCodingFinding = (id: string) =>
   useCodingMutation((api, body: CodingReviewRequest) => api.reviewFinding(id, body));

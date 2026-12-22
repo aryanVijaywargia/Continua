@@ -1,5 +1,6 @@
 import { Route } from 'react-router-dom';
 import { CodingSessionsPage } from './CodingSessionsPage';
+import { CleanUpPage } from './cleanup/CleanUpPage';
 import { ConnectPage } from './connect/ConnectPage';
 import { EvalsPage } from './evals/EvalsPage';
 import { DraftPage } from './findings/DraftPage';
@@ -9,7 +10,6 @@ import { HomePage } from './home/HomePage';
 import { NotHere } from './NotHere';
 import { CodingSessionPage } from './session/CodingSessionPage';
 import { CodingSettingsPage } from './settings/CodingSettingsPage';
-import { SkillPage } from './skills/SkillPage';
 import { SkillsPage } from './skills/SkillsPage';
 import { SuggestionsPage } from './suggestions/SuggestionsPage';
 import { ToolsPage } from './tools/ToolsPage';
@@ -21,14 +21,14 @@ export const codingRoutes = (
     <Route index element={<HomePage />} />
     <Route path="sessions" element={<CodingSessionsPage />} />
     <Route path="sessions/:id" element={<CodingSessionPage />} />
-    <Route path="skills" element={<SkillsPage />} />
-    <Route path="skills/:name" element={<SkillPage />} />
+    <Route path="skills/:name?" element={<SkillsPage />} />
     <Route path="tools" element={<ToolsPage />} />
     <Route path="evals" element={<EvalsPage />} />
     <Route path="suggestions" element={<SuggestionsPage />} />
     <Route path="suggestions/:id" element={<FindingPage />} />
     <Route path="suggestions/:id/skill" element={<DraftPage kind="skill" />} />
     <Route path="suggestions/:id/eval" element={<DraftPage kind="eval" />} />
+    <Route path="clean-up" element={<CleanUpPage />} />
     <Route path="connect" element={<ConnectPage />} />
     <Route path="settings" element={<CodingSettingsPage />} />
     <Route

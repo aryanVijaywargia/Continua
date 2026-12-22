@@ -20,7 +20,12 @@ import (
 // openFacts reads the made-up history with the planted facts into a new file.
 func openFacts(t *testing.T) (*coding.DB, *samplekit.Facts) {
 	t.Helper()
-	ctx, dir := context.Background(), t.TempDir()
+	return openFactsIn(t, t.TempDir())
+}
+
+func openFactsIn(t *testing.T, dir string) (*coding.DB, *samplekit.Facts) {
+	t.Helper()
+	ctx := context.Background()
 	facts, err := samplekit.WriteFacts(dir, samplekit.Options{End: time.Now()})
 	require.NoError(t, err)
 	db, err := coding.Open(ctx, filepath.Join(dir, "coding.db"))

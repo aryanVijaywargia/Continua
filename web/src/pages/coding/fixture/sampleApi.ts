@@ -4,6 +4,7 @@
  */
 
 import type {
+  CodingActivityQuery,
   CodingAgentHealth,
   CodingAgentId,
   CodingApi,
@@ -25,6 +26,7 @@ import type {
   CodingSession,
   CodingSessionsQuery,
   CodingSessionSort,
+  CodingSetupRequest,
   CodingStatus,
   CodingStep,
   CodingText,
@@ -33,7 +35,9 @@ import { ApiError } from '../../../api/client';
 import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from './plans';
 import { findInInput, findPlace } from '../session/findPlace';
 import { problemOf } from '../words';
+import { countHours, drawActivity } from './activity';
 import { writeDraft } from './drafts';
+import { SampleSetup } from './cleanUp';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
@@ -95,6 +99,7 @@ class SampleApi implements CodingApi {
   private readonly joined = new Map<string, string>();
   private readonly decisions = new Map<string, CodingFinding['decision']>();
   private readonly reviews = new Map<string, CodingReview>();
+  private readonly setup = new SampleSetup();
 
   constructor({
     now = Date.now(),
@@ -346,6 +351,21 @@ class SampleApi implements CodingApi {
     };
   }
 
+  async listLatestSessions({ per_project = 3, ...query }: CodingFilter & { per_project?: number }) {
+    const { facets, sessions } = await this.listSessions({ ...query, limit: MAX_LIMIT });
+    const ids = [...new Set(sessions.map(({ repository }) => repository.id))];
+    return {
+      projects: ids.map((id) => {
+        const own = sessions.filter(({ repository }) => repository.id === id);
+        return {
+          repository: own[0].repository,
+          total: facets.repositories.find(({ value }) => value === id)?.count ?? own.length,
+          sessions: own.slice(0, per_project),
+        };
+      }),
+    };
+  }
+
   async getSession(id: string) {
     const { session, requests, subagents, problems } = this.find(id);
     const hide = this.status.settings.hide_text;
@@ -479,6 +499,19 @@ class SampleApi implements CodingApi {
     });
   }
 
+  async getActivity(query: CodingActivityQuery) {
+    return drawActivity(this.matching(query), query, this.now);
+  }
+
+  async getHours(query: CodingFilter & { time_zone: string }) {
+    return countHours(this.matching(query), query.time_zone);
+  }
+
+  private matching(query: CodingFilter): CodingSession[] {
+    this.requireConsent();
+    return this.visible().flatMap(({ session }) => (matches(session, query) ? [session] : []));
+  }
+
   async listClaims(query: CodingClaimsQuery) {
     const { findings } = await this.listFindings(query);
     return listClaims(
@@ -572,6 +605,26 @@ class SampleApi implements CodingApi {
       throw new ApiError(409, 'coding_text_missing', 'Continua has no text of these sessions.');
     }
     return writeDraft(found, kind);
+  }
+
+  async getCleanUp({ agent, project }: CodingFilter) {
+    this.requireConsent();
+    return this.setup.list(
+      (item) =>
+        (!agent || agent.includes(item.agent)) &&
+        (!project || !item.repository || project.includes(item.repository.id))
+    );
+  }
+
+  async changeSetup(body: CodingSetupRequest) {
+    const { claims, results } = this.setup.change(body);
+    if (claims.length > 0) {
+      await this.decide({
+        ids: claims,
+        state: body.action === 'switch_off' ? 'applied' : 'open',
+      });
+    }
+    return { results };
   }
 
   async listExtensions(query: CodingFilter) {
@@ -787,6 +840,7 @@ function matches(session: CodingSession, query: CodingSessionsQuery): boolean {
     (!query.project || query.project.includes(session.repository.id)) &&
     (!query.machine || query.machine.includes(session.machine.id)) &&
     (!query.fact || hasFact(session, query.fact)) &&
+    (!query.model || session.models.includes(query.model)) &&
     (!query.problem || problemOf(session) !== undefined) &&
     (!query.from || session.last_activity_at >= query.from) &&
     (!query.to || session.started_at < query.to) &&

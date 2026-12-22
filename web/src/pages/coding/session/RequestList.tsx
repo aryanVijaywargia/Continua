@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { CodingRequest, CodingSession } from '../../../api/coding';
 import { formatDuration } from '../../../utils/format';
+import { TEXT_LINK } from '../kit';
 import { FactLine } from '../parts';
 import { plural, sessionPath } from '../words';
 import { useKeptInView } from './useKeptInView';
@@ -26,9 +27,9 @@ export function RequestList({
   return (
     <nav aria-label="Requests">
       {continuedFrom?.inherited_steps === 0 ? (
-        <p className="m-0 border-b border-line px-4 py-2.5 text-xs leading-[17px] text-fg-2">
+        <p className="m-0 border-b border-line px-4 py-2.5 text-xs text-fg-2">
           Continued from{' '}
-          <Link to={sessionPath(continuedFrom.session_id)} className="text-accent hover:underline">
+          <Link to={sessionPath(continuedFrom.session_id)} className={TEXT_LINK}>
             {continuedFrom.title ?? 'an earlier session'}
           </Link>
           .
@@ -38,15 +39,17 @@ export function RequestList({
           type="button"
           aria-expanded={showInherited}
           onClick={onToggleInherited}
-          className="block w-full border-b border-line px-4 py-2.5 text-left text-xs leading-[17px] text-fg-2 hover:bg-hover"
+          className="block w-full border-b border-line px-4 py-2.5 text-left text-xs text-fg-2 hover:bg-hover"
         >
-          Continued from <span className="text-fg">{continuedFrom.title ?? 'an earlier session'}</span>.{' '}
-          <span className="text-accent">
-            {showInherited ? 'Hide' : 'Show'} {plural(continuedFrom.inherited_steps, 'earlier step')}
+          Continued from{' '}
+          <span className="text-fg">{continuedFrom.title ?? 'an earlier session'}</span>.{' '}
+          <span className={TEXT_LINK}>
+            {showInherited ? 'Hide' : 'Show'}{' '}
+            {plural(continuedFrom.inherited_steps, 'earlier step')}
           </span>
         </button>
       ) : null}
-      <ol className="m-0 list-none p-0">
+      <ol className="m-0 list-none p-1.5">
         {shown.map((request) => (
           <li key={request.id}>
             <button
@@ -54,15 +57,15 @@ export function RequestList({
               type="button"
               aria-current={request.id === selectedId ? 'true' : undefined}
               onClick={() => onSelect(request.number)}
-              className="block w-full border-b border-line px-4 py-2.5 text-left hover:bg-hover aria-[current]:bg-sel aria-[current]:shadow-[inset_3px_0_0_var(--mark)]"
+              className="block w-full rounded-[6px] px-2.5 py-2 text-left hover:bg-hover aria-[current]:bg-sel"
             >
-              <span className="flex items-baseline justify-between gap-2 font-mono text-[11px] text-fg-3">
+              <span className="flex items-baseline justify-between gap-2 text-xs tabular-nums text-fg-3">
                 <span>{request.inherited ? `${request.number}, copied` : request.number}</span>
                 <span>
                   {formatDuration(request.length_ms)}, {plural(request.step_count, 'step')}
                 </span>
               </span>
-              <span className="mt-0.5 line-clamp-2 text-[13px] leading-[18px] text-fg">
+              <span className="mt-0.5 line-clamp-2 text-fg">
                 {request.prompt ?? `Request ${request.number}`}
               </span>
               {request.facts[0] && !request.inherited ? (

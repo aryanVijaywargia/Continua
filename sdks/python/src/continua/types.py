@@ -3393,6 +3393,86 @@ class CodingPreviousTotals(CodingTotals):
     to: AwareDatetime
 
 
+class Kind6(Enum):
+    skill = "skill"
+    mcp_server = "mcp_server"
+    rule = "rule"
+
+
+class Reason3(Enum):
+    """
+    - `unused`: no session used it
+    - `double`: the same server or the same rule is there two times
+    - `missing`: the program of the server is not there any more
+    - `old_rule`: the rule names a command or a file that the project does not have any
+      more. It can be better to correct it than to take it out
+
+    """
+
+    unused = "unused"
+    double = "double"
+    missing = "missing"
+    old_rule = "old_rule"
+
+
+class State4(Enum):
+    off = "off"
+    kept = "kept"
+
+
+class CodingSetupItem(BaseModel):
+    """
+    A skill, an MCP server or a rule of an instruction file. An item of `items` has a `change`
+    when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
+
+    """
+
+    id: str
+    kind: Kind6
+    reason: Reason3 | None = Field(
+        None,
+        description="- `unused`: no session used it\n- `double`: the same server or the same rule is there two times\n- `missing`: the program of the server is not there any more\n- `old_rule`: the rule names a command or a file that the project does not have any\n  more. It can be better to correct it than to take it out\n",
+    )
+    agent: CodingAgentId
+    name: str = Field(..., description="The name, or the text of a rule")
+    repository: CodingRepository | None = None
+    says: str = Field(
+        ..., description="Why it can go, or what was done, in plain sentences"
+    )
+    change: str | None = Field(None, description="What Continua changes after a yes")
+    by_hand: str | None = Field(
+        None, description="What the user can do when Continua does not change it"
+    )
+    state: State4 | None = None
+    at: AwareDatetime | None = Field(None, description="When the user decided")
+
+
+class Action(Enum):
+    switch_off = "switch_off"
+    keep = "keep"
+    bring_back = "bring_back"
+
+
+class CodingSetupRequest(BaseModel):
+    action: Action
+    ids: list[str] = Field(
+        ...,
+        description="Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`\n",
+        max_length=1000,
+        min_length=1,
+    )
+
+
+class CodingSetupResult(BaseModel):
+    id: str
+    name: str | None = None
+    done: bool
+    problem: str | None = Field(None, description="Why it is not done")
+    change: str | None = Field(
+        None, description="The id to bring it back, after `switch_off` and `keep`"
+    )
+
+
 class CodingSpentOn(BaseModel):
     """
     A part of what was spent. For `long_conversations` it is all of the answers of main agents
@@ -3626,7 +3706,7 @@ class StillTrue(Enum):
     unknown = "unknown"
 
 
-class Kind6(Enum):
+class Kind7(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
 
@@ -3636,7 +3716,7 @@ class CodingClaimExtension(BaseModel):
     The skill or the MCP server that the claim is about. Absent when it is about none.
     """
 
-    kind: Kind6
+    kind: Kind7
     name: str = Field(
         ...,
         description="The name of a skill of a plugin starts with that of the plugin and a colon",
@@ -4577,6 +4657,22 @@ class Spent(BaseModel):
     long_conversations: CodingSpentOn
 
 
+class CodingCleanUp(BaseModel):
+    reading: bool = Field(
+        ...,
+        description="True while Continua has not read all sessions. It does not say what is unused then.\n",
+    )
+    items: list[CodingSetupItem] = Field(..., description="What can go")
+    done: list[CodingSetupItem] = Field(
+        ...,
+        description="What the user switched off with Continua or keeps, the last first. It also has what they\nswitched off in a project that Continua may not read any more.\n",
+    )
+
+
+class CodingSetupResults(BaseModel):
+    results: list[CodingSetupResult]
+
+
 class CodingDone(BaseModel):
     """
     What the agents did. The parts of `by_agent` and `by_project` add up to the total. A
@@ -4695,7 +4791,7 @@ class CodingClaimDetail(BaseModel):
 
 
 class CodingExtension(BaseModel):
-    kind: Kind6
+    kind: Kind7
     name: str
     listed_sessions: int = Field(
         ..., description="In how many sessions the agent could use it"
