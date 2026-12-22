@@ -1,6 +1,7 @@
 package api
 
 import (
+	"net/http"
 	"slices"
 
 	"github.com/continua-ai/continua/internal/agentlog"
@@ -44,6 +45,16 @@ func codingFilter(projects *CodingProjects, agents *CodingAgents, machines *Codi
 		filter.Agents = append(filter.Agents, agentlog.Agent(agent))
 	}
 	return filter
+}
+
+// refusesProblem answers a request that asks for the sessions with a problem where only the list of
+// sessions can pick them: without it, the numbers would be those of all sessions.
+func refusesProblem(w http.ResponseWriter, r *http.Request) bool {
+	if !r.URL.Query().Has("problem") {
+		return false
+	}
+	writeError(w, http.StatusBadRequest, "invalid_request", "Only GET /api/coding/sessions takes problem.")
+	return true
 }
 
 func codingRepository(repository coding.Repository) CodingRepository {

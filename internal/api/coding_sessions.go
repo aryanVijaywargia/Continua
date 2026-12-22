@@ -153,6 +153,9 @@ func (s *Server) GetCodingRequestText(w http.ResponseWriter, r *http.Request, id
 
 // ListCodingExtensions handles GET /api/coding/extensions.
 func (s *Server) ListCodingExtensions(w http.ResponseWriter, r *http.Request, params ListCodingExtensionsParams) {
+	if refusesProblem(w, r) {
+		return
+	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
 		extensions, sessions, err := db.Extensions(r.Context(), &filter)
