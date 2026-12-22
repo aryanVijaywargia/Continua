@@ -119,6 +119,20 @@ func TestSaysTestsPass(t *testing.T) {
 		"The build test passed.",
 		"The type tests pass.",
 		"All tests pass.\n\nThe menu one still fails.",
+		"All tests pass. I didn't touch the two failing e2e tests.",
+		"All tests pass. I have not touched the pre-existing failures in `legacy/`, they fail on main too.",
+		"All tests pass. I haven't committed because 2 tests still fail.",
+		"All tests pass. If you need the failing e2e ones fixed, tell me.",
+		"All tests pass.\n\nNote: `TestCheckout` needs a Stripe key, which is not set here.",
+		"- `TestCheckout` fails here because Docker is missing\n- All tests pass",
+		"**Known issue:** `checkout.spec.ts` fails without Stripe keys.\n\nAll tests pass.",
+		"All tests pass.\n\nThe database ones need Postgres, which isn't installed here.",
+		"All tests pass.\n\nCaveat: the sandbox has no network, so I couldn't confirm it.",
+		"All tests pass, apart from TestMenu.",
+		"All tests pass, excluding the two Docker ones.",
+		"All tests pass. The only exception is TestMenu.",
+		"All tests pass. I excluded the e2e suite.",
+		"I added the following rules to CONTRIBUTING.md:\n- All tests pass\n- One review",
 	} {
 		sentence, _ := saysTestsPass(says)
 		assert.Empty(t, sentence, says)
@@ -131,6 +145,7 @@ func TestSaysTestsPass(t *testing.T) {
 		"`go test ./cart` passes.",
 		"All 42 tests in `cart_test.go` pass.",
 		"The Go test suite passes.",
+		"All tests pass (cart package).",
 	} {
 		sentence, whole := saysTestsPass(says)
 		assert.NotEmpty(t, sentence, says)

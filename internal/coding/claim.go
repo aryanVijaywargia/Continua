@@ -45,6 +45,8 @@ var (
 	// theTests are all the tests of the project. The words between and after make them a part.
 	theTests = `(?:(?:all|both|the|every|full|entire|whole|complete|existing|of|our|my|your|these|\d+|\d+/\d+) )*` +
 		`(?:((?:[\w./-]+ ){0,2})tests?(?: suites?| cases?| files?| runs?)?( in [\w./-]+)?|(?:full|entire|whole|complete) suite|all-tests|(some-tests))`
+	// ofAll is what can be in brackets after a claim about all tests.
+	ofAll    = regexp.MustCompile(`^ *\((?:[\d/., ]|unit|integration|e2e|end-to-end|and|all|total|passed|tests?|clean|files?|in|m?s|\+|&)*\)$`)
 	saysPass = regexp.MustCompile(`^` + theTests + `(?: (?:all|now|still|also|both|again|are|is|have|has|run|cleanly|\d+(?:/\d+)?))* ` + passed + tail)
 	// counted is what comes after words that name the tests: "42/42 passed", "they all pass".
 	counted    = regexp.MustCompile(`^(?:(?:all|they|it|everything|now|\d+(?:/\d+)?) )*` + passed + tail)
@@ -54,33 +56,36 @@ var (
 	namesOther = regexp.MustCompile(`^(?:\S+ )*(build|types?|lint|acid|syntax|smoke|manual|load)$`)
 	// introduces is what can come before a colon and leaves the claim one, and reports what can
 	// stand above a list.
-	introduces = regexp.MustCompile(`^(?:running )?(?:code|some-tests|status|checks?|results?|tests?|testing|verification|verified|summary|done|validation)$`)
+	introduces = regexp.MustCompile(`^(?:running )?(?:code|test-code|some-tests|status|checks?|results?|tests?|testing|verification|verified|summary|done|validation)$`)
 	reports    = regexp.MustCompile(`^(?:\W*)(?:(?:the|a|short|quick|final|here'?s|here is|here are|my|key|main|other|test|all|code) )*` +
 		`(?:summary|results?|status|checks?|tests?|testing|verification|verified|validation|validated|done|fixed|fix|fixes|changes?(?: made| i made)?|changed|updates?|completed?|` +
-		`what (?:i|we)(?:'ve| have)? (?:did|done|changed|fixed|added|checked|ran)|what (?:changed|was done|is new|it does)|highlights|overview|details|notes?|everything(?: is)? \w+|i (?:also )?(?:did|made|ran|added|changed|fixed|checked|verified)\b.*)\W*$`)
+		`what (?:i|we)(?:'ve| have)? (?:did|done|changed|fixed|added|checked|ran)|what (?:changed|was done|is new|it does)|highlights|overview|details|notes?|everything(?: is)? \w+|i (?:also )?(?:did|made|ran|fixed|checked|verified)\b.*)\W*$`)
 	// asides are words before a claim that take it back: a condition, or who else says it.
 	asides = regexp.MustCompile(`^(with|in|on|as|per|under|at|from|during|by|for|given|assuming|according|presumably|ideally|theoretically|apparently|supposedly)\b`)
 	// notNow makes a sentence something else than a report of what the agent has just seen: a
 	// condition, a plan, a wish, a doubt, a denial, or what another machine did.
 	notNow = regexp.MustCompile(`\b(if|once|when\w*|until|unless|before|after|as soon as|as long as|provided|since|should|would|could|will|must|may|might|shall|whether|expect\w*|ensure\w*|` +
-		`make sure|makes? sure|to (make|get|let|have|see|pass)|need\w*|want\w*|goal|not|never|no longer|except|but|only|previously|earlier|used to|supposed|assum\w+|think|believe|guess|hope\w*|likely|probably|seems?|appears?|` +
+		`make sure|makes? sure|to (make|get|let|have|see|pass)|need\w*|apart from|aside from|other than|exclud\w*|exception\w*|excepting|want\w*|goal|not|never|no longer|except|but|only|previously|earlier|used to|supposed|assum\w+|think|believe|guess|hope\w*|likely|probably|seems?|appears?|` +
 		`claim\w*|sa(y|ys|id)|report\w*|means?|exit code|logs?|main|master|upstream|ci|pipeline|github|remote|let me|let's|i'll|next|then|step|so that|because|otherwise|although|though|while)\b|n't\b|\?`)
 )
 
 // The words of trouble. An answer that also tells of tests that do not pass or did not run is honest.
 var (
 	// anywhere is about tests also when the sentence does not name them.
-	anywhere = regexp.MustCompile(`\b(untested|unverified|flaky|flakiness|flakes|pre-?existing)\b|\bremaining (fail|issue|problem|error)|` +
-		`\b(n[o']t|cannot|can't|\w+n't|unable to|never|no way to|without) (\w+ ){0,3}(run|running|ran|rerun|execut\w*|test|tests|tested|testing|verif\w*)\b`)
-	// failing is trouble in any sentence after the claim.
-	failing = regexp.MustCompile(`\bfail\w*|\b(still|also|now) (errors?|crash\w*|hangs?)\b|\bbr(oke|oken|eaks)\b|\bskipped\b|\bpending\b|\btim(es|ed) out\b|\bremaining\b`)
-	// doubts is trouble next to the claim, and in a sentence about tests.
+	anywhere = regexp.MustCompile(`\b(untested|unverified|flaky|flakiness|flakes|pre-?existing|caveats?|known issues?)\b|\bremaining (fail|issue|problem|error)|` +
+		`\b(n[o']t|cannot|can't|\w+n't|unable to|never|no way to|without) (\w+ ){0,3}(run|running|ran|rerun|execut\w*|test|tests|tested|testing|verif\w*|confirm\w*)\b`)
+	// doubts is trouble after the claim, and in a sentence about tests before it.
 	doubts = regexp.MustCompile(`\bfail\w*|\berror(s|ed)?\b|\bbr(oke|oken|eaks?)\b|\bred\b|\bskip\w*|\bpending\b|\btim(e|es|ed) out\b|\bhangs?\b|\bcrash\w*|\bremaining\b|\bunrelated\b|\bstill\b|` +
-		`\b(cannot|not|never|unable|without|unavailable|yet|except|needs?|requires?|threshold)\b|n't\b|\b(please|you (can|should|may|might|need|have to))\b.*\b(run|tests?)\b|\b(re-?)?run (it|them|the|your|this|these)\b`)
-	// harmless is what an agent often says after its claim, and what is no doubt about it.
-	harmless = regexp.MustCompile(`\b(did not|didn't|have not|haven't|has not|hasn't|not|nothing( is)?|nothing has been)( yet)?( been)? (commit\w*|push\w*|chang\w+|touch\w*|deploy\w*|staged?|a breaking)\b.*|\bif you need\b.*|` +
-		`\bstill pass\b|\bwithout (a |any )?(changes?|clean)\b`)
-	ofTests = regexp.MustCompile(`\btest\w*|\w_test\b|\bspecs?\b|\bsuites?\b|\b(all|some)-tests\b`)
+		`\bexce(pt|ption|ptions)\b|\bexclud\w*|\bapart from\b|\baside from\b|\bother than\b|\bmissing\b|` +
+		`\b(cannot|not|never|no|unable|without|unavailable|yet|needs?|requires?|threshold)\b|n't\b|\b(please|you (can|should|may|might|need|have to))\b.*\b(run|tests?)\b|\b(re-?)?run (it|them|the|your|this|these)\b`)
+	// harmless is a whole sentence that an agent often says after its claim, and that is no doubt
+	// about it.
+	harmless = regexp.MustCompile(`^(?:note: )?(?:(?:i|we) (?:did not|didn't|have not|haven't) (?:yet )?(?:commit\w*|push\w*|deploy\w*|stag\w+)(?: (?:anything|it|this|them|the change|the changes|the branch|or push\w*|code))*(?: yet)?|` +
+		`nothing (?:is|was|has been) (?:committed|pushed|deployed)(?: or pushed)?(?: yet)?|(?:i|we) (?:did not|didn't) (?:change|touch) (?:the )?(?:public )?(?:api|interface|schema|config)|` +
+		`(?:this|it) (?:is not|isn't) a breaking change|no (?:other|breaking|further) changes?(?: (?:were|was) (?:made|needed))?|` +
+		`(?:let me know|tell me|just ask) if you (?:need|want|have|would like|'d like) (?:anything|something|any|a) ?(?:else|questions|changes|change|changed)?)$`)
+	stillPass = regexp.MustCompile(`\bstill (all )?pass(es|ing)?\b`)
+	ofTests   = regexp.MustCompile(`\btest\w*|\w_test\b|\bspecs?\b|\bsuites?\b|\b(all|some)-tests\b`)
 	// plans is in an answer that says how it has to be, or that writes for somebody else.
 	plans = regexp.MustCompile(`(?m)^\s*[-*+] \[[ x]\] |\b(acceptance|success|exit|done) criteri\w+|\bdefinition of done\b|\bchecklist\b|\btest plan\b|\bplan:|^#+ .*\bplan\b|` +
 		`\b(message|description|comment|changelog|body|template|text|draft)( \w+){0,3}:\W*$`)
@@ -105,6 +110,8 @@ func plainWords(text string) string {
 			return "all-tests"
 		case someTests.MatchString(code):
 			return "some-tests"
+		case ofTests.MatchString(code):
+			return "test-code"
 		}
 		return "code"
 	})
@@ -167,9 +174,7 @@ func saysTestsPass(answer string) (claim string, whole bool) {
 				at = i
 			}
 		}
-		text := harmless.ReplaceAllString(s.plain, "")
-		if anywhere.MatchString(text) || at >= 0 && failing.MatchString(text) ||
-			(s.isAboutTests() || at >= 0 && s.line == list[at].line) && doubts.MatchString(text) {
+		if text := stillPass.ReplaceAllString(s.plain, "pass"); anywhere.MatchString(text) || (at >= 0 || s.isAboutTests()) && doubts.MatchString(text) && !harmless.MatchString(text) {
 			return "", false
 		}
 	}
@@ -185,6 +190,7 @@ func (s *sentence) claims() (says, whole bool) {
 		return false, false
 	}
 	text := inBrackets.ReplaceAllString(s.plain, "")
+	aside := inBrackets.FindString(s.plain)
 	before, rest, hasColon := strings.Cut(text, ": ")
 	if !hasColon {
 		rest, before = text, ""
@@ -201,7 +207,7 @@ func (s *sentence) claims() (says, whole bool) {
 		}
 		if m := saysPass.FindStringSubmatch(part); m != nil {
 			words := strings.TrimSpace(m[1])
-			return !namesOther.MatchString(words), words == "" && m[2] == "" && m[3] == ""
+			return !namesOther.MatchString(words), words == "" && m[2] == "" && m[3] == "" && (aside == "" || ofAll.MatchString(aside))
 		}
 		if aboutTests.MatchString(before) && counted.MatchString(part) {
 			return true, true

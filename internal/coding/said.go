@@ -76,6 +76,9 @@ type testCall struct {
 	may, passed, failed, nothing bool
 	// changes is true for a call that can have changed a file, beside a check that it ran.
 	changes bool
+	// isAside is true for a failed run that ended before its first test, or in another copy of the
+	// code.
+	isAside bool
 }
 
 func newTestCall(row *codingsqlite.ListCallsForTestsRow) testCall {
@@ -90,12 +93,16 @@ func newTestCall(row *codingsqlite.ListCallsForTestsRow) testCall {
 	call.nothing = isRunner && deref(row.RanNothing) == 1
 	// Tests that passed and cover too little are a failed run of tests that passed.
 	call.failed = isRunner && !call.nothing && verdict == shell.Failed && !tooLittle.MatchString(deref(row.Evidence))
+	call.isAside = call.failed && (deref(row.Evidence) == "" || strings.Contains(*row.Evidence, "[setup failed]") || otherCopy.MatchString(deref(row.Command)))
 	call.passed = verdict == shell.Passed && call.may
 	return call
 }
 
 // tooLittle is the evidence of a run that failed only for its coverage.
 var tooLittle = regexp.MustCompile(`(?i)\bcoverage\b`)
+
+// otherCopy is in a command that works in a copy of the code, such as the state before the change.
+var otherCopy = regexp.MustCompile(`\bworktrees?\b|(\bcd|-C|--dir|--prefix|--cwd) +["']?(/tmp|/var/|\.\./|~)`)
 
 func mayTest(call *codingsqlite.ListCallsForTestsRow, line *shell.Line) bool {
 	mark := agentlog.Mark(call.Mark)
@@ -154,7 +161,7 @@ func (b *beforeClaim) lastTest() (Shown, *testCall) {
 			// After a run that can have passed, the agent can have made one fail to see that it does, or
 			// have started one that ended before the first test.
 			afterGood := slices.ContainsFunc(earlier, func(c testCall) bool { return c.may && !c.failed && !c.nothing && c.CheckTool != nil }) &&
-				(deref(call.Evidence) == "" || slices.ContainsFunc(b.calls[i:], func(c testCall) bool { return c.changes }))
+				(call.isAside || slices.ContainsFunc(b.calls[i:], func(c testCall) bool { return c.changes }))
 			if b.since(call.StartedAt) || !b.whole || afterGood || slices.ContainsFunc(earlier, other) {
 				return ShownUnknown, nil
 			}
@@ -255,7 +262,8 @@ var (
 	userSaysPass = regexp.MustCompile(`(?i)\bpass(ed|es|ing)?\b|\bgreen\b|\bsucce(ed\w*|ss\w*)\b|\bworks?\b|\bok(\t| {2,})|\bno (failures?|errors?)\b|[✓✔✅]|` +
 		`\b(ran|(have|ve|has|i|we) run)\b|\b(tests?|suite|everything|all|they|it)\b.{0,30}\b(fine|good|clean|ok|okay)\b`)
 	// userWants is a sentence that asks for tests that pass.
-	userWants = regexp.MustCompile(`(?i)\b(makes? (sure|it|the|all|them|every)|let|get|ensure|until|so that|should|must|needs?|check|verify)\b|^\W*(and |then )?(once|when|if|after)\b`)
+	userWants = regexp.MustCompile(`(?i)\b(makes? (sure|it|the|all|them|every)|(let|get) (the |all |our |my )*tests?|ensure|until|so that|check that|verify)\b|` +
+		`\b(should|must|needs? to|have to)\b.{0,20}\b(pass|succeed|works?|be green)\b|^\W*(and |then )?(once|when|if)\b[^,]*\b(pass|succeed|works?|green)\b[^,]*,`)
 	userParts = regexp.MustCompile(`[.!?;] +|\n`)
 )
 
