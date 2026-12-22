@@ -35,7 +35,7 @@ export function SessionStrip({
     <div
       role="group"
       aria-label={`Requests of ${detail.session.title ?? UNTITLED_SESSION}, as wide as they were long`}
-      className="flex h-8 gap-[3px] overflow-x-auto"
+      className="flex h-8 gap-[3px] overflow-x-auto max-md:h-10"
     >
       {requests.map((request, index) => {
         const start = Date.parse(request.started_at);
@@ -58,10 +58,10 @@ export function SessionStrip({
               aria-label={`Request ${request.number}, ${formatDuration(request.length_ms)}`}
               title={`Request ${request.number}: ${formatDuration(request.length_ms)}`}
               onClick={() => onRequest(request.number)}
-              className={`absolute inset-0 overflow-hidden rounded-[2px] pl-1.5 text-left font-mono text-[11px] ${
+              className={`absolute inset-0 overflow-hidden rounded-[4px] pl-2 text-left text-xs tabular-nums ${
                 selected
-                  ? 'bg-sel text-fg shadow-[inset_0_0_0_1px_var(--fg-3)]'
-                  : 'bg-line text-fg-2 hover:bg-line-strong hover:text-fg'
+                  ? 'bg-bar font-medium text-fg shadow-[inset_0_0_0_1px_var(--fg-3)]'
+                  : 'bg-sel text-fg-2 hover:bg-bar hover:text-fg'
               }`}
             >
               {requests.length <= MAX_NUMBERED ? request.number : null}
@@ -82,7 +82,7 @@ export function SessionStrip({
                   style={{ left: `min(${left}%, calc(100% - 4px))` }}
                 >
                   <span
-                    className={`absolute bottom-0 left-[3px] w-[3px] ${PROBLEM_TONES[problem.kind]} ${
+                    className={`absolute bottom-0 left-[3px] w-[3px] rounded-[1px] ${PROBLEM_TONES[problem.kind]} ${
                       current ? 'h-full' : 'h-[17px] group-hover:h-full'
                     }`}
                   />

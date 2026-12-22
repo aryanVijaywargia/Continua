@@ -70,7 +70,7 @@ function read(key: string): string | null {
   }
 }
 
-function keep(write: () => void) {
+export function keep(write: () => void) {
   try {
     write();
   } catch {

@@ -29,10 +29,10 @@ importers:
       '@continua/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@fontsource-variable/atkinson-hyperlegible-mono':
+      '@fontsource-variable/geist':
         specifier: 5.3.1
         version: 5.3.1
-      '@fontsource-variable/atkinson-hyperlegible-next':
+      '@fontsource-variable/geist-mono':
         specifier: 5.3.1
         version: 5.3.1
       '@fontsource/ibm-plex-mono':
@@ -440,11 +440,11 @@ packages:
     resolution: {integrity: sha512-XK6BTq1NDMo9Xqw/YkYyGjSsg44fbNwYRx7QK2CuoQgyy+f1rrTDHoExVM5PsyXCtfl2vs2vVJ0MN0yN6LppRw==}
     engines: {node: '>=14.0.0', npm: '>=6.0.0'}
 
-  '@fontsource-variable/atkinson-hyperlegible-mono@5.3.1':
-    resolution: {integrity: sha512-IH4JIbT3nCSfE59JmTNwR4WEixnvHmPDAWSO3v9hnamV4dn96418CjW1Y9YpaoqOH+TWZvbxxkaFflgfNlncCQ==}
+  '@fontsource-variable/geist-mono@5.3.1':
+    resolution: {integrity: sha512-v56FPkAweNYp/9XlfU2pTs+8nDAKDuP8VGyXty/95BDJjEuGftAY7sWQ58C7iQF2MXM4rL2zGlpzPDIEGJWebw==}
 
-  '@fontsource-variable/atkinson-hyperlegible-next@5.3.1':
-    resolution: {integrity: sha512-5WrRLGrLfPmNgLWayN2e5PF7VUk6UE9D1FhQ0QVWZJ4vvCyet5+4n0egqBYTtituEr6JGl/L3DUk2Rd11sl3uA==}
+  '@fontsource-variable/geist@5.3.1':
+    resolution: {integrity: sha512-s87HOQJ5W0CjbcUleorSPFCZHs/P8i/a3Pl/OWU6U0LAKJAY01HuwVe2JRshu0agZCQnuf8SYDZDp0RuBWN38w==}
 
   '@fontsource/ibm-plex-mono@5.2.7':
     resolution: {integrity: sha512-MKAb8qV+CaiMQn2B0dIi1OV3565NYzp3WN5b4oT6LTkk+F0jR6j0ZN+5BKJiIhffDC3rtBULsYZE65+0018z9w==}
@@ -2937,9 +2937,9 @@ snapshots:
 
   '@faker-js/faker@7.6.0': {}
 
-  '@fontsource-variable/atkinson-hyperlegible-mono@5.3.1': {}
+  '@fontsource-variable/geist-mono@5.3.1': {}
 
-  '@fontsource-variable/atkinson-hyperlegible-next@5.3.1': {}
+  '@fontsource-variable/geist@5.3.1': {}
 
   '@fontsource/ibm-plex-mono@5.2.7': {}
 

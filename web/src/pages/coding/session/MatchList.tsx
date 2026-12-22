@@ -28,7 +28,7 @@ export function MatchList({
   );
   return (
     <section aria-label="Places with the text">
-      <p role="status" className="m-0 border-b border-line px-4 py-2 text-xs text-fg-2">
+      <p role="status" className="m-0 px-4 pb-1 pt-2.5 text-xs text-fg-3">
         {error
           ? `Could not search: ${error.message}`
           : !data
@@ -39,7 +39,7 @@ export function MatchList({
                 ? plural(data.total, 'place')
                 : 'Not found. What is copied from an earlier session is found there.'}
       </p>
-      <ol className="m-0 list-none p-0">
+      <ol className="m-0 list-none p-1.5">
         {matches.map((match, index) => (
           <li key={`${match.in} ${match.step?.step_id ?? match.request_number}`}>
             <button
@@ -47,9 +47,9 @@ export function MatchList({
               type="button"
               aria-current={isOpen(match) ? 'true' : undefined}
               onClick={() => onSelect(match)}
-              className="block w-full border-b border-line px-4 py-2 text-left hover:bg-hover aria-[current]:bg-sel aria-[current]:shadow-[inset_3px_0_0_var(--mark)]"
+              className="block w-full rounded-[6px] px-2.5 py-2 text-left hover:bg-hover aria-[current]:bg-sel"
             >
-              <span className="block truncate text-[11px] text-fg-3">{matchName(match)}</span>
+              <span className="block truncate text-xs text-fg-3">{matchName(match)}</span>
               <span className="mt-0.5 line-clamp-2 break-words text-xs leading-[17px] text-fg-2">
                 <MatchText match={match} />
               </span>

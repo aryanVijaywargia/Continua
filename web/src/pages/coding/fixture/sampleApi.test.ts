@@ -14,9 +14,7 @@ describe('the made-up coding sessions', () => {
       'codex',
       'gemini_cli',
     ]);
-    expect(
-      new Set(sessions.flatMap((session) => session.facts.map((fact) => fact.kind)))
-    ).toEqual(
+    expect(new Set(sessions.flatMap((session) => session.facts.map((fact) => fact.kind)))).toEqual(
       new Set([
         'ended_failing',
         'failed_again',
@@ -75,6 +73,29 @@ describe('the made-up coding sessions', () => {
       .map((finding) => finding.kind)
       .filter((kind) => kind !== 'unmarked_failures');
     expect(kinds.sort()).toEqual(['not_seen_again', 'repeated', 'worked_instead']);
+  });
+
+  it('has charts whose parts add up to each day', async () => {
+    const api = createSampleApi({ now: NOW });
+    const { total } = await api.listSessions({});
+    for (const split of ['project', 'agent', 'model', 'problem'] as const) {
+      const { series, slots, values } = await api.getActivity({
+        split,
+        step: 'day',
+        time_zone: 'UTC',
+      });
+      // The list that a column opens has as many. A session that goes over midnight is in two.
+      const lists = await Promise.all(slots.map((slot) => api.listSessions(slot)));
+      expect(values.sessions).toEqual(lists.map((list) => list.total));
+      const whole = split === 'problem' ? values.with_problems : values.sessions;
+      expect(
+        slots.map((_, slot) => series.reduce((sum, s) => sum + s.stacked_sessions[slot], 0))
+      ).toEqual(whole);
+    }
+    const { days } = await api.getHours({ time_zone: 'UTC' });
+    expect(days.flatMap(({ sessions }) => sessions).reduce((sum, count) => sum + count)).toBe(
+      total
+    );
   });
 
   it('gives no private text once the text is hidden', async () => {

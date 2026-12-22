@@ -27,7 +27,10 @@ export function FactLine({ fact }: { fact: CodingFact }) {
   const text = factText(fact);
   return (
     <span className="flex min-w-0 items-center gap-2 text-xs text-fg" title={text}>
-      <span aria-hidden="true" className={`h-[7px] w-[7px] shrink-0 ${FACT_TONES[fact.kind]}`} />
+      <span
+        aria-hidden="true"
+        className={`h-[7px] w-[7px] shrink-0 rounded-full ${FACT_TONES[fact.kind]}`}
+      />
       <span className="truncate">{text}</span>
     </span>
   );
@@ -102,32 +105,19 @@ export function FailedRunsLegend() {
 export function CheckResult({ check }: { check: NonNullable<CodingStep['check']> }) {
   if (check.unmarked) {
     return (
-      <span className="inline-flex shrink-0 overflow-hidden rounded-[3px] border border-err-line text-[11px] leading-[17px]">
-        <span className="bg-panel px-1.5 text-fg-2">log: no mark</span>
-        <span className="bg-err px-1.5 font-medium text-panel">output: failed</span>
+      <span className="inline-flex shrink-0 overflow-hidden whitespace-nowrap rounded-[5px] text-xs font-medium leading-[18px]">
+        <span className="bg-bar px-1.5 text-fg-2">log: no mark</span>
+        <span className="bg-err-bg px-1.5 text-err">output: failed</span>
       </span>
     );
   }
   const tone = { passed: 'text-ok', failed: 'text-err', unknown: 'text-fg-3' }[check.verdict];
-  const label = { passed: 'passed', failed: 'failed', unknown: 'result not clear' }[check.verdict];
-  return <span className={`shrink-0 text-[11px] font-medium ${tone}`}>{label}</span>;
-}
-
-/** Text with `code` parts, as the change to copy has them. */
-export function WithCode({ text }: { text: string }) {
-  return (
-    <>
-      {text.split('`').map((part, index) =>
-        index % 2 === 1 ? (
-          <code key={index} className="rounded-[3px] bg-code px-1 font-mono text-[0.92em]">
-            {part}
-          </code>
-        ) : (
-          part
-        )
-      )}
-    </>
-  );
+  const label = {
+    passed: 'passed',
+    failed: 'failed',
+    unknown: 'result not clear',
+  }[check.verdict];
+  return <span className={`shrink-0 text-xs font-medium ${tone}`}>{label}</span>;
 }
 
 /** A select for one filter. `all` is what it says while nothing is chosen. */
@@ -149,7 +139,7 @@ export function FilterSelect({
       aria-label={label}
       value={value ?? ''}
       onChange={(event) => onChange(event.target.value || undefined)}
-      className={`h-[38px] rounded-[9px] border border-line-strong bg-ground px-2.5 text-[13px] font-semibold ${
+      className={`h-8 rounded-[8px] border border-line-strong bg-raised px-2 text-xs font-medium max-md:h-10 ${
         value ? 'text-fg' : 'text-fg-2'
       }`}
     >

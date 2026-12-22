@@ -1,18 +1,21 @@
 /** The parts that the coding agents pages are built from, with the sizes of the design. */
 
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { useContext, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeft } from 'lucide-react';
 import { Link, type To } from 'react-router-dom';
+import { BarPlaceContext } from './barPlace';
 import { sentenceParts } from './words';
 
 const ACTION =
-  'inline-flex min-h-[36px] items-center justify-center gap-2 whitespace-nowrap rounded-[7px] border px-[13px] py-1.5 text-sm font-semibold max-md:min-h-[40px] disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex min-h-[28px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] border px-3 py-1 text-xs font-medium max-md:min-h-[40px] disabled:cursor-not-allowed disabled:opacity-50';
 /** The one thing that a part of a page asks for. */
-export const MAIN_ACTION = `${ACTION} border-transparent bg-fg text-ground hover:opacity-90`;
-export const SECOND_ACTION = `${ACTION} border-line-strong bg-ground text-fg hover:border-fg-3`;
+export const MAIN_ACTION = `${ACTION} border-transparent bg-fg text-ground hover:opacity-[.88]`;
+export const SECOND_ACTION = `${ACTION} border-line-strong text-fg-2 hover:bg-hover hover:text-fg`;
 export const QUIET_ACTION =
-  'inline-flex min-h-[36px] items-center whitespace-nowrap rounded-[5px] px-1 text-sm font-semibold text-accent hover:underline max-md:min-h-[40px]';
-export const TEXT_LINK = 'font-semibold text-accent hover:underline';
+  'inline-flex min-h-[28px] items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2 text-xs font-medium text-fg-2 hover:bg-hover hover:text-fg max-md:min-h-[40px]';
+export const TEXT_LINK =
+  'font-medium text-fg underline decoration-fg-3 underline-offset-[3px] hover:decoration-fg';
 
 export function Action({
   busy = false,
@@ -37,12 +40,77 @@ export function Action({
 }
 
 /** The space around a page, and how wide its text and tables get. */
-export const PAGE = 'w-full max-w-[1180px] px-4 pb-14 pt-5 md:px-8 md:pb-[72px] md:pt-7';
+export const PAGE = 'w-full max-w-[1360px] px-3 pb-10 pt-3 md:px-6 md:pb-12 md:pt-4';
+
+/** The cards of a page or a column, one below the other. */
+export const STACK = 'flex min-w-0 flex-col gap-3';
+/** A wide column of cards beside a narrow one. */
+export const DUO =
+  'grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)]';
+
+/** A part of a page on its own surface. */
+export function Card({
+  children,
+  className = '',
+  label,
+  labelledBy,
+}: {
+  children: ReactNode;
+  className?: string;
+  /** Names the part for a screen reader. Not needed with a title in `labelledBy`. */
+  label?: string;
+  labelledBy?: string;
+}) {
+  return (
+    <section
+      aria-label={label}
+      aria-labelledby={labelledBy}
+      className={`min-w-0 rounded-[10px] border border-line bg-panel px-3 pb-3.5 pt-3 tabular-nums md:px-4 ${className}`}
+    >
+      {children}
+    </section>
+  );
+}
+
+/** The title of a card, what it is about in a few words, and what changes it. */
+export function CardHead({
+  children,
+  id,
+  note,
+  title,
+}: {
+  /** At the end of the line, such as a choice or a link. */
+  children?: ReactNode;
+  id?: string;
+  note?: ReactNode;
+  title: ReactNode;
+}) {
+  return (
+    <div className="mb-1.5 flex min-h-[32px] flex-wrap items-center gap-x-2.5 gap-y-1">
+      <SectionTitle id={id}>{title}</SectionTitle>
+      {note ? <span className="text-xs text-fg-3">{note}</span> : null}
+      {children ? (
+        <div className="ml-auto flex flex-wrap items-center gap-x-2.5 gap-y-1">{children}</div>
+      ) : null}
+    </div>
+  );
+}
+
+/** A small round mark before a word, in the color of what it stands for. */
+export function Dot({ color = 'var(--alarm)' }: { color?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block h-[7px] w-[7px] shrink-0 rounded-full"
+      style={{ background: color }}
+    />
+  );
+}
 
 /** Marks what is not built yet, so nobody takes it for something that works. */
 export function Planned({ children = 'Planned' }: { children?: ReactNode }) {
   return (
-    <span className="inline-block whitespace-nowrap rounded-[5px] border border-dashed border-fg-3 px-[7px] py-px align-[1px] text-xs font-semibold normal-case tracking-[0.01em] text-fg-3">
+    <span className="inline-block whitespace-nowrap rounded-[5px] border border-dashed border-line-strong px-1.5 align-[1px] text-[11px] font-medium leading-[18px] text-fg-3">
       {children}
     </span>
   );
@@ -51,32 +119,44 @@ export function Planned({ children = 'Planned' }: { children?: ReactNode }) {
 /** Something that the person will be able to do here later. It takes no click. */
 export function PlannedAction({ children }: { children: ReactNode }) {
   return (
-    <span className="inline-flex min-h-[36px] items-center gap-2 whitespace-nowrap rounded-[7px] border border-dashed border-line-strong px-[13px] py-1 text-sm font-semibold text-fg-3 max-md:min-h-[40px]">
+    <span className="inline-flex min-h-[28px] items-center gap-2 whitespace-nowrap rounded-[6px] border border-dashed border-line-strong px-3 py-1 text-xs font-medium text-fg-3 max-md:min-h-[40px]">
       {children} <Planned />
     </span>
   );
 }
 
+/** The title of the one thing that a page or a card is about. */
+export const HERO =
+  'm-0 text-lg font-semibold leading-[1.3] tracking-[-0.01em] text-fg [overflow-wrap:anywhere]';
+
+/** Puts the title of a page, or the way back from it, into the top bar. */
+export function InBar({ children }: { children: ReactNode }) {
+  const place = useContext(BarPlaceContext);
+  return place ? createPortal(children, place) : children;
+}
+
+/** The title of a page, and one sentence on what the page is for. */
 export function PageTitle({ children, lead }: { children: ReactNode; lead?: ReactNode }) {
+  const inBar = useContext(BarPlaceContext) !== null;
   return (
-    <header>
-      <h1 className="m-0 text-[28px] font-extrabold leading-[1.15] tracking-[-0.015em] text-fg">
-        {children}
-      </h1>
-      {lead ? <p className="m-0 mt-1.5 max-w-[68ch] leading-[1.5] text-fg-2">{lead}</p> : null}
-    </header>
+    <>
+      <InBar>
+        <h1 className={inBar ? 'm-0 min-w-0 text-sm font-semibold text-fg' : HERO}>{children}</h1>
+      </InBar>
+      {lead ? <p className="m-0 max-w-[90ch] text-fg-3">{lead}</p> : null}
+    </>
   );
 }
 
 export function SectionTitle({ children, id }: { children: ReactNode; id?: string }) {
   return (
-    <h2 id={id} className="m-0 text-base font-bold leading-[1.3] text-fg">
+    <h2 id={id} className="m-0 text-[13px] font-semibold leading-[1.45] text-fg">
       {children}
     </h2>
   );
 }
 
-/** A small title in capitals, over a part that needs no large one. */
+/** A small title over a part of a card. */
 export function Label({
   as: Tag = 'h2',
   children,
@@ -86,15 +166,11 @@ export function Label({
   children: ReactNode;
   className?: string;
 }) {
-  return (
-    <Tag className={`m-0 text-xs font-bold uppercase tracking-[0.06em] text-fg-3 ${className}`}>
-      {children}
-    </Tag>
-  );
+  return <Tag className={`m-0 text-xs font-medium text-fg-3 ${className}`}>{children}</Tag>;
 }
 
 const CHIP_TONES = {
-  plain: 'bg-soft text-fg-2',
+  plain: 'bg-sel text-fg',
   accent: 'bg-accent-bg text-accent',
   bad: 'bg-err-bg text-err',
   look: 'bg-warn-bg text-warn',
@@ -105,7 +181,7 @@ export type ChipTone = keyof typeof CHIP_TONES;
 export function Chip({ children, tone = 'plain' }: { children: ReactNode; tone?: ChipTone }) {
   return (
     <span
-      className={`inline-block rounded-[5px] px-2 py-0.5 text-[12.5px] font-semibold leading-[1.4] ${CHIP_TONES[tone]}`}
+      className={`inline-block rounded-[5px] px-2 py-0.5 text-xs font-medium leading-[1.4] ${CHIP_TONES[tone]}`}
     >
       {children}
     </span>
@@ -113,7 +189,7 @@ export function Chip({ children, tone = 'plain' }: { children: ReactNode; tone?:
 }
 
 export function Code({ children }: { children: string }) {
-  return <code className="break-words font-mono text-[0.92em] text-fg">{children}</code>;
+  return <code className="break-words font-mono text-[12px] text-fg">{children}</code>;
 }
 
 /** A sentence of the server, with its commands as code. */
@@ -139,7 +215,7 @@ export function Segmented<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className="inline-flex max-w-full flex-wrap gap-0.5 rounded-[9px] border border-line bg-soft p-[3px]"
+      className="inline-flex max-w-full flex-wrap gap-0.5 rounded-[8px] bg-soft p-0.5"
     >
       {options.map((option) => (
         <button
@@ -147,10 +223,10 @@ export function Segmented<T extends string>({
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className={`min-h-[30px] whitespace-nowrap rounded-[6px] border px-3 text-[13px] font-semibold max-md:min-h-[38px] ${
+          className={`min-h-[26px] whitespace-nowrap rounded-[6px] border px-2.5 text-xs font-medium max-md:min-h-[38px] ${
             option.value === value
               ? 'border-line-strong bg-raised text-fg'
-              : 'border-transparent text-fg-2 hover:text-fg'
+              : 'border-transparent text-fg-3 hover:text-fg'
           }`}
         >
           {option.label}
@@ -176,14 +252,14 @@ export function Switch({
       aria-checked={on}
       aria-label={label}
       onClick={() => onChange(!on)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors after:absolute after:-inset-2.5 after:content-[''] ${
-        on ? 'border-accent bg-accent' : 'border-line-strong bg-raised'
+      className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors after:absolute after:-inset-2.5 after:content-[''] ${
+        on ? 'bg-block' : 'bg-bar'
       }`}
     >
       <span
         aria-hidden="true"
         className={`h-3.5 w-3.5 rounded-full transition-transform ${
-          on ? 'translate-x-[18px] bg-accent-on' : 'translate-x-0.5 bg-fg-3'
+          on ? 'translate-x-4 bg-white' : 'translate-x-0.5 bg-white dark:bg-fg-2'
         }`}
       />
     </button>
@@ -200,8 +276,8 @@ export function BackLink({
   to: To;
 }) {
   return (
-    <Link to={to} state={state} className={`inline-flex items-center gap-1.5 ${TEXT_LINK}`}>
-      <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+    <Link to={to} state={state} className={`-ml-2 ${QUIET_ACTION}`}>
+      <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
       {children}
     </Link>
   );
@@ -222,16 +298,18 @@ export function LoadError({
   return (
     <div
       role="alert"
-      className="my-5 max-w-[720px] rounded-[10px] border border-line-strong px-5 py-4 shadow-[inset_4px_0_0_var(--alarm)]"
+      className="max-w-[720px] rounded-[10px] border border-err-line bg-panel px-4 py-3.5"
     >
-      <p className="m-0 font-bold">{title}</p>
+      <p className="m-0 flex items-center gap-2 font-semibold">
+        <Dot /> {title}
+      </p>
       {/* The browser gives this error when nothing answers. */}
       {error instanceof TypeError ? (
         <p className="m-0 mt-1 text-fg-2">
           Continua does not answer. If it is not running, start it with <Code>continua</Code>.
         </p>
       ) : (
-        <p className="m-0 mt-1 font-mono text-[12.5px] text-fg-2">{error.message}</p>
+        <p className="m-0 mt-1 font-mono text-xs text-fg-2">{error.message}</p>
       )}
       <Action busy={retrying} className="mt-3" onClick={onRetry}>
         Try again
@@ -242,32 +320,28 @@ export function LoadError({
 
 /** Holds the place of content while it loads. */
 export function Waiting({ className = '' }: { className?: string }) {
-  return <div aria-hidden="true" className={`shown-late rounded-[10px] bg-soft ${className}`} />;
-}
-
-export function WaitingRows({ rows = 5 }: { rows?: number }) {
   return (
-    <div className="mt-4 space-y-2" aria-hidden="true">
-      {Array.from({ length: rows }, (_, index) => (
-        <Waiting key={index} className="h-9" />
-      ))}
-    </div>
+    <div
+      aria-hidden="true"
+      className={`shown-late rounded-[10px] border border-line bg-panel ${className}`}
+    />
   );
 }
 
 /** The cells of a table. On a phone, a table with many columns uses `StackedRow` instead. */
 export const TH =
-  'whitespace-nowrap border-b border-line-strong px-2.5 py-2 text-left text-[12.5px] font-semibold text-fg-3 first:pl-0 last:pr-0';
-export const TD = 'border-b border-line p-2.5 align-top first:pl-0 last:pr-0';
+  'h-[30px] whitespace-nowrap border-b border-line py-1 pl-0 pr-3.5 text-left text-xs font-medium text-fg-3 last:pr-0';
+export const TD =
+  'h-9 border-b border-line py-1 pl-0 pr-3.5 align-middle last:pr-0 [tr:last-child>&]:border-b-0';
 export const NUMBER = 'text-right tabular-nums whitespace-nowrap';
 
 /** A thin bar for a part of the largest value in a table. */
-export function Bar({ share, tone = 'bg-block' }: { share: number; tone?: string }) {
+export function Bar({ color = 'var(--series-1)', share }: { color?: string; share: number }) {
   return (
-    <span aria-hidden="true" className="block h-[7px] w-full">
+    <span aria-hidden="true" className="block h-1 w-full rounded-[2px] bg-[var(--heat-0)]">
       <span
-        className={`block h-full min-w-[2px] rounded-[3px] ${tone}`}
-        style={{ width: `${Math.min(1, share) * 100}%` }}
+        className="block h-full min-w-[2px] rounded-[2px]"
+        style={{ background: color, width: `${Math.min(1, share) * 100}%` }}
       />
     </span>
   );

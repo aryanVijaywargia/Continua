@@ -3,25 +3,30 @@ import type { CodingClaim, CodingExtension } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import {
   Bar,
+  Card,
+  CardHead,
   Chip,
+  Dot,
+  DUO,
+  HERO,
+  Label,
   LoadError,
-  NUMBER,
   PAGE,
   PageTitle,
   Planned,
   PlannedAction,
-  SectionTitle,
   Sentence,
-  TD,
+  STACK,
   TEXT_LINK,
-  TH,
-  WaitingRows,
+  Waiting,
 } from '../kit';
 import { useCodingClaims, useCodingExtensions } from '../queries';
+import { ExtensionsTable, PICK, PICKED_CARD } from '../skills/ExtensionsTable';
+import { UsedBy } from '../skills/UsedBy';
 import { useEver } from '../skills/useEver';
-import { lastUseText, usedInText, verdictOf } from '../skills/verdict';
+import { verdictOf } from '../skills/verdict';
 import { periodTitle, useAllTime, useCodingView } from '../view';
-import { AGENT_NAMES, modelName, plural, proofPath, serverName } from '../words';
+import { plural, proofPath, serverName } from '../words';
 
 /** The MCP servers that the agents could use, and which of their tools they did use. */
 export function ToolsPage() {
@@ -29,7 +34,7 @@ export function ToolsPage() {
   const { advanced, period, query } = useCodingView();
   const [search, setSearch] = useSearchParams();
   const serversQuery = useCodingExtensions(query);
-  const ever = useEver();
+  const { everOf } = useEver();
   const { data: seen } = useCodingClaims(useAllTime());
   const failing = (name: string) =>
     seen?.claims.find(
@@ -43,112 +48,91 @@ export function ToolsPage() {
   const open = servers?.find(({ name }) => name === search.get('server')) ?? servers?.[0];
 
   return (
-    <div className={PAGE}>
-      <PageTitle
-        lead={`MCP servers give an agent more tools. Each one adds its instructions to every session that loads it, used or not. Numbers: ${periodTitle(period)}.`}
-      >
+    <div className={`${PAGE} ${STACK}`}>
+      <PageTitle lead="MCP servers give an agent more tools. Each one adds its instructions to every session that loads it, used or not.">
         Tools and MCP
       </PageTitle>
-      <section aria-labelledby="servers" className="mt-6">
-        <SectionTitle id="servers">Connected tools (MCP servers)</SectionTitle>
-        {servers === undefined ? (
-          serversQuery.isError ? (
-            <LoadError
-              title="Could not load the servers."
-              error={serversQuery.error}
-              onRetry={() => void serversQuery.refetch()}
-            />
-          ) : (
-            <WaitingRows rows={4} />
-          )
-        ) : servers.length === 0 ? (
-          <p className="mt-3 border-t border-line pt-5 text-fg-2">
-            The sessions that you are looking at name no MCP servers.
-          </p>
-        ) : (
-          <>
-            <table className="mt-2 w-full border-separate border-spacing-0">
-              <thead className="max-md:sr-only">
-                <tr>
-                  <th scope="col" className={TH}>
-                    Server
-                  </th>
-                  <th scope="col" className={TH}>
-                    What Continua sees
-                  </th>
-                  <th scope="col" className={`${TH} ${NUMBER} max-md:hidden`}>
-                    Used in
-                  </th>
-                  <th scope="col" className={`${TH} ${NUMBER} max-md:hidden`}>
-                    Calls
-                  </th>
-                  <th scope="col" className={`${TH} max-md:hidden`}>
-                    Last use
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {servers.map((server) => {
-                  const verdict = verdictOf(server, period, ever(server));
-                  return (
-                    <tr key={server.name} className={server === open ? 'bg-soft' : 'hover:bg-soft'}>
-                      <th scope="row" className={`${TD} text-left !pl-2.5`}>
-                        <button
-                          type="button"
-                          aria-pressed={server === open}
-                          onClick={() => setSearch({ server: server.name }, { replace: true })}
-                          className="break-all text-left font-mono text-[13.5px] font-semibold hover:underline max-md:min-h-[40px]"
-                        >
-                          {serverName(server.name)}
-                        </button>
-                        <span className="block text-[13px] font-normal text-fg-3 md:hidden">
-                          used in {usedInText(server)}
-                        </span>
-                      </th>
-                      <td className={TD}>
-                        <Chip tone={verdict.tone}>{verdict.text}</Chip>
-                        {failing(server.name) ? (
-                          <span className="ml-1.5 max-md:ml-0 max-md:mt-1 max-md:block">
-                            <Chip tone="bad">Fails often</Chip>
-                          </span>
-                        ) : null}
-                      </td>
-                      <td className={`${TD} ${NUMBER} max-md:hidden`}>{usedInText(server)}</td>
-                      <td className={`${TD} ${NUMBER} max-md:hidden`}>{server.uses}</td>
-                      <td className={`${TD} whitespace-nowrap text-fg-2 max-md:hidden`}>
-                        {lastUseText(server)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {open ? (
-              <Server
-                claim={failing(open.name)}
-                server={open}
-                verdict={verdictOf(open, period, ever(open))}
+      {servers === undefined && serversQuery.isError ? (
+        <LoadError
+          title="Could not load the servers."
+          error={serversQuery.error}
+          onRetry={() => void serversQuery.refetch()}
+        />
+      ) : null}
+      <div className={DUO}>
+        {servers ? (
+          <Card labelledBy="servers">
+            <CardHead id="servers" title="MCP servers" note={periodTitle(period)}>
+              {servers.length > 0 ? (
+                <span className="text-xs text-fg-3">Pick one to see more</span>
+              ) : null}
+            </CardHead>
+            {servers.length === 0 ? (
+              <p className="m-0 text-fg-2">
+                The sessions that you are looking at name no MCP servers.
+              </p>
+            ) : (
+              <ExtensionsTable
+                everOf={everOf}
+                extensions={servers}
+                label="MCP servers"
+                last={{
+                  title: 'Calls',
+                  cell: ({ uses }) => uses.toLocaleString('en-US'),
+                  isNumber: true,
+                }}
+                nameOf={(server) => (
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={server === open}
+                      onClick={() => setSearch({ server: server.name }, { replace: true })}
+                      className={PICK}
+                    >
+                      {serverName(server.name)}
+                    </button>
+                    {failing(server.name) ? (
+                      <span className="pointer-events-none mb-0.5 flex items-center gap-1.5 text-xs text-fg-2">
+                        <Dot /> Fails often
+                      </span>
+                    ) : null}
+                  </>
+                )}
+                nameTitle="Server"
+                period={period}
+                picked={open?.name}
               />
-            ) : null}
-          </>
+            )}
+          </Card>
+        ) : serversQuery.isError ? null : (
+          <Waiting className="h-[220px]" />
         )}
-      </section>
+        {open ? (
+          <ServerCard
+            claim={failing(open.name)}
+            server={open}
+            verdict={verdictOf(open, period, everOf(open))}
+          />
+        ) : serversQuery.isPending ? (
+          <Waiting className="h-[260px]" />
+        ) : null}
+      </div>
       {advanced ? (
-        <section aria-labelledby="built-in" className="mt-9">
-          <h2 id="built-in" className="m-0 flex items-center gap-2 text-base font-bold">
-            Built-in tools <Planned />
-          </h2>
-          <p className="m-0 mt-1.5 max-w-[72ch] leading-[1.5] text-fg-2">
+        <Card labelledBy="built-in">
+          <CardHead id="built-in" title="Built-in tools">
+            <Planned />
+          </CardHead>
+          <p className="m-0 text-fg-3">
             How often the agents read, edited and ran commands, how often that failed, and how long
             it took. Until then, a session shows each of its calls.
           </p>
-        </section>
+        </Card>
       ) : null}
     </div>
   );
 }
 
-function Server({
+function ServerCard({
   claim,
   server,
   verdict,
@@ -162,67 +146,60 @@ function Server({
   const most = Math.max(1, ...tools.map(({ count }) => count));
   const unused = listed_sessions - used_sessions;
   return (
-    <section
-      aria-label={`The server ${serverName(name)}`}
-      className="mt-5 rounded-[10px] border border-line-strong px-[22px] py-5"
-    >
-      <h3 className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="break-all font-mono text-lg font-bold" title={name}>
-          {serverName(name)}
-        </span>
-        <Chip tone={verdict.tone}>{verdict.text}</Chip>
-      </h3>
-      <p className="m-0 mt-2 font-semibold">
-        {listed_sessions >= used_sessions
-          ? `Loaded in ${plural(listed_sessions, 'session')} and used in ${used_sessions}.${
-              unused > 0 && used_sessions > 0 ? ` The other ${unused} carried it for nothing.` : ''
-            }`
-          : `Used in ${plural(used_sessions, 'session')}.`}
-      </p>
-      {claim ? (
-        <p className="m-0 mt-1 max-w-[72ch] leading-[1.5]">
-          Over all time: <Sentence>{claim.says}</Sentence>{' '}
-          {claim.proof[0] ? (
-            <Link to={proofPath(claim.proof[0])} className={TEXT_LINK}>
-              Show the proof
-            </Link>
-          ) : null}
-        </p>
-      ) : null}
-      {used_by.length > 0 ? (
-        <p className="m-0 mt-1 text-fg-2">
-          By{' '}
-          {used_by
-            .map(
-              ({ agent, model, uses }) => `${modelName(model)} in ${AGENT_NAMES[agent]} (${uses})`
-            )
-            .join(', ')}
-        </p>
-      ) : null}
-      {tools.length > 0 ? (
-        <>
-          <h4 className="m-0 mt-4 text-[13px] font-bold text-fg-3">Calls to each of its tools</h4>
-          <ul className="m-0 mt-1.5 max-w-[560px] list-none p-0">
-            {tools.map(({ count, value }) => (
-              <li
-                key={value}
-                className="grid grid-cols-[minmax(0,1fr)_40px_30%] items-center gap-3 py-1"
-              >
-                <span className="truncate font-mono text-[13px]" title={value}>
-                  {value}
-                </span>
-                <span className="text-right tabular-nums">{count}</span>
-                <Bar share={count / most} />
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
-      {verdict.tone === 'look' ? (
-        <div className="mt-4">
-          <PlannedAction>Switch it off where it is not used</PlannedAction>
+    <Card label={`The server ${serverName(name)}`} className={PICKED_CARD}>
+      <div className="md:px-1 md:py-1">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <h2 className={`${HERO} font-mono !text-base`} title={name}>
+            {serverName(name)}
+          </h2>
+          <Chip tone={verdict.tone}>{verdict.text}</Chip>
         </div>
-      ) : null}
-    </section>
+        <p className="m-0 mt-3 rounded-[8px] bg-soft px-3 py-2.5 font-medium">
+          {listed_sessions >= used_sessions
+            ? `Loaded in ${plural(listed_sessions, 'session')} and used in ${used_sessions || 'none'}.${
+                unused > 0 && used_sessions > 0
+                  ? ` The other ${unused} carried it for nothing.`
+                  : ''
+              }`
+            : `Used in ${plural(used_sessions, 'session')}.`}
+        </p>
+        {claim ? (
+          <p className="m-0 mt-3 text-fg-2">
+            <Dot /> Over all time: <Sentence>{claim.says}</Sentence>{' '}
+            {claim.proof[0] ? (
+              <Link to={proofPath(claim.proof[0])} className={TEXT_LINK}>
+                Show the proof
+              </Link>
+            ) : null}
+          </p>
+        ) : null}
+        {tools.length > 0 ? (
+          <>
+            <Label as="h3" className="mt-5">
+              Calls to its tools
+            </Label>
+            <ul className="m-0 list-none p-0">
+              {tools.map(({ count, value }) => (
+                <li key={value} className="py-1.5">
+                  <span className="mb-[5px] flex items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs" title={value}>
+                      {value}
+                    </span>
+                    <span className="font-medium">{count.toLocaleString('en-US')}</span>
+                  </span>
+                  <Bar share={count / most} />
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        <UsedBy heading="h3" usedBy={used_by} />
+        {verdict.tone === 'look' ? (
+          <div className="mt-4">
+            <PlannedAction>Switch it off where it is not used</PlannedAction>
+          </div>
+        ) : null}
+      </div>
+    </Card>
   );
 }

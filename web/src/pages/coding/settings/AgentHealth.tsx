@@ -1,4 +1,5 @@
 import type { CodingAgentHealth } from '../../../api/coding';
+import { Fold } from '../Row';
 import { plural } from '../words';
 
 /** Under this part of known records, the numbers of an agent need a warning. */
@@ -11,7 +12,7 @@ const UNKNOWN_LEVELS: Record<CodingAgentHealth['unknown'][number]['level'], stri
   missing_field: 'missing field',
 };
 
-/** How much of the logs of one agent Continua understands. */
+/** How much of the logs of one agent Continua understands. Open when a number can be wrong. */
 export function AgentHealth({ health }: { health: CodingAgentHealth }) {
   const share = health.records === 0 ? 1 : health.known_records / health.records;
   const good = share >= GOOD_COVERAGE;
@@ -19,33 +20,41 @@ export function AgentHealth({ health }: { health: CodingAgentHealth }) {
   const percent = Math.floor(share * 1000) / 10;
   const unchecked = health.versions.filter((version) => !version.checked);
   return (
-    <div className="mt-3 max-w-[640px]">
-      <p className={`m-0 text-[13px] ${good ? 'text-fg-2' : 'font-bold text-warn'}`}>
-        Continua understands {percent}% of {plural(health.records, 'record')}
-      </p>
-      <div aria-hidden="true" className="mt-1.5 flex h-[5px] gap-[2px]">
-        <span className={good ? 'bg-ok' : 'bg-warn'} style={{ flex: health.known_records }} />
-        {health.known_records < health.records ? (
+    <Fold
+      open={!good || unchecked.length > 0 || health.files_failed > 0}
+      summary={
+        <>
+          <span className={good ? '' : 'font-medium text-warn'}>
+            Continua understands {percent}% of {plural(health.records, 'record')}
+          </span>
           <span
-            className="min-w-[4px] border border-line-strong"
-            style={{ flex: health.records - health.known_records }}
-          />
-        ) : null}
-      </div>
-      <dl className="m-0 mt-3 grid grid-cols-[110px_minmax(0,1fr)] gap-y-1.5 text-[13px]">
+            aria-hidden="true"
+            className="ml-auto h-1 w-[120px] shrink-0 overflow-hidden rounded-[2px] bg-bar max-md:w-16"
+          >
+            <span
+              className={`block h-full ${good ? 'bg-ok' : 'bg-warn'}`}
+              style={{ width: `${share * 100}%` }}
+            />
+          </span>
+        </>
+      }
+    >
+      <dl className="m-0 grid grid-cols-[76px_minmax(0,1fr)] gap-y-1">
         <dt className="text-fg-3">Files</dt>
-        <dd className="m-0 text-fg">
+        <dd className="m-0 text-fg-2">
           {health.files_read} read
-          {health.files_failed > 0 ? `, ${health.files_failed} could not be read` : ''}
+          {health.files_failed > 0 ? (
+            <span className="text-warn">, {health.files_failed} could not be read</span>
+          ) : null}
           {health.skipped_lines > 0
             ? `, ${plural(health.skipped_lines, 'broken line')} left out`
             : ''}
         </dd>
         <dt className="text-fg-3">Versions</dt>
-        <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1 text-fg">
+        <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1">
           {health.versions.map((version) => (
             <span key={version.version}>
-              <span className="font-mono text-xs">{version.version}</span>{' '}
+              <span className="font-mono text-fg">{version.version}</span>{' '}
               <span className={version.checked ? 'text-fg-2' : 'text-warn'}>
                 {version.checked ? 'checked' : 'not checked yet'}
               </span>
@@ -59,8 +68,8 @@ export function AgentHealth({ health }: { health: CodingAgentHealth }) {
               <ul className="m-0 list-none space-y-0.5 p-0">
                 {health.unknown.map((entry) => (
                   <li key={`${entry.level}-${entry.name}`} className="text-fg-2">
-                    <span className="font-mono text-xs text-fg">{entry.name}</span> ×{entry.count},{' '}
-                    {UNKNOWN_LEVELS[entry.level]}
+                    <span className="break-words font-mono text-fg">{entry.name}</span> ×
+                    {entry.count}, {UNKNOWN_LEVELS[entry.level]}
                     {entry.first_version ? ` since ${entry.first_version}` : ''}
                   </li>
                 ))}
@@ -70,12 +79,12 @@ export function AgentHealth({ health }: { health: CodingAgentHealth }) {
         ) : null}
       </dl>
       {unchecked.length > 0 ? (
-        <p className="m-0 mt-3 max-w-[64ch] text-[13px] leading-5 text-warn">
+        <p className="m-0 mt-2 text-warn">
           Sessions of version {unchecked.map((version) => version.version).join(', ')} are marked
           “numbers not checked” in the list. Their numbers can be wrong until Continua knows the new
           format.
         </p>
       ) : null}
-    </div>
+    </Fold>
   );
 }

@@ -9,7 +9,7 @@ export function CopyChange({ change }: { change: string }) {
       idleLabel="Copy the change"
       successLabel="Copied"
       errorLabel="Could not copy"
-      className={`min-w-[150px] ${MAIN_ACTION}`}
+      className={`min-w-[120px] ${MAIN_ACTION}`}
     />
   );
 }
