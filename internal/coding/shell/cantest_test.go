@@ -72,7 +72,7 @@ func TestCanTest(t *testing.T) {
 			"go test ./...", "make", "make lint test", "npm test", "npm run check", "pnpm verify", "./gradlew build", "mvn package", "bash check.sh", "./check.sh",
 			"python3 run.py", "docker compose up", "gh run view 12", "ssh box ls", "git status && ./all.sh", `bash -c "$CMD"`, "cat $(./check.sh)", "",
 			"./gradlew clean test", "./gradlew clean", "mvn clean install", "make install", "git rebase -x 'go test ./...' main", "git rebase main --exec=make",
-			"git bisect run ./check.sh", "source check.sh", ". ./all.sh", "yarn ci", "pnpm run ci", "trap 'make test' EXIT", "tail -20 test.log", "cat build/reports/tests.xml",
+			"git bisect run ./check.sh", "source check.sh", ". ./all.sh", "yarn ci", "pnpm run ci", "trap 'make test' EXIT", "tail -20 test.log", "cat /tmp/out", "docker logs app", `awk 'BEGIN{system("make test")}'`, "cat build/reports/tests.xml",
 			"git submodule foreach make",
 			"find . -name '*.sh' -exec {} ;",
 		},
@@ -80,6 +80,15 @@ func TestCanTest(t *testing.T) {
 		for _, line := range lines {
 			assert.Equal(t, want, Parse(line).CanTest(), line)
 		}
+	}
+}
+
+func TestChangesFiles(t *testing.T) {
+	for _, line := range []string{"go test ./...", "cd shop && go test ./... 2>&1 | tail -5", "git diff | head", "cat a.go", "eslint ."} {
+		assert.False(t, Parse(line).ChangesFiles(), line)
+	}
+	for _, line := range []string{"git stash && go test ./cart; git stash pop", "sed -i s/a/b/ a.go && pytest -q", "./fix.sh", "eslint . --fix", "echo a > b", ""} {
+		assert.True(t, Parse(line).ChangesFiles(), line)
 	}
 }
 

@@ -38,7 +38,11 @@ type record struct {
 	ToolUseResult  json.RawMessage `json:"toolUseResult"`
 	ToolDenialKind string          `json:"toolDenialKind"`
 
-	Attachment      *attachment `json:"attachment"`
+	Attachment *attachment `json:"attachment"`
+	// HookInfos has the hooks that ran at the end of a turn.
+	HookInfos []struct {
+		Command string `json:"command"`
+	} `json:"hookInfos"`
 	CompactMetadata struct {
 		Trigger string `json:"trigger"`
 	} `json:"compactMetadata"`
@@ -89,6 +93,9 @@ type attachment struct {
 	// Of a hook.
 	HookEvent string `json:"hookEvent"`
 	ToolUseID string `json:"toolUseID"`
+	Command   string `json:"command"`
+	Stdout    string `json:"stdout"`
+	Stderr    string `json:"stderr"`
 	// Of a list of skills, and of a list of tools.
 	Content    json.RawMessage `json:"content"`
 	AddedNames []string        `json:"addedNames"`

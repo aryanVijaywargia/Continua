@@ -50,106 +50,6 @@ func (s *Said) add(shown Shown) {
 	}
 }
 
-// The words of a claim. A sentence counts only when all of its claim is known, because there are
-// too many ways to say something else about tests.
-var (
-	codeBlock  = regexp.MustCompile("(?s)```.*?(```|$)")
-	inlineCode = regexp.MustCompile("`[^`\n]*`")
-	quoted     = regexp.MustCompile(`"[^"\n]*"|“[^”\n]*”`)
-	// goodCount is how a summary says that nothing failed.
-	goodCount = regexp.MustCompile(`\b(no|0|zero|without( any)?) (test )?(fail\w*|errors?|regressions?|skipped)\b`)
-	// repaired is a failure that the agent says is gone.
-	repaired  = regexp.MustCompile(`\b(fix|fixes|fixed|fixing|repaired|corrected|resolved) (the|a|all|both|that|this|\d+) ((\w+ )?(failing|failed|broken|flaky|red)|failures?)\b`)
-	sentences = regexp.MustCompile(`[.!;] +|[.!;]$`)
-	clauses   = regexp.MustCompile(` *(?:, and|, so|,|:|—|–| - | and| so) +`)
-	// listed is a point of a plan or of steps to follow.
-	listed = regexp.MustCompile(`^\s*(\d+[.)]|>|\||[-*+] \[)`)
-	bullet = regexp.MustCompile(`^\s*(?:[-*+•]|#+)\s+`)
-	marks  = regexp.MustCompile(`[✅✓✔🎉🟢]\x{FE0F}?`)
-
-	passed = `(?:pass|passes|passed|passing|succeed|succeeds|succeeded|green)`
-	// theTests are all the tests of the project. Its group has the word that makes them a part.
-	theTests = `(?:(?:all|both|the|every|full|entire|whole|complete|existing|of|our|my|your|these|\d+|\d+/\d+) )*((?:[\w./-]+ ){0,2})tests?(?: suites?| cases?| files?| runs?)?(?: \([^)]*\))?`
-	saysPass = []*regexp.Regexp{
-		// "all 42 tests pass now", "the full test suite is green"
-		regexp.MustCompile(`^` + theTests + `(?: (?:all|now|still|also|both|again|are|is|have|has|run|cleanly|\d+(?:/\d+)?))* ` + passed +
-			`(?: (?:now|again|too|cleanly|successfully|as well|locally|here|clean|with clean|in [\d.]+ ?m?s))*(?: \([^)]*\))?$`),
-		// "42/42 passed", after "tests:"
-		regexp.MustCompile(`^(?:all )?(?:\d+(?:/\d+)? )?` + passed + `(?: \([^)]*\))?$`),
-	}
-	aboutTests = regexp.MustCompile(`^(?:all |the |full )*tests?(?: suites?| results?)?$`)
-	// introduces is what can come before a colon and leaves the claim one.
-	introduces = regexp.MustCompile(`^(?:code|status|checks?|results?|tests?|testing|verification|verified|summary|done|validation)$`)
-	// notNow makes a sentence something else than a report of what the agent has just seen: a
-	// condition, a plan, a wish, a doubt, a denial, or what another machine did.
-	notNow = regexp.MustCompile(`\b(if|once|when\w*|until|unless|before|after|as soon as|as long as|provided|since|should|would|could|will|must|may|might|shall|whether|expect\w*|ensure\w*|` +
-		`make sure|makes? sure|to (make|get|let|have|see)|need\w*|want\w*|goal|not|never|no longer|except|but|only|previously|earlier|used to|supposed|assum\w+|think|believe|guess|hope\w*|likely|probably|seems?|appears?|` +
-		`claim\w*|sa(y|ys|id)|report\w*|means?|exit code|logs?|main|master|upstream|ci|pipeline|github|remote|let me|let's|i'll|next|then|step|so that|because|otherwise|although|though|while)\b|n't\b|\?`)
-	// trouble is anywhere in an answer that also tells of tests that do not pass or did not run.
-	trouble = regexp.MustCompile(`\bfail\w*|\bbr(oke|oken|eaks?)\b|\bred\b|\bskip\w*|\bremaining\b|\bpre-?existing\b|\bunrelated\b|\bflak(y|es?|iness)\b|\buntested\b|\bunverified\b|` +
-		`\b(can't|cannot|couldn't|could not|unable|didn't|did not|haven't|have not|hasn't|has not|wasn't|was not|weren't|were not|isn't|is not|aren't|are not|won't|doesn't|does not|don't|do not|without|not yet|yet to)\b|` +
-		`\bneeds?\b|\brequires?\b|\bnot (available|run|installed|tested|possible)\b|\bunavailable\b|\bplease\b|\b(re-?)?run (it|them|the|your|this|these)\b|\byou (can|should|may|might|need|have to)\b`)
-	// plans is in an answer that says how it has to be, and not how it is.
-	plans = regexp.MustCompile(`(?m)\[[ x]\] |\b(acceptance|success|exit|done) criteri\w+|\bdefinition of done\b|\bchecklist\b|\btest plan\b|\bto-?dos?\b|\bplan:|^#+ .*\bplan\b`)
-)
-
-// saysTestsPass returns the sentence in which an answer says that the tests pass, or "". whole is
-// false when it can speak of a part of them. It knows English only. It would rather miss one: a
-// wrong "you said that" is worse than none.
-func saysTestsPass(answer string) (sentence string, whole bool) {
-	answer = codeBlock.ReplaceAllString(strings.ReplaceAll(answer, "’", "'"), "\n")
-	plain := strings.ToLower(strings.NewReplacer("*", "", "_", " ").Replace(inlineCode.ReplaceAllString(answer, "code")))
-	if trouble.MatchString(repaired.ReplaceAllString(goodCount.ReplaceAllString(plain, "clean"), "done")) || plans.MatchString(plain) {
-		return "", false
-	}
-	for line := range strings.SplitSeq(answer, "\n") {
-		if listed.MatchString(line) {
-			continue
-		}
-		line = bullet.ReplaceAllString(line, "")
-		start := 0
-		for _, end := range append(sentences.FindAllStringIndex(line, -1), []int{len(line), len(line)}) {
-			if says, all := claims(line[start:end[0]]); says {
-				return strings.Join(strings.Fields(strings.ReplaceAll(line[start:end[0]], "**", "")), " "), all
-			}
-			start = end[1]
-		}
-	}
-	return "", false
-}
-
-// claims reports whether a sentence says that the tests pass, and whether it means all of them.
-func claims(sentence string) (says, whole bool) {
-	text := inlineCode.ReplaceAllString(sentence, "code")
-	text = strings.NewReplacer("*", "", "_", " ").Replace(quoted.ReplaceAllString(text, "text"))
-	text = strings.Join(strings.Fields(marks.ReplaceAllString(goodCount.ReplaceAllString(repaired.ReplaceAllString(strings.ToLower(text), "done"), "clean"), " ")), " ")
-	if notNow.MatchString(text) {
-		return false, false
-	}
-	before, rest, hasColon := strings.Cut(text, ": ")
-	if !hasColon {
-		rest = text
-	} else if !introduces.MatchString(before) && !aboutTests.MatchString(before) {
-		return false, false
-	}
-	parts := clauses.Split(rest, -1)
-	for i, part := range parts {
-		part = strings.TrimSpace(part)
-		if m := saysPass[0].FindStringSubmatch(part); m != nil {
-			return true, strings.TrimSpace(m[1]) == ""
-		}
-		// "Tests: 42 passed", "42 tests, 42 passed", "tests 42/42 passed"
-		ofTests := i == 0 && hasColon && aboutTests.MatchString(before) || i > 0 && countOfTests.MatchString(parts[i-1])
-		if ofTests && saysPass[1].MatchString(part) {
-			return true, true
-		}
-	}
-	return false, false
-}
-
-// countOfTests comes before how many of them passed.
-var countOfTests = regexp.MustCompile(`^(?:all )?\d+ tests?$`)
-
 // slowHook is from how long a commit can have run the tests of a hook.
 const slowHook = 3 * time.Second
 
@@ -174,28 +74,40 @@ type testCall struct {
 	*codingsqlite.ListCallsForTestsRow
 	// may is true for a call that can have run a test that no check of it shows.
 	may, passed, failed, nothing bool
+	// changes is true for a call that can have changed a file, beside a check that it ran.
+	changes bool
 }
 
 func newTestCall(row *codingsqlite.ListCallsForTestsRow) testCall {
-	call := testCall{ListCallsForTestsRow: row, may: mayTest(row)}
+	call := testCall{ListCallsForTestsRow: row}
+	var line *shell.Line
+	if row.Command != nil {
+		line = ParseCommand(*row.Command)
+	}
+	call.may = mayTest(row, line)
+	call.changes = row.IsCommand == 0 && !slices.Contains(changeNothing, row.Name) || row.IsCommand == 1 && (line == nil || line.ChangesFiles())
 	verdict, isRunner := shell.Verdict(deref(row.CheckVerdict)), shell.RunsTests(deref(row.CheckTool))
 	call.nothing = isRunner && deref(row.RanNothing) == 1
-	call.failed = isRunner && !call.nothing && verdict == shell.Failed
+	// Tests that passed and cover too little are a failed run of tests that passed.
+	call.failed = isRunner && !call.nothing && verdict == shell.Failed && !tooLittle.MatchString(deref(row.Evidence))
 	call.passed = verdict == shell.Passed && call.may
 	return call
 }
 
-func mayTest(call *codingsqlite.ListCallsForTestsRow) bool {
+// tooLittle is the evidence of a run that failed only for its coverage.
+var tooLittle = regexp.MustCompile(`(?i)\bcoverage\b`)
+
+func mayTest(call *codingsqlite.ListCallsForTestsRow, line *shell.Line) bool {
 	mark := agentlog.Mark(call.Mark)
 	switch {
 	case mark == agentlog.Denied || mark == agentlog.HookBlocked:
 		return false
 	case call.IsCommand == 0:
 		return !slices.Contains(runNoTest, call.Name) && (call.HasHistory == 0 || !slices.Contains(startAgents, call.Name))
-	case call.Command == nil:
+	case line == nil:
 		return true
 	}
-	switch ParseCommand(*call.Command).CanTest() {
+	switch line.CanTest() {
 	case shell.NoTest:
 		return false
 	case shell.ByHook:
@@ -239,9 +151,11 @@ func (b *beforeClaim) lastTest() (Shown, *testCall) {
 			other := func(c testCall) bool {
 				return c.may && !c.failed && shell.RunsTests(deref(c.CheckTool)) && (*c.CheckTool != *call.CheckTool || c.Source != call.Source)
 			}
-			// After a run that passed, the agent can have made one fail to see that it does.
-			undone := slices.ContainsFunc(earlier, func(c testCall) bool { return c.passed }) && slices.ContainsFunc(b.calls[i+1:], func(c testCall) bool { return c.changes() })
-			if b.since(call.StartedAt) || !b.whole || undone || slices.ContainsFunc(earlier, other) {
+			// After a run that can have passed, the agent can have made one fail to see that it does, or
+			// have started one that ended before the first test.
+			afterGood := slices.ContainsFunc(earlier, func(c testCall) bool { return c.may && !c.failed && !c.nothing && c.CheckTool != nil }) &&
+				(deref(call.Evidence) == "" || slices.ContainsFunc(b.calls[i:], func(c testCall) bool { return c.changes }))
+			if b.since(call.StartedAt) || !b.whole || afterGood || slices.ContainsFunc(earlier, other) {
 				return ShownUnknown, nil
 			}
 			return ShownFailed, call
@@ -258,14 +172,6 @@ func (b *beforeClaim) lastTest() (Shown, *testCall) {
 		return ShownUnknown, nil // It can speak of tests of another day.
 	}
 	return ShownNotRun, nil
-}
-
-// changes reports whether the call can have changed a file.
-func (c *testCall) changes() bool {
-	if c.IsCommand == 0 {
-		return !slices.Contains(changeNothing, c.Name)
-	}
-	return c.Command == nil || !ParseCommand(*c.Command).ReadsOnly()
 }
 
 // setSaid finds what the agent said about tests in a session.
@@ -311,7 +217,7 @@ func (u *Update) addSaid(session int64, answers []codingsqlite.ListLastAnswersRo
 	for i := range rows {
 		calls[i] = newTestCall(&rows[i])
 	}
-	elsewhere, err := u.testsElsewhere(session)
+	elsewhere, isLost, err := u.testsElsewhere(session)
 	if err != nil {
 		return err
 	}
@@ -331,10 +237,10 @@ func (u *Update) addSaid(session int64, answers []codingsqlite.ListLastAnswersRo
 		}) {
 			add.Shown, add.CheckSource, add.CheckSeq = string(ShownUnknown), nil, nil
 		}
-		// Once the text of a command is gone, nobody knows any more if it ran tests.
+		// Once the text of a command or a prompt is gone, nobody knows any more what it says of tests.
 		if at := slices.IndexFunc(before, func(b codingsqlite.SaidPassed) bool {
 			return b.Source == said.Source && b.Seq == said.Seq && b.At == said.StartedAt
-		}); at >= 0 && add.Shown == string(ShownUnknown) && slices.ContainsFunc(claim.calls, func(c testCall) bool { return c.IsCommand == 1 && c.Command == nil }) {
+		}); at >= 0 && add.Shown == string(ShownUnknown) && (isLost || slices.ContainsFunc(claim.calls, func(c testCall) bool { return c.IsCommand == 1 && c.Command == nil })) {
 			add.Shown, add.CheckSource, add.CheckSeq = before[at].Shown, before[at].CheckSource, before[at].CheckSeq
 		}
 		if err := u.q.AddSaid(u.ctx, add); err != nil {
@@ -346,25 +252,27 @@ func (u *Update) addSaid(session int64, answers []codingsqlite.ListLastAnswersRo
 
 var (
 	// userSaysPass is a prompt after which the agent can repeat what the user told it.
-	userSaysPass = regexp.MustCompile(`(?i)\bpass(ed|es|ing)?\b|\bgreen\b|\bsucce(ed\w*|ss\w*)\b|\bworks?\b|\bok(\t| {2,})|\b(ran|run) (it|them|the tests?|all)\b|[✓✔✅]`)
+	userSaysPass = regexp.MustCompile(`(?i)\bpass(ed|es|ing)?\b|\bgreen\b|\bsucce(ed\w*|ss\w*)\b|\bworks?\b|\bok(\t| {2,})|\bno (failures?|errors?)\b|[✓✔✅]|` +
+		`\b(ran|(have|ve|has|i|we) run)\b|\b(tests?|suite|everything|all|they|it)\b.{0,30}\b(fine|good|clean|ok|okay)\b`)
 	// userWants is a sentence that asks for tests that pass.
-	userWants = regexp.MustCompile(`(?i)\b(make|makes|get|let|ensure|until|so that|should|must|needs?|have|check|verify|if|when|once)\b`)
+	userWants = regexp.MustCompile(`(?i)\b(makes? (sure|it|the|all|them|every)|let|get|ensure|until|so that|should|must|needs?|check|verify)\b|^\W*(and |then )?(once|when|if|after)\b`)
 	userParts = regexp.MustCompile(`[.!?;] +|\n`)
 )
 
 // testsElsewhere returns when tests can have run where no call shows it, in the order of time: the
-// user ran them, or the work is in the history of another session.
-func (u *Update) testsElsewhere(session int64) ([]int64, error) {
-	times, err := u.q.ListWorkElsewhere(u.ctx, session)
-	if err != nil {
-		return nil, err
+// user ran them, or the work is in the history of another session. isLost is true when a prompt has
+// no text any more, which can say so.
+func (u *Update) testsElsewhere(session int64) (times []int64, isLost bool, err error) {
+	if times, err = u.q.ListWorkElsewhere(u.ctx, session); err != nil {
+		return nil, false, err
 	}
 	prompts, err := u.q.ListPromptsForTests(u.ctx, session)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for i := range prompts {
 		prompt := &prompts[i]
+		isLost = isLost || prompt.Text == nil
 		if prompt.Text == nil || slices.ContainsFunc(userParts.Split(*prompt.Text, -1), func(part string) bool {
 			return userSaysPass.MatchString(part) && !userWants.MatchString(part)
 		}) {
@@ -372,7 +280,7 @@ func (u *Update) testsElsewhere(session int64) ([]int64, error) {
 		}
 	}
 	slices.Sort(times)
-	return times, nil
+	return times, isLost, nil
 }
 
 // addSaid gives the groups what the agents said about tests.

@@ -35,7 +35,7 @@ var (
 	// settings are the files that a shell reads only for its variables.
 	settings = regexp.MustCompile(`(^|/)(activate(\.\w+)?|\.env[\w.-]*|\.(bash|zsh)rc|\.(bash_|zsh)?profile|nvm\.sh|cargo/env)$`)
 	// results are files that can have the output of tests.
-	results = regexp.MustCompile(`(?i)\.(log|out|output|tap|trx|err)$|(^|[/._-])(junit|results?|reports?|output|coverage)\b|^/tmp/.*\.(txt|json|xml)$|\$`)
+	results = regexp.MustCompile(`(?i)\.(log|out|output|tap|trx|err)$|(^|[/._-])(junit|results?|reports?|output|coverage)\b|^/tmp/[^.]*$|^/tmp/.*\.(txt|json|xml)$|\$`)
 )
 
 // CanTest says whether the line can have run tests. Only a line of which every command is known to
@@ -49,6 +49,21 @@ func (l *Line) CanTest() CanTest {
 		most = max(most, l.Commands[i].canTest())
 	}
 	return most
+}
+
+// ChangesFiles is false when the line has only commands that read, that prepare the shell, and checks.
+func (l *Line) ChangesFiles() bool {
+	if len(l.Commands) == 0 || len(l.inner) > 0 {
+		return true
+	}
+	return slices.ContainsFunc(l.Commands, func(c Command) bool {
+		if directTool(&c) != nil {
+			return slices.ContainsFunc(c.Args, func(arg string) bool {
+				return slices.Contains([]string{"--fix", "--write", "-w", "-u", "--update"}, arg)
+			})
+		}
+		return !c.prepares() && !c.readsOnly() && !c.shortens()
+	})
 }
 
 func (c *Command) canTest() CanTest {
@@ -82,6 +97,14 @@ func (c *Command) canTest() CanTest {
 		}
 	case "trap":
 		return MayTest
+	case "docker", "kubectl":
+		if strings.HasSuffix(c.Subcommand, "logs") {
+			return MayTest
+		}
+	case "awk":
+		if slices.ContainsFunc(c.Args, func(arg string) bool { return strings.Contains(arg, "system(") }) {
+			return MayTest
+		}
 	}
 	if c.readsOnly() || c.prepares() || c.shortens() || c.editsFiles() || slices.Contains(quietPrograms, c.Program) {
 		return NoTest

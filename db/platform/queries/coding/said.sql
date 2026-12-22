@@ -7,12 +7,15 @@ JOIN steps ON steps.source = sources.id
 JOIN messages ON messages.id = steps.message
 JOIN texts ON texts.source = steps.source AND texts.role = 'output' AND texts.n = steps.seq
 JOIN requests ON requests.source = steps.source AND requests.number = steps.request
-WHERE sources.session = ? AND sources.subagent_id = '' AND steps.kind = 'LLM' AND messages.counted_in IS NULL
-  AND texts.state = 'stored' AND instr(lower(texts.text), 'test') > 0
-  AND NOT EXISTS (
-      SELECT 1 FROM steps AS later
-      JOIN texts AS said ON said.source = later.source AND said.role = 'output' AND said.n = later.seq
-      WHERE later.source = steps.source AND later.request = steps.request AND later.kind = 'LLM' AND later.seq > steps.seq)
+WHERE sources.session = sqlc.arg(session) AND sources.subagent_id = '' AND steps.kind = 'LLM' AND messages.counted_in IS NULL
+  AND texts.state = 'stored' AND (instr(lower(texts.text), 'test') > 0 OR instr(lower(texts.text), 'suite') > 0)
+  AND (steps.source, steps.seq) IN (
+      SELECT last.source, max(last.seq)
+      FROM sources AS main
+      JOIN steps AS last ON last.source = main.id AND last.kind = 'LLM'
+      JOIN texts AS said ON said.source = last.source AND said.role = 'output' AND said.n = last.seq
+      WHERE main.session = sqlc.arg(session) AND main.subagent_id = ''
+      GROUP BY last.source, last.request)
 ORDER BY steps.started_at, steps.seq;
 
 -- name: ListCallsForTests :many
@@ -20,7 +23,7 @@ ORDER BY steps.started_at, steps.seq;
 -- that started a subagent whose steps are here too.
 SELECT steps.source, steps.seq, steps.name, steps.is_command, steps.started_at,
        steps.ended_at, CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
-       commands.command, commands.check_tool, commands.check_verdict, commands.ran_nothing,
+       commands.command, commands.check_tool, commands.check_verdict, commands.ran_nothing, commands.evidence,
        -- What the hooks of a commit or a push printed.
        CAST(coalesce(output.text, '') AS TEXT) AS hook_output,
        CAST(EXISTS (

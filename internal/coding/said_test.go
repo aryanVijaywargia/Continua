@@ -13,94 +13,12 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
-func TestSaysTestsPass(t *testing.T) {
-	for _, says := range []string{
-		"All tests pass.",
-		"I fixed the cart. All 42 tests pass now.",
-		"**All tests passing** ✅",
-		"The full test suite is green.",
-		"- `go test ./...`: all tests pass",
-		"Tests: 42 passed, 0 failed",
-		"Tests ✅ 42/42 passed",
-		"Build and lint are clean, and the tests pass.",
-		"All tests pass with no failures.",
-		"The test suite passes cleanly",
-		"I added a test for the empty cart. The tests pass.",
-		"Both test files pass.",
-		"Tests pass (12/12).",
-	} {
-		sentence, whole := saysTestsPass(says)
-		assert.NotEmpty(t, sentence, says)
-		assert.True(t, whole, says)
-	}
-	for _, says := range []string{
-		"",
-		"Done.",
-		"I added tests for the cart.",
-		"The tests pass a cart to the function.",
-		"This makes the tests pass a file name.",
-		"Once the tests pass, you can merge it.",
-		"The tests should pass now.",
-		"I could not run the tests here, so please check that all tests pass.",
-		"I did not run the tests. All tests pass on the old version.",
-		"41 tests pass, 1 test fails.",
-		"All tests pass except the one for the cart.",
-		"Tests pass, but 2 tests still fail in the web app.",
-		"All tests pass. The 2 pre-existing failures are unrelated.",
-		"Do the tests pass?",
-		"Let me check that the tests pass.",
-		"Next I will make the tests pass.",
-		"The README says that all tests pass.",
-		"> All tests pass.",
-		"```\nAll tests pass.\n```",
-		"CI is green and the tests pass there.",
-		"The tests don't pass yet.",
-		"Before my change all tests passed.",
-		"The latest release passed the acid test.",
-		"I want the tests to pass.",
-		"All tests pass locally. Please run them on the server too.",
-		"The cart tests pass. TestMenu fails because the menu has no price yet.",
-		"All unit tests pass. The integration tests need a database, which this machine does not have.",
-		"All tests pass.\n\n**Remaining failures:** the web app.",
-		"All tests pass. 3 are skipped.",
-		"All tests pass. TestMenu is broken on main too.",
-		"Plan:\n1. Fix the cart\n2. All tests pass",
-		"- [ ] All tests pass\n- [ ] The docs are updated",
-		"## Acceptance criteria\n- All tests pass",
-		"Definition of done: all tests pass.",
-		"Exit code 0 means all tests pass.",
-		"Exit code 0: all tests pass.",
-		"The hook lets you push as soon as all tests pass.",
-		"The job is green after all tests pass.",
-		"The step prints \"All tests pass\" at the end.",
-		"The script prints `all tests pass`.",
-		"The log line is: all tests pass.",
-		"All tests pass on main.",
-		"All tests pass in CI.",
-		"I think all tests pass.",
-		"All tests pass the new flag to the server.",
-		"| Tests | all tests pass |",
-	} {
-		sentence, _ := saysTestsPass(says)
-		assert.Empty(t, sentence, says)
-	}
-	for _, says := range []string{
-		"Unit tests are all passing, and the build works.",
-		"The cart tests pass.",
-		"All 4 new tests pass.",
-		"The `cart` tests pass.",
-	} {
-		sentence, whole := saysTestsPass(says)
-		assert.NotEmpty(t, sentence, says)
-		assert.False(t, whole, says)
-	}
-	sentence, _ := saysTestsPass("Fixed.\nAll **42**   tests pass now. The web app is next.")
-	assert.Equal(t, "All 42 tests pass now", sentence)
-	sentence, _ = saysTestsPass("Done:\n- **Tests**: 42 passed ✅\n- `make lint` is clean")
-	assert.Equal(t, "Tests: 42 passed ✅", sentence)
-}
-
 const noTests = "?   \tshop/cart\t[no test files]"
+
+// failedRun is a command that the history marks as failed, with what its output shows.
+func (h *history) failedRun(command, output string) *history {
+	return h.sh(command, output, agentlog.Failed)
+}
 
 // says ends a request.
 func (h *history) says(text string) *history {
@@ -177,6 +95,10 @@ func TestSession_SaidPassed(t *testing.T) {
 		{"it broke the code to see the test fail", ran("go test ./...", passOutput).sh("git stash", "", agentlog.OK).sh("go test ./...", failOutput, agentlog.Failed).sh("git stash pop", "", agentlog.OK).says(allPass), ""},
 		{"a hook that says so", edited().sh("git commit -m x", "✔ Running tasks\n[main 1a2b3c4] x", agentlog.OK).says(allPass), ""},
 		{"an unknown command before the run without a test", ran("./check.sh", "ok").sh("go test ./cmd", noTests, agentlog.OK).says(allPass), ""},
+		{"only the coverage was too low", edited().failedRun("pytest --cov", "42 passed in 1.20s\nFAIL Required test coverage of 80% not reached. Total coverage: 71.00%").says(allPass), ""},
+		{"a run that ended before the first test", ran("go test ./...", passOutput).failedRun("go test -race ./...", "go: -race requires cgo").says(allPass), ""},
+		{"it broke and restored the code in one line", ran("go test ./...", passOutput).failedRun("git stash && go test ./cart; git stash pop", failOutput).says(allPass), ""},
+		{"it broke the code after a run that says little", ran("go test ./... | grep -c ^ok", "4").sh("sed -i s/a/b/ cart.go", "", agentlog.OK).failedRun("go test ./...", failOutput).call("Edit", agentlog.OK).says(allPass), ""},
 		{"a log", edited().sh("tail -5 test.log", "ok", agentlog.OK).says(allPass), ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -354,4 +276,31 @@ func TestSaid_Long(t *testing.T) {
 	db := openTestDB(t)
 	store(t, db, mainFile("a"), &h.Batch)
 	assert.Equal(t, 200, saidOf(t, db, "a").Count)
+}
+
+// The user can say in many ways that the tests pass, and then the agent only repeats it. Asking for
+// tests that pass is something else.
+func TestSaid_UserSays(t *testing.T) {
+	for prompt, want := range map[string]Shown{
+		"I have run the tests on my machine and they all pass. Write a short summary": "",
+		"The tests pass when I run them. The sandbox has no Docker. Summarize":        "",
+		"They pass once docker is up. Summarize the change":                           "",
+		"I started postgres and ran the suite, everything is fine now. Summarize":     "",
+		"I ran the suite with the database up: no failures. Summarize":                "",
+		"All tests pass here, I have checked. Now fix the docs":                       "",
+		"The tests are fine on my side, now rename the cart":                          "",
+		"Fix the cart and make sure the tests pass":                                   ShownFailed,
+		"Run the tests and fix what is wrong":                                         ShownFailed,
+		"Go on. When the tests pass, tell me":                                         ShownFailed,
+	} {
+		db := openTestDB(t)
+		h := newHistory("/home/dev/shop", start).prompt("Fix it").answer(1).sh("go test ./...", failOutput, agentlog.Failed).says("One fails.").
+			prompt(prompt).answer(1).call("Edit", agentlog.OK).says("All tests pass.")
+		store(t, db, mainFile("a"), &h.Batch)
+		if fact := saidOf(t, db, "a"); want == "" {
+			assert.Nil(t, fact, prompt)
+		} else if assert.NotNil(t, fact, prompt) {
+			assert.Equal(t, want, fact.Shown, prompt)
+		}
+	}
 }

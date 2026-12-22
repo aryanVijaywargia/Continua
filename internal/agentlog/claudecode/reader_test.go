@@ -148,6 +148,18 @@ func TestReader_Elsewhere(t *testing.T) {
 	ran := readLines(t, mainFile, user(1, "do it", ""), user(2, "<bash-input>go test ./...</bash-input>", ""), user(3, "<bash-stdout>ok</bash-stdout>", ""))
 	require.Len(t, ran.Elsewhere, 1)
 	assert.True(t, ran.Elsewhere[0].After(ran.Requests[0].Start))
+
+	// A hook can run the tests after each edit, or at the end of a turn.
+	hook := func(fields string) *agentlog.Batch {
+		return readLines(t, mainFile, user(1, "do it", ""), `{"type":"attachment","uuid":"h","timestamp":"2026-05-01T10:00:05.000Z","attachment":{`+fields+`}}`)
+	}
+	assert.Len(t, hook(`"type":"hook_success","hookEvent":"PostToolUse","command":"go test ./...","stdout":"ok shop 0.1s"`).Elsewhere, 1)
+	assert.Len(t, hook(`"type":"hook_additional_context","hookEvent":"PostToolUse","content":["All tests pass"]`).Elsewhere, 1)
+	assert.Empty(t, hook(`"type":"hook_success","hookEvent":"PostToolUse","command":"gofmt -w cart.go"`).Elsewhere)
+	assert.Empty(t, hook(`"type":"hook_success","hookEvent":"SessionStart","command":"./check-env.sh"`).Elsewhere)
+	stop := readLines(t, mainFile, user(1, "do it", ""),
+		`{"type":"system","subtype":"stop_hook_summary","uuid":"s","timestamp":"2026-05-01T10:00:05.000Z","hookInfos":[{"command":"notify.sh"},{"command":"make test"}]}`)
+	assert.Len(t, stop.Elsewhere, 1)
 }
 
 // A command that only prints something is no request, whether or not its output is in the same
