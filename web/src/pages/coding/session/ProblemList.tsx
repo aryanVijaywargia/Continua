@@ -18,25 +18,28 @@ export function ProblemList({
 }) {
   if (detail.problems.length === 0) {
     return (
-      <p className="m-0 px-4 py-4 text-[13px] leading-5 text-fg-2">
+      <p className="m-0 px-4 py-3 text-fg-2">
         No failed checks, long waits or blocked calls in this session. Select a step to read it.
       </p>
     );
   }
   return (
     <section aria-labelledby="problems-title">
-      <h2 id="problems-title" className="m-0 flex h-10 items-center border-b border-line px-4 text-xs font-medium text-fg">
+      <h2
+        id="problems-title"
+        className="m-0 flex h-11 items-center px-4 text-xs font-medium text-fg-3"
+      >
         {detail.problem_total} to look at
       </h2>
-      <ol className="m-0 list-none p-0">
+      <ol className="m-0 list-none px-1.5 pb-1.5">
         {detail.problems.map((problem) => (
           <li key={problem.step.step_id}>
             <button
               type="button"
               onClick={() => onSelect(problem)}
-              className="block w-full border-b border-line px-4 py-2 text-left hover:bg-hover"
+              className="block w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-hover"
             >
-              <span className={`block text-[11px] font-medium ${TONES[problem.kind]}`}>
+              <span className={`block text-xs font-medium ${TONES[problem.kind]}`}>
                 {PROBLEM_NAMES[problem.kind]}
               </span>
               <span className="block truncate font-mono text-xs text-fg">

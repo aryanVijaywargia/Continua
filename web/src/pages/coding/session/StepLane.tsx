@@ -110,7 +110,7 @@ export function StepLane(props: LaneProps) {
         })}
       </ol>
       {hasNextPage ? (
-        <div className="flex items-center gap-3 px-5 py-3 text-[13px]">
+        <div className="flex items-center gap-3 px-2.5 py-2">
           <Action busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>
             Show more steps
           </Action>
@@ -127,12 +127,12 @@ export function StepLane(props: LaneProps) {
 
 // The result of a step has its own line in a narrow lane, which a wide window can have too.
 const ROW =
-  'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-[5px] text-left hover:bg-hover sm:grid-cols-[38px_minmax(0,1fr)_auto] sm:px-5 [@container(min-width:640px)]:grid-cols-[38px_minmax(0,1fr)_auto_auto]';
+  'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-[6px] px-2.5 py-1.5 text-left hover:bg-hover max-md:min-h-[40px] sm:grid-cols-[38px_minmax(0,1fr)_auto] [@container(min-width:640px)]:grid-cols-[38px_minmax(0,1fr)_auto_auto]';
 
-const SELECTED_ROW = 'aria-[current]:bg-sel aria-[current]:shadow-[inset_3px_0_0_var(--mark)]';
+const SELECTED_ROW = 'aria-[current]:bg-sel';
 
 /** The browser lays out and paints such a row only near the screen, so a long lane stays fast. */
-const OFFSCREEN_ROW = '[content-visibility:auto] [contain-intrinsic-block-size:auto_28px]';
+const OFFSCREEN_ROW = '[content-visibility:auto] [contain-intrinsic-block-size:auto_31px]';
 
 /** Where a row is, for the J and K keys of the page. A folded line has two ends. */
 const stepPlace = (first: CodingStep, last = first) => ({
@@ -144,7 +144,7 @@ const stepPlace = (first: CodingStep, last = first) => ({
 
 function StartedAt({ laneStart, time }: { laneStart: string; time: string }) {
   return (
-    <span className="hidden text-right font-mono text-[11px] tabular-nums text-fg-3 sm:block">
+    <span className="hidden text-right text-xs tabular-nums text-fg-3 sm:block">
       {clock(Date.parse(time) - Date.parse(laneStart))}
     </span>
   );
@@ -169,7 +169,7 @@ function StepRow({
         {...stepPlace(step)}
         aria-current={isSelected ? 'true' : undefined}
         onClick={() => lane.onSelect(step)}
-        className={`${ROW} group scroll-mb-[70vh] scroll-mt-24 ${SELECTED_ROW} lg:scroll-mb-24`}
+        className={`${ROW} group scroll-mb-[70vh] scroll-mt-24 ${SELECTED_ROW} min-[1181px]:scroll-mb-24`}
       >
         <StartedAt laneStart={lane.startedAt} time={step.started_at} />
         <StepText folder={lane.folder} step={step} subagent={subagent} />
@@ -180,13 +180,13 @@ function StepRow({
           <StepTime laneMs={lane.lengthMs} laneStart={lane.startedAt} step={step} />
         </span>
         {step.check?.verdict === 'failed' && step.check.evidence ? (
-          <span className="col-span-full row-start-3 mt-0.5 truncate font-mono text-[11.5px] text-err group-aria-[current]:text-fg sm:col-start-2">
+          <span className="col-span-full row-start-3 mt-0.5 truncate font-mono text-xs text-err group-aria-[current]:text-fg sm:col-start-2">
             {step.check.evidence}
           </span>
         ) : null}
       </button>
       {subagent ? (
-        <div className="ml-4 border-l border-line-strong sm:ml-[62px]">
+        <div className="ml-3 border-l border-line pl-1 sm:ml-[62px]">
           <SubagentSteps {...lane} subagent={subagent} />
         </div>
       ) : null}
@@ -215,7 +215,7 @@ export function SubagentSteps({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-1.5 py-1 pl-2 pr-5 text-left text-xs text-fg-2 hover:bg-hover hover:text-fg"
+        className="flex w-full items-center gap-1.5 rounded-[6px] py-1.5 pl-2 pr-2.5 text-left text-xs text-fg-2 hover:bg-hover hover:text-fg max-md:min-h-[40px]"
       >
         <ChevronRight
           aria-hidden="true"
@@ -247,11 +247,11 @@ function StepText({
   subagent?: CodingSubagent;
 }) {
   if (step.kind === 'LLM') {
-    return <span className="truncate text-[13.5px] text-fg">{step.title ?? 'Answer'}</span>;
+    return <span className="truncate text-fg">{step.title ?? 'Answer'}</span>;
   }
   if (step.kind === 'COMPACTION') {
     return (
-      <span className="truncate text-[13px] text-fg-2">
+      <span className="truncate text-fg-2">
         <span className="font-medium text-fg">Compacted.</span> {step.title}
       </span>
     );
@@ -274,10 +274,10 @@ function StepResult({ step }: { step: CodingStep }) {
   const { problem } = step;
   if (step.kind !== 'TOOL' || (step.mark === 'ok' && !problem)) return null;
   if (problem === 'long_wait')
-    return <span className="text-[11px] font-medium text-warn">long wait</span>;
+    return <span className="text-xs font-medium text-warn">long wait</span>;
   const tone = { error: 'text-err', blocked: 'text-warn' }[problem as string] ?? 'text-fg-3';
   return (
-    <span className={`text-[11px] font-medium ${step.mark ? tone : 'text-accent'}`}>
+    <span className={`text-xs font-medium ${step.mark ? tone : 'text-accent'}`}>
       {markText(step)}
     </span>
   );
@@ -305,15 +305,15 @@ function StepTime({
         : 'bg-bar';
   return (
     <>
-      <span className="w-[58px] text-right font-mono text-[11px] tabular-nums text-fg-2">
+      <span className="w-[58px] text-right text-xs tabular-nums text-fg-3">
         {step.latency_ms ? formatDuration(step.latency_ms) : ''}
       </span>
       <span
         aria-hidden="true"
-        className="relative hidden h-[7px] w-[120px] overflow-hidden bg-code [@container(min-width:780px)]:block"
+        className="relative hidden h-1 w-[120px] overflow-hidden rounded-[2px] bg-[var(--heat-0)] [@container(min-width:780px)]:block"
       >
         <span
-          className={`absolute inset-y-0 min-w-[2px] ${tone}`}
+          className={`absolute inset-y-0 min-w-[2px] rounded-[2px] ${tone}`}
           style={{
             left: `min(${left}%, calc(100% - 2px))`,
             width: `${width}%`,

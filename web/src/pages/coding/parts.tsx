@@ -105,9 +105,9 @@ export function FailedRunsLegend() {
 export function CheckResult({ check }: { check: NonNullable<CodingStep['check']> }) {
   if (check.unmarked) {
     return (
-      <span className="inline-flex shrink-0 overflow-hidden rounded-[3px] border border-err-line text-[11px] leading-[17px]">
-        <span className="bg-panel px-1.5 text-fg-2">log: no mark</span>
-        <span className="bg-err px-1.5 font-medium text-panel">output: failed</span>
+      <span className="inline-flex shrink-0 overflow-hidden whitespace-nowrap rounded-[5px] text-xs font-medium leading-[18px]">
+        <span className="bg-bar px-1.5 text-fg-2">log: no mark</span>
+        <span className="bg-err-bg px-1.5 text-err">output: failed</span>
       </span>
     );
   }
@@ -117,7 +117,7 @@ export function CheckResult({ check }: { check: NonNullable<CodingStep['check']>
     failed: 'failed',
     unknown: 'result not clear',
   }[check.verdict];
-  return <span className={`shrink-0 text-[11px] font-medium ${tone}`}>{label}</span>;
+  return <span className={`shrink-0 text-xs font-medium ${tone}`}>{label}</span>;
 }
 
 /** Text with `code` parts, as the change to copy has them. */
