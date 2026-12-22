@@ -52,7 +52,8 @@ type state struct {
 	Recent []string `json:"recent,omitempty"`
 }
 
-// recentRecords is how many ids the state keeps.
+// recentRecords is how many ids the state keeps. When the agent writes more records again, and
+// a new reader reads them, the text of their answers doubles, but no step and no token.
 const recentRecords = 32
 
 type request struct {
@@ -115,11 +116,6 @@ func (r *reader) Batch() (batch *agentlog.Batch, saved string, err error) {
 	}
 	if r.branch != "" {
 		r.text(agentlog.Branch, 0, r.branchAt, r.branch)
-	}
-	for i := range r.batch.Texts {
-		if r.batch.Texts[i].At.IsZero() { // A title before the first record with a time.
-			r.batch.Texts[i].At = r.state.Last
-		}
 	}
 	data, err := json.Marshal(&r.state)
 	if err != nil {
@@ -211,6 +207,11 @@ func (r *reader) time(rec *record) time.Time {
 			r.unknown(agentlog.MissingField, "timestamp")
 		}
 	} else {
+		if r.state.Last.IsZero() {
+			for i := range r.batch.Texts { // The title can come before.
+				r.batch.Texts[i].At = at.UTC()
+			}
+		}
 		r.state.Last = at.UTC()
 	}
 	if rec.GitBranch != "" {

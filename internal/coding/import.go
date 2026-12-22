@@ -218,6 +218,9 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 		}
 	}
 	for i := range batch.Texts {
+		if batch.Texts[i].At.IsZero() {
+			batch.Texts[i].At = to.ModTime
+		}
 		if err := u.text(&batch.Texts[i]); err != nil {
 			return err
 		}

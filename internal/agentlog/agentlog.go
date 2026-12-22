@@ -213,6 +213,7 @@ const (
 type Text struct {
 	Role Role
 	N    int64
+	// At is zero for a title when no record had a time yet.
 	At   time.Time
 	Text string
 	// Append adds the text to the one that is there. Otherwise it takes its place.
