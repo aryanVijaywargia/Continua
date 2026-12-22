@@ -10,6 +10,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodingApi, CodingFindingKind } from '../../api/coding';
 import { ThemeProvider } from '../../hooks/ThemeProvider';
+import { setMatchMediaMatches } from '../../test/matchMedia';
 import { CodingApiContext } from './CodingApiContext';
 import { codingRoutes } from './codingRoutes';
 import { CHANGE_TEXT } from './fixture/findings';
@@ -842,17 +843,20 @@ describe('a session', () => {
   });
 });
 
+/** The rows of the list of suggestions, when the open one stands beside it. */
+const toDecide = async () =>
+  within(await screen.findByRole('region', { name: 'To decide' })).getAllByRole('button');
+
 describe('the suggestions', () => {
   it('shows what is open first, and what was decided below it', async () => {
     const { user } = open(PATHS.suggestions);
-    const open_ = await screen.findAllByRole('article');
-    expect(open_).toHaveLength(7);
-    await user.click(within(open_[0]).getByRole('button', { name: 'Dismiss' }));
+    expect(await toDecide()).toHaveLength(7);
+    await user.click(within(screen.getByRole('article')).getByRole('button', { name: 'Dismiss' }));
     await user.type(screen.getByLabelText('Why is this not useful?'), 'I read the output myself');
     await user.click(screen.getByRole('button', { name: 'Save the reason' }));
     const decided = await screen.findByRole('region', { name: 'Not useful for you' });
     expect(decided).toHaveTextContent('Your reason: I read the output myself');
-    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(6));
+    await waitFor(async () => expect(await toDecide()).toHaveLength(6));
   });
 
   it('opens the one that a link names, with its proof', async () => {
@@ -869,19 +873,53 @@ describe('the suggestions', () => {
     );
   });
 
-  it('opens one at a time from a short list', async () => {
+  it('opens one at a time beside the list', async () => {
     const { user } = open(PATHS.suggestions);
-    const items = await screen.findAllByRole('article');
-    const closed = items.flatMap((item) =>
-      within(item).queryAllByRole('button', { expanded: false })
-    );
-    expect(closed).toHaveLength(6);
-    const [second] = closed;
-    await user.click(second);
-    expect(second).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getAllByRole('heading', { name: 'What Continua saw' })).toHaveLength(2);
-    await user.click(second);
-    expect(screen.getAllByRole('heading', { name: 'What Continua saw' })).toHaveLength(1);
+    const [first, second] = await toDecide();
+    expect(first).toHaveAttribute('aria-current', 'true');
+    for (let clicks = 0; clicks < 2; clicks += 1) {
+      await user.click(second);
+      expect(first).toHaveAttribute('aria-current', 'false');
+      expect(second).toHaveAttribute('aria-current', 'true');
+      const title = screen.getByRole('article').getAttribute('aria-label')!;
+      expect(second).toHaveTextContent(title);
+      expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
+      expect(screen.getAllByRole('heading', { name: 'What Continua saw' })).toHaveLength(1);
+    }
+  });
+
+  describe('without room beside the list', () => {
+    beforeEach(() => setMatchMediaMatches(false));
+
+    it('opens one at a time below its title, and closes it', async () => {
+      const { user } = open(PATHS.suggestions);
+      const [first] = await screen.findAllByRole('button', { expanded: true });
+      const closed = within(screen.getByRole('region', { name: 'To decide' })).getAllByRole(
+        'button',
+        { expanded: false }
+      );
+      expect(closed).toHaveLength(6);
+      const [second] = closed;
+      scrollIntoView.mockClear();
+      await user.click(second);
+      expect(second).toHaveAttribute('aria-expanded', 'true');
+      expect(first).toHaveAttribute('aria-expanded', 'false');
+      expect(second.closest('li')).toContainElement(screen.getByRole('article'));
+      // What closed above it was as high as a screen.
+      expect(scrollIntoView.mock.contexts).toEqual([second]);
+      await user.click(second);
+      expect(screen.queryByRole('article')).not.toBeInTheDocument();
+      expect(second).toHaveFocus();
+    });
+
+    it('opens the one that a link names', async () => {
+      const api = createSampleApi();
+      const { claims } = await api.listClaims({});
+      const { id } = claims.find(({ kind }) => kind === 'unused_extension')!;
+      open(`${PATHS.suggestions}#${id}`, api);
+      await waitFor(() => expect(document.getElementById(id)).toHaveFocus());
+      expect(scrollIntoView.mock.contexts.at(-1)).toBe(document.getElementById(id)!.closest('li'));
+    });
   });
 
   it('takes a decision about what has no finding, and takes it back', async () => {
@@ -904,29 +942,30 @@ describe('the suggestions', () => {
   it('offers to undo a decision, and says where it went', async () => {
     const api = createSampleApi();
     const { user } = open(PATHS.suggestions, api);
-    const [first] = await screen.findAllByRole('article');
-    const title = within(first).getByRole('heading', { level: 2 }).textContent;
-    await user.click(within(first).getByRole('button', { name: 'I applied this' }));
+    const [, second] = await toDecide();
+    await user.click(second);
+    const item = within(screen.getByRole('article'));
+    const title = item.getByRole('heading', { level: 2 }).textContent!;
+    await user.click(item.getByRole('button', { name: 'I applied this' }));
     const saved = await screen.findByRole('status');
     expect(saved).toHaveTextContent('under “You made the change”');
     expect(saved).toHaveFocus();
-    expect(screen.getAllByRole('article')).toHaveLength(6);
+    expect(await toDecide()).toHaveLength(6);
+    expect(screen.queryByRole('article', { name: title })).not.toBeInTheDocument();
     await user.click(within(saved).getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(7));
-    expect(screen.getAllByRole('heading', { level: 2 })[0].textContent).toBe(title);
+    await waitFor(async () => expect(await toDecide()).toHaveLength(7));
+    expect((await toDecide())[1]).toHaveTextContent(title);
+    expect(screen.getByRole('article', { name: title })).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('is as it was after a look at a proof', async () => {
     const { router, user } = open(PATHS.suggestions);
-    const items = await screen.findAllByRole('article');
-    const second = within(items[1]).getByRole('button', { expanded: false });
-    await user.click(second);
-    await user.click(within(items[1]).getByRole('link', { name: 'Show the proof' }));
+    await user.click((await toDecide())[1]);
+    await user.click(screen.getByRole('link', { name: 'Show the proof' }));
     await waitFor(() => expect(router.state.location.pathname).not.toBe(PATHS.suggestions));
     await act(() => router.navigate(-1));
-    const again = await screen.findAllByRole('article');
-    expect(within(again[1]).queryByRole('button', { expanded: false })).not.toBeInTheDocument();
+    expect((await toDecide())[1]).toHaveAttribute('aria-current', 'true');
   });
 
   it('says what came back without a change to suggest', async () => {
@@ -956,7 +995,7 @@ describe('the suggestions', () => {
     open(PATHS.suggestions, api);
     const noted = await screen.findByRole('region', { name: 'Good to know' });
     expect(noted).toHaveTextContent('The MCP server tracker failed 6 of 8 times');
-    expect(screen.getAllByRole('article')).toHaveLength(7);
+    expect(await toDecide()).toHaveLength(7);
   });
 
   it('puts all that no session used in one place, by plugin', async () => {
@@ -1013,7 +1052,7 @@ describe('the suggestions', () => {
       const item = within(await screen.findByRole('article', { name: title }));
       expect(item.getAllByText(new RegExp(CHANGE_TEXT.slice(0, 30)))).toHaveLength(1);
       expect(item.getAllByRole('listitem')).toHaveLength(count);
-      expect(screen.getAllByRole('article')).toHaveLength(1);
+      expect(await toDecide()).toHaveLength(1);
     });
 
     it('takes one decision for all of them', async () => {
@@ -1031,6 +1070,7 @@ describe('the suggestions', () => {
       expect(decide).toHaveBeenCalledTimes(1);
       expect(decide.mock.calls[0][0].ids).toHaveLength(count);
       expect(screen.queryByRole('article')).not.toBeInTheDocument();
+      expect(screen.getByText(/^Nothing to change right now/)).toBeInTheDocument();
       const entry = within(done)
         .getAllByRole('listitem')
         .find((one) => within(one).getAllByRole('link').length === count)!;
@@ -1431,7 +1471,7 @@ describe('while an agent works', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /Continua does not answer. What you see is from today/
     );
-    expect(screen.getAllByRole('article')).toHaveLength(7);
+    expect(await toDecide()).toHaveLength(7);
   });
 
   it('keeps what it shows when a later request fails', async () => {

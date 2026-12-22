@@ -21,6 +21,12 @@ export interface Suggestion {
 const asksForSomething = (finding: CodingFinding) =>
   isOpen(finding) && finding.kind !== 'not_seen_again';
 
+export const WHOLE_SETUP = 'Your whole setup';
+
+/** The one project that a claim is about. Without one, it is about the whole setup. */
+export const projectOf = ({ repository, scope }: CodingClaim) =>
+  scope === 'setup' ? undefined : repository;
+
 /** The page of the one finding, or the place in the list for a suggestion without such a page. */
 export const suggestionPath = ({ id, reasons }: Suggestion) =>
   reasons.length === 1 && reasons[0].finding

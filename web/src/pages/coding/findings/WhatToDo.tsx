@@ -1,12 +1,22 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingDecisionRequest, CodingFinding, CodingFindingKind } from '../../../api/coding';
-import { CopyButton } from '../../../components/CopyButton';
 import { DateTime } from '../../../components/ui/DateTime';
-import { Action, MAIN_ACTION, QUIET_ACTION, SECOND_ACTION, SectionTitle } from '../kit';
-import { TrialMark, WithCode } from '../parts';
+import {
+  Action,
+  Card,
+  CardHead,
+  MAIN_ACTION,
+  QUIET_ACTION,
+  SECOND_ACTION,
+  TEXT_LINK,
+} from '../kit';
+import { TrialMark } from '../parts';
 import { useDecideCoding } from '../queries';
+import { CopyChange } from '../suggestions/CopyChange';
+import { Change } from '../suggestions/parts';
 import { draftPath } from '../words';
+import { BESIDE, ROOMY } from './look';
 import { ReasonForm } from './ReasonForm';
 import { SkillNameForm } from './SkillNameForm';
 
@@ -58,45 +68,31 @@ export function WhatToDo({ finding }: { finding: CodingFinding }) {
   const { change, kind } = finding;
   const words = DECISIONS[kind];
   return (
-    <section
-      aria-labelledby="the-change"
-      className="self-start rounded-[10px] border border-line-strong px-5 pb-5 pt-4 lg:sticky lg:top-[calc(var(--top)+20px)]"
-    >
-      <div className="flex items-baseline justify-between gap-3">
-        <SectionTitle id="the-change">{TITLES[kind]}</SectionTitle>
+    <Card labelledBy="the-change" className={`min-[1181px]:row-span-2 ${ROOMY} ${BESIDE}`}>
+      <CardHead id="the-change" title={TITLES[kind]}>
         <TrialMark finding={finding} />
-      </div>
+      </CardHead>
       {change ? (
         <>
-          <p className="m-0 mt-2 text-[13px] text-fg-2">
-            Put this into <span className="font-mono text-xs text-fg">{change.put_in}</span> of{' '}
-            {finding.repository.name}:
-          </p>
-          <p className="m-0 mt-2.5 border-l-[3px] border-accent py-0.5 pl-3 text-[15px] leading-6 text-fg">
-            <WithCode text={change.text} />
-          </p>
-          <CopyButton
-            bare
-            value={change.text}
-            idleLabel="Copy the change"
-            successLabel="Copied"
-            errorLabel="Could not copy"
-            className={`mt-3.5 min-w-[150px] ${MAIN_ACTION}`}
-          />
-          <p className="m-0 mt-2 text-xs text-fg-3">Continua does not change your files.</p>
+          <p className="m-0 text-fg-2">Put this line into {finding.repository.name}:</p>
+          <Change file={change.put_in} text={change.text} />
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <CopyChange change={change.text} />
+            <span className="text-xs text-fg-3">Continua does not change your files.</span>
+          </div>
         </>
       ) : null}
       <Drafts finding={finding} />
       {words ? <Decision finding={finding} words={words} /> : null}
-    </section>
+    </Card>
   );
 }
 
 function Drafts({ finding }: { finding: CodingFinding }) {
   const { change, drafts, drafts_off, id, kind } = finding;
   return (
-    <div className={change ? 'mt-5 border-t border-line pt-4' : 'mt-2'}>
-      <p className="m-0 text-[13px] leading-5 text-fg-2">
+    <div className={change ? 'mt-4 border-t border-line pt-3.5' : ''}>
+      <p className="m-0 leading-[1.5] text-fg-2">
         {drafts_off ? DRAFTS_OFF[drafts_off] : DRAFT_REASONS[kind]}
       </p>
       {drafts_off ? null : (
@@ -143,7 +139,7 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
     <div
       ref={decisionRef}
       tabIndex={-1}
-      className="mt-5 border-t border-line pt-4 focus-visible:!outline-none"
+      className="mt-4 border-t border-line pt-3.5 focus-visible:!outline-none"
     >
       {decision.state === 'open' ? (
         form === 'reason' ? (
@@ -162,7 +158,7 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
           />
         ) : (
           <>
-            <p className="m-0 text-[13px] leading-5 text-fg-2">{words.ask}</p>
+            <p className="m-0 leading-[1.5] text-fg-2">{words.ask}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Action
                 busy={decide.isPending}
@@ -177,7 +173,7 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
           </>
         )
       ) : (
-        <div role="status" className="text-[13px] text-fg">
+        <div role="status">
           {decision.state === 'applied' ? (
             <>
               {words.done}
@@ -189,7 +185,7 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
           )}{' '}
           <button
             type="button"
-            className="text-accent hover:underline"
+            className={`${TEXT_LINK} max-md:min-h-[40px]`}
             onClick={() => save({ state: 'open' })}
           >
             Take this back
@@ -197,7 +193,7 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
         </div>
       )}
       {decide.isError ? (
-        <p role="alert" className="m-0 mt-2 text-[13px] text-err">
+        <p role="alert" className="m-0 mt-2 text-err">
           {decide.error.message}
         </p>
       ) : null}
