@@ -2,6 +2,7 @@ package answers
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -196,4 +197,17 @@ func TestGrouped(t *testing.T) {
 		got = append(got, ids)
 	}
 	assert.Equal(t, []string{"1 3 13", "2", "4", "5", "6", "7", "8", "9 10", "11", "12"}, got)
+
+	large := make([]Claim, 12)
+	for i := range large {
+		large[i] = ofHabit(&coding.Habit{ID: fmt.Sprint(i), Kind: coding.HabitLargeOutput, Agent: claude, Repository: shop, Name: fmt.Sprintf("cat %d.json", i), Bytes: 90_000})
+	}
+	large[11].Repository = blog
+	groups = Grouped(large)
+	require.Len(t, groups, 2)
+	assert.Len(t, groups[0].SameChange, 10)
+	assert.Contains(t, groups[0].Change, "`cat 0.json`, `cat 1.json`")
+	assert.Contains(t, groups[0].Change, "`cat 7.json` and 3 more.")
+	assert.Equal(t, groups[0].Change, groups[0].SameChange[9].Change)
+	assert.Contains(t, groups[1].Change, "Do not read all that `cat 11.json` returns")
 }

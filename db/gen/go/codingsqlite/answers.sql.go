@@ -242,14 +242,20 @@ func (q *Queries) ListLastCheckups(ctx context.Context, project string) ([]Check
 }
 
 const listRefusedCommands = `-- name: ListRefusedCommands :many
-SELECT sources.session, CAST(refused_commands.command AS TEXT) AS command
+SELECT sources.session, CAST(refused_commands.command AS TEXT) AS command, steps.started_at,
+       CAST(coalesce(steps.mark, '') AS TEXT) AS mark, commands.error_class
 FROM refused_commands
+JOIN steps ON steps.source = refused_commands.source AND steps.seq = refused_commands.seq
+JOIN commands ON commands.source = refused_commands.source AND commands.seq = refused_commands.seq
 JOIN sources ON sources.id = refused_commands.source
 `
 
 type ListRefusedCommandsRow struct {
-	Session int64
-	Command string
+	Session    int64
+	Command    string
+	StartedAt  int64
+	Mark       string
+	ErrorClass *string
 }
 
 // What was not allowed, also in a session that runs. The text can be one that no answer may have.
@@ -262,7 +268,13 @@ func (q *Queries) ListRefusedCommands(ctx context.Context) ([]ListRefusedCommand
 	items := []ListRefusedCommandsRow{}
 	for rows.Next() {
 		var i ListRefusedCommandsRow
-		if err := rows.Scan(&i.Session, &i.Command); err != nil {
+		if err := rows.Scan(
+			&i.Session,
+			&i.Command,
+			&i.StartedAt,
+			&i.Mark,
+			&i.ErrorClass,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -382,6 +394,60 @@ func (q *Queries) ListRunsOfProgram(ctx context.Context, arg ListRunsOfProgramPa
 			&i.CheckTool,
 			&i.CheckVerdict,
 			&i.FeedsPipe,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunsWith = `-- name: ListRunsWith :many
+SELECT sources.session, steps.source, steps.seq, steps.request, steps.started_at, CAST(steps.mark AS TEXT) AS mark,
+       CAST(commands.command AS TEXT) AS command, commands.error_class
+FROM commands
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+JOIN sources ON sources.id = commands.source
+WHERE instr(commands.command, CAST(?1 AS TEXT)) > 0 AND steps.mark IN ('ok', 'error') AND messages.counted_in IS NULL
+`
+
+type ListRunsWithRow struct {
+	Session    int64
+	Source     int64
+	Seq        int64
+	Request    int64
+	StartedAt  int64
+	Mark       string
+	Command    string
+	ErrorClass *string
+}
+
+// The lines with this word in them that ran to their end, without inherited ones.
+func (q *Queries) ListRunsWith(ctx context.Context, word string) ([]ListRunsWithRow, error) {
+	rows, err := q.query(ctx, q.listRunsWithStmt, listRunsWith, word)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunsWithRow{}
+	for rows.Next() {
+		var i ListRunsWithRow
+		if err := rows.Scan(
+			&i.Session,
+			&i.Source,
+			&i.Seq,
+			&i.Request,
+			&i.StartedAt,
+			&i.Mark,
+			&i.Command,
+			&i.ErrorClass,
 		); err != nil {
 			return nil, err
 		}

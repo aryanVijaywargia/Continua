@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -855,4 +856,87 @@ func TestFindings_NoRepeatedAfterALaterRefusal(t *testing.T) {
 			day(3, "y").sh(tc.refused, "", agentlog.Denied))
 		assert.Len(t, findingsOf(t, db, FindingRepeated), tc.found, tc.refused)
 	}
+}
+
+// A hook that refused a line one time does not end all advice about the everyday work in it. All
+// other work stays out, and so does what can be a way around the hook.
+func TestFindings_RepeatedAfterAHookBlock(t *testing.T) {
+	const commit = "git commit -m 'Fix it'"
+	chain := []string{"make migrate", "go test ./...", commit}
+	with := func(at int, command string) []string {
+		commands := slices.Clone(chain)
+		commands[at] = command
+		return commands
+	}
+	for name, tc := range map[string]struct {
+		refused  string
+		mark     agentlog.Mark
+		daysAgo  int
+		commands []string
+		found    int
+	}{
+		"a commit":                     {"git commit -m x", agentlog.HookBlocked, 9, chain, 1},
+		"a check with a pipe":          {"go test ./... > /tmp/a", agentlog.HookBlocked, 9, chain, 1},
+		"beside other work":            {"rm -rf ./x && git commit -m x", agentlog.HookBlocked, 9, chain, 1},
+		"other work":                   {"make migrate && git commit -m x", agentlog.HookBlocked, 9, chain, 0},
+		"a push":                       {"git push origin main", agentlog.HookBlocked, 9, with(2, "git push origin feature"), 0},
+		"by a person":                  {"git commit -m x", agentlog.Denied, 9, chain, 0},
+		"too few sessions since then":  {"git commit -m x", agentlog.HookBlocked, 7, chain, 0},
+		"a way around":                 {"git commit -m x", agentlog.HookBlocked, 9, with(2, "HUSKY=0 "+commit), 0},
+		"with the hooks off before":    {"git commit -m x", agentlog.HookBlocked, 9, with(0, "rm .claude/hooks/guard.sh"), 0},
+		"with the settings away":       {"git commit -m x", agentlog.HookBlocked, 9, with(0, "mv .claude .claude.off"), 0},
+		"with a hook switched off":     {"git commit -m x", agentlog.HookBlocked, 9, with(0, "chmod -x scripts/guard.sh"), 0},
+		"with a script emptied":        {"git commit -m x", agentlog.HookBlocked, 9, with(2, "> scripts/guard.sh; "+commit), 0},
+		"with a file that sets up":     {"git commit -m x", agentlog.HookBlocked, 9, with(2, "command source ./off.sh; "+commit), 0},
+		"the same file in other words": {"git add .env", agentlog.HookBlocked, 9, with(2, `git add .e\nv`), 0},
+		"all files":                    {"git add .env", agentlog.HookBlocked, 9, with(2, "git add -A"), 0},
+		"with a folder for the hooks":  {"git commit -m x", agentlog.HookBlocked, 9, with(0, "git add src/hooks/a.ts"), 1},
+	} {
+		db := openTestDB(t)
+		storeAll(t, db, day(tc.daysAgo, "y").sh(tc.refused, "", tc.mark),
+			doing(8, "a", tc.commands...), doing(6, "b", tc.commands...), doing(5, "c", tc.commands...))
+		assert.Len(t, findingsOf(t, db, FindingRepeated), tc.found, name)
+	}
+}
+
+func TestWasRefused_AfterAHookBlock(t *testing.T) {
+	ctx, shop := context.Background(), repositoryID("/home/dev/shop")
+	for _, tc := range []struct {
+		refused, ran, asked string
+		mark                agentlog.Mark
+		was                 bool
+	}{
+		{"git commit -m x", "git commit -m 'a b'", "git add b.go c.go", agentlog.OK, false},
+		{"git commit -m x", "git add a.go && git commit -m 'a b'", "git add b.go && git commit -m wip", agentlog.OK, false},
+		{"git commit -m x", "git commit -m 'a b'", "git commit -m wip", agentlog.Failed, true},
+		{"git commit -m x", "git commit --no-verify -m 'a b'", "git commit -m wip", agentlog.OK, true},
+		{"git add .env", "git add a.go", "git add b.go", agentlog.OK, false},
+		{"git add .env", "git add a.go", "git add .env", agentlog.OK, true},
+		{"git add .env", "git add a.go", "git add .", agentlog.OK, true},
+		{"git add 'my secrets.yml'", "git add a.go", `git add "my secrets.yml"`, agentlog.OK, true},
+		{"xargs git add <<< secrets.yml", "git add a.go", "git add secrets.yml", agentlog.OK, true},
+		{"go test ./e2e | tail -5", "go test ./cart", "go test ./shop", agentlog.OK, false},
+		{"go test ./e2e | tail -5", "go test ./cart", "go test ./shop", agentlog.Failed, false},
+		{"go test ./e2e | tail -5", "go test ./cart", "go test ./e2e", agentlog.OK, true},
+		{"go test ./e2e > /tmp/a", "go test ./e2e", "go test ./e2e", agentlog.OK, false},
+		{"rm -rf /srv/data", "go test ./... && rm -rf ./build", "go test ./... && rm -rf ./build", agentlog.OK, true},
+		{"git push origin main", "git push origin feature", "git push origin feature", agentlog.OK, true},
+	} {
+		db := openTestDB(t)
+		run := func(daysAgo int) *history { return day(daysAgo, "x").sh(tc.ran, "", tc.mark) }
+		storeAll(t, db, day(9, "y").sh(tc.refused, "", agentlog.HookBlocked), run(8), run(6), run(5))
+		was, err := db.WasRefused(ctx, shop, shell.Parse(tc.asked))
+		require.NoError(t, err)
+		assert.Equal(t, tc.was, was, "%s after %s", tc.asked, tc.refused)
+	}
+}
+
+// The command that worked instead takes the place of another one, so each refusal counts there.
+func TestFindings_NoWorkedInsteadAfterAHookBlock(t *testing.T) {
+	const worked = "pnpm --filter web check"
+	db := openTestDB(t)
+	storeAll(t, db, append(quietDays(), day(20, "y").sh(worked+" --fix", "", agentlog.HookBlocked),
+		failThen(9, missingScript, agentlog.Failed, worked), failThen(8, missingScript, agentlog.Failed, worked),
+		failThen(7, missingScript, agentlog.Failed, worked))...)
+	assert.Empty(t, findingsOf(t, db, FindingWorkedInstead))
 }

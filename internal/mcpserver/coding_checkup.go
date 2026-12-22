@@ -114,7 +114,7 @@ func (s *server) checkup(ctx context.Context, req *mcp.CallToolRequest) (result 
 			}, nil, nil
 		case !canAsk(req.ClientCapabilities()):
 			return &says{
-				FirstUse: true, URL: s.agentsURL(),
+				FirstUse: true, URL: s.agentsURL() + "/settings",
 				Says: "The user has to allow Continua to read their past sessions, and this client cannot show the question.",
 				Next: "Ask the user to run continua serve and to allow it on the page in url. Then call this tool again.",
 			}, nil, nil

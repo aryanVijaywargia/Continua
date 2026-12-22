@@ -6444,7 +6444,8 @@ export interface components {
             decision?: components["schemas"]["CodingDecision"];
             extension?: components["schemas"]["CodingClaimExtension"];
             /** @description The other claims that the same change answers. Only there when the claims are
-             *     grouped, and when there are some.
+             *     grouped, and when there are some. All `large_output` claims of one project and agent
+             *     are one group, whose `change` names the first calls.
              *      */
             same_change?: components["schemas"]["CodingSameChange"][];
         };

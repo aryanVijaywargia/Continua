@@ -59,31 +59,33 @@ func (g *group) repeated() []Finding {
 
 // workLanes returns the commands that change something, one time for each row of equal ones.
 // One that failed is not work, because a draft would tell the agent to run it again; only a
-// check can fail. A lane ends at a call that was refused, and at a command that was refused in
-// another session: a draft must not tell the agent to run it.
+// check can fail. A lane ends at a call that was refused, and at a command that a refusal in
+// another session still counts for: a draft must not tell the agent to run it.
 func (g *group) workLanes() [][]*run {
 	lanes := make([][]*run, 0, len(g.lanes))
+	var work []*run
+	end := func() {
+		lanes = append(lanes, g.project.withoutWaysAround(work)...)
+		work = nil
+	}
 	for _, lane := range g.lanes {
-		var work []*run
 		for _, r := range lane {
 			if r.afterBlock {
-				lanes = append(lanes, work)
-				work = nil
+				end()
 				continue
 			}
 			if r.readsOnly || r.normalized == "" || r.mark == agentlog.Failed && r.tool == "" {
 				continue
 			}
-			if g.project.wasRefused(r.text) {
-				lanes = append(lanes, work)
-				work = nil
+			if g.project.staysRefused(r.text) {
+				end()
 				continue
 			}
 			if len(work) == 0 || work[len(work)-1].normalized != r.normalized {
 				work = append(work, r)
 			}
 		}
-		lanes = append(lanes, work)
+		end()
 	}
 	return lanes
 }

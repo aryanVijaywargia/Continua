@@ -190,6 +190,44 @@ func TestCoding_HiddenPartStillCounts(t *testing.T) {
 	t.Run("it went on in another project", func(t *testing.T) { ask(t, true) })
 }
 
+// Each claim of a long group can be opened by its id.
+func TestCoding_LongGroup(t *testing.T) {
+	const outputs = 30
+	sessions := make([]*past, 0, 3)
+	for i := range 3 {
+		s := pastSession(fmt.Sprint("s", i), shop, 9-i, "Read")
+		for n := range outputs {
+			s.run(fmt.Sprintf("./report%d.sh", n), strings.Repeat("line\n", 5000), agentlog.OK)
+		}
+		sessions = append(sessions, s)
+	}
+	c := newCodingClient(t, pastFile(t, sessions...), shop)
+	found := list(c.ask(t, "coding_suggestions", map[string]any{"kind": "large_output"}), "suggestions")
+	require.Len(t, found, 1)
+	assert.EqualValues(t, outputs-1, found[0]["same_change_total"])
+	ids := c.ask(t, "coding_open", map[string]any{"id": found[0]["id"], "detail": "full"})["same_change_ids"].([]any)
+	require.Len(t, ids, outputs-1)
+	// Also when there was room for some of them only.
+	names := make([]*past, 0, 8)
+	for i := range 8 {
+		s := pastSession(fmt.Sprint("s", i), shop, 9-i, "Read")
+		for n := range 20 {
+			s.run(fmt.Sprintf("./%s%d.sh", strings.Repeat("report", 18), n), strings.Repeat("line\n", 5000), agentlog.OK)
+		}
+		names = append(names, s)
+	}
+	other := newCodingClient(t, pastFile(t, names...), shop)
+	found = list(other.ask(t, "coding_suggestions", map[string]any{"kind": "large_output"}), "suggestions")
+	require.Len(t, found, 1)
+	opened := other.ask(t, "coding_open", map[string]any{"id": found[0]["id"], "detail": "full"})
+	assert.Less(t, len(opened["claim"].(map[string]any)["same_change"].([]any)), 19)
+	assert.Len(t, opened["same_change_ids"], 19)
+
+	last := c.ask(t, "coding_open", map[string]any{"id": ids[outputs-2]})
+	assert.NotEmpty(t, last["claim"].(map[string]any)["change"])
+	assert.EqualValues(t, outputs-1, last["claim"].(map[string]any)["same_change_total"], "the others of the group")
+}
+
 // The agent can tell the user what to do about a file of another version of Continua.
 func TestCoding_FileOfAnotherVersion(t *testing.T) {
 	path := pastFile(t, pastSession("s", shop, 1, "Look"))

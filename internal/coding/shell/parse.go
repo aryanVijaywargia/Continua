@@ -83,6 +83,7 @@ type Line struct {
 	inner []Command
 	// works is what SharesWork compares, or nil before the first time.
 	works *works
+	text  string
 }
 
 // Parse reads a line.
@@ -91,7 +92,7 @@ func Parse(line string) *Line {
 	if len(line) <= maxLine {
 		p.script(line, place{decides: true}, false)
 	}
-	return &Line{Commands: p.commands, inner: p.inner}
+	return &Line{Commands: p.commands, inner: p.inner, text: line}
 }
 
 type parser struct {

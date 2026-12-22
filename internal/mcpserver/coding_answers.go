@@ -33,13 +33,18 @@ type claim struct {
 	LastSeen   string   `json:"last_seen"`
 	Scope      string   `json:"scope,omitempty"`
 	Proof      []string `json:"proof"`
-	// SameChange names what else the same change answers, and SameChangeTotal counts all of it.
-	SameChange      []string `json:"same_change,omitempty"`
-	SameChangeTotal int      `json:"same_change_total,omitempty"`
+	// SameChange has the other claims that the same change answers, and SameChangeTotal counts all.
+	SameChange      []sameChange `json:"same_change,omitempty"`
+	SameChangeTotal int          `json:"same_change_total,omitempty"`
 	// AppliedOn is when the user made the change, for a problem that has one.
 	AppliedOn string `json:"applied_on,omitempty"`
 	// Since is only there after the user applied the change.
 	Since *sinceChange `json:"since_change,omitempty"`
+}
+
+type sameChange struct {
+	ID    string `json:"id"`
+	About string `json:"about"`
 }
 
 type sinceChange struct {
@@ -66,7 +71,7 @@ func (q *question) claim(c *answers.Claim) claim {
 	}
 	mapped.SameChangeTotal = len(c.SameChange)
 	for i := range c.SameChange[:min(maxSameChange, len(c.SameChange))] {
-		mapped.SameChange = append(mapped.SameChange, aboutOf(&c.SameChange[i]))
+		mapped.SameChange = append(mapped.SameChange, sameChange{c.SameChange[i].ID, aboutOf(&c.SameChange[i])})
 	}
 	return mapped
 }

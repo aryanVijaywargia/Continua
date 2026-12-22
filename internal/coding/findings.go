@@ -230,36 +230,6 @@ type skillUse struct {
 	at      time.Time
 }
 
-// project is what the groups of one repository share.
-type project struct {
-	// refused has the commands that any agent was not allowed to run, by their text.
-	refused map[string]*shell.Line
-	// known has the answers of wasRefused by the command.
-	known map[string]bool
-}
-
-// wasRefused reports whether the command, or one that does the same work, was refused in any
-// session of the project. Then neither it nor another one in its place is good advice.
-func (p *project) wasRefused(command string) bool {
-	if len(p.refused) == 0 || command == "" {
-		return false
-	}
-	refused, ok := p.known[command]
-	if !ok {
-		line := shell.Parse(command)
-		for _, other := range p.refused {
-			if refused = line.SharesWork(other); refused {
-				break
-			}
-		}
-		if p.known == nil {
-			p.known = map[string]bool{}
-		}
-		p.known[command] = refused
-	}
-	return refused
-}
-
 // group is what one agent did in one repository.
 type group struct {
 	agent      agentlog.Agent
@@ -588,14 +558,14 @@ func (db *DB) groups(ctx context.Context, all []Session, said *answers) ([]*grou
 		g := byKey[key]
 		if g == nil {
 			if projects[key[0]] == nil {
-				projects[key[0]] = &project{refused: map[string]*shell.Line{}}
+				projects[key[0]] = newProject()
 			}
 			g = &group{
 				agent: session.Agent, repository: session.Repository, project: projects[key[0]],
 				answers: said, now: time.Now(), leftOut: map[string]bool{}, compacted: map[*Session]time.Time{},
 			}
 			byKey[key] = g
-			groups = append(groups, g)
+			groups, g.project.groups = append(groups, g), append(g.project.groups, g)
 		}
 		g.sessions = append(g.sessions, session)
 		sessions[session.row.ID], bySession[session.row.ID] = session, g
@@ -608,8 +578,8 @@ func (db *DB) groups(ctx context.Context, all []Session, said *answers) ([]*grou
 		return nil, fmt.Errorf("read the refused commands: %w", err)
 	}
 	for _, row := range refused {
-		if g := bySession[row.Session]; g != nil && g.project.refused[row.Command] == nil {
-			g.project.refused[row.Command] = shell.Parse(row.Command)
+		if g := bySession[row.Session]; g != nil {
+			g.project.refuse(refusedRun(sessions[row.Session], &row))
 		}
 	}
 	requests, err := db.q.ListTypedRequests(ctx)

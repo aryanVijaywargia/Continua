@@ -1809,7 +1809,8 @@ type CodingClaim struct {
 	Repository *CodingRepository `json:"repository,omitempty"`
 
 	// SameChange The other claims that the same change answers. Only there when the claims are
-	// grouped, and when there are some.
+	// grouped, and when there are some. All `large_output` claims of one project and agent
+	// are one group, whose `change` names the first calls.
 	SameChange *[]CodingSameChange `json:"same_change,omitempty"`
 
 	// Says What the sessions show, with the numbers. Commands are in backticks. It can have private

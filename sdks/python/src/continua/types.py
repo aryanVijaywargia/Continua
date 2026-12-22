@@ -4438,7 +4438,7 @@ class CodingClaim(BaseModel):
     extension: CodingClaimExtension | None = None
     same_change: list[CodingSameChange] | None = Field(
         None,
-        description="The other claims that the same change answers. Only there when the claims are\ngrouped, and when there are some.\n",
+        description="The other claims that the same change answers. Only there when the claims are\ngrouped, and when there are some. All `large_output` claims of one project and agent\nare one group, whose `change` names the first calls.\n",
     )
 
 
