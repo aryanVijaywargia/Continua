@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The owner of the engine v2 journal deletes each stored payload that no run, step or gate uses any more: when the engine starts, and then every 24 hours. Each transaction checks at most 100 payloads, with an index on each reference column. An AI thread that is about an engine v2 run, or that read it, is deleted with the run, also when its trace stays (#684)
 
 ### Changed
+- The AI features are on by default, and `CONTINUA_AI_PREVIEW` has no effect any more: the Copilot panel, Investigate, semantic search, `/v1/mcp` and `continua mcp serve`. Continua sends nothing to a model until you connect one in **Settings** and agree to its host. `CONTINUA_AI_DISABLED=1` removes them all (#625)
 - AI preview: the semantic index reads the newest spans and traces first. A span that runs waits until it ends, or until it got no write for 10 minutes, so its text goes to the embedding model once and not after each change; `index_coverage` stays under 1 meanwhile. Clients that send the same new query at the same time share one request to the model (#720)
 - `continua mcp wrap --header` and `continua mcp add --header` expand only `${NAME}`. A bare `$NAME` is now literal text: write `${NAME}` for an environment variable (#585)
 

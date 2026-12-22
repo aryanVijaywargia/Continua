@@ -1,7 +1,7 @@
 # The AI release gate
 
-Every row of the gate in issue #625 must pass before the `ai` flag
-(`CONTINUA_AI_PREVIEW`) goes. Most rows are tests that CI runs on each pull
+Every row of the gate in issue #625 had to pass before the AI features were on by default. Run
+it again before a release that changes them. Most rows are tests that CI runs on each pull
 request. Three rows need a real model or a quiet machine, and the owner runs them
 with one command:
 
@@ -47,7 +47,7 @@ such as `CONTINUA_AI_PROVIDER=anthropic`.
   OS keychain. The eval never reads or prints it. Its `CONTINUA_HOME` is a new temporary
   folder, so it does not read or change `~/.continua`, except for the sign-in below.
 - A ChatGPT plan: `CONTINUA_AI_PROVIDER=chatgpt`. First sign in once in your own Continua, on
-  this machine: start it with `CONTINUA_AI_PREVIEW=1`, and select **Settings** > **Model
+  this machine: select **Settings** > **Model
   providers** > **Continue with ChatGPT**. The model field of the form shows the models of the
   plan. The eval's server uses that sign-in in place: `CONTINUA_AI_CHATGPT_HOME` names your
   `$CONTINUA_HOME`, or `~/.continua`. It makes no copy, because the refresh token changes at each
@@ -174,10 +174,7 @@ MEASURE_STORE=postgres make measure-ai
 `go run ./scripts/aieval -h` lists the flags. `-require` sets the marks of a run:
 `all` (the default), `citations` or `none`.
 
-## After the gate passes
+## In CI
 
-1. Put the reports of the passing run in the pull request that removes the flag.
-2. That pull request removes `CONTINUA_AI_PREVIEW`, shows `continua mcp serve`,
-   and keeps `CONTINUA_AI_DISABLED`, the switch that turns AI off.
-3. CI keeps the `make ai-eval-smoke` step, so a change that breaks the harness or
-   the citation check fails there.
+CI runs `make ai-eval-smoke`, so a change that breaks the harness or the citation check
+fails there.

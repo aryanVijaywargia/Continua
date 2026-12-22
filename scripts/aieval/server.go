@@ -28,7 +28,7 @@ type continua struct {
 }
 
 // startContinua loads the demo traces and starts the server. env comes after the
-// variables that pick the database and turn the AI preview on, so it can change them.
+// variables that pick the database and turn the AI features on, so it can change them.
 func startContinua(ctx context.Context, bin, home string, log io.Writer, env ...string) (*continua, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -40,7 +40,7 @@ func startContinua(ctx context.Context, bin, home string, log io.Writer, env ...
 	}
 	env = append(os.Environ(), append([]string{
 		"DATABASE_URL=", "CONTINUA_HOME=" + home, "CONTINUA_AUTH_TOKEN=", "HOST=127.0.0.1", "PORT=" + port,
-		"CONTINUA_AI_PREVIEW=1", "CONTINUA_AI_DISABLED=",
+		"CONTINUA_AI_DISABLED=",
 	}, env...)...)
 
 	demo := exec.CommandContext(ctx, bin, "demo")

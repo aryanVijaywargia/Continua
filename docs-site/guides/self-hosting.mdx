@@ -20,6 +20,7 @@ The server reads configuration from environment variables (see
 | `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. See [Auth](#auth) |
 | `PORT` | `8080` | Server bind port. When `PORT` is not set and `8080` is in use, the server takes the next free port up to `8090` and prints its URL. When `PORT` is set, the server uses only that port |
 | `CONTINUA_ALLOWED_HOSTS` | unset | Comma-separated host names that the server answers, in addition to loopback and `HOST`. See [Host and Origin checks](#host-and-origin-checks) |
+| `CONTINUA_AI_DISABLED` | unset | `1` removes the AI features and the MCP server. See [Connect a model provider](/guides/ai-providers) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` also shows the Fx startup events |
 
 ### Auth
@@ -256,10 +257,10 @@ this when the engine starts, at the first engine request, and then every 24 hour
 transaction checks at most 100 payloads. A server that never starts the engine does no
 background work.
 
-With the AI preview (`CONTINUA_AI_PREVIEW=1`), a purge also deletes each AI thread that is
+A purge also deletes each AI thread that is
 about a purged trace or that read it, because the answers can quote its payloads. The delete
 of a trace or a session does the same on every database. Nothing else deletes AI threads by
-age. See [AI threads](/concepts/data-model#ai-threads-preview).
+age. See [AI threads](/concepts/data-model#ai-threads).
 
 Ingest needs no queue. Trace totals (span and error counts, duration, cost, token counts)
 are written in the same transaction as the spans.
@@ -275,8 +276,8 @@ database operation.
 curl https://your-continua-host/api/health
 ```
 
-Returns `{"status":"ok","version":"<version>","ai":false}` when the server is up, with the
-version that `continua version` prints. `ai` is `true` when the AI preview is on.
+Returns `{"status":"ok","version":"<version>","ai":true}` when the server is up, with the
+version that `continua version` prints. `ai` is `false` when the server runs with `CONTINUA_AI_DISABLED=1`.
 It needs no token, even when `CONTINUA_AUTH_TOKEN` is set.
 
 ## Troubleshooting

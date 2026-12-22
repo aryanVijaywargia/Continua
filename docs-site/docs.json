@@ -49,7 +49,9 @@
               "guides/instrument-your-app",
               "guides/opentelemetry",
               "guides/installation",
-              "guides/self-hosting"
+              "guides/self-hosting",
+              "guides/ai-providers",
+              "guides/mcp-server"
             ]
           },
           {

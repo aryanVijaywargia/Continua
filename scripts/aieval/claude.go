@@ -27,7 +27,7 @@ type claudeClient struct {
 func newClaudeClient(c *continua, d *demo, dir string) (*claudeClient, error) {
 	config, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"continua": map[string]any{
 		"type": "stdio", "command": c.bin, "args": []string{"mcp", "serve", "--project", "demo"},
-		"env": map[string]string{"CONTINUA_HOME": c.home, "CONTINUA_AI_PREVIEW": "1", "DATABASE_URL": ""},
+		"env": map[string]string{"CONTINUA_HOME": c.home, "DATABASE_URL": ""},
 	}}})
 	if err != nil {
 		return nil, err

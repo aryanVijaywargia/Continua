@@ -29,11 +29,11 @@ func mcpServeCmd() *cobra.Command {
 	var flags mcpServeFlags
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Serve the traces of a project to a coding agent over MCP (preview)",
+		Short: "Serve the traces of a project to a coding agent over MCP",
 		Long: `Run an MCP server on standard input and output. It gives a coding agent the tools that
 continua tools list shows, for one project, and changes nothing. Put the command in the
-MCP configuration of the agent, which starts it. It is a preview: it runs only with
-CONTINUA_AI_PREVIEW=1 in its environment, and never with CONTINUA_AI_DISABLED=1.
+MCP configuration of the agent, which starts it. It does not run with
+CONTINUA_AI_DISABLED=1 in its environment.
 
 A result holds names, status, timings, tokens, cost, ids and links. The agent gets the
 text of prompts, outputs, metadata and events when it sets include_payload on a call;
@@ -43,9 +43,7 @@ personal data when the project's setting says so, which is the default.
 Each call opens the database for reads only (the SQLite file in $CONTINUA_HOME, or
 DATABASE_URL) and closes it. The server never migrates it, works while continua serve
 runs and while it does not, and refuses a SQLite file with another schema version.`,
-		// Hidden until the AI features pass their release gate (#625).
-		Hidden: true,
-		Args:   cobra.NoArgs,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runMCPServe(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), &flags)
 		},
@@ -68,7 +66,7 @@ func runMCPServe(ctx context.Context, in io.Reader, out io.Writer, flags *mcpSer
 		return err
 	}
 	if !cfg.AI.Enabled {
-		return errors.New("continua mcp serve is a preview: set CONTINUA_AI_PREVIEW=1 to use it, and do not set CONTINUA_AI_DISABLED")
+		return errors.New("CONTINUA_AI_DISABLED turns continua mcp serve off: remove it from the environment")
 	}
 	consoleURL := serverURL(cfg.Server.Host, cfg.Server.Port)
 	if flags.consoleURL != "" {

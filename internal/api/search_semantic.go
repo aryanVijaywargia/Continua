@@ -133,7 +133,7 @@ func (s *Server) embedQuery(ctx context.Context, projectID uuid.UUID, query stri
 		return nil, 0, store.ErrNoVecStore
 	}
 	if s.semanticIndex == nil {
-		return nil, 0, fmt.Errorf("%w, of a server that runs with CONTINUA_AI_PREVIEW=1", ai.ErrSemanticOff)
+		return nil, 0, fmt.Errorf("%w, of a server that runs without CONTINUA_AI_DISABLED", ai.ErrSemanticOff)
 	}
 	if remote, _ := ctx.Value(remoteClientKey{}).(bool); remote {
 		return nil, 0, errRemoteClient

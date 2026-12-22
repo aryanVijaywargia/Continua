@@ -8,7 +8,7 @@ export const serverHealthQueryOptions = queryOptions({
 });
 
 /**
- * Whether the server has the AI features (CONTINUA_AI_PREVIEW). The health
+ * Whether the server has the AI features (no CONTINUA_AI_DISABLED). The health
  * answer tells, so a server without them gets no AI request, and the AI
  * settings, which read the API key, wait until the user opens an AI surface.
  */

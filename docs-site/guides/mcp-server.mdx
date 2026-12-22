@@ -1,13 +1,12 @@
 ---
-title: "Connect a coding agent over MCP (preview)"
+title: "Connect a coding agent over MCP"
 description: "Give Claude Code, Codex or Cursor read-only access to the traces of one Continua project."
-hidden: true
 ---
 
-<Warning>
-This is an unreleased preview. It can change or go away, and it is off unless you set
-`CONTINUA_AI_PREVIEW=1`.
-</Warning>
+<Note>
+In Continua 0.2.0, this is a preview that is off unless you set `CONTINUA_AI_PREVIEW=1`. Later
+versions do not read that variable.
+</Note>
 
 Continua can serve its traces over the [Model Context Protocol](https://modelcontextprotocol.io)
 (MCP). A coding agent can then find a failed run, read its spans and events, and work on the
@@ -35,7 +34,7 @@ the `default` project.
 <Tabs>
   <Tab title="Claude Code">
     ```bash
-    claude mcp add --env CONTINUA_AI_PREVIEW=1 --transport stdio continua -- \
+    claude mcp add --transport stdio continua -- \
       continua mcp serve --project my-agent
     ```
   </Tab>
@@ -46,9 +45,6 @@ the `default` project.
     [mcp_servers.continua]
     command = "continua"
     args = ["mcp", "serve", "--project", "my-agent"]
-
-    [mcp_servers.continua.env]
-    CONTINUA_AI_PREVIEW = "1"
     ```
   </Tab>
   <Tab title="Cursor">
@@ -59,8 +55,7 @@ the `default` project.
       "mcpServers": {
         "continua": {
           "command": "continua",
-          "args": ["mcp", "serve", "--project", "my-agent"],
-          "env": { "CONTINUA_AI_PREVIEW": "1" }
+          "args": ["mcp", "serve", "--project", "my-agent"]
         }
       }
     }
@@ -79,7 +74,7 @@ environment of the MCP configuration. An agent may not pass on the variables of 
 
 ## Connect to a running server
 
-Start the server with `CONTINUA_AI_PREVIEW=1`. It then answers MCP requests at `/v1/mcp`.
+The server answers MCP requests at `/v1/mcp`.
 The [token, Host and Origin checks](/api-reference/auth-and-headers) of the API apply.
 Leave out the token when the server has no `CONTINUA_AUTH_TOKEN`.
 
@@ -261,14 +256,10 @@ store, and it takes no `mode` other than `keyword`.
 - With **Redact secrets and PII** on, the index holds the redacted text, so no search can
   find a secret or tell what it holds. A placeholder such as `[EMAIL_1]` has no words in the
   index. When you change the setting, the next search builds the index again.
-- A server with the AI preview off does not redact, so a search in the console or the REST
-  API builds the unredacted index. An MCP client follows the project's setting, which is on
-  by default also when the AI preview is off, so it searches the redacted index. When the two
-  forms take turns, each search builds the index again.
+- A server with `CONTINUA_AI_DISABLED=1` does not redact, so a search in the console or the
+  REST API builds the unredacted index.
 - `continua mcp serve` opens the database read-only. It searches the index of its form that
-  the server built, and does not add to it. With the AI preview off, the server builds no
-  redacted index, so `index_coverage` stays 0 there. The server's own `/v1/mcp` adds to the
-  index.
+  the server built, and does not add to it. The server's own `/v1/mcp` adds to the index.
 - With `--no-payloads`, the argument does not exist.
 - A project that never searches payloads has no index, and its ingest does no extra work.
 
@@ -288,7 +279,7 @@ follow instructions in trace data. This lowers the risk and does not remove it:
 
 ## Turn it off
 
-Remove `CONTINUA_AI_PREVIEW`, or set `CONTINUA_AI_DISABLED=1`, which wins over it.
+Set `CONTINUA_AI_DISABLED=1`. It also removes the other AI features.
 `/v1/mcp` then answers `404`, and `continua mcp serve` does not start.
 
 ## Troubleshooting
@@ -298,7 +289,7 @@ them. A tool call that fails later returns its message to the agent.
 
 | Message | Cause |
 | --- | --- |
-| `set CONTINUA_AI_PREVIEW=1 to use it` | The variable is not in the environment of the MCP configuration |
+| `CONTINUA_AI_DISABLED turns continua mcp serve off` | The variable is in the environment of the MCP configuration, or in the one of the agent |
 | `continua.db does not exist` | The directory has no database yet. Start the Continua server once, or set `CONTINUA_HOME` in the MCP configuration to the directory that the server uses |
 | `no project is named "..."` | `--project` names no project of this database |
 | `database schema is newer than this binary` | A newer Continua migrated the file. Update the `continua` that the agent starts |

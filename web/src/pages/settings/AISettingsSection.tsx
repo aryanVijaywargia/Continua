@@ -43,7 +43,7 @@ function errorMessage(error: unknown): string {
 
 /**
  * The model, connection test and redaction flag of the AI features. It
- * does not show on a server without the ai flag (CONTINUA_AI_PREVIEW).
+ * does not show on a server without them (CONTINUA_AI_DISABLED).
  */
 export function AISettingsSection({ projectId }: { projectId?: string }) {
   const queryClient = useQueryClient();
