@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -125,6 +126,11 @@ func (u *Update) open() error {
 	if err != nil {
 		return err
 	}
+	if follows := u.from.GoesOnFrom; follows != "" && deref(u.session.FollowsKey) != follows {
+		if err := u.q.SetFollows(u.ctx, codingsqlite.SetFollowsParams{ID: u.session.ID, FollowsKey: &follows}); err != nil {
+			return err
+		}
+	}
 	u.source, err = u.q.GetSource(u.ctx, u.from.Key)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -155,7 +161,10 @@ func (u *Update) newSession() error {
 	u.session, err = u.q.InsertSession(u.ctx, codingsqlite.InsertSessionParams{
 		Agent: string(u.from.Agent), PublicID: id, MainKey: u.from.MainKey, FileName: u.from.SessionID,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	return u.q.SetFollowed(u.ctx, codingsqlite.SetFollowedParams{ID: &u.session.ID, MainKey: &u.from.MainKey})
 }
 
 // Reset removes everything that is stored of the file, before Apply stores the file from its
@@ -498,7 +507,7 @@ func (u *Update) text(text *agentlog.Text) error {
 	key := codingsqlite.GetTextParams{Source: u.source.ID, Role: string(text.Role), N: text.N}
 	row := codingsqlite.UpsertTextParams{
 		Source: key.Source, Role: key.Role, N: key.N, At: text.At.UnixMicro(),
-		State: "hidden", OriginalBytes: int64(len(text.Text)),
+		State: "hidden", OriginalBytes: cmp.Or(text.Size, int64(len(text.Text))),
 	}
 	var old codingsqlite.Text
 	if text.Append {
@@ -519,6 +528,9 @@ func (u *Update) text(text *agentlog.Text) error {
 		c = cleanAnswer(text.Text)
 	} else {
 		c = clean(text.Role, text.Text)
+	}
+	if text.Size > 0 {
+		c.originalBytes, c.cut = text.Size, true
 	}
 	if old.Text != nil {
 		c = cleanText{text: *old.Text, originalBytes: old.OriginalBytes, cut: old.Cut == 1, masked: int(old.Masked)}.

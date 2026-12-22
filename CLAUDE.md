@@ -44,7 +44,7 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 - `internal/ingest`: synchronous ingest orchestration and shared write path
 - `internal/maintenance`: the engine retention timer (at start, then every 24 h), only when engine retention is configured
 - `internal/store`: the `store.Store` interface and the domain structs (`domain.go`) it returns, plus session comparison and narrative; `internal/store/pg` implements it on Postgres, trace and session search included; `internal/store/sqlite` implements it on one SQLite file (#451), the store when `DATABASE_URL` is not set (#453)
-- `internal/coding` and `internal/agentlog` (branch `coding-agents`): the store of the coding agents section, in a file of its own (`$CONTINUA_HOME/coding.db`), the importer that fills it while the server runs, the readers of session histories (`claudecode`), what a shell command says (`shell`), and the findings and drafts made from the stored rows; see `AGENTS.md`
+- `internal/coding` and `internal/agentlog` (branch `coding-agents`): the store of the coding agents section, in a file of its own (`$CONTINUA_HOME/coding.db`), the importer that fills it while the server runs, the readers of session histories (`claudecode` and `codex`), what a shell command says (`shell`), and the findings and drafts made from the stored rows; see `AGENTS.md`
 - `web/src`: traces list, sessions list/detail, trace detail, payload inspector, failure-first UI
 - `sdks/python`: real SDK with batching, retries, trace/span/session helpers
 - `engine/`: durable execution runtime (preview) — workflow/activity workers, event-sourced history, replay, projector; `continua-engine` CLI (`serve`, `start`, `signal`, `cancel`, `inspect`)

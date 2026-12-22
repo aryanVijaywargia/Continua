@@ -105,6 +105,26 @@ describe('the session list', () => {
     expect(router.state.location.search).toBe('?sort=longest_wait');
   });
 
+  it('says when Continua can read another agent that the person has', async () => {
+    const api = createSampleApi();
+    const getStatus = api.getStatus.bind(api);
+    api.getStatus = async () => {
+      const status = await getStatus();
+      return {
+        ...status,
+        agents: status.agents.map((source) => ({
+          ...source,
+          consented: source.agent === 'claude_code',
+          found: source.agent !== 'gemini_cli',
+        })),
+      };
+    };
+    const { router, user } = open('/agents', api);
+    await user.click(await screen.findByRole('link', { name: 'Continua can read Codex too' }));
+    expect(router.state.location.pathname).toBe('/agents/reader');
+    expect(screen.queryByText(/Gemini CLI too/)).not.toBeInTheDocument();
+  });
+
   it('keeps its filters in the URL and says when nothing matches', async () => {
     const { router, user } = open('/agents?agent=codex');
     expect(await screen.findByText('10 sessions found')).toBeInTheDocument();
@@ -218,6 +238,23 @@ describe('a session', () => {
     await user.click(more);
     expect(within(list).getAllByRole('listitem')).toHaveLength(requests.length);
     expect(count).toBeLessThan(requests.length);
+  });
+
+  it('links to the earlier session when nothing of it is copied', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'ignore case');
+    const getSession = api.getSession.bind(api);
+    api.getSession = async (asked) => {
+      const detail = await getSession(asked);
+      if (asked !== id) return detail;
+      const continued_from = { ...detail.session.continued_from!, inherited_steps: 0 };
+      return { ...detail, session: { ...detail.session, continued_from } };
+    };
+    const { router, user } = open(`/agents/sessions/${id}`, api);
+    const list = await screen.findByRole('navigation', { name: 'Requests' });
+    expect(list).not.toHaveTextContent('earlier step');
+    await user.click(within(list).getByRole('link', { name: /Add a search field to the shop/ }));
+    expect(router.state.location.pathname).not.toContain(id);
   });
 
   it('can be deleted after a second question', async () => {

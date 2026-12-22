@@ -16,8 +16,9 @@ func (g *group) failures() (findings []Finding) {
 			if key := r.failure(); key != "" {
 				failed[key] = append(failed[key], r)
 			}
-			// A call that did not run says nothing about its command.
-			if r.program != "" && r.mark != agentlog.Denied && r.mark != agentlog.HookBlocked {
+			// A call that did not run says nothing about its command, and neither does one whose end
+			// the log does not have.
+			if r.program != "" && r.mark != agentlog.Denied && r.mark != agentlog.HookBlocked && r.mark != agentlog.NoResult {
 				used[r.what()] = append(used[r.what()], r)
 			}
 		}

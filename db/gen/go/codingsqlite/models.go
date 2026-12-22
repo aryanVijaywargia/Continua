@@ -47,6 +47,7 @@ type Session struct {
 	SubagentOutputTokens int64
 	ContinuedFrom        *int64
 	InheritedSteps       int64
+	FollowsKey           *string
 }
 
 type Setting struct {

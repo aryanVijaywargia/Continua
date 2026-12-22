@@ -64,6 +64,19 @@ func (q *Queries) DeleteMessage(ctx context.Context, id int64) error {
 	return err
 }
 
+const follows = `-- name: Follows :one
+SELECT earlier.id FROM sessions AS later
+JOIN sessions AS earlier ON earlier.main_key = later.follows_key
+WHERE later.id = ? AND earlier.id <> later.id
+`
+
+// The session that the history of this one names as the earlier one.
+func (q *Queries) Follows(ctx context.Context, id int64) (int64, error) {
+	row := q.queryRow(ctx, q.followsStmt, follows, id)
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getMessage = `-- name: GetMessage :one
 SELECT id FROM messages WHERE key = ? AND source = ?
 `

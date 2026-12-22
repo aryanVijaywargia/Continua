@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import type { CodingRequest, CodingSession } from '../../../api/coding';
 import { formatDuration } from '../../../utils/format';
 import { FactLine } from '../parts';
-import { plural } from '../words';
+import { plural, sessionPath } from '../words';
 
 /** The requests of a session. The copies from an earlier session stay folded until asked for. */
 export function RequestList({
@@ -34,7 +35,15 @@ export function RequestList({
   }, [selectedId]);
   return (
     <nav aria-label="Requests">
-      {continuedFrom ? (
+      {continuedFrom?.inherited_steps === 0 ? (
+        <p className="m-0 border-b border-line px-4 py-2.5 text-xs leading-[17px] text-fg-2">
+          Continued from{' '}
+          <Link to={sessionPath(continuedFrom.session_id)} className="text-accent hover:underline">
+            {continuedFrom.title ?? 'an earlier session'}
+          </Link>
+          .
+        </p>
+      ) : continuedFrom ? (
         <button
           type="button"
           aria-expanded={showInherited}

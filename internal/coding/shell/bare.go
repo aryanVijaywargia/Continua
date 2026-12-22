@@ -78,9 +78,13 @@ func bareCheck(line string, stmt *syntax.Stmt) (bare string, isCheck bool) {
 	return "", false
 }
 
-// privateWord is a variable, an address, or a path from the root or the home folder. A word can
-// be a script of its own, as in `bash -c`.
-var privateWord = regexp.MustCompile("[$][\\w({]|`|" + `(^|[\s;&|(])\w+\+?=|(^(-\w)?|[=:,;@\s])[/~]|(^|=)[A-Za-z]:\\`)
+var (
+	// privateWord is a variable, an address, or a path from the root or the home folder. A word
+	// can be a script of its own, as in `bash -c`.
+	privateWord = regexp.MustCompile("[$][\\w({]|`|" + `(^|[\s;&|("'])\w+\+?=|(^(-\w)?|[=:,;@("'\s])[/~]|(^|[=\s"'])[A-Za-z]:\\`)
+	// secretOption is an option whose value can be a secret that no pattern knows.
+	secretOption = regexp.MustCompile(`(?i)(^|\s)--?[\w-]*(token|passw|secret|key|auth|cred)`)
+)
 
 // isPrivate is true for a command with values that belong to one computer or one moment, or that
 // can be a secret. Only a relative path and the options of the tool are for everybody.
@@ -98,7 +102,8 @@ func isPrivate(call *syntax.CallExpr) bool {
 			}
 			return !expands
 		})
-		return expands || privateWord.MatchString(p.word(word))
+		text := p.word(word)
+		return expands || privateWord.MatchString(text) || secretOption.MatchString(text)
 	})
 }
 

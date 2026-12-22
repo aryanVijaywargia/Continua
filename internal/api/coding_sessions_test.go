@@ -13,6 +13,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/agentlog/codex"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/testutil"
@@ -197,6 +198,46 @@ func TestCoding_ReadsTheHistory(t *testing.T) {
 		return getCoding[CodingStatus](t, router, "/api/coding/status").Import.FinishedAt != nil
 	}, 30*time.Second, 5*time.Millisecond)
 	assert.Equal(t, 20, getCoding[CodingSessionList](t, router, "/api/coding/sessions").Total)
+}
+
+// A person who let Continua read one agent can add another one later.
+func TestCoding_ReadsCodexToo(t *testing.T) {
+	dir := t.TempDir()
+	for _, write := range []func(string, samplekit.Options) (*samplekit.Answers, error){samplekit.Write, samplekit.WriteCodex} {
+		_, err := write(dir, samplekit.Options{End: time.Now()})
+		require.NoError(t, err)
+	}
+	router, _ := newCodingRouter(t, claudecode.NewHistory(filepath.Join(dir, "claude", "projects")), codex.NewHistory(filepath.Join(dir, "codex")))
+	consent := func(agents string) CodingStatus {
+		rec := codingRequestTo(router, http.MethodPost, "/api/coding/consent", `{"agents":[`+agents+`]}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var status CodingStatus
+		require.Eventually(t, func() bool {
+			status = getCoding[CodingStatus](t, router, "/api/coding/status")
+			return status.State == CodingStatusStateReady && status.Import != nil && status.Import.FinishedAt != nil
+		}, 30*time.Second, 5*time.Millisecond)
+		return status
+	}
+	status := consent(`"claude_code"`)
+	require.Len(t, status.Agents, 2)
+	assert.Equal(t, []any{Codex, true, false}, []any{status.Agents[1].Agent, status.Agents[1].Found, status.Agents[1].Consented})
+	assert.Zero(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions?agent=codex").Total)
+
+	consent(`"claude_code","codex"`)
+	list := getCoding[CodingSessionList](t, router, "/api/coding/sessions?agent=codex")
+	require.Positive(t, list.Total)
+	for _, session := range list.Sessions {
+		detail := getCoding[CodingSessionDetail](t, router, "/api/coding/sessions/"+session.Id)
+		assert.Equal(t, session, detail.Session)
+		assert.True(t, session.NumbersChecked, session.Id)
+	}
+	health := getCoding[CodingHealth](t, router, "/api/coding/health")
+	require.Len(t, health.Agents, 2)
+	assert.Positive(t, health.Agents[1].FilesRead)
+
+	status = consent(`"claude_code"`)
+	assert.False(t, status.Agents[1].Consented)
+	assert.Equal(t, list.Total, getCoding[CodingSessionList](t, router, "/api/coding/sessions?agent=codex").Total, "what is stored stays")
 }
 
 // Two requests at one time must not wait for each other, also while the settings change.

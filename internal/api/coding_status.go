@@ -132,8 +132,8 @@ func (s *Server) GetCodingHealth(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		health := CodingHealth{Agents: mapAll(agents, s.codingAgentHealth), LastReadAt: present(progress.LastReadAt)}
-		if len(health.Agents) > 0 {
-			health.Agents[0].FilesFailed = progress.FilesFailed // Version 1 reads one agent.
+		for i := range health.Agents {
+			health.Agents[i].FilesFailed = progress.FailedOf[agentlog.Agent(health.Agents[i].Agent)]
 		}
 		return health, nil
 	})
@@ -178,7 +178,7 @@ func (s *Server) codingStatus(ctx context.Context) (*CodingStatus, error) {
 			status.State = CodingStatusStateImporting
 		}
 	}
-	status.Agents = make([]CodingAgentSource, 0, 1)
+	status.Agents = make([]CodingAgentSource, 0, len(s.coding.Histories()))
 	for _, history := range s.coding.Histories() {
 		consented := stored != nil && slices.Contains(stored.Consents, history.Agent())
 		status.Agents = append(status.Agents, codingAgentSource(history, consented))

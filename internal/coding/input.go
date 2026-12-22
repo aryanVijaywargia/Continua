@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/folder"
 )
 
 const (
@@ -31,7 +31,7 @@ var errRewritten = errors.New("coding: the history file was written again meanwh
 // input is an open history file. An agent can add to it while it is read, so only lines that
 // end count.
 type input struct {
-	file *os.File
+	file folder.File
 	// offset is the end of the last line that was read, and print the Fingerprint of the file
 	// there. ended is true when no complete line comes after it.
 	offset int64
@@ -52,7 +52,7 @@ type part struct {
 
 func (p *part) apply(u *Update) error { return u.Apply(p.batch, p.from, &p.to) }
 
-func newInput(file *os.File, readerVersion int) (*input, error) {
+func newInput(file folder.File, readerVersion int) (*input, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
@@ -67,9 +67,10 @@ func newInput(file *os.File, readerVersion int) (*input, error) {
 // goOn moves to a position that was reached before. It reports false, and stays at the start,
 // when the file no longer has what was read of it.
 func (in *input) goOn(position *Position) bool {
-	if position.ReaderVersion != in.to.ReaderVersion || in.to.Size < position.Offset {
+	if position.ReaderVersion != in.to.ReaderVersion || !in.file.Packed() && in.to.Size < position.Offset {
 		return false
 	}
+	in.file.Release(position.Offset - printBytes)
 	if now, err := in.fingerprint(position.Offset); err != nil || now != position.Fingerprint {
 		return false
 	}
@@ -107,6 +108,7 @@ func (in *input) next(ctx context.Context, reader agentlog.Reader) (*part, error
 	if err := in.verify(from, before); err != nil {
 		return nil, err
 	}
+	in.file.Release(in.offset - printBytes)
 	p.to.Offset, p.to.Fingerprint = in.offset, in.print
 	return p, nil
 }
@@ -115,7 +117,10 @@ func (in *input) next(ctx context.Context, reader agentlog.Reader) (*part, error
 // too long it reports only that there was one.
 func (in *input) read(ctx context.Context) (skipped bool, err error) {
 	in.data = in.data[:0]
-	size := int(min(batchBytes, max(in.to.Size-in.offset+1, 64<<10))) // Most files are short.
+	size := batchBytes
+	if !in.file.Packed() {
+		size = int(min(batchBytes, max(in.to.Size-in.offset+1, 64<<10))) // Most files are short.
+	}
 	for ; ; size = min(2*size, maxLine) {
 		start := len(in.data)
 		in.data = slices.Grow(in.data, size-start)[:size]
@@ -146,6 +151,7 @@ func (in *input) read(ctx context.Context) (skipped bool, err error) {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
+		in.file.Release(at - printBytes)
 		n, err := in.file.ReadAt(chunk, at)
 		if end := bytes.IndexByte(chunk[:n], '\n'); end >= 0 {
 			in.offset = at + int64(end) + 1
@@ -162,8 +168,11 @@ func (in *input) read(ctx context.Context) (skipped bool, err error) {
 }
 
 // verify reports whether the file still has the part after from as it was read, and before
-// from what the fingerprint says.
+// from what the fingerprint says. A compressed file does not change.
 func (in *input) verify(from int64, before string) error {
+	if in.file.Packed() {
+		return nil
+	}
 	if now, err := in.fingerprint(from); err != nil || now != before {
 		return errors.Join(errRewritten, err)
 	}

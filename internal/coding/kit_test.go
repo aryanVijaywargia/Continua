@@ -16,13 +16,16 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/agentlog/codex"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 )
 
 // read imports what is in the history folder of dir now, as one round of the importer does.
 func read(t *testing.T, db *DB, dir string) {
 	t.Helper()
-	im := newImporter(db, []agentlog.History{claudecode.NewHistory(filepath.Join(dir, "claude", "projects"))})
+	im := newImporter(db, []agentlog.History{
+		claudecode.NewHistory(filepath.Join(dir, "claude", "projects")), codex.NewHistory(filepath.Join(dir, "codex")),
+	})
 	more, err := im.once(context.Background(), true, time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	require.False(t, more)
@@ -110,11 +113,14 @@ func assertSubagents(t *testing.T, db *DB, session *samplekit.Session) {
 		err := scan(&s.ID, &s.Name, &s.Task, &s.StartedBy, &s.ParentID)
 		got = append(got, s)
 		return err
-	}, `SELECT f.subagent_id, f.subagent_name, t.text, f.started_by, coalesce(parent.subagent_id, '')
-		FROM sources f JOIN sessions s ON s.id = f.session
+	}, `WITH started AS (
+			SELECT f.*, coalesce(f.started_by, (SELECT p.source_id FROM steps p JOIN sources q ON q.id = p.source
+				WHERE q.session = f.session AND q.id <> f.id AND p.started_subagent = f.subagent_id)) AS call FROM sources f)
+		SELECT f.subagent_id, coalesce(f.subagent_name, ''), t.text, f.call, coalesce(parent.subagent_id, '')
+		FROM started f JOIN sessions s ON s.id = f.session
 		JOIN texts t ON t.source = f.id AND t.role = 'task'
 		LEFT JOIN (steps JOIN sources parent ON parent.id = steps.source)
-			ON steps.source_id = f.started_by AND parent.session = f.session
+			ON steps.source_id = f.call AND parent.session = f.session
 		WHERE s.public_id = ? AND f.subagent_id <> ''`, session.ID)
 	assert.ElementsMatch(t, want, got, session.Scenario)
 }
@@ -204,8 +210,25 @@ func assertKit(t *testing.T, db *DB, answers *samplekit.Answers) {
 // an agent adds or writes again shows after the next read as if all was read once.
 func TestImporter_TheSampleKit(t *testing.T) {
 	t.Parallel()
+	for name, kit := range sampleKits {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testSampleKit(t, kit.write, kit.advance)
+		})
+	}
+}
+
+type writeKit func(dir string, options samplekit.Options) (*samplekit.Answers, error)
+
+var sampleKits = map[string]struct{ write, advance writeKit }{
+	"Claude Code": {samplekit.Write, samplekit.Advance},
+	"Codex":       {samplekit.WriteCodex, samplekit.AdvanceCodex},
+}
+
+func testSampleKit(t *testing.T, write, advance writeKit) {
+	t.Helper()
 	dir := t.TempDir()
-	answers, err := samplekit.Write(dir, samplekit.Options{})
+	answers, err := write(dir, samplekit.Options{})
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "coding.db")
 	db, err := Open(context.Background(), path)
@@ -224,7 +247,7 @@ func TestImporter_TheSampleKit(t *testing.T) {
 	read(t, db, dir)
 	assert.Equal(t, before, dump(t, db), "every file from its start again")
 
-	answers, err = samplekit.Advance(dir, samplekit.Options{})
+	answers, err = advance(dir, samplekit.Options{})
 	require.NoError(t, err)
 	read(t, db, dir)
 	assertKit(t, db, answers)
@@ -243,8 +266,10 @@ func TestImporter_TheSampleKit(t *testing.T) {
 func TestImporter_GrowingFiles(t *testing.T) {
 	t.Parallel()
 	from, dir := t.TempDir(), t.TempDir()
-	_, err := samplekit.Write(from, samplekit.Options{})
-	require.NoError(t, err)
+	for _, kit := range sampleKits {
+		_, err := kit.write(from, samplekit.Options{})
+		require.NoError(t, err)
+	}
 	var paths []string
 	require.NoError(t, filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
 		if err == nil && !entry.IsDir() {
@@ -258,6 +283,9 @@ func TestImporter_GrowingFiles(t *testing.T) {
 	const rounds = 12
 	for i := 1; i <= rounds; i++ {
 		for _, path := range paths {
+			if filepath.Ext(path) == ".zst" && i < rounds {
+				continue // An agent writes such a file at once, and renames it.
+			}
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			name, err := filepath.Rel(from, path)

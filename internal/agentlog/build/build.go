@@ -52,12 +52,14 @@ type Builder struct {
 	steps   map[string]*Step
 	changed []*Step
 	listed  map[agentlog.Extension]bool
+	// ended has the RecordIDs of the requests that this pass has put into a batch.
+	ended map[string]bool
 }
 
 // New returns a Builder that goes on after progress, which it changes. stored is nil at the
 // start of a file.
 func New(progress *Progress, stored agentlog.Stored) *Builder {
-	return &Builder{Stored: stored, Part: &agentlog.Batch{}, progress: progress, steps: map[string]*Step{}, listed: map[agentlog.Extension]bool{}}
+	return &Builder{Stored: stored, Part: &agentlog.Batch{}, progress: progress, steps: map[string]*Step{}, listed: map[agentlog.Extension]bool{}, ended: map[string]bool{}}
 }
 
 // Take returns the batch and starts the next one.
@@ -77,11 +79,15 @@ func (b *Builder) EndRequest() {
 	if current := b.progress.Request; current != nil && current.Changed {
 		current.Changed = false
 		b.Part.Requests = append(b.Part.Requests, current.Request)
+		b.ended[current.RecordID] = true
 	}
 }
 
-// HasRequest reports whether the store has a request with this RecordID.
+// HasRequest reports whether the history already had a request with this RecordID.
 func (b *Builder) HasRequest(recordID string) bool {
+	if current := b.progress.Request; b.ended[recordID] || current != nil && current.RecordID == recordID {
+		return true
+	}
 	if b.Stored == nil || b.Err != nil {
 		return false
 	}
@@ -164,6 +170,18 @@ func (b *Builder) Step(id string) *Step {
 	s := &Step{Step: *found, Line: line}
 	b.steps[id] = s
 	return s
+}
+
+// Output returns what the store has of the output of a step, and its size before it was cut.
+func (b *Builder) Output(id string) (text string, size int64) {
+	if b.Stored == nil || b.Err != nil {
+		return "", 0
+	}
+	text, size, err := b.Stored.Output(id)
+	if err != nil {
+		b.Err = err
+	}
+	return text, size
 }
 
 // Add gives a new step its place.

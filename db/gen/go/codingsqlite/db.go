@@ -120,8 +120,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.extendRequestStmt, err = db.PrepareContext(ctx, extendRequest); err != nil {
 		return nil, fmt.Errorf("error preparing query ExtendRequest: %w", err)
 	}
+	if q.followsStmt, err = db.PrepareContext(ctx, follows); err != nil {
+		return nil, fmt.Errorf("error preparing query Follows: %w", err)
+	}
 	if q.getMessageStmt, err = db.PrepareContext(ctx, getMessage); err != nil {
 		return nil, fmt.Errorf("error preparing query GetMessage: %w", err)
+	}
+	if q.getOutputStmt, err = db.PrepareContext(ctx, getOutput); err != nil {
+		return nil, fmt.Errorf("error preparing query GetOutput: %w", err)
 	}
 	if q.getSessionByMainKeyStmt, err = db.PrepareContext(ctx, getSessionByMainKey); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSessionByMainKey: %w", err)
@@ -266,6 +272,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setDecisionStmt, err = db.PrepareContext(ctx, setDecision); err != nil {
 		return nil, fmt.Errorf("error preparing query SetDecision: %w", err)
+	}
+	if q.setFollowedStmt, err = db.PrepareContext(ctx, setFollowed); err != nil {
+		return nil, fmt.Errorf("error preparing query SetFollowed: %w", err)
+	}
+	if q.setFollowsStmt, err = db.PrepareContext(ctx, setFollows); err != nil {
+		return nil, fmt.Errorf("error preparing query SetFollows: %w", err)
 	}
 	if q.setHideTextStmt, err = db.PrepareContext(ctx, setHideText); err != nil {
 		return nil, fmt.Errorf("error preparing query SetHideText: %w", err)
@@ -501,9 +513,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing extendRequestStmt: %w", cerr)
 		}
 	}
+	if q.followsStmt != nil {
+		if cerr := q.followsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing followsStmt: %w", cerr)
+		}
+	}
 	if q.getMessageStmt != nil {
 		if cerr := q.getMessageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getMessageStmt: %w", cerr)
+		}
+	}
+	if q.getOutputStmt != nil {
+		if cerr := q.getOutputStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getOutputStmt: %w", cerr)
 		}
 	}
 	if q.getSessionByMainKeyStmt != nil {
@@ -746,6 +768,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setDecisionStmt: %w", cerr)
 		}
 	}
+	if q.setFollowedStmt != nil {
+		if cerr := q.setFollowedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setFollowedStmt: %w", cerr)
+		}
+	}
+	if q.setFollowsStmt != nil {
+		if cerr := q.setFollowsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setFollowsStmt: %w", cerr)
+		}
+	}
 	if q.setHideTextStmt != nil {
 		if cerr := q.setHideTextStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setHideTextStmt: %w", cerr)
@@ -932,7 +964,9 @@ type Queries struct {
 	expireRepositoriesStmt       *sql.Stmt
 	expireTextsStmt              *sql.Stmt
 	extendRequestStmt            *sql.Stmt
+	followsStmt                  *sql.Stmt
 	getMessageStmt               *sql.Stmt
+	getOutputStmt                *sql.Stmt
 	getSessionByMainKeyStmt      *sql.Stmt
 	getSessionByPublicIDStmt     *sql.Stmt
 	getSettingsStmt              *sql.Stmt
@@ -981,6 +1015,8 @@ type Queries struct {
 	requestTotalsStmt            *sql.Stmt
 	sameFirstMessageStmt         *sql.Stmt
 	setDecisionStmt              *sql.Stmt
+	setFollowedStmt              *sql.Stmt
+	setFollowsStmt               *sql.Stmt
 	setHideTextStmt              *sql.Stmt
 	setKeepTextDaysStmt          *sql.Stmt
 	setLastMessageStmt           *sql.Stmt
@@ -1042,7 +1078,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		expireRepositoriesStmt:       q.expireRepositoriesStmt,
 		expireTextsStmt:              q.expireTextsStmt,
 		extendRequestStmt:            q.extendRequestStmt,
+		followsStmt:                  q.followsStmt,
 		getMessageStmt:               q.getMessageStmt,
+		getOutputStmt:                q.getOutputStmt,
 		getSessionByMainKeyStmt:      q.getSessionByMainKeyStmt,
 		getSessionByPublicIDStmt:     q.getSessionByPublicIDStmt,
 		getSettingsStmt:              q.getSettingsStmt,
@@ -1091,6 +1129,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		requestTotalsStmt:            q.requestTotalsStmt,
 		sameFirstMessageStmt:         q.sameFirstMessageStmt,
 		setDecisionStmt:              q.setDecisionStmt,
+		setFollowedStmt:              q.setFollowedStmt,
+		setFollowsStmt:               q.setFollowsStmt,
 		setHideTextStmt:              q.setHideTextStmt,
 		setKeepTextDaysStmt:          q.setKeepTextDaysStmt,
 		setLastMessageStmt:           q.setLastMessageStmt,

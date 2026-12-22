@@ -274,8 +274,36 @@ func (q *Queries) ExtendRequest(ctx context.Context, arg ExtendRequestParams) er
 	return err
 }
 
+const getOutput = `-- name: GetOutput :one
+SELECT texts.source, texts.role, texts.n, texts.at, texts.state, texts.text, texts.original_bytes, texts.cut, texts.masked FROM texts
+JOIN steps ON steps.source = texts.source AND steps.seq = texts.n
+WHERE texts.source = ?1 AND texts.role = 'output' AND steps.source_id = ?2
+`
+
+type GetOutputParams struct {
+	Source   int64
+	SourceID string
+}
+
+func (q *Queries) GetOutput(ctx context.Context, arg GetOutputParams) (Text, error) {
+	row := q.queryRow(ctx, q.getOutputStmt, getOutput, arg.Source, arg.SourceID)
+	var i Text
+	err := row.Scan(
+		&i.Source,
+		&i.Role,
+		&i.N,
+		&i.At,
+		&i.State,
+		&i.Text,
+		&i.OriginalBytes,
+		&i.Cut,
+		&i.Masked,
+	)
+	return i, err
+}
+
 const getSessionByMainKey = `-- name: GetSessionByMainKey :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps FROM sessions WHERE main_key = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key FROM sessions WHERE main_key = ?
 `
 
 func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Session, error) {
@@ -308,6 +336,7 @@ func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Sess
 		&i.SubagentOutputTokens,
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
+		&i.FollowsKey,
 	)
 	return i, err
 }
@@ -464,7 +493,7 @@ func (q *Queries) HasRequest(ctx context.Context, arg HasRequestParams) (int64, 
 }
 
 const insertSession = `-- name: InsertSession :one
-INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps
+INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key
 `
 
 type InsertSessionParams struct {
@@ -509,6 +538,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 		&i.SubagentOutputTokens,
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
+		&i.FollowsKey,
 	)
 	return i, err
 }
@@ -616,6 +646,36 @@ func (q *Queries) PublicIDTaken(ctx context.Context, publicID string) (int64, er
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const setFollowed = `-- name: SetFollowed :exec
+UPDATE sessions SET continued_from = ?1
+WHERE follows_key = ?2 AND continued_from IS NULL AND sessions.id <> ?1
+`
+
+type SetFollowedParams struct {
+	ID      *int64
+	MainKey *string
+}
+
+// The new session is the one that these sessions go on from.
+func (q *Queries) SetFollowed(ctx context.Context, arg SetFollowedParams) error {
+	_, err := q.exec(ctx, q.setFollowedStmt, setFollowed, arg.ID, arg.MainKey)
+	return err
+}
+
+const setFollows = `-- name: SetFollows :exec
+UPDATE sessions SET follows_key = ?1 WHERE id = ?2
+`
+
+type SetFollowsParams struct {
+	FollowsKey *string
+	ID         int64
+}
+
+func (q *Queries) SetFollows(ctx context.Context, arg SetFollowsParams) error {
+	_, err := q.exec(ctx, q.setFollowsStmt, setFollows, arg.FollowsKey, arg.ID)
+	return err
 }
 
 const setMissing = `-- name: SetMissing :exec
@@ -812,6 +872,8 @@ ON CONFLICT (source, seq) DO UPDATE
 SET name = excluded.name,
     ended_at = excluded.ended_at,
     mark = excluded.mark,
+    is_command = excluded.is_command,
+    skill = excluded.skill,
     input_tokens = excluded.input_tokens,
     cache_write_tokens = excluded.cache_write_tokens,
     cache_read_tokens = excluded.cache_read_tokens,

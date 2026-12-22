@@ -123,6 +123,12 @@ WHERE messages.session = ? AND sources.subagent_id = '' AND owner.session <> mes
 ORDER BY messages.at DESC, messages.key DESC
 LIMIT 1;
 
+-- name: Follows :one
+-- The session that the history of this one names as the earlier one.
+SELECT earlier.id FROM sessions AS later
+JOIN sessions AS earlier ON earlier.main_key = later.follows_key
+WHERE later.id = ? AND earlier.id <> later.id;
+
 -- name: CountInheritedSteps :one
 SELECT count(*) FROM sources
 JOIN steps ON steps.source = sources.id

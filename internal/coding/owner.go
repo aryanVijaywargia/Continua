@@ -157,6 +157,9 @@ func (u *Update) totals(session int64) error {
 		row.LastActivityAt = &last
 	}
 	from, err := u.q.ContinuedFrom(u.ctx, session)
+	if errors.Is(err, sql.ErrNoRows) {
+		from, err = u.q.Follows(u.ctx, session)
+	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

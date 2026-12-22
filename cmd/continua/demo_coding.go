@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/agentlog/codex"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/config"
@@ -35,7 +36,11 @@ func runCodingDemo(ctx context.Context, out io.Writer) (err error) {
 		return fmt.Errorf("make a folder for the sample sessions: %w", err)
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-	if _, err := samplekit.Write(dir, samplekit.Options{End: time.Now()}); err != nil {
+	options := samplekit.Options{End: time.Now()}
+	if _, err := samplekit.Write(dir, options); err != nil {
+		return err
+	}
+	if _, err := samplekit.WriteCodex(dir, options); err != nil {
 		return err
 	}
 
@@ -44,7 +49,7 @@ func runCodingDemo(ctx context.Context, out io.Writer) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	progress, err := db.ReadOnce(ctx, claudecode.NewHistory(filepath.Join(dir, "claude", "projects")))
+	progress, err := db.ReadOnce(ctx, claudecode.NewHistory(filepath.Join(dir, "claude", "projects")), codex.NewHistory(filepath.Join(dir, "codex")))
 	if err != nil {
 		return err
 	}

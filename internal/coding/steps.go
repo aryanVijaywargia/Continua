@@ -105,7 +105,7 @@ func (db *DB) Steps(ctx context.Context, query *StepQuery) (*StepPage, error) {
 	live := isLive(source.LastActivityAt, time.Now())
 	for i := range rows[:min(len(rows), query.Limit)] {
 		step := stepOf(&rows[i], query)
-		if live && step.Mark == agentlog.NoResult {
+		if live && step.Mark == agentlog.NoResult && rows[i].StepDetail.EndedAt == nil {
 			step.Mark = ""
 		}
 		page.Steps = append(page.Steps, step)
