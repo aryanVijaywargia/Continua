@@ -132,9 +132,10 @@ func (b *beginning) reused() error {
 }
 
 func (b *beginning) answerHolder(ctx context.Context, st *journal.Step) (Answer, error) {
-	// A step that the call resumed keeps the occurrence that the earlier pass counted.
+	// A step that the call resumed, or took over to run it again, keeps the occurrence that the
+	// call before it counted.
 	if !equal(st.ExecutorID, &b.call.ExecutorID) || !equal(st.PassID, &b.call.PassID) ||
-		!st.Resumed && !equal(st.Occurrence, &b.call.Occurrence) {
+		!st.Resumed && st.Attempt <= 1 && !equal(st.Occurrence, &b.call.Occurrence) {
 		return Answer{}, b.reused()
 	}
 	a, err := b.answerFor(ctx, st)
@@ -402,12 +403,24 @@ func (b *beginning) replay(ctx context.Context, st *journal.Step) (Answer, error
 // resume gives the call the outcome of a step of an earlier pass.
 func (b *beginning) resume(ctx context.Context, st *journal.Step) (Answer, error) {
 	st.Resumed, st.Diverged = true, !b.sameArgs(st)
-	if st.Diverged {
-		if err := b.tx.KeepPassCall(ctx, b.lookup, st, false); err != nil {
-			return Answer{}, err
-		}
+	if err := b.keepWhoseStep(ctx, st); err != nil {
+		return Answer{}, err
 	}
 	return b.take(ctx, st)
+}
+
+// keepWhoseStep records whether the outcome of the step goes to a call with other arguments. The
+// call with the arguments of the step ran then, so it does not run in this pass (heldUp). A claim
+// does not say which arguments its call has, so this happens before the call waits.
+func (b *beginning) keepWhoseStep(ctx context.Context, st *journal.Step) error {
+	switch {
+	case b.call.StepName == nil:
+		return nil // each call has the arguments of its step
+	case b.sameArgs(st):
+		return b.tx.DropPassCall(ctx, b.call.PassID, st, false)
+	default:
+		return b.tx.KeepPassCall(ctx, b.lookup, st, false)
+	}
 }
 
 // runAgain gives the call a read that ran when its executor died, or an idempotent write in
@@ -744,6 +757,9 @@ func (b *beginning) inDoubt(ctx context.Context, st *journal.Step) (Answer, erro
 		if *st, err = b.tx.UpdateStep(ctx, st); err != nil {
 			return Answer{}, err
 		}
+	}
+	if err := b.keepWhoseStep(ctx, st); err != nil {
+		return Answer{}, err
 	}
 	if err := b.tx.DenyCall(ctx, st, b.call.ClientCallID, b.call.PassID); err != nil {
 		return Answer{}, err

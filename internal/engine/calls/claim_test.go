@@ -316,3 +316,215 @@ func TestClaimsThatAreRefused(t *testing.T) {
 	f.endRun(t, f.project, f.run.ID)
 	require.ErrorIs(t, claim(c.ClientCallID, agent.id), calls.ErrRunEnded)
 }
+
+// giveUp abandons a call that holds the step.
+func (f *fixture) giveUp(t *testing.T, seq int64, c *calls.Call) journal.Step {
+	t.Helper()
+	st, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, seq, c.ClientCallID)
+	require.NoError(t, err)
+	return st
+}
+
+// A program can cancel a call after its approval was claimed and before the function runs. The
+// attempt before may have run, so the step stays in doubt, however the server hears of the end.
+func TestAnApprovedWriteThatDoesNotRunIsInDoubtAgain(t *testing.T) {
+	t.Parallel()
+	for _, call := range []struct {
+		name string
+		call func(*agent) *calls.Call
+	}{{"a tool", merge}, {"a step with a name", refund}} {
+		for _, tt := range []struct {
+			name string
+			end  func(t *testing.T, f *fixture, a *agent, c *calls.Call)
+			// lives is true when the pass goes on after the end.
+			lives bool
+		}{
+			{"the call is abandoned", func(t *testing.T, f *fixture, _ *agent, c *calls.Call) {
+				for range 2 { // the request can come twice
+					assert.Equal(t, journal.StepStatusInDoubt, f.giveUp(t, 1, c).Status)
+				}
+			}, true},
+			{"the call is abandoned after the end of the pass", func(t *testing.T, f *fixture, a *agent, c *calls.Call) {
+				a.die()
+				assert.Equal(t, journal.StepStatusInDoubt, f.giveUp(t, 1, c).Status)
+			}, false},
+			{"the call is withdrawn", func(t *testing.T, f *fixture, a *agent, c *calls.Call) {
+				a.die()
+				for range 2 {
+					require.NoError(t, calls.Withdraw(context.Background(), f.engine, f.project, a.id, c.ClientCallID))
+				}
+			}, false},
+		} {
+			t.Run(call.name+": "+tt.name, func(t *testing.T) {
+				t.Parallel()
+				f := newFixture(t, shortGrace)
+				agent, c, waiting := f.inDoubt(t, call.call)
+				f.decide(t, &waiting, gates.Decision{Verdict: journal.GateVerdictApprove})
+				require.Equal(t, calls.ActionExecute, f.claim(t, &waiting, c).Action)
+				tt.end(t, f, agent, c)
+				if !tt.lives {
+					agent = f.attach(t, "third")
+				}
+
+				next := call.call(agent)
+				again := f.begin(t, next)
+				assertInDoubt(t, &again, 1)
+				assert.NotEqual(t, waiting.Gate.ID, again.Gate.ID, "an approval is for one attempt")
+				f.decide(t, &again, gates.Decision{Verdict: journal.GateVerdictApprove})
+				claimed := f.claim(t, &again, next)
+				require.Equal(t, calls.ActionExecute, claimed.Action)
+				assert.Equal(t, int64(3), claimed.Step.Attempt)
+				f.complete(t, &again, next.ClientCallID, `"done"`)
+				assert.Len(t, f.detail(t).Steps, 1)
+			})
+		}
+	}
+}
+
+// The answer of a claim can get lost. The program then sends the begin again, whose number is not
+// that of the step that it took over, and learns what it claimed.
+func TestABeginAfterAClaimWhoseAnswerIsLost(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	agent, c, waiting := f.inDoubt(t, refund)
+	second := refund(agent)
+	require.NotEqual(t, c.Occurrence, second.Occurrence)
+	again := f.begin(t, second)
+	require.Equal(t, waiting.Gate.ID, again.Gate.ID)
+	f.decide(t, &again, gates.Decision{Verdict: journal.GateVerdictApprove})
+	require.Equal(t, calls.ActionExecute, f.claim(t, &again, second).Action)
+
+	answer := f.begin(t, second)
+	assert.Equal(t, calls.ActionExecute, answer.Action)
+	assert.Equal(t, int64(1), answer.Step.Seq)
+}
+
+// While a step of a name has no outcome, a call that was denied for the name cannot be told
+// from it, so it does not run as a new step.
+func TestNoWriteOfANameRunsBesideAnApprovedOne(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	agent, _, waiting := f.inDoubt(t, refund) // denied for the step, and then cancelled
+	second := refund(agent)
+	again := f.begin(t, second)
+	f.decide(t, &waiting, gates.Decision{Verdict: journal.GateVerdictApprove})
+	require.Equal(t, calls.ActionExecute, f.claim(t, &again, second).Action)
+
+	// The program counts one step.
+	third := refund(agent)
+	third.Occurrence = 2
+	assert.Equal(t, calls.ActionDeny, f.begin(t, third).Action)
+	f.complete(t, &again, second.ClientCallID, `"again"`)
+	fourth := refund(agent)
+	fourth.Occurrence = 2
+	answer := f.begin(t, fourth)
+	require.Equal(t, calls.ActionExecute, answer.Action)
+	assert.Equal(t, int64(2), answer.Step.Seq)
+}
+
+// Two calls of a pass wait for one decision, for example when the program cancelled the first.
+// The one that claims it takes the step, and the pass is owed nothing more: the next equal call
+// is a new one, and does not get the result of the step a second time.
+func TestAClaimedStepIsOwedNoMore(t *testing.T) {
+	t.Parallel()
+	for _, call := range []struct {
+		name string
+		call func(*agent) *calls.Call
+	}{{"a tool", merge}, {"a step with a name", refund}} {
+		t.Run(call.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			agent, cancelled, waiting := f.inDoubt(t, call.call)
+			second := call.call(agent)
+			again := f.begin(t, second)
+			f.decide(t, &waiting, gates.Decision{Verdict: journal.GateVerdictApprove})
+			require.Equal(t, calls.ActionExecute, f.claim(t, &again, second).Action)
+			f.complete(t, &again, second.ClientCallID, `"again"`)
+			assert.Equal(t, calls.ActionDeny, f.claim(t, &waiting, cancelled).Action, "another call has the result")
+
+			next := call.call(agent)
+			next.Occurrence = 2 // the program counts one step
+			answer := f.begin(t, next)
+			require.Equal(t, calls.ActionExecute, answer.Action)
+			assert.Equal(t, int64(2), answer.Step.Seq)
+			assert.Equal(t, calls.ActionDeny, f.begin(t, cancelled).Action, "an old request runs nothing")
+		})
+	}
+}
+
+// A new pass can have other arguments at the number of a step in doubt, for example because its
+// calls changed their order. The user then decides on the step, and the call gets that outcome. The
+// call with the arguments of the step ran, so it does not run in this pass.
+func TestTheCallOfAGivenStepDoesNotRunAgain(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		decision gates.Decision
+		action   calls.Action
+	}{
+		{"supplied", gates.Decision{Verdict: journal.GateVerdictSupplyResult, Result: json.RawMessage(`"it ran"`)}, calls.ActionReplay},
+		{"approved", gates.Decision{Verdict: journal.GateVerdictApprove}, calls.ActionExecute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			first := f.attach(t, "first")
+			require.Equal(t, calls.ActionExecute, f.begin(t, refund(first)).Action)
+			first.die()
+
+			second := f.attach(t, "second")
+			other := second.stepCall("refund", `{"amount": 2}`)
+			waiting := f.begin(t, other)
+			assertInDoubt(t, &waiting, 1)
+			again := second.stepCall("refund", `{"amount": 2}`)
+			waitingToo := f.begin(t, again)
+			assertInDoubt(t, &waitingToo, 1)
+			f.decide(t, &waiting, tt.decision)
+			answer := f.claim(t, &waiting, again)
+			require.Equal(t, tt.action, answer.Action)
+			if tt.action == calls.ActionExecute {
+				assert.JSONEq(t, `{"amount": 1}`, string(answer.Value), "the step keeps its arguments")
+				f.complete(t, &waiting, again.ClientCallID, `"again"`)
+			}
+			denied := f.begin(t, refund(second))
+			assert.Equal(t, calls.ActionDeny, denied.Action)
+			assert.Contains(t, denied.Reason, "got the recorded outcome of this call")
+			assert.Len(t, f.detail(t).Steps, 1)
+		})
+	}
+	t.Run("the step did not run after all", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, shortGrace)
+		first := f.attach(t, "first")
+		c := refund(first)
+		require.Equal(t, calls.ActionExecute, f.begin(t, c).Action)
+		first.die()
+
+		second := f.attach(t, "second")
+		other := second.stepCall("refund", `{"amount": 2}`)
+		waiting := f.begin(t, other)
+		require.Equal(t, journal.StepStatusAbandoned, f.giveUp(t, 1, c).Status)
+		assert.Equal(t, calls.ActionDeny, f.claim(t, &waiting, other).Action)
+		own := refund(second)
+		own.Occurrence = 1 // the call that was denied does not count
+		assert.Equal(t, calls.ActionExecute, f.begin(t, own).Action)
+	})
+	t.Run("the call of the step comes before the decision", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, shortGrace)
+		first := f.attach(t, "first")
+		require.Equal(t, calls.ActionExecute, f.begin(t, refund(first)).Action)
+		first.die()
+
+		second := f.attach(t, "second")
+		waiting := f.begin(t, second.stepCall("refund", `{"amount": 2}`)) // and is cancelled
+		own := refund(second)
+		waitingToo := f.begin(t, own)
+		assertInDoubt(t, &waitingToo, 1)
+		f.decide(t, &waiting, gates.Decision{Verdict: journal.GateVerdictSupplyResult, Result: json.RawMessage(`"it ran"`)})
+		require.Equal(t, calls.ActionReplay, f.claim(t, &waiting, own).Action)
+		next := refund(second)
+		next.Occurrence = 2
+		assert.Equal(t, calls.ActionExecute, f.begin(t, next).Action, "a new call")
+	})
+}

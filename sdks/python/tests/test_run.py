@@ -73,38 +73,48 @@ class FakeJournal:
         if ended[2] == "abandon":
             step["status"] = "abandoned"
         elif body.get("outcome_unknown"):
-            step["status"] = "in_doubt"
+            if step["status"] == "running":
+                step["status"] = "in_doubt"
+            elif body["undelivered"]:
+                step["owed"] = True
         elif "error" in body:
             step.update(status="failed", error=body["error"])
         else:
             step.update(status="completed", result=body["result"], is_error=body.get("is_error"))
+            step["owed"] = body["undelivered"]
         return {}
 
     def begin(self, call: dict[str, Any]) -> dict[str, Any]:
         assert call["executor_id"] in self.attached
         key = f"{call['step_name']}#{call['occurrence']}"
         for step in self.steps:
+            mine = step["pass_id"] == call["pass_id"]
             if step["client_call_id"] == call["client_call_id"]:
-                break
-            if step["step_key"] == key and step["pass_id"] != call["pass_id"]:
+                return self.action(step)
+            if step.get("owed") and mine and step["step_name"] == call["step_name"]:
+                step.update(owed=False, client_call_id=call["client_call_id"])
+                return {**self.action(step), "reason": "The result of an earlier equal call."}
+            if step["step_key"] == key and not mine:
                 failed_read = step["effect_hint"] == "read" and step.get("is_error")
                 if step["status"] == "completed" and not failed_read:
-                    return {
-                        "action": "replay",
-                        "seq": step["seq"],
-                        "step_key": key,
-                        "result": step["result"],
-                        "is_error": step["is_error"],
-                    }
+                    # The step belongs to the later call from now on.
+                    step.update({name: call[name] for name in ("client_call_id", "pass_id")})
+                    return self.action(step)
                 if step["status"] == "in_doubt":
-                    reason = "it may have run"
-                    return {"action": "deny", "seq": 1, "step_key": key, "reason": reason}
-        else:
-            step = {**call, "kind": "tool", "step_key": key, "status": "running"}
-            step["seq"] = len(self.steps) + 1
-            self.steps.append(step)
-        args = step["args"]
-        return {"action": "execute", "seq": step["seq"], "step_key": key, "effective_args": args}
+                    return self.action(step)
+        step = {**call, "kind": "tool", "step_key": key, "status": "running"}
+        step["seq"] = len(self.steps) + 1
+        self.steps.append(step)
+        return self.action(step)
+
+    def action(self, step: dict[str, Any]) -> dict[str, Any]:
+        answer = {"seq": step["seq"], "step_key": step["step_key"]}
+        if step["status"] == "completed":
+            result = {"result": step["result"], "is_error": step["is_error"]}
+            return {**answer, "action": "replay", **result}
+        if step["status"] == "in_doubt":
+            return {**answer, "action": "deny", "reason": "it may have run"}
+        return {**answer, "action": "execute", "effective_args": step["args"]}
 
 
 @pytest.fixture(autouse=True)
@@ -240,6 +250,76 @@ def test_a_result_that_the_server_did_not_get(journal: FakeJournal) -> None:
             act()
         journal.before = lambda path: None
     assert journal.steps[0]["status"] == "completed", "the end of the block sends it again"
+
+
+@pytest.mark.parametrize("code", ["http_error", "engine_owned_elsewhere"])
+def test_an_end_that_the_server_cannot_take_now_stays(journal: FakeJournal, code: str) -> None:
+    """Without it the next equal call would run the write again."""
+    ran: list[str] = []
+
+    @continua.tool
+    def act() -> str:
+        ran.append("act")
+        return "done"
+
+    status = 409 if code == "engine_owned_elsewhere" else 503
+    down = httpx.Response(status, json={"code": code, "message": "not now"})
+    with continua.run("agent", key="k", timeout=0.1):
+        journal.before = lambda path: down if path.endswith(":complete") else None
+        with pytest.raises(continua.ResultNotRecordedError):
+            act()
+        with pytest.raises(continua.JournalError, match="not now"):
+            act()
+        journal.before = lambda path: None
+        assert act() == "done"
+    assert ran == ["act"]
+
+
+async def test_a_lost_call_that_the_server_cannot_settle_now_holds_the_next_one(
+    journal: FakeJournal,
+) -> None:
+    ran: list[str] = []
+
+    @continua.tool
+    async def act() -> str:
+        ran.append("act")
+        return "done"
+
+    def cancel(path: str) -> None:
+        if path.endswith("calls:begin"):
+            journal.after = lambda path: None
+            raise asyncio.CancelledError
+
+    with pytest.raises(ConnectionError):
+        async with continua.run("agent", key="k"):
+            await act()
+            raise ConnectionError
+    down = httpx.Response(503, json={"code": "engine_busy", "message": "not now"})
+    async with continua.run("agent", key="k", timeout=0.1):
+        journal.after = cancel  # the recorded result does not arrive
+        with pytest.raises(asyncio.CancelledError):
+            await act()
+        journal.before = lambda path: down if path.endswith(":complete") else None
+        with pytest.raises(continua.JournalError, match="not now"):
+            await act()
+        journal.before = lambda path: None
+        assert await act() == "done"
+    assert ran == ["act"]
+
+
+def test_a_kept_result_is_logged(journal: FakeJournal, caplog: pytest.LogCaptureFixture) -> None:
+    @continua.tool
+    def act() -> str:
+        return "done"
+
+    with continua.run("agent", key="k", timeout=0.1):
+        journal.before = times(100, ":complete")
+        with pytest.raises(continua.ResultNotRecordedError):
+            act()
+        journal.before = lambda path: None
+        assert "did not run" not in caplog.text
+        assert act() == "done"
+    assert "act#1 did not run. It got the recorded result of an earlier equal call" in caplog.text
 
 
 def test_a_result_that_the_server_refuses(

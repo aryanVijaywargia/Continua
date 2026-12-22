@@ -173,6 +173,11 @@ class Journal:
             delay = min(2 * delay, _MAX_RETRY_DELAY)
             retries += 1
 
+    @staticmethod
+    def is_final(error: JournalError) -> bool:
+        """Return whether the server refused the request itself, so it can never succeed."""
+        return (error.status_code or 0) < 500 and error.code not in _RETRYABLE_CODES
+
     def _unreachable(self, cause: Exception | None) -> str:
         return f"Continua at {self.endpoint} does not answer: {str(cause) or type(cause).__name__}"
 

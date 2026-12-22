@@ -242,6 +242,8 @@ class Pass:
         self._running: set[str] = set()
         # The steps that the calls of this pass got.
         self._seqs: set[int] = set()
+        # For each step that a call of this pass met: the arguments of the first such call.
+        self._met: dict[int, str] = {}
         # The begins that got no answer. None of these calls ran.
         self._lost: list[dict[str, Any]] = []
         # The ends of calls that the server does not have yet, or has as delivered.
@@ -448,12 +450,18 @@ class Pass:
                         os.environ[_ACTIVE_RUN] = _active_before
 
     def send_ends(self) -> Flow[None]:
-        """Send the ends of calls that the server does not have yet, the oldest first."""
+        """Send the ends of calls that the server does not have yet, the oldest first.
+
+        An end that the server cannot take now stays, and the error goes to the caller: a call
+        that ran without its end in the journal would run again.
+        """
         while self._unsent:
             end = self._unsent[0]
             try:
                 yield from self.send_end(end)
             except JournalError as error:
+                if not self.journal.is_final(error):
+                    raise
                 logger.warning("Continua: the end of %s is not in the journal: %s", end[0], error)
             with self._lock:
                 if end in self._unsent:  # another call can have sent it too
@@ -493,6 +501,8 @@ class Pass:
                 else:
                     yield from self.give_back(path, begin["client_call_id"])
             except JournalError as error:
+                if not self.journal.is_final(error):
+                    raise
                 logger.debug("Continua: a lost call is not settled: %s", error)
                 continue  # the end of the pass withdraws it
             with self._lock:
@@ -503,6 +513,8 @@ class Pass:
         try:
             yield from self.journal.request("POST", *_not_received(path, client_call_id))
         except JournalError as error:
+            if not self.journal.is_final(error):
+                raise
             # The call was denied for the step of another call, so it used nothing up.
             logger.debug("Continua: a call had no outcome to give back: %s", error)
 
@@ -569,14 +581,22 @@ class Pass:
             self._seqs.add(seq)
             return new
 
+    def met_first(self, seq: int, arguments: dict[str, Any]) -> bool:
+        """Return whether the first call of the pass that met the step had these arguments."""
+        text = json.dumps(arguments, sort_keys=True)
+        with self._lock:
+            return self._met.setdefault(seq, text) == text
+
     def end(
         self, call: Call, *, counts: bool, lost: dict[str, Any] | None, unsent: list[End]
     ) -> None:
         with self._lock:
             self._running.discard(call.step)
             if not counts:
-                # A resume does not see this call either.
+                # A resume does not see this call either. A later call that gets its step counts.
                 self._counts[call.step] -= 1
+                if call.is_new:
+                    self._seqs.discard(call.seq)
             if lost is not None:
                 self._lost.append(lost)
             self._unsent.extend(unsent)
@@ -642,7 +662,9 @@ class Call:
         self._path = ""
         self._begin: dict[str, Any] | None = None
         self._answered = False
-        self._new = False
+        self.seq = 0
+        # Whether no call of this pass got the step before.
+        self.is_new = False
         self._executes = False
         # True from the moment when the function can have run.
         self.started = False
@@ -678,8 +700,10 @@ class Call:
             unsent = self._undelivered()
         abandoned = self._end is not None and self._end[1].endswith(":abandon")
         unknown = self._end is not None and "outcome_unknown" in self._end[2]
-        if unknown:
-            # When a user approves the call, it runs again, and makes the nested calls again.
+        broken_read = self._effect == "read" and self._executes and (abandoned or bool(self._error))
+        if unknown or broken_read:
+            # The call can run again: a write when a user approves it, and a read when the program
+            # makes it again. Then it makes the nested calls again, which must not run twice.
             unsent += [(self._key, *_not_received(*inner)) for inner in self._inner]
         elif self._outer is not None:
             if delivered and self._answered and not abandoned:
@@ -688,10 +712,9 @@ class Call:
                 self._outer._inner += self._inner
         # A read that broke off or raised runs again, so the next call gets its number. So does
         # the next call after one that got a step which this pass counted already.
-        failed_read = self._effect == "read" and self._executes and self._error is not None
         self.owner.end(
             self,
-            counts=self._new and not abandoned and not failed_read,
+            counts=self.is_new and not abandoned and not broken_read,
             lost=None if self._answered else self._begin,
             unsent=unsent,
         )
@@ -727,8 +750,23 @@ class Call:
             answer = yield from journal.request("POST", f"/v1/runs/{run_id}/calls:begin", body)
             self._key = answer["step_key"]
             self._path = f"/v1/runs/{run_id}/calls/{answer['seq']}"
+            first = self.owner.met_first(answer["seq"], self._arguments)
             if answer["action"] == "wait":
-                answer = yield from self._decision(answer["gate"])
+                gate = answer["gate"]
+                before = gate.get("input") or {}  # a large value comes without its text
+                other = "value" in before and before["value"] != self._arguments
+                # The first call of the pass that meets a step in doubt is its call, also when a
+                # resume has other arguments than the pass before. A later one with arguments that
+                # are neither those of the first one nor of the step is another call.
+                if gate["kind"] == "in_doubt" and not first and (other or "value" not in before):
+                    raise self._not_this_call()
+                if gate["kind"] == "in_doubt" and other:
+                    logger.warning(
+                        "Continua: %s had other arguments than it has now. The console shows them, "
+                        "and an approval runs it with those.",
+                        self._key,
+                    )
+                answer = yield from self._decision(gate)
         except NetworkError as error:
             raise NetworkError(
                 f"{error.message}. {self._key} did not run", error.retry_count, error
@@ -736,7 +774,8 @@ class Call:
         except JournalError as error:
             raise self.owner.refused(error) from error
         self._answered = True
-        self._new = self.owner.is_new(answer["seq"])
+        self.seq = answer["seq"]
+        self.is_new = self.owner.is_new(self.seq)
         if answer["action"] == "execute":
             self._executes = True
             if self._effect == "write":
@@ -753,6 +792,21 @@ class Call:
         else:
             self._error = CallDeniedError(self._key, answer["reason"])
         raise self._error
+
+    def _not_this_call(self) -> CallDeniedError:
+        """Refuse to wait for the decision on another call of the pass.
+
+        The decision would give this call the result of that one, and this one would never run.
+        """
+        self._answered = True
+        self._error = CallDeniedError(
+            self._key,
+            "an earlier call with this step name and other arguments may have run, and its result "
+            "was lost. This call did not run. Make the earlier call again, which waits for your "
+            "decision, and then this one. Calls with step names of their own do not hold each "
+            'other up: @continua.tool(step="...{argument}")',
+        )
+        return self._error
 
     def _decision(self, gate: dict[str, Any]) -> Flow[dict[str, Any]]:
         why = {
@@ -800,6 +854,12 @@ class Call:
             logger.warning(
                 "Continua: %s got its recorded result, but it ran with other arguments than it "
                 "has now. A step is the same step when it has the same name.",
+                self._key,
+            )
+        if answer.get("reason"):
+            logger.warning(
+                "Continua: %s did not run. It got the recorded result of an earlier equal call, "
+                "which your program did not get.",
                 self._key,
             )
         value: Any = answer.get("result")

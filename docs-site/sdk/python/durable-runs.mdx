@@ -78,7 +78,12 @@ that one is a new step.
 
 Until your code got the result, a write with the same step name and other arguments raises
 `CallDeniedError` and does not run. A write that you cancel while the function runs has no
-result, so the next equal call waits for your decision.
+result, so the next equal call waits for your decision. When you approve it and your code
+cancels it before the function starts, the approval is used up, and the next equal call asks
+again.
+
+The SDK logs a warning when a call returns such a kept result. If your code wants the write a
+second time, call it once more.
 
 ## Step names
 
@@ -103,14 +108,18 @@ A step name cannot contain ` > `, because that marks [a tool that another tool
 calls](#tools-that-call-tools). Such a call raises `StepNameError` and does not run.
 
 A step with the same name and number gets its recorded result also when its arguments changed.
-The SDK logs a warning then.
+The SDK logs a warning then. This is also true for a write that waits for your decision: you
+decide on the call with the arguments that the console shows, and an approval runs it with
+those. The call with these arguments ran then, so it raises `CallDeniedError` when it comes later
+in the same pass.
 
 ### Tools that call tools
 
 A tool can call another tool. The step name of the inner call starts with the key of the outer
 one, such as `process#1 > notify`, so the two levels have numbers of their own. When the outer
 call has a recorded result, a later pass runs neither of them. When the outer call runs again,
-the inner calls that finished return their recorded results.
+the inner calls that finished return their recorded results. This is also true for a read that
+raised or was cancelled, and that your code calls again in the same pass.
 
 ### Threads and processes
 

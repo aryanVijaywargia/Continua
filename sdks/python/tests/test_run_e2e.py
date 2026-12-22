@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Coroutine, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -865,6 +865,187 @@ async def test_an_outer_call_that_runs_again_in_the_same_pass(server: str, key: 
     assert [step["step_key"] for step in steps] == [
         *("refund#1", "refund#1 > notify#1", "refund#1 > notify#2"),
     ]
+
+
+async def approve_and_cancel(
+    server: str, run_id: str, slow: Slow, call: Coroutine[Any, Any, Any]
+) -> None:
+    """Approve the call, which waits for a decision, and cancel it while the answer of its claim
+    is on the way."""
+    slow.next(":claim", "after")
+    waiting = asyncio.create_task(call)
+    Decider(server, run_id, verdict="approve")
+    deadline = time.monotonic() + 20
+    while all(step["attempt"] == 1 for step in get(server, f"/v1/runs/{run_id}")["steps"]):
+        assert time.monotonic() < deadline
+        await asyncio.sleep(0.02)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+
+
+@pytest.mark.parametrize("new_pass", [False, True])
+async def test_a_cancel_while_an_approval_is_on_its_way(
+    server: str, key: str, slow: Slow, new_pass: bool
+) -> None:
+    """The approved call did not run, and the call before it may have, so the user decides again."""
+    ran: list[str] = []
+
+    @continua.tool
+    async def notify(text: str) -> str:
+        ran.append(text)
+        return text
+
+    @continua.tool
+    async def refund() -> str:
+        await notify("start")
+        if ran.count("refund") == 0:
+            ran.append("refund")
+            await asyncio.sleep(60)
+        ran.append("refund")
+        return f"refund {ran.count('refund')}"
+
+    async def again(run_id: str) -> None:
+        decider = Decider(server, run_id, verdict="approve")
+        assert await refund() == "refund 2"
+        assert decider.gate["kind"] == "in_doubt"
+        assert ran == ["start", "refund", "refund"], "the nested write has its result"
+
+    with contextlib.suppress(ConnectionError):
+        async with continua.run("claim", key=key) as run:
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(refund(), 0.5)
+            await approve_and_cancel(server, run.run_id, slow, refund())
+            if new_pass:
+                raise ConnectionError
+            await again(run.run_id)
+    if new_pass:
+        async with continua.run("claim", key=key) as run:
+            await again(run.run_id)
+    steps = get(server, f"/v1/runs/{run.run_id}")["steps"]
+    assert [(step["step_key"], step["status"], step["attempt"]) for step in steps] == [
+        ("refund#1", "completed", 3),
+        ("refund#1 > notify#1", "completed", 1),
+    ]
+
+
+async def test_a_cancelled_wait_for_a_decision_loses_no_write(server: str, key: str) -> None:
+    ran: list[int] = []
+
+    @continua.tool
+    async def charge(amount: int) -> str:
+        ran.append(amount)
+        if len(ran) == 1:
+            await asyncio.sleep(60)
+        return f"paid {len(ran)}"
+
+    with pytest.raises(ConnectionError):
+        async with continua.run("wait", key=key):
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(charge(5), 0.3)
+            raise ConnectionError
+    async with continua.run("wait", key=key) as run:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(charge(5), 0.3)  # nobody decides yet
+        Decider(server, run.run_id, verdict="approve")
+        assert await charge(5) == "paid 2"
+        assert await charge(5) == "paid 3", "a new call, not the result of the one before"
+    assert ran == [5, 5, 5]
+
+
+async def test_a_call_does_not_take_the_decision_on_another_one(server: str, key: str) -> None:
+    ran: list[int] = []
+
+    @continua.tool
+    async def charge(amount: int) -> str:
+        ran.append(amount)
+        if len(ran) == 1:
+            await asyncio.sleep(60)
+        return f"paid {amount}"
+
+    async with continua.run("other", key=key) as run:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(charge(1), 0.3)
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(charge(1), 0.3)  # opens the gate
+        Decider(server, run.run_id, verdict="supply_result", result="paid 1").join()
+        for _ in range(2):
+            with pytest.raises(continua.CallDeniedError, match="Make the earlier call again"):
+                await charge(2)
+        assert await charge(1) == "paid 1"
+        assert await charge(2) == "paid 2"
+    assert ran == [1, 2]
+
+
+def test_a_resume_with_other_arguments_says_so(
+    server: str, key: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    act, done, run_id = in_doubt(key)
+    Decider(server, run_id, verdict="approve")
+    with continua.run("doubt", key=key):
+        assert act(2) == "ran 1", "a step is its name and number"
+        with pytest.raises(continua.CallDeniedError, match="got the recorded outcome of this call"):
+            act(1)  # the call of the step, which ran
+    assert done == [1, 1]
+    assert "act#1 had other arguments than it has now" in caplog.text
+
+
+async def test_the_call_of_a_step_gets_its_decision(server: str, key: str) -> None:
+    ran: list[int] = []
+
+    @continua.tool
+    async def charge(amount: int) -> str:
+        ran.append(amount)
+        if len(ran) == 1:
+            await asyncio.sleep(60)
+        return f"paid {amount}"
+
+    async with continua.run("own", key=key, timeout=5) as run:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(charge(1), 0.3)
+        with pytest.raises(continua.CallDeniedError):
+            await charge(2)
+        Decider(server, run.run_id, verdict="supply_result", result="paid 1")
+        assert [await charge(amount) for amount in (1, 2, 1)] == ["paid 1", "paid 2", "paid 1"]
+    assert ran == [1, 2, 1]
+
+
+@pytest.mark.parametrize("new_pass", [False, True])
+@pytest.mark.parametrize("cancels", [False, True])
+async def test_a_write_in_a_read_that_runs_again(
+    server: str, key: str, new_pass: bool, cancels: bool
+) -> None:
+    ran: list[str] = []
+
+    @continua.tool
+    async def log(text: str) -> str:
+        ran.append(text)
+        return text
+
+    @continua.tool(effect="read")
+    async def look() -> str:
+        ran.append("look")
+        await log("looked")
+        if ran.count("look") == 1:
+            if cancels:
+                await asyncio.sleep(60)
+            raise LookupError("not there yet")
+        return await log("seen")
+
+    async def first() -> None:
+        with pytest.raises((asyncio.TimeoutError, continua.ToolError)):
+            await asyncio.wait_for(look(), 0.5)
+
+    if new_pass:
+        with pytest.raises(ConnectionError):
+            async with continua.run("read", key=key):
+                await first()
+                raise ConnectionError
+    async with continua.run("read", key=key):
+        if not new_pass:
+            await first()
+        assert await look() == "seen"
+    assert ran == ["look", "looked", "look", "seen"]
 
 
 def test_a_read_that_raised_runs_again(server: str, key: str) -> None:

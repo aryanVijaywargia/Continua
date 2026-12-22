@@ -1745,9 +1745,11 @@ paths:
         the caller whose `client_call_id` got `execute` for the step from beginCall or
         claimCall. The step must be `running`, or `in_doubt` because the caller lost its
         attachment. It becomes `abandoned`, which a retry treats as not run: the same call
-        gets a new step, or what an earlier pass left for it. A `consumed` gate becomes
-        `approved` again, and a pending `in_doubt` gate of the step `cancelled`. A repeated
-        request changes nothing and returns the step. A step that the caller completed with
+        gets a new step, or what an earlier pass left for it. A pending `in_doubt` gate of
+        the step becomes `cancelled`. A write with an `attempt` over 1 becomes `in_doubt`
+        instead: this attempt did not run, but an earlier one may have. An approval is used
+        up then, and the next equal call waits on a new gate. A repeated request changes
+        nothing and returns the step. A step that the caller completed with
         `outcome_unknown` went upstream, so it stays `in_doubt` and the request gets
         `409 call_not_held`.
       tags:
@@ -1763,7 +1765,7 @@ paths:
               $ref: '#/components/schemas/CallAbandonRequest'
       responses:
         '200':
-          description: The abandoned step
+          description: The step, `abandoned` or `in_doubt`
           content:
             application/json:
               schema:

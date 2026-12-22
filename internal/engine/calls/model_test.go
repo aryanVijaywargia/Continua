@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
+	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 )
@@ -45,6 +46,10 @@ type modelMode struct {
 	// once lets a pass count each SDK step once, as the Python SDK does: a call that gets a
 	// step which the pass had before does not count.
 	once bool
+	// decide lets a user decide the gates of writes in doubt, and the program wait for that. A
+	// call that does not wait until the decision, or loses the answer of its claim, is made
+	// again.
+	decide bool
 }
 
 // modelItem is one call of the program. id names its effect on the upstream.
@@ -63,6 +68,10 @@ type modelCall struct {
 	seq    int64
 	action calls.Action
 	value  string // the result of the upstream, once it ran
+	// again is true when the call runs a step that may have run before.
+	again bool
+	// claimed is true when it claimed a decision, also when the pass did not get the answer.
+	claimed bool
 	// abandoned and unknown are true after the pass reported that.
 	abandoned, unknown bool
 }
@@ -78,10 +87,16 @@ type model struct {
 	// volatile puts the number of the pass into the arguments of the SDK steps, as a
 	// program does that sends the time.
 	volatile bool
+	// skipped is true after an agent went on without the outcome of a call that it was denied.
+	// Then the numbers of the calls after it are not those of the next pass. Another call with
+	// equal arguments can have got the outcome, so the arguments do not tell either.
+	skipped bool
 	// ran counts the calls that went upstream, and want is how many the program has. The
 	// agent beside it adds its own.
 	ran, want map[string]int
-	made      []*modelCall
+	// upstream has the result of each step that ran, by seq. A user who decides looks it up.
+	upstream map[int64]string
+	made     []*modelCall
 	// lost are the calls whose result did not arrive yet: they ran, and their pass died or
 	// lost the answer. One without a result did not go upstream, which did not arrive either.
 	lost []*modelCall
@@ -102,6 +117,8 @@ type modelPass struct {
 	denied, got map[int64]bool
 	// had are the steps that a call of it had.
 	had map[int64]bool
+	// met are the arguments of the first call of it that met each step in doubt.
+	met map[int64]string
 	// unsure is true after it lost an answer.
 	unsure bool
 	// told counts the calls whose caller knows that they did not run: they were denied, or
@@ -114,7 +131,7 @@ type modelPass struct {
 
 func (m *model) attach(id string, life int) *modelPass {
 	return &modelPass{
-		agent: m.f.attach(m.t, id), life: life, denied: map[int64]bool{}, got: map[int64]bool{}, had: map[int64]bool{},
+		agent: m.f.attach(m.t, id), life: life, denied: map[int64]bool{}, got: map[int64]bool{}, had: map[int64]bool{}, met: map[int64]string{},
 		told: map[string]int{}, wanted: map[string]int{}, done: map[string]int{},
 	}
 }
@@ -169,6 +186,8 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 		{name: "everything", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true},
 		{name: "everything, and each step counts once", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true, once: true},
 		{name: "lost answers, and each step counts once", retries: 3, late: true, restart: true, unknown: true, once: true},
+		{name: "a user decides", retries: 2, restart: true, unknown: true, once: true, decide: true},
+		{name: "a user decides, and everything", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true, once: true, decide: true},
 		{name: "the server sees deaths late", retries: 2, late: true, slow: true, abandon: true, unknown: true},
 		{name: "steps in another order", retries: 1, late: true, restart: true, shuffle: true},
 		{name: "two agents", retries: 1, late: true, restart: true, beside: true},
@@ -185,7 +204,7 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 					run, err := calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
 					require.NoError(t, err)
 					f.run = run
-					m := &model{t: t, f: f, mode: mode, random: rand.New(rand.NewPCG(seed, 455)), ran: map[string]int{}, want: map[string]int{}}
+					m := &model{t: t, f: f, mode: mode, random: rand.New(rand.NewPCG(seed, 455)), ran: map[string]int{}, want: map[string]int{}, upstream: map[int64]string{}}
 					m.logf("seed %d", seed)
 					m.write()
 					for pass, passes := 1, 2+m.random.IntN(5); pass <= passes; pass++ {
@@ -202,15 +221,25 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 func (m *model) write() {
 	// When the order or the agent changes too, only equal arguments tell the steps apart.
 	m.volatile = m.chance(2) && !m.mode.shuffle && !m.mode.beside
+	keys, items := 2, 4
+	if m.mode.decide {
+		keys, items = 1, 2 // equal calls after a decision are what can go wrong
+	}
 	for i := range 1 + m.random.IntN(6) {
-		key := m.random.IntN(2)
+		key := m.random.IntN(keys)
 		item := modelItem{id: fmt.Sprintf("write %d", key), args: fmt.Sprintf(`{"key":%d}`, key)}
 		switch m.random.IntN(5) {
 		case 0:
 			item.id, item.read = fmt.Sprintf("read %d", key), true
 		case 1, 2:
-			// All SDK steps have one name, so only their numbers and arguments differ.
-			item = modelItem{id: fmt.Sprintf("item %d", i), args: fmt.Sprintf(`{"item":%d}`, i), step: "charge"}
+			// All SDK steps have one name, and some have equal arguments too. Not when the
+			// arguments change from pass to pass: then only the numbers tell the steps apart, and
+			// a pass that skips one of two equal steps moves the numbers of the others.
+			n := m.random.IntN(items)
+			if m.volatile {
+				n = i
+			}
+			item = modelItem{id: fmt.Sprintf("item %d", n), args: fmt.Sprintf(`{"item":%d}`, n), step: "charge"}
 		}
 		m.program = append(m.program, item)
 		m.want[item.id]++
@@ -270,13 +299,14 @@ func (m *model) live(id string, number int, last bool) {
 
 func (m *model) runProgram(pass int) {
 	for _, item := range m.program {
+		var action calls.Action
 		if item.step != "" && m.volatile {
 			item.args = strings.TrimSuffix(item.args, "}") + fmt.Sprintf(`,"pass":%d}`, pass)
 		}
 		for range m.mode.retries + 1 {
 			m.arrivals()
-			action, alive := m.call(item)
-			if !alive {
+			var alive bool
+			if action, alive = m.call(item); !alive {
 				m.logf("dies")
 				return
 			}
@@ -284,6 +314,7 @@ func (m *model) runProgram(pass int) {
 				break
 			}
 		}
+		m.skipped = m.skipped || told(action)
 	}
 }
 
@@ -310,15 +341,24 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 	}
 	answer := m.f.begin(m.t, c.Call)
 	c.seq, c.action = answer.Step.Seq, answer.Action
-	if m.mode.once && item.step != "" && m.pass.had[c.seq] {
-		m.pass.occurrence[item.step]--
-	}
-	m.pass.had[c.seq] = true
 	m.made = append(m.made, c)
 	m.logf("%s %s, occurrence %d: %s step %d %s", c.ClientCallID, item.id, c.Occurrence, c.action, c.seq, answer.Reason)
 	if m.chance(3) {
 		again := m.f.begin(m.t, c.Call)
 		m.require(again.Action == c.action && again.Step.Seq == c.seq, "the begin, sent again: %s step %d", again.Action, again.Step.Seq)
+	}
+	if m.mode.decide && c.action == calls.ActionWait {
+		if alive = m.awaitDecision(c, &answer); !alive {
+			return "", false
+		}
+	}
+	if m.mode.once && item.step != "" {
+		// A call that still waits did not get its step.
+		if waits := m.mode.decide && c.action == calls.ActionWait; waits || m.pass.had[c.seq] {
+			m.pass.occurrence[item.step]--
+		} else {
+			m.pass.had[c.seq] = true
+		}
 	}
 	switch c.action {
 	case calls.ActionExecute:
@@ -331,12 +371,26 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 		if m.mode.abandon && m.chance(3) {
 			return m.giveUp(c)
 		}
+		if c.again {
+			m.require(m.upstream[c.seq] == "", "step %d ran before, with the result %s", c.seq, m.upstream[c.seq])
+			// The step runs with the arguments that it had, also when the call has others.
+			if ran := m.itemWith(answer.Value); ran.id != item.id {
+				m.require(m.skipped, "%s runs again with %s", item.id, answer.Value)
+				m.pass.told[item.id]++
+				item, c.item = ran, ran
+			}
+		}
 		m.ran[item.id]++
 		m.logf("%s goes upstream, run %d", item.id, m.ran[item.id])
 		m.require(item.read || m.ran[item.id] <= m.want[item.id], "%s ran too often", item.id)
 		c.value = fmt.Sprintf("%q", fmt.Sprintf("%s, run %d", item.id, m.ran[item.id]))
+		if !item.read {
+			m.upstream[c.seq] = c.value
+		}
 		if answer.Step.Attempt == 1 { // not a read of a dead pass
 			m.pass.count([]string{item.id, item.step}, true, false)
+		} else if c.again {
+			m.pass.count([]string{item.id, item.step}, false, true)
 		}
 		if !m.survives() {
 			m.lost = append(m.lost, c)
@@ -365,11 +419,79 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 	return c.action, true
 }
 
-// giveUp abandons a call that did not go upstream, and makes it again. A caller that lost the
-// answer of the begin asks for it in the background, so the new call can begin first.
-func (m *model) giveUp(c *modelCall) (action calls.Action, alive bool) {
-	if c.item.step != "" || m.chance(2) {
+// awaitDecision does what the Python SDK does with a call that waits on the gate of a write in
+// doubt. The user can take no decision yet, and otherwise looks up whether the write ran. The
+// call can break off before its claim, or while the answer of the claim is on its way: then the
+// SDK asks for that answer with the begin, and gives back what the claim got. In both cases
+// the call still waits as far as the agent knows. alive is false when the pass died.
+func (m *model) awaitDecision(c *modelCall, answer *calls.Answer) (alive bool) {
+	first, met := m.pass.met[c.seq]
+	if !met {
+		m.pass.met[c.seq] = c.item.args
+	}
+	if own := m.itemWith(m.f.gateOf(m.t, answer).Input.Value).id == c.item.id; met && first != c.item.args && !own || m.chance(4) {
+		return true // it is not the call of the gate, or nobody decides
+	}
+	if answer.Gate.Status == journal.GateStatusPending {
+		decision := gates.Decision{Verdict: journal.GateVerdictApprove}
+		if value := m.upstream[c.seq]; value != "" {
+			decision = gates.Decision{Verdict: journal.GateVerdictSupplyResult, Result: json.RawMessage(value)}
+		} else if m.chance(6) {
+			decision.Verdict = journal.GateVerdictReject
+		}
+		m.f.decide(m.t, answer, decision)
+		m.logf("the user decides on step %d: %s", c.seq, decision.Verdict)
+	}
+	if !m.survives() {
+		return false
+	}
+	if m.chance(4) {
+		return true // the call breaks off before its claim
+	}
+	claimed := m.f.claim(m.t, answer, c.Call)
+	m.logf("%s claims step %d: %s %s", c.ClientCallID, c.seq, claimed.Action, claimed.Reason)
+	c.again, c.claimed = claimed.Action == calls.ActionExecute, claimed.Action != calls.ActionDeny
+	if !m.survives() {
+		if c.again && m.mode.late {
+			m.lost = append(m.lost, c)
+		}
+		return false
+	}
+	if claimed.Action == calls.ActionDeny || !m.chance(3) {
+		*answer, c.action = claimed, claimed.Action
+		return true
+	}
+	again := m.f.begin(m.t, c.Call)
+	m.require(again.Action == claimed.Action && again.Step.Seq == c.seq, "the begin after a lost claim: %s step %d", again.Action, again.Step.Seq)
+	if c.again {
 		m.abandon(c)
+		return true
+	}
+	text, undelivered := "the program did not get the answer", true
+	_, err := calls.Complete(context.Background(), m.f.engine, m.f.project, m.f.run.ID, c.seq,
+		&calls.Completion{ClientCallID: c.ClientCallID, Error: &text, OutcomeUnknown: true, Undelivered: &undelivered})
+	m.logf("%s gives the result of step %d back: %v", c.ClientCallID, c.seq, err)
+	m.require(err == nil, "give back step %d: %v", c.seq, err)
+	return true
+}
+
+// itemWith returns the item of the program with these arguments, which can also have the number
+// of a pass.
+func (m *model) itemWith(args json.RawMessage) modelItem {
+	i := slices.IndexFunc(m.program, func(item modelItem) bool {
+		return !item.read && strings.HasPrefix(string(args), strings.TrimSuffix(item.args, "}"))
+	})
+	m.require(i >= 0, "no item has the arguments %s", args)
+	return m.program[i]
+}
+
+// giveUp abandons a call that did not go upstream, and makes it again. A caller that lost the
+// answer of the begin asks for it in the background, so the new call can begin first. The SDK asks
+// for it before the new call.
+func (m *model) giveUp(c *modelCall) (action calls.Action, alive bool) {
+	if c.item.step != "" || m.mode.decide || m.chance(2) {
+		m.abandon(c)
+		delete(m.pass.had, c.seq)
 		// An abandoned call does not count.
 		if c.item.step != "" {
 			m.pass.occurrence[c.item.step]--
@@ -392,7 +514,15 @@ func (m *model) abandon(c *modelCall) {
 	if c.item.read && errors.Is(err, calls.ErrNotHeld) {
 		return // the next pass has the step
 	}
-	m.require(err == nil && step.Status == journal.StepStatusAbandoned, "abandon %s: %s %v", c.ClientCallID, step.Status, err)
+	if m.mode.decide && errors.Is(err, calls.ErrNotHeld) {
+		c.abandoned = true
+		return // another call claimed the decision on the step
+	}
+	want := journal.StepStatusAbandoned
+	if c.again {
+		want = journal.StepStatusInDoubt // an earlier attempt may have run
+	}
+	m.require(err == nil && step.Status == want, "abandon %s: %s %v", c.ClientCallID, step.Status, err)
 	c.abandoned = true
 }
 
@@ -418,8 +548,9 @@ func (m *model) reportUnknown(c *modelCall) {
 // receive checks a result that the pass gets.
 func (m *model) receive(c *modelCall, value string) {
 	if !strings.HasPrefix(value, fmt.Sprintf(`"%s,`, c.item.id)) {
-		diverged := m.f.detail(m.t).Steps[c.seq-1].Diverged
-		m.require(diverged && (m.mode.shuffle || m.mode.beside), "%s got the result %s", c.item.id, value)
+		// A claim does not say with which arguments the call began. The gate shows those of the step.
+		diverged := c.claimed || m.f.detail(m.t).Steps[c.seq-1].Diverged
+		m.require(diverged && (m.mode.shuffle || m.mode.beside || m.skipped), "%s got the result %s", c.item.id, value)
 		m.pass.told[c.item.id]++
 	}
 	m.require(!m.pass.got[c.seq], "the pass got step %d twice", c.seq)
@@ -518,7 +649,7 @@ func (m *model) resend(c *modelCall) {
 	// After a restart of the server, the executor can be back before the start grace ends.
 	// Its call then still runs, and gets the same answer.
 	m.require(answer.Action != calls.ActionExecute || before == journal.StepStatusRunning, "%s was %s and runs again", c.ClientCallID, before)
-	m.require(!told(c.action) || told(answer.Action), "%s was denied, and is now %s", c.ClientCallID, answer.Action)
+	m.require(!told(c.action) || c.claimed || told(answer.Action), "%s was denied, and is now %s", c.ClientCallID, answer.Action)
 }
 
 // told reports whether the agent hears that its call did not run: it was denied, or waits on

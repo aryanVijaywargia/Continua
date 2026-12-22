@@ -109,7 +109,8 @@ func (q *Queries) CountStepsInKeyRange(ctx context.Context, arg CountStepsInKeyR
 
 const countStepsOfName = `-- name: CountStepsOfName :one
 SELECT count(*) AS steps,
-    count(DISTINCT CASE WHEN pass_id = ?1 AND occurrence < ?2 THEN occurrence END) AS numbers
+    count(DISTINCT CASE WHEN pass_id = ?1 AND occurrence < ?2
+        AND status IN ('completed', 'replayed', 'failed') THEN occurrence END) AS numbers
 FROM engine_steps
 WHERE run_id = ?3 AND kind = ?4 AND step_name = ?5
   AND step_key >= ?6 AND step_key < ?7 AND status <> 'abandoned'
@@ -130,8 +131,9 @@ type CountStepsOfNameRow struct {
 	Numbers int64
 }
 
-// The steps with a name that ran or can run, and the numbers below that of the call that the
-// pass has of them. A step whose outcome the pass got is a step of the pass.
+// The steps with a name that ran or can run, and the numbers below that of the call for which the
+// pass has their outcome. A step of the pass without an outcome can be one of a call that the
+// program gave up while an answer was on its way.
 func (q *Queries) CountStepsOfName(ctx context.Context, arg CountStepsOfNameParams) (CountStepsOfNameRow, error) {
 	row := q.queryRow(ctx, q.countStepsOfNameStmt, countStepsOfName,
 		arg.PassID,
@@ -305,10 +307,14 @@ func (q *Queries) GetOldestOutcome(ctx context.Context, arg GetOldestOutcomePara
 }
 
 const getPassCall = `-- name: GetPassCall :one
-SELECT seq FROM engine_pass_calls
-WHERE run_id = ?1 AND pass_id = ?2 AND called = ?3
-  AND began = ?4 AND args_hash = ?5
-ORDER BY seq
+SELECT engine_pass_calls.seq FROM engine_pass_calls
+WHERE engine_pass_calls.run_id = ?1 AND engine_pass_calls.pass_id = ?2
+  AND engine_pass_calls.called = ?3
+  AND engine_pass_calls.began = ?4 AND engine_pass_calls.args_hash = ?5
+  AND (SELECT count(*) FROM engine_steps
+       WHERE engine_steps.run_id = engine_pass_calls.run_id AND engine_steps.seq = engine_pass_calls.seq
+         AND engine_steps.status = 'abandoned') = 0
+ORDER BY engine_pass_calls.seq
 LIMIT 1
 `
 
@@ -320,7 +326,8 @@ type GetPassCallParams struct {
 	ArgsHash string
 }
 
-// The first step of the pass for the call.
+// The first step of the pass for the call. A step that another call waited for can be abandoned
+// later: it did not run, so it was given to nobody.
 func (q *Queries) GetPassCall(ctx context.Context, arg GetPassCallParams) (int64, error) {
 	row := q.queryRow(ctx, q.getPassCallStmt, getPassCall,
 		arg.RunID,
@@ -738,6 +745,7 @@ func (q *Queries) InsertDeniedCall(ctx context.Context, arg InsertDeniedCallPara
 const insertPassCall = `-- name: InsertPassCall :exec
 INSERT INTO engine_pass_calls (run_id, pass_id, called, began, args_hash, seq)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+ON CONFLICT DO NOTHING
 `
 
 type InsertPassCallParams struct {
@@ -749,6 +757,7 @@ type InsertPassCallParams struct {
 	Seq      int64
 }
 
+// Two calls of a pass can wait for the decision on one step, and each keeps it.
 func (q *Queries) InsertPassCall(ctx context.Context, arg InsertPassCallParams) error {
 	_, err := q.exec(ctx, q.insertPassCallStmt, insertPassCall,
 		arg.RunID,
@@ -1394,10 +1403,9 @@ WHERE engine_steps.run_id = ?1
         WHERE engine_denied_calls.run_id = engine_steps.run_id
           AND engine_denied_calls.client_call_id = engine_steps.client_call_id
           AND engine_denied_calls.pass_id = ?2) = 1
-    OR (engine_steps.pass_id <> ?2 OR engine_steps.resumed = 0)
-      AND (SELECT count(*) FROM engine_taken_calls
-           WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
-             AND engine_taken_calls.pass_id = ?2) = 0)
+    OR (SELECT count(*) FROM engine_taken_calls
+        WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+          AND (engine_taken_calls.pass_id = ?2 OR engine_steps.pass_id = ?2)) = 0)
 ORDER BY seq
 `
 
@@ -1408,10 +1416,11 @@ type ListStepsOwedParams struct {
 	ToKey   string
 }
 
-// ListStepsDenied without the steps whose outcome the pass got: it resumed them, or had
-// them before. A pass that began the step itself and was denied for it is owed it too: its
-// agent saw a denial, and the outcome can come from somebody else. So is a pass whose call
-// holds the step and was denied: its agent did not get the answer.
+// ListStepsDenied without the steps that the pass got: a call of it took them over
+// (engine_taken_calls has a row for each time that a step changed hands), or had them before. A
+// pass that began the step itself and was denied for it is owed it too: its agent saw a denial,
+// and the outcome can come from somebody else. So is a pass whose call holds the step and was
+// denied: its agent did not get the answer.
 func (q *Queries) ListStepsOwed(ctx context.Context, arg ListStepsOwedParams) ([]EngineStep, error) {
 	rows, err := q.query(ctx, q.listStepsOwedStmt, listStepsOwed,
 		arg.RunID,
@@ -1489,10 +1498,9 @@ WHERE engine_denied_calls.pass_id = ?1
   AND +engine_steps.step_key < CAST(?3 AS TEXT)
   AND engine_steps.status IN ('running', 'in_doubt', 'completed', 'replayed', 'failed')
   AND (engine_denied_calls.client_call_id = engine_steps.client_call_id
-    OR (engine_steps.pass_id <> ?1 OR engine_steps.resumed = 0)
-      AND (SELECT count(*) FROM engine_taken_calls
-           WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
-             AND engine_taken_calls.pass_id = ?1) = 0)
+    OR (SELECT count(*) FROM engine_taken_calls
+        WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+          AND (engine_taken_calls.pass_id = ?1 OR engine_steps.pass_id = ?1)) = 0)
 ORDER BY 1 DESC
 `
 
