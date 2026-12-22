@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -433,39 +434,39 @@ func TestExtensions(t *testing.T) {
 	assert.True(t, review.LastUsed.IsZero())
 }
 
-// Codex gives each app of the user a server name with two underscores in it, and two ways to
-// write a call. Only the listed names say where the server ends.
-func TestExtensions_ServersWithTwoUnderscores(t *testing.T) {
+// Codex gives each app of the user a server name with two underscores in it, and it has more
+// than one way to write a call. Only the listed names say where the server ends.
+func TestExtensions_AppsOfCodex(t *testing.T) {
 	db := openTestDB(t)
-	server := func(names ...string) (listed []agentlog.Extension) {
-		for _, name := range names {
-			listed = append(listed, agentlog.Extension{Kind: agentlog.MCPServer, Name: name})
-		}
-		return listed
+	one := day(2, "a")
+	for call, tool := range map[string]string{
+		"mcp__codex_apps__boards__list_cards":     "codex_apps__boards list_cards",
+		"mcp__codex_apps__boards_list_tags":       "codex_apps__boards list_tags",
+		"mcp__codex_apps__boards_team__add_card":  "codex_apps__boards_team add_card",
+		"mcp__codex_apps__boards-team__drop-card": "codex_apps__boards_team drop-card",
+		"mcp__codex_apps__other__look":            "codex_apps other__look",
+		"mcp__music-studio__play":                 "music_studio play",
+		"mcp__drafts__save":                       "drafts_ save",
+		"mcp__notes_old__add":                     "notes_old add",
+		"mcp__notes__add":                         "notes add",
+		"mcp__notes":                              "notes ",
+	} {
+		server, name, _ := strings.Cut(tool, " ")
+		listed := []string{"codex_apps", "codex_apps__boards", "codex_apps__boards_team", "music_studio", "drafts_", "notes"}
+		key, got := listedServers{agentlog.Codex: listed}.usedExtension(agentlog.Codex, call, nil)
+		assert.Equal(t, []string{server, name}, []string{key.name, got}, call)
 	}
-	one := day(3, "a").call("mcp__codex_apps__boards__list_cards", agentlog.OK).
-		call("mcp__codex_apps__boards_list_cards", agentlog.OK).
-		call("mcp__codex_apps__boards_team__add_card", agentlog.OK).
-		call("mcp__codex_apps__other__look", agentlog.OK).
-		call("mcp__notes_old__add", agentlog.OK)
-	one.Listed = server("codex_apps__boards", "codex_apps__boards_team", "notes", "codex_apps__mail")
+	one.call("mcp__codex_apps__boards__list_cards", agentlog.OK)
 	// It lists nothing, so the other sessions of the agent say it.
-	two := day(2, "b").call("mcp__codex_apps__boards__list_cards", agentlog.OK)
-	// An older version has one name for all apps.
-	three := day(1, "c").call("mcp__codex_apps__boards__list_cards", agentlog.OK)
-	three.Listed = server("codex_apps")
-	storeAll(t, db, one, two, three)
+	two := day(1, "b").call("mcp__codex_apps__boards__list_cards", agentlog.OK)
+	one.Listed = []agentlog.Extension{{Kind: agentlog.MCPServer, Name: "codex_apps__boards"}}
+	storeAll(t, db, one, two)
 
 	extensions, _, err := db.Extensions(context.Background(), &Filter{})
 	require.NoError(t, err)
-	uses, tools := map[string]int64{}, map[string][]FacetValue{}
-	for i := range extensions {
-		uses[extensions[i].Name], tools[extensions[i].Name] = extensions[i].Uses, extensions[i].Tools
-	}
-	assert.Equal(t, map[string]int64{
-		"codex_apps__boards": 3, "codex_apps__boards_team": 1, "codex_apps": 2, "codex_apps__mail": 0, "notes": 0, "notes_old": 1,
-	}, uses)
-	assert.Equal(t, []FacetValue{{Value: "list_cards", Count: 3}}, tools["codex_apps__boards"])
+	require.Len(t, extensions, 1)
+	assert.Equal(t, []any{"codex_apps__boards", 2, int64(2)}, []any{extensions[0].Name, extensions[0].UsedSessions, extensions[0].Uses})
+	assert.Equal(t, []FacetValue{{Value: "list_cards", Count: 2}}, extensions[0].Tools)
 }
 
 // A skill that the agent says it has in use counts once, and only in a session that shows no

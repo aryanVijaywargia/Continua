@@ -128,20 +128,35 @@ func TestHabits_AnUnusedSkillOfASecondProject(t *testing.T) {
 	assert.True(t, after.Decided())
 }
 
-// An app of Codex that the user works with is no server to switch off.
-func TestHabits_AUsedServerWithTwoUnderscores(t *testing.T) {
-	db := openTestDB(t)
-	histories := make([]*history, 0, unusedSessions)
-	for i := range unusedSessions {
-		h := day(2*i+1, "x")
-		if i == 0 {
-			h.call("mcp__codex_apps__boards__list_cards", agentlog.OK)
+// An MCP server that a call can be from is no server to switch off.
+func TestHabits_NoUsedServerIsUnused(t *testing.T) {
+	const boards, mail = "codex_apps__boards", "codex_apps__mail"
+	for call, want := range map[string][]string{
+		"mcp__codex_apps__boards__list_cards":         {mail, "music_studio"},
+		"mcp__codex_apps__boards_list_cards":          {mail, "music_studio"},
+		"mcp__codex_apps__search":                     {"music_studio"}, // Of one of the apps.
+		"mcp__music-studio__play":                     {"codex_apps", boards, mail},
+		"mcp__codex_apps__boards_enterprise__look_up": {mail, "music_studio"},
+	} {
+		db := openTestDB(t)
+		histories := make([]*history, 0, unusedSessions+1)
+		for i := range unusedSessions + 1 {
+			h := day(2*i+1, "x")
+			for _, name := range []string{"codex_apps", boards, mail, "music_studio"} {
+				h.Listed = append(h.Listed, agentlog.Extension{Kind: agentlog.MCPServer, Name: name})
+			}
+			histories = append(histories, h)
 		}
-		h.Listed = []agentlog.Extension{{Kind: agentlog.MCPServer, Name: "codex_apps__boards"}, {Kind: agentlog.MCPServer, Name: "codex_apps__mail"}}
-		histories = append(histories, h)
+		// A session of an older version, with one name for all apps.
+		histories[0].Listed = histories[0].Listed[:1]
+		histories[0].call(call, agentlog.OK)
+		storeAll(t, db, histories...)
+		unused := []string{}
+		for _, habit := range habitsOf(t, db, HabitUnused) {
+			unused = append(unused, habit.Name)
+		}
+		assert.ElementsMatch(t, want, unused, call)
 	}
-	storeAll(t, db, histories...)
-	assert.Equal(t, "codex_apps__mail", theHabit(t, db, HabitUnused).Name)
 }
 
 // What the user said about a habit stays when its folder becomes a part of a project.

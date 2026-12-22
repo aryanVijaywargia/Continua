@@ -424,9 +424,14 @@ func (db *DB) extensionUses(
 		if s == nil {
 			continue
 		}
-		key, _ := servers.usedExtension(s, uses[i].Name, uses[i].Skill)
+		key, _ := servers.usedExtension(s.Agent, uses[i].Name, uses[i].Skill)
 		at := placeOf(s, key)
 		used[at.extensionOf] = true
+		if at.kind == agentlog.MCPServer {
+			for _, server := range servers.maybeUsed(s.Agent, uses[i].Name) {
+				used[extensionOf{s.Agent, extensionKey{agentlog.MCPServer, server}}] = true
+			}
+		}
 		times[at] += int(uses[i].Uses)
 		calls[at] = append(calls[at], &run{session: s, at: timeOf(uses[i].LastAt)})
 	}
@@ -441,7 +446,7 @@ func (db *DB) extensionUses(
 		if s == nil {
 			continue
 		}
-		key, _ := servers.usedExtension(s, row.Name, row.Skill)
+		key, _ := servers.usedExtension(s.Agent, row.Name, row.Skill)
 		at := placeOf(s, key)
 		cases[at] = append(cases[at], &run{
 			session: s, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), mark: agentlog.Failed,
