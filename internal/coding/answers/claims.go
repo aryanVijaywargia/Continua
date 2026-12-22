@@ -230,6 +230,22 @@ func (c *Claim) rank() int {
 	}
 }
 
+// Concerns reports whether the claim came from what a command line does.
+func (c *Claim) Concerns(line *shell.Line) bool {
+	if c.finding != nil {
+		return c.finding.Concerns(line)
+	}
+	return c.habit.Concerns(line)
+}
+
+// Since says what came after the user applied a change, or is nil.
+func (c *Claim) Since() *coding.SinceChange {
+	if c.finding == nil {
+		return nil
+	}
+	return c.finding.Since
+}
+
 func ofFinding(f *coding.Finding) Claim {
 	c := Claim{
 		ID: idPrefix + f.ID, Kind: string(f.Kind), Agent: f.Agent, Repository: f.Repository,

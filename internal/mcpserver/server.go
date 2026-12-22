@@ -38,8 +38,10 @@ type Source struct {
 // Options configure a server.
 type Options struct {
 	// Open returns the source of one tool call, and closeSource, which the server runs
-	// after the call.
+	// after the call. Without it, the server has no tool about traces.
 	Open func(ctx context.Context) (source Source, closeSource func() error, err error)
+	// Coding adds the tools about the sessions of coding agents, when it is set.
+	Coding *Coding
 	// ConsoleURL is the address of the Continua console, such as http://localhost:8080.
 	// The links of the results start with it.
 	ConsoleURL string
@@ -70,8 +72,8 @@ type server struct {
 	redactor *redact.Redactor
 }
 
-// New returns an MCP server for one client with every read-only tool of tools.Registry
-// and the prompt debug_trace.
+// New returns an MCP server for one client: with Open, every read-only tool of tools.Registry and
+// the prompt debug_trace, and with Coding, the tools and prompts about coding agents.
 func New(opts *Options) (*mcp.Server, error) {
 	s := &server{Options: *opts, redactor: redact.New()}
 	m := mcp.NewServer(&mcp.Implementation{Name: "continua", Title: "Continua", Version: opts.Version}, &mcp.ServerOptions{
@@ -80,6 +82,15 @@ func New(opts *Options) (*mcp.Server, error) {
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}, Prompts: &mcp.PromptCapabilities{}},
 	})
 	m.AddReceivingMiddleware(recoverPanics)
+	if opts.Coding != nil {
+		s.addCodingTools(m)
+		for i := range codingPrompts {
+			m.AddPrompt(&codingPrompts[i].Prompt, codingPrompts[i].get)
+		}
+	}
+	if opts.Open == nil {
+		return m, nil
+	}
 	for i := range tools.Registry {
 		tool := &tools.Registry[i]
 		if !tool.ReadOnly {

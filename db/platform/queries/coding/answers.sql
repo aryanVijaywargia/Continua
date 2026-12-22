@@ -70,3 +70,70 @@ ORDER BY sources.session, requests.started_at;
 
 -- name: ListSkippedLines :many
 SELECT session, CAST(sum(skipped_lines) AS INTEGER) AS lines FROM sources WHERE skipped_lines > 0 GROUP BY session;
+
+-- name: ListRunsOfProgram :many
+-- The runs of a program with its subcommand, without inherited ones, the newest first.
+SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.request, steps.started_at,
+       CAST(coalesce(steps.mark, '') AS TEXT) AS mark,
+       commands.command, commands.normalized, commands.evidence, commands.error_class,
+       commands.check_tool, commands.check_verdict, commands.feeds_pipe
+FROM commands
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
+JOIN sources ON sources.id = commands.source
+WHERE commands.program = sqlc.arg(program) AND coalesce(commands.subcommand, '') = CAST(sqlc.arg(subcommand) AS TEXT)
+  AND messages.counted_in IS NULL
+ORDER BY steps.started_at DESC, steps.source, steps.seq DESC;
+
+-- name: SessionOfSource :one
+SELECT sessions.public_id, sources.subagent_id FROM sources JOIN sessions ON sessions.id = sources.session WHERE sources.id = ?;
+
+-- name: HasSharedSessions :one
+-- Whether sessions of two projects have the same messages, or can have them.
+SELECT CAST(count(DISTINCT coalesce(repositories.project, repositories.id, '')) > 1 AS INTEGER)
+FROM sessions
+LEFT JOIN repositories ON repositories.id = sessions.repository
+WHERE sessions.shares_messages = 1;
+
+-- name: SearchWords :many
+-- The texts of these sessions that have at least one of six words, in lower case; NULL is no word.
+-- Bit n of has is 1 when the text has word n + 1. The input of a tool is JSON and has a word with a
+-- quote or a backslash only in its escaped form, which is NULL when that is equal. An inherited text
+-- counts in the session that owns it.
+SELECT sources.session, hits.source, hits.role, hits.n, hits.at,
+       coalesce(steps.name, '') AS name, coalesce(steps.kind, '') AS kind, sources.subagent_id, CAST(hits.has AS INTEGER) AS has
+FROM (
+    SELECT source, role, n, at,
+         1 * (coalesce(instr(lower(texts.text), sqlc.narg(word1)), 0) > 0
+               OR (CAST(sqlc.narg(escaped1) AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), sqlc.narg(escaped1)) > 0))
+         + 2 * (coalesce(instr(lower(texts.text), sqlc.narg(word2)), 0) > 0
+               OR (CAST(sqlc.narg(escaped2) AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), sqlc.narg(escaped2)) > 0))
+         + 4 * (coalesce(instr(lower(texts.text), sqlc.narg(word3)), 0) > 0
+               OR (CAST(sqlc.narg(escaped3) AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), sqlc.narg(escaped3)) > 0))
+         + 8 * (coalesce(instr(lower(texts.text), sqlc.narg(word4)), 0) > 0
+               OR (CAST(sqlc.narg(escaped4) AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), sqlc.narg(escaped4)) > 0))
+         + 16 * (coalesce(instr(lower(texts.text), sqlc.narg(word5)), 0) > 0
+               OR (CAST(sqlc.narg(escaped5) AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), sqlc.narg(escaped5)) > 0))
+         + 32 * (coalesce(instr(lower(texts.text), sqlc.narg(word6)), 0) > 0
+               OR (CAST(sqlc.narg(escaped6) AS TEXT) IS NOT NULL AND role = 'input' AND instr(lower(texts.text), sqlc.narg(escaped6)) > 0)) AS has
+    FROM texts WHERE role IN ('title', 'prompt', 'input', 'output') AND state = 'stored'
+) AS hits
+JOIN sources ON sources.id = hits.source
+LEFT JOIN requests ON hits.role = 'prompt' AND requests.source = hits.source AND requests.number = hits.n
+LEFT JOIN steps ON hits.role IN ('input', 'output') AND steps.source = hits.source AND steps.seq = hits.n
+LEFT JOIN messages ON messages.id = coalesce(requests.message, steps.message)
+WHERE hits.has > 0 AND (hits.role = 'title' OR messages.id IS NOT NULL) AND messages.counted_in IS NULL
+  AND (hits.role <> 'prompt' OR sources.subagent_id = '')
+  AND sources.session IN (sqlc.slice(sessions))
+ORDER BY hits.at DESC, hits.source, hits.n;
+
+-- name: ListRefusedCommands :many
+-- What the user, a rule, a hook or the system did not let an agent run, also in a session that runs.
+SELECT sources.session, CAST(commands.command AS TEXT) AS command
+FROM commands
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN sources ON sources.id = commands.source
+WHERE commands.command IS NOT NULL AND (steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission');
+
+-- name: HasTextBefore :one
+SELECT EXISTS (SELECT 1 FROM texts WHERE state = 'stored' AND at < CAST(sqlc.arg(before) AS INTEGER));

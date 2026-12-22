@@ -9,7 +9,7 @@ This is an unreleased preview. It can change or go away, and it is off unless yo
 `CONTINUA_AI_PREVIEW=1`.
 </Warning>
 
-Continua can serve its traces over the [Model Context Protocol](https://modelcontextprotocol.io)
+Continua can serve its traces, and the past sessions of your coding agents, over the [Model Context Protocol](https://modelcontextprotocol.io)
 (MCP). A coding agent can then find a failed run, read its spans and events, and work on the
 code that caused it. The tools only read, and they read one project.
 
@@ -21,6 +21,36 @@ There are two ways to connect:
 | Needs a running server | No | Yes |
 | Project | `--project` | `project_id` or `X-Continua-Project` |
 | Use it when | The agent runs on the machine that has the data | Continua runs on another machine |
+
+## Past sessions of your coding agents
+
+`continua mcp serve --tools coding` serves another set of tools: they answer from the past
+sessions of Claude Code and Codex on your machine, not from traces. An agent can ask how a
+command went before, what goes wrong in this project, which skills nobody uses, and where a
+problem was solved.
+
+```bash
+claude mcp add --scope user --transport stdio continua -- continua mcp serve --tools coding
+```
+
+First let Continua read the sessions, on the page **Agents** of the console. The tools need no
+`CONTINUA_AI_PREVIEW`, work while the server runs and while it does not, and change nothing. When a command was refused
+before, they tell the agent to ask you, and not what else would work. They
+answer about the project of the folder in which the agent works. About your other projects they
+give only numbers, models, and the skills and servers that this project has too. When a session went on in the folder of another
+project, they leave out what both have. With
+`CONTINUA_AI_DISABLED=1`, or with `DATABASE_URL`, they do not start.
+
+| Tool | What it answers |
+| --- | --- |
+| `coding_check_command` | How a command went before, and what worked instead |
+| `coding_overview` | What the agents did, what went wrong, and what it cost |
+| `coding_suggestions` | Changes that make the setup better, each with its proof |
+| `coding_extensions` | Which skills and MCP servers are used, and which fail |
+| `coding_search` | Past sessions by words |
+| `coding_open` | The proof behind an answer |
+
+The prompts `what_went_wrong`, `save_tokens` and `test_skills` start a check-up.
 
 ## Run it on your machine
 
@@ -71,7 +101,7 @@ the `default` project.
 | Flag | Default | Purpose |
 | --- | --- | --- |
 | `--project` | `default` | The name of the project to read. It must exist |
-| `--no-payloads` | off | Never return or search the text of prompts, outputs, metadata and events |
+| `--no-payloads` | off | Never return or search the text of prompts, outputs, metadata and events. Only for the tools about traces: `--tools coding` and `--tools all` refuse it |
 | `--console-url` | From `HOST` and `PORT`: `http://127.0.0.1:8080` | The address that the links in the results start with. Set it when your server uses another address or port. It takes no query and no fragment |
 
 If you set `CONTINUA_HOME` or `DATABASE_URL` for the server, set the same value in the

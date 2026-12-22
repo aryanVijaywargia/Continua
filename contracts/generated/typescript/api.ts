@@ -6232,7 +6232,10 @@ export interface components {
             with_problems: number;
             /**
              * Format: int64
-             * @description How long the main agents worked, as the `length_ms` of a session
+             * @description How long the main agents worked, as the `length_ms` of a session. Sessions at the
+             *     same time all count, so a day can have more than 24 hours: these are hours of
+             *     agents, not of the user.
+             *
              */
             active_ms: number;
             tokens: components["schemas"]["CodingTokens"];
