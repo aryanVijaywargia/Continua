@@ -433,6 +433,7 @@ class SessionBuilder {
         name: this.repository.name,
         path: this.repository.path,
       },
+      machine: { id: 'this-machine', name: 'studio' },
       branch: this.plan.branch,
       started_at: requests[0].started_at,
       last_activity_at: iso(end),

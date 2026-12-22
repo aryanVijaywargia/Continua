@@ -10,35 +10,6 @@ import (
 	"strings"
 )
 
-const changedBetween = `-- name: ChangedBetween :one
-SELECT EXISTS (
-    SELECT 1
-    FROM sources
-    JOIN steps ON steps.source = sources.id
-    LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
-    WHERE sources.session = ?1 AND steps.kind = 'TOOL' AND steps.mark = 'ok'
-      AND steps.started_at >= ?2 AND steps.started_at <= ?3
-      AND CASE
-              WHEN steps.is_command = 1 THEN coalesce(commands.reads_only, 0) = 0 AND commands.check_tool IS NULL
-              ELSE steps.name IN ('Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'apply_patch') OR steps.name LIKE 'mcp%'
-          END)
-`
-
-type ChangedBetweenParams struct {
-	Session int64
-	After   int64
-	Before  int64
-}
-
-// Whether something that worked between these two moments can have changed a file. A command
-// that is no check and does more than read can, and so can a tool of an MCP server.
-func (q *Queries) ChangedBetween(ctx context.Context, arg ChangedBetweenParams) (int64, error) {
-	row := q.queryRow(ctx, q.changedBetweenStmt, changedBetween, arg.Session, arg.After, arg.Before)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const continuedFrom = `-- name: ContinuedFrom :one
 SELECT owner.session FROM messages
 JOIN sources ON sources.id = messages.source
@@ -98,8 +69,10 @@ SELECT sessions.failed_again, commands.source, commands.seq
 FROM sessions
 JOIN sources ON sources.session = sessions.id
 JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
 WHERE sessions.id = ? AND commands.source = sessions.failed_again_source AND commands.seq = sessions.failed_again_seq
-  AND commands.command IS NULL
+  AND commands.command IS NULL AND messages.counted_in IS NULL
 `
 
 type FailedAgainWithoutTextRow struct {
@@ -185,7 +158,17 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 }
 
 const lastCheck = `-- name: LastCheck :one
-SELECT steps.source, steps.seq, commands.check_verdict
+SELECT steps.source, steps.seq, commands.check_verdict,
+       CAST(EXISTS (
+           SELECT 1
+           FROM sources AS files
+           JOIN steps AS later ON later.source = files.id
+           JOIN commands AS again ON again.source = later.source AND again.seq = later.seq
+           WHERE files.session = sources.session AND later.mark IN ('no_result', 'interrupted')
+             AND later.started_at >= steps.started_at
+             AND (again.program IS NULL OR commands.program IS NULL
+                  OR again.program = commands.program AND coalesce(again.subcommand, '') = coalesce(commands.subcommand, ''))
+       ) AS INTEGER) AS without_result
 FROM sources
 JOIN commands ON commands.source = sources.id
 JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
@@ -196,16 +179,70 @@ LIMIT 1
 `
 
 type LastCheckRow struct {
-	Source       int64
-	Seq          int64
-	CheckVerdict *string
+	Source        int64
+	Seq           int64
+	CheckVerdict  *string
+	WithoutResult int64
 }
 
+// without_result is 1 when a later run of the same command has no known result, so that nobody
+// knows how the last check ended.
 func (q *Queries) LastCheck(ctx context.Context, session int64) (LastCheckRow, error) {
 	row := q.queryRow(ctx, q.lastCheckStmt, lastCheck, session)
 	var i LastCheckRow
-	err := row.Scan(&i.Source, &i.Seq, &i.CheckVerdict)
+	err := row.Scan(
+		&i.Source,
+		&i.Seq,
+		&i.CheckVerdict,
+		&i.WithoutResult,
+	)
 	return i, err
+}
+
+const listChanges = `-- name: ListChanges :many
+SELECT steps.name, steps.started_at, CAST(coalesce(steps.ended_at, steps.started_at) AS INTEGER) AS ended_at, commands.command
+FROM sources
+JOIN steps ON steps.source = sources.id
+LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+WHERE sources.session = ? AND steps.kind = 'TOOL' AND coalesce(steps.mark, '') NOT IN ('denied', 'hook_blocked')
+  AND CASE WHEN steps.is_command = 1 THEN coalesce(commands.reads_only, 0) = 0 ELSE coalesce(steps.mark, '') <> 'error' END
+`
+
+type ListChangesRow struct {
+	Name      string
+	StartedAt int64
+	EndedAt   int64
+	Command   *string
+}
+
+// The calls of a session that ran and can have changed a file. A command that failed can have
+// done so before. internal/coding takes out the tools that change none.
+func (q *Queries) ListChanges(ctx context.Context, session int64) ([]ListChangesRow, error) {
+	rows, err := q.query(ctx, q.listChangesStmt, listChanges, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChangesRow{}
+	for rows.Next() {
+		var i ListChangesRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.Command,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listFailedOften = `-- name: ListFailedOften :many
@@ -259,7 +296,8 @@ const listRunsOfCommand = `-- name: ListRunsOfCommand :many
 SELECT steps.seq, steps.started_at, steps.mark
 FROM steps
 JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
-WHERE steps.source = ? AND steps.request = ? AND commands.command = ?
+JOIN messages ON messages.id = steps.message
+WHERE steps.source = ? AND steps.request = ? AND commands.command = ? AND messages.counted_in IS NULL
 ORDER BY steps.seq
 `
 

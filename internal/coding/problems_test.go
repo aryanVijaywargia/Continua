@@ -56,6 +56,9 @@ func TestSession_EndedFailing(t *testing.T) {
 		{"the last check failed", begin().check("passed").check("failed").answer(1), 3},
 		{"a later one passed", begin().check("failed").check("passed"), 0},
 		{"nobody knows how a later one ended", begin().check("failed").check("unknown"), 0},
+		{"a later one has no result", begin().check("failed").command(&agentlog.Command{Text: "make test"}, agentlog.NoResult, time.Second), 0},
+		{"a later one was stopped", begin().check("failed").command(&agentlog.Command{Text: "make test | tail"}, agentlog.Interrupted, time.Second), 0},
+		{"another command was stopped", begin().check("failed").command(&agentlog.Command{Text: "npm start"}, agentlog.Interrupted, time.Second), 2},
 		{"a command that is no check", begin().fails("cat gone"), 0},
 		{"still at work", newHistory("/home/dev/shop", time.Now().Add(-time.Minute)).prompt("Fix it").answer(1).check("failed"), 0},
 	} {
@@ -89,6 +92,12 @@ func TestSession_FailedAgain(t *testing.T) {
 		{"an edit between", begin().fails(command).fails(command).call("Edit", agentlog.OK).fails(command), 0, 0},
 		{"an edit that failed", begin().fails(command).fails(command).call("Edit", agentlog.Failed).fails(command), 3, 2},
 		{"a command that can change files", begin().fails(command).fails(command).runs("npm install", false).fails(command), 0, 0},
+		{"a command that failed after it changed a file", begin().fails(command).fails(command).fails("sed -i s/a/b/ a.js && npm test").fails(command), 0, 0},
+		{"a linter that can repair", begin().fails(command).fails(command).
+			command(&agentlog.Command{Text: "eslint --fix .", CheckTool: "eslint", CheckVerdict: "passed"}, agentlog.OK, time.Second).fails(command), 0, 0},
+		{"an edit that was refused", begin().fails(command).fails(command).call("Edit", agentlog.Denied).fails(command), 3, 2},
+		{"a patch without a result", begin().fails(command).fails(command).call("apply_patch", agentlog.NoResult).fails(command), 0, 0},
+		{"a tool that nobody knows", begin().fails(command).fails(command).call("write_stdin", agentlog.OK).fails(command), 0, 0},
 		{"a tool of an MCP server", begin().fails(command).fails(command).call("mcp__files__write", agentlog.OK).fails(command), 0, 0},
 		{"a success between", begin().fails(command).fails(command).runs(command, false).fails(command), 0, 0},
 		{"a new prompt between", begin().fails(command).fails(command).prompt("Again").answer(1).fails(command), 0, 0},
@@ -109,6 +118,25 @@ func TestSession_FailedAgain(t *testing.T) {
 			assert.Equal(t, tt.seq, again.Step.Seq)
 		})
 	}
+}
+
+// The failures of the session that this one continues are those of the other one.
+func TestSession_FailedAgainWithCopies(t *testing.T) {
+	db := openTestDB(t)
+	first := newHistory("/home/dev/shop", start).prompt("Start it").answer(1).fails("npm start").fails("npm start").answer(1)
+	store(t, db, mainFile("a"), &first.Batch)
+	second := newHistory("/home/dev/shop", start).prompt("Start it").answer(1).fails("npm start").fails("npm start").answer(1).
+		answer(1).fails("npm start").fails("npm start")
+	store(t, db, mainFile("b"), &second.Batch)
+	_, again := problemsOf(t, db, "b")
+	assert.Nil(t, again, "only two are its own")
+
+	second.answer(1).fails("npm start")
+	store(t, db, mainFile("b"), &second.Batch)
+	_, again = problemsOf(t, db, "b")
+	require.NotNil(t, again)
+	assert.Equal(t, 3, again.Count)
+	assert.Equal(t, int64(6), again.Step.Seq, "the first of its own")
 }
 
 // A file from before this version gets both problems when it is opened, and keeps them when

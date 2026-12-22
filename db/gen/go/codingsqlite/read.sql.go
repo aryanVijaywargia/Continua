@@ -102,8 +102,61 @@ func (q *Queries) GetSourceID(ctx context.Context, arg GetSourceIDParams) (GetSo
 	return i, err
 }
 
+const listActiveSessions = `-- name: ListActiveSessions :many
+SELECT DISTINCT sources.session FROM sources
+WHERE EXISTS (
+    SELECT 1 FROM steps JOIN messages ON messages.id = steps.message
+    WHERE steps.source = sources.id AND messages.counted_in IS NULL
+      AND steps.started_at >= CAST(?1 AS INTEGER) AND steps.started_at < CAST(?2 AS INTEGER))
+  AND sources.session IN (/*SLICE:sessions*/?)
+`
+
+type ListActiveSessionsParams struct {
+	Since    int64
+	Before   int64
+	Sessions []int64
+}
+
+// Which of these sessions have a step that started from one time on and before another one. The
+// slice is the last argument: sqlc numbers the others, and the slice takes more numbers.
+func (q *Queries) ListActiveSessions(ctx context.Context, arg ListActiveSessionsParams) ([]int64, error) {
+	query := listActiveSessions
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Since)
+	queryParams = append(queryParams, arg.Before)
+	if len(arg.Sessions) > 0 {
+		for _, v := range arg.Sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(arg.Sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var session int64
+		if err := rows.Scan(&session); err != nil {
+			return nil, err
+		}
+		items = append(items, session)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listExtensionUses = `-- name: ListExtensionUses :many
 SELECT sources.session, steps.name, steps.skill, count(*) AS uses,
+       count(CASE WHEN steps.mark = 'error' THEN 1 END) AS failed,
        CAST(max(steps.started_at) AS INTEGER) AS last_at,
        CAST(coalesce((
            SELECT answer.name FROM steps AS answer
@@ -113,21 +166,28 @@ FROM steps
 JOIN sources ON sources.id = steps.source
 JOIN messages ON messages.id = steps.message
 WHERE messages.counted_in IS NULL AND (steps.skill IS NOT NULL OR substr(steps.name, 1, 5) = 'mcp__')
+  AND steps.started_at >= CAST(?1 AS INTEGER) AND steps.started_at < CAST(?2 AS INTEGER)
 GROUP BY sources.session, steps.name, steps.skill, model
 `
+
+type ListExtensionUsesParams struct {
+	Since  int64
+	Before int64
+}
 
 type ListExtensionUsesRow struct {
 	Session int64
 	Name    string
 	Skill   *string
 	Uses    int64
+	Failed  int64
 	LastAt  int64
 	Model   string
 }
 
 // The calls of skills and MCP servers, with the model of the answer that made them.
-func (q *Queries) ListExtensionUses(ctx context.Context) ([]ListExtensionUsesRow, error) {
-	rows, err := q.query(ctx, q.listExtensionUsesStmt, listExtensionUses)
+func (q *Queries) ListExtensionUses(ctx context.Context, arg ListExtensionUsesParams) ([]ListExtensionUsesRow, error) {
+	rows, err := q.query(ctx, q.listExtensionUsesStmt, listExtensionUses, arg.Since, arg.Before)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +200,7 @@ func (q *Queries) ListExtensionUses(ctx context.Context) ([]ListExtensionUsesRow
 			&i.Name,
 			&i.Skill,
 			&i.Uses,
+			&i.Failed,
 			&i.LastAt,
 			&i.Model,
 		); err != nil {
@@ -414,11 +475,12 @@ func (q *Queries) ListRequests(ctx context.Context, source int64) ([]ListRequest
 }
 
 const listSessionRows = `-- name: ListSessionRows :many
-SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessions.file_name, sessions.repository, sessions.agent_version, sessions.first_unshared_at, sessions.last_message_at, sessions.shares_messages, sessions.started_at, sessions.last_activity_at, sessions.length_us, sessions.longest_command_us, sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens, sessions.request_count, sessions.step_count, sessions.unmarked_failures, sessions.blocked_calls, sessions.compactions, sessions.subagent_output_tokens, sessions.continued_from, sessions.inherited_steps, sessions.follows_key, sessions.cost_nanos, sessions.unpriced_answers, sessions.failed_check_source, sessions.failed_check_seq, sessions.failed_again, sessions.failed_again_source, sessions.failed_again_seq,
+SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessions.file_name, sessions.repository, sessions.agent_version, sessions.first_unshared_at, sessions.last_message_at, sessions.shares_messages, sessions.started_at, sessions.last_activity_at, sessions.length_us, sessions.longest_command_us, sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens, sessions.request_count, sessions.step_count, sessions.unmarked_failures, sessions.blocked_calls, sessions.compactions, sessions.subagent_output_tokens, sessions.continued_from, sessions.inherited_steps, sessions.follows_key, sessions.machine, sessions.cost_nanos, sessions.unpriced_answers, sessions.failed_check_source, sessions.failed_check_seq, sessions.failed_again, sessions.failed_again_source, sessions.failed_again_seq,
        main.missing AS main_missing,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
-       repositories.name AS repository_name,
-       repositories.path AS repository_path,
+       project.id AS project_id, project.name AS project_name, project.path AS project_path,
+       repositories.name AS folder_name, repositories.path AS folder_path,
+       machines.name AS machine_name,
        CAST(coalesce(title.text, (
            SELECT substr(texts.text, 1, 2000) FROM requests
            JOIN messages ON messages.id = requests.message
@@ -429,6 +491,8 @@ SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessi
 FROM sessions
 LEFT JOIN sources AS main ON main.session = sessions.id AND main.subagent_id = ''
 LEFT JOIN repositories ON repositories.id = sessions.repository
+LEFT JOIN repositories AS project ON project.id = repositories.project
+LEFT JOIN machines ON machines.id = sessions.machine
 LEFT JOIN texts AS title ON title.source = main.id AND title.role = 'title' AND title.n = 0
 LEFT JOIN texts AS branch ON branch.source = main.id AND branch.role = 'branch' AND branch.n = 0
 WHERE sessions.last_activity_at IS NOT NULL
@@ -436,13 +500,17 @@ ORDER BY sessions.last_activity_at DESC, sessions.public_id
 `
 
 type ListSessionRowsRow struct {
-	Session        Session
-	MainMissing    *int64
-	Subagents      int64
-	RepositoryName *string
-	RepositoryPath *string
-	Title          string
-	Branch         *string
+	Session     Session
+	MainMissing *int64
+	Subagents   int64
+	ProjectID   *string
+	ProjectName *string
+	ProjectPath *string
+	FolderName  *string
+	FolderPath  *string
+	MachineName *string
+	Title       string
+	Branch      *string
 }
 
 // Every session, because the filters count the values of all of them. The title is the one
@@ -484,6 +552,7 @@ func (q *Queries) ListSessionRows(ctx context.Context) ([]ListSessionRowsRow, er
 			&i.Session.ContinuedFrom,
 			&i.Session.InheritedSteps,
 			&i.Session.FollowsKey,
+			&i.Session.Machine,
 			&i.Session.CostNanos,
 			&i.Session.UnpricedAnswers,
 			&i.Session.FailedCheckSource,
@@ -493,8 +562,12 @@ func (q *Queries) ListSessionRows(ctx context.Context) ([]ListSessionRowsRow, er
 			&i.Session.FailedAgainSeq,
 			&i.MainMissing,
 			&i.Subagents,
-			&i.RepositoryName,
-			&i.RepositoryPath,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.ProjectPath,
+			&i.FolderName,
+			&i.FolderPath,
+			&i.MachineName,
 			&i.Title,
 			&i.Branch,
 		); err != nil {

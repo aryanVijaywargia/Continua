@@ -240,6 +240,9 @@ class SampleApi implements CodingApi {
             label: repository.name,
           }))
         ),
+        machines: count(
+          matching('machine').map(({ machine }) => ({ value: machine.id, label: machine.name }))
+        ),
         facts: FACT_KINDS.flatMap((kind): CodingFacetValue[] => {
           const total = matching('fact').filter((session) => hasFact(session, kind)).length;
           return total > 0 ? [{ value: kind, count: total }] : [];
@@ -666,6 +669,7 @@ function matches(session: CodingSession, query: CodingSessionsQuery): boolean {
   return (
     (!query.agent || query.agent.includes(session.agent)) &&
     (!query.project || query.project.includes(session.repository.id)) &&
+    (!query.machine || query.machine.includes(session.machine.id)) &&
     (!query.fact || hasFact(session, query.fact)) &&
     (!query.problem || problemOf(session) !== undefined) &&
     (!query.from || session.last_activity_at >= query.from) &&

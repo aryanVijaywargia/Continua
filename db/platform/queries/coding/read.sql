@@ -4,8 +4,9 @@
 SELECT sqlc.embed(sessions),
        main.missing AS main_missing,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
-       repositories.name AS repository_name,
-       repositories.path AS repository_path,
+       project.id AS project_id, project.name AS project_name, project.path AS project_path,
+       repositories.name AS folder_name, repositories.path AS folder_path,
+       machines.name AS machine_name,
        CAST(coalesce(title.text, (
            SELECT substr(texts.text, 1, 2000) FROM requests
            JOIN messages ON messages.id = requests.message
@@ -16,10 +17,22 @@ SELECT sqlc.embed(sessions),
 FROM sessions
 LEFT JOIN sources AS main ON main.session = sessions.id AND main.subagent_id = ''
 LEFT JOIN repositories ON repositories.id = sessions.repository
+LEFT JOIN repositories AS project ON project.id = repositories.project
+LEFT JOIN machines ON machines.id = sessions.machine
 LEFT JOIN texts AS title ON title.source = main.id AND title.role = 'title' AND title.n = 0
 LEFT JOIN texts AS branch ON branch.source = main.id AND branch.role = 'branch' AND branch.n = 0
 WHERE sessions.last_activity_at IS NOT NULL
 ORDER BY sessions.last_activity_at DESC, sessions.public_id;
+
+-- name: ListActiveSessions :many
+-- Which of these sessions have a step that started from one time on and before another one. The
+-- slice is the last argument: sqlc numbers the others, and the slice takes more numbers.
+SELECT DISTINCT sources.session FROM sources
+WHERE EXISTS (
+    SELECT 1 FROM steps JOIN messages ON messages.id = steps.message
+    WHERE steps.source = sources.id AND messages.counted_in IS NULL
+      AND steps.started_at >= CAST(sqlc.arg(since) AS INTEGER) AND steps.started_at < CAST(sqlc.arg(before) AS INTEGER))
+  AND sources.session IN (sqlc.slice(sessions));
 
 -- name: ListModels :many
 SELECT DISTINCT sources.session, steps.name FROM sources
@@ -150,6 +163,7 @@ JOIN sources ON sources.id = listed_extensions.source;
 -- name: ListExtensionUses :many
 -- The calls of skills and MCP servers, with the model of the answer that made them.
 SELECT sources.session, steps.name, steps.skill, count(*) AS uses,
+       count(CASE WHEN steps.mark = 'error' THEN 1 END) AS failed,
        CAST(max(steps.started_at) AS INTEGER) AS last_at,
        CAST(coalesce((
            SELECT answer.name FROM steps AS answer
@@ -159,6 +173,7 @@ FROM steps
 JOIN sources ON sources.id = steps.source
 JOIN messages ON messages.id = steps.message
 WHERE messages.counted_in IS NULL AND (steps.skill IS NOT NULL OR substr(steps.name, 1, 5) = 'mcp__')
+  AND steps.started_at >= CAST(sqlc.arg(since) AS INTEGER) AND steps.started_at < CAST(sqlc.arg(before) AS INTEGER)
 GROUP BY sources.session, steps.name, steps.skill, model;
 
 -- name: ListInvokedSkills :many

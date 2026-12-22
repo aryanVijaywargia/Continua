@@ -564,7 +564,7 @@ func TestImporter_ASkillOfAPlugin(t *testing.T) {
 			importOnce(t, im)
 			appendTo(t, path, strings.Join(lines[stop:], "\n"))
 			importOnce(t, im)
-			extensions, _, err := db.Extensions(context.Background(), "", "")
+			extensions, _, err := db.Extensions(context.Background(), &Filter{})
 			require.NoError(t, err)
 			used := make([]string, 0, len(extensions))
 			for i := range extensions {

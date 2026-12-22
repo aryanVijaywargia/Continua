@@ -1946,7 +1946,10 @@ type CodingFinding struct {
 	NotSeenAgain *CodingNotSeenAgain `json:"not_seen_again,omitempty"`
 
 	// Repeated Has either `commands` or `request`
-	Repeated   *CodingRepeated  `json:"repeated,omitempty"`
+	Repeated *CodingRepeated `json:"repeated,omitempty"`
+
+	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
+	// folder without Git. A session in the home folder has no project.
 	Repository CodingRepository `json:"repository"`
 	Review     *CodingReview    `json:"review,omitempty"`
 
@@ -2044,6 +2047,14 @@ type CodingImport struct {
 	StartedAt *time.Time `json:"started_at,omitempty"`
 }
 
+// CodingMachine A machine that sessions ran on
+type CodingMachine struct {
+	Id string `json:"id"`
+
+	// Name The name of its host
+	Name string `json:"name"`
+}
+
 // CodingMark What the log says about a tool call. `ok` means only that the result has no error mark;
 // `CodingCheck` says what the output shows. `denied`: the user or a permission rule
 // refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
@@ -2123,16 +2134,19 @@ type CodingRepeated struct {
 	Times   int     `json:"times"`
 }
 
-// CodingRepository defines model for CodingRepository.
+// CodingRepository The project of a session: a repository, with its worktrees and its subfolders, or a
+// folder without Git. A session in the home folder has no project.
 type CodingRepository struct {
-	// Id Stable for one folder on this machine
+	// Id Stable for one folder on this machine, and `none` without a project
 	Id string `json:"id"`
 
-	// Name The last part of the folder's path. When `hide_text` is on, it is `repository-` and
-	// the start of `id`, so the filter still works.
+	// Name The last part of the folder's path. It stays when old text goes away, so the list of
+	// projects is still of use. When `hide_text` is on, it is `repository-` and the start
+	// of `id`, so the filter still works.
 	Name string `json:"name"`
 
-	// Path The folder, with `~` for the home folder. Private text.
+	// Path The folder, with `~` for the home folder. Private text, which goes away with the old
+	// text of its sessions.
 	Path *string `json:"path,omitempty"`
 }
 
@@ -2231,13 +2245,19 @@ type CodingSession struct {
 	Live bool `json:"live"`
 
 	// LongestWaitMs The longest time that one command took until it returned. Absent without a command.
-	LongestWaitMs *int64   `json:"longest_wait_ms,omitempty"`
-	Models        []string `json:"models"`
+	LongestWaitMs *int64 `json:"longest_wait_ms,omitempty"`
+
+	// Machine A machine that sessions ran on
+	Machine CodingMachine `json:"machine"`
+	Models  []string      `json:"models"`
 
 	// NumbersChecked False when the session has an agent version that the reader was not checked with, so
 	// its numbers can be wrong
-	NumbersChecked bool             `json:"numbers_checked"`
-	Repository     CodingRepository `json:"repository"`
+	NumbersChecked bool `json:"numbers_checked"`
+
+	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
+	// folder without Git. A session in the home folder has no project.
+	Repository CodingRepository `json:"repository"`
 
 	// RequestCount The prompts of the user
 	RequestCount int `json:"request_count"`
@@ -2297,6 +2317,7 @@ type CodingSessionList struct {
 	Facets struct {
 		Agents       []CodingFacetValue `json:"agents"`
 		Facts        []CodingFacetValue `json:"facts"`
+		Machines     []CodingFacetValue `json:"machines"`
 		Repositories []CodingFacetValue `json:"repositories"`
 	} `json:"facets"`
 	Sessions []CodingSession `json:"sessions"`
@@ -5291,11 +5312,26 @@ type AIRunId = openapi_types.UUID
 // AIThreadId defines model for AIThreadId.
 type AIThreadId = openapi_types.UUID
 
+// CodingAgents defines model for CodingAgents.
+type CodingAgents = []CodingAgentId
+
 // CodingFindingId defines model for CodingFindingId.
 type CodingFindingId = string
 
+// CodingFrom defines model for CodingFrom.
+type CodingFrom = time.Time
+
+// CodingMachines defines model for CodingMachines.
+type CodingMachines = []string
+
+// CodingProjects defines model for CodingProjects.
+type CodingProjects = []string
+
 // CodingSessionId defines model for CodingSessionId.
 type CodingSessionId = string
+
+// CodingTo defines model for CodingTo.
+type CodingTo = time.Time
 
 // ExecutorId defines model for ExecutorId.
 type ExecutorId = string
@@ -5464,11 +5500,42 @@ type QueryAnalyticsParams struct {
 
 // ListCodingExtensionsParams defines parameters for ListCodingExtensions.
 type ListCodingExtensionsParams struct {
-	// Agent Only the sessions of this agent
-	Agent *CodingAgentId `form:"agent,omitempty" json:"agent,omitempty"`
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
 
-	// Repository Only the sessions of this repository, by `CodingRepository.id`
-	Repository *string `form:"repository,omitempty" json:"repository,omitempty"`
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
+}
+
+// ListCodingFindingsParams defines parameters for ListCodingFindings.
+type ListCodingFindingsParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
 }
 
 // GetCodingFindingParams defines parameters for GetCodingFinding.
@@ -5480,17 +5547,29 @@ type GetCodingFindingParams struct {
 
 // ListCodingSessionsParams defines parameters for ListCodingSessions.
 type ListCodingSessionsParams struct {
-	// Agent Only the sessions of this agent
-	Agent *CodingAgentId `form:"agent,omitempty" json:"agent,omitempty"`
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
 
-	// Repository Only the sessions of this repository, by `CodingRepository.id`
-	Repository *string `form:"repository,omitempty" json:"repository,omitempty"`
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
 
 	// Fact Only the sessions that have this fact, whether or not it is their first one
 	Fact *CodingFactKind `form:"fact,omitempty" json:"fact,omitempty"`
 
-	// Since Only the sessions with activity at or after this time
-	Since *time.Time `form:"since,omitempty" json:"since,omitempty"`
+	// Problem True keeps only the sessions with a problem: at least one fact of the kind
+	// `unmarked_failures` or `blocked_calls`. A long wait or a compaction is none.
+	Problem *bool `form:"problem,omitempty" json:"problem,omitempty"`
 
 	// Q Only the sessions that contain this text: in the title, the repository, the branch or
 	// the id, or in a stored prompt, answer, or input or output of a tool. The case of the
@@ -6185,7 +6264,7 @@ type ServerInterface interface {
 	ListCodingExtensions(w http.ResponseWriter, r *http.Request, params ListCodingExtensionsParams)
 	// List the findings
 	// (GET /api/coding/findings)
-	ListCodingFindings(w http.ResponseWriter, r *http.Request)
+	ListCodingFindings(w http.ResponseWriter, r *http.Request, params ListCodingFindingsParams)
 	// Read one finding with its cases
 	// (GET /api/coding/findings/{id})
 	GetCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId, params GetCodingFindingParams)
@@ -6578,7 +6657,7 @@ func (_ Unimplemented) ListCodingExtensions(w http.ResponseWriter, r *http.Reque
 
 // List the findings
 // (GET /api/coding/findings)
-func (_ Unimplemented) ListCodingFindings(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) ListCodingFindings(w http.ResponseWriter, r *http.Request, params ListCodingFindingsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -7817,6 +7896,14 @@ func (siw *ServerInterfaceWrapper) ListCodingExtensions(w http.ResponseWriter, r
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListCodingExtensionsParams
 
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
 	// ------------- Optional query parameter "agent" -------------
 
 	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
@@ -7825,11 +7912,27 @@ func (siw *ServerInterfaceWrapper) ListCodingExtensions(w http.ResponseWriter, r
 		return
 	}
 
-	// ------------- Optional query parameter "repository" -------------
+	// ------------- Optional query parameter "machine" -------------
 
-	err = runtime.BindQueryParameter("form", true, false, "repository", r.URL.Query(), &params.Repository)
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
 	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repository", Err: err})
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
 		return
 	}
 
@@ -7847,14 +7950,59 @@ func (siw *ServerInterfaceWrapper) ListCodingExtensions(w http.ResponseWriter, r
 // ListCodingFindings operation middleware
 func (siw *ServerInterfaceWrapper) ListCodingFindings(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+
 	ctx := r.Context()
 
 	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
 	r = r.WithContext(ctx)
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingFindingsParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListCodingFindings(w, r)
+		siw.Handler.ListCodingFindings(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8081,6 +8229,14 @@ func (siw *ServerInterfaceWrapper) ListCodingSessions(w http.ResponseWriter, r *
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListCodingSessionsParams
 
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
 	// ------------- Optional query parameter "agent" -------------
 
 	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
@@ -8089,11 +8245,27 @@ func (siw *ServerInterfaceWrapper) ListCodingSessions(w http.ResponseWriter, r *
 		return
 	}
 
-	// ------------- Optional query parameter "repository" -------------
+	// ------------- Optional query parameter "machine" -------------
 
-	err = runtime.BindQueryParameter("form", true, false, "repository", r.URL.Query(), &params.Repository)
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
 	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repository", Err: err})
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
 		return
 	}
 
@@ -8105,11 +8277,11 @@ func (siw *ServerInterfaceWrapper) ListCodingSessions(w http.ResponseWriter, r *
 		return
 	}
 
-	// ------------- Optional query parameter "since" -------------
+	// ------------- Optional query parameter "problem" -------------
 
-	err = runtime.BindQueryParameter("form", true, false, "since", r.URL.Query(), &params.Since)
+	err = runtime.BindQueryParameter("form", true, false, "problem", r.URL.Query(), &params.Problem)
 	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "since", Err: err})
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "problem", Err: err})
 		return
 	}
 

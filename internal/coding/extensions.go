@@ -26,6 +26,8 @@ type Extension struct {
 	// ListedSessions could use it, and UsedSessions did.
 	ListedSessions, UsedSessions int
 	Uses                         int64
+	// Failed is how many of the uses have an error mark.
+	Failed int64
 	// LastUsed is zero without a use.
 	LastUsed time.Time
 	UsedBy   []ExtensionUse
@@ -44,24 +46,23 @@ type extensionRow struct {
 	listed, used map[int64]bool
 }
 
-// Extensions counts what the sessions of an agent and a repository listed and used, and how
-// many sessions these are. An empty argument stands for all.
-func (db *DB) Extensions(ctx context.Context, agent agentlog.Agent, repository string) (extensions []Extension, sessions int, err error) {
+// Extensions counts what the sessions that the filter picks listed and used, and how many
+// sessions these are. Of a session that is longer than the period, only the uses in it count.
+func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Extension, sessions int, err error) {
 	all, err := db.allSessions(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	agents := map[int64]agentlog.Agent{}
-	for i := range all {
-		if s := &all[i]; (agent == "" || s.Agent == agent) && (repository == "" || s.Repository.ID == repository) {
-			agents[s.row.ID] = s.Agent
-		}
+	picked, err := db.pick(ctx, all, filter)
+	if err != nil {
+		return nil, 0, err
 	}
 	listed, err := db.q.ListListed(ctx)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read the listed extensions: %w", err)
 	}
-	uses, err := db.q.ListExtensionUses(ctx)
+	from, to := filter.period()
+	uses, err := db.q.ListExtensionUses(ctx, codingsqlite.ListExtensionUsesParams{Since: from, Before: to})
 	if err != nil {
 		return nil, 0, fmt.Errorf("read the uses of extensions: %w", err)
 	}
@@ -75,14 +76,14 @@ func (db *DB) Extensions(ctx context.Context, agent agentlog.Agent, repository s
 		return rows[key]
 	}
 	for _, row := range listed {
-		if agents[row.Session] != "" {
+		if picked[row.Session] != nil {
 			rowOf(extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}).listed[row.Session] = true
 		}
 	}
 	for i := range uses {
-		if by := agents[uses[i].Session]; by != "" {
+		if by := picked[uses[i].Session]; by != nil {
 			key, tool := usedExtension(&uses[i])
-			rowOf(key).addUse(&uses[i], by, tool)
+			rowOf(key).addUse(&uses[i], by.Agent, tool)
 		}
 	}
 	invoked, err := db.q.ListInvokedSkills(ctx)
@@ -90,10 +91,10 @@ func (db *DB) Extensions(ctx context.Context, agent agentlog.Agent, repository s
 		return nil, 0, fmt.Errorf("read the skills in use: %w", err)
 	}
 	for _, row := range invoked {
-		if by := agents[row.Session]; by != "" {
+		if by := picked[row.Session]; by != nil && filter.covers(timeOf(row.LastAt)) {
 			// Nothing says which model got it, and how often.
 			use := codingsqlite.ListExtensionUsesRow{Session: row.Session, Skill: &row.Name, Uses: 1, LastAt: row.LastAt}
-			rowOf(extensionKey{agentlog.Skill, row.Name}).addUse(&use, by, "")
+			rowOf(extensionKey{agentlog.Skill, row.Name}).addUse(&use, by.Agent, "")
 		}
 	}
 	for _, row := range rows {
@@ -102,7 +103,7 @@ func (db *DB) Extensions(ctx context.Context, agent agentlog.Agent, repository s
 	slices.SortFunc(extensions, func(a, b Extension) int {
 		return cmp.Or(cmp.Compare(b.Uses, a.Uses), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Kind, b.Kind))
 	})
-	return extensions, len(agents), nil
+	return extensions, len(picked), nil
 }
 
 // usedExtension returns the extension of a call, and the tool of an MCP server.
@@ -118,6 +119,7 @@ func (r *extensionRow) addUse(row *codingsqlite.ListExtensionUsesRow, agent agen
 	// What was used was there, also when the history does not list it.
 	r.listed[row.Session], r.used[row.Session] = true, true
 	r.Uses += row.Uses
+	r.Failed += row.Failed
 	if at := timeOf(row.LastAt); at.After(r.LastUsed) {
 		r.LastUsed = at
 	}

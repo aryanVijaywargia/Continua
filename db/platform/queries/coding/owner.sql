@@ -107,7 +107,19 @@ JOIN messages ON messages.id = steps.message
 WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_verdict = 'failed' AND steps.mark = 'ok';
 
 -- name: LastCheck :one
-SELECT steps.source, steps.seq, commands.check_verdict
+-- without_result is 1 when a later run of the same command has no known result, so that nobody
+-- knows how the last check ended.
+SELECT steps.source, steps.seq, commands.check_verdict,
+       CAST(EXISTS (
+           SELECT 1
+           FROM sources AS files
+           JOIN steps AS later ON later.source = files.id
+           JOIN commands AS again ON again.source = later.source AND again.seq = later.seq
+           WHERE files.session = sources.session AND later.mark IN ('no_result', 'interrupted')
+             AND later.started_at >= steps.started_at
+             AND (again.program IS NULL OR commands.program IS NULL
+                  OR again.program = commands.program AND coalesce(again.subcommand, '') = coalesce(commands.subcommand, ''))
+       ) AS INTEGER) AS without_result
 FROM sources
 JOIN commands ON commands.source = sources.id
 JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
@@ -128,36 +140,34 @@ GROUP BY steps.source, steps.request, commands.command
 HAVING count(*) >= CAST(sqlc.arg(times) AS INTEGER)
 ORDER BY min(steps.started_at), steps.source, steps.request, min(steps.seq);
 
+-- name: ListRunsOfCommand :many
+SELECT steps.seq, steps.started_at, steps.mark
+FROM steps
+JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+JOIN messages ON messages.id = steps.message
+WHERE steps.source = ? AND steps.request = ? AND commands.command = ? AND messages.counted_in IS NULL
+ORDER BY steps.seq;
+
+-- name: ListChanges :many
+-- The calls of a session that ran and can have changed a file. A command that failed can have
+-- done so before. internal/coding takes out the tools that change none.
+SELECT steps.name, steps.started_at, CAST(coalesce(steps.ended_at, steps.started_at) AS INTEGER) AS ended_at, commands.command
+FROM sources
+JOIN steps ON steps.source = sources.id
+LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+WHERE sources.session = ? AND steps.kind = 'TOOL' AND coalesce(steps.mark, '') NOT IN ('denied', 'hook_blocked')
+  AND CASE WHEN steps.is_command = 1 THEN coalesce(commands.reads_only, 0) = 0 ELSE coalesce(steps.mark, '') <> 'error' END;
+
 -- name: FailedAgainWithoutText :one
 -- What was known about the session before the text of its commands was deleted.
 SELECT sessions.failed_again, commands.source, commands.seq
 FROM sessions
 JOIN sources ON sources.session = sessions.id
 JOIN commands ON commands.source = sources.id
+JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
+JOIN messages ON messages.id = steps.message
 WHERE sessions.id = ? AND commands.source = sessions.failed_again_source AND commands.seq = sessions.failed_again_seq
-  AND commands.command IS NULL;
-
--- name: ListRunsOfCommand :many
-SELECT steps.seq, steps.started_at, steps.mark
-FROM steps
-JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
-WHERE steps.source = ? AND steps.request = ? AND commands.command = ?
-ORDER BY steps.seq;
-
--- name: ChangedBetween :one
--- Whether something that worked between these two moments can have changed a file. A command
--- that is no check and does more than read can, and so can a tool of an MCP server.
-SELECT EXISTS (
-    SELECT 1
-    FROM sources
-    JOIN steps ON steps.source = sources.id
-    LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
-    WHERE sources.session = sqlc.arg(session) AND steps.kind = 'TOOL' AND steps.mark = 'ok'
-      AND steps.started_at >= sqlc.arg(after) AND steps.started_at <= sqlc.arg(before)
-      AND CASE
-              WHEN steps.is_command = 1 THEN coalesce(commands.reads_only, 0) = 0 AND commands.check_tool IS NULL
-              ELSE steps.name IN ('Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'apply_patch') OR steps.name LIKE 'mcp%'
-          END);
+  AND commands.command IS NULL AND messages.counted_in IS NULL;
 
 -- name: RequestTotals :one
 -- The prompts of the main file that count in the session, and the time from each to the end

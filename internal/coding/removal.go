@@ -37,7 +37,7 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 				return err
 			}
 		}
-		if err := q.DeleteUnusedRepositories(ctx); err != nil {
+		if err := dropUnused(ctx, q); err != nil {
 			return err
 		}
 		if err := q.RememberDeleted(ctx, codingsqlite.RememberDeletedParams{

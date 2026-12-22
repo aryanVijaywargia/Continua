@@ -1,6 +1,7 @@
 package api
 
 import (
+	"net/http"
 	"slices"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -40,7 +41,29 @@ func codingFacet(value *coding.FacetValue) CodingFacetValue {
 	return CodingFacetValue{Value: value.Value, Label: present(value.Label), Count: value.Count}
 }
 
+// codingFilter returns what the query parameters of every list pick.
+func codingFilter(projects *CodingProjects, agents *CodingAgents, machines *CodingMachines, from *CodingFrom, to *CodingTo) coding.Filter {
+	filter := coding.Filter{Projects: valueOf(projects), Machines: valueOf(machines), From: valueOf(from), To: valueOf(to)}
+	for _, agent := range valueOf(agents) {
+		filter.Agents = append(filter.Agents, agentlog.Agent(agent))
+	}
+	return filter
+}
+
+// refusesProblem answers a request that asks for the sessions with a problem where only the list of
+// sessions can pick them: without it, the numbers would be those of all sessions.
+func refusesProblem(w http.ResponseWriter, r *http.Request) bool {
+	if !r.URL.Query().Has("problem") {
+		return false
+	}
+	writeError(w, http.StatusBadRequest, "invalid_request", "Only GET /api/coding/sessions takes problem.")
+	return true
+}
+
 func codingRepository(repository coding.Repository) CodingRepository {
+	if repository.ID == "" {
+		return CodingRepository{Id: coding.NoProject, Name: "No project"}
+	}
 	return CodingRepository{Id: repository.ID, Name: repository.Name, Path: present(homePath(repository.Path))}
 }
 
@@ -73,8 +96,8 @@ func (s *Server) codingSession(session *coding.Session) CodingSession {
 	mapped := CodingSession{
 		Id: session.ID, Agent: CodingAgentId(session.Agent), AgentVersion: present(session.AgentVersion),
 		Title: present(session.Title), Branch: present(session.Branch),
-		Repository: codingRepository(session.Repository),
-		StartedAt:  session.StartedAt, LastActivityAt: session.LastActivity, Live: session.Live,
+		Repository: codingRepository(session.Repository), Machine: CodingMachine{Id: session.Machine.ID, Name: session.Machine.Name},
+		StartedAt: session.StartedAt, LastActivityAt: session.LastActivity, Live: session.Live,
 		LengthMs: session.Length.Milliseconds(), Tokens: codingTokens(session.Tokens), EstimatedCost: codingCost(session.Cost),
 		RequestCount: int(session.Requests), StepCount: int(session.Steps), SubagentCount: int(session.Subagents),
 		Models: append([]string{}, session.Models...), Facts: mapAll(session.Facts, codingFact),

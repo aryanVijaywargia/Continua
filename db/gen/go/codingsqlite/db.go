@@ -45,11 +45,11 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.belongsElsewhereStmt, err = db.PrepareContext(ctx, belongsElsewhere); err != nil {
 		return nil, fmt.Errorf("error preparing query BelongsElsewhere: %w", err)
 	}
-	if q.changedBetweenStmt, err = db.PrepareContext(ctx, changedBetween); err != nil {
-		return nil, fmt.Errorf("error preparing query ChangedBetween: %w", err)
-	}
 	if q.clearSourceStmt, err = db.PrepareContext(ctx, clearSource); err != nil {
 		return nil, fmt.Errorf("error preparing query ClearSource: %w", err)
+	}
+	if q.clearUnusedRepositoriesStmt, err = db.PrepareContext(ctx, clearUnusedRepositories); err != nil {
+		return nil, fmt.Errorf("error preparing query ClearUnusedRepositories: %w", err)
 	}
 	if q.continuedFromStmt, err = db.PrepareContext(ctx, continuedFrom); err != nil {
 		return nil, fmt.Errorf("error preparing query ContinuedFrom: %w", err)
@@ -177,8 +177,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.hasOldTextStmt, err = db.PrepareContext(ctx, hasOldText); err != nil {
 		return nil, fmt.Errorf("error preparing query HasOldText: %w", err)
 	}
+	if q.hasPathStmt, err = db.PrepareContext(ctx, hasPath); err != nil {
+		return nil, fmt.Errorf("error preparing query HasPath: %w", err)
+	}
 	if q.hasRequestStmt, err = db.PrepareContext(ctx, hasRequest); err != nil {
 		return nil, fmt.Errorf("error preparing query HasRequest: %w", err)
+	}
+	if q.hereHasNameStmt, err = db.PrepareContext(ctx, hereHasName); err != nil {
+		return nil, fmt.Errorf("error preparing query HereHasName: %w", err)
 	}
 	if q.hideCommandsStmt, err = db.PrepareContext(ctx, hideCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query HideCommands: %w", err)
@@ -207,11 +213,17 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.lastCheckStmt, err = db.PrepareContext(ctx, lastCheck); err != nil {
 		return nil, fmt.Errorf("error preparing query LastCheck: %w", err)
 	}
+	if q.listActiveSessionsStmt, err = db.PrepareContext(ctx, listActiveSessions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListActiveSessions: %w", err)
+	}
 	if q.listAnswersStmt, err = db.PrepareContext(ctx, listAnswers); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnswers: %w", err)
 	}
 	if q.listBlocksStmt, err = db.PrepareContext(ctx, listBlocks); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBlocks: %w", err)
+	}
+	if q.listChangesStmt, err = db.PrepareContext(ctx, listChanges); err != nil {
+		return nil, fmt.Errorf("error preparing query ListChanges: %w", err)
 	}
 	if q.listCommandRunsStmt, err = db.PrepareContext(ctx, listCommandRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCommandRuns: %w", err)
@@ -227,6 +239,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listFailedOftenStmt, err = db.PrepareContext(ctx, listFailedOften); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFailedOften: %w", err)
+	}
+	if q.listFoldersStmt, err = db.PrepareContext(ctx, listFolders); err != nil {
+		return nil, fmt.Errorf("error preparing query ListFolders: %w", err)
+	}
+	if q.listFormerFoldersStmt, err = db.PrepareContext(ctx, listFormerFolders); err != nil {
+		return nil, fmt.Errorf("error preparing query ListFormerFolders: %w", err)
 	}
 	if q.listInvokedSkillsStmt, err = db.PrepareContext(ctx, listInvokedSkills); err != nil {
 		return nil, fmt.Errorf("error preparing query ListInvokedSkills: %w", err)
@@ -282,8 +300,20 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.longestCommandStmt, err = db.PrepareContext(ctx, longestCommand); err != nil {
 		return nil, fmt.Errorf("error preparing query LongestCommand: %w", err)
 	}
+	if q.moveAnswerStmt, err = db.PrepareContext(ctx, moveAnswer); err != nil {
+		return nil, fmt.Errorf("error preparing query MoveAnswer: %w", err)
+	}
+	if q.moveFoldersStmt, err = db.PrepareContext(ctx, moveFolders); err != nil {
+		return nil, fmt.Errorf("error preparing query MoveFolders: %w", err)
+	}
+	if q.nameMachineStmt, err = db.PrepareContext(ctx, nameMachine); err != nil {
+		return nil, fmt.Errorf("error preparing query NameMachine: %w", err)
+	}
 	if q.nameSkillOfPluginStmt, err = db.PrepareContext(ctx, nameSkillOfPlugin); err != nil {
 		return nil, fmt.Errorf("error preparing query NameSkillOfPlugin: %w", err)
+	}
+	if q.projectOfStmt, err = db.PrepareContext(ctx, projectOf); err != nil {
+		return nil, fmt.Errorf("error preparing query ProjectOf: %w", err)
 	}
 	if q.publicIDTakenStmt, err = db.PrepareContext(ctx, publicIDTaken); err != nil {
 		return nil, fmt.Errorf("error preparing query PublicIDTaken: %w", err)
@@ -347,6 +377,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setPriceVersionStmt, err = db.PrepareContext(ctx, setPriceVersion); err != nil {
 		return nil, fmt.Errorf("error preparing query SetPriceVersion: %w", err)
+	}
+	if q.setProjectStmt, err = db.PrepareContext(ctx, setProject); err != nil {
+		return nil, fmt.Errorf("error preparing query SetProject: %w", err)
 	}
 	if q.setRebuildNeededStmt, err = db.PrepareContext(ctx, setRebuildNeeded); err != nil {
 		return nil, fmt.Errorf("error preparing query SetRebuildNeeded: %w", err)
@@ -442,14 +475,14 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing belongsElsewhereStmt: %w", cerr)
 		}
 	}
-	if q.changedBetweenStmt != nil {
-		if cerr := q.changedBetweenStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing changedBetweenStmt: %w", cerr)
-		}
-	}
 	if q.clearSourceStmt != nil {
 		if cerr := q.clearSourceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing clearSourceStmt: %w", cerr)
+		}
+	}
+	if q.clearUnusedRepositoriesStmt != nil {
+		if cerr := q.clearUnusedRepositoriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing clearUnusedRepositoriesStmt: %w", cerr)
 		}
 	}
 	if q.continuedFromStmt != nil {
@@ -662,9 +695,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing hasOldTextStmt: %w", cerr)
 		}
 	}
+	if q.hasPathStmt != nil {
+		if cerr := q.hasPathStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hasPathStmt: %w", cerr)
+		}
+	}
 	if q.hasRequestStmt != nil {
 		if cerr := q.hasRequestStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing hasRequestStmt: %w", cerr)
+		}
+	}
+	if q.hereHasNameStmt != nil {
+		if cerr := q.hereHasNameStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hereHasNameStmt: %w", cerr)
 		}
 	}
 	if q.hideCommandsStmt != nil {
@@ -712,6 +755,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing lastCheckStmt: %w", cerr)
 		}
 	}
+	if q.listActiveSessionsStmt != nil {
+		if cerr := q.listActiveSessionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listActiveSessionsStmt: %w", cerr)
+		}
+	}
 	if q.listAnswersStmt != nil {
 		if cerr := q.listAnswersStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAnswersStmt: %w", cerr)
@@ -720,6 +768,11 @@ func (q *Queries) Close() error {
 	if q.listBlocksStmt != nil {
 		if cerr := q.listBlocksStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listBlocksStmt: %w", cerr)
+		}
+	}
+	if q.listChangesStmt != nil {
+		if cerr := q.listChangesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listChangesStmt: %w", cerr)
 		}
 	}
 	if q.listCommandRunsStmt != nil {
@@ -745,6 +798,16 @@ func (q *Queries) Close() error {
 	if q.listFailedOftenStmt != nil {
 		if cerr := q.listFailedOftenStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listFailedOftenStmt: %w", cerr)
+		}
+	}
+	if q.listFoldersStmt != nil {
+		if cerr := q.listFoldersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listFoldersStmt: %w", cerr)
+		}
+	}
+	if q.listFormerFoldersStmt != nil {
+		if cerr := q.listFormerFoldersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listFormerFoldersStmt: %w", cerr)
 		}
 	}
 	if q.listInvokedSkillsStmt != nil {
@@ -837,9 +900,29 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing longestCommandStmt: %w", cerr)
 		}
 	}
+	if q.moveAnswerStmt != nil {
+		if cerr := q.moveAnswerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing moveAnswerStmt: %w", cerr)
+		}
+	}
+	if q.moveFoldersStmt != nil {
+		if cerr := q.moveFoldersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing moveFoldersStmt: %w", cerr)
+		}
+	}
+	if q.nameMachineStmt != nil {
+		if cerr := q.nameMachineStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing nameMachineStmt: %w", cerr)
+		}
+	}
 	if q.nameSkillOfPluginStmt != nil {
 		if cerr := q.nameSkillOfPluginStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing nameSkillOfPluginStmt: %w", cerr)
+		}
+	}
+	if q.projectOfStmt != nil {
+		if cerr := q.projectOfStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing projectOfStmt: %w", cerr)
 		}
 	}
 	if q.publicIDTakenStmt != nil {
@@ -945,6 +1028,11 @@ func (q *Queries) Close() error {
 	if q.setPriceVersionStmt != nil {
 		if cerr := q.setPriceVersionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setPriceVersionStmt: %w", cerr)
+		}
+	}
+	if q.setProjectStmt != nil {
+		if cerr := q.setProjectStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setProjectStmt: %w", cerr)
 		}
 	}
 	if q.setRebuildNeededStmt != nil {
@@ -1083,8 +1171,8 @@ type Queries struct {
 	addVersionStmt               *sql.Stmt
 	answersToPriceStmt           *sql.Stmt
 	belongsElsewhereStmt         *sql.Stmt
-	changedBetweenStmt           *sql.Stmt
 	clearSourceStmt              *sql.Stmt
+	clearUnusedRepositoriesStmt  *sql.Stmt
 	continuedFromStmt            *sql.Stmt
 	countInheritedStepsStmt      *sql.Stmt
 	countSessionsStmt            *sql.Stmt
@@ -1127,7 +1215,9 @@ type Queries struct {
 	getTextStmt                  *sql.Stmt
 	hasListedStmt                *sql.Stmt
 	hasOldTextStmt               *sql.Stmt
+	hasPathStmt                  *sql.Stmt
 	hasRequestStmt               *sql.Stmt
+	hereHasNameStmt              *sql.Stmt
 	hideCommandsStmt             *sql.Stmt
 	hideRepositoriesStmt         *sql.Stmt
 	hideTextsStmt                *sql.Stmt
@@ -1137,13 +1227,17 @@ type Queries struct {
 	insertSourceStmt             *sql.Stmt
 	isDeletedStmt                *sql.Stmt
 	lastCheckStmt                *sql.Stmt
+	listActiveSessionsStmt       *sql.Stmt
 	listAnswersStmt              *sql.Stmt
 	listBlocksStmt               *sql.Stmt
+	listChangesStmt              *sql.Stmt
 	listCommandRunsStmt          *sql.Stmt
 	listConsentsStmt             *sql.Stmt
 	listDeletedStmt              *sql.Stmt
 	listExtensionUsesStmt        *sql.Stmt
 	listFailedOftenStmt          *sql.Stmt
+	listFoldersStmt              *sql.Stmt
+	listFormerFoldersStmt        *sql.Stmt
 	listInvokedSkillsStmt        *sql.Stmt
 	listListedStmt               *sql.Stmt
 	listModelsStmt               *sql.Stmt
@@ -1162,7 +1256,11 @@ type Queries struct {
 	listVersionsStmt             *sql.Stmt
 	listWrongOwnersStmt          *sql.Stmt
 	longestCommandStmt           *sql.Stmt
+	moveAnswerStmt               *sql.Stmt
+	moveFoldersStmt              *sql.Stmt
+	nameMachineStmt              *sql.Stmt
 	nameSkillOfPluginStmt        *sql.Stmt
+	projectOfStmt                *sql.Stmt
 	publicIDTakenStmt            *sql.Stmt
 	readAllAgainStmt             *sql.Stmt
 	rememberDeletedStmt          *sql.Stmt
@@ -1184,6 +1282,7 @@ type Queries struct {
 	setMissingStmt               *sql.Stmt
 	setOwnerStmt                 *sql.Stmt
 	setPriceVersionStmt          *sql.Stmt
+	setProjectStmt               *sql.Stmt
 	setRebuildNeededStmt         *sql.Stmt
 	setReviewStmt                *sql.Stmt
 	setSharedMessageRangeStmt    *sql.Stmt
@@ -1215,8 +1314,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		addVersionStmt:               q.addVersionStmt,
 		answersToPriceStmt:           q.answersToPriceStmt,
 		belongsElsewhereStmt:         q.belongsElsewhereStmt,
-		changedBetweenStmt:           q.changedBetweenStmt,
 		clearSourceStmt:              q.clearSourceStmt,
+		clearUnusedRepositoriesStmt:  q.clearUnusedRepositoriesStmt,
 		continuedFromStmt:            q.continuedFromStmt,
 		countInheritedStepsStmt:      q.countInheritedStepsStmt,
 		countSessionsStmt:            q.countSessionsStmt,
@@ -1259,7 +1358,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getTextStmt:                  q.getTextStmt,
 		hasListedStmt:                q.hasListedStmt,
 		hasOldTextStmt:               q.hasOldTextStmt,
+		hasPathStmt:                  q.hasPathStmt,
 		hasRequestStmt:               q.hasRequestStmt,
+		hereHasNameStmt:              q.hereHasNameStmt,
 		hideCommandsStmt:             q.hideCommandsStmt,
 		hideRepositoriesStmt:         q.hideRepositoriesStmt,
 		hideTextsStmt:                q.hideTextsStmt,
@@ -1269,13 +1370,17 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertSourceStmt:             q.insertSourceStmt,
 		isDeletedStmt:                q.isDeletedStmt,
 		lastCheckStmt:                q.lastCheckStmt,
+		listActiveSessionsStmt:       q.listActiveSessionsStmt,
 		listAnswersStmt:              q.listAnswersStmt,
 		listBlocksStmt:               q.listBlocksStmt,
+		listChangesStmt:              q.listChangesStmt,
 		listCommandRunsStmt:          q.listCommandRunsStmt,
 		listConsentsStmt:             q.listConsentsStmt,
 		listDeletedStmt:              q.listDeletedStmt,
 		listExtensionUsesStmt:        q.listExtensionUsesStmt,
 		listFailedOftenStmt:          q.listFailedOftenStmt,
+		listFoldersStmt:              q.listFoldersStmt,
+		listFormerFoldersStmt:        q.listFormerFoldersStmt,
 		listInvokedSkillsStmt:        q.listInvokedSkillsStmt,
 		listListedStmt:               q.listListedStmt,
 		listModelsStmt:               q.listModelsStmt,
@@ -1294,7 +1399,11 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listVersionsStmt:             q.listVersionsStmt,
 		listWrongOwnersStmt:          q.listWrongOwnersStmt,
 		longestCommandStmt:           q.longestCommandStmt,
+		moveAnswerStmt:               q.moveAnswerStmt,
+		moveFoldersStmt:              q.moveFoldersStmt,
+		nameMachineStmt:              q.nameMachineStmt,
 		nameSkillOfPluginStmt:        q.nameSkillOfPluginStmt,
+		projectOfStmt:                q.projectOfStmt,
 		publicIDTakenStmt:            q.publicIDTakenStmt,
 		readAllAgainStmt:             q.readAllAgainStmt,
 		rememberDeletedStmt:          q.rememberDeletedStmt,
@@ -1316,6 +1425,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setMissingStmt:               q.setMissingStmt,
 		setOwnerStmt:                 q.setOwnerStmt,
 		setPriceVersionStmt:          q.setPriceVersionStmt,
+		setProjectStmt:               q.setProjectStmt,
 		setRebuildNeededStmt:         q.setRebuildNeededStmt,
 		setReviewStmt:                q.setReviewStmt,
 		setSharedMessageRangeStmt:    q.setSharedMessageRangeStmt,

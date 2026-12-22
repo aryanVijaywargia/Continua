@@ -1,6 +1,8 @@
 package coding
 
 import (
+	"slices"
+
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 )
@@ -8,13 +10,21 @@ import (
 // failedTimes is how many failures of one command make a fact.
 const failedTimes = 3
 
+// changeNothing are the tools that change no file of a project. Any other tool can.
+var changeNothing = []string{
+	"Read", "Grep", "Glob", "LS", "NotebookRead", "WebFetch", "WebSearch", "TodoRead", "TodoWrite", "ToolSearch", "Skill",
+	"Task", "Agent", "TaskCreate", "TaskGet", "TaskList", "TaskOutput", "TaskUpdate", "BashOutput",
+	"AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
+	"spawn_agent", "tool_search", "update_plan", "view_image", "web_search",
+}
+
 // setProblems finds the two problems that need the order of the steps.
 func (u *Update) setProblems(session int64, row *codingsqlite.SetTotalsParams) error {
 	check, err := u.q.LastCheck(u.ctx, session)
 	if err != nil && !isNoRows(err) {
 		return err
 	}
-	if deref(check.CheckVerdict) == "failed" {
+	if deref(check.CheckVerdict) == "failed" && check.WithoutResult == 0 {
 		row.FailedCheckSource, row.FailedCheckSeq = &check.Source, &check.Seq
 	}
 
@@ -22,8 +32,16 @@ func (u *Update) setProblems(session int64, row *codingsqlite.SetTotalsParams) e
 	if err != nil {
 		return err
 	}
-	for _, command := range commands {
-		times, first, err := u.failuresInARow(session, &command)
+	var changes []codingsqlite.ListChangesRow
+	if len(commands) > 0 {
+		if changes, err = u.q.ListChanges(u.ctx, session); err != nil {
+			return err
+		}
+		changes = slices.DeleteFunc(changes, func(c codingsqlite.ListChangesRow) bool { return slices.Contains(changeNothing, c.Name) })
+	}
+	for i := range commands {
+		command := &commands[i]
+		times, first, err := u.failuresInARow(command, changes)
 		if err != nil {
 			return err
 		}
@@ -48,7 +66,7 @@ func (u *Update) setProblems(session int64, row *codingsqlite.SetTotalsParams) e
 // failuresInARow returns the longest row of failures of a command, and the seq of its first
 // one. A row ends when the command did not fail, or when a file can have changed: the agent
 // tried something else then.
-func (u *Update) failuresInARow(session int64, command *codingsqlite.ListFailedOftenRow) (times, first int64, err error) {
+func (u *Update) failuresInARow(command *codingsqlite.ListFailedOftenRow, changes []codingsqlite.ListChangesRow) (times, first int64, err error) {
 	runs, err := u.q.ListRunsOfCommand(u.ctx, codingsqlite.ListRunsOfCommandParams{
 		Source: command.Source, Request: command.Request, Command: &command.Command,
 	})
@@ -62,13 +80,10 @@ func (u *Update) failuresInARow(session int64, command *codingsqlite.ListFailedO
 			continue
 		}
 		if len(inRow) > 0 {
-			changed, err := u.q.ChangedBetween(u.ctx, codingsqlite.ChangedBetweenParams{
-				Session: session, After: inRow[len(inRow)-1].StartedAt, Before: run.StartedAt,
-			})
-			if err != nil {
-				return 0, 0, err
-			}
-			if changed != 0 {
+			before := inRow[len(inRow)-1].StartedAt
+			if slices.ContainsFunc(changes, func(c codingsqlite.ListChangesRow) bool {
+				return c.StartedAt <= run.StartedAt && max(c.StartedAt+1, c.EndedAt) > before && deref(c.Command) != command.Command
+			}) {
 				inRow = nil
 			}
 		}
