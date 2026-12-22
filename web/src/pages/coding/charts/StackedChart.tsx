@@ -40,7 +40,7 @@ export function StackedChart({
   series,
   slots,
   totalText,
-  whole = false,
+  least,
   write,
 }: {
   label: string;
@@ -51,15 +51,15 @@ export function StackedChart({
   slots: readonly ChartSlot[];
   /** The total of a slot in words. Without it, the sum of the series. */
   totalText?: (slot: number) => string;
-  /** The values count whole things, so there is no line at 0.5. */
-  whole?: boolean;
+  /** The smallest step between two lines, such as 1 where the values count things. */
+  least?: number;
   write: (value: number) => string;
 }) {
   const [hot, setHot] = useState<number>();
   const [focused, setFocused] = useState(slots.length - 1);
   const drawn = series.filter(({ values }) => values.some((value) => value > 0));
   const totals = slots.map((_, slot) => drawn.reduce((sum, { values }) => sum + values[slot], 0));
-  const { ticks, top } = scaleOf(Math.max(0, ...totals), whole);
+  const { ticks, top } = scaleOf(Math.max(0, ...totals), least);
   const step = nameStep(slots.length);
   const text = (slot: number) => totalText?.(slot) ?? write(totals[slot]);
   // The chosen time can get shorter while the focus is on a later column.

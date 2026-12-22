@@ -9,6 +9,7 @@ import type {
 } from '../../../api/coding';
 import { RankedBars } from '../charts/RankedBars';
 import { StackedChart } from '../charts/StackedChart';
+import { focusPage } from '../focusPage';
 import { Card, CardHead, QUIET_ACTION, Segmented } from '../kit';
 import { sessionsPath } from '../sessionsSearch';
 import { useCodingView } from '../view';
@@ -25,6 +26,8 @@ const TITLES: Record<Question, string> = {
   cost: 'Estimated cost',
   tokens: 'Tokens',
 };
+/** The lines of the chart have no part of a session, and of money no part of a cent. */
+const LEAST_STEP: Record<Question, number> = { done: 1, wrong: 1, cost: 0.01, tokens: 1 };
 /** The rest of a longer list opens with a click. */
 const BARS = 7;
 
@@ -54,7 +57,6 @@ export function MainChart({
   // Without any known price, the tokens say how much it was.
   const question = picked === 'cost' && !hasCost(activity) ? 'tokens' : picked;
   const { slots, values } = activity;
-  const isWhole = question === 'done' || question === 'wrong';
   const write = question === 'cost' ? moneyTick : question === 'tokens' ? tokensText : countText;
 
   const totalText = (slot: number) => {
@@ -97,7 +99,7 @@ export function MainChart({
           series={chartSeries(activity, question, colors)}
           slots={chartSlots(activity)}
           totalText={totalText}
-          whole={isWhole}
+          least={LEAST_STEP[question]}
           write={write}
         />
         <Parts
@@ -169,9 +171,15 @@ function Parts({
         write={write}
         onPick={
           split === 'project'
-            ? (id) => setProjects([id])
+            ? (id) => {
+                setProjects([id]);
+                focusPage();
+              }
             : split === 'agent'
-              ? (id) => setAgent(id as CodingAgentId)
+              ? (id) => {
+                  setAgent(id as CodingAgentId);
+                  focusPage();
+                }
               : undefined
         }
         toOf={(id) =>

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import type { CodingOverview } from '../../../api/coding';
 import { TEXT_LINK } from '../kit';
 import { useSomeCodingSessions } from '../queries';
+import { sessionsPath } from '../sessionsSearch';
 import { useCodingView } from '../view';
 import { problemsByCount, sessionPath, stepPath, type ProblemFact } from '../words';
 
@@ -40,8 +41,15 @@ const IN_SENTENCE: Record<ProblemFact, string> = {
 
 function LatestProof({ kind }: { kind: ProblemFact }) {
   const { query: scope } = useCodingView();
-  const session = useSomeCodingSessions({ ...scope, fact: kind, limit: 1 }).data?.sessions[0];
-  if (!session) return null;
+  const { data, isError } = useSomeCodingSessions({ ...scope, fact: kind, limit: 1 });
+  const session = data?.sessions[0];
+  if (!session) {
+    return isError ? (
+      <Link to={sessionsPath({ fact: kind })} className={TEXT_LINK}>
+        See the sessions
+      </Link>
+    ) : null;
+  }
   const step = session.facts.find((fact) => fact.kind === kind)?.step;
   return (
     <>

@@ -9,15 +9,21 @@ import { WeekLine } from './WeekLine';
 
 describe('the scale of a chart', () => {
   it('ends on a round value that no column passes', () => {
-    expect(scaleOf(17, true)).toEqual({ top: 20, ticks: [0, 5, 10, 15, 20] });
+    expect(scaleOf(17, 1)).toEqual({ top: 20, ticks: [0, 5, 10, 15, 20] });
     expect(scaleOf(9.4).top).toBe(10);
     expect(scaleOf(0.31).top).toBeCloseTo(0.4);
   });
 
   it('has no half sessions, and stands without any', () => {
-    expect(scaleOf(1, true).ticks).toEqual([0, 1, 2, 3, 4]);
-    expect(scaleOf(9, true).ticks.every(Number.isInteger)).toBe(true);
+    expect(scaleOf(1, 1).ticks).toEqual([0, 1, 2, 3, 4]);
+    expect(scaleOf(9, 1).ticks.every(Number.isInteger)).toBe(true);
     expect(scaleOf(0)).toEqual({ top: 1, ticks: [0] });
+  });
+
+  it('has no line between two cents', () => {
+    expect(scaleOf(0.003, 0.01).ticks).toEqual([0, 0.01, 0.02, 0.03, 0.04]);
+    expect(scaleOf(0.1, 0.01).ticks.at(1)).toBeCloseTo(0.05);
+    expect(scaleOf(1, 0.01).ticks.at(1)).toBeCloseTo(0.25);
   });
 
   it('draws one value without a number that is none', () => {
@@ -49,7 +55,7 @@ describe('a stacked chart', () => {
         onPick={onPick}
         series={series}
         slots={slots}
-        whole
+        least={1}
         write={String}
       />
     );

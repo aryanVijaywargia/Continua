@@ -1,3 +1,4 @@
+import { useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 
 export interface HeatCell {
@@ -35,10 +36,21 @@ function usualMost(cells: readonly HeatCell[]): number {
   return Math.max(STEPS, counts[Math.floor((counts.length - 1) * 0.95)] ?? 0);
 }
 
+/** How many days each arrow key goes on. The weeks are columns. */
+const MOVES: Record<string, number> = {
+  ArrowUp: -1,
+  ArrowDown: 1,
+  ArrowLeft: -7,
+  ArrowRight: 7,
+};
+
 const SQUARE = 'block aspect-square w-full rounded-[3px]';
 const RING = 'hover:outline hover:outline-[1.5px] hover:outline-fg';
 
-/** The weeks from left to right, each a column from Monday to Sunday. The last one can be short. */
+/**
+ * The weeks from left to right, each a column from Monday to Sunday. The last one can be short. The
+ * map is one stop of the Tab key, and the arrow keys go from day to day.
+ */
 export function DayMap({
   by,
   label,
@@ -53,9 +65,30 @@ export function DayMap({
     days: readonly HeatCell[];
   }>;
 }) {
-  const most = usualMost(weeks.flatMap(({ days }) => days));
+  const all = weeks.flatMap(({ days }) => days);
+  const most = usualMost(all);
+  const [picked, setPicked] = useState<string>();
+  const links = all.flatMap(({ name, to }) => (to ? name : []));
+  const stop = picked !== undefined && links.includes(picked) ? picked : links.at(-1);
+
+  const move = (event: KeyboardEvent<HTMLDivElement>) => {
+    const days = MOVES[event.key];
+    if (!days) return;
+    event.preventDefault();
+    let at = all.findIndex(({ name }) => name === stop) + days;
+    while (all[at] && !all[at].to) at += days;
+    if (!all[at]) return;
+    const squares = event.currentTarget.querySelectorAll('a');
+    squares[links.indexOf(all[at].name)].focus();
+  };
+
   return (
-    <div role="group" aria-label={label} className="flex gap-[3px] text-[11px] text-fg-3">
+    <div
+      role="group"
+      aria-label={label}
+      onKeyDown={move}
+      className="flex gap-[3px] text-[11px] text-fg-3"
+    >
       <div
         aria-hidden="true"
         className="grid shrink-0 grid-rows-[16px_repeat(7,1fr)] gap-[3px] pr-[5px]"
@@ -81,7 +114,8 @@ export function DayMap({
               <Link
                 key={day.name}
                 to={day.to}
-                tabIndex={-1}
+                tabIndex={day.name === stop ? 0 : -1}
+                onFocus={() => setPicked(day.name)}
                 title={day.name}
                 aria-label={day.name}
                 className={`${SQUARE} ${RING}`}
@@ -110,29 +144,37 @@ export function HourMap({
 }) {
   const most = usualMost(days.flat());
   return (
-    <div role="img" aria-label={label} className="text-[11px] text-fg-3">
-      <div className="grid h-[19px] grid-cols-4 pl-[34px] leading-[14px]">
-        {[0, 6, 12, 18].map((hour) => (
-          <span key={hour}>{hour}</span>
-        ))}
-      </div>
-      {days.map((hours, index) => (
-        <div
-          key={index}
-          className="mb-[3px] grid grid-cols-[31px_repeat(24,minmax(0,1fr))] items-center gap-[3px]"
-        >
-          <span className="h-0 leading-[0]">{WEEKDAYS[index]}</span>
-          {hours.map((hour) => (
-            <span
-              key={hour.name}
-              title={hour.name}
-              className={`${SQUARE} ${RING}`}
-              style={{ background: heatColor(hour, by, most) }}
-            />
+    <>
+      <div role="img" aria-label={label} className="text-[11px] text-fg-3">
+        <div className="grid h-[19px] grid-cols-4 pl-[34px] leading-[14px]">
+          {[0, 6, 12, 18].map((hour) => (
+            <span key={hour}>{hour}</span>
           ))}
         </div>
-      ))}
-    </div>
+        {days.map((hours, index) => (
+          <div
+            key={index}
+            className="mb-[3px] grid grid-cols-[31px_repeat(24,minmax(0,1fr))] items-center gap-[3px]"
+          >
+            <span className="h-0 leading-[0]">{WEEKDAYS[index]}</span>
+            {hours.map((hour) => (
+              <span
+                key={hour.name}
+                title={hour.name}
+                className={`${SQUARE} ${RING}`}
+                style={{ background: heatColor(hour, by, most) }}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+      {/* The squares have no text of their own. */}
+      <ul className="sr-only">
+        {days
+          .flat()
+          .map(({ name, sessions }) => (sessions > 0 ? <li key={name}>{name}</li> : null))}
+      </ul>
+    </>
   );
 }
 

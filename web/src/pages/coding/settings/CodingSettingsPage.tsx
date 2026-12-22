@@ -35,7 +35,7 @@ export function CodingSettingsPage() {
       <Group title="View">
         <Row
           title="Advanced view"
-          help="On: also every session, each step and each tool call. Off: summaries and pictures, with one link to the proof."
+          help="On: also each step, each tool call and more tables. Off: summaries and pictures, with one link to the proof."
         >
           <Switch label="Show the advanced view" on={advanced} onChange={setAdvanced} />
         </Row>

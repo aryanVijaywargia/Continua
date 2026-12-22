@@ -100,7 +100,13 @@ function WayBack() {
   const { advanced } = useCodingView();
   const from = useCameFrom();
   return advanced ? (
-    <BackLink to={PATHS.sessions}>All sessions</BackLink>
+    <BackLink
+      // The list with its filters, when the person came from there.
+      to={from?.pathname === PATHS.sessions ? from : PATHS.sessions}
+      state={from?.state}
+    >
+      All sessions
+    </BackLink>
   ) : (
     <BackLink to={from ?? PATHS.home} state={from?.state}>
       {from && from.pathname !== PATHS.home ? 'Back' : 'Home'}

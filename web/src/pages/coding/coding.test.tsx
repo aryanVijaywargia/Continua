@@ -179,6 +179,58 @@ describe('Home', () => {
     expect(screen.getByRole('link', { name: 'Continua, coding agents' })).toBeInTheDocument();
   });
 
+  it('says when the history of all time did not come, and asks again', async () => {
+    const api = createSampleApi();
+    const getActivity = api.getActivity.bind(api);
+    let fails = true;
+    api.getActivity = (query, signal) =>
+      fails && query.step === 'week' && !query.from && !query.split
+        ? Promise.reject(new Error('The file is busy.'))
+        : getActivity(query, signal);
+    const { user } = open(PATHS.home, api);
+    const alert = (await screen.findByText(/Could not load the chart/)).closest('[role=alert]')!;
+    fails = false;
+    await user.click(within(alert as HTMLElement).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('group', { name: 'Sessions over time' })).toBeInTheDocument();
+  });
+
+  it('chooses the columns of all time only from the history of the present filter', async () => {
+    const api = createSampleApi();
+    const getActivity = api.getActivity.bind(api);
+    const { user } = open(PATHS.home, api);
+    await screen.findByRole('group', { name: 'Sessions over time' });
+    const asked = vi.fn();
+    api.getActivity = (query, signal) => {
+      if (query.agent && query.split) asked();
+      return query.agent && query.step === 'week' && !query.split && !query.from
+        ? new Promise(() => {})
+        : getActivity(query, signal);
+    };
+    await user.click(screen.getByRole('button', { name: 'Codex' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Sessions over time' }).closest('[aria-busy=true]')
+      ).not.toBeNull()
+    );
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('goes on from the page after a click took a filter away', async () => {
+    const { user } = open(`${PATHS.sessions}?model=claude-opus-5-6`);
+    await user.click(await screen.findByRole('button', { name: /^Leave out the filter/ }));
+    expect(screen.getByRole('main')).toHaveFocus();
+  });
+
+  it('goes back from a session to the list with its filters', async () => {
+    const { user } = open(`${PATHS.sessions}?model=claude-opus-5-6`);
+    const list = await screen.findByRole('table', { name: 'Sessions' });
+    await user.click(within(list).getAllByRole('link')[0]);
+    expect(await screen.findByRole('link', { name: 'All sessions' })).toHaveAttribute(
+      'href',
+      `${PATHS.sessions}?model=claude-opus-5-6`
+    );
+  });
+
   it('stops its requests when the person goes to another page', async () => {
     const api = createSampleApi();
     const signals: AbortSignal[] = [];
@@ -302,7 +354,9 @@ describe('Home', () => {
     expect(rows).toHaveLength(spent.by_purpose.length);
     expect(rows[0]).toHaveTextContent(/^Reading the conversation again.*Each answer reads all/);
     expect(rows[0].closest('tr')).toHaveTextContent('38%');
-    expect(purposes).toHaveTextContent(/more than 200,000 tokens took \$[\d.,]+( or more)? \(31%\)/);
+    expect(purposes).toHaveTextContent(
+      /more than 200,000 tokens took \$[\d.,]+( or more)? \(31%\)/
+    );
   });
 
   it('counts tokens where no model has a price', async () => {
@@ -352,7 +406,9 @@ describe('Home', () => {
       .closest('tr')!;
     expect(row).toHaveTextContent('no known price');
     expect(row).not.toHaveTextContent('%');
-    expect(within(purposes).getAllByRole('rowheader')[0].closest('tr')).toHaveTextContent('or more');
+    expect(within(purposes).getAllByRole('rowheader')[0].closest('tr')).toHaveTextContent(
+      'or more'
+    );
   });
 
   it('compares today with yesterday until the same time', async () => {

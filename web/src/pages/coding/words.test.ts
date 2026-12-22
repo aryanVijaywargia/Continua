@@ -101,11 +101,7 @@ describe('two projects of one name', () => {
   it('have the folder above as a hint when it tells them apart', () => {
     expect(hintsOf('~/work/api', '~/copies/api')).toEqual(['work', 'copies']);
     expect(hintsOf('C:\\work\\api', 'C:\\old\\api')).toEqual(['work', 'old']);
-    expect(hintsOf('~/a/src/api', '~/b/src/api', '~/work/api')).toEqual([
-      undefined,
-      undefined,
-      'work',
-    ]);
+    expect(hintsOf('~/a/src/api', '~/b/src/api', '~/work/api')).toEqual(['a/src', 'b/src', 'work']);
   });
 
   it('have no hint when a folder is not known, and neither has a name of its own', () => {

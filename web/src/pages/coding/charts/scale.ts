@@ -8,15 +8,18 @@ export interface Scale {
   ticks: number[];
 }
 
-/** Round values from 0 to at least the largest one, about four of them. */
-export function scaleOf(largest: number, whole = false): Scale {
-  const most = whole ? Math.max(largest, TICKS) : largest;
+/**
+ * Round values from 0 to at least the largest one, about four of them. No step is smaller than
+ * `least`, such as 1 for things or a cent for money.
+ */
+export function scaleOf(largest: number, least = 0): Scale {
+  const most = Math.max(largest, TICKS * least);
   if (most <= 0) return { top: 1, ticks: [0] };
   const rough = most / TICKS;
   const power = 10 ** Math.floor(Math.log10(rough));
   const part = rough / power;
-  // Whole things, such as sessions, have no step of 2.5 below 10.
-  const halves = !whole || power >= 10;
+  // Such as no step of 2.5 sessions.
+  const halves = power >= 10 * least;
   const step =
     (part <= 1 ? 1 : part <= 2 ? 2 : part <= 2.5 && halves ? 2.5 : part <= 5 ? 5 : 10) * power;
   const count = Math.ceil(most / step - 1e-9);

@@ -19,6 +19,7 @@ import type {
   CodingFindingList,
   CodingReviewRequest,
   CodingFilter,
+  CodingLatestSessions,
   CodingSessionList,
   CodingSessionsQuery,
   CodingStatus,
@@ -353,6 +354,17 @@ export const useDeleteCodingSession = () =>
               ...page,
               sessions: page.sessions.filter((session) => session.id !== id),
             })),
+          }
+      );
+      client.setQueriesData<CodingLatestSessions>(
+        { queryKey: [...CODING_KEY, 'latest'] },
+        (latest) =>
+          latest && {
+            ...latest,
+            projects: latest.projects.flatMap((project) => {
+              const sessions = project.sessions.filter((session) => session.id !== id);
+              return sessions.length > 0 ? { ...project, sessions } : [];
+            }),
           }
       );
     }

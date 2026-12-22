@@ -328,16 +328,6 @@ export function Waiting({ className = '' }: { className?: string }) {
   );
 }
 
-export function WaitingRows({ rows = 5 }: { rows?: number }) {
-  return (
-    <div className="mt-4 space-y-2" aria-hidden="true">
-      {Array.from({ length: rows }, (_, index) => (
-        <Waiting key={index} className="h-9" />
-      ))}
-    </div>
-  );
-}
-
 /** The cells of a table. On a phone, a table with many columns uses `StackedRow` instead. */
 export const TH =
   'h-[30px] whitespace-nowrap border-b border-line py-1 pl-0 pr-3.5 text-left text-xs font-medium text-fg-3 last:pr-0';

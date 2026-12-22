@@ -51,7 +51,7 @@ export function ProjectFolders({
     [agent, from]
   );
   const latest = useLatestSessions(filter, wide.length > 0 ? MANY : FEW);
-  const now = new Date(latest.dataUpdatedAt);
+  const now = new Date(latest.dataUpdatedAt || Date.now());
 
   const listed = projects.filter(({ id }) => chosen.length === 0 || chosen.includes(id));
   const isAside = ({ id, lastUsed }: Project) =>

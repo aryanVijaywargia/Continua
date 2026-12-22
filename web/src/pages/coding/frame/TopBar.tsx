@@ -2,6 +2,7 @@ import type { Ref } from 'react';
 import { X } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import type { CodingAgentId } from '../../../api/coding';
+import { focusPage } from '../focusPage';
 import { Segmented } from '../kit';
 import { ProjectIcon, ProjectName } from '../ProjectIcon';
 import { fullName, useProjectLook, useProjects } from '../projectLook';
@@ -79,7 +80,10 @@ function Projects() {
         key={id}
         type="button"
         aria-label={`Leave out ${fullName({ hint, name })}`}
-        onClick={() => setProjects(projects.filter((other) => other !== id))}
+        onClick={() => {
+          setProjects(projects.filter((other) => other !== id));
+          focusPage();
+        }}
         className="inline-flex min-h-[28px] min-w-0 items-center gap-1.5 rounded-[6px] bg-sel px-2 text-xs font-medium text-fg hover:bg-bar max-md:min-h-[40px]"
       >
         <ProjectIcon name={name} size={14} tint={lookOf(id).tint} />

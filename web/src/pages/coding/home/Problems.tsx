@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { CodingOverview } from '../../../api/coding';
-import { Card, CardHead, MAIN_ACTION, SECOND_ACTION, TEXT_LINK } from '../kit';
+import { Card, CardHead, LoadError, MAIN_ACTION, SECOND_ACTION, TEXT_LINK, Waiting } from '../kit';
 import { findingFor } from '../problemFinding';
 import { useSomeCodingSessions } from '../queries';
 import { sessionsPath } from '../sessionsSearch';
@@ -45,7 +45,7 @@ export function Problems({ overview: { wrong } }: { overview: CodingOverview }) 
 
 function Group({ count, kind }: { count: number; kind: ProblemFact }) {
   const { advanced, projects, query } = useCodingView();
-  const { data } = useSomeCodingSessions({
+  const { data, error, isError, isFetching, refetch } = useSomeCodingSessions({
     ...query,
     fact: kind,
     limit: LISTED,
@@ -84,9 +84,22 @@ function Group({ count, kind }: { count: number; kind: ProblemFact }) {
               : ''}
           </p>
         ) : null}
-        {advanced ? (
+        {!data ? (
+          isError ? (
+            <div className="mt-2">
+              <LoadError
+                title="Could not load its sessions."
+                error={error}
+                onRetry={() => void refetch()}
+                retrying={isFetching}
+              />
+            </div>
+          ) : (
+            <Waiting className={`mt-2 !border-0 !bg-soft ${advanced ? 'h-[108px]' : 'h-[18px]'}`} />
+          )
+        ) : advanced ? (
           <ul className="m-0 mt-2 list-none space-y-0.5 p-0">
-            {data?.sessions.map((session) => (
+            {data.sessions.map((session) => (
               <li key={session.id} className="flex flex-wrap items-baseline gap-x-3">
                 <span className="w-[124px] text-xs text-fg-3">
                   {whenText(session.last_activity_at)}

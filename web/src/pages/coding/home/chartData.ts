@@ -8,6 +8,7 @@ import type {
 } from '../../../api/coding';
 import type { ChartSeries, ChartSlot } from '../charts/StackedChart';
 import type { RankedPart } from '../charts/RankedBars';
+import { projectHints } from '../projectLook';
 import { timeText } from '../sessionsSearch';
 import { AGENT_NAMES, dayText, isProblemFact, modelName, PROBLEM_WORDS } from '../words';
 import type { Question } from './question';
@@ -137,12 +138,6 @@ export function chartSeries(
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The folder above a project, where another one has the same name. */
-function hintOf({ name, repository }: Part, parts: readonly Part[]): string | undefined {
-  if (!repository || parts.filter((other) => other.name === name).length < 2) return undefined;
-  return repository.path?.split('/').at(-2);
-}
-
 /** The parts of the picked number, the largest first. */
 export function rankedParts(
   activity: CodingActivity,
@@ -150,6 +145,7 @@ export function rankedParts(
   colors: ChartColors
 ): RankedPart[] {
   const parts = partsOf(activity, colors);
+  const hints = projectHints(parts.flatMap(({ repository }) => repository ?? []));
   const value = ({ of: { total } }: Part) =>
     ({
       done: total.sessions,
@@ -161,7 +157,7 @@ export function rankedParts(
     .map((part) => ({
       id: part.id,
       name: part.name,
-      hint: hintOf(part, parts),
+      hint: hints.get(part.id),
       color: question === 'wrong' ? BAD : part.color,
       value: value(part),
     }))

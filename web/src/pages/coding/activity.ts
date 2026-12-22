@@ -13,7 +13,7 @@ export function useCodingActivity(
   filter: CodingFilter,
   step: CodingActivityStep,
   split?: CodingActivitySplit,
-  enabled = true
+  { enabled = true, polls = true } = {}
 ) {
   const api = useCodingApi();
   const query = { ...filter, step, time_zone: TIME_ZONE, ...(split ? { split } : {}) };
@@ -22,7 +22,7 @@ export function useCodingActivity(
     queryFn: ({ signal }) => api.getActivity(query, signal),
     enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: LIST_POLL_MS,
+    ...(polls ? { refetchInterval: LIST_POLL_MS } : { staleTime: Infinity }),
   });
 }
 

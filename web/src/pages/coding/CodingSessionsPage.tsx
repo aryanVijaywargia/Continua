@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import type { CodingFactKind, CodingSessionSort, CodingStatus } from '../../api/coding';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { focusPage } from './focusPage';
 import { Action, Card, LoadError, PAGE, PageTitle, SECOND_ACTION, STACK, Waiting } from './kit';
 import { FilterSelect } from './parts';
 import { useCodingSessions } from './queries';
@@ -142,7 +143,7 @@ export function CodingSessionsPage() {
             <button
               type="button"
               className={`mt-3 ${SECOND_ACTION}`}
-              onClick={() =>
+              onClick={() => {
                 change({
                   problem: undefined,
                   fact: undefined,
@@ -150,8 +151,9 @@ export function CodingSessionsPage() {
                   from: undefined,
                   to: undefined,
                   model: undefined,
-                })
-              }
+                });
+                focusPage();
+              }}
             >
               Clear the search
             </button>
@@ -196,7 +198,10 @@ function FilterChip({ children, onRemove }: { children: string; onRemove: () => 
     <button
       type="button"
       aria-label={`Leave out the filter ${children}`}
-      onClick={onRemove}
+      onClick={() => {
+        onRemove();
+        focusPage();
+      }}
       className="inline-flex min-h-[28px] min-w-0 items-center gap-1.5 rounded-[6px] bg-sel px-2 text-xs font-medium text-fg hover:bg-bar max-md:min-h-[40px]"
     >
       <span className="truncate">{children}</span>

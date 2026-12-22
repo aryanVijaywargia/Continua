@@ -59,23 +59,36 @@ export interface Project {
   lastUsed: string;
 }
 
-/** The name of the folder that a project is in. */
-const folderAbove = (path = '') => path.split(/[\\/]/).at(-2) || undefined;
+/** The names of the folders that a project is in, the nearest one first. */
+const foldersAbove = (path = '') => path.split(/[\\/]/).slice(0, -1).reverse();
 
 /**
- * What tells projects of one name apart: the folder above each. A project has no hint when its
- * folder is not known, or when the folders have the same name too.
+ * What tells projects of one name apart: the folder above each, with as many above that one as it
+ * takes. A project has no hint when its folder is not known.
  */
 export function projectHints(
   repositories: ReadonlyArray<CodingSession['repository']>
 ): Map<string, string> {
   const hints = new Map<string, string>();
   for (const { id, name, path } of repositories) {
-    const folder = folderAbove(path);
+    const folders = foldersAbove(path);
     const others = repositories
-      .filter((other) => other.id !== id && other.name === name)
-      .map((other) => folderAbove(other.path));
-    if (folder && others.some(Boolean) && !others.includes(folder)) hints.set(id, folder);
+      .filter((other) => other.id !== id && other.name === name && other.path)
+      .map((other) => foldersAbove(other.path));
+    if (others.length === 0) continue;
+    const isShared = (folder: string, index: number) =>
+      others.some((other) =>
+        [...folders.slice(0, index), folder].every((each, place) => other[place] === each)
+      );
+    const first = folders.findIndex((folder, index) => !isShared(folder, index));
+    if (first !== -1)
+      hints.set(
+        id,
+        folders
+          .slice(0, first + 1)
+          .reverse()
+          .join('/')
+      );
   }
   return hints;
 }

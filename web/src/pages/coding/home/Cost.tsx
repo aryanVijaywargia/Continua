@@ -1,6 +1,6 @@
 import type { CodingCost, CodingOverview, CodingSpentOn, CodingTotals } from '../../../api/coding';
 import { LegendItem } from '../charts/parts';
-import { Bar, Card, CardHead, DUO, NUMBER, TD, TH } from '../kit';
+import { Bar, Card, CardHead, DUO, LoadError, NUMBER, TD, TH, Waiting } from '../kit';
 import { useSomeCodingSessions } from '../queries';
 import { SessionsTable } from '../SessionsTable';
 import { useCodingView } from '../view';
@@ -38,7 +38,7 @@ export function Cost({
       limit: COSTLY,
     },
     advanced
-  ).data;
+  );
   const value = (part: CodingTotals) =>
     priced ? (part.estimated_cost?.usd ?? 0) : allTokens(part.tokens);
   const text = (part: CodingTotals) =>
@@ -88,10 +88,21 @@ export function Cost({
           />
         </Card>
       </div>
-      {advanced && costly && costly.sessions.length > 0 ? (
+      {advanced && costly.data?.sessions.length !== 0 ? (
         <Card labelledBy="costly" className="!pb-1.5">
           <CardHead id="costly" title={COSTLY_TITLE[Number(priced)]} />
-          <SessionsTable label={COSTLY_TITLE[Number(priced)]} sessions={costly.sessions} />
+          {costly.data ? (
+            <SessionsTable label={COSTLY_TITLE[Number(priced)]} sessions={costly.data.sessions} />
+          ) : costly.isError ? (
+            <LoadError
+              title="Could not load these sessions."
+              error={costly.error}
+              onRetry={() => void costly.refetch()}
+              retrying={costly.isFetching}
+            />
+          ) : (
+            <Waiting className="mb-2.5 h-[180px] !border-0 !bg-soft" />
+          )}
         </Card>
       ) : null}
     </>
@@ -181,11 +192,7 @@ function ShareTable({
           <tr key={key}>
             <th scope="row" className={`${TD} text-left font-medium [overflow-wrap:anywhere]`}>
               {name}
-              {why ? (
-                <span className="mb-1 block text-xs font-normal text-fg-3">
-                  {why}
-                </span>
-              ) : null}
+              {why ? <span className="mb-1 block text-xs font-normal text-fg-3">{why}</span> : null}
             </th>
             <td className={`${TD} ${NUMBER}`}>{value}</td>
             <td className={TD}>
