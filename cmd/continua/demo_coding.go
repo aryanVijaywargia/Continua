@@ -44,6 +44,7 @@ func runCodingDemo(ctx context.Context, out io.Writer) (err error) {
 		return err
 	}
 
+	announceMigration(ctx, out, path, codingFile)
 	db, err := coding.Open(ctx, path)
 	if err != nil {
 		return err

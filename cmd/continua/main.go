@@ -23,6 +23,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxevent"
 
+	"github.com/continua-ai/continua/db/schema"
 	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/config"
@@ -181,6 +182,11 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 	if err != nil {
 		// app.Err returns err, as for a constructor that failed.
 		return fx.New(logger, fx.Error(err))
+	}
+	if cfg.Database.URL == "" {
+		ctx := context.Background()
+		announceMigration(ctx, serve.out, cfg.Database.Path, sqlite.Component{Name: "platform", Migrations: schema.Platform})
+		announceMigration(ctx, serve.out, cfg.Database.CodingFile(), codingFile)
 	}
 
 	return fx.New(
