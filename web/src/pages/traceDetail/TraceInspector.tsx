@@ -40,6 +40,7 @@ import {
   formatTokens,
   getTraceTiming,
 } from '../../utils/format';
+import { stringifyExactJson } from '../../utils/exactJson';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import type { RetrySafetyAssessment } from '../../utils/retrySafety';
 import { extractStateChanges } from '../../utils/stateChanges';
@@ -627,7 +628,7 @@ function PayloadSection({
           value !== undefined ? (
             <CopyIconButton
               aria-label={`Copy ${title.toLowerCase()}`}
-              getValue={() => (typeof value === 'string' ? value : JSON.stringify(value, null, 2))}
+              getValue={() => (typeof value === 'string' ? value : stringifyExactJson(value, 2))}
             />
           ) : null
         }

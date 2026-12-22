@@ -77,6 +77,35 @@ func runDetailToAPI(detail *journal.RunDetail) runDetail {
 	return out
 }
 
+// dropValues leaves out the inline values: each PayloadRef keeps its size and its hash.
+func (d *runDetail) dropValues() {
+	refs := []*PayloadRef{d.ToolCatalogRef, d.Output}
+	if d.Overrides != nil {
+		for i := range *d.Overrides {
+			refs = append(refs, &(*d.Overrides)[i].Output)
+		}
+	}
+	for i := range d.Steps {
+		st := &d.Steps[i]
+		refs = append(refs, st.Input, st.EffectiveInput, st.Output)
+		if st.UndoSpec != nil {
+			refs = append(refs, st.UndoSpec.Args)
+		}
+	}
+	for i := range d.Gates {
+		g := &d.Gates[i]
+		refs = append(refs, g.Input)
+		if g.Decision != nil {
+			refs = append(refs, g.Decision.EditedArgs, g.Decision.Result)
+		}
+	}
+	for _, ref := range refs {
+		if ref != nil {
+			ref.Value = nil
+		}
+	}
+}
+
 func stepToAPI(st *journal.Step) RunStep {
 	out := RunStep{
 		RunId:           st.RunID,

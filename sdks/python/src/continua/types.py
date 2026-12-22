@@ -1786,10 +1786,15 @@ class PayloadRef(BaseModel):
     `_truncated` is true, `original_size_bytes` is the size of the original, and
     `preview` is the start of its JSON text.
 
+    The server checks a value that is stored by hash when it reads it. An operation that
+    needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+    request fails again, until a call records the same value again.
+
     """
 
     value: Any | None = Field(
-        None, description="The value (any valid JSON), when it is stored inline"
+        None,
+        description="The value (any valid JSON), when it is stored inline. getRun leaves it out when\n`include_values` is false.\n",
     )
     sha256: str | None = Field(
         None,

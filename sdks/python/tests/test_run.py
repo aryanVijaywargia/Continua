@@ -275,6 +275,24 @@ def test_an_end_that_the_server_cannot_take_now_stays(journal: FakeJournal, code
     assert ran == ["act"]
 
 
+def test_a_damaged_result_does_not_hold_the_next_calls(journal: FakeJournal) -> None:
+    ran: list[int] = []
+
+    @continua.tool(effect="read")
+    def look(n: int) -> int:
+        ran.append(n)
+        return n
+
+    damaged = httpx.Response(500, json={"code": "payload_damaged", "message": "damaged"})
+    answers = iter([damaged])
+    journal.before = lambda path: next(answers, None) if path.endswith("calls:begin") else None
+    with continua.run("agent", key="k"):
+        with pytest.raises(continua.JournalError, match="damaged"):
+            look(1)
+        assert look(2) == 2
+    assert ran == [2]
+
+
 async def test_a_lost_call_that_the_server_cannot_settle_now_holds_the_next_one(
     journal: FakeJournal,
 ) -> None:

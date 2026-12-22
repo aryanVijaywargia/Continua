@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -24,7 +25,11 @@ func PutToolCatalog(
 			return err
 		}
 		catalogs, err := tx.ToolCatalogs(ctx, &run)
-		if err != nil {
+		if errors.Is(err, journal.ErrPayloadDamaged) {
+			// Each shim of the run sends its catalog when it lists the tools. None can restore the
+			// other ones.
+			catalogs = map[string]json.RawMessage{}
+		} else if err != nil {
 			return err
 		}
 		catalogs[server] = catalog

@@ -169,7 +169,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isPrimitive(value: unknown): boolean {
-  return value === null || ['string', 'number', 'boolean'].includes(typeof value);
+  return value === null || ['string', 'number', 'bigint', 'boolean'].includes(typeof value);
 }
 
 function primitiveField(key: string, value: unknown): ReadableField {

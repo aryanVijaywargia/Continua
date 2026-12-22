@@ -1569,3 +1569,20 @@ func TestTheShimForgetsItsCalls(t *testing.T) {
 		return len(s.inFlight)+len(s.ending)+len(s.unanswered) == 0
 	}, crossingWait+testTimeout, time.Millisecond)
 }
+
+// A recorded result that is damaged stays so. The agent hears it at once, and the shim does not
+// ask again and again.
+func TestADamagedResultIsFinal(t *testing.T) {
+	t.Parallel()
+	f, server := newFakeContinua(t), newDoneServer(t)
+	f.answer = func(op string, n int, w http.ResponseWriter) bool {
+		return op == "begin" && n == 1 && apiFailure(w, http.StatusInternalServerError, "payload_damaged")
+	}
+	s := startShim(t, f, server.URL)
+	s.call(1)
+	assert.Contains(t, s.nextToolError(1), "The test says payload_damaged.")
+	s.call(2)
+	assert.Equal(t, doneLine(2), s.next())
+	s.end()
+	assert.Len(t, f.sent("begin"), 2)
+}

@@ -257,6 +257,10 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large",
 			"The value is over 8 MiB, and nothing was stored. A call with such arguments has no step: do not send it "+
 				"upstream.")
+	case errors.Is(err, journal.ErrPayloadDamaged):
+		slog.ErrorContext(r.Context(), "engine_payload_damaged", "path", r.URL.Path, "err", err)
+		writeError(w, http.StatusInternalServerError, "payload_damaged",
+			"The stored value does not match its hash, so the SQLite file is damaged. The value is not shown.")
 	case errors.Is(err, supervisor.ErrStopping):
 		writeError(w, http.StatusServiceUnavailable, "server_stopping", "The server is stopping.")
 	case errors.As(err, &busy):

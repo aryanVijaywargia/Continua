@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunDetail, RunStep, Span } from '../../api/client';
 import {
+  answerRunRead,
   buildFetchHandler,
   createSpan,
   getRequests,
@@ -97,14 +98,13 @@ function serve(
 ) {
   const platform = buildFetchHandler();
   fetchMock.mockImplementation(async (input: RequestInput, init?: RequestInit) => {
-    const { pathname } = new URL(readRequestUrl(input), 'http://localhost');
-    const run = runs.find(
-      ({ id, trace_id }) =>
-        pathname === `/v1/runs/${id}` || pathname === `/api/traces/${trace_id}/spans`
-    );
-    if (run && pathname.startsWith('/v1/')) {
-      return jsonResponse(run);
+    const url = new URL(readRequestUrl(input), 'http://localhost');
+    const { pathname } = url;
+    const read = answerRunRead(url, runs);
+    if (read) {
+      return read;
     }
+    const run = runs.find(({ trace_id }) => pathname === `/api/traces/${trace_id}/spans`);
     if (run) {
       const spans: Span[] = run.steps.map(({ span_id }) =>
         createSpan({ span_id, cost_usd: span_id in costs ? costs[span_id] : 0 })

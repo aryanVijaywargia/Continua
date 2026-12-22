@@ -15,7 +15,7 @@ import { GATE_CHOICES, GATE_KIND_LABELS, gateToolName } from './gateChoices';
 import { parseJson } from './jsonText';
 import { runStepName } from './journalRunsView';
 import { useJournalRun } from './useJournalRun';
-import { usePayloadValue } from './usePayloadValue';
+import { useGateInput } from './usePayloadValue';
 
 const GATE_DESCRIPTIONS: Record<Gate['kind'], string> = {
   approval: 'The policy asks for your approval before this call goes upstream.',
@@ -64,7 +64,7 @@ export function GateDialog({
   // One id for the dialog: a retry of a decision that reached the server is the same decision.
   const [decisionId] = useState(newDecisionId);
   const commentId = useId();
-  const callArgs = usePayloadValue(gate.input);
+  const callArgs = useGateInput(gate);
   const mutation = useMutation({
     mutationFn: (request: GateDecisionRequest) => decideGate(gate.id, request),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['journal-run'] }),
@@ -113,15 +113,20 @@ export function GateDialog({
     >
       <p className="m-0">{GATE_DESCRIPTIONS[gate.kind]}</p>
 
+      {callArgs.error ? (
+        <p className="m-0 text-xs text-err">
+          Could not load the arguments of the call: {queryErrorMessage(callArgs.error)}
+        </p>
+      ) : null}
       {gate.kind === 'divergence' ? (
         <CandidateDiff
-          callArgs={callArgs.value}
+          callArgs={callArgs}
           candidateSeq={candidateSeq}
           candidates={candidates}
           sourceRunId={sourceRunId}
           onPick={setCandidateSeq}
         />
-      ) : (
+      ) : callArgs.error ? null : (
         <section aria-label="Arguments of the call" className="grid gap-1.5">
           <h3 className="m-0 text-xs font-medium">Arguments of the call</h3>
           {callArgs.loading ? (
@@ -210,7 +215,7 @@ function CandidateDiff({
   onPick,
   sourceRunId,
 }: {
-  callArgs: unknown;
+  callArgs: ReturnType<typeof useGateInput>;
   candidateSeq: number | undefined;
   candidates: number[];
   onPick: (seq: number) => void;
@@ -253,7 +258,7 @@ function CandidateDiff({
           Could not load the recording: {queryErrorMessage(source.error)}
         </p>
       ) : picked ? (
-        <ArgumentDiffTable callArgs={callArgs} step={picked} />
+        callArgs.error ? null : <ArgumentDiffTable callArgs={callArgs.value} step={picked} />
       ) : (
         <p className="m-0 text-xs text-fg-2">Loading the recorded step…</p>
       )}

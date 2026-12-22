@@ -147,7 +147,7 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 }
 
 // GetRun implements ServerInterface.
-func (s *Server) GetRun(w http.ResponseWriter, r *http.Request, id RunId, _ GetRunParams) {
+func (s *Server) GetRun(w http.ResponseWriter, r *http.Request, id RunId, params GetRunParams) {
 	reads, projectID, ok := s.journalReads(w, r)
 	if !ok {
 		return
@@ -157,7 +157,25 @@ func (s *Server) GetRun(w http.ResponseWriter, r *http.Request, id RunId, _ GetR
 		writeEngineV2Error(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, runDetailToAPI(&detail))
+	out := runDetailToAPI(&detail)
+	if params.IncludeValues != nil && !*params.IncludeValues {
+		out.dropValues()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// GetRunStep implements ServerInterface.
+func (s *Server) GetRunStep(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq, _ GetRunStepParams) {
+	reads, projectID, ok := s.journalReads(w, r)
+	if !ok {
+		return
+	}
+	step, err := reads.ProjectStep(r.Context(), projectID, id, seq)
+	if err != nil {
+		writeEngineV2Error(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stepToAPI(&step))
 }
 
 // FinishRun implements ServerInterface.

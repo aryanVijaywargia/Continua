@@ -1,3 +1,5 @@
+import { stringifyExactJson } from './exactJson';
+
 export const INITIAL_COLLAPSE_DEPTH = 2;
 export const INITIAL_COLLAPSE_CHILD_COUNT = 200;
 export const MAX_EXPAND_ALL_NODE_COUNT = 5000;
@@ -28,7 +30,8 @@ export interface ArrayNode extends PayloadTreeNodeBase {
 
 export interface PrimitiveNode extends PayloadTreeNodeBase {
   type: 'primitive';
-  value: string | number | boolean | null;
+  /** A bigint is an integer that a number cannot hold (exactJson.ts). */
+  value: string | number | bigint | boolean | null;
 }
 
 export type TreeNode = ObjectNode | ArrayNode | PrimitiveNode;
@@ -114,8 +117,7 @@ export function formatLeafValueForClipboard(
 
 export function serializeJsonForClipboard(value: unknown): string {
   try {
-    const serialized = JSON.stringify(value, null, 2);
-    return serialized ?? 'null';
+    return stringifyExactJson(value, 2) || 'null';
   } catch {
     return String(value);
   }
@@ -183,6 +185,7 @@ function normalizePrimitive(value: unknown): PrimitiveNode['value'] {
     value === null ||
     typeof value === 'string' ||
     typeof value === 'number' ||
+    typeof value === 'bigint' ||
     typeof value === 'boolean'
   ) {
     return value;
