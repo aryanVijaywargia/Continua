@@ -255,6 +255,7 @@ func testSampleKit(t *testing.T, write, advance writeKit) {
 	keepText(t, once)
 	read(t, once, dir)
 	assert.Equal(t, dump(t, once), dump(t, db), "what changed was read later")
+	assertActivity(t, db)
 	require.NoError(t, db.Close())
 	for _, text := range answers.MustNotStore {
 		assert.Empty(t, filesWith(t, path, text), text)

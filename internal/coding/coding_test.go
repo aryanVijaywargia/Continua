@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -94,9 +95,32 @@ func subagentFile(session string) *agentlog.Source {
 	}
 }
 
+// emptyFile returns a new file with the whole schema. The migrations take most of a second with the
+// race detector, so they run once and not in each test.
+var emptyFile = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "coding")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "coding.db")
+	db, err := Open(context.Background(), path)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
+
 func openTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := Open(context.Background(), filepath.Join(t.TempDir(), "coding.db"))
+	empty, err := emptyFile()
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "coding.db")
+	require.NoError(t, os.WriteFile(path, empty, 0o600))
+	db, err := Open(context.Background(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 	return db
@@ -346,6 +370,7 @@ func TestOwner_RandomCopies(t *testing.T) {
 		require.NoError(t, whole.file.ReadDB().QueryRow("SELECT sum(request_count) FROM sessions").Scan(&counted))
 		require.NoError(t, whole.file.ReadDB().QueryRow("SELECT count(DISTINCT record_id) FROM requests").Scan(&messages))
 		require.Equal(t, messages, counted, "each prompt counts once, seed %d", seed)
+		assertActivity(t, parts)
 	}
 }
 

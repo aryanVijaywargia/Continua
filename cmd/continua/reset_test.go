@@ -161,7 +161,7 @@ func TestReset_DeletesTheCodingFile(t *testing.T) {
 	require.NoError(t, section.Close())
 	out, err = runCommand(t, nil, "doctor")
 	require.NoError(t, err)
-	assert.Regexp(t, `Coding:   `+regexp.QuoteMeta(path)+`, [\d.]+ KB, coding schema 11\n`, out)
+	assert.Regexp(t, `Coding:   `+regexp.QuoteMeta(path)+`, [\d.]+ KB, coding schema 12\n`, out)
 	var asked bytes.Buffer
 	require.NoError(t, runReset(ctx, strings.NewReader("y\n"), true, &asked, false))
 	assert.Contains(t, asked.String(), ") and every trace in it, and "+path+" (")

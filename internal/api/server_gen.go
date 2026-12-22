@@ -133,6 +133,21 @@ const (
 	CallKindTool  CallKind = "tool"
 )
 
+// Defines values for CodingActivitySplit.
+const (
+	CodingActivitySplitAgent   CodingActivitySplit = "agent"
+	CodingActivitySplitModel   CodingActivitySplit = "model"
+	CodingActivitySplitProblem CodingActivitySplit = "problem"
+	CodingActivitySplitProject CodingActivitySplit = "project"
+)
+
+// Defines values for CodingActivityStep.
+const (
+	Day  CodingActivityStep = "day"
+	Hour CodingActivityStep = "hour"
+	Week CodingActivityStep = "week"
+)
+
 // Defines values for CodingAgentId.
 const (
 	ClaudeCode CodingAgentId = "claude_code"
@@ -270,10 +285,10 @@ const (
 
 // Defines values for CodingMatchIn.
 const (
-	Answer CodingMatchIn = "answer"
-	Input  CodingMatchIn = "input"
-	Output CodingMatchIn = "output"
-	Prompt CodingMatchIn = "prompt"
+	CodingMatchInAnswer CodingMatchIn = "answer"
+	CodingMatchInInput  CodingMatchIn = "input"
+	CodingMatchInOutput CodingMatchIn = "output"
+	CodingMatchInPrompt CodingMatchIn = "prompt"
 )
 
 // Defines values for CodingProblemKind.
@@ -1674,6 +1689,96 @@ type ClientInfo struct {
 	Version *string `json:"version,omitempty"`
 }
 
+// CodingActivity defines model for CodingActivity.
+type CodingActivity struct {
+	// CostIsPartial True when the model of some answers has no known price, so the costs are too low
+	CostIsPartial bool `json:"cost_is_partial"`
+
+	// NewModels The models that answered for the first time in these slots, in the projects and with the
+	// agents and machines of the filters. When the slots begin with the first session that
+	// Continua knows, that is every model.
+	NewModels []CodingModelUse `json:"new_models"`
+
+	// Series One for each value of `split`, the one with the most sessions first
+	Series []CodingActivitySeries `json:"series"`
+
+	// Slots Also those in which nothing happened. The first and the last one end where the filters do.
+	Slots []struct {
+		From time.Time `json:"from"`
+		To   time.Time `json:"to"`
+	} `json:"slots"`
+	Split *CodingActivitySplit `json:"split,omitempty"`
+	Step  CodingActivityStep   `json:"step"`
+
+	// TimeZone As in the request. `Local` is the time zone of the server.
+	TimeZone string `json:"time_zone"`
+
+	// Values One number for each slot
+	Values CodingActivityValues `json:"values"`
+}
+
+// CodingActivitySeries The part of one project, model, agent or kind of problem; the field of that kind is set. For
+// a model, the tokens and the cost are those of its own answers. For a kind of problem they are
+// those of the whole sessions that have it, and sessions without a problem are in no series.
+type CodingActivitySeries struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent *CodingAgentId `json:"agent,omitempty"`
+	Model *string        `json:"model,omitempty"`
+
+	// Problem `ended_failing`: the last check of a session that no agent works in any more failed, and
+	// no later run of it is without a known result.
+	// `failed_again`: one command failed 3 or more times in one request, with no success of it
+	// and nothing between them that can have changed a file.
+	// `said_passed`: at the end of a request the agent said that the tests pass, but the last
+	// test run before it had failed or ran no test, or no test ran. An answer about which
+	// nobody can say it does not count. Only sentences in English are found.
+	// `unmarked_failures`: checks whose output shows a failure while the log has no error
+	// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
+	// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
+	// that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+	// `compacted`: the agent shortened its context.
+	Problem *CodingFactKind `json:"problem,omitempty"`
+
+	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
+	// folder without Git. A session in the home folder has no project.
+	Repository *CodingRepository `json:"repository,omitempty"`
+
+	// StackedSessions As `values.sessions`, but with each session in at most one series of a slot, for bars on
+	// top of each other: that of the model that wrote the most in the slot, or of its first
+	// problem in the order of `CodingFactKind`. A session without an answer in the slot is in
+	// no model.
+	StackedSessions     []int `json:"stacked_sessions"`
+	StackedWithProblems []int `json:"stacked_with_problems"`
+
+	// Total Over all slots, with each session once
+	Total struct {
+		EstimatedCostUsd float64 `json:"estimated_cost_usd"`
+		Sessions         int     `json:"sessions"`
+		Tokens           int64   `json:"tokens"`
+		WithProblems     int     `json:"with_problems"`
+	} `json:"total"`
+
+	// Values One number for each slot
+	Values CodingActivityValues `json:"values"`
+}
+
+// CodingActivitySplit defines model for CodingActivitySplit.
+type CodingActivitySplit string
+
+// CodingActivityStep defines model for CodingActivityStep.
+type CodingActivityStep string
+
+// CodingActivityValues One number for each slot
+type CodingActivityValues struct {
+	// EstimatedCostUsd At the list prices, as in `CodingCost`
+	EstimatedCostUsd []float64 `json:"estimated_cost_usd"`
+	Sessions         []int     `json:"sessions"`
+
+	// Tokens All kinds of tokens together
+	Tokens       []int64 `json:"tokens"`
+	WithProblems []int   `json:"with_problems"`
+}
+
 // CodingAgentHealth defines model for CodingAgentHealth.
 type CodingAgentHealth struct {
 	// Agent A coding agent whose session histories Continua can read
@@ -2297,6 +2402,20 @@ type CodingHealth struct {
 	LastReadAt *time.Time          `json:"last_read_at,omitempty"`
 }
 
+// CodingHours defines model for CodingHours.
+type CodingHours struct {
+	Days []struct {
+		// Sessions How many sessions did something in each of the 24 hours. One that did so in the same
+		// hour of two weeks counts once.
+		Sessions []int `json:"sessions"`
+
+		// Weekday 1 is Monday
+		Weekday      int   `json:"weekday"`
+		WithProblems []int `json:"with_problems"`
+	} `json:"days"`
+	TimeZone string `json:"time_zone"`
+}
+
 // CodingImport defines model for CodingImport.
 type CodingImport struct {
 	FilesDone  int `json:"files_done"`
@@ -2308,6 +2427,11 @@ type CodingImport struct {
 	// Sessions How many sessions the import has stored
 	Sessions  int        `json:"sessions"`
 	StartedAt *time.Time `json:"started_at,omitempty"`
+}
+
+// CodingLatestSessions defines model for CodingLatestSessions.
+type CodingLatestSessions struct {
+	Projects []CodingProjectSessions `json:"projects"`
 }
 
 // CodingMachine A machine that sessions ran on
@@ -2507,6 +2631,19 @@ type CodingProjectPart struct {
 
 	// Totals What some sessions add up to in the period
 	Totals CodingTotals `json:"totals"`
+}
+
+// CodingProjectSessions defines model for CodingProjectSessions.
+type CodingProjectSessions struct {
+	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
+	// folder without Git. A session in the home folder has no project.
+	Repository CodingRepository `json:"repository"`
+
+	// Sessions The last ones, the newest first
+	Sessions []CodingSession `json:"sessions"`
+
+	// Total How many of its sessions match the filters
+	Total int `json:"total"`
 }
 
 // CodingProof defines model for CodingProof.
@@ -5814,6 +5951,9 @@ type CodingProjects = []string
 // CodingSessionId defines model for CodingSessionId.
 type CodingSessionId = string
 
+// CodingTimeZone defines model for CodingTimeZone.
+type CodingTimeZone = string
+
 // CodingTo defines model for CodingTo.
 type CodingTo = time.Time
 
@@ -5985,6 +6125,62 @@ type QueryAnalyticsParams struct {
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
+// GetCodingActivityParams defines parameters for GetCodingActivity.
+type GetCodingActivityParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
+
+	// TimeZone The IANA name of the time zone in which hours and days start, such as `Europe/Berlin`.
+	// Without it, that of the server.
+	TimeZone *CodingTimeZone `form:"time_zone,omitempty" json:"time_zone,omitempty"`
+
+	// Step How long a slot is. A week has seven days, and the last one ends with the day of `to`,
+	// or with today. An answer has at most 1,000 slots: a longer period is an error, and
+	// without `from` it begins with the first session or 1,000 slots ago.
+	Step *CodingActivityStep `form:"step,omitempty" json:"step,omitempty"`
+
+	// Split What `series` has one of each for. Without it, `series` is empty.
+	Split *CodingActivitySplit `form:"split,omitempty" json:"split,omitempty"`
+}
+
+// GetCodingHoursParams defines parameters for GetCodingHours.
+type GetCodingHoursParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
+
+	// TimeZone The IANA name of the time zone in which hours and days start, such as `Europe/Berlin`.
+	// Without it, that of the server.
+	TimeZone *CodingTimeZone `form:"time_zone,omitempty" json:"time_zone,omitempty"`
+}
+
 // ListCodingClaimsParams defines parameters for ListCodingClaims.
 type ListCodingClaimsParams struct {
 	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
@@ -6119,6 +6315,10 @@ type ListCodingSessionsParams struct {
 	// A long wait or a compaction is none.
 	Problem *bool `form:"problem,omitempty" json:"problem,omitempty"`
 
+	// Model Only the sessions with an answer of this model in the period. The period counts in
+	// quarters of an hour here, as in `/api/coding/activity`.
+	Model *string `form:"model,omitempty" json:"model,omitempty"`
+
 	// Q Only the sessions that contain this text: in the title, the repository, the branch or
 	// the id, or in a stored prompt, answer, or input or output of a tool. The case of the
 	// letters A to Z does not matter. A session with the text in its prompts, answers or
@@ -6134,6 +6334,29 @@ type ListCodingSessionsParams struct {
 
 // ListCodingSessionsParamsSort defines parameters for ListCodingSessions.
 type ListCodingSessionsParamsSort string
+
+// ListLatestCodingSessionsParams defines parameters for ListLatestCodingSessions.
+type ListLatestCodingSessionsParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
+
+	// PerProject How many sessions of each project the answer has at most
+	PerProject *int `form:"per_project,omitempty" json:"per_project,omitempty"`
+}
 
 // ListCodingMatchesParams defines parameters for ListCodingMatches.
 type ListCodingMatchesParams struct {
@@ -6801,6 +7024,12 @@ type ServerInterface interface {
 	// Count and measure traces or spans in groups
 	// (POST /api/analytics/query)
 	QueryAnalytics(w http.ResponseWriter, r *http.Request, params QueryAnalyticsParams)
+	// Read what the coding agents did per hour, day or week
+	// (GET /api/coding/activity)
+	GetCodingActivity(w http.ResponseWriter, r *http.Request, params GetCodingActivityParams)
+	// Read in which hours of the week the coding agents work
+	// (GET /api/coding/activity/hours)
+	GetCodingHours(w http.ResponseWriter, r *http.Request, params GetCodingHoursParams)
 	// List what the sessions show, in plain sentences
 	// (GET /api/coding/claims)
 	ListCodingClaims(w http.ResponseWriter, r *http.Request, params ListCodingClaimsParams)
@@ -6846,6 +7075,9 @@ type ServerInterface interface {
 	// List the sessions of all coding agents
 	// (GET /api/coding/sessions)
 	ListCodingSessions(w http.ResponseWriter, r *http.Request, params ListCodingSessionsParams)
+	// List every project with its last sessions
+	// (GET /api/coding/sessions/latest)
+	ListLatestCodingSessions(w http.ResponseWriter, r *http.Request, params ListLatestCodingSessionsParams)
 	// Delete one session from Continua
 	// (DELETE /api/coding/sessions/{id})
 	DeleteCodingSession(w http.ResponseWriter, r *http.Request, id CodingSessionId)
@@ -7197,6 +7429,18 @@ func (_ Unimplemented) QueryAnalytics(w http.ResponseWriter, r *http.Request, pa
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// Read what the coding agents did per hour, day or week
+// (GET /api/coding/activity)
+func (_ Unimplemented) GetCodingActivity(w http.ResponseWriter, r *http.Request, params GetCodingActivityParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read in which hours of the week the coding agents work
+// (GET /api/coding/activity/hours)
+func (_ Unimplemented) GetCodingHours(w http.ResponseWriter, r *http.Request, params GetCodingHoursParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // List what the sessions show, in plain sentences
 // (GET /api/coding/claims)
 func (_ Unimplemented) ListCodingClaims(w http.ResponseWriter, r *http.Request, params ListCodingClaimsParams) {
@@ -7284,6 +7528,12 @@ func (_ Unimplemented) GetCodingRequestText(w http.ResponseWriter, r *http.Reque
 // List the sessions of all coding agents
 // (GET /api/coding/sessions)
 func (_ Unimplemented) ListCodingSessions(w http.ResponseWriter, r *http.Request, params ListCodingSessionsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List every project with its last sessions
+// (GET /api/coding/sessions/latest)
+func (_ Unimplemented) ListLatestCodingSessions(w http.ResponseWriter, r *http.Request, params ListLatestCodingSessionsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -8426,6 +8676,168 @@ func (siw *ServerInterfaceWrapper) QueryAnalytics(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// GetCodingActivity operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingActivity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCodingActivityParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "time_zone" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "time_zone", r.URL.Query(), &params.TimeZone)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "time_zone", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "step" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "step", r.URL.Query(), &params.Step)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "step", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "split" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "split", r.URL.Query(), &params.Split)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "split", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingActivity(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingHours operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingHours(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCodingHoursParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "time_zone" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "time_zone", r.URL.Query(), &params.TimeZone)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "time_zone", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingHours(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListCodingClaims operation middleware
 func (siw *ServerInterfaceWrapper) ListCodingClaims(w http.ResponseWriter, r *http.Request) {
 
@@ -9101,6 +9513,14 @@ func (siw *ServerInterfaceWrapper) ListCodingSessions(w http.ResponseWriter, r *
 		return
 	}
 
+	// ------------- Optional query parameter "model" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "model", r.URL.Query(), &params.Model)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		return
+	}
+
 	// ------------- Optional query parameter "q" -------------
 
 	err = runtime.BindQueryParameter("form", true, false, "q", r.URL.Query(), &params.Q)
@@ -9135,6 +9555,79 @@ func (siw *ServerInterfaceWrapper) ListCodingSessions(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListCodingSessions(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListLatestCodingSessions operation middleware
+func (siw *ServerInterfaceWrapper) ListLatestCodingSessions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListLatestCodingSessionsParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "per_project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "per_project", r.URL.Query(), &params.PerProject)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "per_project", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListLatestCodingSessions(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12359,6 +12852,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/analytics/query", wrapper.QueryAnalytics)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/activity", wrapper.GetCodingActivity)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/activity/hours", wrapper.GetCodingHours)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/claims", wrapper.ListCodingClaims)
 	})
 	r.Group(func(r chi.Router) {
@@ -12402,6 +12901,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/sessions", wrapper.ListCodingSessions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/sessions/latest", wrapper.ListLatestCodingSessions)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/coding/sessions/{id}", wrapper.DeleteCodingSession)

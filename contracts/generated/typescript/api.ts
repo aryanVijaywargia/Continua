@@ -2313,6 +2313,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/sessions/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every project with its last sessions */
+        get: operations["listLatestCodingSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/sessions/{id}": {
         parameters: {
             query?: never;
@@ -2450,6 +2467,52 @@ export interface paths {
          *
          */
         get: operations["getCodingOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what the coding agents did per hour, day or week
+         * @description The numbers of a chart: for each slot of time the sessions, those with a problem, the
+         *     tokens and the estimated cost. With `split` it has the same for each project, model,
+         *     agent or kind of problem.
+         *
+         *     A session is in each slot in which it did something, so the slots can add up to more
+         *     sessions than there are. A session did something where it started and where a step
+         *     started, so `by_day` of the overview, which counts the days on which it worked, can differ
+         *     by a session that went on over midnight. The times of the filters count in quarters of an
+         *     hour.
+         *
+         */
+        get: operations["getCodingActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/activity/hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read in which hours of the week the coding agents work */
+        get: operations["getCodingHours"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5837,6 +5900,16 @@ export interface components {
             label?: string;
             count: number;
         };
+        CodingLatestSessions: {
+            projects: components["schemas"]["CodingProjectSessions"][];
+        };
+        CodingProjectSessions: {
+            repository: components["schemas"]["CodingRepository"];
+            /** @description How many of its sessions match the filters */
+            total: number;
+            /** @description The last ones, the newest first */
+            sessions: components["schemas"]["CodingSession"][];
+        };
         CodingSessionList: {
             sessions: components["schemas"]["CodingSession"][];
             /** @description How many sessions match the filters */
@@ -6381,6 +6454,84 @@ export interface components {
             /** Format: date-time */
             first_seen_at: string;
         };
+        /**
+         * @default day
+         * @enum {string}
+         */
+        CodingActivityStep: "hour" | "day" | "week";
+        /** @enum {string} */
+        CodingActivitySplit: "project" | "model" | "agent" | "problem";
+        CodingActivity: {
+            step: components["schemas"]["CodingActivityStep"];
+            split?: components["schemas"]["CodingActivitySplit"];
+            /** @description As in the request. `Local` is the time zone of the server. */
+            time_zone: string;
+            /** @description True when the model of some answers has no known price, so the costs are too low */
+            cost_is_partial: boolean;
+            /** @description Also those in which nothing happened. The first and the last one end where the filters do. */
+            slots: {
+                /** Format: date-time */
+                from: string;
+                /** Format: date-time */
+                to: string;
+            }[];
+            values: components["schemas"]["CodingActivityValues"];
+            /** @description One for each value of `split`, the one with the most sessions first */
+            series: components["schemas"]["CodingActivitySeries"][];
+            /** @description The models that answered for the first time in these slots, in the projects and with the
+             *     agents and machines of the filters. When the slots begin with the first session that
+             *     Continua knows, that is every model.
+             *      */
+            new_models: components["schemas"]["CodingModelUse"][];
+        };
+        /** @description One number for each slot */
+        CodingActivityValues: {
+            sessions: number[];
+            with_problems: number[];
+            /** @description All kinds of tokens together */
+            tokens: number[];
+            /** @description At the list prices, as in `CodingCost` */
+            estimated_cost_usd: number[];
+        };
+        /** @description The part of one project, model, agent or kind of problem; the field of that kind is set. For
+         *     a model, the tokens and the cost are those of its own answers. For a kind of problem they are
+         *     those of the whole sessions that have it, and sessions without a problem are in no series.
+         *      */
+        CodingActivitySeries: {
+            repository?: components["schemas"]["CodingRepository"];
+            model?: string;
+            agent?: components["schemas"]["CodingAgentId"];
+            problem?: components["schemas"]["CodingFactKind"];
+            /** @description Over all slots, with each session once */
+            total: {
+                sessions: number;
+                with_problems: number;
+                /** Format: int64 */
+                tokens: number;
+                /** Format: double */
+                estimated_cost_usd: number;
+            };
+            values: components["schemas"]["CodingActivityValues"];
+            /** @description As `values.sessions`, but with each session in at most one series of a slot, for bars on
+             *     top of each other: that of the model that wrote the most in the slot, or of its first
+             *     problem in the order of `CodingFactKind`. A session without an answer in the slot is in
+             *     no model.
+             *      */
+            stacked_sessions: number[];
+            stacked_with_problems: number[];
+        };
+        CodingHours: {
+            time_zone: string;
+            days: {
+                /** @description 1 is Monday */
+                weekday: number;
+                /** @description How many sessions did something in each of the 24 hours. One that did so in the same
+                 *     hour of two weeks counts once.
+                 *      */
+                sessions: number[];
+                with_problems: number[];
+            }[];
+        };
         CodingWeek: {
             /** Format: date-time */
             from: string;
@@ -6849,6 +7000,10 @@ export interface components {
         CodingMachines: string[];
         /** @description Only the sessions that started, or have a step that started, at or after this time */
         CodingFrom: string;
+        /** @description The IANA name of the time zone in which hours and days start, such as `Europe/Berlin`.
+         *     Without it, that of the server.
+         *      */
+        CodingTimeZone: string;
         /** @description Only the sessions that started, or have a step that started, before this time, and with
          *     `from` in the time between them
          *      */
@@ -10961,6 +11116,10 @@ export interface operations {
                  *     A long wait or a compaction is none.
                  *      */
                 problem?: boolean;
+                /** @description Only the sessions with an answer of this model in the period. The period counts in
+                 *     quarters of an hour here, as in `/api/coding/activity`.
+                 *      */
+                model?: string;
                 /** @description Only the sessions that contain this text: in the title, the repository, the branch or
                  *     the id, or in a stored prompt, answer, or input or output of a tool. The case of the
                  *     letters A to Z does not matter. A session with the text in its prompts, answers or
@@ -10987,6 +11146,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodingSessionList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listLatestCodingSessions: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
+                /** @description How many sessions of each project the answer has at most */
+                per_project?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The projects, the one that was used last first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingLatestSessions"];
                 };
             };
             400: components["responses"]["InvalidRequest"];
@@ -11207,6 +11407,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodingOverview"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingActivity: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
+                /** @description The IANA name of the time zone in which hours and days start, such as `Europe/Berlin`.
+                 *     Without it, that of the server.
+                 *      */
+                time_zone?: components["parameters"]["CodingTimeZone"];
+                /** @description How long a slot is. A week has seven days, and the last one ends with the day of `to`,
+                 *     or with today. An answer has at most 1,000 slots: a longer period is an error, and
+                 *     without `from` it begins with the first session or 1,000 slots ago.
+                 *      */
+                step?: components["schemas"]["CodingActivityStep"];
+                /** @description What `series` has one of each for. Without it, `series` is empty. */
+                split?: components["schemas"]["CodingActivitySplit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The numbers, the oldest slot first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingActivity"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingHours: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
+                /** @description The IANA name of the time zone in which hours and days start, such as `Europe/Berlin`.
+                 *     Without it, that of the server.
+                 *      */
+                time_zone?: components["parameters"]["CodingTimeZone"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hours of the seven days, Monday first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingHours"];
                 };
             };
             400: components["responses"]["InvalidRequest"];
