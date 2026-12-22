@@ -108,6 +108,34 @@ func (f fixture) exec(t *testing.T, query string, args ...any) {
 	}))
 }
 
+// A stored value whose bytes changed is an error for a read and for a replay, not a value.
+func TestADamagedPayload(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	p, err := journal.PreparePayload(json.RawMessage(stored("result")))
+	require.NoError(t, err)
+	var ref journal.PayloadRef
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		ref, err = tx.PutPayload(ctx, p)
+		require.NoError(t, err)
+	})
+	f.exec(t, `UPDATE engine_payloads SET body = CAST(replace(body, 'xx', 'xy') AS BLOB) WHERE sha256 = ?`, ref.SHA256)
+
+	_, err = f.j.Payload(ctx, ref.SHA256)
+	require.ErrorIs(t, err, journal.ErrPayloadDamaged)
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		_, err := tx.Value(ctx, ref)
+		require.ErrorIs(t, err, journal.ErrPayloadDamaged)
+	})
+
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		_, err := tx.PutPayload(ctx, p)
+		require.NoError(t, err)
+	})
+	f.requirePayloads(t, true, ref) // the same value again repairs it
+}
+
 // requirePayloads checks which of refs the file still stores.
 func (f fixture) requirePayloads(t *testing.T, want bool, refs ...journal.PayloadRef) {
 	t.Helper()

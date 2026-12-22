@@ -13,6 +13,7 @@ import { SpanKindTag } from '../../components/ui/SpanKindTag';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { UnavailableDuration } from '../../components/ui/UnavailableDuration';
 import { StepName, TraceName } from '../../components/ui/TraceName';
+import { stringifyExactJson } from '../../utils/exactJson';
 import { findPrimaryFailedSpan } from '../../utils/failureAnalysis';
 import {
   formatCost,
@@ -320,7 +321,7 @@ function MessageRow({
     );
   }
   if (value != null) {
-    const json = JSON.stringify(value);
+    const json = stringifyExactJson(value);
     return (
       <TurnRow label={label}>
         <p className="break-all font-mono text-xs text-fg-2">

@@ -1,3 +1,5 @@
+import { stringifyExactJson } from '../../utils/exactJson';
+
 /** One place where the arguments of a call and those of a recorded step differ. */
 export interface ArgumentChange {
   /** A JSONPath of keys and array indexes, as policy `ignore_args` takes it: `$.title`. */
@@ -48,5 +50,5 @@ export function argumentDiff(call: unknown, recorded: unknown, path = '$'): Argu
       return argumentDiff(call[index], recorded[index], next);
     }).flat();
   }
-  return JSON.stringify(call) === JSON.stringify(recorded) ? [] : [{ path, call, recorded }];
+  return stringifyExactJson(call) === stringifyExactJson(recorded) ? [] : [{ path, call, recorded }];
 }

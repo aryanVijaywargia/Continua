@@ -5,6 +5,7 @@ import type {
   TimelineEvent,
   TimelineTraceStatus,
 } from '../api/client';
+import { stringifyExactJson } from '../utils/exactJson';
 import { evaluateStaleTraceSignal } from '../utils/failureAnalysis';
 import {
   classifyRunningTrace,
@@ -57,7 +58,7 @@ export function useWaitStallAnalysis({
     events,
     now,
   });
-  const signature = `${buildWaitStallSignature(traceStatus, spans, events)}::${JSON.stringify(
+  const signature = `${buildWaitStallSignature(traceStatus, spans, events)}::${stringifyExactJson(
     engineWait ?? null
   )}`;
 

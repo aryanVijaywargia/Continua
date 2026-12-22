@@ -2,7 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
+import type { RunDetail } from '../api/client';
 import { ThemeProvider } from '../hooks/ThemeProvider';
+import { stringifyExactJson } from '../utils/exactJson';
 import {
   EMPTY_SESSION_NARRATIVE,
   OTHER_SESSION_EXTERNAL_ID,
@@ -75,6 +77,29 @@ export function jsonResponse(data: unknown, status = 200): Response {
       'Content-Type': 'application/json',
     },
   });
+}
+
+/**
+ * What the server answers for one of these runs, a step or a gate of it, or undefined for
+ * another URL. A run without its values keeps their sizes and hashes, as include_values says.
+ */
+export function answerRunRead(url: URL, runs: RunDetail[]): Response | undefined {
+  const json = (data: unknown) =>
+    new Response(stringifyExactJson(data), { headers: { 'Content-Type': 'application/json' } });
+  const [, id, seq] = /^\/v1\/runs\/([^/]+)(?:\/steps\/(\d+))?$/.exec(url.pathname) ?? [];
+  const run = runs.find((candidate) => candidate.id === id);
+  if (run && seq) {
+    return json(run.steps.find((step) => step.seq === Number(seq)));
+  }
+  if (run) {
+    return url.searchParams.get('include_values') === 'false'
+      ? json(JSON.parse(stringifyExactJson(run), (key, item) => (key === 'value' ? undefined : item)))
+      : json(run);
+  }
+  const gate = runs
+    .flatMap(({ gates }) => gates)
+    .find((candidate) => url.pathname === `/v1/gates/${candidate.id}`);
+  return gate && json(gate);
 }
 
 export function buildFetchHandler({

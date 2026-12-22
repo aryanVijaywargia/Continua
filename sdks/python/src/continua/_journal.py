@@ -43,6 +43,9 @@ _RETRYABLE_CODES = {
     "engine_schema_outdated",
 }
 
+# A 500 that ends: the server has a recorded value whose bytes changed, and cannot give it.
+_PAYLOAD_DAMAGED = "payload_damaged"
+
 
 @dataclass(frozen=True)
 class Request:
@@ -176,7 +179,9 @@ class Journal:
     @staticmethod
     def is_final(error: JournalError) -> bool:
         """Return whether the server refused the request itself, so it can never succeed."""
-        return (error.status_code or 0) < 500 and error.code not in _RETRYABLE_CODES
+        return error.code == _PAYLOAD_DAMAGED or (
+            (error.status_code or 0) < 500 and error.code not in _RETRYABLE_CODES
+        )
 
     def _unreachable(self, cause: Exception | None) -> str:
         return f"Continua at {self.endpoint} does not answer: {str(cause) or type(cause).__name__}"
@@ -192,7 +197,9 @@ class Journal:
             code = "http_error"
             message = f"The server at {self.endpoint} answered {response.status_code}."
         retry = code in _RETRYABLE_CODES or (
-            response.status_code >= 500 and response.status_code != 501
+            response.status_code >= 500
+            and response.status_code != 501
+            and code != _PAYLOAD_DAMAGED
         )
         return JournalError(message, code, response.status_code), retry
 

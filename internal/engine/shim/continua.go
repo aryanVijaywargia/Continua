@@ -108,7 +108,7 @@ func unreachable(err error) bool {
 func lostAnswer(err error) bool {
 	var answered *apiError
 	if errors.As(err, &answered) {
-		return answered.status >= http.StatusInternalServerError && answered.status != http.StatusNotImplemented
+		return answered.failed()
 	}
 	var failed *sendError
 	return errors.As(err, &failed) && failed.connected
@@ -133,7 +133,14 @@ func retryable(err error) bool {
 		// executor_attached to a withdrawal, until it sees the end of the attachment.
 		return true
 	}
-	return answered.status >= http.StatusInternalServerError && answered.status != http.StatusNotImplemented
+	return answered.failed()
+}
+
+// failed reports whether continua failed at the request, and did not refuse it. What
+// payload_damaged says stays true: the recorded value is lost, and nothing changed.
+func (e *apiError) failed() bool {
+	return e.status >= http.StatusInternalServerError && e.status != http.StatusNotImplemented &&
+		e.code != "payload_damaged"
 }
 
 // client sends requests to the continua server.

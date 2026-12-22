@@ -223,6 +223,25 @@ describe('SessionDetailPage', () => {
     }
   );
 
+  it('shows the digits of a large integer in a turn without text (#695)', async () => {
+    fetchMock.mockImplementation(
+      buildFetchHandler({
+        detail: () =>
+          new Response(
+            JSON.stringify({ ...TRACE_ONE, input: { account: 0 } }).replace(
+              '"account":0',
+              '"account":9007199254740993'
+            ),
+            { headers: { 'Content-Type': 'application/json' } }
+          ),
+      })
+    );
+
+    renderTraceRoutes([`/sessions/${SESSION_ID}`]);
+
+    expect((await screen.findAllByText('{"account":9007199254740993}')).length).toBeGreaterThan(0);
+  });
+
   it('titles a session with a blank name and external ID "Unnamed session" (#674)', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({

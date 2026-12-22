@@ -33,6 +33,9 @@ const (
 // ErrPayloadTooLarge reports a value over MaxPayloadBytes.
 var ErrPayloadTooLarge = errors.New("journal: payload too large")
 
+// ErrPayloadDamaged reports a stored payload whose bytes do not match its hash.
+var ErrPayloadDamaged = errors.New("journal: payload damaged")
+
 // PayloadRef is a full, untruncated JSON value of the journal: an argument, a result or
 // a run output. It holds a value of up to InlineLimit bytes in Value; a larger one, or one
 // that nests deeper than maxInlineDepth, is stored by SHA256. Its JSON is the contract's PayloadRef, and a *_ref column holds it.
@@ -126,9 +129,14 @@ func prepared(body json.RawMessage) *PreparedPayload {
 		p.ref.Value = body
 		return p
 	}
-	sum := sha256.Sum256(body)
-	p.ref.SHA256 = hex.EncodeToString(sum[:])
+	p.ref.SHA256 = hashOf(body)
 	return p
+}
+
+// hashOf returns the SHA-256 of body in lowercase hex.
+func hashOf(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
 }
 
 // nestsDeeper reports whether the lists and objects of the JSON nest deeper than limit.
@@ -205,11 +213,15 @@ func (s *Store) DeleteUnreferencedPayloads(ctx context.Context) (deleted int64, 
 	return deleted, nil
 }
 
-// Payload returns the bytes of the payload whose SHA-256, in lowercase hex, is hash.
+// Payload returns the bytes of the payload whose SHA-256, in lowercase hex, is hash. It
+// checks them, so that a damaged file gives ErrPayloadDamaged and never a wrong value.
 func (r reader) Payload(ctx context.Context, hash string) (json.RawMessage, error) {
 	body, err := r.q.GetPayload(ctx, hash)
 	if err != nil {
 		return nil, rowErr(err, "payload "+hash)
+	}
+	if hashOf(body) != hash {
+		return nil, fmt.Errorf("%w: the bytes of %s do not match it", ErrPayloadDamaged, hash)
 	}
 	return body, nil
 }

@@ -1,7 +1,9 @@
+import { parseExactJson, stringifyExactJson } from '../../utils/exactJson';
+
 /** The JSON value of text, or undefined when it is not JSON. */
 export function parseJson(text: string): { value: unknown } | undefined {
   try {
-    return { value: JSON.parse(text) as unknown };
+    return { value: parseExactJson(text) };
   } catch {
     return undefined;
   }
@@ -9,5 +11,5 @@ export function parseJson(text: string): { value: unknown } | undefined {
 
 /** The value as indented JSON text, for a field that edits it. */
 export function formatJson(value: unknown): string {
-  return JSON.stringify(value, null, 2) ?? '';
+  return stringifyExactJson(value, 2);
 }

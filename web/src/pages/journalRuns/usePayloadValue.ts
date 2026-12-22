@@ -1,24 +1,62 @@
 import { useQuery } from '@tanstack/react-query';
-import { fetchJournalPayload, type JsonValue, type PayloadRef } from '../../api/client';
+import {
+  fetchGate,
+  fetchJournalPayload,
+  fetchRunStep,
+  type Gate,
+  type PayloadRef,
+  type RunStep,
+} from '../../api/client';
 
 /**
- * The value of a payload ref of the journal: the inline value, or the value that its hash
- * names, loaded at once. `value` is undefined while it loads, and when there is no ref.
+ * The arguments or the result of a step. A run that the page polls has no values, so this
+ * loads the step, or the payload that the journal stores by hash. `value` is undefined while
+ * it loads, and when the step has no such value.
  */
-export function usePayloadValue(ref: PayloadRef | undefined) {
+export function useStepValue(step: RunStep | undefined, field: 'input' | 'output') {
+  return usePayloadValue(
+    step?.[field],
+    // A step gets a result when its status changes, or when it runs again.
+    ['journal-step', step?.run_id, step?.seq, step?.status, step?.attempt, field],
+    async () => (await fetchRunStep(step!.run_id, step!.seq))[field]
+  );
+}
+
+/** The arguments of the call that waits on the gate, as useStepValue gives those of a step. */
+export function useGateInput(gate: Gate) {
+  return usePayloadValue(
+    gate.input,
+    ['journal-gate-input', gate.id],
+    async () => (await fetchGate(gate.id)).input
+  );
+}
+
+/** The value of ref: its inline one, or the one that its hash names, or the one of load. */
+function usePayloadValue(
+  ref: PayloadRef | undefined,
+  key: unknown[],
+  load: () => Promise<PayloadRef | undefined>
+) {
   const sha256 = ref?.sha256;
+  const inline = ref !== undefined && ref.value !== undefined;
   const query = useQuery({
-    queryKey: ['journal-payload', sha256],
-    queryFn: () => fetchJournalPayload(sha256!),
-    enabled: sha256 !== undefined,
-    // The hash names the value, so it never changes.
+    queryKey: sha256 === undefined ? key : ['journal-payload', sha256],
+    queryFn: async () => {
+      if (sha256 !== undefined) {
+        return fetchJournalPayload(sha256);
+      }
+      const loaded = await load();
+      if (!loaded) {
+        throw new Error('This value changed. Open it again.');
+      }
+      return loaded.sha256 === undefined ? loaded.value : fetchJournalPayload(loaded.sha256);
+    },
+    enabled: ref !== undefined && !inline,
+    // A recorded value never changes.
     staleTime: Infinity,
   });
-  if (!ref) {
-    return { error: null, loading: false, value: undefined };
-  }
-  if (sha256 === undefined) {
-    return { error: null, loading: false, value: (ref.value ?? null) as JsonValue };
+  if (!ref || inline) {
+    return { error: null, loading: false, value: ref?.value };
   }
   return { error: query.error, loading: query.isPending, value: query.data };
 }

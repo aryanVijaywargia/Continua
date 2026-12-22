@@ -90,10 +90,12 @@ export function TraceDetailHeader({
     exportingRef.current = true;
     setExportError(null);
     setIsExporting(true);
-    const error = await exportTrace();
-    exportingRef.current = false;
-    setIsExporting(false);
-    setExportError(error);
+    try {
+      setExportError(await exportTrace());
+    } finally {
+      exportingRef.current = false;
+      setIsExporting(false);
+    }
   };
 
   const label = returnLabel(returnTo);

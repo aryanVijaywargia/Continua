@@ -289,6 +289,16 @@ func (s *Store) Step(ctx context.Context, runID uuid.UUID, seq int64) (Step, err
 	})
 }
 
+// ProjectStep returns the step with this seq of the project's run.
+func (s *Store) ProjectStep(ctx context.Context, projectID, runID uuid.UUID, seq int64) (Step, error) {
+	return read(ctx, s, fmt.Errorf("%s: %w", stepName(runID, seq), ErrNotFound), func(r reader) (Step, error) {
+		if _, err := r.q.GetProjectRun(ctx, enginesqlite.GetProjectRunParams{ID: runID, ProjectID: projectID}); err != nil {
+			return Step{}, rowErr(err, "run "+runID.String())
+		}
+		return r.Step(ctx, runID, seq)
+	})
+}
+
 // StepByClientCallID returns the run's step that the caller's call with this id began
 // or took over.
 func (r reader) StepByClientCallID(ctx context.Context, runID uuid.UUID, clientCallID string) (Step, error) {

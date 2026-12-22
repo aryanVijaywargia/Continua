@@ -76,7 +76,11 @@ func Claim(
 			if ended(&run) {
 				return runEnded(&run)
 			}
-			answer, err = claim(ctx, tx, engine, &run, seq, c, supplied)
+			if answer, err = claim(ctx, tx, engine, &run, seq, c, supplied); err != nil {
+				return err
+			}
+			// In the transaction, as in begin: a damaged value undoes the claim.
+			answer.Value, err = value(ctx, tx, &answer, nil)
 			return err
 		})
 		if errors.Is(err, errSuppliedNow) {
@@ -86,8 +90,7 @@ func Claim(
 			return Answer{}, err
 		}
 		if answer.Action != ActionWait {
-			answer.Value, err = value(ctx, engine, &answer, nil)
-			return answer, err
+			return answer, nil
 		}
 		gate, err := gates.Wait(ctx, engine, projectID, answer.Gate.ID, time.Until(until))
 		if err != nil || gate.Status == journal.GateStatusPending {

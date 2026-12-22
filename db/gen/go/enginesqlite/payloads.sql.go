@@ -104,7 +104,7 @@ func (q *Queries) PayloadPage(ctx context.Context, arg PayloadPageParams) ([]str
 const putPayload = `-- name: PutPayload :exec
 INSERT INTO engine_payloads (sha256, size_bytes, body, created_at)
 VALUES (?1, ?2, ?3, ?4)
-ON CONFLICT (sha256) DO NOTHING
+ON CONFLICT (sha256) DO UPDATE SET body = excluded.body WHERE engine_payloads.body <> excluded.body
 `
 
 type PutPayloadParams struct {
@@ -114,7 +114,8 @@ type PutPayloadParams struct {
 	CreatedAt int64
 }
 
-// A payload with the same hash has the same bytes: the first one stays.
+// A payload with the same hash has the same bytes, unless the file is damaged: then these
+// bytes repair it.
 func (q *Queries) PutPayload(ctx context.Context, arg PutPayloadParams) error {
 	_, err := q.exec(ctx, q.putPayloadStmt, putPayload,
 		arg.Sha256,

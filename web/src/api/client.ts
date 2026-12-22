@@ -13,6 +13,7 @@ import {
   buildSessionsQueryString,
   type FetchSessionsParams,
 } from '../utils/sessionsSearchParams';
+import { parseExactJson, stringifyExactJson } from '../utils/exactJson';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import { readRawJson } from '../utils/rawJson';
 
@@ -90,13 +91,16 @@ export class ApiError extends Error {
 /**
  * Default React Query retry policy. A 4xx answer is final (a missing trace
  * stays missing), and so is a 501: the server does not have the feature, such
- * as the engine on a server without Postgres. Only other server failures and
+ * as the engine on a server without Postgres, and a stored value that is
+ * damaged. Only other server failures and
  * network failures are retried.
  */
 export function shouldRetryQuery(failureCount: number, error: Error): boolean {
   if (
     error instanceof ApiError &&
-    ((error.status >= 400 && error.status < 500) || error.status === 501)
+    ((error.status >= 400 && error.status < 500) ||
+      error.status === 501 ||
+      error.code === 'payload_damaged')
   ) {
     return false;
   }
@@ -849,7 +853,7 @@ export async function fetchTrace(
     params.set('project_id', projectId);
   }
   const query = params.size > 0 ? `?${params.toString()}` : '';
-  return fetchAPI<TraceDetail>(`/api/traces/${id}${query}`);
+  return fetchExactAPI<TraceDetail>(`/api/traces/${id}${query}`);
 }
 
 /**
@@ -880,7 +884,7 @@ export async function fetchSpanPayload(
     params.set('project_id', projectId);
   }
   const query = params.size > 0 ? `?${params.toString()}` : '';
-  return fetchAPI<SpanPayload>(`/api/traces/${traceId}/spans/${spanUuid}/payload${query}`);
+  return fetchExactAPI<SpanPayload>(`/api/traces/${traceId}/spans/${spanUuid}/payload${query}`);
 }
 
 export interface FetchTimelineEventsOptions {
@@ -977,7 +981,7 @@ function withJsonBody(body?: unknown): RequestInit {
 
   return {
     method: 'POST',
-    body: JSON.stringify(body),
+    body: stringifyExactJson(body),
   };
 }
 
@@ -1129,14 +1133,33 @@ export async function fetchRuns(params: {
   return fetchAPI<RunList>(`/v1/runs?${query}`);
 }
 
-/** An engine v2 run with its steps in seq order. */
+/**
+ * An engine v2 run with its steps in seq order, without the values of its arguments and
+ * results: pages poll it, and all values together can be many megabytes.
+ */
 export async function fetchRun(runId: string): Promise<RunDetail> {
-  return fetchAPI<RunDetail>(`/v1/runs/${encodeURIComponent(runId)}`);
+  return fetchAPI<RunDetail>(`/v1/runs/${encodeURIComponent(runId)}?include_values=false`);
+}
+
+/** fetchAPI for an answer with recorded values: a large integer in it is a bigint. */
+async function fetchExactAPI<T>(path: string): Promise<T> {
+  const response = await requestAPI(path);
+  return parseExactJson(await response.text()) as T;
+}
+
+/** One step of a run, with its values. */
+export async function fetchRunStep(runId: string, seq: number): Promise<RunStep> {
+  return fetchExactAPI<RunStep>(`/v1/runs/${encodeURIComponent(runId)}/steps/${seq}`);
+}
+
+/** A gate, with the arguments of its call. */
+export async function fetchGate(gateId: string): Promise<Gate> {
+  return fetchExactAPI<Gate>(`/v1/gates/${encodeURIComponent(gateId)}`);
 }
 
 /** The full value of a payload that the engine's journal stores by hash. */
-export async function fetchJournalPayload(sha256: string): Promise<JsonValue> {
-  return fetchAPI<JsonValue>(`/v1/payloads/${encodeURIComponent(sha256)}`);
+export async function fetchJournalPayload(sha256: string): Promise<unknown> {
+  return fetchExactAPI<unknown>(`/v1/payloads/${encodeURIComponent(sha256)}`);
 }
 
 export type ForkRunRequest = components['schemas']['ForkRunRequest'];

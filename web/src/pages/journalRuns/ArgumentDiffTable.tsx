@@ -1,11 +1,12 @@
 import type { RunStep } from '../../api/client';
+import { stringifyExactJson } from '../../utils/exactJson';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { argumentDiff } from './argumentDiff';
-import { usePayloadValue } from './usePayloadValue';
+import { useStepValue } from './usePayloadValue';
 
 /** Where the arguments of a call differ from those of a recorded step. */
 export function ArgumentDiffTable({ callArgs, step }: { callArgs: unknown; step: RunStep }) {
-  const recorded = usePayloadValue(step.input);
+  const recorded = useStepValue(step, 'input');
   if (callArgs === undefined || recorded.loading) {
     return <p className="m-0 text-xs text-fg-2">Loading the arguments…</p>;
   }
@@ -27,7 +28,7 @@ export function ArgumentDiffTable({ callArgs, step }: { callArgs: unknown; step:
   // A long value scrolls in its cell.
   const show = (value: unknown) => (
     <div className="max-h-24 overflow-y-auto">
-      {value === undefined ? '—' : JSON.stringify(value)}
+      {value === undefined ? '—' : stringifyExactJson(value)}
     </div>
   );
   return (

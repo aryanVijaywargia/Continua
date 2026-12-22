@@ -493,6 +493,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{id}/steps/{seq}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one step of a run
+         * @description Returns the step as getRun does, with its values.
+         */
+        get: operations["getRunStep"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{id}/digest": {
         parameters: {
             query?: never;
@@ -1117,6 +1137,9 @@ export interface paths {
          *     the full value, never truncated. Spans keep only a truncated copy. The hash alone
          *     selects the payload, whatever project its run is in: Continua has one trusted
          *     operator.
+         *
+         *     The server checks the bytes against the hash. If they do not match, the file is
+         *     damaged, and the answer is `500 payload_damaged` in place of a wrong value.
          *
          */
         get: operations["getPayload"];
@@ -4063,9 +4086,15 @@ export interface components {
          *     has `truncated`, and its value is an object in place of the original:
          *     `_truncated` is true, `original_size_bytes` is the size of the original, and
          *     `preview` is the start of its JSON text.
+         *
+         *     The server checks a value that is stored by hash when it reads it. An operation that
+         *     needs one whose bytes changed answers `500` with code `payload_damaged`: the same
+         *     request fails again, until a call records the same value again.
          *      */
         PayloadRef: {
-            /** @description The value (any valid JSON), when it is stored inline */
+            /** @description The value (any valid JSON), when it is stored inline. getRun leaves it out when
+             *     `include_values` is false.
+             *      */
             value?: unknown;
             /** @description The SHA-256 of the value's bytes in lowercase hex, when it is stored by hash */
             sha256?: string;
@@ -6647,6 +6676,12 @@ export interface operations {
             query?: {
                 /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
                 project_id?: components["parameters"]["SelectedProjectId"];
+                /** @description False leaves out the values of the arguments and results: each `PayloadRef` then
+                 *     has the size, and the `sha256` of a value that is stored by hash, but no `value`.
+                 *     A client that polls a run sends it, and gets the values of one step from
+                 *     getRunStep and those of one gate from getGate.
+                 *      */
+                include_values?: boolean;
             };
             header?: never;
             path: {
@@ -6664,6 +6699,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["EngineConflict"];
+            501: components["responses"]["JournalUnavailable"];
+            503: components["responses"]["EngineBusy"];
+        };
+    };
+    getRunStep: {
+        parameters: {
+            query?: {
+                /** @description Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found. */
+                project_id?: components["parameters"]["SelectedProjectId"];
+            };
+            header?: never;
+            path: {
+                /** @description The run id */
+                id: components["parameters"]["RunId"];
+                /** @description The step's `seq` in the run */
+                seq: components["parameters"]["StepSeq"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The step */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunStep"];
                 };
             };
             401: components["responses"]["Unauthorized"];
