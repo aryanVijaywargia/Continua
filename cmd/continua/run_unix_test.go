@@ -196,6 +196,31 @@ func TestRunEndsWithoutContinua(t *testing.T) {
 	assert.Contains(t, a.stderr.String(), "continua run: run "+id+" stays open in Continua: ")
 }
 
+// A Ctrl+C that comes when the command has ended does not replace its exit code, up to the end
+// of `continua run`.
+func TestRunKeepsTheExitCodeAfterALateCtrlC(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	_, server := startServerProcess(t)
+	for range 10 {
+		a, _ := startRun(t, server, "signals")
+		stop := make(chan struct{})
+		go func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = a.cmd.Process.Signal(syscall.SIGINT)
+				}
+			}
+		}()
+		a.send("exit 6")
+		code := a.exit()
+		close(stop)
+		require.Equal(t, 6, code)
+	}
+}
+
 // startInTerminal runs argv on a terminal of its own, with the program for this binary in
 // it. The output has what the user types, and then what argv prints.
 func startInTerminal(t *testing.T, server, program string, argv ...string) *testAgent {
