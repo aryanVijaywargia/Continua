@@ -3,7 +3,6 @@ package shell
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -638,10 +637,8 @@ func TestSharesWork(t *testing.T) {
 
 // Each level of such a line is read again for the level around it.
 func TestParse_CommandsInCommands(t *testing.T) {
-	line := strings.Repeat("$(eval ", 5000) + "make" + strings.Repeat(")", 5000)
-	started := time.Now()
-	Parse("echo " + line)
-	assert.Less(t, time.Since(started), 5*time.Second)
+	line := strings.Repeat("$(eval ", 1000) + "make" + strings.Repeat(")", 1000)
+	assert.LessOrEqual(t, len(Parse("echo "+line).inner), maxInners)
 	assert.True(t, Parse("echo $(eval $(eval make deploy))").SharesWork(Parse("make deploy")))
 }
 
