@@ -30,21 +30,20 @@ func (r spec) String() string { return fmt.Sprintf("%s-%s-%d", r.Case, r.Arm, r.
 // task cost. The arms take turns, so that a slow hour hits all of them.
 func (s *suite) plan() []spec {
 	var all []spec
-	add := func(number int, name string, arms ...string) {
-		first := len(all)
+	add := func(number, at int, name string, arms ...string) {
 		for i := range arms {
-			all = append(all, spec{Arm: arms[(i+first)%len(arms)], Case: name, Number: number})
+			all = append(all, spec{Arm: arms[(i+at+number)%len(arms)], Case: name, Number: number})
 		}
 	}
 	for number := 1; number <= max(questionRuns, taskRuns); number++ {
 		for i := range s.questions {
 			if number <= questionRuns {
-				add(number, s.questions[i].name, armNothing, armFiles, armContinua)
+				add(number, i, s.questions[i].name, armNothing, armFiles, armContinua)
 			}
 		}
 		for i := range s.tasks {
 			if number <= taskRuns {
-				add(number, s.tasks[i].name, armNothing, armContinua)
+				add(number, i, s.tasks[i].name, armNothing, armContinua)
 			}
 		}
 	}
@@ -57,47 +56,65 @@ func (s *suite) plan() []spec {
 type runner struct {
 	*suite
 	claude, model string
-	// env is the environment of the runs, or nil for that of this process.
+	// env is the environment of the runs.
 	env []string
 	out io.Writer
 }
 
 func (r *runner) runDir(run spec) string { return filepath.Join(r.dir, "runs", run.String()) }
 
-// runAll does the runs that have no result yet, at most limit of them, and some at a time. It stops
-// at the first one that says nothing about the agent, such as one that hit a usage limit.
+// runAll does the runs that have no result yet, at most limit of them, and some at a time. After one
+// that says nothing about the agent, such as one that hit a usage limit, it starts no other, but the
+// ones that go on can end: they are paid for.
 func (r *runner) runAll(ctx context.Context, limit, atOnce int) error {
 	var left []spec
 	for _, run := range r.plan() {
-		if _, err := os.Stat(filepath.Join(r.runDir(run), "result.json")); err != nil {
+		if done, err := r.record(run); err != nil {
+			return err
+		} else if done == nil || done.Peeked {
 			left = append(left, run)
 		}
 	}
 	fmt.Fprintf(r.out, "%d of %d runs are left, and %d start now.\n", len(left), len(r.plan()), min(limit, len(left)))
 	left = left[:min(limit, len(left))]
 
-	ctx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
 	next := make(chan spec)
+	broken := make(chan struct{})
+	var mu sync.Mutex
+	var failed error
 	var workers sync.WaitGroup
 	for range max(1, atOnce) {
 		workers.Go(func() {
 			for run := range next {
 				if err := r.runOne(ctx, run); err != nil {
-					stop(fmt.Errorf("%s: %w", run, err))
+					mu.Lock()
+					if failed == nil {
+						close(broken)
+					}
+					failed = errors.Join(failed, fmt.Errorf("%s: %w", run, err))
+					mu.Unlock()
 				}
 			}
 		})
 	}
+start:
 	for _, run := range left {
+		select { // Without this one, a worker that waits could win against broken below.
+		case <-broken:
+			break start
+		default:
+		}
 		select {
 		case next <- run:
+		case <-broken:
+			break start
 		case <-ctx.Done():
+			break start
 		}
 	}
 	close(next)
 	workers.Wait()
-	return context.Cause(ctx)
+	return errors.Join(failed, ctx.Err())
 }
 
 // evalResult is the part of the result of `claude plugin eval` that the runner reads.
@@ -149,7 +166,13 @@ func (r *runner) runOne(ctx context.Context, run spec) error {
 	}
 	raw := filepath.Join(dir, "eval.json")
 	cmd := exec.CommandContext(ctx, r.claude, r.args(run, raw)...)
-	cmd.Env = r.env
+	home := filepath.Join(dir, "home")
+	if err := os.CopyFS(home, os.DirFS(r.home())); err != nil {
+		return err
+	}
+	defer remove(home)
+	cmd.Env = append(slices.Clone(r.env), "EVAL_HOME="+home)
+	stopWithChildren(cmd)
 	var said bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &said, &said
 	runErr := cmd.Run()
@@ -183,6 +206,9 @@ func (r *runner) runOne(ctx context.Context, run spec) error {
 	seen, err := readTrace(bytes.NewReader(trace))
 	if err != nil {
 		return err
+	}
+	if !seen.ended && !strings.Contains(one.Error, "timed out") {
+		seen.outside = cmp.Or(seen.outside, "Claude Code stopped in the middle")
 	}
 	if seen.outside != "" {
 		return fmt.Errorf("the run stopped for a reason outside the agent: %s (%s)", seen.outside, one.Error)
@@ -234,7 +260,7 @@ func tempDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(home, ".codingeval")
+	dir := filepath.Join(home, ".agent-eval")
 	return dir, os.MkdirAll(dir, 0o755)
 }
 

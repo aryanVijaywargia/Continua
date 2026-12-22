@@ -16,6 +16,8 @@ type trace struct {
 	calls  []toolCall
 	// hasServer is true when Continua's MCP server was there.
 	hasServer bool
+	// ended is false when the output stops in the middle, as after a time limit.
+	ended bool
 	// outside says why the run stopped when that says nothing about the agent, such as a usage limit.
 	outside string
 }
@@ -75,7 +77,6 @@ type traceLine struct {
 func readTrace(from io.Reader) (*trace, error) {
 	t := &trace{}
 	usage := map[string]tokenCounts{} // By message, because each block of one has a line.
-	ended := false
 	lines := bufio.NewScanner(from)
 	lines.Buffer(nil, 64<<20)
 	for lines.Scan() {
@@ -96,7 +97,7 @@ func readTrace(from io.Reader) (*trace, error) {
 			usage[line.Message.ID] = line.Message.Usage
 			t.addBlocks(line.Message.Content)
 		case "result":
-			ended = true
+			t.ended = true
 			for _, u := range line.ModelUsage {
 				t.tokens += u.Input + u.CacheRead + u.CacheWrite + u.Output
 			}
@@ -108,6 +109,8 @@ func readTrace(from io.Reader) (*trace, error) {
 				t.outside = line.Result
 			case line.Subtype == "success":
 				t.answer = line.Result
+			case line.Subtype != "error_max_turns":
+				t.outside = "Claude Code ended with " + line.Subtype
 			}
 		}
 	}
@@ -116,7 +119,7 @@ func readTrace(from io.Reader) (*trace, error) {
 			t.tokens += u.sum()
 		}
 	}
-	if !ended && len(usage) == 0 {
+	if !t.ended && len(usage) == 0 {
 		t.outside = "it has no answer of the model"
 	}
 	return t, lines.Err()

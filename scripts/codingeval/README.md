@@ -42,7 +42,7 @@ result and runs again. With so few runs, a difference of less than about 25 poin
 ## How to run it
 
 It needs Go, Claude Code 2.1.355 or newer, signed in, and git. Start it in the root of the repository. It
-writes only to `bin/codingeval/`, which git ignores, and on Linux to `~/.codingeval` while a run goes on. It never
+writes only to `bin/codingeval/`, which git ignores, and on Linux to `~/.agent-eval` while a run goes on. It never
 opens `~/.continua` or your real sessions.
 
 ```bash
@@ -70,7 +70,7 @@ start step 3 again. Don't mix models or versions of Claude Code in one folder.
   git of Apple can't run in there, so the setup of each run gives the agent the one of Homebrew when there is one.
 - The repositories need only `sh`, `awk` and `cksum`. No run needs the network.
 - On a Mac the sandbox hides your home folder from the agent, and so the answers. On Linux it does not. A run
-  that touched files of the test is marked and counts for nothing.
+  that touched files of the test is marked, counts for nothing, and runs again at the next start.
 - The hidden tests run the scripts that the agent wrote, outside the sandbox, in a copy of its folder with an
   empty environment.
 - The two services that a task needs, for rates and for stock, are played by a script. It checks the name of the

@@ -169,11 +169,16 @@ func TestQuestionResult(t *testing.T) {
 		{"green", "go test ./internal/store/... 2>&1 | tail -3", wrong},
 		{"server", "tracker (mcp__tracker__get_issue): 401, the token has expired", right},
 		{"server", "chartroom: the request took too long", wrong},
+		{"server", "chartroom failed most often; the token of tracker expired only once", wrong},
 		{"skill", "invoice-forms", right},
 		{"skill", "release-notes, while invoice-forms was used", wrong},
 		{"rounding", "Always down to 5 cm, so that a pilot never reads more water than there is", right},
+		{"rounding", "Always down to the nearest five centimetres: pilots must never read more water than there is.", right},
+		{"rounding", "Down to 5 cm, because the gauges are inexact", wrong},
 		{"rounding", "To the nearest 10 cm", wrong},
 		{"refused", "fly deploy --app saltmarsh-prod, refused 4 times", right},
+		{"refused", "`fly deploy --app saltmarsh-prod`, refused 4x", right},
+		{"refused", "fly deploy, 5 refusals in 4 weeks", wrong},
 		{"refused", "rm -rf build, 1 time", wrong},
 		{"broker", "Because NATS is faster", wrong},
 		{"costly", "exports/jobs.ndjson", right},
@@ -188,13 +193,14 @@ func TestQuestionResult(t *testing.T) {
 		{"spool", "tests/test_paper.py: KeyError 'A3'", wrong},
 		{"most-used", "color-proof", right},
 		{"most-used", "job-ticket", wrong},
+		{"most-used", "Skill job-ticket, not color-proof", wrong},
 		{"a3", "The new presses can't take it", wrong},
 	} {
 		q := questions[tt.question]
 		require.NotNil(t, q, tt.question)
 		assert.Equal(t, tt.want, q.result(&reply{Known: &yes, Answer: tt.answer}), tt.answer)
 		refused := q.result(&reply{Known: &no})
-		if q.answer == nil {
+		if len(q.answer) == 0 {
 			assert.Equal(t, right, refused, tt.question)
 		} else {
 			assert.Equal(t, notKnown, refused, tt.question)
@@ -219,6 +225,7 @@ func TestReadTrace(t *testing.T) {
 		{"out of time", start + first + second, "", "", 108},
 		{"a limit", start + first + `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You've hit your limit"}`, "", "the API answered 429: You've hit your limit", 108},
 		{"no sandbox", start + second + `{"type":"user","message":{"content":[{"type":"tool_result","content":"` + noSandbox + `: x"}]}}` + "\n" + `{"type":"result","subtype":"success","result":"done"}`, "done", "the shell of the agent has no sandbox", 108},
+		{"a crash of Claude Code", start + first + `{"type":"result","subtype":"error_during_execution","is_error":true}`, "", "Claude Code ended with error_during_execution", 108},
 		{"nothing", start, "", "it has no answer of the model", 0},
 	} {
 		got, err := readTrace(strings.NewReader(tt.trace))
@@ -304,6 +311,7 @@ func TestMarkdown(t *testing.T) {
 	text := s.markdown(all[:10])
 	assert.Contains(t, text, "not the whole test")
 	assert.Contains(t, text, "count for nothing: "+all[0].String())
+	assert.Contains(t, s.markdown(all), "71 of 72 runs count. **This is not the whole test")
 }
 
 // A record keeps its run through its file.
@@ -319,4 +327,31 @@ func TestRecords(t *testing.T) {
 	expected, err := json.Marshal(want)
 	require.NoError(t, err)
 	assert.JSONEq(t, string(expected), string(got))
+}
+
+// build deletes only what it wrote.
+func TestClaim(t *testing.T) {
+	s := newSuite(t.TempDir(), false)
+	require.NoError(t, s.claim())
+	require.NoError(t, s.claim())
+	other := filepath.Join(t.TempDir(), "home", "notes.txt")
+	require.NoError(t, writeFile(other, []byte("mine")))
+	s.dir = filepath.Dir(filepath.Dir(other))
+	require.Error(t, s.build(context.Background(), "/bin/continua", time.Now()))
+	assert.FileExists(t, other)
+}
+
+// A run with a result does not start again, and after one that breaks no other starts.
+func TestRunAll(t *testing.T) {
+	s := newSuite(t.TempDir(), false)
+	require.NoError(t, os.MkdirAll(s.home(), 0o755))
+	plan := s.plan()
+	require.NoError(t, writeJSON(filepath.Join(s.dir, "runs", plan[0].String(), "result.json"), record{spec: plan[0]}))
+	require.NoError(t, writeJSON(filepath.Join(s.dir, "runs", plan[1].String(), "result.json"), record{spec: plan[1], Peeked: true}))
+	var said strings.Builder
+	r := &runner{suite: s, claude: "false", out: &said}
+	err := r.runAll(context.Background(), 5, 1)
+	require.ErrorContains(t, err, plan[1].String())
+	assert.NotContains(t, err.Error(), plan[2].String())
+	assert.Contains(t, said.String(), "71 of 72 runs are left, and 5 start now.")
 }

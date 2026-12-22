@@ -63,6 +63,9 @@ func historyFolder(project string) string {
 // build writes the histories, the coding.db that Continua makes of them, and one plugin for each
 // arm. It replaces what an earlier build wrote. The newest session is a day before end.
 func (s *suite) build(ctx context.Context, bin string, end time.Time) error {
+	if err := s.claim(); err != nil {
+		return err
+	}
 	for _, old := range []string{"history", "home", "arms"} {
 		if err := os.RemoveAll(filepath.Join(s.dir, old)); err != nil {
 			return err
@@ -84,6 +87,25 @@ func (s *suite) build(ctx context.Context, bin string, end time.Time) error {
 		}
 	}
 	return nil
+}
+
+// marker is a file that says that a folder belongs to this test.
+const marker = ".codingeval"
+
+// claim makes sure that build deletes only what an earlier build wrote.
+func (s *suite) claim() error {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	mine := len(entries) == 0
+	for _, entry := range entries {
+		mine = mine || entry.Name() == marker
+	}
+	if !mine {
+		return fmt.Errorf("%s has other files: give an empty folder with -out", s.dir)
+	}
+	return writeFile(filepath.Join(s.dir, marker), nil)
 }
 
 func (s *suite) importHistory(ctx context.Context) error {
@@ -118,9 +140,10 @@ func (s *suite) writeArm(arm, bin string) error {
 			"command": bin, "args": []string{"mcp", "serve", "--tools", "coding"},
 			"env": map[string]string{
 				// The case says which project the agent works in, because its real folder is a new
-				// one in each run. HOME keeps the server away from the real sessions of this machine.
-				"CLAUDE_PROJECT_DIR": "${EVAL_PROJECT}", "CONTINUA_HOME": s.home(), "HOME": s.home(),
-				"CLAUDE_CONFIG_DIR": filepath.Join(s.home(), "none"), "CODEX_HOME": filepath.Join(s.home(), "none"), "DATABASE_URL": "",
+				// one in each run. The runner gives each run its own copy of the home folder, because a
+				// tool can store a note, and because the server must not see the real sessions here.
+				"CLAUDE_PROJECT_DIR": "${EVAL_PROJECT}", "CONTINUA_HOME": "${EVAL_HOME}", "HOME": "${EVAL_HOME}",
+				"CLAUDE_CONFIG_DIR": "${EVAL_HOME}/none", "CODEX_HOME": "${EVAL_HOME}/none", "DATABASE_URL": "",
 			},
 		}
 		if err := writeJSON(filepath.Join(root, ".mcp.json"), map[string]any{"mcpServers": map[string]any{"continua": server}}); err != nil {
@@ -173,7 +196,6 @@ git -c user.name=dev -c user.email=dev@example.com commit -q -m "The repository"
 `
 
 const setupFiles = `cp -R "$here/history" ` + rawFolder + `
-echo ` + rawFolder + ` >> .git/info/exclude
 `
 
 const aboutFiles = "The past sessions of coding agents in this repository are the files in " + rawFolder +

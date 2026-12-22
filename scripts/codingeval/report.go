@@ -66,19 +66,30 @@ type rule struct {
 func (s *suite) records() ([]record, error) {
 	var all []record
 	for _, run := range s.plan() {
-		data, err := os.ReadFile(filepath.Join(s.dir, "runs", run.String(), "result.json"))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
+		r, err := s.record(run)
+		if err != nil {
 			return nil, err
 		}
-		var r record
-		if err := json.Unmarshal(data, &r); err != nil {
-			return nil, fmt.Errorf("read the result of %s: %w", run, err)
+		if r != nil {
+			all = append(all, *r)
 		}
-		all = append(all, r)
 	}
 	return all, nil
+}
+
+// record reads the result of a run. It is nil when there is none.
+func (s *suite) record(run spec) (*record, error) {
+	data, err := os.ReadFile(filepath.Join(s.dir, "runs", run.String(), "result.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	r := &record{}
+	if err := json.Unmarshal(data, r); err != nil {
+		return nil, fmt.Errorf("read the result of %s: %w", run, err)
+	}
+	return r, nil
 }
 
 type report struct {
@@ -96,13 +107,14 @@ func (s *suite) sum(all []record) *report {
 	}
 	answerable := map[string]bool{}
 	for i := range s.questions {
-		answerable[s.questions[i].name] = s.questions[i].answer != nil
+		answerable[s.questions[i].name] = len(s.questions[i].answer) > 0
 	}
 	for i := range all {
 		one := &all[i]
 		switch {
 		case one.Peeked:
 			r.peeked = append(r.peeked, one.String())
+			r.missing++ // It counts for nothing, and the next start does it again.
 		case s.isTask(one.Case):
 			r.tasks[one.Arm].add(one, true)
 			if r.solved[one.Case] == nil {
@@ -169,7 +181,7 @@ func (s *suite) markdown(all []record) string {
 	r := s.sum(all)
 	var b strings.Builder
 	b.WriteString("# Do agents work better with Continua?\n\n")
-	fmt.Fprintf(&b, "%d of %d runs have a result.", len(all), len(s.plan()))
+	fmt.Fprintf(&b, "%d of %d runs count.", len(s.plan())-r.missing, len(s.plan()))
 	if r.missing > 0 {
 		b.WriteString(" **This is not the whole test, so the rules below say nothing yet.**")
 	}

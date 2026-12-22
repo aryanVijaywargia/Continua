@@ -68,6 +68,9 @@ func run(ctx context.Context, o *options) error {
 	if o.report {
 		return s.writeReport()
 	}
+	if err := s.claim(); err != nil {
+		return err
+	}
 	bin, err := binary(ctx, o.bin, out)
 	if err != nil {
 		return err
