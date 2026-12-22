@@ -360,8 +360,9 @@ export const useDeleteCodingSession = () =>
  * works at the same time.
  */
 function showDecision(client: QueryClient, { ids, reason, skill, state }: CodingDecisionRequest) {
+  const decided_at = state === 'open' ? undefined : new Date().toISOString();
   const decided = (finding: CodingFinding): CodingFinding =>
-    ids.includes(finding.id) ? { ...finding, decision: { state, reason, skill } } : finding;
+    ids.includes(finding.id) ? { ...finding, decision: { state, reason, skill, decided_at } } : finding;
   client.setQueriesData<CodingFindingList>(
     { queryKey: [...CODING_KEY, 'findings'] },
     (list) => list && { ...list, findings: list.findings.map(decided) }

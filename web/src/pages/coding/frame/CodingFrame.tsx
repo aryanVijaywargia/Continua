@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { Link, Outlet, useLocation, useNavigationType } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigationType, type Location } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import type { CodingStatus } from '../../../api/coding';
 import { BrandMark } from '../../../components/BrandMark';
@@ -8,10 +8,10 @@ import { PageErrorBoundary } from '../../../components/ui/PageErrorBoundary';
 import { useElementHeight } from '../../../hooks/useElementWidth';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { ConsentPage } from '../ConsentPage';
-import { LoadError, MAIN_ACTION, PAGE, PageTitle } from '../kit';
-import { useCodingFacets, useCodingStatus, useRefreshCoding } from '../queries';
-import { CodingViewContext, useCodingViewState, type CodingView } from '../view';
-import { plural } from '../words';
+import { Code, LoadError, MAIN_ACTION, PAGE, PageTitle } from '../kit';
+import { LIST_POLL_MS, useCodingFacets, useCodingStatus, useRefreshCoding } from '../queries';
+import { CameFromContext, CodingViewContext, useCodingViewState, type CodingView } from '../view';
+import { PATHS, plural, whenInSentence } from '../words';
 import { SideMenu } from './SideMenu';
 import { TopBar } from './TopBar';
 
@@ -22,7 +22,8 @@ const WIDE = '(min-width: 920px)';
  * read or shown before the consent.
  */
 export function CodingFrame() {
-  const statusQuery = useCodingStatus();
+  // Again and again, so that the pages say it when Continua stops.
+  const statusQuery = useCodingStatus(LIST_POLL_MS);
   const status = statusQuery.data;
   const refresh = useRefreshCoding();
   const importing = status?.state === 'importing';
@@ -34,7 +35,12 @@ export function CodingFrame() {
   useTopOfNewPage();
 
   if (status?.state === 'ready' || status?.state === 'importing') {
-    return <Section status={status} />;
+    return (
+      <Section
+        status={status}
+        goneSince={statusQuery.isError ? new Date(statusQuery.dataUpdatedAt) : undefined}
+      />
+    );
   }
   return (
     <div className="logbook min-h-screen">
@@ -93,12 +99,14 @@ function useKnownScope({ agent, projects, setAgent, setProjects }: CodingView) {
   }, [agent, data, projects, setAgent, setProjects]);
 }
 
-function Section({ status }: { status: CodingStatus }) {
+function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus }) {
   const view = useCodingViewState();
   useKnownScope(view);
   const [topBarHeight, topBar] = useElementHeight<HTMLDivElement>();
   const content = useRef<HTMLElement>(null);
   const location = useLocation();
+  const cameFrom = useRef<Location>();
+  if (!location.pathname.startsWith(`${PATHS.sessions}/`)) cameFrom.current = location;
   const isWide = useMediaQuery(WIDE);
   const [menuOpen, setMenuOpen] = useState(false);
   // Also when the page that shows is chosen again.
@@ -106,61 +114,73 @@ function Section({ status }: { status: CodingStatus }) {
 
   return (
     <CodingViewContext.Provider value={view}>
-      <div className={`logbook min-h-screen ${isWide ? 'flex items-start' : ''}`}>
-        <button
-          type="button"
-          onClick={() => content.current?.focus()}
-          className={`sr-only focus:not-sr-only focus:!fixed focus:left-3 focus:top-3 focus:z-50 ${MAIN_ACTION}`}
-        >
-          Skip to the page
-        </button>
-        <aside
-          className={
-            isWide
-              ? 'sticky top-0 flex h-screen w-[250px] shrink-0 flex-col gap-[18px] overflow-y-auto border-r border-line bg-rail px-3 pb-3.5 pt-4'
-              : 'border-b border-line bg-rail px-3 py-3'
-          }
-        >
-          <div className="flex items-center gap-1 pl-2">
-            <Brand />
-            <span className="flex-1" />
-            <ThemeMenu />
-            {isWide ? null : (
-              <button
-                type="button"
-                aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((open) => !open)}
-                className="ml-1 inline-flex min-h-[40px] items-center gap-2 rounded-[7px] border border-line-strong bg-raised px-3 font-semibold text-fg"
+      <CameFromContext.Provider value={cameFrom.current}>
+        <div className={`logbook min-h-screen ${isWide ? 'flex items-start' : ''}`}>
+          <button
+            type="button"
+            onClick={() => content.current?.focus()}
+            className={`sr-only focus:not-sr-only focus:!fixed focus:left-3 focus:top-3 focus:z-50 ${MAIN_ACTION}`}
+          >
+            Skip to the page
+          </button>
+          <aside
+            className={
+              isWide
+                ? 'sticky top-0 flex h-screen w-[250px] shrink-0 flex-col gap-[18px] overflow-y-auto border-r border-line bg-rail px-3 pb-3.5 pt-4'
+                : 'border-b border-line bg-rail px-3 py-3'
+            }
+          >
+            <div className="flex items-center gap-1 pl-2">
+              <Brand />
+              <span className="flex-1" />
+              <ThemeMenu />
+              {isWide ? null : (
+                <button
+                  type="button"
+                  aria-expanded={menuOpen}
+                  onClick={() => setMenuOpen((open) => !open)}
+                  className="ml-1 inline-flex min-h-[40px] items-center gap-2 rounded-[7px] border border-line-strong bg-raised px-3 font-semibold text-fg"
+                >
+                  {menuOpen ? (
+                    <X aria-hidden="true" className="h-4 w-4" />
+                  ) : (
+                    <Menu aria-hidden="true" className="h-4 w-4" />
+                  )}
+                  {menuOpen ? 'Close' : 'Menu'}
+                </button>
+              )}
+            </div>
+            {isWide || menuOpen ? <SideMenu /> : null}
+          </aside>
+          <div
+            className="min-w-0 flex-1"
+            // What sticks to the top of a page stands below the bar, which can have two lines.
+            style={{ '--top': `${isWide ? topBarHeight : 0}px` } as CSSProperties}
+          >
+            <div ref={topBar} className="z-30 min-[920px]:sticky min-[920px]:top-0">
+              <TopBar />
+            </div>
+            {goneSince ? (
+              <p
+                role="alert"
+                className="m-0 border-b border-line bg-warn-bg px-4 py-2 text-[13px] text-fg md:px-8"
               >
-                {menuOpen ? (
-                  <X aria-hidden="true" className="h-4 w-4" />
-                ) : (
-                  <Menu aria-hidden="true" className="h-4 w-4" />
-                )}
-                {menuOpen ? 'Close' : 'Menu'}
-              </button>
-            )}
+                <strong>Continua does not answer.</strong> What you see is from{' '}
+                {whenInSentence(goneSince.toISOString())}. If it is not running, start it with{' '}
+                <Code>continua</Code>.
+              </p>
+            ) : null}
+            {status.state === 'importing' && status.import ? (
+              <ImportStrip progress={status.import} />
+            ) : null}
+            <main ref={content} tabIndex={-1} className="outline-none">
+              <PageErrorBoundary key={location.pathname} resetKey={location.pathname}>
+                <Outlet context={status} />
+              </PageErrorBoundary>
+            </main>
           </div>
-          {isWide || menuOpen ? <SideMenu /> : null}
-        </aside>
-        <div
-          className="min-w-0 flex-1"
-          // What sticks to the top of a page stands below the bar, which can have two lines.
-          style={{ '--top': `${isWide ? topBarHeight : 0}px` } as CSSProperties}
-        >
-          <div ref={topBar} className="z-30 min-[920px]:sticky min-[920px]:top-0">
-            <TopBar />
-          </div>
-          {status.state === 'importing' && status.import ? (
-            <ImportStrip progress={status.import} />
-          ) : null}
-          <main ref={content} tabIndex={-1} className="outline-none">
-            <PageErrorBoundary key={location.pathname} resetKey={location.pathname}>
-              <Outlet context={status} />
-            </PageErrorBoundary>
-          </main>
         </div>
-      </div>
+      </CameFromContext.Provider>
     </CodingViewContext.Provider>
   );
 }

@@ -47,7 +47,7 @@ function tilesOf({ done, previous, spent, wrong }: CodingOverview, period: Perio
       question: 'What went wrong?',
       value: wrong.sessions.toLocaleString('en-US'),
       unit: wrong.sessions === 1 ? 'session with a problem' : 'sessions with a problem',
-      note: kind ? `Most often: ${PROBLEM_WORDS[kind].short}` : 'Continua saw no problem here',
+      note: kind ? `Most often: ${PROBLEM_WORDS[kind].short}` : 'None got stuck or ended on a failed check',
       difference: previous
         ? differenceText(wrong.sessions, previous.with_problems, period)
         : noHistory,
@@ -109,7 +109,7 @@ export function QuestionTiles({
             type="button"
             aria-pressed={picked}
             onClick={() => onPick(id)}
-            className={`rounded-[10px] border px-[18px] py-4 text-left ${
+            className={`flex flex-col items-stretch justify-start rounded-[10px] border px-[18px] py-4 text-left ${
               picked
                 ? 'border-fg bg-ground shadow-[inset_0_3px_0_var(--fg)]'
                 : 'border-line bg-soft hover:border-line-strong'

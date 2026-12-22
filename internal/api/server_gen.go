@@ -1954,6 +1954,13 @@ type CodingDayPart struct {
 	// Day The day in the time zone of the server
 	Day openapi_types.Date `json:"day"`
 
+	// LastSessions The sessions whose last day of the period is this one. Each session is in one day, so
+	// the days of a week add up to the sessions of the week, unlike `totals.sessions`.
+	LastSessions int `json:"last_sessions"`
+
+	// LastWithProblems How many of `last_sessions` had a problem
+	LastWithProblems int `json:"last_with_problems"`
+
 	// Totals What some sessions add up to in the period
 	Totals CodingTotals `json:"totals"`
 }
@@ -2311,6 +2318,12 @@ type CodingModelPart struct {
 
 	// Totals What some sessions add up to in the period
 	Totals CodingTotals `json:"totals"`
+}
+
+// CodingModelUse defines model for CodingModelUse.
+type CodingModelUse struct {
+	FirstSeenAt time.Time `json:"first_seen_at"`
+	Model       string    `json:"model"`
 }
 
 // CodingNotSeenAgain defines model for CodingNotSeenAgain.
@@ -2953,10 +2966,14 @@ type CodingUnmarkedFailures struct {
 
 // CodingWeek defines model for CodingWeek.
 type CodingWeek struct {
-	From         time.Time `json:"from"`
-	Sessions     int       `json:"sessions"`
-	To           time.Time `json:"to"`
-	WithProblems int       `json:"with_problems"`
+	From time.Time `json:"from"`
+
+	// NewModels The models that answered for the first time in this week, in the projects and with the
+	// agents of the filters. In the first week that Continua knows, that is every model.
+	NewModels    []CodingModelUse `json:"new_models"`
+	Sessions     int              `json:"sessions"`
+	To           time.Time        `json:"to"`
+	WithProblems int              `json:"with_problems"`
 }
 
 // CodingWorkedInstead defines model for CodingWorkedInstead.

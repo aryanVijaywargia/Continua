@@ -171,7 +171,7 @@ function ShareTable({
               {share === null ? null : (
                 <span className="flex items-center gap-2">
                   <Bar share={share} />
-                  <span className="min-w-9 text-right tabular-nums text-fg-2">
+                  <span className="min-w-11 whitespace-nowrap text-right tabular-nums text-fg-2">
                     {Math.round(share * 100)}%
                   </span>
                 </span>

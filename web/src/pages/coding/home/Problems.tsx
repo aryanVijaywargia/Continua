@@ -31,7 +31,7 @@ export function Problems({ overview: { wrong } }: { overview: CodingOverview }) 
       <SectionTitle id="problems">Problems, grouped by what happened</SectionTitle>
       {wrong.sessions === 0 ? (
         <p className="m-0 mt-4 rounded-[10px] bg-good px-5 py-7 font-semibold text-ok">
-          Continua saw no problem in the sessions that you are looking at.
+          None of these sessions got stuck, or ended on a failed check.
         </p>
       ) : (
         <>

@@ -22,7 +22,7 @@ import { NotHere } from '../NotHere';
 import { findingFor } from '../problemFinding';
 import { useCodingFindings, useCodingSession, useDeleteCodingSession } from '../queries';
 import { LiveMark } from '../SessionsTable';
-import { useCodingView } from '../view';
+import { useCameFrom, useCodingView } from '../view';
 import {
   AGENT_MARKS,
   AGENT_NAMES,
@@ -85,15 +85,23 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
   const { session } = detail;
   const { advanced, setAdvanced } = useCodingView();
   const [search] = useSearchParams();
+  const from = useCameFrom();
   const showSteps = advanced || PLACES.some((place) => search.has(place));
   const problem = problemOf(session);
+  // A step can go wrong and be the proof of a suggestion, also in a session that ended well.
+  const wrong = detail.problems.filter(({ kind }) => kind !== 'long_wait').length;
+  const tone = problem ? 'bg-err-bg text-err' : wrong > 0 ? 'bg-soft text-fg' : 'bg-good text-ok';
 
   return (
     <>
       <div className={`${PAGE} ${showSteps ? '!pb-8' : ''}`}>
-        <BackLink to={advanced ? PATHS.sessions : PATHS.home}>
-          {advanced ? 'All sessions' : 'Home'}
-        </BackLink>
+        {advanced ? (
+          <BackLink to={PATHS.sessions}>All sessions</BackLink>
+        ) : (
+          <BackLink to={from ?? PATHS.home} state={from?.state}>
+            {from && from.pathname !== PATHS.home ? 'Back' : 'Home'}
+          </BackLink>
+        )}
         <p className="m-0 mt-5 flex flex-wrap gap-x-2 text-[13px] text-fg-3">
           <span>{session.repository.name}</span>
           <span aria-hidden="true">·</span>
@@ -113,12 +121,12 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
         </PageTitle>
         <div className="mt-5 grid gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,1fr)_318px]">
           <div className="min-w-0">
-            <p
-              className={`m-0 rounded-[7px] px-4 py-3 font-bold ${problem ? 'bg-err-bg text-err' : 'bg-good text-ok'}`}
-            >
+            <p className={`m-0 rounded-[7px] px-4 py-3 font-bold ${tone}`}>
               {problem
                 ? `${PROBLEM_WORDS[problem.kind as ProblemFact].title}.`
-                : 'Continua saw no problem in this session.'}
+                : wrong > 0
+                  ? `The agent went on after ${plural(wrong, 'step')} that did not work.`
+                  : 'Continua saw no problem in this session.'}
             </p>
             <InShort detail={detail} />
             {session.facts.map((fact) =>

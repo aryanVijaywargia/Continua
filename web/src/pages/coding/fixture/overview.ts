@@ -105,6 +105,15 @@ export function writeOverview({
   const chosen = inTime(from, to);
   const before = from ? daysBefore(from, to ?? new Date(now).toISOString()) : undefined;
   const past = before ? inTime(before.from, before.to) : [];
+  const firstUses = [...new Set(known.flatMap(({ models }) => models))]
+    .map((model) => ({
+      model,
+      first_seen_at: known
+        .filter(({ models }) => models.includes(model))
+        .map(({ started_at }) => started_at)
+        .sort()[0],
+    }))
+    .sort((a, b) => a.first_seen_at.localeCompare(b.first_seen_at));
 
   return {
     done: {
@@ -117,16 +126,18 @@ export function writeOverview({
         repository: group[0].repository,
         totals: totalsOf(group),
       })),
-      by_model: groupBy(chosen, ({ models }) => models[0]).map(([model, group]) => {
-        const uses = known.filter(({ models }) => models.includes(model));
-        return {
-          model,
-          first_seen_at: uses.map(({ started_at }) => started_at).sort()[0],
-          totals: { ...totalsOf(group), active_ms: 0 },
-        };
-      }),
+      by_model: groupBy(chosen, ({ models }) => models[0]).map(([model, group]) => ({
+        model,
+        first_seen_at: firstUses.find((use) => use.model === model)!.first_seen_at,
+        totals: { ...totalsOf(group), active_ms: 0 },
+      })),
       by_day: groupBy(chosen, ({ last_activity_at }) => dayOf(last_activity_at))
-        .map(([day, group]) => ({ day, totals: totalsOf(group) }))
+        .map(([day, group]) => ({
+          day,
+          totals: totalsOf(group),
+          last_sessions: group.length,
+          last_with_problems: withProblems(group),
+        }))
         .sort((a, b) => a.day.localeCompare(b.day)),
     },
     wrong: {
@@ -158,6 +169,9 @@ export function writeOverview({
         to: end,
         sessions: week.length,
         with_problems: withProblems(week),
+        new_models: firstUses.filter(
+          ({ first_seen_at }) => first_seen_at >= start && first_seen_at < end
+        ),
       };
     }),
     claims: claims.claims.slice(0, CLAIMS_SHOWN),

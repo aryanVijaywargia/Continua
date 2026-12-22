@@ -48,7 +48,7 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
           </li>
         ))}
       />
-      <Decide reasons={reasons} />
+      <Decide reasons={reasons} change={claim.where ? claim.change : undefined} />
     </>
   );
 }

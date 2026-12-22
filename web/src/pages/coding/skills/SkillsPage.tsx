@@ -4,6 +4,7 @@ import { Chip, LoadError, NUMBER, PAGE, PageTitle, Planned, TD, TH, WaitingRows 
 import { useCodingExtensions } from '../queries';
 import { periodTitle, useCodingView } from '../view';
 import { modelName, skillPath } from '../words';
+import { useEver } from './useEver';
 import { lastUseText, usedInText, verdictOf } from './verdict';
 
 /** The skills that the agents could use, and whether they did. */
@@ -11,6 +12,7 @@ export function SkillsPage() {
   useDocumentTitle('Skills');
   const { period, query } = useCodingView();
   const skillsQuery = useCodingExtensions(query);
+  const ever = useEver();
   const skills = skillsQuery.data?.extensions.filter(({ kind }) => kind === 'skill');
 
   return (
@@ -61,7 +63,7 @@ export function SkillsPage() {
           </thead>
           <tbody>
             {skills.map((skill) => {
-              const verdict = verdictOf(skill, period);
+              const verdict = verdictOf(skill, period, ever(skill));
               return (
                 <tr key={skill.name} className="hover:bg-soft">
                   <th scope="row" className={`${TD} text-left`}>

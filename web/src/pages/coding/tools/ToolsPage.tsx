@@ -1,5 +1,5 @@
-import { useSearchParams } from 'react-router-dom';
-import type { CodingExtension } from '../../../api/coding';
+import { Link, useSearchParams } from 'react-router-dom';
+import type { CodingClaim, CodingExtension } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import {
   Bar,
@@ -11,14 +11,17 @@ import {
   Planned,
   PlannedAction,
   SectionTitle,
+  Sentence,
   TD,
+  TEXT_LINK,
   TH,
   WaitingRows,
 } from '../kit';
-import { useCodingExtensions } from '../queries';
+import { useCodingClaims, useCodingExtensions } from '../queries';
+import { useEver } from '../skills/useEver';
 import { lastUseText, usedInText, verdictOf } from '../skills/verdict';
-import { periodTitle, useCodingView, type Period } from '../view';
-import { AGENT_NAMES, modelName, plural, serverName } from '../words';
+import { periodTitle, useAllTime, useCodingView } from '../view';
+import { AGENT_NAMES, modelName, plural, proofPath, serverName } from '../words';
 
 /** The MCP servers that the agents could use, and which of their tools they did use. */
 export function ToolsPage() {
@@ -26,6 +29,16 @@ export function ToolsPage() {
   const { advanced, period, query } = useCodingView();
   const [search, setSearch] = useSearchParams();
   const serversQuery = useCodingExtensions(query);
+  const ever = useEver();
+  const { data: seen } = useCodingClaims(useAllTime());
+  const failing = (name: string) =>
+    seen?.claims.find(
+      ({ extension, kind, still_true }) =>
+        kind === 'failing_extension' &&
+        still_true !== 'no' &&
+        extension?.kind === 'mcp_server' &&
+        extension.name === name
+    );
   const servers = serversQuery.data?.extensions.filter(({ kind }) => kind === 'mcp_server');
   const open = servers?.find(({ name }) => name === search.get('server')) ?? servers?.[0];
 
@@ -76,7 +89,7 @@ export function ToolsPage() {
               </thead>
               <tbody>
                 {servers.map((server) => {
-                  const verdict = verdictOf(server, period);
+                  const verdict = verdictOf(server, period, ever(server));
                   return (
                     <tr key={server.name} className={server === open ? 'bg-soft' : 'hover:bg-soft'}>
                       <th scope="row" className={`${TD} text-left !pl-2.5`}>
@@ -94,6 +107,11 @@ export function ToolsPage() {
                       </th>
                       <td className={TD}>
                         <Chip tone={verdict.tone}>{verdict.text}</Chip>
+                        {failing(server.name) ? (
+                          <span className="ml-1.5 max-md:ml-0 max-md:mt-1 max-md:block">
+                            <Chip tone="bad">Fails often</Chip>
+                          </span>
+                        ) : null}
                       </td>
                       <td className={`${TD} ${NUMBER} max-md:hidden`}>{usedInText(server)}</td>
                       <td className={`${TD} ${NUMBER} max-md:hidden`}>{server.uses}</td>
@@ -105,7 +123,13 @@ export function ToolsPage() {
                 })}
               </tbody>
             </table>
-            {open ? <Server period={period} server={open} /> : null}
+            {open ? (
+              <Server
+                claim={failing(open.name)}
+                server={open}
+                verdict={verdictOf(open, period, ever(open))}
+              />
+            ) : null}
           </>
         )}
       </section>
@@ -124,9 +148,17 @@ export function ToolsPage() {
   );
 }
 
-function Server({ period, server }: { period: Period; server: CodingExtension }) {
+function Server({
+  claim,
+  server,
+  verdict,
+}: {
+  /** What the sessions show about its failures. */
+  claim?: CodingClaim;
+  server: CodingExtension;
+  verdict: ReturnType<typeof verdictOf>;
+}) {
   const { listed_sessions, name, tools = [], used_by, used_sessions } = server;
-  const verdict = verdictOf(server, period);
   const most = Math.max(1, ...tools.map(({ count }) => count));
   const unused = listed_sessions - used_sessions;
   return (
@@ -147,6 +179,16 @@ function Server({ period, server }: { period: Period; server: CodingExtension })
             }`
           : `Used in ${plural(used_sessions, 'session')}.`}
       </p>
+      {claim ? (
+        <p className="m-0 mt-1 max-w-[72ch] leading-[1.5]">
+          Over all time: <Sentence>{claim.says}</Sentence>{' '}
+          {claim.proof[0] ? (
+            <Link to={proofPath(claim.proof[0])} className={TEXT_LINK}>
+              Show the proof
+            </Link>
+          ) : null}
+        </p>
+      ) : null}
       {used_by.length > 0 ? (
         <p className="m-0 mt-1 text-fg-2">
           By{' '}

@@ -3340,11 +3340,20 @@ class CodingProblemCount(BaseModel):
     )
 
 
+class CodingModelUse(BaseModel):
+    model: str
+    first_seen_at: AwareDatetime
+
+
 class CodingWeek(BaseModel):
     from_: AwareDatetime = Field(..., alias="from")
     to: AwareDatetime
     sessions: int
     with_problems: int
+    new_models: list[CodingModelUse] = Field(
+        ...,
+        description="The models that answered for the first time in this week, in the projects and with the\nagents of the filters. In the first week that Continua knows, that is every model.\n",
+    )
 
 
 class CodingAgentPart(BaseModel):
@@ -3369,6 +3378,13 @@ class CodingModelPart(BaseModel):
 class CodingDayPart(BaseModel):
     day: date = Field(..., description="The day in the time zone of the server")
     totals: CodingTotals
+    last_sessions: int = Field(
+        ...,
+        description="The sessions whose last day of the period is this one. Each session is in one day, so\nthe days of a week add up to the sessions of the week, unlike `totals.sessions`.\n",
+    )
+    last_with_problems: int = Field(
+        ..., description="How many of `last_sessions` had a problem"
+    )
 
 
 class CodingClaimKind(Enum):

@@ -17,20 +17,24 @@ import {
 } from '../kit';
 import { NotHere } from '../NotHere';
 import { useCodingExtensions } from '../queries';
-import { periodTitle, useCodingView } from '../view';
+import { periodTitle, useCodingView, type Period } from '../view';
 import { AGENT_MARKS, AGENT_NAMES, modelName, PATHS } from '../words';
+import { useEver } from './useEver';
 import { lastUseText, usedInText, verdictOf } from './verdict';
 
 export function SkillPage() {
   const { name = '' } = useParams();
   useDocumentTitle(name);
-  const { query } = useCodingView();
+  const { period, query } = useCodingView();
   const skillsQuery = useCodingExtensions(query);
+  const ever = useEver()({ kind: 'skill', name });
   const skill = skillsQuery.data?.extensions.find(
     (extension) => extension.kind === 'skill' && extension.name === name
   );
 
-  if (skill) return <SkillContent skill={skill} />;
+  if (skill) return <SkillContent ever={ever} period={period} skill={skill} />;
+  // A link from the suggestions, which are about all the time.
+  if (skillsQuery.data && ever) return <SkillContent ever={ever} period="all" skill={ever} />;
   if (skillsQuery.data) {
     return (
       <NotHere title={name} linkLabel="All skills" linkTo={PATHS.skills}>
@@ -54,9 +58,17 @@ export function SkillPage() {
   );
 }
 
-function SkillContent({ skill }: { skill: CodingExtension }) {
-  const { advanced, period } = useCodingView();
-  const verdict = verdictOf(skill, period);
+function SkillContent({
+  ever,
+  period,
+  skill,
+}: {
+  ever?: CodingExtension;
+  period: Period;
+  skill: CodingExtension;
+}) {
+  const { advanced } = useCodingView();
+  const verdict = verdictOf(skill, period, ever);
   const figures = [
     ['Used in', usedInText(skill)],
     ['Times used', skill.uses.toLocaleString('en-US')],

@@ -1,11 +1,6 @@
-import type {
-  CodingClaim,
-  CodingFilter,
-  CodingFinding,
-  CodingSameChange,
-} from '../../../api/coding';
+import type { CodingClaim, CodingFinding, CodingSameChange } from '../../../api/coding';
 import { useCodingClaims, useCodingFindings } from '../queries';
-import { useCodingView } from '../view';
+import { useAllTime } from '../view';
 import { findingPath, findingTitle, isOpen, PATHS, plural } from '../words';
 
 /** One thing that a change is good for. */
@@ -72,12 +67,6 @@ function suggestionOf(
   return [{ id, title: titleOf(claim, reasons), claim, reasons }];
 }
 
-/** The chosen projects and agent, without the period. */
-function useAllTime(): CodingFilter {
-  const { project, agent } = useCodingView().query;
-  return { ...(project ? { project } : {}), ...(agent ? { agent } : {}) };
-}
-
 /** What the person decided about claims that have no finding, the last one first. */
 export const useDecidedClaims = () =>
   (useCodingClaims(useAllTime(), true).data?.claims ?? []).flatMap((claim) =>
@@ -107,5 +96,9 @@ export function useSuggestions() {
       )
     ),
     openFindings: findings.filter(asksForSomething),
+    /** What came back, and has no change that Continua can name. */
+    noted: claims.filter(
+      ({ change, finding_id, still_true }) => !change && !finding_id && still_true !== 'no'
+    ),
   };
 }

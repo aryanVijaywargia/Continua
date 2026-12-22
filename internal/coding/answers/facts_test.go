@@ -171,8 +171,10 @@ func TestCall(t *testing.T) {
 	const id = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d"
 	for name, want := range map[string]string{
 		"cat <path>":            "reading files with `cat`",
-		"sed -n N,Np <path>":    "reading files with `sed`",
+		"sed -n <lines> <path>": "reading files with `sed`",
 		"cat <path> | jq .a":    "`cat <path> | jq .a`",
+		"cat <path>; cat <path>; sed -n <lines> <path> | head": "reading files with `cat` and `sed` and `head`",
+		"cat <path>; make":      "`cat <path>; make`",
 		"cat all.json":          "`cat all.json`",
 		"mcp__tracker__search":  "the tool `search` of the MCP server `tracker`",
 		"mcp__" + id + "__list": "the tool `list` of the claude.ai connector `1b2c3d4e…`",

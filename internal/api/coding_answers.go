@@ -84,11 +84,19 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 				return CodingModelPart{Model: part.Model, FirstSeenAt: part.FirstSeen, Totals: codingTotals(&part.Totals)}
 			}),
 			ByDay: mapAll(overview.ByDay, func(part *answers.Part) CodingDayPart {
-				return CodingDayPart{Day: openapi_types.Date{Time: part.Day}, Totals: codingTotals(&part.Totals)}
+				return CodingDayPart{
+					Day: openapi_types.Date{Time: part.Day}, Totals: codingTotals(&part.Totals),
+					LastSessions: part.Last.Sessions, LastWithProblems: part.Last.WithProblems,
+				}
 			}),
 		},
 		Weeks: mapAll(overview.Weeks, func(week *answers.Week) CodingWeek {
-			return CodingWeek{From: week.From, To: week.To, Sessions: week.Sessions, WithProblems: week.WithProblems}
+			return CodingWeek{
+				From: week.From, To: week.To, Sessions: week.Sessions, WithProblems: week.WithProblems,
+				NewModels: mapAll(week.NewModels, func(use *answers.ModelUse) CodingModelUse {
+					return CodingModelUse{Model: use.Model, FirstSeenAt: use.FirstAt}
+				}),
+			}
 		}),
 		Claims: mapAll(overview.Claims, codingClaim), ClaimTotal: overview.ClaimTotal,
 		NotCovered: append([]string{}, overview.NotCovered...), ReadUpTo: present(overview.ReadUpTo),

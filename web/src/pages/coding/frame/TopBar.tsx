@@ -1,15 +1,21 @@
+import { useLocation } from 'react-router-dom';
 import type { CodingAgentId } from '../../../api/coding';
 import { Segmented } from '../kit';
 import { useCodingFacets } from '../queries';
 import { useScopeName } from '../useScopeName';
 import { PERIODS, useCodingView } from '../view';
-import { AGENT_MARKS, AGENT_NAMES } from '../words';
+import { AGENT_MARKS, AGENT_NAMES, PATHS } from '../words';
 
 const ALL_AGENTS = 'all';
+/** What comes back does so over weeks, so these pages look at all the time. */
+const ALL_TIME = [PATHS.suggestions, PATHS.evals];
+const NO_TIME = [PATHS.connect, PATHS.settings];
 
 /** Says what every number on the page is about, and changes it. */
 export function TopBar() {
   const { agent, period, setAgent, setPeriod } = useCodingView();
+  const { pathname } = useLocation();
+  const isHere = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
   const scopeName = useScopeName();
   const agents = (useCodingFacets().data?.agents ?? []).map(({ value }) => value as CodingAgentId);
 
@@ -18,12 +24,16 @@ export function TopBar() {
       <p className="m-0 mr-auto min-w-0 text-fg-2">
         Showing <strong className="font-bold text-fg">{scopeName}</strong> on this computer
       </p>
-      <Segmented
-        label="Period"
-        value={period}
-        onChange={setPeriod}
-        options={PERIODS.map(({ id, label }) => ({ value: id, label }))}
-      />
+      {ALL_TIME.some(isHere) ? (
+        <p className="m-0 font-semibold text-fg-2">All time</p>
+      ) : NO_TIME.some(isHere) ? null : (
+        <Segmented
+          label="Period"
+          value={period}
+          onChange={setPeriod}
+          options={PERIODS.map(({ id, label }) => ({ value: id, label }))}
+        />
+      )}
       {agents.length > 1 ? (
         <Segmented
           label="Agent"

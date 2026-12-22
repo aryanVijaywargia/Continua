@@ -132,11 +132,11 @@ export function columnsOf(
     })
   );
   if (period === 'today') return columns;
-  for (const { day, totals } of days) {
+  for (const { day, last_sessions, last_with_problems, totals } of days) {
     const column = columnOf(columns, dayStart(day));
     if (!column) continue;
-    column.sessions += totals.sessions;
-    column.withProblems += totals.with_problems;
+    column.sessions += last_sessions;
+    column.withProblems += last_with_problems;
     column.usd += totals.estimated_cost?.usd ?? 0;
     column.tokens += allTokens(totals.tokens);
   }

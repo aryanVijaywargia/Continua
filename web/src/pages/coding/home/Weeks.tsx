@@ -19,20 +19,14 @@ function weekName({ from, to }: CodingWeek, isLast: boolean): string {
 }
 
 /** The share of sessions with a problem in each of the last four weeks. */
-export function Weeks({ overview: { done, weeks } }: { overview: CodingOverview }) {
+export function Weeks({ overview: { weeks } }: { overview: CodingOverview }) {
   if (!weeks.some(({ sessions }) => sessions > 0)) return null;
   const shares = weeks.map((week) => week.with_problems / Math.max(1, week.sessions));
   const full = Math.max(FULL_SHARE, ...shares);
   /** In the first week that Continua knows, every model would be a new one. */
   const firstWeek = weeks.findIndex(({ sessions }) => sessions > 0);
   const newModels = (week: CodingWeek, index: number) =>
-    index <= firstWeek
-      ? []
-      : done.by_model.filter(
-          ({ first_seen_at }) =>
-            Date.parse(first_seen_at) >= Date.parse(week.from) &&
-            Date.parse(first_seen_at) < Date.parse(week.to)
-        );
+    index <= firstWeek ? [] : week.new_models;
 
   return (
     <section aria-labelledby="weeks" className="mt-6">

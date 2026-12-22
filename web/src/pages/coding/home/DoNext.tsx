@@ -13,15 +13,13 @@ export function DoNext({ overview }: { overview: CodingOverview }) {
   const { claimsQuery, findingsQuery, open } = useSuggestions();
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const since = Date.now() - NEW_MODEL_MS;
-  const [oldest] = overview.weeks.filter(({ sessions }) => sessions > 0);
-  const [newest] = [...overview.done.by_model].sort((a, b) =>
-    b.first_seen_at.localeCompare(a.first_seen_at)
-  );
-  const isNew =
-    newest !== undefined &&
-    Date.parse(newest.first_seen_at) > since &&
-    oldest !== undefined &&
-    Date.parse(newest.first_seen_at) >= Date.parse(oldest.to);
+  // In the first week that Continua knows, every model would be a new one.
+  const firstWeek = overview.weeks.findIndex(({ sessions }) => sessions > 0);
+  const newest = overview.weeks
+    .slice(firstWeek + 1)
+    .flatMap(({ new_models }) => new_models)
+    .at(-1);
+  const isNew = newest !== undefined && Date.parse(newest.first_seen_at) > since;
 
   return (
     <section aria-labelledby="do-next" className="min-w-0">

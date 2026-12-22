@@ -17,6 +17,9 @@ var (
 	fileWord   = regexp.MustCompile(`^[\w.@-]+\.[A-Za-z]\w{0,4}$`)
 )
 
+// lineRange is what sed prints, in a Normalized line.
+var lineRange = regexp.MustCompile(`^N(,N)?p$`)
+
 // minHash is the length of a short commit hash.
 const minHash = 7
 
@@ -99,6 +102,9 @@ func Readable(normalized string) string {
 	for i, word := range words {
 		// A semicolon comes right after the last word of a command.
 		word, isLast := strings.CutSuffix(word, ";")
+		if lineRange.MatchString(word) {
+			word = "LINES"
+		}
 		name, value, found := strings.Cut(word, "=")
 		if !found {
 			name, value = "", word
@@ -106,7 +112,7 @@ func Readable(normalized string) string {
 			name += "="
 		}
 		switch value {
-		case "PATH", "TEXT", "HASH", "N":
+		case "PATH", "TEXT", "HASH", "LINES", "N":
 			words[i] = name + "<" + placeholders[value] + ">"
 			if isLast {
 				words[i] += ";"
@@ -116,4 +122,4 @@ func Readable(normalized string) string {
 	return strings.Join(words, " ")
 }
 
-var placeholders = map[string]string{"PATH": "path", "TEXT": "text", "HASH": "id", "N": "number"}
+var placeholders = map[string]string{"PATH": "path", "TEXT": "text", "HASH": "id", "LINES": "lines", "N": "number"}

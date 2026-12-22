@@ -16,19 +16,27 @@ const NOT_USED: Record<Period, string> = {
 export const lastUseText = ({ last_used_at }: CodingExtension) =>
   last_used_at ? whenText(last_used_at) : 'no use seen';
 
-/** What the counts say about a skill or a server, and nothing that they cannot say. */
+/**
+ * What the counts say about a skill or a server, and nothing that they cannot say. `ever` has the
+ * counts of all time, so that this page and the suggestions say the same.
+ */
 export function verdictOf(
   { listed_sessions, uses }: CodingExtension,
-  period: Period
+  period: Period,
+  ever?: CodingExtension
 ): {
   text: string;
   tone: 'good' | 'look' | 'plain';
 } {
   if (uses > 0) return { text: 'In use', tone: 'good' };
-  return listed_sessions < ENOUGH_SESSIONS
-    ? { text: 'No use yet, too few sessions to tell', tone: 'plain' }
-    : { text: NOT_USED[period], tone: 'look' };
+  if (ever && ever.uses === 0) return verdictOfUnused(ever.listed_sessions, 'all');
+  return verdictOfUnused(listed_sessions, period);
 }
+
+const verdictOfUnused = (sessions: number, period: Period) =>
+  sessions < ENOUGH_SESSIONS
+    ? ({ text: 'No use yet, too few sessions to tell', tone: 'plain' } as const)
+    : ({ text: NOT_USED[period], tone: 'look' } as const);
 
 export function usedInText({ listed_sessions, used_sessions }: CodingExtension): string {
   // A tool can be used without a record that listed it.

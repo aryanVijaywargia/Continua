@@ -27,7 +27,6 @@ import {
 const ROW_STEPS: Record<string, number> = { j: 1, k: -1 };
 /** On a phone the row keeps the request, the outcome, the project and the length. */
 const WIDE = 'hidden md:table-cell';
-const WIDER = 'hidden lg:table-cell';
 const WIDEST = 'hidden min-[1180px]:table-cell';
 /** So many models are named in a row before it says how many more there are. */
 const MODELS = 2;
@@ -79,7 +78,7 @@ export function SessionsTable({
           <th scope="col" className={`${TH} w-[132px] ${WIDE}`}>
             When
           </th>
-          <th scope="col" className={`${TH} md:w-[32%]`}>
+          <th scope="col" className={`${TH} md:w-[32%] md:min-w-[220px]`}>
             You asked
           </th>
           <th scope="col" className={`${TH} ${WIDE} min-w-[150px]`}>
@@ -94,7 +93,7 @@ export function SessionsTable({
           <th scope="col" className={`${TH} ${NUMBER} ${WIDE}`}>
             {byWait ? 'Longest wait' : 'Worked for'}
           </th>
-          <th scope="col" className={`${TH} ${NUMBER} ${WIDER}`}>
+          <th scope="col" className={`${TH} ${NUMBER} ${WIDEST}`}>
             Est. cost
           </th>
         </tr>
@@ -177,7 +176,7 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
         <Models session={session} />
       </td>
       <td className={`${TD} ${NUMBER} ${WIDE}`}>{longDuration(ms)}</td>
-      <td className={`${TD} ${NUMBER} ${WIDER} ${cost === NO_COST ? 'text-fg-3' : ''}`}>{cost}</td>
+      <td className={`${TD} ${NUMBER} ${WIDEST} ${cost === NO_COST ? 'text-fg-3' : ''}`}>{cost}</td>
     </tr>
   );
 }

@@ -199,7 +199,7 @@ describe('Home', () => {
     const { router, user } = open('/agents');
     const next = await screen.findByRole('region', { name: /Do next/ });
     expect(
-      within(next).getByText('11 of 18 failed runs of go test have no error mark')
+      within(next).getByText('go test failed 18 times, and the agent got no error for 11 of them')
     ).toBeVisible();
     await user.click(within(next).getByRole('link', { name: 'All 6 suggestions' }));
     expect(router.state.location.pathname).toBe(PATHS.suggestions);
@@ -825,6 +825,63 @@ describe('the suggestions', () => {
     expect(await screen.findByRole('article', { name: title })).toBeInTheDocument();
   });
 
+  it('offers to undo a decision, and says where it went', async () => {
+    const api = createSampleApi();
+    const { user } = open(PATHS.suggestions, api);
+    const [first] = await screen.findAllByRole('article');
+    const title = within(first).getByRole('heading', { level: 2 }).textContent;
+    await user.click(within(first).getByRole('button', { name: 'I applied this' }));
+    const saved = await screen.findByRole('status');
+    expect(saved).toHaveTextContent('under “You made the change”');
+    expect(saved).toHaveFocus();
+    expect(screen.getAllByRole('article')).toHaveLength(5);
+    await user.click(within(saved).getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(6));
+    expect(screen.getAllByRole('heading', { level: 2 })[0].textContent).toBe(title);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('is as it was after a look at a proof', async () => {
+    const { router, user } = open(PATHS.suggestions);
+    const items = await screen.findAllByRole('article');
+    const second = within(items[1]).getByRole('button', { expanded: false });
+    await user.click(second);
+    await user.click(within(items[1]).getByRole('link', { name: 'Show the proof' }));
+    await waitFor(() => expect(router.state.location.pathname).not.toBe(PATHS.suggestions));
+    await act(() => router.navigate(-1));
+    const again = await screen.findAllByRole('article');
+    expect(within(again[1]).queryByRole('button', { expanded: false })).not.toBeInTheDocument();
+  });
+
+  it('says what came back without a change to suggest', async () => {
+    const api = createSampleApi();
+    const { claims, total } = await api.listClaims({ grouped: true });
+    const says =
+      'The MCP server `tracker` failed 6 of 8 times, in 3 of the 5 sessions that used it.';
+    vi.spyOn(api, 'listClaims').mockImplementation(async ({ decided }) =>
+      decided
+        ? { claims: [], total: 0 }
+        : {
+            claims: [
+              ...claims,
+              {
+                ...claims[0],
+                id: 'claim_failing',
+                kind: 'failing_extension',
+                says,
+                change: undefined,
+                finding_id: undefined,
+              },
+            ],
+            total: total + 1,
+          }
+    );
+    open(PATHS.suggestions, api);
+    const noted = await screen.findByRole('region', { name: 'Good to know' });
+    expect(noted).toHaveTextContent('The MCP server tracker failed 6 of 8 times');
+    expect(screen.getAllByRole('article')).toHaveLength(6);
+  });
+
   it('puts all that no session used in one place, by plugin', async () => {
     const { user } = open(PATHS.suggestions);
     const title = 'Switch off 5 skills and 1 MCP server that no session used';
@@ -889,11 +946,19 @@ describe('the suggestions', () => {
       await user.click(item.getByRole('button', { name: 'I applied this' }));
       const done = await screen.findByRole('region', { name: 'You made the change' });
       await waitFor(() =>
-        expect(within(done).getAllByText(/failed runs? of/).length).toBeGreaterThanOrEqual(count)
+        expect(within(done).getAllByText(/the agent got no error/).length).toBeGreaterThanOrEqual(
+          count
+        )
       );
       expect(decide).toHaveBeenCalledTimes(1);
       expect(decide.mock.calls[0][0].ids).toHaveLength(count);
       expect(screen.queryByRole('article')).not.toBeInTheDocument();
+      const entry = within(done)
+        .getAllByRole('listitem')
+        .find((one) => within(one).getAllByRole('link').length === count)!;
+      await user.click(within(entry).getByRole('button', { name: /^Take this back/ }));
+      expect(await screen.findByRole('article', { name: title })).toBeInTheDocument();
+      expect(decide.mock.lastCall![0].ids).toHaveLength(count);
     });
 
     it('leaves out a check that the person decided about', async () => {
@@ -1121,8 +1186,10 @@ describe('the other pages', () => {
     expect(document.body).not.toHaveTextContent(/remove|useless/i);
     expect(row).toHaveTextContent('Loaded, never used');
     await user.click(screen.getByRole('button', { name: '30 days' }));
-    expect((await screen.findAllByText('Not used in the last 30 days')).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/never used/)).not.toBeInTheDocument();
+    await waitFor(() => expect(row).not.toBeInTheDocument());
+    const later = (await screen.findByRole('rowheader', { name: /pdf-forms/ })).closest('tr')!;
+    // As the suggestion to switch it off says, whatever the period is.
+    expect(later).toHaveTextContent('Loaded, never used');
     await user.click(screen.getByRole('link', { name: 'release-notes' }));
     expect(router.state.location.pathname).toBe('/agents/skills/release-notes');
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('release-notes');
@@ -1232,6 +1299,18 @@ describe('while an agent works', () => {
     await act(() => client.refetchQueries({ queryKey: ['coding', 'steps'] }));
     await waitFor(() => expect(getStepText).toHaveBeenCalledTimes(2));
     expect(within(inspector).queryByText('still running')).not.toBeInTheDocument();
+  });
+
+  it('says when Continua does not answer any more', async () => {
+    const api = createSampleApi();
+    const { client } = open(PATHS.suggestions, api);
+    await screen.findAllByRole('article');
+    vi.spyOn(api, 'getStatus').mockRejectedValue(new TypeError('Failed to fetch'));
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'status'] }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Continua does not answer. What you see is from today/
+    );
+    expect(screen.getAllByRole('article')).toHaveLength(6);
   });
 
   it('keeps what it shows when a later request fails', async () => {

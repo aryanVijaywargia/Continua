@@ -139,7 +139,7 @@ function Chart({
                 key={session.id}
                 to={sessionPath(session.id)}
                 aria-label={`${title}. ${facts}. ${outcome}.`}
-                className={`group/mark relative mt-0.5 block shrink-0 rounded-[3px] hover:opacity-80 focus-visible:z-10 ${
+                className={`group/mark relative mt-0.5 block shrink-0 rounded-[3px] hover:brightness-125 focus-visible:z-10 ${
                   hasProblem(session) ? 'bg-alarm' : 'bg-block'
                 }`}
                 style={{ height: Math.max(MIN_BLOCK, (room * session.length_ms) / longest) }}

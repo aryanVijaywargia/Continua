@@ -1,13 +1,12 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { CodingOverview, CodingSessionsQuery } from '../../../api/coding';
+import type { CodingOverview } from '../../../api/coding';
 import { Label, Planned, Sentence } from '../kit';
 import { useSomeCodingSessions } from '../queries';
 import { useCodingView, type Period } from '../view';
 import {
   longDuration,
   plural,
-  problemOf,
   problemsByCount,
   proofPath,
   sessionPath,
@@ -46,7 +45,7 @@ export function InShort({ overview }: { overview: CodingOverview }) {
             {done.by_project.length > 1 ? ` of ${done.by_project.length} projects` : ''}, with{' '}
             {longDuration(active_ms)} of agent time.{' '}
             {wrong.sessions === 0 ? (
-              'Continua saw no problem in them.'
+              'None of them got stuck or ended on a failed check. '
             ) : (
               <>
                 {wrong.sessions} of them had a problem
@@ -56,8 +55,7 @@ export function InShort({ overview }: { overview: CodingOverview }) {
                 .{' '}
                 {kind ? (
                   <>
-                    Most often, the agent {IN_SENTENCE[kind]}.{' '}
-                    <LatestProof query={{ fact: kind }} />{' '}
+                    Most often, the agent {IN_SENTENCE[kind]}. <LatestProof kind={kind} />{' '}
                   </>
                 ) : null}
               </>
@@ -86,11 +84,11 @@ const IN_SENTENCE: Record<ProblemFact, string> = {
   blocked_calls: 'was stopped again and again',
 };
 
-function LatestProof({ query }: { query: CodingSessionsQuery }) {
+function LatestProof({ kind }: { kind: ProblemFact }) {
   const { query: scope } = useCodingView();
-  const session = useSomeCodingSessions({ ...scope, ...query, limit: 1 }).data?.sessions[0];
+  const session = useSomeCodingSessions({ ...scope, fact: kind, limit: 1 }).data?.sessions[0];
   if (!session) return null;
-  const step = problemOf(session)?.step;
+  const step = session.facts.find((fact) => fact.kind === kind)?.step;
   return <Proof to={step ? stepPath(step) : sessionPath(session.id)}>proof</Proof>;
 }
 

@@ -190,9 +190,17 @@ export function Switch({
   );
 }
 
-export function BackLink({ children, to }: { children: ReactNode; to: To }) {
+export function BackLink({
+  children,
+  state,
+  to,
+}: {
+  children: ReactNode;
+  state?: unknown;
+  to: To;
+}) {
   return (
-    <Link to={to} className={`inline-flex items-center gap-1.5 ${TEXT_LINK}`}>
+    <Link to={to} state={state} className={`inline-flex items-center gap-1.5 ${TEXT_LINK}`}>
       <ArrowLeft aria-hidden="true" className="h-4 w-4" />
       {children}
     </Link>
@@ -217,7 +225,14 @@ export function LoadError({
       className="my-5 max-w-[720px] rounded-[10px] border border-line-strong px-5 py-4 shadow-[inset_4px_0_0_var(--alarm)]"
     >
       <p className="m-0 font-bold">{title}</p>
-      <p className="m-0 mt-1 font-mono text-[12.5px] text-fg-2">{error.message}</p>
+      {/* The browser gives this error when nothing answers. */}
+      {error instanceof TypeError ? (
+        <p className="m-0 mt-1 text-fg-2">
+          Continua does not answer. If it is not running, start it with <Code>continua</Code>.
+        </p>
+      ) : (
+        <p className="m-0 mt-1 font-mono text-[12.5px] text-fg-2">{error.message}</p>
+      )}
       <Action busy={retrying} className="mt-3" onClick={onRetry}>
         Try again
       </Action>

@@ -441,6 +441,7 @@ class SampleApi implements CodingApi {
     if (state === 'rejected' && !reason) {
       throw new ApiError(400, 'invalid_request', 'This needs a reason.');
     }
+    const decided_at = new Date().toISOString();
     for (const id of ids) {
       this.decisions.set(
         id.replace(CLAIM_PREFIX, ''),
@@ -448,7 +449,7 @@ class SampleApi implements CodingApi {
           ? { state }
           : {
               state,
-              decided_at: new Date().toISOString(),
+              decided_at,
               ...(reason ? { reason } : {}),
               ...(skill ? { skill } : {}),
             }

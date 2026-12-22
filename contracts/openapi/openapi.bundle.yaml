@@ -12293,6 +12293,17 @@ components:
         times:
           type: integer
           description: How often it happened in these sessions, also outside the period
+    CodingModelUse:
+      type: object
+      required:
+        - model
+        - first_seen_at
+      properties:
+        model:
+          type: string
+        first_seen_at:
+          type: string
+          format: date-time
     CodingWeek:
       type: object
       required:
@@ -12300,6 +12311,7 @@ components:
         - to
         - sessions
         - with_problems
+        - new_models
       properties:
         from:
           type: string
@@ -12311,6 +12323,13 @@ components:
           type: integer
         with_problems:
           type: integer
+        new_models:
+          type: array
+          description: |
+            The models that answered for the first time in this week, in the projects and with the
+            agents of the filters. In the first week that Continua knows, that is every model.
+          items:
+            $ref: '#/components/schemas/CodingModelUse'
     CodingAgentPart:
       type: object
       required:
@@ -12351,6 +12370,8 @@ components:
       required:
         - day
         - totals
+        - last_sessions
+        - last_with_problems
       properties:
         day:
           type: string
@@ -12358,6 +12379,14 @@ components:
           description: The day in the time zone of the server
         totals:
           $ref: '#/components/schemas/CodingTotals'
+        last_sessions:
+          type: integer
+          description: |
+            The sessions whose last day of the period is this one. Each session is in one day, so
+            the days of a week add up to the sessions of the week, unlike `totals.sessions`.
+        last_with_problems:
+          type: integer
+          description: How many of `last_sessions` had a problem
     CodingClaimKind:
       type: string
       description: |

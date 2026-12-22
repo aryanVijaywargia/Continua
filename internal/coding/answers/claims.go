@@ -370,6 +370,9 @@ func server(name string) string {
 	return "the MCP server " + command(name)
 }
 
+// separator is between two commands of a normalized line.
+var separator = regexp.MustCompile(`; | \| `)
+
 // readers are the programs that show a file.
 var readers = []string{"bat", "cat", "head", "less", "nl", "sed", "tail"}
 
@@ -379,11 +382,20 @@ func call(name string) string {
 	if of, tool, ok := strings.Cut(strings.TrimPrefix(name, "mcp__"), "__"); ok && strings.HasPrefix(name, "mcp__") {
 		return "the tool " + command(tool) + " of " + server(of)
 	}
-	words := strings.Fields(name)
-	if len(words) > 0 && slices.Contains(readers, words[0]) && slices.Contains(words, "<path>") && !strings.ContainsAny(name, "|;") {
-		return "reading files with " + command(words[0])
+	if !strings.Contains(name, "<path>") {
+		return command(name)
 	}
-	return command(name)
+	var programs []string
+	for _, part := range separator.Split(name, -1) {
+		program, _, _ := strings.Cut(part, " ")
+		if !slices.Contains(readers, program) {
+			return command(name)
+		}
+		if program = command(program); !slices.Contains(programs, program) {
+			programs = append(programs, program)
+		}
+	}
+	return "reading files with " + strings.Join(programs, " and ")
 }
 
 func upperFirst(text string) string { return strings.ToUpper(text[:1]) + text[1:] }

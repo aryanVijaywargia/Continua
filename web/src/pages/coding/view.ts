@@ -5,6 +5,7 @@
  */
 
 import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import type { Location } from 'react-router-dom';
 import type { CodingAgentId, CodingFilter } from '../../api/coding';
 import { AGENT_NAMES } from './words';
 
@@ -86,6 +87,11 @@ export function periodStart(period: Period, now = new Date()): string | undefine
 
 export const CodingViewContext = createContext<CodingView | null>(null);
 
+/** The last page that was no session, for the way back from one. */
+export const CameFromContext = createContext<Location | undefined>(undefined);
+
+export const useCameFrom = () => useContext(CameFromContext);
+
 export function useCodingView(): CodingView {
   const view = useContext(CodingViewContext);
   if (!view) throw new Error('This page is outside of the coding agents section.');
@@ -125,6 +131,15 @@ export function useCodingViewState(): CodingView {
       setAdvanced,
     }),
     [advanced, change, from, scope, setAdvanced]
+  );
+}
+
+/** The filters without the period. */
+export function useAllTime(): CodingFilter {
+  const { agent, project } = useCodingView().query;
+  return useMemo(
+    () => ({ ...(project ? { project } : {}), ...(agent ? { agent } : {}) }),
+    [agent, project]
   );
 }
 

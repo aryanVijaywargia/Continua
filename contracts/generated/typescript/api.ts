@@ -6298,6 +6298,11 @@ export interface components {
             /** @description How often it happened in these sessions, also outside the period */
             times: number;
         };
+        CodingModelUse: {
+            model: string;
+            /** Format: date-time */
+            first_seen_at: string;
+        };
         CodingWeek: {
             /** Format: date-time */
             from: string;
@@ -6305,6 +6310,10 @@ export interface components {
             to: string;
             sessions: number;
             with_problems: number;
+            /** @description The models that answered for the first time in this week, in the projects and with the
+             *     agents of the filters. In the first week that Continua knows, that is every model.
+             *      */
+            new_models: components["schemas"]["CodingModelUse"][];
         };
         CodingAgentPart: {
             agent: components["schemas"]["CodingAgentId"];
@@ -6330,6 +6339,12 @@ export interface components {
              */
             day: string;
             totals: components["schemas"]["CodingTotals"];
+            /** @description The sessions whose last day of the period is this one. Each session is in one day, so
+             *     the days of a week add up to the sessions of the week, unlike `totals.sessions`.
+             *      */
+            last_sessions: number;
+            /** @description How many of `last_sessions` had a problem */
+            last_with_problems: number;
         };
         /**
          * @description - `worked_instead`, `unmarked_failures`, `repeated` and `not_seen_again`: a finding of

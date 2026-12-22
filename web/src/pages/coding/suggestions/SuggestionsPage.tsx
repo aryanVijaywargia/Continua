@@ -1,7 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { Link, useLocation } from 'react-router-dom';
-import type { CodingClaim, CodingFinding, CodingFindingKind } from '../../../api/coding';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import type {
+  CodingClaim,
+  CodingDecisionRequest,
+  CodingFinding,
+  CodingFindingKind,
+} from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import {
@@ -36,6 +41,7 @@ import { Decide } from './Decide';
 import { GroupBody } from './GroupBody';
 import { Body, Draft, Part } from './parts';
 import { ScopeChip } from './ScopeChip';
+import { SavedContext, useOnSaved } from './saved';
 import { useDecidedClaims, useSuggestions, type Suggestion } from './useSuggestions';
 
 const KIND_CHIPS: Partial<Record<CodingFindingKind, { text: string; tone: ChipTone }>> = {
@@ -47,11 +53,16 @@ const KIND_CHIPS: Partial<Record<CodingFindingKind, { text: string; tone: ChipTo
 /** What the person can change or make, each with what Continua saw, and what they decided before. */
 export function SuggestionsPage() {
   useDocumentTitle('Suggestions');
-  const { claimsQuery, findings, findingsQuery, open } = useSuggestions();
+  const { claimsQuery, findings, findingsQuery, noted, open } = useSuggestions();
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
-  const { hash } = useLocation();
+  const { hash, search, state } = useLocation();
+  const navigate = useNavigate();
+  const [saved, setSaved] = useState<CodingDecisionRequest>();
   /** What the person opened or closed. At first, only the first and the linked one are open. */
-  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const toggled = (state as { toggled?: Record<string, boolean> } | null)?.toggled ?? {};
+  // In the history, so that the way back from a proof finds it as it was.
+  const toggle = (id: string, isOpen: boolean) =>
+    navigate({ hash, search }, { replace: true, state: { toggled: { ...toggled, [id]: isOpen } } });
   const linked = open.find(({ id }) => `#${id}` === hash)?.id;
   // The browser looks for the place of a link before the suggestions are here.
   useEffect(() => {
@@ -62,52 +73,62 @@ export function SuggestionsPage() {
   }, [linked]);
 
   return (
-    <div className={PAGE}>
-      <PageTitle lead="What came back in your sessions, over all the time that Continua knows. Each one says what Continua saw, and if it is about one project or your whole setup. Nothing changes unless you change it.">
-        Suggestions
-      </PageTitle>
-      <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[10px] bg-soft px-4 py-3">
-        <span className="font-bold">When a change is needed:</span>
-        <span className="rounded-[7px] border border-line-strong bg-raised px-3 py-1.5 font-semibold">
-          Ask me first
-        </span>
-        <PlannedAction>Full access</PlannedAction>
-        <span className="min-w-0 flex-[1_1_300px] text-[13px] leading-[1.45] text-fg-2">
-          Today you make the change yourself, from a draft. Later you say yes here or in your coding
-          agent.
-        </span>
-      </div>
-      {failed?.error ? (
-        <LoadError
-          title="Could not load the suggestions."
-          error={failed.error}
-          onRetry={() => void failed.refetch()}
-        />
-      ) : findingsQuery.isPending || claimsQuery.isPending ? (
-        <WaitingRows rows={4} />
-      ) : open.length === 0 ? (
-        <p className="mt-7 max-w-[72ch] leading-[1.5] text-fg-2">
-          Nothing to change right now. A suggestion shows up here when something comes back in
-          several sessions of a project.
-        </p>
-      ) : (
-        <div className="mt-5 border-t border-line">
-          {open.map((suggestion, index) => {
-            const { id } = suggestion;
-            const isOpen = toggled[id] ?? (index === 0 || id === linked);
-            return (
-              <SuggestionItem
-                key={id}
-                isOpen={isOpen}
-                onToggle={() => setToggled({ ...toggled, [id]: !isOpen })}
-                suggestion={suggestion}
-              />
-            );
-          })}
+    <SavedContext.Provider value={setSaved}>
+      <div className={PAGE}>
+        <PageTitle lead="What came back in your sessions, over all the time that Continua knows. Each one says what Continua saw, and if it is about one project or your whole setup. Nothing changes unless you change it.">
+          Suggestions
+        </PageTitle>
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[10px] bg-soft px-4 py-3">
+          <span className="font-bold">When a change is needed:</span>
+          <span className="rounded-[7px] border border-line-strong bg-raised px-3 py-1.5 font-semibold">
+            Ask me first
+          </span>
+          <PlannedAction>Full access</PlannedAction>
+          <span className="min-w-0 flex-[1_1_300px] text-[13px] leading-[1.45] text-fg-2">
+            Today you make the change yourself, from a draft. Later you say yes here or in your
+            coding agent.
+          </span>
         </div>
-      )}
-      <Decided findings={findings} />
-    </div>
+        {failed?.error ? (
+          <LoadError
+            title="Could not load the suggestions."
+            error={failed.error}
+            onRetry={() => void failed.refetch()}
+          />
+        ) : findingsQuery.isPending || claimsQuery.isPending ? (
+          <WaitingRows rows={4} />
+        ) : open.length === 0 ? (
+          <p className="mt-7 max-w-[72ch] leading-[1.5] text-fg-2">
+            Nothing to change right now. A suggestion shows up here when something comes back in
+            several sessions of a project.
+          </p>
+        ) : (
+          <div className="mt-5 border-t border-line">
+            {open.map((suggestion, index) => {
+              const { id } = suggestion;
+              const isOpen = toggled[id] ?? (index === 0 || id === linked);
+              return (
+                <SuggestionItem
+                  key={id}
+                  isOpen={isOpen}
+                  onToggle={() => toggle(id, !isOpen)}
+                  suggestion={suggestion}
+                />
+              );
+            })}
+          </div>
+        )}
+        <Noted claims={noted} />
+        <Decided findings={findings} />
+        {saved ? (
+          <Saved
+            key={saved.ids.join() + saved.state}
+            decision={saved}
+            onDone={() => setSaved(undefined)}
+          />
+        ) : null}
+      </div>
+    </SavedContext.Provider>
   );
 }
 
@@ -216,12 +237,12 @@ function FindingBody({
         <Part title="What would help">{WHAT_HELPS[kind]}</Part>
       </Body>
       {/* The page of the finding asks for the name of a skill that the person made. */}
-      <Decide reasons={reasons} canApply={kind !== 'repeated'}>
+      <Decide reasons={reasons} canApply={kind !== 'repeated'} change={change?.text}>
         {(drafts_off ? [] : drafts).map((draft, index) => (
           <Link
             key={draft}
             to={draftPath(id, draft)}
-            className={index === 0 ? MAIN_ACTION : SECOND_ACTION}
+            className={index === 0 && !change ? MAIN_ACTION : SECOND_ACTION}
           >
             {draft === 'skill' ? 'Create a skill' : 'Create an eval'}
           </Link>
@@ -286,9 +307,40 @@ function ClaimBody({
           ) : null}
         </Part>
       </Body>
-      <Decide reasons={reasons} />
+      <Decide reasons={reasons} change={where ? change : undefined} />
     </>
   );
+}
+
+/** What came back and has no change that Continua can name. The person may know one. */
+function Noted({ claims }: { claims: readonly CodingClaim[] }) {
+  return claims.length > 0 ? (
+    <section aria-labelledby="noted" className="mt-9">
+      <SectionTitle id="noted">Good to know</SectionTitle>
+      <p className="m-0 mt-1 max-w-[72ch] text-[13px] leading-[1.5] text-fg-2">
+        This came back too, but Continua has no change to suggest for it.
+      </p>
+      <ul className="m-0 mt-2.5 list-none border-t border-line-strong p-0">
+        {claims.map(({ id, proof, repository, says }) => (
+          <li key={id} className="border-b border-line py-3 leading-[1.5]">
+            <Sentence>{says}</Sentence>{' '}
+            {proof[0] ? (
+              <Link
+                to={proofPath(proof[0])}
+                aria-label={`Show the proof: ${plainSentence(says)}`}
+                className={TEXT_LINK}
+              >
+                Show the proof
+              </Link>
+            ) : null}
+            <span className="block text-[13px] text-fg-3">
+              {repository?.name ?? 'Your whole setup'}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ) : null;
 }
 
 interface Group {
@@ -330,23 +382,9 @@ function Decided({ findings }: { findings: readonly CodingFinding[] }) {
       <section key={title} aria-label={title} className="mt-9">
         <SectionTitle>{title}</SectionTitle>
         <ul className="m-0 mt-2.5 list-none border-t border-line-strong p-0">
-          {group.map((finding) => {
-            const { comparison, decision, id, last_seen_at, repository, review } = finding;
-            const since = comparison ? comparisonText(comparison) : sinceChangeText(finding);
-            const reason = decision.reason ?? review?.reason;
-            return (
-              <li key={id} className="border-b border-line">
-                <Link to={findingPath(id)} className="block py-3 hover:bg-soft">
-                  <span className="block font-semibold">{findingTitle(finding)}</span>
-                  {since ? <span className="block">{since}</span> : null}
-                  {reason ? <span className="block">Your reason: {reason}</span> : null}
-                  <span className="block text-[13px] text-fg-3">
-                    {repository.name}, last seen <DateTime relative value={last_seen_at} />
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
+          {together(group).map((findings) => (
+            <DecidedFindings key={findings[0].id} findings={findings} />
+          ))}
           {others.map((suggestion) => (
             <DecidedClaim key={suggestion.id} suggestion={suggestion} />
           ))}
@@ -356,38 +394,127 @@ function Decided({ findings }: { findings: readonly CodingFinding[] }) {
   });
 }
 
-/** It has no page of its own, so the person takes the decision back here. */
+/** One decision about several findings has one time, and is one entry. */
+function together(findings: readonly CodingFinding[]): Array<[CodingFinding, ...CodingFinding[]]> {
+  const groups = new Map<string, [CodingFinding, ...CodingFinding[]]>();
+  for (const finding of findings) {
+    const key = finding.decision.decided_at ?? finding.id;
+    const group = groups.get(key);
+    if (group) group.push(finding);
+    else groups.set(key, [finding]);
+  }
+  return [...groups.values()];
+}
+
+function DecidedFindings({ findings }: { findings: readonly [CodingFinding, ...CodingFinding[]] }) {
+  const [{ decision, repository, review }] = findings;
+  const reason = decision.reason ?? review?.reason;
+  const lastSeen = findings
+    .map(({ last_seen_at }) => last_seen_at)
+    .sort()
+    .at(-1);
+  return (
+    <li className="border-b border-line py-3">
+      {findings.map((finding) => {
+        const { comparison, id } = finding;
+        const since = comparison ? comparisonText(comparison) : sinceChangeText(finding);
+        return (
+          <Link key={id} to={findingPath(id)} className="block py-0.5 hover:bg-soft">
+            <span className="block break-words font-semibold">{findingTitle(finding)}</span>
+            {since ? <span className="block">{since}</span> : null}
+          </Link>
+        );
+      })}
+      {reason ? <span className="block">Your reason: {reason}</span> : null}
+      <Footer
+        ids={decision.state === 'open' ? [] : findings.map(({ id }) => id)}
+        title={findingTitle(findings[0])}
+      >
+        {repository.name}, last seen <DateTime relative value={lastSeen} />
+      </Footer>
+    </li>
+  );
+}
+
 function DecidedClaim({ suggestion: { claim, reasons, title } }: { suggestion: Suggestion }) {
-  const decide = useDecideCoding();
-  const { decision, last_seen_at } = claim;
   return (
     <li className="border-b border-line py-3">
       <span className="block font-semibold">
         <Sentence>{title}</Sentence>
       </span>
-      {decision?.reason ? <span className="block">Your reason: {decision.reason}</span> : null}
-      <span className="flex flex-wrap items-center gap-x-3 text-[13px] text-fg-3">
-        <span>
-          Last seen <DateTime relative value={last_seen_at} />
-        </span>
-        <button
-          type="button"
-          aria-label={`Take this back: ${plainSentence(title)}`}
-          aria-disabled={decide.isPending || undefined}
-          className={`${TEXT_LINK} max-md:min-h-[40px]`}
-          onClick={() => {
-            if (!decide.isPending)
-              decide.mutate({ ids: reasons.map(({ id }) => id), state: 'open' });
-          }}
-        >
-          Take this back
-        </button>
+      {claim.decision?.reason ? (
+        <span className="block">Your reason: {claim.decision.reason}</span>
+      ) : null}
+      <Footer ids={reasons.map(({ id }) => id)} title={plainSentence(title)}>
+        Last seen <DateTime relative value={claim.last_seen_at} />
+      </Footer>
+    </li>
+  );
+}
+
+/** The last line of something that is decided, with the way to take the decision about `ids` back. */
+function Footer({ children, ids, title }: { children: ReactNode; ids: string[]; title: string }) {
+  const decide = useDecideCoding();
+  const onSaved = useOnSaved();
+  const open = { ids, state: 'open' } as const;
+  return (
+    <>
+      <span className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[13px] text-fg-3">
+        <span>{children}</span>
+        {ids.length > 0 ? (
+          <button
+            type="button"
+            aria-label={`Take this back: ${title}`}
+            aria-disabled={decide.isPending || undefined}
+            className={`${TEXT_LINK} max-md:min-h-[40px]`}
+            onClick={() => {
+              if (!decide.isPending) decide.mutate(open, { onSuccess: () => onSaved(open) });
+            }}
+          >
+            Take this back
+          </button>
+        ) : null}
       </span>
       {decide.isError ? (
         <span role="alert" className="block text-[13px] text-err">
           {decide.error.message}
         </span>
       ) : null}
-    </li>
+    </>
+  );
+}
+
+const SAVED = {
+  applied: 'Saved. It is below now, under “You made the change”.',
+  rejected: 'Saved. It is below now, under “Not useful for you”.',
+  open: 'Taken back. It is in the list again.',
+};
+
+/** Stays in view while the list changes, and takes the focus from the button that is gone. */
+function Saved({ decision, onDone }: { decision: CodingDecisionRequest; onDone: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const decide = useDecideCoding();
+  useEffect(() => box.current?.focus({ preventScroll: true }), []);
+  return (
+    <div
+      ref={box}
+      tabIndex={-1}
+      role="status"
+      className="sticky bottom-4 z-20 mt-6 flex w-fit max-w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-[10px] bg-tip px-4 py-2.5 font-semibold text-tip-on shadow-lg focus-visible:!outline-none"
+    >
+      <span>{decide.isError ? decide.error.message : SAVED[decision.state]}</span>
+      {decision.state === 'open' ? null : (
+        <button
+          type="button"
+          className="underline max-md:min-h-[40px]"
+          onClick={() => decide.mutate({ ids: decision.ids, state: 'open' }, { onSuccess: onDone })}
+        >
+          Undo
+        </button>
+      )}
+      <button type="button" className="underline max-md:min-h-[40px]" onClick={onDone}>
+        Close
+      </button>
+    </div>
   );
 }

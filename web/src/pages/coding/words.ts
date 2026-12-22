@@ -167,21 +167,32 @@ export const FINDING_KINDS: ReadonlyArray<{
 ];
 
 /** The finding in one sentence. After the change it tells how things were before. */
+const TITLE_TEXT = 80;
+
+function shortened(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > TITLE_TEXT ? `${line.slice(0, TITLE_TEXT).trimEnd()}…` : line;
+}
+
 export function findingTitle(finding: CodingFinding): string {
-  const { comparison, not_seen_again, repeated, session_count, unmarked_failures, worked_instead } =
-    finding;
+  const { not_seen_again, repeated, session_count, unmarked_failures, worked_instead } = finding;
   if (unmarked_failures) {
     const { failed, unmarked } = unmarked_failures;
-    return `${unmarked} of ${plural(failed, 'failed run')} of ${unmarked_failures.check} ${comparison ? 'had' : 'have'} no error mark`;
+    const all = unmarked === failed ? '' : ` for ${unmarked} of them`;
+    return `${unmarked_failures.check} failed ${plural(failed, 'time')}, and the agent got no error${all}`;
   }
   if (worked_instead) {
     const { failed_command, failed_sessions } = worked_instead;
     return `${failed_command} failed in ${plural(failed_sessions, 'session')}`;
   }
   if (repeated) {
-    const count = repeated.commands?.length ?? 0;
-    const what = count === 0 ? 'request' : count === 1 ? 'long command' : `${count} commands`;
-    return `The same ${what} in ${plural(session_count, 'session')}`;
+    const { commands = [], request = '' } = repeated;
+    const often = plural(session_count, 'session');
+    if (commands.length === 0) {
+      return `You asked for the same in ${often}${request ? `: “${shortened(request)}”` : ''}`;
+    }
+    const what = commands.length === 1 ? 'long command' : `${commands.length} commands`;
+    return `The same ${what} in ${often}: ${shortened(commands.join(', '))}`;
   }
   if (not_seen_again) {
     return `${not_seen_again.command} failed in ${plural(session_count, 'session')}, but not in the last ${not_seen_again.sessions_since} that used it`;
