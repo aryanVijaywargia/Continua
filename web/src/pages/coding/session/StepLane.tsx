@@ -72,7 +72,7 @@ export function StepLane(props: LaneProps) {
     ) : null;
   return (
     <>
-      <ol className="m-0 list-none p-0">
+      <ol className="m-0 list-none p-0 [container-type:inline-size]">
         {foldSteps(steps).map((group) => {
           if (group.kind === 'step') return row(group.step);
           if (showAll) return group.steps.map(row);
@@ -129,8 +129,9 @@ export function StepLane(props: LaneProps) {
   );
 }
 
+// The result of a step has its own line in a narrow lane, which a wide window can have too.
 const ROW =
-  'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-[5px] text-left hover:bg-hover sm:grid-cols-[38px_minmax(0,1fr)_auto] sm:px-5';
+  'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-[5px] text-left hover:bg-hover sm:grid-cols-[38px_minmax(0,1fr)_auto] sm:px-5 [@container(min-width:640px)]:grid-cols-[38px_minmax(0,1fr)_auto_auto]';
 
 const SELECTED_ROW = 'aria-[current]:bg-sel aria-[current]:shadow-[inset_3px_0_0_var(--mark)]';
 
@@ -176,12 +177,14 @@ function StepRow({
       >
         <StartedAt laneStart={lane.startedAt} time={step.started_at} />
         <StepText folder={lane.folder} step={step} subagent={subagent} />
-        <span className="flex items-center gap-3">
+        <span className="col-start-1 row-start-2 min-w-0 justify-self-start sm:col-start-2 [@container(min-width:640px)]:col-start-3 [@container(min-width:640px)]:row-start-1">
           <StepResult step={step} />
+        </span>
+        <span className="col-start-2 row-start-1 flex items-center gap-3 sm:col-start-3 [@container(min-width:640px)]:col-start-4">
           <StepTime laneMs={lane.lengthMs} laneStart={lane.startedAt} step={step} />
         </span>
         {step.check?.verdict === 'failed' && step.check.evidence ? (
-          <span className="col-span-full mt-0.5 truncate font-mono text-[11.5px] text-err group-aria-[current]:text-fg sm:col-start-2">
+          <span className="col-span-full row-start-3 mt-0.5 truncate font-mono text-[11.5px] text-err group-aria-[current]:text-fg sm:col-start-2">
             {step.check.evidence}
           </span>
         ) : null}
@@ -258,7 +261,9 @@ function StepText({
   const inFolder = folder && step.title?.startsWith(`${folder}/`);
   return (
     <span className="flex min-w-0 items-baseline gap-2 font-mono text-xs">
-      <span className="shrink-0 text-fg-3">{step.name}</span>
+      <span className={`truncate text-fg-3 ${step.title ? 'max-w-[60%] shrink-0' : ''}`}>
+        {step.name}
+      </span>
       <span className={`truncate ${subagent ? 'font-sans text-[13px]' : ''} text-fg`}>
         {inFolder ? step.title?.slice(folder.length + 1) : step.title}
       </span>
@@ -280,7 +285,7 @@ function StepResult({ step }: { step: CodingStep }) {
   );
 }
 
-/** How long the step took, and on wide screens where it lies in the time of its lane. */
+/** How long the step took, and in a wide lane where it lies in the time of its lane. */
 function StepTime({
   laneMs,
   laneStart,
@@ -307,7 +312,7 @@ function StepTime({
       </span>
       <span
         aria-hidden="true"
-        className="relative hidden h-[7px] w-[120px] overflow-hidden bg-code 2xl:block"
+        className="relative hidden h-[7px] w-[120px] overflow-hidden bg-code [@container(min-width:780px)]:block"
       >
         <span
           className={`absolute inset-y-0 min-w-[2px] ${tone}`}

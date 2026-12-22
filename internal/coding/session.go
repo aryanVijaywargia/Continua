@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -207,7 +208,11 @@ func (db *DB) addRequests(ctx context.Context, detail *SessionDetail, partOf fun
 	for i := range rows {
 		row, sum := &rows[i], partOf(rows[i].Number)
 		prompt := deref(row.Prompt)
-		shown := shorten(prompt, maxPrompt)
+		shown := prompt
+		if strings.HasPrefix(strings.TrimSpace(prompt), "<") {
+			shown = insideTags(prompt)
+		}
+		shown = shorten(shown, maxPrompt)
 		detail.Requests = append(detail.Requests, Request{
 			ID: publicID(source.ID, row.Number), Number: row.Number, Prompt: shown, PromptCut: shown != prompt,
 			StartedAt: timeOf(row.StartedAt), EndedAt: timeOf(row.EndedAt), Tokens: sum.tokens, Steps: sum.steps,

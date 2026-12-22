@@ -55,31 +55,49 @@ func clean(role agentlog.Role, text string) cleanText {
 // aboutTag is the size from which a text is about more than the tag at its start.
 const aboutTag = 1000
 
-var openingTag = regexp.MustCompile(`^<([A-Za-z][\w:.-]*)(\s[^<>]*)?>`)
+var (
+	openingTag = regexp.MustCompile(`^<([A-Za-z][\w:.-]*)(\s[^<>]*)?>`)
+	// emptyTag is a tag without a text, or a comment.
+	emptyTag = regexp.MustCompile(`(?s)^(<[A-Za-z][\w:.-]*(\s[^<>]*)?/>|<!--.*?-->)`)
+)
+
+// maxTags bounds how deep the text of a prompt can be in its tags.
+const maxTags = 20
 
 // insideTags returns the text in the first tag that has some. Programs that start an agent put
-// their prompt between tags such as `<task>`, and those say nothing in a title. A short text
-// that starts with a tag and does not close it is about the tag, and stays as it is. The end
-// of a long one can be cut.
-func insideTags(text string) string {
-	for {
-		text = strings.TrimSpace(text)
+// their prompt between tags such as `<task>`, and those say nothing in a title. A text that
+// goes on in the line of its first tag is about the tag, and stays as it is. So does a short
+// one that does not close the tag. The end of a long one can be cut.
+func insideTags(prompt string) string {
+	text := strings.TrimSpace(prompt)
+	for depth := range maxTags {
+		if empty := emptyTag.FindString(text); empty != "" {
+			rest := strings.TrimSpace(text[len(empty):])
+			if depth == 0 || rest == "" {
+				return text
+			}
+			text = rest
+			continue
+		}
 		tag := openingTag.FindStringSubmatch(text)
-		if tag == nil {
+		if len(tag) == 0 {
 			return text
 		}
 		inside, after, closed := strings.Cut(text[len(tag[0]):], "</"+tag[1]+">")
+		goesOn := strings.TrimLeft(after, " \t")
+		inside, after = strings.TrimSpace(inside), strings.TrimSpace(after)
 		switch {
-		case !closed && len(inside) < aboutTag:
+		case !closed && len(inside) < aboutTag, goesOn != "" && !strings.ContainsAny(goesOn[:1], "\r\n<"):
 			return text
-		case strings.TrimSpace(inside) != "":
+		case inside != "":
 			text = inside
-		case strings.TrimSpace(after) != "":
+		case after != "":
 			text = after
 		default:
 			return text
 		}
 	}
+	return text
 }
 
 // cleanAnswer is clean for the output of an answer, which is prose.

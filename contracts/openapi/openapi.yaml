@@ -10606,7 +10606,7 @@ components:
         prompt:
           type: string
           description: |
-            The start of the prompt, at most 500 characters. Private text.
+            The start of the prompt without the tags around it, at most 500 characters. Private text.
         prompt_cut:
           type: boolean
           description: True when getCodingRequestText has more

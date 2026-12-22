@@ -5666,7 +5666,7 @@ export interface components {
             id: string;
             /** @description 1 for the first request of the session */
             number: number;
-            /** @description The start of the prompt, at most 500 characters. Private text.
+            /** @description The start of the prompt without the tags around it, at most 500 characters. Private text.
              *      */
             prompt?: string;
             /** @description True when getCodingRequestText has more */

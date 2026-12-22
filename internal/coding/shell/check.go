@@ -8,7 +8,7 @@ import (
 
 // CheckVersion changes when Check can give another answer for the same command. Counts of
 // two versions cannot be compared.
-const CheckVersion = 2
+const CheckVersion = 3
 
 // Verdict is what the output of a check shows.
 type Verdict string
@@ -53,6 +53,9 @@ type tool struct {
 	// passed has text that only a run without a failure prints. A tool that says nothing then
 	// has none.
 	passed *regexp.Regexp
+	// compiles is true for a tool whose errors look like those of a linter, only without the
+	// name of one.
+	compiles bool
 }
 
 func program(names ...string) func(*Command) bool {
@@ -76,6 +79,9 @@ func line(pattern string) *regexp.Regexp { return regexp.MustCompile(`(?m)` + pa
 // goError needs the column, because a line of Go's log package has only the file and the line.
 const goError = `^\S*\.go:\d+:\d+: .+`
 
+// lintMessage ends with the name of its linter. One of Go can end in `(T)`, after no space.
+const lintMessage = `^\S+\.go:\d+:\d+: .+ \(([a-z]\w*|[A-Z]+\d+)\)$`
+
 // Programs also print lines that start with `error: `, so these need what only rustc and cargo
 // add to it.
 const (
@@ -90,12 +96,12 @@ var tools = []tool{
 		failed: lines(`^--- FAIL: .+`, `^FAIL\t.+`, `^FAIL$`, `^\{.*"Action":"fail".*`),
 		passed: line(`^ok  \t.+|^PASS$`),
 	},
-	{name: "go vet", runs: subcommand("go", "vet"), failed: lines(`^(vet: )?` + goError[1:])},
-	{name: "go build", runs: subcommand("go", "build", "install"), failed: lines(goError)},
+	{name: "go vet", runs: subcommand("go", "vet"), failed: lines(`^(vet: )?` + goError[1:]), compiles: true},
+	{name: "go build", runs: subcommand("go", "build", "install"), failed: lines(goError), compiles: true},
 	{
 		name:   "golangci-lint",
 		runs:   program("golangci-lint"),
-		failed: lines(`^\S+\.go:\d+:\d+: .+\(\w+\)$`, `^[1-9]\d* issues:$`),
+		failed: lines(lintMessage, `^[1-9]\d* issues:$`),
 		passed: line(`^0 issues\.$`),
 	},
 	{
@@ -242,10 +248,11 @@ var (
 // failed, or else the last one: after `&&`, the ones before it have passed.
 func (l *Line) Check(result Result) *Check {
 	output := strings.ReplaceAll(colors.ReplaceAllString(result.Output, ""), "\r\n", "\n")
+	linted := linterOutput.MatchString(output) || slices.ContainsFunc(l.Commands, func(c Command) bool { return c.lints() })
 	var last, failed *Check
 	for i := range l.Commands {
 		command := &l.Commands[i]
-		known, text := toolOf(command, l.withoutNumbered(command, output))
+		known, text := toolOf(command, l.withoutNumbered(command, output), linted)
 		if known == nil {
 			continue
 		}
@@ -253,7 +260,7 @@ func (l *Line) Check(result Result) *Check {
 		if l.hidesOutput(command) {
 			continue
 		}
-		if evidence := known.failure(text); evidence != "" {
+		if evidence := known.failure(text, linted); evidence != "" {
 			last.Verdict, last.Evidence = Failed, evidence
 			// The output does not say which of two runs of one tool failed.
 			if failed != nil && failed.Tool == last.Tool {
@@ -275,19 +282,21 @@ func (l *Line) Check(result Result) *Check {
 
 // toolOf returns the check that a command is, and the output without the prefixes of a script.
 // The output says which check a script of the repository runs, such as `make test`.
-func toolOf(command *Command, output string) (known *tool, text string) {
+func toolOf(command *Command, output string, linted bool) (known *tool, text string) {
 	if known := directTool(command); known != nil {
 		return known, output
 	}
 	if !checkScript.MatchString(command.script()) {
 		return nil, ""
 	}
+	// Such a script can run a linter without saying so.
+	linted = linted || !strings.Contains(command.script(), "build")
 	texts := []string{output}
 	if stripped := scriptPrefix.ReplaceAllString(output, ""); stripped != output {
 		texts = append(texts, stripped)
 	}
 	for _, text := range texts {
-		if i := slices.IndexFunc(tools, func(t tool) bool { return t.failure(text) != "" }); i >= 0 {
+		if i := slices.IndexFunc(tools, func(t tool) bool { return t.failure(text, linted) != "" }); i >= 0 {
 			return &tools[i], text
 		}
 	}
@@ -306,14 +315,38 @@ func directTool(command *Command) *tool {
 	return nil
 }
 
-func (t *tool) failure(output string) string {
+var (
+	linter = line(lintMessage)
+	// linterOutput is what golangci-lint prints, also around messages that name no linter.
+	linterOutput = line(lintMessage + `|^[1-9]\d* issues:$`)
+	// goPackage is the line that Go puts above the errors of a package.
+	goPackage = regexp.MustCompile(`^# (command-line-arguments|\S*[./]\S*)( \[.+\])?$`)
+)
+
+// lints is true for a command that can print the messages of a linter.
+func (c *Command) lints() bool {
+	return slices.Contains([]string{"golangci-lint", "revive", "staticcheck"}, c.Program) ||
+		c.script() != "" && strings.Contains(strings.ToLower(strings.Join(c.Args, " ")), "lint")
+}
+
+// failure returns the line that only a failed run prints, or "". linted says that the output
+// can have messages of a linter too, and a filter can have cut their ends.
+func (t *tool) failure(output string, linted bool) string {
 	for _, pattern := range t.failed {
-		if found := pattern.FindString(output); found != "" {
-			first, _, _ := strings.Cut(strings.TrimSpace(found), "\n")
-			return first
+		for _, at := range pattern.FindAllStringIndex(output, -1) {
+			found, _, _ := strings.Cut(strings.TrimSpace(output[at[0]:at[1]]), "\n")
+			if found == "" || t.compiles && (linter.MatchString(found) || linted && !goPackage.MatchString(lastLine(output[:at[0]]))) {
+				continue
+			}
+			return found
 		}
 	}
 	return ""
+}
+
+func lastLine(text string) string {
+	text = strings.TrimSuffix(text, "\n")
+	return text[strings.LastIndexByte(text, '\n')+1:]
 }
 
 // hidesOutput is true when the output can be from something else: the shell did not wait for

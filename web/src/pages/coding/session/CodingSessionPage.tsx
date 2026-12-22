@@ -316,6 +316,10 @@ function SessionHeader({ detail: { session } }: { detail: CodingSessionDetail })
           { label: 'Models', value: session.models.join(', ') },
         ]}
       />
+      <p className="m-0 max-w-prose text-xs text-fg-3">
+        The tokens are those of the answers in the files of this session. The total that{' '}
+        {AGENT_NAMES[session.agent]} shows can be higher.
+      </p>
       {deleting ? (
         <ConfirmDialog
           title="Delete this session from Continua?"

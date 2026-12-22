@@ -2081,7 +2081,7 @@ type CodingRequest struct {
 	// Number 1 for the first request of the session
 	Number int `json:"number"`
 
-	// Prompt The start of the prompt, at most 500 characters. Private text.
+	// Prompt The start of the prompt without the tags around it, at most 500 characters. Private text.
 	Prompt *string `json:"prompt,omitempty"`
 
 	// PromptCut True when getCodingRequestText has more
