@@ -224,15 +224,18 @@ ORDER BY engine_steps.seq
 LIMIT 1;
 
 -- name: ListLastOutcomes :many
--- The last equal calls of the pass that ended, the newest first. The index has them in this
--- order, so the search reads only a few of them.
+-- The equal calls of the pass that ended after a time. An agent can make one call thousands of
+-- times, so this looks at the last 200: the index has them in that order.
 SELECT * FROM engine_steps
-WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
-  AND engine_steps.status IN ('completed', 'replayed', 'failed')
-  AND engine_steps.args_hash = sqlc.arg(args_hash) AND engine_steps.tool IS sqlc.narg(tool)
-  AND engine_steps.step_name IS sqlc.narg(step_name)
-ORDER BY engine_steps.seq DESC
-LIMIT 20;
+WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.ended_at > sqlc.arg(ended_after)
+  AND engine_steps.seq IN (
+      SELECT last.seq FROM engine_steps AS last
+      WHERE last.run_id = sqlc.arg(run_id) AND last.pass_id = sqlc.arg(pass_id)
+        AND last.status IN ('completed', 'replayed', 'failed')
+        AND last.args_hash = sqlc.arg(args_hash) AND last.tool IS sqlc.narg(tool)
+        AND last.step_name IS sqlc.narg(step_name)
+      ORDER BY last.seq DESC
+      LIMIT 200);
 
 -- name: InsertPassCall :exec
 -- Two calls of a pass can wait for the decision on one step, and each keeps it.

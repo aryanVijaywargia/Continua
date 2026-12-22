@@ -484,3 +484,32 @@ func TestHeaderText(t *testing.T) {
 		assert.Equal(t, want, headerText(text))
 	}
 }
+
+// An upstream can be too busy with a call to accept its cancellation. Continua hears of each
+// cancellation at once all the same.
+func TestRemoteThatDoesNotAcceptACancellation(t *testing.T) {
+	f := newFakeContinua(t)
+	busy := make(chan struct{})
+	server := newSessionServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		if m.method == methodToolsCall || m.method == methodCancelled {
+			<-busy
+		}
+		answerJSON(w, m, doneResult)
+	}, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMethodNotAllowed) })
+	s := startShim(t, f, server.URL)
+	s.send(initializeLine)
+	s.next()
+	s.send(initializedLine)
+	const calls = 2
+	for id := 1; id <= calls; id++ {
+		s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"write","arguments":{"n":%d}}}`, id, id))
+	}
+	require.Eventually(t, func() bool { return len(server.received(methodToolsCall)) == calls }, testTimeout, time.Millisecond)
+	for id := 1; id <= calls; id++ {
+		s.send(fmt.Sprintf(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%d}}`, id))
+	}
+	requireSent[completeRequest](t, f, "cancelled", calls)
+	assert.Eventually(t, func() bool { return len(server.received(methodCancelled)) == calls }, testTimeout, time.Millisecond)
+	close(busy)
+	s.end()
+}

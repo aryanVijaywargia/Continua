@@ -445,14 +445,18 @@ func TestACancelledWriteHoldsUpTheOtherSession(t *testing.T) {
 		{"it ended a while ago", []end{{-time.Second, calls.Completion{Result: result, Undelivered: &no}}}, 0, calls.ActionExecute, 0},
 		{"the agent wants both", nil, 0, calls.ActionExecute, 250 * time.Millisecond},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
+		// The sessions of an agent can have a run each, for the traces of their first calls.
+		check := func(t *testing.T, traceOne, traceTwo *calls.TraceContext) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				f := newFixture(t, shortGrace)
 				time.Sleep(time.Second)
 				agent := f.agentLife("agent")
+				agent.unfixed = traceTwo != nil
 				one, two := agent.connect(t), agent.connect(t)
-				call, answer := one.call(`{}`, nil)
+				_, other := two.call(`{"other":1}`, traceTwo)
+				call, answer := one.call(`{}`, traceOne)
+				assert.Equal(t, traceTwo == nil, other.Step.RunID == answer.Step.RunID)
 				require.Equal(t, calls.ActionExecute, answer.Action)
 				time.Sleep(2 * time.Second)
 				begin := time.Now().Add(time.Second)
@@ -464,7 +468,7 @@ func TestACancelledWriteHoldsUpTheOtherSession(t *testing.T) {
 				}
 				time.Sleep(time.Until(begin))
 				synctest.Wait()
-				_, again, err := two.try(`{}`, nil)
+				_, again, err := two.try(`{}`, traceTwo)
 				assert.InDelta(t, tt.wait, time.Since(begin), float64(40*time.Millisecond))
 				if tt.want == "" {
 					require.ErrorIs(t, err, calls.ErrAnswerUnread)
@@ -479,7 +483,9 @@ func TestACancelledWriteHoldsUpTheOtherSession(t *testing.T) {
 				}
 				synctest.Wait()
 			})
-		})
+		}
+		t.Run(tt.name, func(t *testing.T) { check(t, nil, nil) })
+		t.Run(tt.name+", two runs", func(t *testing.T) { check(t, traced(1), traced(2)) })
 	}
 }
 
@@ -511,6 +517,7 @@ func TestACompletionWithoutAnEnd(t *testing.T) {
 
 // The recorded outcome of a write can be an error. It is on its way to the agent as a recorded
 // result is, so the same write of another session waits, and gets it when the agent did not (#802).
+// A shim from before that says nothing about it, and nothing waits for it.
 func TestARecordedErrorHoldsUpTheOtherSession(t *testing.T) {
 	t.Parallel()
 	for _, undelivered := range []bool{false, true} {
@@ -544,6 +551,74 @@ func TestARecordedErrorHoldsUpTheOtherSession(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestARecordedErrorOfAnOldShimHoldsUpNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		first := f.agentLife("first").connect(t)
+		call, answer := first.call(`{}`, nil)
+		refused := "refused"
+		first.end(call, &answer, calls.Completion{Error: &refused})
+		first.die()
+		time.Sleep(time.Second)
+
+		agent := f.agentLife("agent")
+		one, two := agent.connect(t), agent.connect(t)
+		one.old = true
+		_, answer = one.call(`{}`, nil)
+		require.True(t, answer.Recorded)
+		start := time.Now()
+		_, again := two.call(`{}`, nil)
+		assert.Equal(t, calls.ActionExecute, again.Action)
+		assert.Zero(t, time.Since(start))
+	})
+}
+
+// Equal writes that end one after another in another session hold up a write for a moment in all.
+// A slow one that ended just now holds it up also when many equal ones began after it.
+func TestTheWaitAfterEqualWrites(t *testing.T) {
+	t.Parallel()
+	t.Run("one after another", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t, shortGrace)
+			agent := f.agentLife("agent")
+			one, two := agent.connect(t), agent.connect(t)
+			for i := range 25 {
+				call, answer := one.call(`{}`, nil)
+				require.Equal(t, calls.ActionExecute, answer.Action)
+				time.AfterFunc(10*time.Second+time.Duration(i)*240*time.Millisecond, func() {
+					one.end(call, &answer, calls.Completion{Result: json.RawMessage(`1`)})
+				})
+			}
+			time.Sleep(10 * time.Second)
+			start := time.Now()
+			_, answer := two.call(`{}`, nil)
+			assert.Equal(t, calls.ActionExecute, answer.Action)
+			assert.Less(t, time.Since(start), 1300*time.Millisecond)
+			time.Sleep(10 * time.Second)
+		})
+	})
+	t.Run("a slow one before many", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t, shortGrace)
+			agent := f.agentLife("agent")
+			one, two := agent.connect(t), agent.connect(t)
+			slow, answer := one.call(`{}`, nil)
+			for range 30 {
+				two.write(t)
+			}
+			yes := true
+			one.end(slow, &answer, calls.Completion{Result: json.RawMessage(`"slow"`)})
+			time.AfterFunc(100*time.Millisecond, func() { one.end(slow, &answer, calls.Completion{Undelivered: &yes}) })
+			_, again := two.call(`{}`, nil)
+			assert.Equal(t, calls.ActionReplay, again.Action)
+			assert.JSONEq(t, `"slow"`, string(again.Value))
+		})
+	})
 }
 
 // A session knows what became of its own calls, so an agent with one session never waits.
@@ -880,6 +955,8 @@ type sessionMode struct {
 	unfixed, lost bool
 	// cancel lets the agent cancel a write that runs, and make it again in any session.
 	cancel bool
+	// runs gives each session a run of its own, by a trace on all its calls.
+	runs bool
 }
 
 // sessionModel runs programs of equal writes in agents whose sessions end at any moment, and
@@ -920,6 +997,8 @@ type session struct {
 	// held is when the server has the ends of the cancelled calls: until then the shim makes no
 	// other call.
 	held time.Time
+	// trace is nil, or on each call of the session.
+	trace *calls.TraceContext
 }
 
 // flyingCall is a call without an answer for its agent.
@@ -955,6 +1034,7 @@ func TestRandomSessionsRunEachWriteOnce(t *testing.T) {
 		{name: "a session for each call", agents: 1, restarts: 3},
 		{name: "sessions at the same time", agents: 1, restarts: 3, open: 3},
 		{name: "sessions at the same time, and cancels", agents: 1, restarts: 3, open: 3, cancel: true},
+		{name: "sessions at the same time with a run each, and cancels", unfixed: true, agents: 1, open: 3, cancel: true, runs: true},
 		{name: "two agents", agents: 2, restarts: 2, open: 2},
 		{name: "two agents with a session for each call", agents: 2, restarts: 2},
 		{name: "agents that cannot be told apart", agents: 1, restarts: 3, open: 2, parent: true},
@@ -1086,6 +1166,10 @@ func (m *sessionModel) session(a *sessionAgent) *session {
 		return a.sessions[m.random.IntN(len(a.sessions))]
 	}
 	s := &session{connection: a.connect(m.t)}
+	if m.mode.runs {
+		s.otherRuns = m.mode.open
+		s.trace = &calls.TraceContext{Traceparent: "00-" + strings.ReplaceAll(uuid.NewString(), "-", "") + "-00f067aa0ba902b7-01"}
+	}
 	if m.mode.lost {
 		s.lose = func() bool {
 			if m.chance(4) {
@@ -1106,7 +1190,7 @@ func (m *sessionModel) call(a *sessionAgent) {
 		key = "1"
 	}
 	s := m.session(a)
-	var tc *calls.TraceContext
+	tc := s.trace
 	if m.mode.traces && (!a.called || m.chance(3)) {
 		tc = a.trace
 	}

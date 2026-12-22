@@ -46,12 +46,13 @@ type call struct {
 	// settled is closed when continua has the end of the call that came from the upstream.
 	settled chan struct{}
 
-	mu sync.Mutex
-	// delivered is true once the answer goes to the agent: a cancel that comes later changes
-	// nothing.
-	sent, cancelled, delivered bool
-	// step is nil for a call that the journal does not have.
-	step *step
+	mu              sync.Mutex
+	sent, cancelled bool
+	// delivered is true once an outcome that continua has goes to the agent.
+	delivered bool
+	// step is nil for a call that the journal does not have. given is the step whose outcome the
+	// agent gets.
+	step, given *step
 	// answer is the answer that the agent gets, once it is known, and source where it is from.
 	// repeated is true when an equal call was denied before the answer (awaitEqual).
 	answer   []byte
@@ -72,8 +73,8 @@ const (
 )
 
 // cancelSent records that the agent cancelled the call, and returns whether it went
-// upstream. One that did not will not go any more. It returns late for a call whose answer the
-// agent has already.
+// upstream. One that did not will not go any more. It returns late for a call whose outcome goes
+// to the agent already.
 func (c *call) cancelSent() (sent, late bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -85,13 +86,23 @@ func (c *call) cancelSent() (sent, late bool) {
 	return c.sent, false
 }
 
-// deliver reports whether the answer still goes to the agent as the end of the call: the agent
-// did not cancel the call, and is not gone.
-func (c *call) deliver(attached context.Context) bool {
+// deliver reports whether the outcome of the step still goes to the agent as the end of the call:
+// the agent did not cancel the call, and is not gone.
+func (c *call) deliver(attached context.Context, st *step) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.delivered = !c.cancelled && attached.Err() == nil
+	c.delivered, c.given = !c.cancelled && attached.Err() == nil, st
 	return c.delivered
+}
+
+// outcomeGiven returns the step whose outcome goes to the agent as the end of the call, or nil.
+func (c *call) outcomeGiven() *step {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.delivered {
+		return nil
+	}
+	return c.given
 }
 
 // state returns the step of the call, and whether the agent cancelled it.
@@ -125,11 +136,11 @@ func (s *shim) callTool(m *message) {
 		s.agent.write(errorLine(m.id, codeInvalidParams, err.Error()))
 		return
 	}
-	id, meta := string(m.id), m.meta()
+	id, meta, confirms := string(m.id), m.meta(), true
 	c := &call{
 		message: *m, meta: meta, key: key, arrived: time.Now(), settled: make(chan struct{}), ended: make(chan struct{}),
 		request: contract.CallBeginRequest{
-			ExecutorId: s.executorID, PassId: s.passID, JsonrpcId: &id,
+			ExecutorId: s.executorID, PassId: s.passID, JsonrpcId: &id, ConfirmsErrors: &confirms,
 			Kind: contract.CallKindMcp, Server: &s.cfg.Server, Tool: &tool, Args: args, TraceContext: meta.traceContext(),
 		},
 	}
@@ -288,8 +299,14 @@ func (c *call) wasRepeated() bool {
 	return c.repeated
 }
 
+// crossingWait is how long after the answer to a call its cancellation still means that the agent
+// did not take the answer: the two crossed. An MCP client can also send one for a call that ended
+// long ago, when its user stops it.
+const crossingWait = 2 * time.Second
+
 // openCall returns the call with this id that the agent can still cancel, or nil: one in
-// flight, or one whose result goes to continua before the agent gets it.
+// flight, one whose result goes to continua before the agent gets it, or one whose answer went to
+// the agent less than crossingWait ago.
 func (s *shim) openCall(id string) *call {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -328,18 +345,26 @@ func (s *shim) reply(c *call, line []byte, source answerSource) {
 	s.agent.write(line)
 }
 
-// finish ends the wait for the answer of the call.
+// finish ends the wait for the answer of the call. A call that the agent cancelled ends then, and
+// again when its result comes.
 func (s *shim) finish(c *call) {
 	c.finished.Do(func() {
 		s.free(c)
-		s.mu.Lock()
-		if id := idKey(c.id); s.ending[id] == c {
-			delete(s.ending, id)
-		}
-		s.mu.Unlock()
 		close(c.ended)
 		s.answers.done()
 	})
+	forget := func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if id := idKey(c.id); s.ending[id] == c {
+			delete(s.ending, id)
+		}
+	}
+	if c.outcomeGiven() == nil {
+		forget()
+		return
+	}
+	time.AfterFunc(crossingWait, forget)
 }
 
 // decide asks continua what to do with the call, and does it.
@@ -576,7 +601,7 @@ func (s *shim) drop(c *call) {
 // the one of this pass that the agent did not get: a result, or the error of a call that failed.
 func (s *shim) replay(c *call, answer *beginAnswer) {
 	recorded := &step{run: answer.RunId, seq: answer.Seq}
-	if !c.deliver(s.attached) {
+	if !c.deliver(s.attached, recorded) {
 		s.passes.keep(c.begun, recorded)
 		s.giveBack(c.begun, recorded)
 		s.drop(c)
@@ -719,7 +744,7 @@ func (s *shim) answered(c *call, m *message) {
 		}
 		end.Error, end.OutcomeUnknown = &text, &malformed
 	}
-	s.settle(c, s.completion(c, st, end), m.line)
+	s.settle(c, st, s.completion(c, st, end), m.line)
 }
 
 // errorText is the JSON-RPC error of a response as text.
@@ -765,7 +790,7 @@ func (s *shim) failed(m *message, sent bool, cause error) {
 		return
 	}
 	unknown := true
-	s.settle(c, s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown}), answer)
+	s.settle(c, st, s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown}), answer)
 }
 
 // cutOff handles a request that the agent cancelled, and whose request to the upstream ended
@@ -814,7 +839,7 @@ func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) 
 // answer or lost it, since a lost answer is recorded again. When the agent cancelled the call,
 // also while continua got its end, or after the denial of an equal call that came before this
 // end (awaitEqual), the next one gets this end from continua: it waits until continua has it.
-func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool) error, answer []byte) {
+func (s *shim) settle(c *call, st *step, record func(ctx context.Context, undelivered bool) error, answer []byte) {
 	release := s.passes.hold(c.key)
 	c.ends(answer, fromServer)
 	repeated := c.wasRepeated()
@@ -825,7 +850,7 @@ func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool
 		undelivered := repeated || s.undelivered(c)
 		err := record(ctx, undelivered)
 		cancel()
-		changed := !c.deliver(s.attached) && !undelivered
+		changed := !c.deliver(s.attached, st) && !undelivered
 		undelivered = undelivered || changed
 		if undelivered {
 			// The next equal call gets this end from continua.
@@ -922,6 +947,15 @@ func (s *shim) lost(c *call, record func(ctx context.Context, undelivered bool) 
 		again := func(ctx context.Context) error { return record(ctx, true) }
 		s.persist(s.endOf(c), again, again(s.ctx))
 	}()
+}
+
+// crossed handles a call that the agent cancelled while its answer was on the way to it. The agent
+// takes no answer to a call that it cancelled, so the next equal call gets the outcome of the step
+// from continua: it waits until continua knows.
+func (s *shim) crossed(c *call, st *step) {
+	s.lost(c, func(ctx context.Context, _ bool) error {
+		return s.client.cancelled(ctx, st, c.request.ClientCallId)
+	})
 }
 
 // abandon records in the background that the call did not go upstream. A nil step has

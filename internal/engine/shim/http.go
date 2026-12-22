@@ -87,8 +87,10 @@ func newRemote(s *shim, address string, header http.Header) *remote {
 // ended never ends: each request to a remote upstream fails on its own.
 func (r *remote) ended() <-chan struct{} { return nil }
 
-// send posts the message. A request goes on in the background. The shim waits until the
-// upstream accepted any other message, so the messages after it arrive after it.
+// send posts the message. A request goes on in the background, and so does a cancellation: an
+// upstream that is busy with the call may not accept it, and the agent can cancel other calls too.
+// The shim waits until the upstream accepted any other message, so the messages after it arrive
+// after it.
 func (r *remote) send(m *message) (sent bool, err error) {
 	r.mu.Lock()
 	if m.method == methodInitialize {
@@ -110,6 +112,21 @@ func (r *remote) send(m *message) (sent bool, err error) {
 		r.start(m)
 		return true, nil
 	}
+	if m.method == methodCancelled {
+		notice := *m
+		r.requests.add()
+		go func() {
+			defer r.requests.done()
+			r.notify(&notice)
+		}()
+		return true, nil
+	}
+	r.notify(m)
+	return true, nil
+}
+
+// notify posts a message that gets no response.
+func (r *remote) notify(m *message) {
 	ctx, cancel := context.WithTimeout(r.ctx, notifyTimeout)
 	defer cancel()
 	resp, _, err := r.post(ctx, m)
@@ -121,12 +138,11 @@ func (r *remote) send(m *message) (sent bool, err error) {
 	}
 	if err != nil {
 		r.shim.log.printf("the MCP server %s did not accept a message: %v", r.shim.cfg.Server, err)
-		return true, nil
+		return
 	}
 	if m.method == methodInitialized {
 		go r.listen()
 	}
-	return true, nil
 }
 
 // start sends a request and handles its response in the background.

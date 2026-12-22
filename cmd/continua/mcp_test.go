@@ -1418,6 +1418,28 @@ func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
 		assert.Equal(t, "appended one", one.nextRecorded(2))
 		newWrite(t, one, 3, args, path)
 	})
+	// Continua has the result, and the shim wrote it for the agent, when the agent cancels the call:
+	// the agent did not read the result yet, and takes no answer to that call any more.
+	for _, same := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the cancel crosses the result, one session %t", same), func(t *testing.T) {
+			t.Parallel()
+			proxy, one, two, args, path, release := sessions(t)
+			release()
+			require.Eventually(t, func() bool { return proxy.answeredCount(":complete") == 1 }, 30*time.Second, time.Millisecond)
+			time.Sleep(20 * time.Millisecond)
+			one.send(cancelled)
+			next := two
+			if same {
+				next = one
+			}
+			next.call(2, "append_line", args)
+			if same {
+				assert.Equal(t, "appended one", one.nextResult(1, false))
+			}
+			assert.Equal(t, "appended one", next.nextRecorded(2))
+			newWrite(t, next, 3, args, path)
+		})
+	}
 	t.Run("the agent wants two writes", func(t *testing.T) {
 		t.Parallel()
 		_, one, two, args, path, release := sessions(t)

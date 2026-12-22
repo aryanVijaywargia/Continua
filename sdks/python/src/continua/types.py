@@ -2221,6 +2221,10 @@ class CallBeginRequest(BaseModel):
         description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it. Without it the call counts as a write.\nSo does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.\n",
     )
     trace_context: TraceContext | None = None
+    confirms_errors: bool | None = Field(
+        None,
+        description="True when the caller says with completeCall (`undelivered`) whether the agent got a\nrecorded error (`recorded` in the answer), as it does for a recorded result. Until\nthen an equal write of another MCP session of the pass waits. A shim from before\n`recorded` does not say it, and that write would wait for as long as it lives.\n",
+    )
 
 
 class CallAction(Enum):
@@ -3361,7 +3365,7 @@ class CallBeginResponse(BaseModel):
     )
     recorded: bool | None = Field(
         None,
-        description="For `deny`. True when `reason` is the recorded error of the step, which this call\nhas now. It is an outcome, as the result of a `replay` is: the caller says with\ncompleteCall (`undelivered`) whether the agent got it.\n",
+        description="For `deny`. True when `reason` is the recorded error of the step, which this call\nhas now. It is an outcome, as the result of a `replay` is: a caller that sent\n`confirms_errors` says with completeCall (`undelivered`) whether the agent got it.\n",
     )
 
 

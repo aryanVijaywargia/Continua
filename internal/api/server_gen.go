@@ -1364,8 +1364,14 @@ type CallBeginRequest struct {
 
 	// ClientCallId The caller's id for this call, unique in the run. A repeated begin with the same
 	// id makes no new step.
-	ClientCallId string      `json:"client_call_id"`
-	EffectHint   *StepEffect `json:"effect_hint,omitempty"`
+	ClientCallId string `json:"client_call_id"`
+
+	// ConfirmsErrors True when the caller says with completeCall (`undelivered`) whether the agent got a
+	// recorded error (`recorded` in the answer), as it does for a recorded result. Until
+	// then an equal write of another MCP session of the pass waits. A shim from before
+	// `recorded` does not say it, and that write would wait for as long as it lives.
+	ConfirmsErrors *bool       `json:"confirms_errors,omitempty"`
+	EffectHint     *StepEffect `json:"effect_hint,omitempty"`
 
 	// ExecutorId The registered executor that runs the call
 	ExecutorId string `json:"executor_id"`
@@ -1464,8 +1470,8 @@ type CallBeginResponse struct {
 	Reason *string `json:"reason,omitempty"`
 
 	// Recorded For `deny`. True when `reason` is the recorded error of the step, which this call
-	// has now. It is an outcome, as the result of a `replay` is: the caller says with
-	// completeCall (`undelivered`) whether the agent got it.
+	// has now. It is an outcome, as the result of a `replay` is: a caller that sent
+	// `confirms_errors` says with completeCall (`undelivered`) whether the agent got it.
 	Recorded *bool `json:"recorded,omitempty"`
 
 	// Result For `replay`. The recorded result (any valid JSON).

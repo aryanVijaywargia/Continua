@@ -36,8 +36,13 @@ type connection struct {
 	// made counts the calls by run and arguments, and moved the answers that named another run.
 	made  map[string]int64
 	moved int
+	// otherRuns is how many more runs can turn out to have an equal write that the agent
+	// cancelled while a call is on its way.
+	otherRuns int
 	// lose is nil, or reports whether the answer of a begin is lost: then the begin goes again.
 	lose func() bool
+	// old is a shim that does not say whether the agent got a recorded error.
+	old bool
 }
 
 // connect registers e and attaches it.
@@ -61,11 +66,11 @@ func (c *connection) count(args string) string { return c.run.String() + args }
 // try makes a call of github/merge with a trace context, which can be nil.
 func (c *connection) try(args string, tc *calls.TraceContext) (*calls.Call, calls.Answer, error) {
 	call := c.mergeCall(args)
-	call.Trace = tc
+	call.Trace, call.ConfirmsErrors = tc, !c.old
 	if c.pass != "" {
 		call.PassID = c.pass
 	}
-	for range 2 {
+	for range c.otherRuns + 2 {
 		call.Occurrence, call.OccurrenceRunID = c.made[c.count(args)]+1, nil
 		if c.run != uuid.Nil {
 			run := c.run

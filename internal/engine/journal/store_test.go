@@ -500,7 +500,7 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 			steps + "idx_engine_steps_outcome (run_id=? AND pass_id=? AND args_hash=? AND tool=? AND step_name=?)",
 		}},
 		{"ListLastOutcomes :many", []string{
-			steps + "idx_engine_steps_outcome (run_id=? AND pass_id=? AND args_hash=? AND tool=? AND step_name=?)",
+			"SEARCH last USING INDEX idx_engine_steps_outcome (run_id=? AND pass_id=? AND args_hash=? AND tool=? AND step_name=?)",
 		}},
 		{"GetPassCall :one", []string{passCalls + " AND args_hash=?)"}},
 		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},

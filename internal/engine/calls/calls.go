@@ -105,6 +105,9 @@ type Call struct {
 	// EffectHint is the effect that the caller knows, or nil.
 	EffectHint *journal.StepEffect
 	Trace      *TraceContext
+	// ConfirmsErrors is true when the caller says later whether its agent got a recorded error
+	// (Answer.Recorded), as each shim does for a recorded result.
+	ConfirmsErrors bool
 }
 
 func (c *Call) validate() error {
@@ -173,9 +176,6 @@ type Answer struct {
 	// now: it is an outcome, as that of ActionReplay.
 	Recorded bool
 }
-
-// givesOutcome reports whether the call gets the recorded outcome of the step.
-func (a *Answer) givesOutcome() bool { return a.Action == ActionReplay || a.Recorded }
 
 // IdempotencyKey is the key that the caller sends upstream with a call. It is the same
 // each time that the step runs.
@@ -374,7 +374,7 @@ func begin(
 			b.lost, b.arrived = lost, arrived
 			answer, err = b.answer(ctx)
 			// A begin that comes again, maybe late, tells nothing new about what the agent has.
-			if err != nil || b.again || !answer.givesOutcome() || !b.tellsRead(&answer.Step) {
+			if err != nil || b.again || !b.tellsRead(&answer) {
 				return err
 			}
 			return tx.KeepUnreadAnswer(ctx, &answer.Step, c.ClientCallID)

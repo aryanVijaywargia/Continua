@@ -7,6 +7,8 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1522,4 +1524,48 @@ func TestTheWaitOfAHeldWriteNamesTheReplay(t *testing.T) {
 	assert.Contains(t, held, replay.String())
 	own := uuid.New()
 	assert.NotContains(t, waitReason(&contract.Gate{Kind: contract.GateKindApproval, RunId: own, OriginRunId: own}), "replay")
+}
+
+// The shim forgets each call after its end: also one that the agent cancelled and whose result
+// came later, and one whose answer the agent can still have refused with a cancellation.
+func TestTheShimForgetsItsCalls(t *testing.T) {
+	f := newFakeContinua(t)
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		if m.method == methodToolsCall {
+			time.Sleep(50 * time.Millisecond)
+		}
+		answerJSON(w, m, doneResult)
+	}, nil)
+	stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	require.NoError(t, err)
+	defer func() { _ = stderr.Close() }()
+	outRead, outWrite := io.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, outRead) }()
+	cfg := &Config{Server: "toy", URL: server.URL, Header: http.Header{}, Continua: Continua{Endpoint: f.URL}, Stderr: stderr}
+	executor, passID, err := newExecutor(cfg)
+	require.NoError(t, err)
+	s := newShim(cfg, newLogger(stderr, ""), executor, passID)
+	s.upstream = newRemote(s, server.URL, cfg.Header)
+	output := newAgentOutput(outWrite, s.detach)
+	s.agent = output
+	go output.run()
+	s.startLink()
+	defer s.linked.Wait()
+	defer s.stop()
+
+	s.fromAgent([]byte(initializeLine + "\n"))
+	require.Eventually(t, func() bool { return len(server.received(methodInitialize)) == 1 }, testTimeout, time.Millisecond)
+	for id := 1; id <= 20; id++ {
+		s.fromAgent(fmt.Appendf(nil, `{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"write","arguments":{"n":%d}}}`+"\n", id, id))
+	}
+	require.Eventually(t, func() bool { return len(server.received(methodToolsCall)) == 20 }, testTimeout, time.Millisecond)
+	for id := 1; id <= 10; id++ {
+		s.fromAgent(fmt.Appendf(nil, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%d}}`+"\n", id))
+	}
+	require.Eventually(t, func() bool { return len(f.sent("complete")) >= 20 }, testTimeout, time.Millisecond)
+	assert.Eventually(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.inFlight)+len(s.ending)+len(s.unanswered) == 0
+	}, crossingWait+testTimeout, time.Millisecond)
 }

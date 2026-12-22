@@ -180,6 +180,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listOpenWritesStmt, err = db.PrepareContext(ctx, listOpenWrites); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOpenWrites: %w", err)
 	}
+	if q.listPassRunsStmt, err = db.PrepareContext(ctx, listPassRuns); err != nil {
+		return nil, fmt.Errorf("error preparing query ListPassRuns: %w", err)
+	}
 	if q.listReplayCandidatesStmt, err = db.PrepareContext(ctx, listReplayCandidates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListReplayCandidates: %w", err)
 	}
@@ -526,6 +529,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listOpenWritesStmt: %w", cerr)
 		}
 	}
+	if q.listPassRunsStmt != nil {
+		if cerr := q.listPassRunsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listPassRunsStmt: %w", cerr)
+		}
+	}
 	if q.listReplayCandidatesStmt != nil {
 		if cerr := q.listReplayCandidatesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listReplayCandidatesStmt: %w", cerr)
@@ -752,6 +760,7 @@ type Queries struct {
 	listGatesStmt                  *sql.Stmt
 	listLastOutcomesStmt           *sql.Stmt
 	listOpenWritesStmt             *sql.Stmt
+	listPassRunsStmt               *sql.Stmt
 	listReplayCandidatesStmt       *sql.Stmt
 	listRunGatesStmt               *sql.Stmt
 	listRunStepsStmt               *sql.Stmt
@@ -837,6 +846,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listGatesStmt:                  q.listGatesStmt,
 		listLastOutcomesStmt:           q.listLastOutcomesStmt,
 		listOpenWritesStmt:             q.listOpenWritesStmt,
+		listPassRunsStmt:               q.listPassRunsStmt,
 		listReplayCandidatesStmt:       q.listReplayCandidatesStmt,
 		listRunGatesStmt:               q.listRunGatesStmt,
 		listRunStepsStmt:               q.listRunStepsStmt,

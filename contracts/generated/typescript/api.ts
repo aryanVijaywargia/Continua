@@ -4651,6 +4651,12 @@ export interface components {
              *      */
             effect_hint?: components["schemas"]["StepEffect"];
             trace_context?: components["schemas"]["TraceContext"];
+            /** @description True when the caller says with completeCall (`undelivered`) whether the agent got a
+             *     recorded error (`recorded` in the answer), as it does for a recorded result. Until
+             *     then an equal write of another MCP session of the pass waits. A shim from before
+             *     `recorded` does not say it, and that write would wait for as long as it lives.
+             *      */
+            confirms_errors?: boolean;
         };
         /** @enum {string} */
         CallAction: "execute" | "replay" | "wait" | "deny";
@@ -4701,8 +4707,8 @@ export interface components {
              *      */
             reason?: string;
             /** @description For `deny`. True when `reason` is the recorded error of the step, which this call
-             *     has now. It is an outcome, as the result of a `replay` is: the caller says with
-             *     completeCall (`undelivered`) whether the agent got it.
+             *     has now. It is an outcome, as the result of a `replay` is: a caller that sent
+             *     `confirms_errors` says with completeCall (`undelivered`) whether the agent got it.
              *      */
             recorded?: boolean;
         };

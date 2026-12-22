@@ -486,6 +486,9 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 	if err != nil {
 		return Answer{}, false, err
 	}
+	if err := b.openInOtherRuns(ctx); err != nil {
+		return Answer{}, false, err
+	}
 	for i := range open {
 		st := &open[i]
 		switch {
@@ -508,7 +511,7 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 		if a, found, err := b.unread(ctx); found || err != nil {
 			return a, found, err
 		}
-		if err := b.justEnded(ctx); err != nil {
+		if err := b.justEnded(ctx, b.lookup); err != nil {
 			return Answer{}, false, err
 		}
 		return Answer{}, false, b.leaving()
@@ -545,9 +548,14 @@ func (b *beginning) cancelled(ctx context.Context, st *journal.Step) (bool, erro
 // justEnded holds up a write while an equal one of another session of the pass ended less than
 // leaveWait ago. The agent can have cancelled that one before it got the result: then its session
 // says so now, and the call gets the result (owed). A write that began after this call is
-// another one, so the wait has an end.
-func (b *beginning) justEnded(ctx context.Context) error {
-	last, err := b.tx.LastOutcomes(ctx, b.lookup)
+// another one. After unreadWait the call waits for no further one. The lookup is the call in its
+// run, or in another run of the pass.
+func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) error {
+	now := b.tx.Now()
+	if now.Sub(b.arrived) >= unreadWait {
+		return nil
+	}
+	last, err := b.tx.LastOutcomes(ctx, lookup, now.Add(-leaveWait))
 	if err != nil {
 		return err
 	}
@@ -557,18 +565,71 @@ func (b *beginning) justEnded(ctx context.Context) error {
 			st.Effect != journal.StepEffectWrite || st.StartedAt.After(b.arrived) {
 			continue
 		}
-		if until := st.EndedAt.Add(leaveWait); b.tx.Now().Before(until) {
+		if until := st.EndedAt.Add(leaveWait); now.Before(until) {
 			return endedError{until: until}
 		}
 	}
 	return nil
 }
 
-// tellsRead reports whether the caller of the write says later if its agent got the recorded
-// outcome of the step. A shim does, with a completion of the step (Completion.Undelivered). An SDK
-// program has no second session, so nothing waits for it.
-func (b *beginning) tellsRead(st *journal.Step) bool {
-	return b.call.StepName == nil && st.Effect == journal.StepEffectWrite
+// openInOtherRuns looks for equal writes of the sessions of the pass that are in another run:
+// each session can have its own, for the trace of its first call. Once the agent cancelled such a
+// write, the call joins its run (resolveRun rule 3). But the word of that can be on its way, so the
+// call waits as it does for a write of its own run: for one that runs (live), that just ended, or
+// whose recorded outcome is on its way to the agent.
+func (b *beginning) openInOtherRuns(ctx context.Context) error {
+	if b.call.StepName != nil {
+		return nil
+	}
+	runs, err := b.tx.PassRuns(ctx, b.run.ProjectID, b.call.PassID)
+	if err != nil {
+		return err
+	}
+	for _, runID := range runs {
+		if runID == b.run.ID {
+			continue
+		}
+		lookup := *b.lookup
+		lookup.RunID = runID
+		open, err := b.tx.OpenWrites(ctx, &lookup)
+		if err != nil {
+			return err
+		}
+		for i := range open {
+			st := &open[i]
+			if b.sameCall(st) && st.Status == journal.StepStatusRunning && equal(st.PassID, &b.call.PassID) &&
+				st.ExecutorID != nil && *st.ExecutorID != b.call.ExecutorID {
+				b.live = append(b.live, *st.ExecutorID)
+			}
+		}
+		unread, err := b.tx.UnreadSteps(ctx, runID, b.call.PassID)
+		if err != nil {
+			return err
+		}
+		for i := range unread {
+			st := &unread[i]
+			if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) {
+				continue
+			}
+			if gone, err := b.gone(*st.ExecutorID); err != nil {
+				return err
+			} else if !gone || !b.lost {
+				return unreadError{executorID: *st.ExecutorID}
+			}
+		}
+		if err := b.justEnded(ctx, &lookup); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tellsRead reports whether the answer is the recorded outcome of a write, and the caller says
+// later if its agent got it. A shim does, with a completion of the step (Completion.Undelivered).
+// An SDK program has no second session, so nothing waits for it.
+func (b *beginning) tellsRead(a *Answer) bool {
+	given := a.Action == ActionReplay || a.Recorded && b.call.ConfirmsErrors
+	return given && b.call.StepName == nil && a.Step.Effect == journal.StepEffectWrite
 }
 
 // unread holds up a write while an equal call of another session of the pass has a recorded

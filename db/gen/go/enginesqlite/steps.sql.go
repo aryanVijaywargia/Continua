@@ -981,27 +981,32 @@ func (q *Queries) InsertWithdrawnCall(ctx context.Context, arg InsertWithdrawnCa
 
 const listLastOutcomes = `-- name: ListLastOutcomes :many
 SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
-WHERE engine_steps.run_id = ?1 AND engine_steps.pass_id = ?2
-  AND engine_steps.status IN ('completed', 'replayed', 'failed')
-  AND engine_steps.args_hash = ?3 AND engine_steps.tool IS ?4
-  AND engine_steps.step_name IS ?5
-ORDER BY engine_steps.seq DESC
-LIMIT 20
+WHERE engine_steps.run_id = ?1 AND engine_steps.ended_at > ?2
+  AND engine_steps.seq IN (
+      SELECT last.seq FROM engine_steps AS last
+      WHERE last.run_id = ?1 AND last.pass_id = ?3
+        AND last.status IN ('completed', 'replayed', 'failed')
+        AND last.args_hash = ?4 AND last.tool IS ?5
+        AND last.step_name IS ?6
+      ORDER BY last.seq DESC
+      LIMIT 200)
 `
 
 type ListLastOutcomesParams struct {
-	RunID    uuid.UUID
-	PassID   *string
-	ArgsHash *string
-	Tool     *string
-	StepName *string
+	RunID      uuid.UUID
+	EndedAfter *int64
+	PassID     *string
+	ArgsHash   *string
+	Tool       *string
+	StepName   *string
 }
 
-// The last equal calls of the pass that ended, the newest first. The index has them in this
-// order, so the search reads only a few of them.
+// The equal calls of the pass that ended after a time. An agent can make one call thousands of
+// times, so this looks at the last 200: the index has them in that order.
 func (q *Queries) ListLastOutcomes(ctx context.Context, arg ListLastOutcomesParams) ([]EngineStep, error) {
 	rows, err := q.query(ctx, q.listLastOutcomesStmt, listLastOutcomes,
 		arg.RunID,
+		arg.EndedAfter,
 		arg.PassID,
 		arg.ArgsHash,
 		arg.Tool,
