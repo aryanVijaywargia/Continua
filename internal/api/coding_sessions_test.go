@@ -40,7 +40,7 @@ func storeCodingSession(t *testing.T, section *coding.Service, id string) {
 			{Seq: 1, Request: 1, SourceID: "a" + id, Kind: agentlog.Answer, Name: "model", Message: "a" + id, Start: at, End: at.Add(time.Second), Tokens: agentlog.Tokens{Output: 7}},
 			{Seq: 2, Request: 1, SourceID: "c" + id, Kind: agentlog.Tool, Name: "Bash", Message: "a" + id, Command: true, Mark: agentlog.OK, Start: at.Add(time.Second), End: at.Add(3 * time.Second)},
 		},
-		Commands: []agentlog.Command{{Seq: 2, Text: "go test ./...", Program: "go", Subcommand: "test", CheckTool: "go test", CheckVerdict: "failed", Evidence: "--- FAIL: TestCart"}},
+		Commands: []agentlog.Command{{Seq: 2, Text: "go test ./...", CheckTool: "go test", CheckVerdict: "failed", Evidence: "--- FAIL: TestCart"}},
 		Texts: []agentlog.Text{
 			{Role: agentlog.Prompt, N: 1, At: at, Text: "Fix the <cart>"},
 			{Role: agentlog.Input, N: 2, At: at, Text: "go test ./..."},

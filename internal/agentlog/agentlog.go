@@ -35,16 +35,34 @@ type Subagent struct {
 	StartedBy string
 }
 
+// Reader turns the lines of one history file into batches.
+type Reader interface {
+	// Line reads one complete line.
+	Line(line []byte)
+	// Batch returns what the lines since the last call say, and what a new Reader needs to
+	// go on after them. That state has no private text.
+	Batch() (batch *Batch, state string, err error)
+}
+
+// Stored has what earlier batches of the same file left in the store. A Reader that goes on
+// in the middle of a file asks it for a step whose first line it did not see.
+type Stored interface {
+	// Step returns nil when there is no step with this SourceID. command is the text of a
+	// shell command, as far as it is stored.
+	Step(sourceID string) (step *Step, command string, err error)
+	HasRequest(recordID string) (bool, error)
+}
+
 // Batch is what a reader found in one part of a file. A request or a step that a later
 // batch changes comes again, whole, with the same number.
 type Batch struct {
 	Requests []Request
-	// DroppedRequest is the number of a request that was none after all, or 0. The next
-	// request takes the number.
-	DroppedRequest int
-	Steps          []Step
-	Commands       []Command
-	Texts          []Text
+	// Dropped has the numbers of requests of earlier batches that were none after all, the
+	// last one first. The next requests take the numbers.
+	Dropped  []int
+	Steps    []Step
+	Commands []Command
+	Texts    []Text
 	// Listed has the skills and MCP servers that the agent could use.
 	Listed []Extension
 
@@ -77,7 +95,8 @@ type Request struct {
 	// Answer is the Message of the first answer, or "" without one.
 	Answer string
 	Start  time.Time
-	// End is the end of the last step, or Start without one.
+	// End is the end of the last step so far, or Start without one. A step that ends after
+	// the next request started moves it later.
 	End time.Time
 	// FirstSeq is the Seq of the first step, or 0.
 	FirstSeq int64
@@ -135,29 +154,24 @@ type Step struct {
 	Skill string
 }
 
-// Command says what a shell command did. The first four texts and Evidence are private.
+// Command says what a shell command did. Text and Evidence are private.
 type Command struct {
 	// Seq is that of its step.
 	Seq  int64
 	Text string
-	// Program does the work, such as go, and Subcommand is what it was told to do, such as
-	// test. Normalized is the text with equal words for paths, numbers and hashes. All three
-	// are "" for a text that is no valid shell.
-	Program, Subcommand, Normalized string
+	// ReadsOnly is true for a command that changes nothing, such as ls.
+	ReadsOnly bool
 	// ExitCode is nil when the log does not say.
-	ExitCode *int64
+	ExitCode *int
 	// ErrorClass says why the command failed, or is "".
 	ErrorClass string
 	// CheckTool is the test runner, compiler, linter or type checker that ran, or "", and
 	// CheckVerdict is what the output shows, as in the contract. Evidence is the line that
-	// shows a failure. With FeedsPipe the shell returned the result of the next command in
-	// the pipe.
+	// shows a failure. With FeedsPipe the shell returns the result of the next command in the
+	// pipe, not that of the check. CheckVersion is that of the code which found all this.
 	CheckTool, CheckVerdict, Evidence string
 	FeedsPipe                         bool
-	// ReadsOnly is true for a command that changes nothing.
-	ReadsOnly bool
-	// CheckVersion is the version of the rules that found the check.
-	CheckVersion int
+	CheckVersion                      int
 }
 
 // ExtensionKind is the kind of an Extension, as in the contract.
@@ -224,4 +238,33 @@ type Unknown struct {
 	// Version is the agent's version that had it first.
 	Version string
 	Count   int64
+}
+
+// File is a history file on this machine.
+type File struct {
+	Source Source
+	// Path is private text: it must not be stored.
+	Path    string
+	Size    int64
+	ModTime time.Time
+}
+
+// History finds and reads the history files of one agent.
+type History interface {
+	Agent() Agent
+	// Folder is where the history is. It need not exist.
+	Folder() string
+	// Files lists the files. With all false it looks only for new files and at those that
+	// changed in the last day, and has the others as they were at the call before. It is safe
+	// for use by several goroutines. The files that it returns with an error are good: the
+	// error says what else could not be read.
+	Files(all bool) ([]File, error)
+	// Checked reports whether the reader was compared with real files of this version of the
+	// agent.
+	Checked(version string) bool
+	// ReaderVersion changes when a Reader finds something else in the same file.
+	ReaderVersion() int
+	// NewReader returns a Reader that goes on after the batch with this state. For the start
+	// of a file the state is "" and stored is nil.
+	NewReader(source *Source, state string, stored Stored) (Reader, error)
 }

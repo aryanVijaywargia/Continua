@@ -1,0 +1,57 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/agentlog/samplekit"
+	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/config"
+)
+
+// runCodingDemo writes made-up session histories to a temporary folder and reads them as the
+// server reads real ones. It gives no consent, so the server still reads nothing.
+func runCodingDemo(ctx context.Context, out io.Writer) (err error) {
+	if err := applyLogLevel(slog.LevelWarn); err != nil {
+		return err
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	path := cfg.Database.CodingFile()
+	if path == "" {
+		return errors.New("the coding agents section needs SQLite: unset DATABASE_URL")
+	}
+	dir, err := os.MkdirTemp("", "continua-demo-")
+	if err != nil {
+		return fmt.Errorf("make a folder for the sample sessions: %w", err)
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	if _, err := samplekit.Write(dir, samplekit.Options{End: time.Now()}); err != nil {
+		return err
+	}
+
+	db, err := coding.Open(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	progress, err := db.ReadOnce(ctx, claudecode.NewHistory(filepath.Join(dir, "claude", "projects")))
+	if err != nil {
+		return err
+	}
+	if progress.FilesFailed != 0 {
+		return fmt.Errorf("%d of %d sample files could not be read", progress.FilesFailed, progress.FilesTotal)
+	}
+	fmt.Fprintf(out, "Read %d files with made-up sessions into %s.\n", progress.FilesDone, path)
+	fmt.Fprintf(out, "Restart the server (`continua`) and open %s/agents\n", serverURL(cfg.Server.Host, cfg.Server.Port))
+	return nil
+}

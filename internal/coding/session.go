@@ -64,15 +64,15 @@ type SessionDetail struct {
 	ProblemTotal int
 }
 
-// part is what the steps of one request or of one subagent add up to.
-type part struct {
+// sum is what the steps of one request or of one subagent add up to.
+type sum struct {
 	steps, bySubagents int64
 	tokens             agentlog.Tokens
 	first, last        int64
 	notable            []notableStep
 }
 
-func (p *part) add(row *codingsqlite.SumStepsRow, bySubagent bool) {
+func (p *sum) add(row *codingsqlite.SumStepsRow, bySubagent bool) {
 	p.tokens.Input += row.InputTokens
 	p.tokens.CacheWrite += row.CacheWriteTokens
 	p.tokens.CacheRead += row.CacheReadTokens
@@ -88,7 +88,7 @@ func (p *part) add(row *codingsqlite.SumStepsRow, bySubagent bool) {
 	p.last = max(p.last, row.LastAt)
 }
 
-func (p *part) facts() []Fact {
+func (p *sum) facts() []Fact {
 	slices.SortStableFunc(p.notable, func(a, b notableStep) int { return a.start.Compare(b.start) })
 	return factsOf(p.notable, p.tokens.Output, p.bySubagents)
 }
@@ -135,10 +135,10 @@ func (db *DB) addParts(ctx context.Context, detail *SessionDetail) error {
 	}
 
 	tree := newTree(rows, starts)
-	requests, subagents := map[int64]*part{}, map[int64]*part{}
-	partOf := func(parts map[int64]*part, id int64) *part {
+	requests, subagents := map[int64]*sum{}, map[int64]*sum{}
+	partOf := func(parts map[int64]*sum, id int64) *sum {
 		if parts[id] == nil {
-			parts[id] = &part{}
+			parts[id] = &sum{}
 		}
 		return parts[id]
 	}
@@ -174,14 +174,14 @@ func (db *DB) addParts(ctx context.Context, detail *SessionDetail) error {
 		detail.Subagents = append(detail.Subagents, subagentOf(&rows[i], tree.starts[rows[i].ID], partOf(subagents, rows[i].ID), detail.Session.ID, tree))
 	}
 	slices.SortStableFunc(detail.Subagents, func(a, b Subagent) int { return a.StartedAt.Compare(b.StartedAt) })
-	return db.addRequests(ctx, detail, func(number int64) *part { return partOf(requests, number) })
+	return db.addRequests(ctx, detail, func(number int64) *sum { return partOf(requests, number) })
 }
 
-func subagentOf(row *codingsqlite.ListSubagentRowsRow, start *codingsqlite.ListSubagentStartsRow, sum *part, session string, tree *subagentTree) Subagent {
+func subagentOf(row *codingsqlite.ListSubagentRowsRow, start *codingsqlite.ListSubagentStartsRow, all *sum, session string, tree *subagentTree) Subagent {
 	subagent := Subagent{
 		ID: row.SubagentID, Name: deref(row.SubagentName), Task: deref(row.Task), Model: row.Model,
-		StartedAt: timeOf(sum.first), Length: microseconds(sum.last - sum.first), Tokens: sum.tokens, Steps: sum.steps,
-		Facts: sum.facts(),
+		StartedAt: timeOf(all.first), Length: microseconds(all.last - all.first), Tokens: all.tokens, Steps: all.steps,
+		Facts: all.facts(),
 	}
 	if start != nil {
 		subagent.ParentStep = &StepRef{
@@ -192,7 +192,7 @@ func subagentOf(row *codingsqlite.ListSubagentRowsRow, start *codingsqlite.ListS
 	return subagent
 }
 
-func (db *DB) addRequests(ctx context.Context, detail *SessionDetail, partOf func(int64) *part) error {
+func (db *DB) addRequests(ctx context.Context, detail *SessionDetail, partOf func(int64) *sum) error {
 	source, err := db.q.GetSourceID(ctx, codingsqlite.GetSourceIDParams{Session: detail.Session.ID})
 	if isNoRows(err) {
 		return nil // Only the subagents are left.

@@ -18,10 +18,7 @@ import (
 // sh is what a reader makes of a command and its output.
 func sh(text, output string, mark agentlog.Mark) *agentlog.Command {
 	line := shell.Parse(text)
-	command := &agentlog.Command{Text: text, Normalized: line.Normalized(), ReadsOnly: line.ReadsOnly(), CheckVersion: shell.CheckVersion}
-	if program := line.Main(); program != nil {
-		command.Program, command.Subcommand = program.Program, program.Subcommand
-	}
+	command := &agentlog.Command{Text: text, ReadsOnly: line.ReadsOnly(), CheckVersion: shell.CheckVersion}
 	result := shell.Result{Output: output, Marked: mark == agentlog.Failed}
 	command.ErrorClass = string(line.ErrorClass(result))
 	if check := line.Check(result); check != nil {
@@ -228,7 +225,7 @@ func TestFindings_OneDayIsNoFinding(t *testing.T) {
 	assert.Empty(t, findingsOf(t, db, FindingWorkedInstead))
 }
 
-func work(daysAgo int, prompt string, commands ...string) *history {
+func doing(daysAgo int, prompt string, commands ...string) *history {
 	h := day(daysAgo, prompt)
 	for _, command := range commands {
 		h.sh(command, "done", agentlog.OK)
@@ -239,9 +236,9 @@ func work(daysAgo int, prompt string, commands ...string) *history {
 func TestFindings_RepeatedChain(t *testing.T) {
 	db := openTestDB(t)
 	storeAll(t, db,
-		work(9, "a", "docker compose up -d", "ls", "make migrate", "make migrate", "make seed", "make serve", "touch a.txt"),
-		work(8, "b", "docker compose up -d", "cat README.md", "make migrate", "git status", "make seed", "make serve", "mkdir b"),
-		work(7, "c", "docker compose up -d", "make migrate", "make seed", "make serve"),
+		doing(9, "a", "docker compose up -d", "ls", "make migrate", "make migrate", "make seed", "make serve", "touch a.txt"),
+		doing(8, "b", "docker compose up -d", "cat README.md", "make migrate", "git status", "make seed", "make serve", "mkdir b"),
+		doing(7, "c", "docker compose up -d", "make migrate", "make seed", "make serve"),
 	)
 	f := theFinding(t, db, FindingRepeated)
 	assert.Equal(t, &Repeated{
@@ -256,7 +253,7 @@ func TestFindings_RepeatedLongCommand(t *testing.T) {
 	long := func(tag int) string {
 		return fmt.Sprintf("docker build --build-arg VERSION=%d --platform linux/amd64 --tag shop:latest --push .", tag)
 	}
-	storeAll(t, db, work(9, "a", long(1)), work(8, "b", long(2)), work(7, "c", long(3)))
+	storeAll(t, db, doing(9, "a", long(1)), doing(8, "b", long(2)), doing(7, "c", long(3)))
 	f := theFinding(t, db, FindingRepeated)
 	require.Len(t, f.Repeated.Commands, 1)
 	assert.Contains(t, f.Repeated.Commands[0], "docker build")
@@ -286,7 +283,7 @@ func TestFindings_NotSeenAgain(t *testing.T) {
 	}
 	later := func(count int) (histories []*history) {
 		for i := range count {
-			histories = append(histories, work(30-i, "y", "pnpm run test:web"))
+			histories = append(histories, doing(30-i, "y", "pnpm run test:web"))
 		}
 		return histories
 	}
@@ -417,9 +414,9 @@ func TestDraft(t *testing.T) {
 	const key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-AA"
 	db := openTestDB(t)
 	storeAll(t, db,
-		work(9, "Deploy with "+key, "export KEY="+key+" && make migrate", "make seed", "curl -H 'x-api-key: "+key+"' localhost"),
-		work(8, "Deploy with "+key, "export KEY="+key+" && make migrate", "make seed", "curl -H 'x-api-key: "+key+"' localhost"),
-		work(7, "Deploy with "+key+"\nand look at it", "export KEY="+key+" && make migrate", "make seed", "curl -H 'x-api-key: "+key+"' localhost"))
+		doing(9, "Deploy with "+key, "export KEY="+key+" && make migrate", "make seed", "curl -H 'x-api-key: "+key+"' localhost"),
+		doing(8, "Deploy with "+key, "export KEY="+key+" && make migrate", "make seed", "curl -H 'x-api-key: "+key+"' localhost"),
+		doing(7, "Deploy with "+key+"\nand look at it", "export KEY="+key+" && make migrate", "make seed", "curl -H 'x-api-key: "+key+"' localhost"))
 	f := theFinding(t, db, FindingRepeated)
 
 	skill, err := db.Draft(ctx, f.ID, SkillDraft)

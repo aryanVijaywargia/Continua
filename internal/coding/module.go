@@ -1,0 +1,26 @@
+package coding
+
+import (
+	"log/slog"
+
+	"go.uber.org/fx"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/config"
+)
+
+// Module provides the section of a server that keeps its data in SQLite, and runs it.
+var Module = fx.Module("coding", fx.Provide(newModuleService), fx.Invoke(func(*Service) {}))
+
+func newModuleService(lc fx.Lifecycle, cfg *config.Config) *Service {
+	var histories []agentlog.History
+	if folder, err := claudecode.DefaultFolder(); err != nil {
+		slog.Warn("coding_no_history", "err", err) // The rest of the server works without a home folder.
+	} else {
+		histories = append(histories, claudecode.NewHistory(folder))
+	}
+	s := NewService(cfg.Database.CodingFile(), histories...)
+	lc.Append(fx.StartStopHook(s.Start, s.Close))
+	return s
+}

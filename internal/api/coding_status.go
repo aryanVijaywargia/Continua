@@ -160,11 +160,9 @@ func (s *Server) codingStatus(ctx context.Context) (*CodingStatus, error) {
 	default:
 		status.Settings, status.StoredBytes = codingSettings(stored.Settings), &stored.Bytes
 		progress, runs := s.coding.Progress()
-		if runs {
-			status.Import = &CodingImport{
-				FilesTotal: progress.FilesTotal, FilesDone: progress.FilesDone, Sessions: stored.Sessions,
-				StartedAt: present(progress.StartedAt), FinishedAt: present(progress.FinishedAt),
-			}
+		status.Import = &CodingImport{
+			FilesTotal: progress.FilesTotal, FilesDone: progress.FilesDone, Sessions: stored.Sessions,
+			StartedAt: present(progress.StartedAt), FinishedAt: present(progress.FinishedAt),
 		}
 		// Sample sessions can be there without a consent.
 		if len(stored.Consents) > 0 || stored.Sessions > 0 {
@@ -182,17 +180,13 @@ func (s *Server) codingStatus(ctx context.Context) (*CodingStatus, error) {
 	return status, nil
 }
 
-// codingAgentSource counts the history files. A folder that is not there, or that Continua may
-// not list, is not found.
+// codingAgentSource counts the history files that Continua can list.
 func codingAgentSource(history agentlog.History, consented bool) CodingAgentSource {
 	source := CodingAgentSource{
 		Agent: CodingAgentId(history.Agent()), Consented: consented, Folder: present(homePath(history.Folder())),
 		DeletesAfterDays: present(codingDeletesAfterDays[history.Agent()]),
 	}
-	files, err := history.Files(false)
-	if err != nil {
-		return source
-	}
+	files, _ := history.Files(false) // What cannot be listed is not found.
 	source.Found, source.Files = len(files) > 0, len(files)
 	for i := range files {
 		source.Bytes += files[i].Size

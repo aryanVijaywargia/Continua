@@ -13,6 +13,8 @@ import (
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/ai/redact"
+	"github.com/continua-ai/continua/internal/coding/shell"
 )
 
 // ErrMoved reports that another process has read the history file further meanwhile.
@@ -45,11 +47,15 @@ func (db *DB) Position(ctx context.Context, key string) (Position, error) {
 	if err != nil {
 		return Position{}, fmt.Errorf("read the position in a history file: %w", err)
 	}
+	return positionOf(&source), nil
+}
+
+func positionOf(source *codingsqlite.Source) Position {
 	return Position{
 		Offset: source.ReadOffset, Fingerprint: source.Fingerprint, Size: source.FileSize,
 		ModTime: time.UnixMicro(source.ModifiedAt), ReaderVersion: int(source.ReaderVersion),
 		ReaderState: source.ReaderState,
-	}, nil
+	}
 }
 
 // Update is a write transaction that changes what is stored of one history file.
@@ -197,8 +203,8 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 	if err := u.describe(batch, to); err != nil {
 		return err
 	}
-	if batch.DroppedRequest != 0 {
-		if err := u.dropRequest(int64(batch.DroppedRequest)); err != nil {
+	for _, number := range batch.Dropped {
+		if err := u.dropRequest(int64(number)); err != nil {
 			return err
 		}
 	}
@@ -211,6 +217,9 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 		if err := u.request(&batch.Requests[i]); err != nil {
 			return err
 		}
+	}
+	if err := u.extendRequests(batch); err != nil {
+		return err
 	}
 	starts := make(map[int64]time.Time, len(batch.Commands))
 	for i := range batch.Steps {
@@ -316,17 +325,23 @@ func (u *Update) step(step *agentlog.Step) error {
 
 func (u *Update) command(command *agentlog.Command, start time.Time) error {
 	row := codingsqlite.UpsertCommandParams{
-		Source: u.source.ID, Seq: command.Seq, ExitCode: command.ExitCode, ErrorClass: orNull(command.ErrorClass),
+		Source: u.source.ID, Seq: command.Seq, ErrorClass: orNull(command.ErrorClass),
 		CheckTool: orNull(command.CheckTool), CheckVerdict: orNull(command.CheckVerdict), FeedsPipe: flag(command.FeedsPipe),
 		ReadsOnly: flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
 	}
+	if command.ExitCode != nil {
+		code := int64(*command.ExitCode)
+		row.ExitCode = &code
+	}
 	if !u.hide && (start.IsZero() || !start.Before(u.expired)) {
-		private := func(role agentlog.Role, text string) *string { return orNull(clean(role, text).text) }
-		row.Command = private(agentlog.Input, command.Text)
-		row.Program = private(agentlog.StepTitle, command.Program)
-		row.Subcommand = private(agentlog.StepTitle, command.Subcommand)
-		row.Normalized = private(agentlog.Input, command.Normalized)
-		row.Evidence = private(agentlog.StepTitle, command.Evidence)
+		row.Command = orNull(clean(agentlog.Input, command.Text).text)
+		row.Evidence = orNull(clean(agentlog.StepTitle, command.Evidence).text)
+		// The secrets go first: with other digits they are no known pattern any more.
+		line := shell.Parse(redact.NewSecrets().Redact(command.Text))
+		row.Normalized = orNull(line.Normalized())
+		if main := line.Main(); main != nil {
+			row.Program, row.Subcommand = orNull(main.Program), orNull(main.Subcommand)
+		}
 	}
 	return u.q.UpsertCommand(u.ctx, row)
 }
@@ -349,6 +364,26 @@ func (u *Update) request(request *agentlog.Request) error {
 		Source: u.source.ID, Number: int64(request.Number), RecordID: request.RecordID, PromptID: orNull(request.PromptID),
 		Typed: flag(request.Typed), Message: message, StartedAt: request.Start.UnixMicro(), EndedAt: request.End.UnixMicro(), FirstSeq: firstSeq,
 	})
+}
+
+// extendRequests moves the end of the requests whose steps ended after the next one started.
+func (u *Update) extendRequests(batch *agentlog.Batch) error {
+	ends := make(map[int]time.Time, len(batch.Requests))
+	for i := range batch.Requests {
+		ends[batch.Requests[i].Number] = batch.Requests[i].End
+	}
+	for i := range batch.Steps {
+		step := &batch.Steps[i]
+		if step.Request == 0 || !step.End.After(ends[step.Request]) {
+			continue
+		}
+		if err := u.q.ExtendRequest(u.ctx, codingsqlite.ExtendRequestParams{
+			EndedAt: step.End.UnixMicro(), Source: u.source.ID, Number: int64(step.Request),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // dropRequest removes a request without steps, with its prompt.
@@ -393,6 +428,9 @@ func (u *Update) message(key string, at time.Time) (int64, error) {
 }
 
 func (u *Update) text(text *agentlog.Text) error {
+	if text.Role == agentlog.StepTitle {
+		return u.stepTitle(text)
+	}
 	key := codingsqlite.GetTextParams{Source: u.source.ID, Role: string(text.Role), N: text.N}
 	row := codingsqlite.UpsertTextParams{
 		Source: key.Source, Role: key.Role, N: key.N, At: text.At.UnixMicro(),
@@ -425,6 +463,21 @@ func (u *Update) text(text *agentlog.Text) error {
 	row.State, row.Text, row.OriginalBytes = "stored", &c.text, c.originalBytes
 	row.Cut, row.Masked = flag(c.cut), int64(c.masked)
 	return u.q.UpsertText(u.ctx, row)
+}
+
+func (u *Update) stepTitle(text *agentlog.Text) error {
+	row := codingsqlite.AddStepTitleParams{
+		Source: u.source.ID, N: text.N, At: text.At.UnixMicro(), State: "hidden", OriginalBytes: int64(len(text.Text)),
+	}
+	if !u.hide && text.At.Before(u.expired) {
+		row.State = "expired"
+	}
+	if !u.hide && !text.At.Before(u.expired) {
+		c := clean(text.Role, text.Text)
+		row.State, row.Text, row.OriginalBytes = "stored", &c.text, c.originalBytes
+		row.Cut, row.Masked = flag(c.cut), int64(c.masked)
+	}
+	return u.q.AddStepTitle(u.ctx, row)
 }
 
 func orNull(s string) *string {

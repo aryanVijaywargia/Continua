@@ -1,0 +1,349 @@
+package claudecode
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+)
+
+var mainFile = &agentlog.Source{Agent: agentlog.ClaudeCode, Key: "k", MainKey: "k", SessionID: "s"}
+
+// line returns a record with these fields. The minute in its time is n, and so is its uuid.
+func line(n int, kind, fields string) string {
+	return fmt.Sprintf(`{"type":%q,"uuid":"u%d","timestamp":"2026-03-14T09:%02d:00.000Z","version":"2.1.0",%s}`, kind, n, n, fields)
+}
+
+func user(n int, text, fields string) string {
+	return line(n, "user", fmt.Sprintf(`%s"message":{"role":"user","content":%q}`, fields, text))
+}
+
+func says(n int, text string) string {
+	return line(n, "assistant", fmt.Sprintf(`"message":{"id":"m%d","model":"model","usage":{},"content":[{"type":"text","text":%q}]}`, n, text))
+}
+
+func calls(n int, tool, input string) string {
+	return line(n, "assistant", fmt.Sprintf(
+		`"message":{"id":"m%d","model":"model","usage":{},"content":[{"type":"tool_use","id":"t%d","name":%q,"input":%s}]}`, n, n, tool, input))
+}
+
+func result(n, call int, output string, isError bool, fields string) string {
+	return line(n, "user", fmt.Sprintf(
+		`%s"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t%d","content":%q,"is_error":%t}]}`, fields, call, output, isError))
+}
+
+func readLines(t *testing.T, source *agentlog.Source, lines ...string) *agentlog.Batch {
+	t.Helper()
+	r, err := newReader(source, "", nil)
+	require.NoError(t, err)
+	for _, l := range lines {
+		r.Line([]byte(l))
+	}
+	batch, _, err := r.Batch()
+	require.NoError(t, err)
+	return batch
+}
+
+func textsOf(batch *agentlog.Batch, role agentlog.Role) []string {
+	var texts []string
+	for i := range batch.Texts {
+		if batch.Texts[i].Role == role {
+			texts = append(texts, batch.Texts[i].Text)
+		}
+	}
+	return texts
+}
+
+func TestReader_Marks(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, output, fields string
+		isError              bool
+		want                 agentlog.Mark
+	}{
+		{name: "good", output: "done", want: agentlog.OK},
+		{name: "an exit code", output: "Exit code 2\nno", isError: true, want: agentlog.Failed},
+		{name: "refused, as a text", output: "The user doesn't want to proceed with this tool use.", isError: true, want: agentlog.Denied},
+		{name: "refused, as a kind", output: "no", isError: true, fields: `"toolDenialKind":"permission-rule",`, want: agentlog.Denied},
+		{name: "stopped, as a kind", output: "no", isError: true, fields: `"toolDenialKind":"interrupted",`, want: agentlog.Interrupted},
+		{name: "stopped", output: "half", fields: `"toolUseResult":{"interrupted":true},`, want: agentlog.Interrupted},
+		{name: "too slow", output: "Command timed out after 2m", isError: true, fields: `"toolUseResult":{"interrupted":true},`, want: agentlog.Failed},
+		{name: "a hook", output: "PreToolUse:Bash hook error: [guard.sh]: no", isError: true, want: agentlog.HookBlocked},
+		{name: "an output that quotes a rule", output: "Permission to use Bash has been denied.", want: agentlog.OK},
+		{name: "a result that is a list", output: "ok", fields: `"toolUseResult":[{"type":"text"}],`, want: agentlog.OK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			batch := readLines(t, mainFile, user(0, "go", ""), calls(1, "Bash", `{"command":"make"}`), result(2, 1, tt.output, tt.isError, tt.fields))
+			assert.Equal(t, tt.want, batch.Steps[1].Mark)
+			assert.Empty(t, batch.Unknowns)
+		})
+	}
+	batch := readLines(t, mainFile, user(0, "go", ""), calls(1, "Bash", `{"command":"make"}`))
+	assert.Equal(t, agentlog.NoResult, batch.Steps[1].Mark)
+}
+
+func TestReader_Prompts(t *testing.T) {
+	t.Parallel()
+	subagent := *mainFile
+	subagent.Subagent = &agentlog.Subagent{ID: "a"}
+	tests := []struct {
+		name, line string
+		source     *agentlog.Source
+		// typed is "" when the line starts no request.
+		typed string
+	}{
+		{name: "old", line: user(1, "do it", ""), typed: "true"},
+		{name: "typed", line: user(1, "do it", `"origin":{"kind":"human"},"promptSource":"typed","turnOrigin":"human","entrypoint":"cli",`), typed: "true"},
+		{name: "from a program", line: user(1, "do it", `"promptSource":"sdk","turnOrigin":"sdk","entrypoint":"sdk-py",`), typed: "false"},
+		{name: "from a program, old", line: user(1, "do it", `"entrypoint":"sdk-cli",`), typed: "false"},
+		{name: "from a schedule", line: user(1, "do it", `"turnOrigin":"scheduled",`), typed: "false"},
+		{name: "from the parent agent", line: user(1, "do it", ""), source: &subagent, typed: "false"},
+		{name: "a notification", line: user(1, "it ended", `"turnOrigin":"task_notification",`)},
+		{name: "a note", line: user(1, "note", `"isMeta":true,`)},
+		{name: "a skill", line: user(1, "skill text", `"sourceToolUseID":"t1",`)},
+		{name: "a summary", line: user(1, "so far", `"isCompactSummary":true,`)},
+		{name: "a stop", line: user(1, "[Request interrupted by user]", "")},
+		{name: "a shell line of the user", line: user(1, "<bash-input>ls</bash-input>", "")},
+		{name: "a subagent inside an old main file", line: user(1, "do it", `"isSidechain":true,`)},
+		{name: "nothing", line: user(1, "  ", "")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			source := mainFile
+			if tt.source != nil {
+				source = tt.source
+			}
+			batch := readLines(t, source, tt.line)
+			if tt.typed == "" {
+				assert.Empty(t, batch.Requests)
+				assert.Empty(t, batch.Texts)
+				return
+			}
+			require.Len(t, batch.Requests, 1)
+			assert.Equal(t, tt.typed == "true", batch.Requests[0].Typed)
+			assert.Equal(t, []string{"do it"}, textsOf(batch, agentlog.Prompt))
+		})
+	}
+}
+
+// A command that only prints something is no request, whether or not its output is in the same
+// batch. One that starts a turn is.
+func TestReader_CommandsOfThePrompt(t *testing.T) {
+	t.Parallel()
+	const cost = "<command-name>/cost</command-name>\n<command-message>cost</command-message>\n<command-args></command-args>"
+	const review = "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the last change</command-args>"
+	lines := []string{
+		user(1, cost, ""), user(2, "<local-command-stdout>1 dollar</local-command-stdout>", ""),
+		user(3, review, ""), says(4, "It is good."),
+		user(5, cost, ""), user(6, "<local-command-stdout>2 dollars</local-command-stdout>", ""),
+		user(7, "Thanks.", ""),
+	}
+	batch := readLines(t, mainFile, lines...)
+	assert.Empty(t, batch.Dropped)
+	assert.Equal(t, []string{"/review the last change", "Thanks."}, textsOf(batch, agentlog.Prompt))
+	titles := textsOf(batch, agentlog.Title)
+	assert.Equal(t, "/review the last change", titles[len(titles)-1])
+	require.Len(t, batch.Requests, 2)
+	assert.Equal(t, 1, batch.Requests[0].Number)
+	assert.Equal(t, "m4", batch.Requests[0].Answer)
+	assert.Equal(t, 2, batch.Requests[1].Number)
+
+	// One batch per line.
+	saved, last := "", 0
+	dropped := make([]int, 0, 2)
+	for _, l := range lines {
+		r, err := newReader(mainFile, saved, nothingStored{})
+		require.NoError(t, err)
+		r.Line([]byte(l))
+		batch, saved, err = r.Batch()
+		require.NoError(t, err)
+		assert.NotContains(t, saved, "review", "the state has no private text")
+		dropped = append(dropped, batch.Dropped...)
+		for i := range batch.Requests {
+			last = batch.Requests[i].Number
+		}
+	}
+	assert.Equal(t, []int{1, 2}, dropped)
+	assert.Equal(t, 2, last)
+}
+
+type nothingStored struct{}
+
+func (nothingStored) Step(string) (*agentlog.Step, string, error) { return nil, "", nil }
+func (nothingStored) HasRequest(string) (bool, error)             { return false, nil }
+
+func TestReader_Title(t *testing.T) {
+	t.Parallel()
+	ai := func(title string) string { return fmt.Sprintf(`{"type":"ai-title","aiTitle":%q}`, title) }
+	last := func(lines ...string) string {
+		titles := textsOf(readLines(t, mainFile, lines...), agentlog.Title)
+		return titles[len(titles)-1]
+	}
+	assert.Equal(t, "one", last(user(1, "one", ""), user(2, "two", "")))
+	assert.Equal(t, "B", last(user(1, "one", ""), ai("A"), ai("B"), user(2, "two", "")))
+	assert.Equal(t, "mine", last(user(1, "one", ""), `{"type":"custom-title","customTitle":"mine"}`, ai("A")))
+}
+
+// A new version of the agent brings what the reader does not know. It counts it, and takes
+// the rest of the record.
+func TestReader_FormatChanges(t *testing.T) {
+	t.Parallel()
+	batch := readLines(t, mainFile,
+		user(1, "one", ""),
+		line(2, "assistant", `"message":{"id":"m2","model":"model","usage":{"input_tokens":"many","output_tokens":7},"content":[{"type":"text","text":"hi"}]}`),
+		line(2, "assistant", `"message":{"id":"m2","model":"model","content":[{"type":"text","text":"the same record again"}]}`),
+		`{"type":"user","message":"a text"}`,
+		`{"type":"brand-new"}`, `{"no":"type"}`, `[1]`, `"text"`, `{"type":`,
+	)
+	assert.Equal(t, int64(7), batch.Steps[0].Tokens.Output)
+	assert.Equal(t, []string{"hi"}, textsOf(batch, agentlog.Output))
+	assert.Equal(t, int64(3), batch.SkippedLines)
+	assert.Equal(t, int64(6), batch.Records)
+	assert.Equal(t, int64(4), batch.KnownRecords)
+	names := make([]string, len(batch.Unknowns))
+	for i, u := range batch.Unknowns {
+		names[i] = fmt.Sprintf("%s %s %d", u.Level, u.Name, u.Count)
+		assert.Equal(t, "2.1.0", u.Version)
+	}
+	assert.Equal(t, []string{
+		"missing_field message.usage.input_tokens 1", "missing_field message 1", "missing_field timestamp 1",
+		"record_type brand-new 1", "record_type  1",
+	}, names)
+}
+
+// A session continued in the middle of a call, or of an answer, goes on with what is stored.
+func TestReader_GoesOnWithStoredSteps(t *testing.T) {
+	t.Parallel()
+	first, err := newReader(mainFile, "", nil)
+	require.NoError(t, err)
+	first.Line([]byte(user(1, "go", "")))
+	first.Line([]byte(calls(2, "Bash", `{"command":"make"}`)))
+	batch, saved, err := first.Batch()
+	require.NoError(t, err)
+
+	second, err := newReader(mainFile, saved, storedSteps(batch.Steps))
+	require.NoError(t, err)
+	second.Line([]byte(strings.Replace(says(3, "wait"), `"m3"`, `"m2"`, 1)))
+	second.Line([]byte(result(4, 2, "done", false, "")))
+	batch, _, err = second.Batch()
+	require.NoError(t, err)
+	require.Len(t, batch.Steps, 2)
+	at := func(minute int) time.Time { return time.Date(2026, 3, 14, 9, minute, 0, 0, time.UTC) }
+	assert.Equal(t, []int64{1, 2}, []int64{batch.Steps[0].Seq, batch.Steps[1].Seq})
+	assert.Equal(t, at(3), batch.Steps[0].End)
+	assert.Equal(t, agentlog.OK, batch.Steps[1].Mark)
+	require.Len(t, batch.Requests, 1)
+	assert.Equal(t, at(4), batch.Requests[0].End)
+}
+
+type storedSteps []agentlog.Step
+
+func (s storedSteps) Step(id string) (step *agentlog.Step, command string, err error) {
+	for i := range s {
+		if s[i].SourceID == id {
+			copied := s[i]
+			return &copied, "", nil
+		}
+	}
+	return nil, "", nil
+}
+func (storedSteps) HasRequest(string) (bool, error) { return false, nil }
+
+// After a crash the agent can write the last records again. They count once, also when the
+// first ones were in a batch before.
+func TestReader_RecordsWrittenAgain(t *testing.T) {
+	t.Parallel()
+	first, err := newReader(mainFile, "", nil)
+	require.NoError(t, err)
+	for n := range 3 * recentRecords {
+		first.Line([]byte(says(n+1, "hi")))
+	}
+	batch, saved, err := first.Batch()
+	require.NoError(t, err)
+	assert.Less(t, len(saved), 60*recentRecords, "the state stays small")
+	second, err := newReader(mainFile, saved, storedSteps(batch.Steps))
+	require.NoError(t, err)
+	second.Line([]byte(says(3*recentRecords, "hi")))
+	second.Line([]byte(says(2*recentRecords+1, "hi")))
+	batch, _, err = second.Batch()
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), batch.Records)
+	assert.Empty(t, batch.Texts)
+	assert.Empty(t, batch.Steps)
+}
+
+// Several commands in a row that only print something leave no request, wherever a batch ends.
+func TestReader_StackedCommands(t *testing.T) {
+	t.Parallel()
+	const cost = "<command-name>/cost</command-name>"
+	const printed = "<local-command-stdout>1 dollar</local-command-stdout>"
+	lines := []string{
+		user(1, "go", ""), user(2, cost, ""), user(3, cost, ""), user(4, cost, ""),
+		user(5, printed, ""), user(6, printed, ""), user(7, printed, ""), user(8, "on", ""),
+	}
+	for end := range len(lines) {
+		requests := map[int]string{}
+		take := func(batch *agentlog.Batch) {
+			for _, n := range batch.Dropped {
+				delete(requests, n)
+			}
+			for i := range batch.Requests {
+				requests[batch.Requests[i].Number] = batch.Requests[i].RecordID
+			}
+		}
+		first, err := newReader(mainFile, "", nil)
+		require.NoError(t, err)
+		for _, l := range lines[:end] {
+			first.Line([]byte(l))
+		}
+		batch, saved, err := first.Batch()
+		require.NoError(t, err)
+		take(batch)
+		second, err := newReader(mainFile, saved, nothingStored{})
+		require.NoError(t, err)
+		for _, l := range lines[end:] {
+			second.Line([]byte(l))
+		}
+		batch, _, err = second.Batch()
+		require.NoError(t, err)
+		take(batch)
+		assert.Equal(t, map[int]string{1: "u1", 2: "u8"}, requests, "a batch of %d lines", end)
+	}
+}
+
+// Text that only looks like something of the agent stays what it is.
+func TestReader_TextThatQuotesTheAgent(t *testing.T) {
+	t.Parallel()
+	const quote = "What does <command-name>/cost</command-name> mean?"
+	batch := readLines(t, mainFile, user(1, quote, ""))
+	assert.Equal(t, []string{quote}, textsOf(batch, agentlog.Prompt))
+
+	batch = readLines(t, mainFile, user(1, "go", ""), line(2, "attachment", fmt.Sprintf(`"attachment":{"type":"skill_listing","content":%q}`,
+		"- review: Reads a change.\n- shop:release\n- Ask Ann about the prices\n  - deep: no\n- two words: no\n")))
+	assert.Equal(t, []agentlog.Extension{{Kind: agentlog.Skill, Name: "review"}, {Kind: agentlog.Skill, Name: "shop:release"}}, batch.Listed)
+}
+
+// What comes before the first time has none: a message is left out, and a title gets the first.
+func TestReader_BeforeTheFirstTime(t *testing.T) {
+	t.Parallel()
+	batch := readLines(t, mainFile,
+		`{"type":"custom-title","customTitle":"mine"}`,
+		`{"type":"user","uuid":"u0","message":{"role":"user","content":"lost"}}`,
+		user(1, "go", ""),
+	)
+	assert.Equal(t, []string{"go"}, textsOf(batch, agentlog.Prompt))
+	assert.Equal(t, []string{"mine"}, textsOf(batch, agentlog.Title))
+	for _, text := range batch.Texts {
+		assert.Equal(t, time.Date(2026, 3, 14, 9, 1, 0, 0, time.UTC), text.At)
+	}
+	require.Len(t, batch.Unknowns, 1)
+	assert.Equal(t, "timestamp", batch.Unknowns[0].Name)
+}

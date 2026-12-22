@@ -73,9 +73,9 @@ func TestExpireText(t *testing.T) {
 	db, err := Open(ctx, path)
 	require.NoError(t, err)
 	old := newHistory("/home/dev/oldshop", start.AddDate(0, 0, -40)).prompt("old canary").
-		command(&agentlog.Command{Text: "cat canary", Program: "cat", Normalized: "cat PATH"}, agentlog.OK, time.Second)
+		command(&agentlog.Command{Text: "cat canary"}, agentlog.OK, time.Second)
 	recent := newHistory("/home/dev/shop", start).prompt("new words").
-		command(&agentlog.Command{Text: "cat words", Program: "cat", Normalized: "cat PATH"}, agentlog.OK, time.Second)
+		command(&agentlog.Command{Text: "cat words"}, agentlog.OK, time.Second)
 	store(t, db, mainFile("old"), &old.Batch)
 	store(t, db, mainFile("recent"), &recent.Batch)
 	before, err := db.Session(ctx, "old")

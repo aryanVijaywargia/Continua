@@ -58,7 +58,7 @@ func batchOf(first int, turns ...turn) *agentlog.Batch {
 				Message: "answer-" + turn.name, Start: at.Add(time.Second), End: at.Add(3 * time.Second), Mark: agentlog.OK,
 			})
 		batch.Commands = append(batch.Commands, agentlog.Command{
-			Seq: seq + 1, Text: "go test ./" + turn.name, Program: "go", Subcommand: "test", Normalized: "go test PATH",
+			Seq: seq + 1, Text: "go test ./" + turn.name,
 			CheckTool: "go test", CheckVerdict: "passed",
 		})
 		batch.Texts = append(batch.Texts,
@@ -119,7 +119,7 @@ func dump(t *testing.T, db *DB) []string {
 			p.is_command, p.input_tokens, p.cache_write_tokens, p.cache_read_tokens, p.output_tokens, p.started_subagent, p.skill
 			FROM steps p JOIN sources f ON f.id = p.source LEFT JOIN messages m ON m.id = p.message ORDER BY 2, 3`,
 		`SELECT 'command', f.file_key, c.seq, c.command, c.program, c.subcommand, c.normalized, c.evidence, c.exit_code,
-			c.error_class, c.check_tool, c.check_verdict, c.feeds_pipe
+			c.error_class, c.check_tool, c.check_verdict, c.feeds_pipe, c.reads_only, c.check_version
 			FROM commands c JOIN sources f ON f.id = c.source ORDER BY 2, 3`,
 		`SELECT 'listed', f.file_key, l.kind, l.name FROM listed_extensions l JOIN sources f ON f.id = l.source ORDER BY 2, 3, 4`,
 		`SELECT 'text', f.file_key, t.role, t.n, t.at, t.state, t.text, t.original_bytes, t.cut, t.masked
@@ -362,7 +362,7 @@ func TestImport_RemovesTwice(t *testing.T) {
 	command.Steps, command.Commands, command.Texts, command.Requests[0].Answer = nil, nil, command.Texts[:1], ""
 	command.Records, command.KnownRecords = 0, 0
 	store(t, got, mainFile("a"), batchOf(1, turn{"t1", 0}))
-	next.DroppedRequest = 1
+	next.Dropped = []int{1}
 	require.NoError(t, got.Import(context.Background(), mainFile("a"), func(u *Update) error {
 		if err := u.Reset(); err != nil {
 			return err
@@ -480,7 +480,7 @@ func TestApply_DropsARequest(t *testing.T) {
 		return u.Apply(command, 0, &Position{Offset: 50})
 	}))
 	assert.Contains(t, sessionLine(t, got, "a"), "1 requests, 0 steps")
-	next.DroppedRequest = 1
+	next.Dropped = []int{1}
 	require.NoError(t, got.Import(ctx, mainFile("a"), func(u *Update) error {
 		return u.Apply(next, 50, &Position{Offset: 100, Size: 100, ModTime: start, ReaderVersion: 1})
 	}))
@@ -537,7 +537,7 @@ func ptr[T any](v T) *T { return &v }
 func privateBatch() *agentlog.Batch {
 	batch := batchOf(1, turn{"t1", 0})
 	batch.Commands = []agentlog.Command{{
-		Seq: 2, Text: "a canary", Program: "canary", Subcommand: "canary", Normalized: "a canary", Evidence: "a canary",
+		Seq: 2, Text: "canary run canary", Evidence: "a canary",
 	}}
 	batch.Folder = "/home/dev/canary-folder"
 	for _, role := range []agentlog.Role{
@@ -638,7 +638,7 @@ func TestStore_MasksSecrets(t *testing.T) {
 	key := "sk" + "_live_" + strings.Repeat("a1b2", 6)
 	batch := batchOf(1, turn{"t1", 0})
 	batch.Folder = "/home/dev/" + key
-	batch.Commands = []agentlog.Command{{Seq: 2, Text: "K=" + key, Program: key, Subcommand: key, Normalized: key, Evidence: key}}
+	batch.Commands = []agentlog.Command{{Seq: 2, Text: "K=" + key + " " + key + " " + key, Evidence: key}}
 	for _, role := range []agentlog.Role{
 		agentlog.Title, agentlog.Branch, agentlog.Prompt, agentlog.StepTitle, agentlog.Input, agentlog.Output,
 	} {
@@ -655,6 +655,27 @@ func TestStore_MasksSecrets(t *testing.T) {
 	assert.Empty(t, filesWith(t, path, key))
 }
 
+// The words of a command keep no part of a secret either.
+func TestStore_MasksSecretsInTheWordsOfACommand(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	batch := batchOf(1, turn{"t1", 0})
+	// Built here, so that no scanner takes this file for a leak.
+	secrets := []string{
+		"glpat" + "-" + strings.Repeat("Ab3x", 5), "AKIA" + strings.Repeat("Q7ZX", 4), "ghp" + "_" + strings.Repeat("a1B2c3", 6),
+	}
+	batch.Commands = []agentlog.Command{{Seq: 2, Text: "./deploy " + strings.Join(secrets, " ") + " 'token=" + secrets[0] + "' 42"}}
+	store(t, db, mainFile("a"), batch)
+	var words string
+	require.NoError(t, db.file.ReadDB().QueryRow("SELECT command || ' ' || program || ' ' || coalesce(subcommand, '') || ' ' || normalized FROM commands").Scan(&words))
+	assert.Contains(t, words, "deploy")
+	for _, secret := range secrets {
+		for i := 5; i+4 <= len(secret); i += 4 {
+			assert.NotContains(t, words, secret[i:i+4])
+		}
+	}
+}
+
 func TestService_TheFileLivesAsLongAsTheConsent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -666,7 +687,10 @@ func TestService_TheFileLivesAsLongAsTheConsent(t *testing.T) {
 	require.ErrorIs(t, s.ChangeSettings(ctx, SettingsChange{HideText: ptr(true)}), ErrNoConsent)
 	assert.NoFileExists(t, path)
 
-	require.NoError(t, s.Consent(ctx, []agentlog.Agent{"codex", agentlog.ClaudeCode}, SettingsChange{HideText: ptr(true), KeepTextDays: ptr(30)}))
+	// A page that is closed meanwhile does not leave a file without a consent.
+	closed, cancel := context.WithCancel(ctx)
+	cancel()
+	require.NoError(t, s.Consent(closed, []agentlog.Agent{"codex", agentlog.ClaudeCode}, SettingsChange{HideText: ptr(true), KeepTextDays: ptr(30)}))
 	settings, err := s.db.Settings(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, Settings{HideText: true, KeepTextDays: 30}, settings)

@@ -74,7 +74,7 @@ func (h *history) command(command *agentlog.Command, mark agentlog.Mark, took ti
 
 func failedCheck() *agentlog.Command {
 	return &agentlog.Command{
-		Text: "go test ./... | tail", Program: "go", Subcommand: "test", CheckTool: "go test", CheckVerdict: "failed",
+		Text: "go test ./... | tail", CheckTool: "go test", CheckVerdict: "failed",
 		Evidence: "--- FAIL: TestCart", FeedsPipe: true,
 	}
 }
@@ -363,7 +363,7 @@ func TestSteps_TenThousand(t *testing.T) {
 	for range 100 {
 		long.prompt("next")
 		for range 50 {
-			long.answer(1).command(&agentlog.Command{Text: "ls", Program: "ls"}, agentlog.OK, time.Second)
+			long.answer(1).command(&agentlog.Command{Text: "ls"}, agentlog.OK, time.Second)
 		}
 	}
 	store(t, db, mainFile("long"), &long.Batch)
