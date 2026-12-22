@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import type { CodingClaim, CodingFinding, CodingFindingKind } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
-import { ReasonForm } from '../findings/ReasonForm';
 import {
   Chip,
   Code,
@@ -12,7 +12,6 @@ import {
   PAGE,
   PageTitle,
   PlannedAction,
-  QUIET_ACTION,
   SECOND_ACTION,
   SectionTitle,
   Sentence,
@@ -20,22 +19,24 @@ import {
   WaitingRows,
   type ChipTone,
 } from '../kit';
-import { useDecideCodingFinding } from '../queries';
+import { useDecideCoding } from '../queries';
 import {
   AGENT_NAMES,
   comparisonText,
   draftPath,
   findingPath,
   findingTitle,
+  plainSentence,
   plural,
   proofPath,
   sinceChangeText,
   whenInSentence,
 } from '../words';
+import { Decide } from './Decide';
 import { GroupBody } from './GroupBody';
 import { Body, Draft, Part } from './parts';
 import { ScopeChip } from './ScopeChip';
-import { suggestionPath, useSuggestions, type Suggestion } from './useSuggestions';
+import { useDecidedClaims, useSuggestions, type Suggestion } from './useSuggestions';
 
 const KIND_CHIPS: Partial<Record<CodingFindingKind, { text: string; tone: ChipTone }>> = {
   unmarked_failures: { text: 'A problem that comes back', tone: 'bad' },
@@ -49,6 +50,8 @@ export function SuggestionsPage() {
   const { claimsQuery, findings, findingsQuery, open } = useSuggestions();
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const { hash } = useLocation();
+  /** What the person opened or closed. At first, only the first and the linked one are open. */
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const linked = open.find(({ id }) => `#${id}` === hash)?.id;
   // The browser looks for the place of a link before the suggestions are here.
   useEffect(() => {
@@ -88,14 +91,35 @@ export function SuggestionsPage() {
           several sessions of a project.
         </p>
       ) : (
-        open.map((suggestion) => <SuggestionItem key={suggestion.id} suggestion={suggestion} />)
+        <div className="mt-5 border-t border-line">
+          {open.map((suggestion, index) => {
+            const { id } = suggestion;
+            const isOpen = toggled[id] ?? (index === 0 || id === linked);
+            return (
+              <SuggestionItem
+                key={id}
+                isOpen={isOpen}
+                onToggle={() => setToggled({ ...toggled, [id]: !isOpen })}
+                suggestion={suggestion}
+              />
+            );
+          })}
+        </div>
       )}
       <Decided findings={findings} />
     </div>
   );
 }
 
-function SuggestionItem({ suggestion }: { suggestion: Suggestion }) {
+function SuggestionItem({
+  isOpen,
+  onToggle,
+  suggestion,
+}: {
+  isOpen: boolean;
+  onToggle: () => void;
+  suggestion: Suggestion;
+}) {
   const { claim, id, reasons, title } = suggestion;
   const [{ finding }] = reasons;
   const chip = (finding && KIND_CHIPS[finding.kind]) ?? {
@@ -107,31 +131,44 @@ function SuggestionItem({ suggestion }: { suggestion: Suggestion }) {
       id={id}
       tabIndex={-1}
       aria-labelledby={`${id}-title`}
-      className="scroll-mt-[calc(var(--top)+16px)] border-b border-line py-7"
+      className="scroll-mt-[calc(var(--top)+16px)] border-b border-line"
     >
-      <div className="flex flex-wrap gap-1.5">
-        <Chip tone={chip.tone}>{chip.text}</Chip>
-        <ScopeChip suggestion={suggestion} />
-      </div>
-      <h2
-        id={`${id}-title`}
-        className="m-0 mt-2.5 max-w-[34em] text-[19px] font-bold leading-[1.3]"
-      >
-        {finding && reasons.length === 1 ? (
-          <Link to={suggestionPath(suggestion)} className="hover:underline">
-            {title}
-          </Link>
-        ) : (
-          <Sentence>{title}</Sentence>
-        )}
+      <h2 className="m-0">
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          aria-controls={`${id}-body`}
+          onClick={onToggle}
+          className="flex w-full items-start gap-3 py-4 text-left hover:bg-soft"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap gap-1.5">
+              <Chip tone={chip.tone}>{chip.text}</Chip>
+              <ScopeChip suggestion={suggestion} />
+            </span>
+            <span
+              id={`${id}-title`}
+              className="mt-2 block max-w-[38em] text-[17px] font-bold leading-[1.35]"
+            >
+              <Sentence>{title}</Sentence>
+            </span>
+          </span>
+          <ChevronDown
+            aria-hidden
+            size={18}
+            className={`mt-1 shrink-0 text-fg-3 ${isOpen ? 'rotate-180' : ''}`}
+          />
+        </button>
       </h2>
-      {reasons.length > 1 ? (
-        <GroupBody suggestion={suggestion} />
-      ) : finding ? (
-        <FindingBody finding={finding} />
-      ) : (
-        <ClaimBody claim={claim} />
-      )}
+      <div id={`${id}-body`} hidden={!isOpen} className="pb-7">
+        {!isOpen ? null : reasons.length > 1 ? (
+          <GroupBody suggestion={suggestion} />
+        ) : finding ? (
+          <FindingBody finding={finding} reasons={reasons} />
+        ) : (
+          <ClaimBody claim={claim} reasons={reasons} />
+        )}
+      </div>
     </article>
   );
 }
@@ -143,11 +180,15 @@ const WHAT_HELPS: Partial<Record<CodingFindingKind, string>> = {
   repeated: 'A skill with these steps, so you do not ask for them each time.',
 };
 
-function FindingBody({ finding }: { finding: CodingFinding }) {
+function FindingBody({
+  finding,
+  reasons,
+}: {
+  finding: CodingFinding;
+  reasons: Suggestion['reasons'];
+}) {
   const { agent, change, drafts, drafts_off, id, kind, last_seen_at, repeated, session_count } =
     finding;
-  const [asking, setAsking] = useState(false);
-  const decide = useDecideCodingFinding(id);
   return (
     <>
       <Body
@@ -174,41 +215,19 @@ function FindingBody({ finding }: { finding: CodingFinding }) {
         </Part>
         <Part title="What would help">{WHAT_HELPS[kind]}</Part>
       </Body>
-      {asking ? (
-        <div className="mt-5 max-w-[480px]">
-          <ReasonForm
-            busy={decide.isPending}
-            label="Why is this not useful?"
-            onCancel={() => setAsking(false)}
-            onSave={(reason) => decide.mutate({ state: 'rejected', reason })}
-          />
-          {decide.isError ? (
-            <p role="alert" className="m-0 mt-2 text-[13px] text-err">
-              {decide.error.message}
-            </p>
-          ) : null}
-        </div>
-      ) : (
-        <div className="mt-5 flex flex-wrap items-center gap-2">
-          {(drafts_off ? [] : drafts).map((draft, index) => (
-            <Link
-              key={draft}
-              to={draftPath(id, draft)}
-              className={index === 0 ? MAIN_ACTION : SECOND_ACTION}
-            >
-              {draft === 'skill' ? 'Create a skill' : 'Create an eval'}
-            </Link>
-          ))}
-          <PlannedAction>Make the change for me</PlannedAction>
-          <button
-            type="button"
-            className={`ml-auto ${QUIET_ACTION}`}
-            onClick={() => setAsking(true)}
+      {/* The page of the finding asks for the name of a skill that the person made. */}
+      <Decide reasons={reasons} canApply={kind !== 'repeated'}>
+        {(drafts_off ? [] : drafts).map((draft, index) => (
+          <Link
+            key={draft}
+            to={draftPath(id, draft)}
+            className={index === 0 ? MAIN_ACTION : SECOND_ACTION}
           >
-            Dismiss
-          </button>
-        </div>
-      )}
+            {draft === 'skill' ? 'Create a skill' : 'Create an eval'}
+          </Link>
+        ))}
+        <PlannedAction>Make the change for me</PlannedAction>
+      </Decide>
     </>
   );
 }
@@ -236,45 +255,53 @@ function SawText({
 
 function ClaimBody({
   claim: { agent, change = '', last_seen_at, of_sessions, proof, sessions, where },
+  reasons,
 }: {
   claim: CodingClaim;
+  reasons: Suggestion['reasons'];
 }) {
   return (
-    <Body
-      change={
-        where ? (
-          <Draft file={where}>+ {change}</Draft>
-        ) : (
-          <Part title="What would help">
-            <Sentence>{change}</Sentence>
-          </Part>
-        )
-      }
-    >
-      <Part title="What Continua saw">
-        Seen in{' '}
-        {sessions === of_sessions
-          ? plural(sessions, 'session')
-          : `${sessions} of ${plural(of_sessions, 'session')}`}{' '}
-        of {AGENT_NAMES[agent]}, most recently {whenInSentence(last_seen_at)}.{' '}
-        {proof[0] ? (
-          <Link to={proofPath(proof[0])} className={TEXT_LINK}>
-            Show the proof
-          </Link>
-        ) : null}
-      </Part>
-    </Body>
+    <>
+      <Body
+        change={
+          where ? (
+            <Draft file={where}>+ {change}</Draft>
+          ) : (
+            <Part title="What would help">
+              <Sentence>{change}</Sentence>
+            </Part>
+          )
+        }
+      >
+        <Part title="What Continua saw">
+          Seen in{' '}
+          {sessions === of_sessions
+            ? plural(sessions, 'session')
+            : `${sessions} of ${plural(of_sessions, 'session')}`}{' '}
+          of {AGENT_NAMES[agent]}, most recently {whenInSentence(last_seen_at)}.{' '}
+          {proof[0] ? (
+            <Link to={proofPath(proof[0])} className={TEXT_LINK}>
+              Show the proof
+            </Link>
+          ) : null}
+        </Part>
+      </Body>
+      <Decide reasons={reasons} />
+    </>
   );
 }
 
 interface Group {
   title: string;
+  /** Also the claims without a finding that the person decided about in this way. */
+  state?: CodingFinding['decision']['state'];
   has: (finding: CodingFinding) => boolean;
 }
 
 const DECIDED: readonly Group[] = [
   {
     title: 'You made the change',
+    state: 'applied',
     has: ({ decision }) => decision.state === 'applied',
   },
   {
@@ -288,15 +315,18 @@ const DECIDED: readonly Group[] = [
   },
   {
     title: 'Not useful for you',
+    state: 'rejected',
     has: ({ decision }) => decision.state === 'rejected',
   },
 ];
 
 /** What needs nothing more from the person. What they changed says if it helped. */
 function Decided({ findings }: { findings: readonly CodingFinding[] }) {
-  return DECIDED.map(({ has, title }) => {
+  const claims = useDecidedClaims();
+  return DECIDED.map(({ has, state, title }) => {
     const group = findings.filter(has);
-    return group.length > 0 ? (
+    const others = claims.filter(({ claim }) => state && claim.decision?.state === state);
+    return group.length + others.length > 0 ? (
       <section key={title} aria-label={title} className="mt-9">
         <SectionTitle>{title}</SectionTitle>
         <ul className="m-0 mt-2.5 list-none border-t border-line-strong p-0">
@@ -317,8 +347,47 @@ function Decided({ findings }: { findings: readonly CodingFinding[] }) {
               </li>
             );
           })}
+          {others.map((suggestion) => (
+            <DecidedClaim key={suggestion.id} suggestion={suggestion} />
+          ))}
         </ul>
       </section>
     ) : null;
   });
+}
+
+/** It has no page of its own, so the person takes the decision back here. */
+function DecidedClaim({ suggestion: { claim, reasons, title } }: { suggestion: Suggestion }) {
+  const decide = useDecideCoding();
+  const { decision, last_seen_at } = claim;
+  return (
+    <li className="border-b border-line py-3">
+      <span className="block font-semibold">
+        <Sentence>{title}</Sentence>
+      </span>
+      {decision?.reason ? <span className="block">Your reason: {decision.reason}</span> : null}
+      <span className="flex flex-wrap items-center gap-x-3 text-[13px] text-fg-3">
+        <span>
+          Last seen <DateTime relative value={last_seen_at} />
+        </span>
+        <button
+          type="button"
+          aria-label={`Take this back: ${plainSentence(title)}`}
+          aria-disabled={decide.isPending || undefined}
+          className={`${TEXT_LINK} max-md:min-h-[40px]`}
+          onClick={() => {
+            if (!decide.isPending)
+              decide.mutate({ ids: reasons.map(({ id }) => id), state: 'open' });
+          }}
+        >
+          Take this back
+        </button>
+      </span>
+      {decide.isError ? (
+        <span role="alert" className="block text-[13px] text-err">
+          {decide.error.message}
+        </span>
+      ) : null}
+    </li>
+  );
 }

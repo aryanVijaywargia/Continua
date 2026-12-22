@@ -58,7 +58,7 @@ const (
 )
 
 // Habit is something that came back and for which the histories have no better way, unlike a
-// Finding. The user does not decide about it.
+// Finding.
 type Habit struct {
 	ID    string
 	Kind  HabitKind
@@ -82,9 +82,17 @@ type Habit struct {
 	Bytes               int64
 	FirstSeen, LastSeen time.Time
 	StillTrue           Truth
+	// Decision has no state while the user did not decide.
+	Decision Decision
 
 	// cases has the newest first.
 	cases []*run
+}
+
+// Decided reports whether the user is done with it: it is of no use to them, or they changed
+// something and it did not come back since.
+func (h *Habit) Decided() bool {
+	return h.Decision.State == DecisionRejected || h.Decision.State == DecisionApplied && !h.LastSeen.After(h.Decision.At)
 }
 
 // Habits returns the habits with a case that the filter picks, the last seen first. The

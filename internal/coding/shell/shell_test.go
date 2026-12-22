@@ -627,3 +627,9 @@ func TestParse_InnerCommandsSayNothingAboutTheResult(t *testing.T) {
 	assert.Equal(t, []string{"echo", "xargs"}, []string{line.Commands[0].Program, line.Commands[1].Program})
 	assert.Len(t, line.Commands, 2)
 }
+
+func TestReadable(t *testing.T) {
+	assert.Equal(t, "cat <path>", Readable("cat PATH"))
+	assert.Equal(t, "npx vitest --max=<number> --out=<path> -t <text>", Readable("npx vitest --max=N --out=PATH -t TEXT"))
+	assert.Equal(t, "NODE_ENV=x sed -n N,Np $PATH", Readable("NODE_ENV=x sed -n N,Np $PATH"))
+}

@@ -2,8 +2,10 @@ package coding
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -55,39 +57,69 @@ func (db *DB) casesOf(ctx context.Context, all []*run, limit, offset int) (cases
 // cleanReason masks the secrets of a text that the user wrote here: people paste commands.
 func cleanReason(reason string) string { return clean(agentlog.Input, reason).text }
 
-// answer changes what the user said about a finding, after it moved that to the id of now.
-func (db *DB) answer(ctx context.Context, f *Finding, set func(*codingsqlite.Queries) error) error {
-	return db.write(ctx, func(q *codingsqlite.Queries) error {
-		if f.answeredAs != f.ID {
-			if err := q.MoveAnswer(ctx, codingsqlite.MoveAnswerParams{Before: f.answeredAs, Finding: f.ID}); err != nil {
-				return err
-			}
-		}
-		return set(q)
-	})
-}
-
-// Decide stores what the user did with a finding, and returns the finding after it.
-func (db *DB) Decide(ctx context.Context, id string, decision *Decision) (*Finding, error) {
-	f, err := db.Finding(ctx, id)
+// known says what an answer needs to know of these findings and habits.
+func (db *DB) known(ctx context.Context, ids []string) (map[string]known, error) {
+	if all := db.found.names(); hasAll(all, ids) {
+		return all, nil
+	}
+	found, err := db.findAll(ctx)
 	if err != nil {
 		return nil, err
 	}
-	row := codingsqlite.SetDecisionParams{Finding: id, Kind: string(f.Kind), State: string(decision.State)}
+	all := found.known()
+	if !hasAll(all, ids) {
+		return nil, ErrNotFound
+	}
+	return all, nil
+}
+
+func (c *foundCache) names() map[string]known {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.known
+}
+
+func hasAll(all map[string]known, ids []string) bool {
+	return !slices.ContainsFunc(ids, func(id string) bool { _, ok := all[id]; return !ok })
+}
+
+// moveAnswer moves what the user said about a finding to the id of now.
+func moveAnswer(ctx context.Context, q *codingsqlite.Queries, id, answeredAs string) error {
+	if answeredAs == id {
+		return nil
+	}
+	return q.MoveAnswer(ctx, codingsqlite.MoveAnswerParams{Before: answeredAs, Finding: id})
+}
+
+// Decide stores what the user did with these findings and habits, with all of them or with none.
+func (db *DB) Decide(ctx context.Context, ids []string, decision *Decision) error {
+	all, err := db.known(ctx, ids)
+	if err != nil {
+		return err
+	}
+	made := Decision{State: decision.State}
+	row := codingsqlite.SetDecisionParams{State: string(decision.State)}
 	if decision.State != DecisionOpen {
 		now := time.Now().UnixMicro()
-		row.Reason, row.Skill, row.DecidedAt = orNull(cleanReason(decision.Reason)), orNull(decision.Skill), &now
+		made = Decision{State: decision.State, Reason: cleanReason(decision.Reason), Skill: decision.Skill, At: timeOf(now)}
+		row.Reason, row.Skill, row.DecidedAt = orNull(made.Reason), orNull(made.Skill), &now
 	}
-	if err := db.answer(ctx, f, func(q *codingsqlite.Queries) error { return q.SetDecision(ctx, row) }); err != nil {
-		return nil, fmt.Errorf("store the decision: %w", err)
+	err = db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
+		q := db.writeQ.WithTx(tx)
+		for _, id := range ids {
+			row.Finding, row.Kind = id, all[id].kind
+			if err := errors.Join(moveAnswer(ctx, q, id, all[id].answeredAs), q.SetDecision(ctx, row)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		db.found.drop() // The commit can be done all the same.
+		return fmt.Errorf("store the decision: %w", err)
 	}
-	after, err := db.Finding(ctx, id)
-	if errors.Is(err, ErrNotFound) {
-		// The numbers count on without the decision, and what came since can end the finding.
-		f.Decision, f.Comparison, f.Since = Decision{State: decision.State}, nil, nil
-		return f, nil
-	}
-	return after, err
+	db.found.decided(ids, made)
+	return nil
 }
 
 // Review stores whether a finding is right, and returns the finding after it. An empty
@@ -100,7 +132,10 @@ func (db *DB) Review(ctx context.Context, id string, review Review) (*Finding, e
 	row := codingsqlite.SetReviewParams{
 		Finding: id, Kind: string(f.Kind), Verdict: orNull(review.Verdict), ReviewReason: orNull(cleanReason(review.Reason)),
 	}
-	if err := db.answer(ctx, f, func(q *codingsqlite.Queries) error { return q.SetReview(ctx, row) }); err != nil {
+	err = db.write(ctx, func(q *codingsqlite.Queries) error {
+		return errors.Join(moveAnswer(ctx, q, id, f.answeredAs), q.SetReview(ctx, row))
+	})
+	if err != nil {
 		return nil, fmt.Errorf("store the review: %w", err)
 	}
 	return db.Finding(ctx, id)

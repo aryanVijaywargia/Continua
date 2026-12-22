@@ -301,8 +301,7 @@ func TestFindings_OfAFolderThatGetsAProject(t *testing.T) {
 		store(t, db, mainFile(fmt.Sprintf("s%d", i)), &h.Batch)
 	}
 	before := theFinding(t, db, FindingRepeated)
-	_, err := db.Decide(ctx, before.ID, &Decision{State: DecisionRejected, Reason: "I like to type"})
-	require.NoError(t, err)
+	require.NoError(t, db.Decide(ctx, []string{before.ID}, &Decision{State: DecisionRejected, Reason: "I like to type"}))
 
 	writeTree(t, root, map[string]string{"shop/.git/": ""})
 	db.folders = folders{}
@@ -332,8 +331,7 @@ func TestFindings_OfAFolderThatIsEmptyNow(t *testing.T) {
 	require.NoError(t, err)
 	for i := range findings {
 		if f := &findings[i]; f.Kind == FindingRepeated && f.Repository.Name == "a" {
-			_, err := db.Decide(ctx, f.ID, &Decision{State: DecisionRejected, Reason: "no"})
-			require.NoError(t, err)
+			require.NoError(t, db.Decide(ctx, []string{f.ID}, &Decision{State: DecisionRejected, Reason: "no"}))
 		}
 	}
 	writeTree(t, root, map[string]string{"shop/.git/": ""})

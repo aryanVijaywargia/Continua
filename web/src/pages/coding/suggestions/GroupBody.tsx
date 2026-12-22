@@ -1,10 +1,17 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingClaim } from '../../../api/coding';
-import { ReasonForm } from '../findings/ReasonForm';
-import { Action, Code, QUIET_ACTION, TEXT_LINK } from '../kit';
-import { useDecideCodingFindings } from '../queries';
-import { AGENT_NAMES, findingPath, findingTitle, plural, proofPath, skillPath } from '../words';
+import { Code, TEXT_LINK } from '../kit';
+import {
+  AGENT_NAMES,
+  findingPath,
+  findingTitle,
+  plural,
+  proofPath,
+  serverName,
+  skillPath,
+} from '../words';
+import { Decide } from './Decide';
 import { Body, Draft, Part } from './parts';
 import type { Reason, Suggestion } from './useSuggestions';
 
@@ -16,7 +23,6 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
   if (claim.kind === 'unused_extension') {
     return <UnusedExtensions claim={claim} reasons={reasons} />;
   }
-  const findings = reasons.flatMap(({ finding }) => finding ?? []);
   return (
     <>
       <Body change={<Draft file={claim.where}>+ {claim.change}</Draft>}>
@@ -42,45 +48,8 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
           </li>
         ))}
       />
-      {findings.length > 0 ? <Decide ids={findings.map(({ id }) => id)} /> : null}
+      <Decide reasons={reasons} />
     </>
-  );
-}
-
-/** One decision for all findings of the change. */
-function Decide({ ids }: { ids: readonly string[] }) {
-  const [asking, setAsking] = useState(false);
-  const decide = useDecideCodingFindings(ids);
-  return (
-    <div className="mt-5">
-      {asking ? (
-        <div className="max-w-[480px]">
-          <ReasonForm
-            busy={decide.isPending}
-            label="Why is this not useful?"
-            onCancel={() => setAsking(false)}
-            onSave={(reason) => decide.mutate({ state: 'rejected', reason })}
-          />
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <Action busy={decide.isPending} onClick={() => decide.mutate({ state: 'applied' })}>
-            I applied this
-          </Action>
-          <span className="min-w-0 flex-[1_1_240px] text-[13px] leading-[1.45] text-fg-3">
-            Continua then compares the runs before and after it.
-          </span>
-          <button type="button" className={QUIET_ACTION} onClick={() => setAsking(true)}>
-            Dismiss
-          </button>
-        </div>
-      )}
-      {decide.isError ? (
-        <p role="alert" className="m-0 mt-2 text-[13px] text-err">
-          {decide.error.message}
-        </p>
-      ) : null}
-    </div>
   );
 }
 
@@ -148,7 +117,7 @@ function UnusedExtensions({
                 <span key={name}>
                   {index > 0 ? ', ' : ''}
                   {source === SERVERS ? (
-                    name
+                    serverName(name)
                   ) : (
                     <Link to={skillPath(name)} className="hover:underline">
                       {source === OWN_SKILLS ? name : name.slice(name.indexOf(':') + 1)}
@@ -160,6 +129,7 @@ function UnusedExtensions({
           </li>
         ))}
       />
+      <Decide reasons={reasons} />
     </>
   );
 }

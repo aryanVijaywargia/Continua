@@ -793,13 +793,43 @@ describe('the suggestions', () => {
     );
   });
 
-  it('puts all that no session used in one place, by plugin', async () => {
-    open(PATHS.suggestions);
-    const item = within(
-      await screen.findByRole('article', {
-        name: 'Switch off 5 skills and 1 MCP server that no session used',
-      })
+  it('opens one at a time from a short list', async () => {
+    const { user } = open(PATHS.suggestions);
+    const items = await screen.findAllByRole('article');
+    const closed = items.flatMap((item) =>
+      within(item).queryAllByRole('button', { expanded: false })
     );
+    expect(closed).toHaveLength(5);
+    const [second] = closed;
+    await user.click(second);
+    expect(second).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getAllByRole('heading', { name: 'What Continua saw' })).toHaveLength(2);
+    await user.click(second);
+    expect(screen.getAllByRole('heading', { name: 'What Continua saw' })).toHaveLength(1);
+  });
+
+  it('takes a decision about what has no finding, and takes it back', async () => {
+    const api = createSampleApi();
+    const decide = vi.spyOn(api, 'decide');
+    const { user } = open(PATHS.suggestions, api);
+    const title = 'Switch off 5 skills and 1 MCP server that no session used';
+    await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
+    const item = within(screen.getByRole('article', { name: title }));
+    await user.click(item.getByRole('button', { name: 'I applied this' }));
+    const done = await screen.findByRole('region', { name: 'You made the change' });
+    expect(await within(done).findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: title })).not.toBeInTheDocument();
+    expect(decide.mock.calls[0][0].ids).toHaveLength(6);
+
+    await user.click(within(done).getByRole('button', { name: `Take this back: ${title}` }));
+    expect(await screen.findByRole('article', { name: title })).toBeInTheDocument();
+  });
+
+  it('puts all that no session used in one place, by plugin', async () => {
+    const { user } = open(PATHS.suggestions);
+    const title = 'Switch off 5 skills and 1 MCP server that no session used';
+    await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
+    const item = within(screen.getByRole('article', { name: title }));
     const rows = item.getAllByRole('listitem').map((row) => row.textContent);
     expect(rows).toEqual([
       'Plugin design-kit3 skillsicons, palette, poster',
@@ -811,7 +841,7 @@ describe('the suggestions', () => {
       '/agents/skills/design-kit%3Aicons'
     );
     expect(item.getByText(/A plugin goes off as a whole/)).toBeInTheDocument();
-    expect(item.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+    expect(item.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
   });
 
   describe('with one change for several checks', () => {
@@ -853,7 +883,7 @@ describe('the suggestions', () => {
 
     it('takes one decision for all of them', async () => {
       const { api, count, title } = await sameChange();
-      const decide = vi.spyOn(api, 'decideFinding');
+      const decide = vi.spyOn(api, 'decide');
       const { user } = open(PATHS.suggestions, api);
       const item = within(await screen.findByRole('article', { name: title }));
       await user.click(item.getByRole('button', { name: 'I applied this' }));
@@ -861,7 +891,8 @@ describe('the suggestions', () => {
       await waitFor(() =>
         expect(within(done).getAllByText(/failed runs? of/).length).toBeGreaterThanOrEqual(count)
       );
-      expect(decide).toHaveBeenCalledTimes(count);
+      expect(decide).toHaveBeenCalledTimes(1);
+      expect(decide.mock.calls[0][0].ids).toHaveLength(count);
       expect(screen.queryByRole('article')).not.toBeInTheDocument();
     });
 
@@ -869,7 +900,7 @@ describe('the suggestions', () => {
       const { api, count } = await sameChange();
       const { findings } = await api.listFindings({});
       const one = findings.find(({ kind }) => kind === 'unmarked_failures')!;
-      await api.decideFinding(one.id, { state: 'rejected', reason: 'I know' });
+      await api.decide({ ids: [one.id], state: 'rejected', reason: 'I know' });
       open(PATHS.suggestions, api);
       const [item] = await screen.findAllByRole('article');
       expect(within(item).queryAllByRole('listitem')).toHaveLength(count === 2 ? 0 : count - 1);
@@ -897,7 +928,7 @@ describe('a finding', () => {
 
   it('needs a reason for “Not useful”', async () => {
     const api = createSampleApi();
-    const decide = vi.spyOn(api, 'decideFinding');
+    const decide = vi.spyOn(api, 'decide');
     const { user } = open(`/agents/suggestions/${(await findingOf(api, 'quill-parser')).id}`, api);
     await user.click(await screen.findByRole('button', { name: 'Not useful' }));
     await user.type(screen.getByLabelText('Why is this not useful?'), '   ');
@@ -983,7 +1014,7 @@ describe('the other kinds of findings', () => {
 
   it('counts the sessions that use the skill after the user made it', async () => {
     const api = createSampleApi();
-    const decide = vi.spyOn(api, 'decideFinding');
+    const decide = vi.spyOn(api, 'decide');
     const { id } = await findingOf(api, 'harbor-api', 'repeated');
     const { user } = open(`/agents/suggestions/${id}`, api);
     await user.click(await screen.findByRole('button', { name: 'I made the skill' }));
@@ -994,7 +1025,7 @@ describe('the other kinds of findings', () => {
     expect(
       await screen.findByText('No session in this repository since the change.')
     ).toBeVisible();
-    expect(decide).toHaveBeenCalledWith(id, { state: 'applied', skill: 'start-work' });
+    expect(decide).toHaveBeenCalledWith({ ids: [id], state: 'applied', skill: 'start-work' });
   });
 });
 

@@ -5,7 +5,7 @@ import { CopyButton } from '../../../components/CopyButton';
 import { DateTime } from '../../../components/ui/DateTime';
 import { Action, MAIN_ACTION, QUIET_ACTION, SECOND_ACTION, SectionTitle } from '../kit';
 import { TrialMark, WithCode } from '../parts';
-import { useDecideCodingFinding } from '../queries';
+import { useDecideCoding } from '../queries';
 import { draftPath } from '../words';
 import { ReasonForm } from './ReasonForm';
 import { SkillNameForm } from './SkillNameForm';
@@ -121,7 +121,7 @@ type DecisionWords = NonNullable<(typeof DECISIONS)[CodingFindingKind]>;
 function Decision({ finding, words }: { finding: CodingFinding; words: DecisionWords }) {
   const { decision } = finding;
   const asksForSkill = finding.kind === 'repeated' && !finding.drafts_off;
-  const decide = useDecideCodingFinding(finding.id);
+  const decide = useDecideCoding();
   const [form, setForm] = useState<'none' | 'reason' | 'skill'>('none');
   const decisionRef = useRef<HTMLDivElement>(null);
   const close = () => {
@@ -129,12 +129,15 @@ function Decision({ finding, words }: { finding: CodingFinding; words: DecisionW
     // The button that had the focus is gone.
     decisionRef.current?.focus();
   };
-  const save = (body: CodingDecisionRequest) =>
-    decide.mutate(body, {
-      onSuccess: () => {
-        close();
-      },
-    });
+  const save = (body: Omit<CodingDecisionRequest, 'ids'>) =>
+    decide.mutate(
+      { ...body, ids: [finding.id] },
+      {
+        onSuccess: () => {
+          close();
+        },
+      }
+    );
 
   return (
     <div

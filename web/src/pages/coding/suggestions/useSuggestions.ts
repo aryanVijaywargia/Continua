@@ -1,11 +1,16 @@
-import type { CodingClaim, CodingFinding, CodingSameChange } from '../../../api/coding';
+import type {
+  CodingClaim,
+  CodingFilter,
+  CodingFinding,
+  CodingSameChange,
+} from '../../../api/coding';
 import { useCodingClaims, useCodingFindings } from '../queries';
 import { useCodingView } from '../view';
 import { findingPath, findingTitle, isOpen, PATHS, plural } from '../words';
 
 /** One thing that a change is good for. */
 export interface Reason extends CodingSameChange {
-  /** Absent when it has no finding, so the person cannot decide about it. */
+  /** Absent when it has no page of its own. */
   finding?: CodingFinding;
 }
 
@@ -53,28 +58,38 @@ function titleOf(claim: CodingClaim, reasons: Suggestion['reasons']): string {
   return reasons.length > 1 ? `${first}, and ${reasons.length - 1} more like it` : first;
 }
 
-function suggestionOf(claim: CodingClaim, findings: readonly CodingFinding[]): Suggestion[] {
-  const { change, extension, finding_id, id, same_change = [], says, still_true } = claim;
+function suggestionOf(
+  claim: CodingClaim,
+  findings: readonly CodingFinding[],
+  asks: (finding: CodingFinding | undefined) => boolean
+): Suggestion[] {
+  const { extension, finding_id, id, same_change = [], says } = claim;
   const [first, ...others] = [{ id, about: says, finding_id, extension }, ...same_change]
     .map((reason) => ({ ...reason, finding: findings.find((one) => one.id === reason.finding_id) }))
-    .filter(({ finding }) =>
-      finding ? asksForSomething(finding) : change !== undefined && still_true !== 'no'
-    );
+    .filter(({ finding }) => asks(finding));
   if (!first) return [];
   const reasons = [first, ...others] as const;
   return [{ id, title: titleOf(claim, reasons), claim, reasons }];
 }
+
+/** The chosen projects and agent, without the period. */
+function useAllTime(): CodingFilter {
+  const { project, agent } = useCodingView().query;
+  return { ...(project ? { project } : {}), ...(agent ? { agent } : {}) };
+}
+
+/** What the person decided about claims that have no finding, the last one first. */
+export const useDecidedClaims = () =>
+  (useCodingClaims(useAllTime(), true).data?.claims ?? []).flatMap((claim) =>
+    suggestionOf(claim, [], () => true)
+  );
 
 /**
  * What the person could do next, for the chosen projects and agent, the most useful first. It
  * looks at all the time that Continua knows, because what comes back does so over weeks.
  */
 export function useSuggestions() {
-  const { query } = useCodingView();
-  const scope = {
-    ...(query.project ? { project: query.project } : {}),
-    ...(query.agent ? { agent: query.agent } : {}),
-  };
+  const scope = useAllTime();
   const findingsQuery = useCodingFindings(scope);
   const claimsQuery = useCodingClaims(scope);
   const findings = findingsQuery.data?.findings ?? [];
@@ -84,7 +99,13 @@ export function useSuggestions() {
     claimsQuery,
     findings,
     findingsQuery,
-    open: claims.flatMap((claim) => suggestionOf(claim, findings)),
+    open: claims.flatMap((claim) =>
+      suggestionOf(claim, findings, (finding) =>
+        finding
+          ? asksForSomething(finding)
+          : claim.change !== undefined && claim.still_true !== 'no'
+      )
+    ),
     openFindings: findings.filter(asksForSomething),
   };
 }

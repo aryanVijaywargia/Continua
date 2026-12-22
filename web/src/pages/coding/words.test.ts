@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingFact, CodingFinding } from '../../api/coding';
 import { findingFor } from './problemFinding';
-import { plainSentence, sentenceParts } from './words';
+import { differenceText } from './home/compare';
+import { plainSentence, sentenceParts, serverName, toolName } from './words';
 
 describe('a sentence of the server', () => {
   it('has its commands apart from the words', () => {
@@ -16,6 +17,28 @@ describe('a sentence of the server', () => {
   it('keeps the backticks that a command has itself', () => {
     expect(plainSentence('`` echo `date` `` failed.')).toBe('echo `date` failed.');
     expect(plainSentence('One ` alone.')).toBe('One ` alone.');
+  });
+});
+
+describe('the name of an MCP server', () => {
+  it('says that a server with only an id is a connector', () => {
+    const id = '1b2c3d4e-0000-4000-8000-0123456789ab';
+    expect(serverName(id)).toBe('claude.ai connector 1b2c3d4e…');
+    expect(toolName(`mcp__${id}__list_events`)).toBe(
+      'list_events of claude.ai connector 1b2c3d4e…'
+    );
+    expect(toolName('mcp__tracker__list_events')).toBe('list_events of tracker');
+    expect(toolName('Bash')).toBe('Bash');
+  });
+});
+
+describe('the difference to the time before', () => {
+  it('has fewer things, and less of an amount', () => {
+    expect(differenceText(1, 2, '7d')).toBe('1 fewer than in the 7 days before');
+    expect(differenceText(1, 2, '7d', (cost) => `$${cost}`)).toBe(
+      '$1 less than in the 7 days before'
+    );
+    expect(differenceText(3, 2, '7d')).toBe('1 more than in the 7 days before');
   });
 });
 

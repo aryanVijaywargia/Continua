@@ -32,7 +32,7 @@ import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from 
 import { findInInput, findPlace } from '../session/findPlace';
 import { problemOf } from '../words';
 import { writeDraft } from './drafts';
-import { extensionOf, isUseOf, listClaims, writeOverview } from './overview';
+import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
 
@@ -392,6 +392,7 @@ class SampleApi implements CodingApi {
       this.visible().filter(({ session }) => matches(session, query)),
       findings,
       new Map(this.found().map(({ cases, finding }) => [finding.id, cases])),
+      (claim) => this.decisions.get(claim.id.replace(CLAIM_PREFIX, '')),
       query
     );
   }
@@ -435,24 +436,24 @@ class SampleApi implements CodingApi {
     return { finding, cases: rows, case_total: cases.length };
   }
 
-  async decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding> {
-    this.findingWith(id);
-    const reason = body.reason?.trim();
-    if (body.state === 'rejected' && !reason) {
-      throw new ApiError(400, 'invalid_request', 'A rejected finding needs a reason.');
+  async decide({ ids, reason: text, skill, state }: CodingDecisionRequest) {
+    const reason = text?.trim();
+    if (state === 'rejected' && !reason) {
+      throw new ApiError(400, 'invalid_request', 'This needs a reason.');
     }
-    this.decisions.set(
-      id,
-      body.state === 'open'
-        ? { state: 'open' }
-        : {
-            state: body.state,
-            decided_at: new Date().toISOString(),
-            ...(reason ? { reason } : {}),
-            ...(body.skill ? { skill: body.skill } : {}),
-          }
-    );
-    return this.findingWith(id).finding;
+    for (const id of ids) {
+      this.decisions.set(
+        id.replace(CLAIM_PREFIX, ''),
+        state === 'open'
+          ? { state }
+          : {
+              state,
+              decided_at: new Date().toISOString(),
+              ...(reason ? { reason } : {}),
+              ...(skill ? { skill } : {}),
+            }
+      );
+    }
   }
 
   async reviewFinding(id: string, body: CodingReviewRequest): Promise<CodingFinding> {

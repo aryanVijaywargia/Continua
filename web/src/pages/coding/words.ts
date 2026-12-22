@@ -254,6 +254,18 @@ export const skillPath = (name: string) => `${PATHS.skills}/${encodeURIComponent
 export const findingPath = (id: string) => `${PATHS.suggestions}/${encodeURIComponent(id)}`;
 export const draftPath = (id: string, kind: CodingDraftKind) => `${findingPath(id)}/${kind}`;
 
+const CONNECTOR = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/;
+
+/** The histories have only the id of a connector of claude.ai, which nobody can read. */
+export const serverName = (name: string) =>
+  CONNECTOR.test(name) ? `claude.ai connector ${name.slice(0, 8)}…` : name;
+
+/** "list_events of tracker" for mcp__tracker__list_events. Other names stay as they are. */
+export function toolName(name: string): string {
+  const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
+  return tool ? `${tool} of ${serverName(server)}` : name;
+}
+
 /** All kinds of tokens together. */
 export const allTokens = ({ cache_read, cache_write, input, output }: CodingTokens) =>
   input + cache_write + cache_read + output;

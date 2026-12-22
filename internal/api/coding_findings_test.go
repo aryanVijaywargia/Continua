@@ -40,24 +40,35 @@ func TestCodingFindings(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		return decodeJSONBody[CodingFinding](t, rec)
 	}
-	applied := put("/decision", `{"state":"applied","skill":"run-go-test"}`)
+	decideAs := func(id, decision string) CodingFinding {
+		t.Helper()
+		rec := codingRequestTo(router, http.MethodPut, "/api/coding/decisions", `{"ids":["`+id+`"],`+decision+`}`)
+		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+		return getCoding[CodingFindingDetail](t, router, target).Finding
+	}
+	id := strings.TrimPrefix(target, "/api/coding/findings/")
+	applied := decideAs(id, `"state":"applied","skill":"run-go-test"`)
 	assert.Equal(t, "run-go-test", *applied.Decision.Skill)
 	assert.NotNil(t, applied.Decision.DecidedAt)
 	assert.Equal(t, StillMeasuring, applied.Comparison.Result)
 	assert.Equal(t, 3, applied.Comparison.Before.Unmarked)
-	assert.Nil(t, put("/decision", `{"state":"open"}`).Comparison)
-	assert.Equal(t, "not ours", *put("/decision", `{"state":"rejected","reason":" not ours "}`).Decision.Reason)
+	assert.Nil(t, decideAs("claim_"+id, `"state":"open"`).Comparison)
+	assert.Equal(t, "not ours", *decideAs(id, `"state":"rejected","reason":" not ours "`).Decision.Reason)
 	assert.Equal(t, "no", *put("/review", `{"verdict":"wrong","reason":"no"}`).Review.Reason)
 	assert.Nil(t, put("/review", `{"verdict":"none"}`).Review)
 
+	const decisions = "/api/coding/decisions"
 	for _, tt := range [][2]string{
-		{"/decision", `{"state":"rejected"}`}, {"/decision", `{"state":"rejected","reason":"  "}`}, {"/decision", `{"state":"done"}`},
-		{"/decision", `{"state":"applied","skill":"Has Spaces"}`}, {"/decision", `{"state":"open","skill":"a"}`},
-		{"/decision", `{"state":"applied","reason":"` + strings.Repeat("a", 501) + `"}`},
-		{"/review", `{"verdict":"wrong"}`}, {"/review", `{}`},
+		{decisions, `{"ids":["a"],"state":"rejected"}`}, {decisions, `{"ids":["a"],"state":"rejected","reason":"  "}`},
+		{decisions, `{"ids":["a"],"state":"done"}`}, {decisions, `{"ids":["a"],"state":"applied","skill":"Has Spaces"}`},
+		{decisions, `{"ids":["a"],"state":"open","skill":"a"}`},
+		{decisions, `{"ids":["a"],"state":"applied","reason":"` + strings.Repeat("a", 501) + `"}`},
+		{decisions, `{"state":"open"}`}, {decisions, `{"ids":["a"` + strings.Repeat(`,"a"`, 1000) + `],"state":"open"}`},
+		{target + "/review", `{"verdict":"wrong"}`}, {target + "/review", `{}`},
 	} {
-		assert.Equal(t, http.StatusBadRequest, codingRequestTo(router, http.MethodPut, target+tt[0], tt[1]).Code, tt[1])
+		assert.Equal(t, http.StatusBadRequest, codingRequestTo(router, http.MethodPut, tt[0], tt[1]).Code, tt[1])
 	}
+	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodPut, decisions, `{"ids":["gone"],"state":"open"}`).Code)
 	for _, missing := range []string{"/api/coding/findings/gone", "/api/coding/findings/gone/drafts/skill", target + "/drafts/poem"} {
 		assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, missing, "").Code, missing)
 	}

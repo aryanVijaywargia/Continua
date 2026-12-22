@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -42,8 +43,9 @@ type Claim struct {
 	Next string
 	// Change is what makes it better for good, or "". Where names the file for it, or is "".
 	Change, Where string
-	// FindingID is "" for a claim that the user cannot decide about.
+	// FindingID is "" for a claim without a finding. Then Decision is what the user did with it.
 	FindingID string
+	Decision  coding.Decision
 	// Extension is the skill or the MCP server that it is about, or nil.
 	Extension *Extension
 	// SameChange has the other claims that the same change answers. Only Grouped fills it.
@@ -73,7 +75,7 @@ func InstructionFile(agent agentlog.Agent) string {
 
 // Claims returns what the sessions that the filter picks show, the most useful first. kinds
 // empty returns all kinds. The numbers of a claim are those of all its cases, also of the ones
-// outside the period. A finding that the user rejected is no claim.
+// outside the period. What the user rejected is no claim, and Decided has it.
 func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...string) ([]Claim, error) {
 	findings, err := db.FindingsOf(ctx, filter)
 	if err != nil {
@@ -90,7 +92,9 @@ func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...
 		}
 	}
 	for i := range habits {
-		claims = append(claims, ofHabit(&habits[i]))
+		if !habits[i].Decided() {
+			claims = append(claims, ofHabit(&habits[i]))
+		}
 	}
 	if len(kinds) > 0 {
 		claims = slices.DeleteFunc(claims, func(c Claim) bool { return !slices.Contains(kinds, c.Kind) })
@@ -101,19 +105,43 @@ func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...
 	return claims, nil
 }
 
+// Decided returns the claims without a finding with which the user is done, the last one first.
+// A finding has its decision itself.
+func Decided(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...string) ([]Claim, error) {
+	habits, err := db.Habits(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	var claims []Claim
+	for i := range habits {
+		if habits[i].Decided() && (len(kinds) == 0 || slices.Contains(kinds, string(habits[i].Kind))) {
+			claims = append(claims, ofHabit(&habits[i]))
+		}
+	}
+	slices.SortStableFunc(claims, func(a, b Claim) int { return b.Decision.At.Compare(a.Decision.At) })
+	return claims, nil
+}
+
+// SubjectID returns the id of the finding or the habit that the user means with the id of a claim.
+func SubjectID(id string) string { return strings.TrimPrefix(id, idPrefix) }
+
+const idPrefix = "claim_"
+
 // Grouped puts the claims that ask for the same change into the first one of them, so that the user
 // gets one suggestion and not the same one many times. All extensions that one agent can switch off
-// in one place are one change. The order stays.
+// in one place are one change. Those that the user decided at another time are another group. The
+// order stays.
 func Grouped(claims []Claim) []Claim {
 	type change struct {
 		kind, text, repository string
 		agent                  agentlog.Agent
 		over                   bool
+		decision               coding.Decision
 	}
 	groups, places := make([]Claim, 0, len(claims)), map[change]int{}
 	for i := range claims {
 		c := claims[i]
-		key := change{text: c.Change, repository: c.Repository.ID, agent: c.Agent, over: c.StillTrue == coding.NoLonger}
+		key := change{text: c.Change, repository: c.Repository.ID, agent: c.Agent, over: c.StillTrue == coding.NoLonger, decision: c.Decision}
 		switch c.Kind {
 		case string(coding.HabitUnused):
 			key.kind, key.text = c.Kind, ""
@@ -198,7 +226,7 @@ func (c *Claim) rank() int {
 
 func ofFinding(f *coding.Finding) Claim {
 	c := Claim{
-		ID: "claim_" + f.ID, Kind: string(f.Kind), Agent: f.Agent, Repository: f.Repository,
+		ID: idPrefix + f.ID, Kind: string(f.Kind), Agent: f.Agent, Repository: f.Repository,
 		Sessions: f.Sessions, OfSessions: f.OfSessions, FirstSeen: f.FirstSeen, LastSeen: f.LastSeen, StillTrue: f.StillTrue,
 		Proof: f.Proof(maxProof), FindingID: f.ID, finding: f,
 	}
@@ -270,9 +298,9 @@ var classWords = map[shell.ErrorClass]string{
 
 func ofHabit(h *coding.Habit) Claim {
 	c := Claim{
-		ID: "claim_" + h.ID, Kind: string(h.Kind), Agent: h.Agent, Setup: h.Repository.ID == "", Repository: h.Repository,
+		ID: idPrefix + h.ID, Kind: string(h.Kind), Agent: h.Agent, Setup: h.Repository.ID == "", Repository: h.Repository,
 		Times: h.Times, Sessions: h.Sessions, OfSessions: h.OfSessions, FirstSeen: h.FirstSeen, LastSeen: h.LastSeen,
-		StillTrue: h.StillTrue, Proof: h.Proof(maxProof), habit: h,
+		StillTrue: h.StillTrue, Proof: h.Proof(maxProof), Decision: h.Decision, habit: h,
 	}
 	if h.Extension != "" {
 		c.Extension = &Extension{Kind: h.Extension, Name: h.Name}
@@ -290,10 +318,11 @@ func ofHabit(h *coding.Habit) Claim {
 			command(h.Name), h.Sessions, sessions(h.OfSessions))
 		c.Next = "Ask the user before you run it. Do not look for another way to do the same."
 	case coding.HabitLargeOutput:
+		what := call(h.Name)
 		c.Says = fmt.Sprintf("%s returned about %s tokens each time, %s in %s.",
-			command(h.Name), tokens(h.Bytes), times(h.Times), sessions(h.Sessions))
+			upperFirst(what), tokens(h.Bytes), times(h.Times), sessions(h.Sessions))
 		c.Next = "Do not read all of it. Search it, or read the lines that you need."
-		c.Change = "Do not read all that " + command(h.Name) + " returns. Search it, or read the lines that you need."
+		c.Change = "Do not read all that " + what + " returns. Search it, or read the lines that you need."
 		c.Where = InstructionFile(h.Agent)
 	case coding.HabitCompactions:
 		c.Says = fmt.Sprintf("%d of %s filled the context at least two times, so the agent had to go on from a summary.",
@@ -301,12 +330,12 @@ func ofHabit(h *coding.Habit) Claim {
 		c.Next = "Keep large results out of the conversation, and suggest a new session for a new task."
 	case coding.HabitUnused:
 		c.Says = fmt.Sprintf("%s was there in %s over %d days, and no session used it.",
-			extension(h), sessions(h.Sessions), int(h.LastSeen.Sub(h.FirstSeen).Hours()/24))
+			upperFirst(extension(h)), sessions(h.Sessions), int(h.LastSeen.Sub(h.FirstSeen).Hours()/24))
 		c.Next = "Ask the user whether they still need it."
-		c.Change = "Switch off " + strings.ToLower(extension(h)[:1]) + extension(h)[1:] + ", unless you still need it."
+		c.Change = "Switch off " + extension(h) + ", unless you still need it."
 	case coding.HabitFailingExtension:
 		c.Says = fmt.Sprintf("%s failed %d of %s, in %d of the %s that used it.",
-			extension(h), h.Times, times(h.OfTimes), h.Sessions, sessions(h.OfSessions))
+			upperFirst(extension(h)), h.Times, times(h.OfTimes), h.Sessions, sessions(h.OfSessions))
 		c.Next = "Look at the error of its last failure before you rely on it."
 	}
 	return c
@@ -314,10 +343,38 @@ func ofHabit(h *coding.Habit) Claim {
 
 func extension(h *coding.Habit) string {
 	if h.Extension == agentlog.MCPServer {
-		return "The MCP server " + command(h.Name)
+		return server(h.Name)
 	}
-	return "The skill " + command(h.Name)
+	return "the skill " + command(h.Name)
 }
+
+// connector is the name that a connector of claude.ai has in the histories: only its id.
+var connector = regexp.MustCompile(`^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$`)
+
+func server(name string) string {
+	if connector.MatchString(name) {
+		return "the claude.ai connector " + command(name[:8]+"…")
+	}
+	return "the MCP server " + command(name)
+}
+
+// readers are the programs that show a file.
+var readers = []string{"bat", "cat", "head", "less", "nl", "sed", "tail"}
+
+// call names what returned something. A person cannot read the name of a tool with the id of its
+// server in it, nor a command with a placeholder for each file.
+func call(name string) string {
+	if of, tool, ok := strings.Cut(strings.TrimPrefix(name, "mcp__"), "__"); ok && strings.HasPrefix(name, "mcp__") {
+		return "the tool " + command(tool) + " of " + server(of)
+	}
+	words := strings.Fields(name)
+	if len(words) > 0 && slices.Contains(readers, words[0]) && slices.Contains(words, "<path>") && !strings.ContainsAny(name, "|;") {
+		return "reading files with " + command(words[0])
+	}
+	return command(name)
+}
+
+func upperFirst(text string) string { return strings.ToUpper(text[:1]) + text[1:] }
 
 // maxQuote is how many characters of a command or of a prompt a sentence has.
 const maxQuote = 120

@@ -18,6 +18,9 @@ import type { FoundCase } from './findings';
 import { LISTED_EXTENSIONS } from './plans';
 import { stepRef, type BuiltSession } from './sessionBuilder';
 
+/** The id of a claim is that of its finding with this before it. */
+export const CLAIM_PREFIX = 'claim_';
+
 const WEEKS = 4;
 const DAY_MS = 24 * 3_600_000;
 const WEEK_MS = 7 * DAY_MS;
@@ -189,7 +192,7 @@ function claimOfFinding(
 ): CodingClaim {
   const { agent, change, first_seen_at, id, kind, last_seen_at, repository } = finding;
   return {
-    id: `claim-${id}`,
+    id: CLAIM_PREFIX + id,
     kind,
     says: saysOf(finding),
     agent,
@@ -249,7 +252,7 @@ function unusedExtensions(sessions: readonly BuiltSession[]): CodingClaim[] {
         const { kind, name } = extension;
         const what = `${kind === 'skill' ? 'skill' : 'MCP server'} \`${name}\``;
         return {
-          id: `claim-unused-${agent}-${kind}-${name}`,
+          id: `${CLAIM_PREFIX}unused-${agent}-${kind}-${name}`,
           kind: 'unused_extension',
           says: `The ${what} was there in ${plural(group.length, 'session')}, and no session used it.`,
           agent,
@@ -300,16 +303,23 @@ export function listClaims(
   sessions: readonly BuiltSession[],
   findings: readonly CodingFinding[],
   cases: ReadonlyMap<string, readonly FoundCase[]>,
-  { grouped: together = false }: CodingClaimsQuery
+  decisionOf: (claim: CodingClaim) => CodingClaim['decision'],
+  { decided = false, grouped: together = false }: CodingClaimsQuery
 ): CodingClaimList {
-  const flat = [
+  const unused = unusedExtensions(sessions).map((claim) => ({
+    ...claim,
+    decision: decisionOf(claim),
+  }));
+  const isDone = ({ decision }: CodingClaim) => decision !== undefined && decision.state !== 'open';
+  const waiting = [
     ...KINDS.flatMap((kind) =>
       findings
         .filter((finding) => finding.kind === kind && isOpen(finding))
         .map((finding) => claimOfFinding(finding, cases.get(finding.id) ?? [], sessions))
     ),
-    ...unusedExtensions(sessions),
+    ...unused.filter((claim) => !isDone(claim)),
   ];
+  const flat = decided ? unused.filter(isDone) : waiting;
   const claims = together ? grouped(flat) : flat;
   return { claims, total: claims.length };
 }

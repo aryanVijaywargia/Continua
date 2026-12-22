@@ -70,7 +70,7 @@ export function Activity({ overview }: { overview: CodingOverview }) {
           <div style={{ height: CHART_HEIGHT + 76 }} />
         )}
       </section>
-      <div className="mt-9 grid gap-x-11 gap-y-8 lg:grid-cols-[3fr_2fr]">
+      <div className="mt-9 grid gap-x-11 gap-y-8 xl:grid-cols-[3fr_2fr]">
         <ByProject overview={overview} />
         <ByAgent overview={overview} />
       </div>

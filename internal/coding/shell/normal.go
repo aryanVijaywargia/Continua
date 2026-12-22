@@ -92,3 +92,23 @@ func shorten(text string) string {
 	end := " …" + hex.EncodeToString(sum[:6])
 	return strings.ToValidUTF8(text[:maxNormal-len(end)], "") + end
 }
+
+// Readable is a Normalized line for a person: `cat PATH` becomes `cat <path>`.
+func Readable(normalized string) string {
+	words := strings.Split(normalized, " ")
+	for i, word := range words {
+		name, value, found := strings.Cut(word, "=")
+		if !found {
+			name, value = "", word
+		} else {
+			name += "="
+		}
+		switch value {
+		case "PATH", "TEXT", "HASH", "N":
+			words[i] = name + "<" + placeholders[value] + ">"
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+var placeholders = map[string]string{"PATH": "path", "TEXT": "text", "HASH": "id", "N": "number"}

@@ -18,7 +18,7 @@ import {
 import { useCodingExtensions } from '../queries';
 import { lastUseText, usedInText, verdictOf } from '../skills/verdict';
 import { periodTitle, useCodingView, type Period } from '../view';
-import { AGENT_NAMES, modelName, plural } from '../words';
+import { AGENT_NAMES, modelName, plural, serverName } from '../words';
 
 /** The MCP servers that the agents could use, and which of their tools they did use. */
 export function ToolsPage() {
@@ -86,7 +86,7 @@ export function ToolsPage() {
                           onClick={() => setSearch({ server: server.name }, { replace: true })}
                           className="break-all text-left font-mono text-[13.5px] font-semibold hover:underline max-md:min-h-[40px]"
                         >
-                          {server.name}
+                          {serverName(server.name)}
                         </button>
                         <span className="block text-[13px] font-normal text-fg-3 md:hidden">
                           used in {usedInText(server)}
@@ -131,11 +131,13 @@ function Server({ period, server }: { period: Period; server: CodingExtension })
   const unused = listed_sessions - used_sessions;
   return (
     <section
-      aria-label={`The server ${name}`}
+      aria-label={`The server ${serverName(name)}`}
       className="mt-5 rounded-[10px] border border-line-strong px-[22px] py-5"
     >
       <h3 className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="break-all font-mono text-lg font-bold">{name}</span>
+        <span className="break-all font-mono text-lg font-bold" title={name}>
+          {serverName(name)}
+        </span>
         <Chip tone={verdict.tone}>{verdict.text}</Chip>
       </h3>
       <p className="m-0 mt-2 font-semibold">

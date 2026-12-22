@@ -34,6 +34,10 @@ func (s *Server) readCoding(w http.ResponseWriter, read func(*coding.DB) (any, e
 		writeCodingError(w, err)
 		return
 	}
+	if answer == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	writeJSON(w, http.StatusOK, answer)
 }
 
@@ -48,7 +52,7 @@ func writeCodingError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "coding_consent_needed",
 			"Continua may not read the session histories of your coding agents yet.")
 	case errors.Is(err, coding.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "Continua has no such session, step, request or finding.")
+		writeError(w, http.StatusNotFound, "not_found", "Continua has no such session, step, request, finding or claim.")
 	case errors.Is(err, coding.ErrTextMissing):
 		writeError(w, http.StatusConflict, "coding_text_missing", "Continua has no text of these sessions any more.")
 	default:

@@ -3214,6 +3214,12 @@ class CodingDecision(BaseModel):
 
 
 class CodingDecisionRequest(BaseModel):
+    ids: list[str] = Field(
+        ...,
+        description="The ids of findings or of claims",
+        max_length=1000,
+        min_length=1,
+    )
     state: State2
     reason: str | None = Field(
         None, description="Needed for `rejected`", max_length=500, min_length=1
@@ -4403,8 +4409,11 @@ class CodingClaim(BaseModel):
         description="The file of the repository where `change` belongs, such as `CLAUDE.md`",
     )
     finding_id: str | None = Field(
+        None, description="The finding to draft from. Absent when there is none."
+    )
+    decision: CodingDecision | None = Field(
         None,
-        description="The finding to decide about, or to draft from. Absent when there is none.",
+        description="What the user did with a claim that has no finding. Only with `decided`.",
     )
     extension: CodingClaimExtension | None = None
     same_change: list[CodingSameChange] | None = Field(

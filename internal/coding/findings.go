@@ -116,6 +116,8 @@ type Finding struct {
 	hint  string
 	// answeredAs is the id that finding_answers has for it.
 	answeredAs string
+	// checks counts the runs of the check of an Unmarked until the change.
+	checks CheckCount
 }
 
 // Unmarked counts the failed runs of a check.
@@ -289,7 +291,13 @@ type foundCache struct {
 	at       time.Time
 	settings Settings
 	found    foundAll
+	// known has what an answer needs of each finding and habit of the last search. A write does
+	// not empty it, so that an answer never waits for a search. It has no text.
+	known map[string]known
 }
+
+// known is under which id finding_answers has a finding or a habit, and its kind.
+type known struct{ answeredAs, kind string }
 
 // foundAll is what one reading of all commands finds.
 type foundAll struct {
@@ -320,9 +328,69 @@ func (c *foundCache) get(settings Settings) (found foundAll, ok bool, writes int
 func (c *foundCache) put(found foundAll, settings Settings, writes int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.known = found.known()
 	if c.writes == writes {
 		c.at, c.settings, c.found = time.Now(), settings, found
 	}
+}
+
+// decided is drop after the user decided, which changes no other number of what was found. So
+// what is kept gets the decision, and nobody has to search again.
+func (c *foundCache) decided(ids []string, decision Decision) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writes++
+	found, ok := c.found.decided(ids, decision)
+	if !ok {
+		c.at = time.Time{}
+	}
+	c.found = found
+}
+
+func (all foundAll) known() map[string]known {
+	ids := make(map[string]known, len(all.findings)+len(all.habits))
+	for i := range all.findings {
+		ids[all.findings[i].ID] = known{all.findings[i].answeredAs, string(all.findings[i].Kind)}
+	}
+	for i := range all.habits {
+		ids[all.habits[i].ID] = known{all.habits[i].ID, string(all.habits[i].Kind)}
+	}
+	return ids
+}
+
+// decided returns a copy in which these findings and habits have the decision, which was made
+// just now. It is not ok when an older change of the user ends: then its cases count again.
+func (all foundAll) decided(ids []string, decision Decision) (found foundAll, ok bool) {
+	found = foundAll{slices.Clone(all.findings), slices.Clone(all.habits)}
+	for i := range found.habits {
+		if slices.Contains(ids, found.habits[i].ID) {
+			found.habits[i].Decision = decision
+		}
+	}
+	for i := range found.findings {
+		f := &found.findings[i]
+		if !slices.Contains(ids, f.ID) {
+			continue
+		}
+		if f.Decision.State == DecisionApplied {
+			return foundAll{}, false
+		}
+		f.Decision, f.answeredAs = decision, f.ID
+		if decision.State != DecisionApplied {
+			continue
+		}
+		switch f.Kind {
+		case FindingUnmarked:
+			f.Comparison = &Comparison{Result: "still_measuring", Before: f.checks}
+		case FindingWorkedInstead, FindingRepeated:
+			f.Since = &SinceChange{}
+			if decision.Skill != "" {
+				f.Since.WithSkill = new(int)
+			}
+		}
+	}
+	sortFindings(found.findings)
+	return found, true
 }
 
 // Findings finds what came back, the open findings first and then by the last case.
@@ -402,14 +470,21 @@ func (db *DB) find(ctx context.Context, settings Settings) (foundAll, error) {
 			findings[i].DraftsOff = "text_hidden"
 		}
 	}
-	slices.SortStableFunc(findings, func(a, b Finding) int {
-		closed := func(f *Finding) int { return int(flag(f.Decision.State != DecisionOpen)) }
-		return cmp.Or(cmp.Compare(closed(&a), closed(&b)), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
-	})
+	sortFindings(findings)
+	for i := range habits {
+		habits[i].Decision = answers[habits[i].ID].decision
+	}
 	slices.SortStableFunc(habits, func(a, b Habit) int {
 		return cmp.Or(b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
 	})
 	return foundAll{findings, habits}, nil
+}
+
+func sortFindings(findings []Finding) {
+	slices.SortStableFunc(findings, func(a, b Finding) int {
+		closed := func(f *Finding) int { return int(flag(f.Decision.State != DecisionOpen)) }
+		return cmp.Or(cmp.Compare(closed(&a), closed(&b)), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
+	})
 }
 
 // Finding finds one finding again.
@@ -715,11 +790,11 @@ func shown(runs []*run) string {
 	text := oneLine(runs[0].text)
 	for _, r := range runs {
 		if r.text != runs[0].text {
-			return r.normalized
+			return shell.Readable(r.normalized)
 		}
 	}
 	if text == "" || text != strings.TrimSpace(runs[0].text) {
-		return runs[0].normalized // It has several lines.
+		return shell.Readable(runs[0].normalized) // It has several lines.
 	}
 	return text
 }
@@ -775,6 +850,7 @@ func (g *group) unmarkedFailures() (findings []Finding) {
 		f.setCases(cases)
 		before, after := f.split(byTool[tool])
 		count := countChecks(before)
+		f.checks = count
 		f.Unmarked = &Unmarked{Check: tool, Failed: count.Failed, Unmarked: count.Unmarked}
 		for _, r := range before {
 			if r.unmarked() && r.feedsPipe {

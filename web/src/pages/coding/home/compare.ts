@@ -16,11 +16,13 @@ export function differenceText(
   now: number,
   before: number,
   period: Period,
-  write: (difference: number) => string = (difference) => difference.toLocaleString('en-US')
+  /** For what is not counted in whole things, such as money. */
+  write?: (difference: number) => string
 ): string | undefined {
   const name = BEFORE[period];
   if (!name) return undefined;
   const difference = Math.abs(now - before);
   if (difference === 0) return `Same as ${name}`;
-  return `${write(difference)} ${now > before ? 'more' : 'less'} than ${name}`;
+  const amount = write ? write(difference) : difference.toLocaleString('en-US');
+  return `${amount} ${now > before ? 'more' : write ? 'less' : 'fewer'} than ${name}`;
 }

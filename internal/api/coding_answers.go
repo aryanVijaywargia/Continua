@@ -39,7 +39,13 @@ func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
 		kinds := mapAll(valueOf(params.Kind), func(kind *CodingClaimKind) string { return string(*kind) })
-		claims, err := answers.Claims(r.Context(), db, &filter, kinds...)
+		var claims []answers.Claim
+		var err error
+		if valueOf(params.Decided) {
+			claims, err = answers.Decided(r.Context(), db, &filter, kinds...)
+		} else {
+			claims, err = answers.Claims(r.Context(), db, &filter, kinds...)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -129,6 +135,10 @@ func codingClaim(claim *answers.Claim) CodingClaim {
 			}
 		})
 		mapped.SameChange = &same
+	}
+	if state := claim.Decision.State; state != "" && state != coding.DecisionOpen {
+		decision := codingDecision(&claim.Decision)
+		mapped.Decision = &decision
 	}
 	if !claim.Setup {
 		repository := codingRepository(claim.Repository)

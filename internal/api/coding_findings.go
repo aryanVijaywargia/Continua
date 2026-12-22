@@ -15,6 +15,7 @@ const (
 	maxCodingCases     = 200
 	maxCodingReason    = 500
 	maxCodingSkill     = 64
+	maxCodingDecided   = 1000
 )
 
 var codingSkillName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -44,10 +45,14 @@ func (s *Server) GetCodingFinding(w http.ResponseWriter, r *http.Request, id Cod
 	})
 }
 
-// DecideCodingFinding handles PUT /api/coding/findings/{id}/decision.
-func (s *Server) DecideCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId) {
+// DecideCoding handles PUT /api/coding/decisions.
+func (s *Server) DecideCoding(w http.ResponseWriter, r *http.Request) {
 	var body CodingDecisionRequest
 	if !decodeJSONRequest(w, r, &body) {
+		return
+	}
+	if len(body.Ids) == 0 || len(body.Ids) > maxCodingDecided {
+		writeError(w, http.StatusBadRequest, "invalid_request", "ids has 1 to 1000 ids.")
 		return
 	}
 	decision := &coding.Decision{State: coding.DecisionState(body.State), Skill: valueOf(body.Skill)}
@@ -67,7 +72,8 @@ func (s *Server) DecideCodingFinding(w http.ResponseWriter, r *http.Request, id 
 			"skill goes with applied. It has small letters, digits and hyphens, at most 64 of them.")
 		return
 	}
-	s.readCoding(w, func(db *coding.DB) (any, error) { return codingAnswered(db.Decide(r.Context(), id, decision)) })
+	ids := mapAll(body.Ids, func(id *string) string { return answers.SubjectID(*id) })
+	s.readCoding(w, func(db *coding.DB) (any, error) { return nil, db.Decide(r.Context(), ids, decision) })
 }
 
 // ReviewCodingFinding handles PUT /api/coding/findings/{id}/review.
@@ -89,14 +95,13 @@ func (s *Server) ReviewCodingFinding(w http.ResponseWriter, r *http.Request, id 
 	if !ok {
 		return
 	}
-	s.readCoding(w, func(db *coding.DB) (any, error) { return codingAnswered(db.Review(r.Context(), id, review)) })
-}
-
-func codingAnswered(finding *coding.Finding, err error) (any, error) {
-	if err != nil {
-		return nil, err
-	}
-	return codingFinding(finding), nil
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		finding, err := db.Review(r.Context(), id, review)
+		if err != nil {
+			return nil, err
+		}
+		return codingFinding(finding), nil
+	})
 }
 
 // codingReason checks what the user wrote, or writes why it cannot stay.
@@ -128,15 +133,18 @@ func (s *Server) GetCodingDraft(w http.ResponseWriter, r *http.Request, id Codin
 	})
 }
 
+func codingDecision(d *coding.Decision) CodingDecision {
+	return CodingDecision{
+		State: CodingDecisionState(d.State), Reason: present(d.Reason), Skill: present(d.Skill), DecidedAt: present(d.At),
+	}
+}
+
 func codingFinding(f *coding.Finding) CodingFinding {
 	mapped := CodingFinding{
 		Id: f.ID, Kind: CodingFindingKind(f.Kind), Trial: f.Trial, Agent: CodingAgentId(f.Agent), Repository: codingRepository(f.Repository),
 		SessionCount: f.Sessions, FirstSeenAt: f.FirstSeen, LastSeenAt: f.LastSeen,
 		DraftsOff: present(CodingFindingDraftsOff(f.DraftsOff)),
-		Decision: CodingDecision{
-			State: CodingDecisionState(f.Decision.State), Reason: present(f.Decision.Reason), Skill: present(f.Decision.Skill),
-			DecidedAt: present(f.Decision.At),
-		},
+		Decision:  codingDecision(&f.Decision),
 	}
 	for _, kind := range f.Drafts() {
 		mapped.Drafts = append(mapped.Drafts, CodingDraftKind(kind))

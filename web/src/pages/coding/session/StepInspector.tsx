@@ -7,7 +7,7 @@ import { DateTime } from '../../../components/ui/DateTime';
 import { formatBytes, formatDuration, formatTokens } from '../../../utils/format';
 import { CheckResult } from '../parts';
 import { useCodingFindings, useCodingSteps, useCodingStepText } from '../queries';
-import { costText, findingPath, markText, plural, sessionPath } from '../words';
+import { costText, findingPath, markText, plural, sessionPath, toolName } from '../words';
 import { findInInput, findPlace } from './findPlace';
 import { FoundText } from './FoundText';
 import type { StepSelection } from './selection';
@@ -55,7 +55,7 @@ export function StepInspector({
     <section aria-label="Open step">
       <div className="sticky top-0 z-10 flex h-10 items-center gap-1 border-b border-line bg-panel pl-4 pr-2">
         <h2 className="m-0 truncate font-mono text-xs font-medium text-fg">
-          {step?.kind === 'LLM' ? 'Answer' : (step?.name ?? 'Step')}
+          {step?.kind === 'LLM' ? 'Answer' : step ? toolName(step.name) : 'Step'}
         </h2>
         <span className="flex-1" />
         {problems.total > 0 ? (

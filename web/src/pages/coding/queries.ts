@@ -11,9 +11,12 @@ import {
 import { useCallback, useEffect, useRef } from 'react';
 import type {
   CodingApi,
+  CodingClaimList,
   CodingDecisionRequest,
   CodingDraft,
   CodingDraftKind,
+  CodingFinding,
+  CodingFindingList,
   CodingReviewRequest,
   CodingFilter,
   CodingSessionList,
@@ -115,12 +118,15 @@ export function useSomeCodingSessions(query: CodingSessionsQuery, enabled = true
 /** The most that the server gives. */
 const CLAIMS = 200;
 
-/** What the sessions show, one claim for each change. */
-export function useCodingClaims(query: CodingFilter) {
+/**
+ * What the sessions show, one claim for each change. With `decided`, what the person is done with
+ * and that has no finding.
+ */
+export function useCodingClaims(query: CodingFilter, decided = false) {
   const api = useCodingApi();
   return useQuery({
-    queryKey: [...CODING_KEY, 'claims', query],
-    queryFn: () => api.listClaims({ ...query, grouped: true, limit: CLAIMS }),
+    queryKey: [...CODING_KEY, 'claims', query, decided],
+    queryFn: () => api.listClaims({ ...query, grouped: true, decided, limit: CLAIMS }),
   });
 }
 
@@ -349,14 +355,25 @@ export const useDeleteCodingSession = () =>
     }
   );
 
-export const useDecideCodingFinding = (id: string) =>
-  useCodingMutation((api, body: CodingDecisionRequest) => api.decideFinding(id, body));
-
-/** The same decision for findings that ask for the same change. */
-export const useDecideCodingFindings = (ids: readonly string[]) =>
-  useCodingMutation((api, body: CodingDecisionRequest) =>
-    Promise.all(ids.map((id) => api.decideFinding(id, body)))
+/**
+ * Shows the decision at once. The server can need a second to find everything again, when an agent
+ * works at the same time.
+ */
+function showDecision(client: QueryClient, { ids, reason, skill, state }: CodingDecisionRequest) {
+  const decided = (finding: CodingFinding): CodingFinding =>
+    ids.includes(finding.id) ? { ...finding, decision: { state, reason, skill } } : finding;
+  client.setQueriesData<CodingFindingList>(
+    { queryKey: [...CODING_KEY, 'findings'] },
+    (list) => list && { ...list, findings: list.findings.map(decided) }
   );
+  client.setQueriesData<CodingClaimList>(
+    { queryKey: [...CODING_KEY, 'claims'] },
+    (list) => list && { ...list, claims: list.claims.filter(({ id }) => !ids.includes(id)) }
+  );
+}
+
+export const useDecideCoding = () =>
+  useCodingMutation((api, body: CodingDecisionRequest) => api.decide(body), showDecision);
 
 export const useReviewCodingFinding = (id: string) =>
   useCodingMutation((api, body: CodingReviewRequest) => api.reviewFinding(id, body));

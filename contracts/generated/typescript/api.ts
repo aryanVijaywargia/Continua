@@ -2446,8 +2446,8 @@ export interface paths {
          *     cases, also of the ones outside the period.
          *
          *     Continua computes the claims at each request, with fixed sentences and without a model.
-         *     A finding that the user rejected is no claim. To decide about a claim or to draft a
-         *     skill from it, use the finding of its `finding_id`.
+         *     What the user rejected is no claim. To draft a skill from a claim, use the finding of its
+         *     `finding_id`.
          *
          */
         get: operations["listCodingClaims"];
@@ -2516,7 +2516,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/coding/findings/{id}/decision": {
+    "/api/coding/decisions": {
         parameters: {
             query?: never;
             header?: never;
@@ -2525,13 +2525,15 @@ export interface paths {
         };
         get?: never;
         /**
-         * Record what the user did with a finding
-         * @description `applied` says that the user made the change; `comparison` or `since_change` counts
-         *     from this time on. `rejected` hides the finding from the front page and needs a
-         *     `reason`. `open` takes the last decision back. Continua changes no file of the user.
+         * Record what the user did with some findings and claims
+         * @description Stores one decision for all of them or for none. `applied` says that the user made the
+         *     change; `comparison` or `since_change` of a finding counts from this time on, and a claim
+         *     without a finding comes back when it was seen again. `rejected` hides them from the front
+         *     page and needs a `reason`. `open` takes the last decision back. Continua changes no file
+         *     of the user.
          *
          */
-        put: operations["decideCodingFinding"];
+        put: operations["decideCoding"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6150,6 +6152,8 @@ export interface components {
             decided_at?: string;
         };
         CodingDecisionRequest: {
+            /** @description The ids of findings or of claims */
+            ids: string[];
             /** @enum {string} */
             state: "open" | "applied" | "rejected";
             /** @description Needed for `rejected` */
@@ -6385,8 +6389,10 @@ export interface components {
             change?: string;
             /** @description The file of the repository where `change` belongs, such as `CLAUDE.md` */
             where?: string;
-            /** @description The finding to decide about, or to draft from. Absent when there is none. */
+            /** @description The finding to draft from. Absent when there is none. */
             finding_id?: string;
+            /** @description What the user did with a claim that has no finding. Only with `decided`. */
+            decision?: components["schemas"]["CodingDecision"];
             extension?: components["schemas"]["CodingClaimExtension"];
             /** @description The other claims that the same change answers. Only there when the claims are
              *     grouped, and when there are some.
@@ -11093,6 +11099,10 @@ export interface operations {
                  *     one change. `total` and `limit` then count what is left.
                  *      */
                 grouped?: boolean;
+                /** @description True returns the claims without a finding with which the user is done, in place of the
+                 *     others. A finding has its decision itself.
+                 *      */
+                decided?: boolean;
                 limit?: number;
             };
             header?: never;
@@ -11219,14 +11229,11 @@ export interface operations {
             501: components["responses"]["CodingNotImplemented"];
         };
     };
-    decideCodingFinding: {
+    decideCoding: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description The finding id */
-                id: components["parameters"]["CodingFindingId"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -11235,14 +11242,12 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The finding after the decision */
-            200: {
+            /** @description The decision is stored */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["CodingFinding"];
-                };
+                content?: never;
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];

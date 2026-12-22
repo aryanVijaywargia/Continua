@@ -79,6 +79,8 @@ export type CodingSessionSort =
 export interface CodingClaimsQuery extends CodingFilter {
   /** One claim for each change, with the others of the same change inside. */
   grouped?: boolean;
+  /** Those with which the person is done, in place of the others. */
+  decided?: boolean;
   limit?: number;
 }
 
@@ -122,7 +124,8 @@ export interface CodingApi {
   listClaims(query: CodingClaimsQuery): Promise<CodingClaimList>;
   listFindings(query: CodingFilter): Promise<CodingFindingList>;
   getFinding(id: string, query?: { limit?: number }): Promise<CodingFindingDetail>;
-  decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding>;
+  /** One decision for findings and claims, for all of them or for none. */
+  decide(body: CodingDecisionRequest): Promise<void>;
   reviewFinding(id: string, body: CodingReviewRequest): Promise<CodingFinding>;
   getDraft(findingId: string, kind: CodingDraftKind): Promise<CodingDraft>;
   listExtensions(query: CodingFilter): Promise<CodingExtensionList>;
@@ -163,7 +166,9 @@ export const codingServerApi: CodingApi = {
   listClaims: (query) => get('claims', query),
   listFindings: (query) => get('findings', query),
   getFinding: (finding, query) => get(`findings/${id(finding)}`, query),
-  decideFinding: (finding, body) => send('PUT', `findings/${id(finding)}/decision`, body),
+  decide: async (body) => {
+    await requestAPI('/api/coding/decisions', { method: 'PUT', body: JSON.stringify(body) });
+  },
   reviewFinding: (finding, body) => send('PUT', `findings/${id(finding)}/review`, body),
   getDraft: (finding, kind) => get(`findings/${id(finding)}/drafts/${kind}`),
   listExtensions: (query) => get('extensions', query),
