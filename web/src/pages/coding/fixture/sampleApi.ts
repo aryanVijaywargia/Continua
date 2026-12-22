@@ -23,7 +23,8 @@ import type {
 } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
 import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from './plans';
-import { AGENTS, buildSession, countChecks, problemKind, stepRef, type BuiltSession } from './sessionBuilder';
+import { problemOf } from '../words';
+import { AGENTS, buildSession, countChecks, stepRef, type BuiltSession } from './sessionBuilder';
 
 const HOUR = 3_600_000;
 /** A problem is a finding when it came back this often, in at least two sessions. */
@@ -78,7 +79,8 @@ export function createSampleApi(options: SampleApiOptions = {}): CodingApi {
 class SampleApi implements CodingApi {
   private readonly now: number;
   private readonly importTickMs: number;
-  private built: BuiltSession[];
+  /** Built at the first question, so a page that needs only the status stays quick. */
+  private sessions?: BuiltSession[];
   private status: CodingStatus;
   private importStartedAt = 0;
   private readonly decisions = new Map<string, CodingFinding['decision']>();
@@ -86,7 +88,6 @@ class SampleApi implements CodingApi {
   constructor({ now = Date.now(), firstVisit = false, importTickMs = 90 }: SampleApiOptions) {
     this.now = now;
     this.importTickMs = importTickMs;
-    this.built = buildAll(now);
     for (const change of APPLIED_CHANGES) {
       const repository = REPOSITORIES[change.repository];
       this.decisions.set(findingId(repository.id, change.agent, repository.check), {
@@ -106,6 +107,11 @@ class SampleApi implements CodingApi {
     if (!firstVisit) {
       this.finishImport(['claude_code', 'codex', 'gemini_cli']);
     }
+  }
+
+  private get built(): BuiltSession[] {
+    this.sessions ??= buildAll(this.now);
+    return this.sessions;
   }
 
   async getStatus(): Promise<CodingStatus> {
@@ -156,7 +162,7 @@ class SampleApi implements CodingApi {
   async deleteData(): Promise<void> {
     const { agents } = this.status;
     this.decisions.clear();
-    this.built = buildAll(this.now);
+    this.sessions = undefined;
     this.status = {
       state: 'consent_needed',
       agents: agents.map((source) => ({ ...source, consented: false })),
@@ -203,7 +209,7 @@ class SampleApi implements CodingApi {
 
   async deleteSession(id: string): Promise<void> {
     this.find(id);
-    this.built = this.built.filter((built) => built.session.id !== id);
+    this.sessions = this.built.filter((built) => built.session.id !== id);
   }
 
   async listSteps(sessionId: string, query: Parameters<CodingApi['listSteps']>[1]) {
@@ -211,7 +217,7 @@ class SampleApi implements CodingApi {
       (step) =>
         step.subagent_id === query.subagent_id &&
         (!query.request_id || step.request_id === query.request_id) &&
-        (!query.only || problemKind(step) === query.only)
+        (!query.only || problemOf(step) === query.only)
     );
     const rest = steps.filter((step) => step.seq > (query.after ?? 0));
     const page = rest.slice(0, query.limit ?? 200);
@@ -350,9 +356,9 @@ class SampleApi implements CodingApi {
       import: {
         files_done: files,
         files_total: files,
-        sessions: this.built.filter(({ session }) => agents.includes(session.agent)).length,
-        started_at: finished,
-        ...this.status.import,
+        // From the plans, because building all sessions only to count them takes time.
+        sessions: SESSION_PLANS.filter((plan) => agents.includes(plan.agent)).length,
+        started_at: this.status.import?.started_at ?? finished,
         finished_at: finished,
       },
     };

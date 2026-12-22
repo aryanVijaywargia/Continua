@@ -5,7 +5,6 @@ import type {
   CodingCheckCount,
   CodingFact,
   CodingProblem,
-  CodingProblemKind,
   CodingRequest,
   CodingSession,
   CodingStep,
@@ -16,11 +15,11 @@ import type {
   CodingTokens,
 } from '../../../api/coding';
 import { REPOSITORIES, type CheckPlan, type SessionPlan, type SubagentPlan } from './plans';
+import { LONG_WAIT_MS, problemOf } from '../words';
 import { Random } from './random';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
-export const LONG_WAIT_MS = 5 * MINUTE;
 const BLOCKED_CALLS_SHOWN_FROM = 3;
 
 interface ToolNames {
@@ -81,6 +80,19 @@ const THOUGHTS = [
   'The error message should say which line it was.',
   'That change is enough here. The next one is in the test file.',
   'I will read the test next, because it shows what is expected.',
+  'Two tests fail for the same reason, so one change fixes both.',
+  'The old code handled this case in a comment only.',
+  'I will split this function, because it does two things.',
+  'This is the last caller. After it the old name can go.',
+  'The value can be missing here, so the check comes first.',
+  'I see the difference now: one path rounds and the other does not.',
+  'The comment is out of date. I will write what the code does.',
+  'I will move this to the place where the others are.',
+  'That was the wrong file. The real one is next to it.',
+  'Let me look at how the other package solves this.',
+  'The loop stops one step too early.',
+  'I will make the message shorter and keep the number in it.',
+  'This constant has no name yet. I will give it one.',
 ] as const;
 
 const ANSWERS = [
@@ -155,18 +167,8 @@ export function stepRef(step: CodingStep): CodingStepRef {
   };
 }
 
-export function problemKind(step: CodingStep): CodingProblemKind | null {
-  if (step.check?.unmarked) return 'unmarked_failure';
-  if (step.mark === 'denied' || step.mark === 'hook_blocked') return 'blocked';
-  if (step.mark === 'error') return 'error';
-  return isLongWait(step) ? 'long_wait' : null;
-}
-
-function isLongWait(step: CodingStep): boolean {
-  return (
-    step.kind === 'TOOL' && !step.started_subagent_id && (step.latency_ms ?? 0) >= LONG_WAIT_MS
-  );
-}
+const isLongWait = (step: CodingStep) =>
+  step.kind === 'TOOL' && !step.started_subagent_id && (step.latency_ms ?? 0) >= LONG_WAIT_MS;
 
 function longest(steps: readonly CodingStep[]): CodingStep | undefined {
   return steps.reduce<CodingStep | undefined>(
@@ -191,7 +193,7 @@ function factsOf(steps: readonly CodingStep[]): CodingFact[] {
       step: stepRef(wait),
     });
   }
-  const blocked = steps.filter((step) => problemKind(step) === 'blocked');
+  const blocked = steps.filter((step) => problemOf(step) === 'blocked');
   if (blocked.length >= BLOCKED_CALLS_SHOWN_FROM) {
     facts.push({ kind: 'blocked_calls', count: blocked.length, step: stepRef(blocked[0]) });
   }
@@ -250,6 +252,7 @@ class SessionBuilder {
   private readonly size: number;
   private requestId = '';
   private failures = 0;
+  private thoughts: string[] = [];
 
   constructor(
     private readonly plan: SessionPlan,
@@ -331,7 +334,7 @@ class SessionBuilder {
         : {}),
     };
     const problems = ordered.flatMap((step): CodingProblem[] => {
-      const kind = problemKind(step);
+      const kind = problemOf(step);
       return kind
         ? [{ kind, step: stepRef(step), at: step.started_at, title: step.title }]
         : [];
@@ -449,8 +452,14 @@ class SessionBuilder {
     return full;
   }
 
+  /** Every sentence comes once before one comes again. */
+  private nextThought(): string {
+    if (this.thoughts.length === 0) this.thoughts = this.random.shuffle(THOUGHTS);
+    return this.thoughts.pop()!;
+  }
+
   private think(lane: Lane, answer?: string) {
-    const title = answer ?? this.random.pick(THOUGHTS);
+    const title = answer ?? this.nextThought();
     const latency = this.random.int(3200, 41_000);
     const output = this.random.int(90, answer ? 420 : 1100);
     const written = this.random.int(500, 3800);

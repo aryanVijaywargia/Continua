@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
-import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { TracesPage } from './pages/TracesPage';
 import { TraceDetailPage } from './pages/TraceDetailPage';
 import { EngineRunsPage } from './pages/EngineRunsPage';
@@ -9,6 +9,8 @@ import { SessionsPage } from './pages/SessionsPage';
 import { SessionDetailPage } from './pages/SessionDetailPage';
 import { SessionComparePage } from './pages/SessionComparePage';
 import { InvestigateRoute } from './pages/investigate/InvestigateRoute';
+import { codingRoutes } from './pages/coding/codingRoutes';
+import { StartPage } from './pages/coding/StartPage';
 import { PolicyPage } from './pages/PolicyPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { EngineHealthPage, EngineProjectionRepairRedirect } from './pages/EngineHealthPage';
@@ -34,8 +36,9 @@ export function App() {
         <BrowserRouter>
           <AccessTokenGate>
             <Routes>
-              <Route path="/" element={<Navigate to="/traces" replace />} />
+              <Route path="/" element={<StartPage />} />
               <Route element={<AppShell />}>
+                {codingRoutes}
                 <Route path="/dashboard" element={<OverviewPage />} />
                 <Route path="/traces" element={<TracesPage />} />
                 <Route path="/engine/runs" element={<EngineRunsPage />} />

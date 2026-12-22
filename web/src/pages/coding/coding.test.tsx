@@ -1,0 +1,266 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, createRoutesFromElements, Route, RouterProvider } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import type { CodingApi } from '../../api/coding';
+import { CodingApiContext } from './CodingApiContext';
+import { codingRoutes } from './codingRoutes';
+import { createSampleApi, CHANGE_TEXT } from './fixture/sampleApi';
+import { StartPage } from './StartPage';
+
+function open(path: string, api: CodingApi = createSampleApi()) {
+  const router = createMemoryRouter(
+    createRoutesFromElements(
+      <>
+        <Route path="/" element={<StartPage />} />
+        <Route path="/traces" element={<p>The traces</p>} />
+        {codingRoutes}
+      </>
+    ),
+    { initialEntries: [path] }
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <CodingApiContext.Provider value={api}>
+        <RouterProvider router={router} />
+      </CodingApiContext.Provider>
+    </QueryClientProvider>
+  );
+  return { api, router, user: userEvent.setup() };
+}
+
+const rowTitles = () =>
+  screen.getAllByRole('row').flatMap((row) => within(row).queryAllByRole('link').map((link) => link.textContent));
+
+async function idOf(api: CodingApi, title: string): Promise<string> {
+  const { sessions } = await api.listSessions({ q: title });
+  return sessions[0].id;
+}
+
+async function findingOf(api: CodingApi, repository: string) {
+  const { findings } = await api.listFindings();
+  return findings.find((finding) => finding.repository.name === repository)!;
+}
+
+describe('the first visit', () => {
+  it('reads nothing before the click, and then shows the sessions of the chosen agents', async () => {
+    const api = createSampleApi({ firstVisit: true, importTickMs: 1 });
+    const { user } = open('/agents', api);
+    const listSessions = vi.spyOn(api, 'listSessions');
+    expect(await screen.findByText(/deletes its own history after 30 days/)).toBeInTheDocument();
+    expect(listSessions).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('checkbox', { name: /Codex/ }));
+    await user.click(screen.getByRole('checkbox', { name: /Gemini CLI/ }));
+    await user.click(screen.getByRole('button', { name: 'Read my sessions' }));
+
+    expect(await screen.findByText('24 sessions')).toBeInTheDocument();
+    expect(within(screen.getByLabelText('Agent')).queryByText(/Codex/)).not.toBeInTheDocument();
+  });
+
+  it('needs at least one agent', async () => {
+    const { user } = open('/agents', createSampleApi({ firstVisit: true }));
+    for (const agent of [/Claude Code/, /Codex/, /Gemini CLI/]) {
+      await user.click(await screen.findByRole('checkbox', { name: agent }));
+    }
+    expect(screen.getByRole('button', { name: 'Read my sessions' })).toBeDisabled();
+  });
+
+  it('is not the start page until then', async () => {
+    const before = open('/', createSampleApi({ firstVisit: true }));
+    await waitFor(() => expect(before.router.state.location.pathname).toBe('/traces'));
+    const after = open('/');
+    await waitFor(() => expect(after.router.state.location.pathname).toBe('/agents'));
+  });
+});
+
+describe('the session list', () => {
+  it('finds the session with the longest wait', async () => {
+    const { router, user } = open('/agents');
+    await screen.findByText('40 sessions');
+    await user.selectOptions(screen.getByLabelText('Order'), 'Longest wait first');
+    await waitFor(() => expect(rowTitles()[0]).toBe('Build the radar view for the kiosk'));
+    expect(screen.getByRole('columnheader', { name: 'Longest wait' })).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?sort=longest_wait');
+  });
+
+  it('keeps its filters in the URL and says when nothing matches', async () => {
+    const { router, user } = open('/agents?agent=codex');
+    expect(await screen.findByText('10 sessions found')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Blocked calls/ }));
+    expect(await screen.findByText('1 session found')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?agent=codex&fact=blocked_calls');
+
+    await user.type(screen.getByLabelText('Search sessions'), 'nothing like this');
+    expect(await screen.findByText('No session matches these filters.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear the filters' }));
+    expect(await screen.findByText('40 sessions')).toBeInTheDocument();
+  });
+
+  it('shows open findings only, and one fact on a row', async () => {
+    open('/agents');
+    const found = await screen.findByRole('region', { name: 'Found in your sessions' });
+    expect(within(found).getAllByRole('link').map((link) => link.textContent)).toEqual([
+      expect.stringContaining('go test failed 18 times in quill-parser.'),
+      expect.stringContaining('tsc failed 8 times in ferry-maps.'),
+    ]);
+    const row = (await screen.findByRole('link', { name: 'Keep map tiles for offline use' })).closest('tr')!;
+    expect(within(row).getAllByText('1 check failed without a mark')).not.toHaveLength(0);
+    expect(within(row).queryByText(/took/)).not.toBeInTheDocument();
+  });
+});
+
+describe('a session', () => {
+  it('goes to a check that failed without a mark with one key', async () => {
+    const api = createSampleApi();
+    const { router, user } = open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);
+    await screen.findByRole('heading', { level: 1, name: 'Accept nested tables in the parser' });
+    await user.keyboard('n');
+    const step = await screen.findByRole('region', { name: 'Open step' });
+    expect(
+      await within(step).findByText('The output shows a failure. The log has no error mark.')
+    ).toBeInTheDocument();
+    expect(within(step).getByText('no error mark')).toBeInTheDocument();
+    expect(within(step).getByRole('link', { name: /11 times in quill-parser/ })).toBeInTheDocument();
+    expect(router.state.location.search).toMatch(/^\?step=\d+$/);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('region', { name: 'Open step' })).not.toBeInTheDocument();
+  });
+
+  it('opens a link to a step of a nested subagent', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'one reader');
+    const { subagents } = await api.getSession(id);
+    const nested = subagents.find((subagent) => subagent.parent_subagent_id)!;
+    open(`/agents/sessions/${id}?step=2&subagent=${nested.id}`, api);
+    const step = await screen.findByRole('region', { name: 'Open step' });
+    expect(await within(step).findByRole('heading', { name: 'Grep' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelector('[data-step-row][aria-current]')).toHaveTextContent('Grep')
+    );
+  });
+
+  it('folds quiet steps until they are asked for', async () => {
+    const api = createSampleApi();
+    const { user } = open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);
+    const folded = await screen.findAllByRole('button', { name: /^Show \d+ steps:/ });
+    expect(folded.length).toBeGreaterThan(3);
+    await user.click(screen.getByRole('button', { name: 'Show every step' }));
+    expect(screen.queryByRole('button', { name: /^Show \d+ steps:/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps copied requests folded and names the session that they come from', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'ignore case');
+    const { requests, session } = await api.getSession(id);
+    const { user } = open(`/agents/sessions/${id}`, api);
+    const list = await screen.findByRole('navigation', { name: 'Requests' });
+    const more = within(list).getByRole('button', { name: /Continued from Add a search field to the shop/ });
+    expect(more).toHaveTextContent(`Show ${session.continued_from!.inherited_steps} earlier steps`);
+    const count = within(list).getAllByRole('listitem').length;
+    await user.click(more);
+    expect(within(list).getAllByRole('listitem')).toHaveLength(requests.length);
+    expect(count).toBeLessThan(requests.length);
+  });
+
+  it('can be deleted after a second question', async () => {
+    const api = createSampleApi();
+    const { router, user } = open(`/agents/sessions/${await idOf(api, 'radar view')}`, api);
+    await user.click(await screen.findByRole('button', { name: 'Delete from Continua' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('The file of Claude Code stays as it is.');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete session' }));
+    expect(await screen.findByText('39 sessions')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/agents');
+  });
+
+  it('says when there is none', async () => {
+    open('/agents/sessions/gone');
+    expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeInTheDocument();
+  });
+});
+
+describe('a finding', () => {
+  it('copies the exact change', async () => {
+    const api = createSampleApi();
+    const { user } = open(`/agents/findings/${(await findingOf(api, 'quill-parser')).id}`, api);
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.click(await screen.findByRole('button', { name: 'Copy the change' }));
+    expect(writeText).toHaveBeenCalledWith(CHANGE_TEXT);
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('needs a reason for “Not useful”', async () => {
+    const api = createSampleApi();
+    const decide = vi.spyOn(api, 'decideFinding');
+    const { user } = open(`/agents/findings/${(await findingOf(api, 'quill-parser')).id}`, api);
+    await user.click(await screen.findByRole('button', { name: 'Not useful' }));
+    await user.type(screen.getByLabelText('Why is this not useful?'), '   ');
+    await user.click(screen.getByRole('button', { name: 'Save the reason' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Write a reason first.');
+    expect(decide).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('Why is this not useful?'), 'I read the output myself');
+    await user.click(screen.getByRole('button', { name: 'Save the reason' }));
+    expect(await screen.findByText(/Not useful for you: I read the output myself/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Take this back' }));
+    expect(await screen.findByRole('button', { name: 'I applied this' })).toBeInTheDocument();
+  });
+
+  it('measures from the moment that the change was applied', async () => {
+    const api = createSampleApi();
+    const { user } = open(`/agents/findings/${(await findingOf(api, 'quill-parser')).id}`, api);
+    await user.click(await screen.findByRole('button', { name: 'I applied this' }));
+    expect(
+      await screen.findByText('Still measuring: 0 of the 20 failed checks that a comparison needs.')
+    ).toBeInTheDocument();
+    expect(screen.getByText('11 of 18 failed checks had no error mark.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['harbor-api', 'Seen again: 1 of 25 failed checks have no mark since the change.'],
+    ['weather-kiosk', 'Not seen in 21 failed checks since the change.'],
+  ])('tells the result for %s and never says that it is fixed', async (repository, sentence) => {
+    const api = createSampleApi();
+    open(`/agents/findings/${(await findingOf(api, repository)).id}`, api);
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/fixed|solved/i);
+  });
+});
+
+describe('the other pages', () => {
+  it('lists what no session used, without advice to remove it', async () => {
+    const { user } = open('/agents/extensions');
+    const row = (await screen.findByRole('rowheader', { name: 'pdf-forms' })).closest('tr')!;
+    expect(row).toHaveTextContent('No use seen in 24 sessions');
+    expect(document.body).not.toHaveTextContent(/remove/i);
+    await user.selectOptions(await screen.findByLabelText('Agent'), 'Codex');
+    await waitFor(() => expect(screen.queryByRole('rowheader', { name: 'pdf-forms' })).not.toBeInTheDocument());
+  });
+
+  it('warns about an agent version that was not checked', async () => {
+    open('/agents/reader');
+    const gemini = await screen.findByRole('region', { name: 'Gemini CLI' });
+    expect(gemini).toHaveTextContent('0.31.0 not checked yet');
+    expect(gemini).toHaveTextContent('plan_update ×41');
+  });
+
+  it('deletes the text only after a second question, and then shows none', async () => {
+    const api = createSampleApi();
+    const { router, user } = open('/agents/reader', api);
+    await user.click(await screen.findByRole('button', { name: 'Delete the text and store no more' }));
+    await user.click(screen.getByRole('button', { name: 'Delete the text' }));
+    expect(await screen.findByRole('button', { name: 'Store text again' })).toBeInTheDocument();
+    await router.navigate('/agents');
+    expect(await screen.findAllByText('Untitled session')).toHaveLength(40);
+    expect(document.body).not.toHaveTextContent(/quill|tidepool/);
+  });
+
+  it('deletes everything and is back at the first visit', async () => {
+    const { user } = open('/agents/reader');
+    await user.click(await screen.findByRole('button', { name: 'Delete all sessions' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete all sessions' }));
+    expect(await screen.findByRole('button', { name: 'Read my sessions' })).toBeInTheDocument();
+  });
+});
