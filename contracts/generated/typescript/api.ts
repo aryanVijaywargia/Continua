@@ -5701,6 +5701,8 @@ export interface components {
             latency_ms?: number;
             mark?: components["schemas"]["CodingMark"];
             check?: components["schemas"]["CodingCheck"];
+            /** @description Why the step is worth a look. Absent for a quiet step. */
+            problem?: components["schemas"]["CodingProblemKind"];
             model?: string;
             tokens?: components["schemas"]["CodingTokens"];
             /** @description The subagent that this call started */

@@ -159,10 +159,14 @@ describe('AppShell', () => {
     expect(screen.getByText('Session list content').closest('.console-theme')).not.toBeNull();
 
     const primaryNav = screen.getByRole('navigation', { name: 'Primary' });
+    const ownAgents = within(primaryNav).getByRole('group', { name: 'Your own agents' });
+    expect(within(ownAgents).getByText('Sessions').closest('a')).toHaveAttribute(
+      'href',
+      `/sessions?project_id=${PRIMARY_PROJECT_ID}`
+    );
     for (const [label, path] of [
       ['Overview', '/dashboard'],
       ['Traces', '/traces'],
-      ['Sessions', '/sessions'],
       ['Runs', '/engine/runs'],
       ['Settings', '/settings'],
     ]) {
@@ -175,7 +179,7 @@ describe('AppShell', () => {
       await within(primaryNav).findByRole('link', { name: /Engine healthy\s*lag 0/ })
     ).toHaveAttribute('href', `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}`);
     expect(within(primaryNav).queryByText('Projects')).not.toBeInTheDocument();
-    expect(within(primaryNav).getByText('Sessions').closest('a')).toHaveAttribute(
+    expect(within(ownAgents).getByText('Sessions').closest('a')).toHaveAttribute(
       'aria-current',
       'page'
     );

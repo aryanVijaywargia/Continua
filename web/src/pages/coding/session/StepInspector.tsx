@@ -1,0 +1,271 @@
+import { ChevronDown, ChevronUp, X } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import type { CodingSession, CodingStep, CodingText } from '../../../api/coding';
+import { CopyIconButton } from '../../../components/trace/CopyIconButton';
+import { DateTime } from '../../../components/ui/DateTime';
+import { formatBytes, formatDuration, formatTokens } from '../../../utils/format';
+import { CheckResult } from '../parts';
+import { useCodingFindings, useCodingSteps, useCodingStepText } from '../queries';
+import { findingPath, markText, plural, sessionPath } from '../words';
+import type { StepSelection } from './selection';
+
+export interface ProblemPosition {
+  /** From 1; undefined when the open step is no problem. */
+  current?: number;
+  /** All of them, also those that the page did not get. */
+  total: number;
+  onMove: (by: 1 | -1) => void;
+}
+
+/** Everything about the open step: what the log says, what the output shows, and both texts. */
+export function StepInspector({
+  onClose,
+  problems,
+  requestId,
+  selection,
+  session,
+}: {
+  onClose: () => void;
+  problems: ProblemPosition;
+  requestId?: string;
+  selection: StepSelection;
+  session: CodingSession;
+}) {
+  const stepsQuery = useCodingSteps(
+    session.id,
+    selection.subagentId ? { subagent_id: selection.subagentId } : { request_id: requestId ?? '' }
+  );
+  const step = stepsQuery.data?.pages
+    .flatMap((page) => page.steps)
+    .find((candidate) => candidate.seq === selection.seq);
+  const loading =
+    stepsQuery.isPending || (stepsQuery.hasNextPage && !stepsQuery.isFetchNextPageError);
+
+  return (
+    <section aria-label="Open step">
+      <div className="sticky top-0 z-10 flex h-10 items-center gap-1 border-b border-line bg-panel pl-4 pr-2">
+        <h2 className="m-0 truncate font-mono text-xs font-medium text-fg">
+          {step?.kind === 'LLM' ? 'Answer' : (step?.name ?? 'Step')}
+        </h2>
+        <span className="flex-1" />
+        {problems.total > 0 ? (
+          <>
+            <span className="mr-1 text-xs text-fg-3">
+              {problems.current ? `${problems.current} of ` : ''}
+              {problems.total} to look at
+            </span>
+            <IconButton label="Previous one to look at (P)" onClick={() => problems.onMove(-1)}>
+              <ChevronUp aria-hidden="true" className="h-4 w-4" />
+            </IconButton>
+            <IconButton label="Next one to look at (N)" onClick={() => problems.onMove(1)}>
+              <ChevronDown aria-hidden="true" className="h-4 w-4" />
+            </IconButton>
+          </>
+        ) : null}
+        <IconButton label="Close the step (Esc)" onClick={onClose}>
+          <X aria-hidden="true" className="h-4 w-4" />
+        </IconButton>
+      </div>
+      {step ? (
+        <StepBody key={step.id} session={session} step={step} />
+      ) : loading ? null : (
+        <p className="m-0 px-4 py-5 text-[13px] text-fg-2">This session has no such step.</p>
+      )}
+    </section>
+  );
+}
+
+function IconButton({
+  children,
+  label,
+  onClick,
+}: {
+  children: ReactNode;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] text-fg-2 hover:bg-hover hover:text-fg"
+    >
+      {children}
+    </button>
+  );
+}
+
+function StepBody({ session, step }: { session: CodingSession; step: CodingStep }) {
+  const textQuery = useCodingStepText(step.id);
+  const tokens = step.tokens;
+  const facts: Array<readonly [string, ReactNode]> = [
+    ['Started', <DateTime key="started" value={step.started_at} />],
+    ['Took', formatDuration(step.latency_ms)],
+    ...(step.kind === 'TOOL' ? [['The log says', markText(step)] as const] : []),
+    ...(step.model ? [['Model', step.model] as const] : []),
+    ...(tokens && !step.counted_in
+      ? [
+          ['New input', formatTokens(tokens.input + tokens.cache_write)] as const,
+          ['Cache read', formatTokens(tokens.cache_read)] as const,
+          ['Output', formatTokens(tokens.output)] as const,
+        ]
+      : []),
+  ];
+
+  return (
+    <div className="px-4 pb-8 pt-3">
+      {step.check ? <CheckExplained check={step.check} session={session} /> : null}
+      {step.counted_in ? (
+        <p className="m-0 mb-3 text-[13px] text-fg-2">
+          A copy from{' '}
+          <Link to={sessionPath(step.counted_in)} className="text-accent hover:underline">
+            the session before this one
+          </Link>
+          . Its tokens count there.
+        </p>
+      ) : null}
+      <dl className="m-0 grid grid-cols-[92px_minmax(0,1fr)] gap-y-1 text-xs">
+        {facts.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-fg-3">{label}</dt>
+            <dd className="m-0 break-words font-mono text-fg">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {textQuery.isError ? (
+        <p role="alert" className="mt-4 text-[13px] text-err">
+          Could not load the text: {textQuery.error.message}
+        </p>
+      ) : textQuery.data ? (
+        <>
+          {step.has_input ? (
+            <TextBlock
+              label={step.title && isCommand(textQuery.data.input) ? 'Command' : 'Input'}
+              text={commandOf(textQuery.data.input)}
+            />
+          ) : null}
+          {step.kind === 'COMPACTION' ? null : (
+            <TextBlock
+              evidence={step.check?.evidence}
+              label={step.kind === 'LLM' ? 'Text' : 'Output'}
+              text={textQuery.data.output}
+            />
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function CheckExplained({
+  check,
+  session,
+}: {
+  check: NonNullable<CodingStep['check']>;
+  session: CodingSession;
+}) {
+  const findingsQuery = useCodingFindings();
+  if (!check.unmarked) {
+    return (
+      <p className="m-0 mb-3 text-[13px]">
+        <span className="font-mono text-xs text-fg-2">{check.tool}</span>{' '}
+        <CheckResult check={check} />
+      </p>
+    );
+  }
+  const finding = findingsQuery.data?.findings.find(
+    (candidate) =>
+      candidate.agent === session.agent &&
+      candidate.repository.id === session.repository.id &&
+      candidate.check === check.tool
+  );
+  return (
+    <div className="mb-4 border-l-[3px] border-err bg-err-bg px-3 py-2.5 text-[13px] leading-5 text-fg">
+      <p className="m-0 font-medium">The output shows a failure. The log has no error mark.</p>
+      {check.feeds_pipe ? (
+        <p className="m-0 mt-1 text-fg-2">
+          The check writes into a pipe, so the shell returned the result of the command after it.
+        </p>
+      ) : null}
+      {finding ? (
+        <Link
+          to={findingPath(finding.id)}
+          className="mt-1.5 inline-block text-xs font-medium text-accent hover:underline"
+        >
+          {plural(finding.unmarked, 'time')} in {finding.repository.name}: see what to change
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
+function readCommand(text: CodingText): string | null {
+  try {
+    const input: unknown = JSON.parse(text.text ?? '');
+    const command = (input as { command?: unknown } | null)?.command;
+    return typeof command === 'string' ? command : null;
+  } catch {
+    return null;
+  }
+}
+
+const isCommand = (text: CodingText) => readCommand(text) !== null;
+
+/** The input of a shell call without the JSON around the command. */
+function commandOf(text: CodingText): CodingText {
+  const command = readCommand(text);
+  return command === null ? text : { ...text, text: command };
+}
+
+const NO_TEXT: Record<Exclude<CodingText['state'], 'stored'>, string> = {
+  none: 'The history has no text here.',
+  hidden: 'Hidden, because Continua stores no text.',
+  expired: 'Deleted, because the text was older than you wanted to keep it.',
+};
+
+function TextBlock({
+  evidence,
+  label,
+  text,
+}: {
+  evidence?: string;
+  label: string;
+  text: CodingText;
+}) {
+  const content = text.text ?? '';
+  return (
+    <div className="mt-4">
+      <div className="mb-1 flex items-center gap-2 text-xs text-fg-3">
+        <h3 className="m-0 text-xs font-normal">{label}</h3>
+        {text.state === 'stored' ? (
+          <CopyIconButton aria-label={`Copy the ${label.toLowerCase()}`} getValue={() => content} />
+        ) : null}
+        {text.masked ? <span>{plural(text.masked, 'secret')} replaced</span> : null}
+        {text.cut ? <span>cut from {formatBytes(text.original_bytes)}</span> : null}
+      </div>
+      {text.state === 'stored' ? (
+        <pre className="m-0 max-h-[420px] overflow-auto whitespace-pre-wrap break-words rounded-[3px] bg-code px-3 py-2.5 font-mono text-xs leading-[18px] text-fg">
+          <Highlighted part={evidence} text={content} />
+        </pre>
+      ) : (
+        <p className="m-0 text-[13px] text-fg-2">{NO_TEXT[text.state]}</p>
+      )}
+    </div>
+  );
+}
+
+/** Marks the line that shows the failure. */
+function Highlighted({ part, text }: { part?: string; text: string }) {
+  const at = part ? text.indexOf(part) : -1;
+  if (!part || at === -1) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <mark className="bg-err-bg text-err">{part}</mark>
+      {text.slice(at + part.length)}
+    </>
+  );
+}

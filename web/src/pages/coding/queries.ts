@@ -1,0 +1,184 @@
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
+import { useCallback } from 'react';
+import type {
+  CodingAgentId,
+  CodingApi,
+  CodingDecisionRequest,
+  CodingSessionsQuery,
+} from '../../api/coding';
+import { useCodingApi } from './CodingApiContext';
+
+const IMPORT_POLL_MS = 300;
+const SESSION_PAGE_SIZE = 50;
+const STEP_PAGE_SIZE = 200;
+const FINDING_CASES = 200;
+/** Every query of the section starts with this key, so one call can refresh them all. */
+const CODING_KEY = ['coding'] as const;
+
+export function useCodingStatus() {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'status'],
+    queryFn: () => api.getStatus(),
+    refetchInterval: (query) => (query.state.data?.state === 'importing' ? IMPORT_POLL_MS : false),
+  });
+}
+
+/** The sessions page by page. `sessionsRead` makes the list grow while the first import runs. */
+export function useCodingSessions(query: CodingSessionsQuery, sessionsRead?: number) {
+  const api = useCodingApi();
+  return useInfiniteQuery({
+    queryKey: [...CODING_KEY, 'sessions', query, sessionsRead],
+    queryFn: ({ pageParam }) =>
+      api.listSessions({ ...query, offset: pageParam, limit: SESSION_PAGE_SIZE }),
+    initialPageParam: 0,
+    getNextPageParam: (page, pages) => {
+      const loaded = pages.reduce((total, { sessions }) => total + sessions.length, 0);
+      return page.sessions.length > 0 && loaded < page.total ? loaded : undefined;
+    },
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Every agent and repository that has a session, for the filters of another page. */
+export function useCodingFacets() {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'facets'],
+    queryFn: async () => (await api.listSessions({ limit: 1 })).facets,
+  });
+}
+
+export function useCodingSession(id: string) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'session', id],
+    queryFn: () => api.getSession(id),
+  });
+}
+
+/** The steps of one request, or of one subagent, page by page. */
+export function useCodingSteps(
+  sessionId: string,
+  lane: { request_id: string } | { subagent_id: string }
+) {
+  const api = useCodingApi();
+  return useInfiniteQuery({
+    queryKey: [...CODING_KEY, 'steps', sessionId, lane],
+    queryFn: ({ pageParam }) =>
+      api.listSteps(sessionId, { ...lane, after: pageParam, limit: STEP_PAGE_SIZE }),
+    initialPageParam: 0,
+    getNextPageParam: (page) => page.next_after,
+  });
+}
+
+export function useCodingStepText(stepId: string) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'step-text', stepId],
+    queryFn: () => api.getStepText(stepId),
+  });
+}
+
+export function useCodingRequestText(requestId: string, enabled: boolean) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'request-text', requestId],
+    queryFn: () => api.getRequestText(requestId),
+    enabled,
+  });
+}
+
+export function useCodingFindings() {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'findings'],
+    queryFn: () => api.listFindings(),
+  });
+}
+
+export function useCodingFinding(id: string) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'finding', id],
+    queryFn: () => api.getFinding(id, { limit: FINDING_CASES }),
+  });
+}
+
+export function useCodingExtensions(query: { agent?: CodingAgentId; repository?: string }) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'extensions', query],
+    queryFn: () => api.listExtensions(query),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCodingHealth() {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'health'],
+    queryFn: () => api.getHealth(),
+  });
+}
+
+/** What the import has read since a page asked comes in with this. */
+export function useRefreshCoding() {
+  const client = useQueryClient();
+  return useCallback(() => void client.invalidateQueries({ queryKey: CODING_KEY }), [client]);
+}
+
+/**
+ * A change on the server; the pages read their data again after it. `forget` drops what the
+ * browser still holds of deleted data, so that no page shows it from memory.
+ */
+function useCodingMutation<Input, Output>(
+  run: (api: CodingApi, input: Input) => Promise<Output>,
+  forget?: (client: QueryClient, input: Input) => void
+) {
+  const api = useCodingApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Input) => run(api, input),
+    onSuccess: (_output, input) => {
+      forget?.(client, input);
+      // Not awaited, so a page can leave a deleted session before anything asks for it again.
+      void client.invalidateQueries({ queryKey: CODING_KEY });
+    },
+  });
+}
+
+export const useGiveConsent = () =>
+  useCodingMutation((api, body: Parameters<CodingApi['giveConsent']>[0]) => api.giveConsent(body));
+
+const forgetClosedPages = (client: QueryClient) =>
+  client.removeQueries({ queryKey: CODING_KEY, type: 'inactive' });
+
+export const useUpdateCodingSettings = () =>
+  useCodingMutation(
+    (api, body: Parameters<CodingApi['updateSettings']>[0]) => api.updateSettings(body),
+    forgetClosedPages
+  );
+
+export const useDeleteCodingData = () =>
+  useCodingMutation<void, void>((api) => api.deleteData(), forgetClosedPages);
+
+export const useDeleteCodingSession = () =>
+  useCodingMutation(
+    (api, id: string) => api.deleteSession(id),
+    (client, id) => {
+      for (const key of [['session', id], ['steps', id], ['step-text'], ['request-text']]) {
+        client.removeQueries({ queryKey: [...CODING_KEY, ...key] });
+      }
+    }
+  );
+
+export const useDecideCodingFinding = (id: string) =>
+  useCodingMutation((api, body: CodingDecisionRequest) => api.decideFinding(id, body));

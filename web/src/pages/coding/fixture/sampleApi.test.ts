@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import { createSampleApi } from './sampleApi';
+
+const NOW = Date.parse('2026-03-10T15:00:00Z');
+
+describe('the made-up coding sessions', () => {
+  it('has 40 sessions of three agents, with each fact on the row of at least one', async () => {
+    const { facets, sessions, total } = await createSampleApi({ now: NOW }).listSessions({ limit: 100 });
+    expect(total).toBe(40);
+    expect(facets.agents.map((agent) => agent.value).sort()).toEqual(['claude_code', 'codex', 'gemini_cli']);
+    expect(new Set(sessions.flatMap((session) => session.facts.slice(0, 1).map((fact) => fact.kind)))).toEqual(
+      new Set(['unmarked_failures', 'long_wait', 'blocked_calls', 'subagent_output', 'compacted'])
+    );
+    expect(sessions.filter((session) => session.live)).toHaveLength(1);
+    expect(sessions.filter((session) => !session.numbers_checked)).toHaveLength(1);
+  });
+
+  it('is the same each time', async () => {
+    const list = () => createSampleApi({ now: NOW }).listSessions({ limit: 100 });
+    expect(await list()).toEqual(await list());
+  });
+
+  it('has totals that equal the steps, without what a session inherited', async () => {
+    const api = createSampleApi({ now: NOW });
+    const { sessions } = await api.listSessions({ limit: 100 });
+    for (const row of sessions) {
+      const { problem_total, requests, session, subagents } = await api.getSession(row.id);
+      const lists = await Promise.all(
+        [undefined, ...subagents.map((subagent) => subagent.id)].map((subagent_id) =>
+          api.listSteps(row.id, { subagent_id, limit: 10_000 })
+        )
+      );
+      const own = lists.flatMap((list) => list.steps).filter((step) => !step.inherited);
+      expect(own).toHaveLength(session.step_count);
+      expect(own.reduce((sum, step) => sum + (step.tokens?.output ?? 0), 0)).toBe(session.tokens.output);
+      expect(requests.filter((request) => !request.inherited)).toHaveLength(session.request_count);
+      const unmarked = own.filter((step) => step.check?.unmarked).length;
+      expect(session.facts.find((fact) => fact.kind === 'unmarked_failures')?.count ?? 0).toBe(unmarked);
+      expect(problem_total).toBeGreaterThanOrEqual(unmarked);
+    }
+  });
+
+  it('has findings before a change and with each result after one', async () => {
+    const { findings } = await createSampleApi({ now: NOW }).listFindings();
+    expect(findings.map((finding) => finding.comparison?.result ?? finding.decision.state).sort()).toEqual([
+      'not_seen',
+      'open',
+      'open',
+      'seen_again',
+      'still_measuring',
+    ]);
+  });
+
+  it('gives no private text once the text is hidden', async () => {
+    const api = createSampleApi({ now: NOW });
+    await api.updateSettings({ hide_text: true });
+    const { sessions } = await api.listSessions({ limit: 100 });
+    const details = await Promise.all(sessions.map((session) => api.getSession(session.id)));
+    const steps = await api.listSteps(sessions[0].id, {});
+    const text = await api.getStepText(steps.steps[1].id);
+    expect(text.input.state).toBe('hidden');
+    expect(JSON.stringify([sessions, details, steps, text])).not.toMatch(/quill|tidepool|nested tables|go test \.\/|~\/projects/);
+  });
+
+  it('refuses the sessions before the first consent', async () => {
+    await expect(createSampleApi({ firstVisit: true }).listSessions({})).rejects.toMatchObject({ status: 409 });
+  });
+});

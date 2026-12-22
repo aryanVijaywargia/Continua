@@ -937,6 +937,10 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
   });
   // The engine link shows the shell's engine status once the health read lands.
   await expect(navigation.getByRole('link')).toHaveText([
+    'Sessions',
+    'Findings',
+    'Skills and MCP servers',
+    'Reader',
     'Overview',
     'Traces',
     'Sessions',
