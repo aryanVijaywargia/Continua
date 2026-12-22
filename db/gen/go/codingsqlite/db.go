@@ -279,6 +279,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.rememberDeletedStmt, err = db.PrepareContext(ctx, rememberDeleted); err != nil {
 		return nil, fmt.Errorf("error preparing query RememberDeleted: %w", err)
 	}
+	if q.rememberDeletedFilesStmt, err = db.PrepareContext(ctx, rememberDeletedFiles); err != nil {
+		return nil, fmt.Errorf("error preparing query RememberDeletedFiles: %w", err)
+	}
 	if q.requestExistsStmt, err = db.PrepareContext(ctx, requestExists); err != nil {
 		return nil, fmt.Errorf("error preparing query RequestExists: %w", err)
 	}
@@ -808,6 +811,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing rememberDeletedStmt: %w", cerr)
 		}
 	}
+	if q.rememberDeletedFilesStmt != nil {
+		if cerr := q.rememberDeletedFilesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing rememberDeletedFilesStmt: %w", cerr)
+		}
+	}
 	if q.requestExistsStmt != nil {
 		if cerr := q.requestExistsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing requestExistsStmt: %w", cerr)
@@ -1097,6 +1105,7 @@ type Queries struct {
 	publicIDTakenStmt            *sql.Stmt
 	readAllAgainStmt             *sql.Stmt
 	rememberDeletedStmt          *sql.Stmt
+	rememberDeletedFilesStmt     *sql.Stmt
 	requestExistsStmt            *sql.Stmt
 	requestTotalsStmt            *sql.Stmt
 	sameFirstMessageStmt         *sql.Stmt
@@ -1221,6 +1230,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		publicIDTakenStmt:            q.publicIDTakenStmt,
 		readAllAgainStmt:             q.readAllAgainStmt,
 		rememberDeletedStmt:          q.rememberDeletedStmt,
+		rememberDeletedFilesStmt:     q.rememberDeletedFilesStmt,
 		requestExistsStmt:            q.requestExistsStmt,
 		requestTotalsStmt:            q.requestTotalsStmt,
 		sameFirstMessageStmt:         q.sameFirstMessageStmt,

@@ -41,7 +41,7 @@ func TestDeleteSession(t *testing.T) {
 	}
 	deleted, err := db.DeletedSessions(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"key-first": true}, deleted)
+	assert.Equal(t, map[string]bool{"key-first": true, "key-first-sub": true}, deleted)
 	require.NoError(t, db.Close())
 }
 

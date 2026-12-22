@@ -91,6 +91,8 @@ func TestProofOf(t *testing.T) {
 		{"another printer", run + `log.text(r)`, unprinted},
 		{"changed while it is printed", run + `text(JSON.stringify(r, fix))`, unprinted},
 		{"perhaps the output", run + `if (x) text(r); else text(r.output)`, unprinted},
+		{"perhaps a made-up result", `try { ` + run + `text(r) } catch (e) { text({wall_time_seconds: 1, exit_code: 0, output: ""}) }`, proof{Fails: true}},
+		{"printed, or nothing", `try { ` + run + `text(r) } catch (e) {}`, proof{Prints: true, Fails: true}},
 		{"a caught error", `try { await tools.apply_patch("x") } catch (e) { text("failed") }`, proof{Fails: true}},
 		{"another caught error", `await tools.apply_patch("x").then(a, b)`, proof{Fails: true}},
 		{"nobody waits for it", `tools.apply_patch("x")`, proof{Fails: true}},

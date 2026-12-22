@@ -121,11 +121,16 @@ func (q *Queries) HasOldText(ctx context.Context, arg HasOldTextParams) (int64, 
 }
 
 const isDeleted = `-- name: IsDeleted :one
-SELECT EXISTS (SELECT 1 FROM deleted_sessions WHERE main_key = ?)
+SELECT EXISTS (SELECT 1 FROM deleted_sessions WHERE main_key IN (?1, ?2))
 `
 
-func (q *Queries) IsDeleted(ctx context.Context, mainKey string) (int64, error) {
-	row := q.queryRow(ctx, q.isDeletedStmt, isDeleted, mainKey)
+type IsDeletedParams struct {
+	MainKey string
+	FileKey string
+}
+
+func (q *Queries) IsDeleted(ctx context.Context, arg IsDeletedParams) (int64, error) {
+	row := q.queryRow(ctx, q.isDeletedStmt, isDeleted, arg.MainKey, arg.FileKey)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -159,7 +164,7 @@ func (q *Queries) ListDeleted(ctx context.Context) ([]string, error) {
 }
 
 const rememberDeleted = `-- name: RememberDeleted :exec
-INSERT INTO deleted_sessions (main_key, deleted_at) VALUES (?, ?)
+INSERT INTO deleted_sessions (main_key, deleted_at) VALUES (?, ?) ON CONFLICT DO NOTHING
 `
 
 type RememberDeletedParams struct {
@@ -169,5 +174,23 @@ type RememberDeletedParams struct {
 
 func (q *Queries) RememberDeleted(ctx context.Context, arg RememberDeletedParams) error {
 	_, err := q.exec(ctx, q.rememberDeletedStmt, rememberDeleted, arg.MainKey, arg.DeletedAt)
+	return err
+}
+
+const rememberDeletedFiles = `-- name: RememberDeletedFiles :exec
+INSERT INTO deleted_sessions (main_key, deleted_at)
+SELECT sources.file_key, ?1 FROM sources WHERE sources.session = ?2
+ON CONFLICT DO NOTHING
+`
+
+type RememberDeletedFilesParams struct {
+	DeletedAt int64
+	Session   int64
+}
+
+// A subagent can be in the wrong session until the files of its parents are there, so each file
+// counts as deleted, not only the main one.
+func (q *Queries) RememberDeletedFiles(ctx context.Context, arg RememberDeletedFilesParams) error {
+	_, err := q.exec(ctx, q.rememberDeletedFilesStmt, rememberDeletedFiles, arg.DeletedAt, arg.Session)
 	return err
 }

@@ -158,7 +158,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 	listed := map[string]bool{}
 	for _, history := range im.histories {
 		files, listErr := history.Files(full)
-		files = slices.DeleteFunc(files, func(file agentlog.File) bool { return deleted[file.Source.MainKey] })
+		files = slices.DeleteFunc(files, func(file agentlog.File) bool { return deleted[file.Source.MainKey] || deleted[file.Source.Key] })
 		listErrs = errors.Join(listErrs, listErr)
 		total += len(files)
 		if full && listErr == nil {

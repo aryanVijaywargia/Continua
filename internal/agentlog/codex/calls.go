@@ -106,13 +106,10 @@ func skillsOf(line string) []string {
 	if !strings.Contains(line, "SKILL.md") {
 		return nil
 	}
-	parsed := shell.Parse(line)
-	if !parsed.ReadsOnly() {
-		return nil
-	}
 	var skills []string
-	for i := range parsed.Commands {
-		c := &parsed.Commands[i]
+	commands := shell.Parse(line).Reading()
+	for i := range commands {
+		c := &commands[i]
 		if !printers[c.Program] || c.Program == "sed" && !slices.Contains(c.Args, "-n") {
 			continue
 		}

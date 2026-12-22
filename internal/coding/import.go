@@ -96,7 +96,7 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 		if err != nil {
 			return fmt.Errorf("read the settings: %w", err)
 		}
-		deleted, err := q.IsDeleted(ctx, source.MainKey)
+		deleted, err := q.IsDeleted(ctx, codingsqlite.IsDeletedParams{MainKey: source.MainKey, FileKey: source.Key})
 		if err != nil {
 			return fmt.Errorf("look for a deleted session: %w", err)
 		}

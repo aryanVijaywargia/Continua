@@ -400,6 +400,17 @@ func (l *Line) Main() *Command {
 	return nil
 }
 
+// Reading returns the commands whose whole pipeline changes nothing.
+func (l *Line) Reading() []Command {
+	changes := map[int]bool{}
+	for i := range l.Commands {
+		if c := &l.Commands[i]; !c.prepares() && !c.readsOnly() {
+			changes[c.pipeline] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(l.Commands), func(c Command) bool { return changes[c.pipeline] })
+}
+
 // ReadsOnly is true when no command of the line changes anything.
 func (l *Line) ReadsOnly() bool {
 	return !slices.ContainsFunc(l.Commands, func(c Command) bool {

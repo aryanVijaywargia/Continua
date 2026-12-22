@@ -24,6 +24,10 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 			return err
 		}
 		u.affected = slices.DeleteFunc(u.affected, func(other int64) bool { return other == session.ID })
+		now := time.Now().UnixMicro()
+		if err := q.RememberDeletedFiles(ctx, codingsqlite.RememberDeletedFilesParams{DeletedAt: now, Session: session.ID}); err != nil {
+			return err
+		}
 		if err := q.DeleteSession(ctx, session.ID); err != nil {
 			return err
 		}
@@ -36,7 +40,7 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 			return err
 		}
 		if err := q.RememberDeleted(ctx, codingsqlite.RememberDeletedParams{
-			MainKey: session.MainKey, DeletedAt: time.Now().UnixMicro(),
+			MainKey: session.MainKey, DeletedAt: now,
 		}); err != nil {
 			return err
 		}
@@ -48,8 +52,8 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 	return db.finishRemoval(ctx)
 }
 
-// DeletedSessions returns the MainKey of each session that the user deleted, so the reader
-// can leave out their files.
+// DeletedSessions returns the MainKey of each session that the user deleted, and the Key of
+// each of its files, so the reader can leave them out.
 func (db *DB) DeletedSessions(ctx context.Context) (map[string]bool, error) {
 	keys, err := db.q.ListDeleted(ctx)
 	if err != nil {

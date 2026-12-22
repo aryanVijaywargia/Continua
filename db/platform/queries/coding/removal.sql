@@ -5,10 +5,17 @@ SELECT * FROM sessions WHERE public_id = ?;
 DELETE FROM sessions WHERE id = ?;
 
 -- name: RememberDeleted :exec
-INSERT INTO deleted_sessions (main_key, deleted_at) VALUES (?, ?);
+INSERT INTO deleted_sessions (main_key, deleted_at) VALUES (?, ?) ON CONFLICT DO NOTHING;
+
+-- name: RememberDeletedFiles :exec
+-- A subagent can be in the wrong session until the files of its parents are there, so each file
+-- counts as deleted, not only the main one.
+INSERT INTO deleted_sessions (main_key, deleted_at)
+SELECT sources.file_key, sqlc.arg(deleted_at) FROM sources WHERE sources.session = sqlc.arg(session)
+ON CONFLICT DO NOTHING;
 
 -- name: IsDeleted :one
-SELECT EXISTS (SELECT 1 FROM deleted_sessions WHERE main_key = ?);
+SELECT EXISTS (SELECT 1 FROM deleted_sessions WHERE main_key IN (sqlc.arg(main_key), sqlc.arg(file_key)));
 
 -- name: ListDeleted :many
 SELECT main_key FROM deleted_sessions;
