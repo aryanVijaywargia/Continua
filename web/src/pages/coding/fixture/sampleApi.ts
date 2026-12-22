@@ -42,6 +42,7 @@ const SORT_VALUES: Record<CodingSessionSort, (session: CodingSession) => number>
   length: (session) => session.length_ms,
   output_tokens: (session) => session.tokens.output,
   longest_wait: (session) => session.longest_wait_ms ?? 0,
+  estimated_cost: (session) => session.estimated_cost?.usd ?? 0,
 };
 
 const FACT_KINDS: readonly CodingFactKind[] = [

@@ -26,7 +26,7 @@ import (
 
 // readerVersion is the version of the Reader. A change of what it finds in the same file
 // needs a new one, and then every file is read again. So does a new shell.CheckVersion.
-const readerVersion = 1
+const readerVersion = 2
 
 // maxHeader is the longest first line that is read to see which session a file belongs to. It
 // has the agent's own instructions in it.
@@ -295,14 +295,16 @@ func (h *header) source(file string, threads map[string]header) agentlog.Source 
 		return source
 	}
 	// A subagent can start others. All belong to the session that started the first one.
-	root := h.ParentID
+	root, parents := h.ParentID, []string(nil)
 	for range len(threads) {
 		parent, ok := threads[root]
 		if !ok || parent.ParentID == "" {
 			break
 		}
+		parents = append(parents, keyOf(root))
 		root = parent.ParentID
 	}
+	source.Parents = parents
 	source.SessionID, source.MainKey = root, keyOf(root)
 	source.Subagent = &agentlog.Subagent{
 		ID: h.ID, Name: cmp.Or(h.Role, reviewer(h.ThreadSource)), Task: strings.ReplaceAll(path.Base("/"+h.Path), "_", " "),

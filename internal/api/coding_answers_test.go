@@ -26,7 +26,7 @@ func TestCodingAnswers(t *testing.T) {
 	require.Len(t, overview.Done.ByProject, 1)
 	assert.Equal(t, "shop", overview.Done.ByProject[0].Repository.Name)
 	require.Len(t, overview.Done.ByModel, 1)
-	assert.Equal(t, "model", overview.Done.ByModel[0].Model)
+	assert.Equal(t, "claude-opus-5-6", overview.Done.ByModel[0].Model)
 	assert.True(t, at.Equal(overview.Done.ByModel[0].FirstSeenAt))
 	require.Len(t, overview.Done.ByDay, 1)
 	assert.Equal(t, at.Local().Format(time.DateOnly), overview.Done.ByDay[0].Day.String())

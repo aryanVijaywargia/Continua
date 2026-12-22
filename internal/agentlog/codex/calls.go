@@ -101,23 +101,22 @@ var (
 // printers are the programs that print a file.
 var printers = setOf("cat", "sed", "head", "tail", "nl", "bat")
 
-// skillsOf returns the skills whose files a line prints: that is how the model starts one.
+// skillsOf returns the skills whose files a line prints: that is how the model starts one. A
+// line that also changes the file is work on the skill.
 func skillsOf(line string) []string {
 	if !strings.Contains(line, "SKILL.md") {
 		return nil
 	}
-	parsed := shell.Parse(line)
-	if !parsed.ReadsOnly() {
-		return nil
-	}
 	var skills []string
-	for i := range parsed.Commands {
-		c := &parsed.Commands[i]
+	parsed := shell.Parse(line)
+	commands := parsed.Reading()
+	for i := range commands {
+		c := &commands[i]
 		if !printers[c.Program] || c.Program == "sed" && !slices.Contains(c.Args, "-n") {
 			continue
 		}
 		for _, arg := range c.Args {
-			if name := skillFile.FindStringSubmatch(arg); len(name) > 0 && !slices.Contains(skills, name[1]) {
+			if name := skillFile.FindStringSubmatch(arg); len(name) > 0 && !slices.Contains(skills, name[1]) && !parsed.Changes(arg) {
 				skills = append(skills, name[1])
 			}
 		}

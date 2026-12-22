@@ -33,6 +33,8 @@ type Source struct {
 	GoesOnFrom string
 	// Subagent is nil for a main file.
 	Subagent *Subagent
+	// Parents has the Keys of the subagents that this one was started by, directly or not.
+	Parents []string
 }
 
 // Subagent says which subagent wrote a file.
@@ -167,6 +169,10 @@ type Step struct {
 	// Command is true for a shell command, which has a Command in the batch too.
 	Command bool
 	Tokens  Tokens
+	// CacheWriteLong is the part of Tokens.CacheWrite that the cache keeps for an hour, and Fast
+	// is true for an answer in the fast mode. Both only change the price.
+	CacheWriteLong int64
+	Fast           bool
 	// StartedSubagent is the id of the subagent that the call started, when its result has it.
 	StartedSubagent string
 	// Skill is the skill that the call started, or "".

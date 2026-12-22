@@ -320,6 +320,26 @@ func (storedSteps) HasRequest(string) (bool, error)                    { return 
 func (storedSteps) Output(string) (text string, size int64, err error) { return "", 0, nil }
 func (storedSteps) HasListed(agentlog.Extension) (bool, error)         { return false, nil }
 
+// What changes the price of an answer can be in one of its records only.
+func TestReader_CacheForAnHourAndFastMode(t *testing.T) {
+	t.Parallel()
+	answer := func(n int, id, usage string) string {
+		return line(n, "assistant", fmt.Sprintf(`"message":{"id":%q,"model":"claude-opus-5-6","usage":{%s},"content":[{"type":"text","text":"hi"}]}`, id, usage))
+	}
+	batch := readLines(t, mainFile, user(0, "go", ""),
+		answer(1, "a", `"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":60,"ephemeral_1h_input_tokens":40},"speed":"fast"`),
+		answer(2, "a", `"cache_creation_input_tokens":100,"output_tokens":7`),
+		answer(3, "b", `"cache_creation_input_tokens":100,"speed":"standard"`),
+	)
+	require.Len(t, batch.Steps, 2)
+	first, second := batch.Steps[0], batch.Steps[1]
+	assert.Equal(t, agentlog.Tokens{CacheWrite: 100, Output: 7}, first.Tokens)
+	assert.Equal(t, int64(40), first.CacheWriteLong)
+	assert.True(t, first.Fast)
+	assert.Zero(t, second.CacheWriteLong)
+	assert.False(t, second.Fast)
+}
+
 // After a crash the agent can write the last records again. They count once, also when the
 // first ones were in a batch before.
 func TestReader_RecordsWrittenAgain(t *testing.T) {

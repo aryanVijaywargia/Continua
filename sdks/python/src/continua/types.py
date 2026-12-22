@@ -2842,6 +2842,25 @@ class CodingTokens(BaseModel):
     output: int
 
 
+class CodingCost(BaseModel):
+    """
+    What the tokens would cost at the list prices of the provider's API. It is an estimate:
+    the agent does not write a bill, and a subscription does not charge per token. It leaves
+    out what costs more or less for other reasons, such as a faster service of Codex, a region,
+    the fee of a web search, or a discount.
+
+    """
+
+    usd: float
+    partial: bool = Field(
+        ...,
+        description="True when the model of some answers has no known price, so `usd` is too low",
+    )
+    prices_from: date = Field(
+        ..., description="The day of the prices. Older work has the same prices."
+    )
+
+
 class CodingFactKind(Enum):
     """
     `unmarked_failures`: checks whose output shows a failure while the log has no error
@@ -4240,6 +4259,10 @@ class CodingStep(BaseModel):
     )
     model: str | None = None
     tokens: CodingTokens | None = None
+    estimated_cost: CodingCost | None = Field(
+        None,
+        description="Of an answer. Absent when its model has no known price, or when it is inherited.",
+    )
     started_subagent_id: str | None = Field(
         None, description="The subagent that this call started"
     )
@@ -4612,6 +4635,9 @@ class CodingSession(BaseModel):
         description="The longest time that one command took until it returned. Absent without a command.",
     )
     tokens: CodingTokens
+    estimated_cost: CodingCost | None = Field(
+        None, description="Absent when no model of the session has a known price"
+    )
     request_count: int = Field(..., description="The prompts of the user")
     step_count: int = Field(
         ..., description="The steps of the main agent and its subagents"

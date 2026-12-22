@@ -8,7 +8,7 @@ import {
   RouterProvider,
 } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import type { CodingApi, CodingFindingKind } from '../../api/coding';
+import type { CodingApi, CodingCost, CodingFindingKind } from '../../api/coding';
 import { CodingApiContext } from './CodingApiContext';
 import { codingRoutes } from './codingRoutes';
 import { CHANGE_TEXT } from './fixture/findings';
@@ -107,6 +107,25 @@ describe('the session list', () => {
     await waitFor(() => expect(rowTitles()[0]).toBe('Build the radar view for the kiosk'));
     expect(screen.getByRole('columnheader', { name: 'Longest wait' })).toBeInTheDocument();
     expect(router.state.location.search).toBe('?sort=longest_wait');
+  });
+
+  it('shows the estimated cost, and never 0 for a model without a price', async () => {
+    const { user } = open('/agents');
+    await screen.findByText('44 sessions');
+    await user.selectOptions(screen.getByLabelText('Order'), 'Highest cost first');
+    const costs = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => row.querySelector('td:nth-last-of-type(2)')?.textContent ?? '');
+    await waitFor(() => {
+      const dollars = costs().map((cost) => Number(cost.replace(/[$+]/g, '')));
+      expect(dollars.length).toBeGreaterThan(10);
+      expect(dollars).toEqual([...dollars].sort((a, b) => b - a));
+    });
+    expect(costs()[0]).toMatch(/^\$\d+\.\d\d$/);
+    await user.selectOptions(screen.getByLabelText('Agent'), 'gemini_cli');
+    await waitFor(() => expect(new Set(costs())).toEqual(new Set(['No price'])));
   });
 
   it('says when Continua can read another agent that the person has', async () => {
@@ -518,6 +537,36 @@ describe('a session', () => {
   it('says when there is none', async () => {
     open('/agents/sessions/gone');
     expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeInTheDocument();
+  });
+});
+
+describe('the cost of a session', () => {
+  const openWith = async (cost: CodingCost | undefined) => {
+    const api = createSampleApi();
+    const { sessions } = await api.listSessions({ limit: 1 });
+    const detail = await api.getSession(sessions[0].id);
+    const session = { ...detail.session, estimated_cost: cost };
+    api.getSession = () => Promise.resolve({ ...detail, session });
+    open(`/agents/sessions/${session.id}`, api);
+    await screen.findByText('Longest wait');
+  };
+
+  it('says what the estimate is, and what it leaves out', async () => {
+    await openWith({ usd: 1.5, partial: true, prices_from: '2026-12-22' });
+    expect(screen.getByText('$1.50+')).toBeInTheDocument();
+    expect(document.body).toHaveTextContent('list prices of the API on December 22, 2026');
+    expect(document.body).toHaveTextContent('leaves out the answers of models without a known');
+  });
+
+  it('does not round a price down to nothing', async () => {
+    await openWith({ usd: 0.000015, partial: false, prices_from: '2026-12-22' });
+    expect(screen.getByText('<$0.0001')).toBeInTheDocument();
+  });
+
+  it('says that there is no price', async () => {
+    await openWith(undefined);
+    expect(screen.getByText('No price')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('The cost is an estimate');
   });
 });
 

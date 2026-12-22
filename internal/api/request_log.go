@@ -4,6 +4,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"path"
 	"runtime"
 	"strings"
 
@@ -22,7 +23,7 @@ type requestLog struct{ lines chimiddleware.LogFormatter }
 // NewLogEntry leaves out the query of the coding agents section: it can have the private text
 // that the user searches for.
 func (l requestLog) NewLogEntry(r *http.Request) chimiddleware.LogEntry {
-	if strings.HasPrefix(r.URL.Path, codingPathPrefix) {
+	if strings.HasPrefix(path.Clean(r.URL.Path)+"/", codingPathPrefix) {
 		shown := *r
 		shown.RequestURI, _, _ = strings.Cut(r.RequestURI, "?")
 		r = &shown

@@ -39,9 +39,9 @@ func TestDeleteSession(t *testing.T) {
 		err = db.Import(ctx, source, func(*Update) error { t.Error("the import went on"); return nil })
 		require.ErrorIs(t, err, ErrDeleted)
 	}
-	deleted, err := db.DeletedSessions(ctx)
+	deleted, err := db.Deleted(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"key-first": true}, deleted)
+	assert.Equal(t, Deleted{"key-first": true, "key-first-sub": true}, deleted)
 	require.NoError(t, db.Close())
 }
 
