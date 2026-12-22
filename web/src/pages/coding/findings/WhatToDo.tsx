@@ -12,6 +12,7 @@ import {
   TEXT_LINK,
 } from '../kit';
 import { TrialMark } from '../parts';
+import { fullName } from '../projectLook';
 import { useDecideCoding } from '../queries';
 import { CopyChange } from '../suggestions/CopyChange';
 import { Change } from '../suggestions/parts';
@@ -74,7 +75,7 @@ export function WhatToDo({ finding }: { finding: CodingFinding }) {
       </CardHead>
       {change ? (
         <>
-          <p className="m-0 text-fg-2">Put this line into {finding.repository.name}:</p>
+          <p className="m-0 text-fg-2">Put this line into {fullName(finding.repository)}:</p>
           <Change file={change.put_in} text={change.text} />
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
             <CopyChange change={change.text} />

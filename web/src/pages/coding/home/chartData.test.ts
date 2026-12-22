@@ -114,7 +114,7 @@ describe('the bars beside it', () => {
   it('tell two projects of one name apart by the folder above', () => {
     const series = ['work', 'sites'].map((folder) => ({
       ...project(folder, [1, 0, 1]),
-      repository: { id: folder, name: 'blog', path: `~/${folder}/blog` },
+      repository: { id: folder, name: 'blog', parent: folder },
     }));
     expect(rankedParts(activity({ series }), 'done', colors).map(({ hint }) => hint)).toEqual([
       'work',

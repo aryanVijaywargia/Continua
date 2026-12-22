@@ -933,21 +933,109 @@ describe('the projects in the side menu', () => {
   });
 
   it('tells two projects of one name apart, also in the bar', async () => {
-    const paths: Record<string, string> = {
-      'harbor-api': '~/work/api',
-      'ferry-maps': '~/recipes/api',
-    };
-    const api = changedApi(({ repository }) => {
-      const path = paths[repository.name];
-      if (path) Object.assign(repository, { name: 'api', path });
-    });
-    const { user } = open('/agents', api);
+    const { user } = open('/agents', createSampleApi({ withCopy: true }));
     const picker = await openPicker(user);
-    await user.click(picker.getByRole('button', { name: 'api in recipes' }));
-    expect(await trigger()).toHaveAccessibleName('Projects: api in recipes');
-    expect(screen.getByRole('button', { name: 'Leave out api in recipes' })).toHaveTextContent(
-      'recipes'
+    await user.click(picker.getByRole('button', { name: 'old/tidepool-shop' }));
+    expect(await trigger()).toHaveAccessibleName('Projects: old/tidepool-shop');
+    const inBar = screen.getByRole('button', { name: 'Leave out old/tidepool-shop' });
+    expect(inBar).toHaveTextContent('tidepool-shopold');
+  });
+});
+
+describe('two folders of one project', () => {
+  const NAME = 'Folders of one project';
+  const QUESTION =
+    'old/tidepool-shop and projects/tidepool-shop are copies of the same repository. Join them?';
+  const OLD = 'r-e8d315';
+  const NOW = 'r-91c2aa';
+  const question = async () => within(await screen.findByRole('region', { name: NAME }));
+  const kept = () => JSON.parse(sessionStorage.getItem('continua_coding_scope')!).projects;
+
+  it('are joined after a yes, with the filter, and Undo asks again', async () => {
+    keepView({ projects: [OLD] });
+    const { user } = open('/agents', createSampleApi({ withCopy: true }));
+    expect((await question()).getByRole('status')).toHaveTextContent(QUESTION);
+    await user.click((await question()).getByRole('button', { name: 'Join them' }));
+
+    expect(
+      await screen.findByText('old/tidepool-shop is joined with projects/tidepool-shop.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: NAME })).toHaveFocus();
+    expect(kept()).toEqual([NOW]);
+    expect(
+      await screen.findByRole('button', { name: 'Projects: tidepool-shop' })
+    ).toBeInTheDocument();
+
+    await user.click((await question()).getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Projects: projects/tidepool-shop' })
+    ).toBeInTheDocument();
+  });
+
+  it('show no more about it after Done', async () => {
+    const { user } = open('/agents', createSampleApi({ withCopy: true }));
+    await user.click((await question()).getByRole('button', { name: 'Join them' }));
+    await user.click(await screen.findByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('region', { name: NAME })).not.toBeInTheDocument();
+    expect(screen.getByRole('main')).toHaveFocus();
+  });
+
+  it('stay two after a no, and nobody asks again', async () => {
+    const { user } = open('/agents', createSampleApi({ withCopy: true }));
+    await user.click((await question()).getByRole('button', { name: 'Keep apart' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: NAME })).not.toBeInTheDocument()
     );
+    const picker = await openPicker(user);
+    expect(picker.getByRole('button', { name: 'old/tidepool-shop' })).toBeInTheDocument();
+  });
+
+  it('ask nothing on a page about another project', async () => {
+    keepView({ projects: ['r-4b1e07'] });
+    const api = createSampleApi({ withCopy: true });
+    const listProjects = vi.spyOn(api, 'listProjects');
+    open('/agents', api);
+    await screen.findByRole('button', { name: 'Projects: quill-parser' });
+    await act(async () => void (await listProjects.mock.results[0].value));
+    expect(screen.queryByRole('region', { name: NAME })).not.toBeInTheDocument();
+  });
+
+  it('say so when the answer is not saved', async () => {
+    const api = createSampleApi({ withCopy: true });
+    api.answerProject = () => Promise.reject(new Error('The disk is full.'));
+    const { user } = open('/agents', api);
+    await user.click((await question()).getByRole('button', { name: 'Join them' }));
+    expect(await (await question()).findByRole('alert')).toHaveTextContent('The disk is full.');
+    expect((await question()).getByRole('status')).toHaveTextContent(QUESTION);
+  });
+
+  it('are joined and separated in the settings', async () => {
+    const { user } = open(PATHS.settings, createSampleApi({ withCopy: true }));
+    const card = within(await screen.findByRole('region', { name: 'Projects' }));
+    await user.click(await card.findByRole('button', { name: 'Join them' }));
+    await user.click(await card.findByRole('button', { name: 'Separate ~/old/tidepool-shop' }));
+    expect(await card.findByRole('heading', { name: QUESTION })).toBeInTheDocument();
+    expect(card.queryByRole('button', { name: /^Separate/ })).not.toBeInTheDocument();
+  });
+
+  it('can be any two, under the name of the last used one', async () => {
+    const { api, user } = open(PATHS.settings);
+    const answer = vi.spyOn(api, 'answerProject');
+    const card = within(await screen.findByRole('region', { name: 'Projects' }));
+    const first = await card.findByRole('combobox', { name: 'First project' });
+    const button = card.getByRole('button', { name: 'Join' });
+    await user.selectOptions(first, 'quill-parser');
+    expect(button).toBeDisabled();
+    const second = card.getByRole('combobox', { name: 'Second project' });
+    expect(within(second).queryByRole('option', { name: 'quill-parser' })).toBeNull();
+    await user.selectOptions(second, 'ferry-maps');
+    await user.click(button);
+    expect(answer).toHaveBeenCalledWith('r-c05d3e', { other: 'r-4b1e07', same: true });
+    expect(
+      await card.findByRole('button', { name: 'Separate ~/projects/ferry-maps' })
+    ).toBeInTheDocument();
+    expect(first).toHaveValue('');
   });
 });
 
@@ -2107,7 +2195,7 @@ describe('the other pages', () => {
 
   it('says so when the projects do not come, and shows the other settings', async () => {
     const api = createSampleApi();
-    vi.spyOn(api, 'listSessions').mockRejectedValue(new Error('locked'));
+    vi.spyOn(api, 'listProjects').mockRejectedValue(new Error('locked'));
     open('/agents/settings', api);
     const projects = await screen.findByRole('region', { name: 'Projects' });
     expect(await within(projects).findByRole('alert')).toHaveTextContent('locked');

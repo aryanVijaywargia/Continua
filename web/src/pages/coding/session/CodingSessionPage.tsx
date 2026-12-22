@@ -29,7 +29,7 @@ import {
 import { NotHere } from '../NotHere';
 import { findingFor } from '../problemFinding';
 import { ProjectIcon } from '../ProjectIcon';
-import { useProjectLook } from '../projectLook';
+import { fullName, useProjectLook } from '../projectLook';
 import { useCodingFindings, useCodingSession, useDeleteCodingSession } from '../queries';
 import { LiveMark } from '../SessionsTable';
 import { useCameFrom, useCodingView } from '../view';
@@ -167,7 +167,7 @@ function Asked({ detail }: { detail: CodingSessionDetail }) {
         <ProjectIcon name={repository.name} tint={tint} />
         <span>
           {[
-            repository.name,
+            fullName(repository),
             ...(models.length > 0 ? models.map(modelName) : ['model not recorded']),
             whenText(session.last_activity_at),
           ].join(', ')}

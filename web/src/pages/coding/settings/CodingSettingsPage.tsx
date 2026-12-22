@@ -6,11 +6,8 @@ import { DateTime } from '../../../components/ui/DateTime';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { formatBytes } from '../../../utils/format';
 import { Action, PageTitle, Planned, Switch, Waiting } from '../kit';
-import { ProjectIcon } from '../ProjectIcon';
-import { useProjectLook } from '../projectLook';
 import {
   LIST_POLL_MS,
-  useCodingFacets,
   useCodingHealth,
   useCodingStatus,
   useGiveConsent,
@@ -20,6 +17,7 @@ import { Group, NARROW_PAGE, Problem, Row } from '../Row';
 import { useCodingView } from '../view';
 import { AGENT_MARKS, AGENT_NAMES, plural } from '../words';
 import { AgentHealth } from './AgentHealth';
+import { Projects } from './Projects';
 import { StoredText } from './StoredText';
 
 /** The view, what Continua reads and understands, and what it keeps. */
@@ -72,39 +70,6 @@ export function CodingSettingsPage() {
       </Group>
       <Projects />
     </div>
-  );
-}
-
-function Projects() {
-  const { data, error } = useCodingFacets();
-  const lookOf = useProjectLook();
-  return (
-    <Group title="Projects" note="A project is one folder where an agent worked.">
-      {data ? null : error ? (
-        <Problem>Could not load the projects: {error.message}</Problem>
-      ) : (
-        <Waiting className="h-[180px] !border-0 !bg-soft" />
-      )}
-      {data?.repositories.length === 0 ? (
-        <p className="m-0 text-xs text-fg-3">No project yet.</p>
-      ) : null}
-      {data?.repositories.map(({ count, label, value }) => {
-        const name = label ?? value;
-        return (
-          <Row
-            key={value}
-            title={
-              <span className="flex items-center gap-2">
-                <ProjectIcon name={name} tint={lookOf(value).tint} />
-                {name}
-              </span>
-            }
-          >
-            <span className="text-xs text-fg-3">{plural(count, 'session')}</span>
-          </Row>
-        );
-      })}
-    </Group>
   );
 }
 

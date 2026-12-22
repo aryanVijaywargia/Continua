@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
+import { fullName } from '../projectLook';
 import {
   Card,
   CardHead,
@@ -80,11 +81,11 @@ export function EvalsPage() {
                           {title}
                         </Link>
                         <span className="block truncate text-xs text-fg-3 md:hidden">
-                          {finding.repository.name}
+                          {fullName(finding.repository)}
                         </span>
                       </th>
                       <td className={`${TD} truncate text-fg-2 max-md:hidden`}>
-                        {finding.repository.name}
+                        {fullName(finding.repository)}
                       </td>
                       <td className={`${TD} text-right`}>
                         <Link

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import type { CodingOverview } from '../../../api/coding';
 import { Card, CardHead, LoadError, MAIN_ACTION, SECOND_ACTION, TEXT_LINK, Waiting } from '../kit';
 import { findingFor } from '../problemFinding';
+import { fullName, useProjects } from '../projectLook';
 import { useSomeCodingSessions } from '../queries';
 import { sessionsPath } from '../sessionsSearch';
 import { useSuggestions } from '../suggestions/useSuggestions';
@@ -51,6 +52,11 @@ function Group({ count, kind }: { count: number; kind: ProblemFact }) {
     limit: LISTED,
   });
   const { openFindings } = useSuggestions();
+  const known = useProjects().projects;
+  const nameOf = (id: string) => {
+    const project = known?.find((each) => each.id === id);
+    return project && fullName(project);
+  };
   const { title, why } = PROBLEM_WORDS[kind];
   const where = (data?.facets.repositories ?? []).filter(
     ({ value }) => projects.length === 0 || projects.includes(value)
@@ -77,7 +83,10 @@ function Group({ count, kind }: { count: number; kind: ProblemFact }) {
             Where:{' '}
             {where
               .slice(0, PROJECTS_NAMED)
-              .map(({ count: sessions, label, value }) => `${label ?? value} (${sessions})`)
+              .map(
+                ({ count: sessions, label, value }) =>
+                  `${nameOf(value) ?? label ?? value} (${sessions})`
+              )
               .join(', ')}
             {where.length > PROJECTS_NAMED
               ? ` and ${plural(where.length - PROJECTS_NAMED, 'more project')}`
@@ -110,7 +119,7 @@ function Group({ count, kind }: { count: number; kind: ProblemFact }) {
                 >
                   {session.title ?? UNTITLED_SESSION}
                 </Link>
-                <span className="text-xs text-fg-3">{session.repository.name}</span>
+                <span className="text-xs text-fg-3">{fullName(session.repository)}</span>
               </li>
             ))}
             <li className="pt-1">
@@ -125,13 +134,13 @@ function Group({ count, kind }: { count: number; kind: ProblemFact }) {
             <Link to={step ? stepPath(step) : sessionPath(latest.id)} className={TEXT_LINK}>
               open the latest one
             </Link>
-            , {whenInSentence(latest.last_activity_at)} in {latest.repository.name}
+            , {whenInSentence(latest.last_activity_at)} in {fullName(latest.repository)}
           </p>
         ) : null}
         {finding ? (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <p className="m-0 w-full text-fg-2">
-              This comes back in {finding.repository.name}: {findingTitle(finding)}.
+              This comes back in {fullName(finding.repository)}: {findingTitle(finding)}.
             </p>
             <Link to={findingPath(finding.id)} className={MAIN_ACTION}>
               What to change

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { CodingOverview } from '../../../api/coding';
 import { TEXT_LINK } from '../kit';
+import { fullName } from '../projectLook';
 import { useSomeCodingSessions } from '../queries';
 import { sessionsPath } from '../sessionsSearch';
 import { useCodingView } from '../view';
@@ -56,7 +57,7 @@ function LatestProof({ kind }: { kind: ProblemFact }) {
       <Link to={step ? stepPath(step) : sessionPath(session.id)} className={TEXT_LINK}>
         Open the latest one
       </Link>
-      , in {session.repository.name}
+      , in {fullName(session.repository)}
     </>
   );
 }

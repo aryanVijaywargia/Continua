@@ -8,7 +8,7 @@ import type {
 } from '../../../api/coding';
 import type { ChartSeries, ChartSlot } from '../charts/StackedChart';
 import type { RankedPart } from '../charts/RankedBars';
-import { projectHints } from '../projectLook';
+import { hintOf } from '../projectLook';
 import { timeText } from '../sessionsSearch';
 import { AGENT_NAMES, dayText, isProblemFact, modelName, PROBLEM_WORDS } from '../words';
 import type { Question } from './question';
@@ -145,7 +145,6 @@ export function rankedParts(
   colors: ChartColors
 ): RankedPart[] {
   const parts = partsOf(activity, colors);
-  const hints = projectHints(parts.flatMap(({ repository }) => repository ?? []));
   const value = ({ of: { total } }: Part) =>
     ({
       done: total.sessions,
@@ -157,7 +156,7 @@ export function rankedParts(
     .map((part) => ({
       id: part.id,
       name: part.name,
-      hint: hints.get(part.id),
+      hint: part.repository && hintOf(part.repository),
       color: question === 'wrong' ? BAD : part.color,
       value: value(part),
     }))

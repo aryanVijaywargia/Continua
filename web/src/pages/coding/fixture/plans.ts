@@ -145,6 +145,18 @@ export const REPOSITORIES: Record<string, RepositoryPlan> = {
   },
 };
 
+/** An older copy of a repository, which has the sessions that are at least so many hours old. */
+export const COPY = {
+  of: REPOSITORIES.tidepool,
+  repository: { id: 'r-e8d315', name: REPOSITORIES.tidepool.name, path: '~/old/tidepool-shop' },
+  hours: 90,
+};
+/** The folder that each of the two is in. */
+export const PARENTS: Record<string, string> = {
+  [COPY.of.id]: 'projects',
+  [COPY.repository.id]: 'old',
+};
+
 export interface SubagentPlan {
   type: string;
   task: string;

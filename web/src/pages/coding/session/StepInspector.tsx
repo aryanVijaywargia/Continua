@@ -7,6 +7,7 @@ import { DateTime } from '../../../components/ui/DateTime';
 import { formatBytes, formatDuration, formatTokens } from '../../../utils/format';
 import { TEXT_LINK } from '../kit';
 import { CheckResult } from '../parts';
+import { fullName } from '../projectLook';
 import { useCodingFindings, useCodingSteps, useCodingStepText } from '../queries';
 import { costText, findingPath, markText, plural, sessionPath, toolName } from '../words';
 import { findInInput, findPlace } from './findPlace';
@@ -222,8 +223,8 @@ function CheckExplained({
       ) : null}
       {finding ? (
         <Link to={findingPath(finding.id)} className={`mt-1.5 inline-block text-xs ${TEXT_LINK}`}>
-          {plural(finding.unmarked_failures?.unmarked ?? 0, 'time')} in {finding.repository.name}:
-          see what to change
+          {plural(finding.unmarked_failures?.unmarked ?? 0, 'time')} in{' '}
+          {fullName(finding.repository)}: see what to change
         </Link>
       ) : null}
     </div>
