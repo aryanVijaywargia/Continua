@@ -105,6 +105,10 @@ function WaitingFrame() {
   );
 }
 
+/** Each address is a page that starts anew, but a picked skill only changes a part of its page. */
+const pageKey = (pathname: string) =>
+  pathname.startsWith(`${PATHS.skills}/`) ? PATHS.skills : pathname;
+
 /** A link opens a page at its top. Back and Forward keep the place that the browser restores. */
 function useTopOfNewPage() {
   const { pathname } = useLocation();
@@ -198,7 +202,7 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
               <ImportStrip progress={status.import} />
             ) : null}
             <main ref={content} tabIndex={-1} className="outline-none">
-              <PageErrorBoundary key={location.pathname} resetKey={location.pathname}>
+              <PageErrorBoundary key={pageKey(location.pathname)} resetKey={location.pathname}>
                 <BarPlaceContext.Provider value={barPlace}>
                   <Outlet context={status} />
                 </BarPlaceContext.Provider>
