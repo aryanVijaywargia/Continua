@@ -85,6 +85,10 @@ again.
 The SDK logs a warning when a call returns such a kept result. If your code wants the write a
 second time, call it once more.
 
+A thread does not stop when your code cancels the wait for it. With
+`asyncio.wait_for(asyncio.to_thread(tool), ...)`, the call goes on in its thread and gets its
+result there, so the next equal call runs the function again.
+
 ## Step names
 
 The step name tells calls apart. It is the name of the function, and calls one after the other
@@ -118,8 +122,12 @@ in the same pass.
 A tool can call another tool. The step name of the inner call starts with the key of the outer
 one, such as `process#1 > notify`, so the two levels have numbers of their own. When the outer
 call has a recorded result, a later pass runs neither of them. When the outer call runs again,
-the inner calls that finished return their recorded results. This is also true for a read that
-raised or was cancelled, and that your code calls again in the same pass.
+the inner calls that finished return their recorded results.
+
+A read that raised or was cancelled also runs again when your code calls it again in the same
+pass with the same arguments. Then the writes that it made return their recorded results or
+errors, and do not run twice. The reads that it made run again, so a read can wait for a new
+answer. A read with other arguments is another call, and makes writes of its own.
 
 ### Threads and processes
 
