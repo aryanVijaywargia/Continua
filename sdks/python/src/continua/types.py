@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from datetime import date
-from enum import Enum
+from enum import Enum, IntEnum
 from typing import Any
 from uuid import UUID
 
@@ -2672,6 +2672,444 @@ class UndoDoneRequest(BaseModel):
     note: str | None = None
 
 
+class CodingAgentId(Enum):
+    """
+    A coding agent whose session histories Continua can read
+    """
+
+    claude_code = "claude_code"
+    codex = "codex"
+    gemini_cli = "gemini_cli"
+
+
+class State(Enum):
+    """
+    `unavailable`: this server cannot have the section, because it stores its data in
+    Postgres. `consent_needed`: nothing was read yet. `importing`: the first import
+    runs, and the sessions that it has read are in the list already. `ready`: the
+    import is done, and new activity is read as it comes. `failed`: the section's file
+    cannot be opened; `message` tells why.
+
+    """
+
+    unavailable = "unavailable"
+    consent_needed = "consent_needed"
+    importing = "importing"
+    ready = "ready"
+    failed = "failed"
+
+
+class CodingAgentSource(BaseModel):
+    agent: CodingAgentId
+    found: bool = Field(
+        ..., description="Whether this machine has a history folder of the agent"
+    )
+    consented: bool = Field(
+        ..., description="Whether the user lets Continua read this agent"
+    )
+    folder: str | None = Field(
+        None, description="The history folder, with `~` for the home folder"
+    )
+    files: int = Field(..., description="How many history files the folder has")
+    bytes: int = Field(..., description="The size of these files together")
+    deletes_after_days: int | None = Field(
+        None,
+        description="After how many days the agent deletes its own history by default. Absent when it\nkeeps the history.\n",
+    )
+
+
+class CodingImport(BaseModel):
+    files_done: int
+    files_total: int
+    sessions: int = Field(..., description="How many sessions the import has stored")
+    started_at: AwareDatetime | None = None
+    finished_at: AwareDatetime | None = Field(
+        None, description="Absent while the import runs"
+    )
+
+
+class KeepTextDays(IntEnum):
+    """
+    After how many days private text goes away; 0 keeps it for ever. The default is 90.
+    """
+
+    integer_0 = 0
+    integer_30 = 30
+    integer_90 = 90
+
+
+class CodingSettings(BaseModel):
+    """
+    Private text is every prompt, answer, command, path and result, and what is made of
+    them: titles, tasks of subagents, evidence lines and branch names. Each field that
+    holds private text is optional. It is absent when `hide_text` is on, and again when the
+    text is older than `keep_text_days`. Numbers, times, marks, verdicts, and the names of
+    tools, models, skills, servers and subagent types are no private text; they stay until
+    the session is deleted.
+
+    """
+
+    hide_text: bool = Field(
+        ...,
+        description="True when Continua stores no private text. False by default, because the data never\nleaves this machine.\n",
+    )
+    keep_text_days: KeepTextDays = Field(
+        ...,
+        description="After how many days private text goes away; 0 keeps it for ever. The default is 90.",
+    )
+
+
+class KeepTextDays1(IntEnum):
+    """
+    As in `CodingSettings`. Left out, the setting stays as it is.
+    """
+
+    integer_0 = 0
+    integer_30 = 30
+    integer_90 = 90
+
+
+class CodingConsentRequest(BaseModel):
+    agents: list[CodingAgentId] = Field(..., min_length=1)
+    hide_text: bool | None = Field(
+        None,
+        description="As in `CodingSettings`, set before the first read, so that the text is never stored.\nLeft out, the setting stays as it is.\n",
+    )
+    keep_text_days: KeepTextDays1 | None = Field(
+        None,
+        description="As in `CodingSettings`. Left out, the setting stays as it is.",
+    )
+
+
+class KeepTextDays2(IntEnum):
+    """
+    The days to keep text; 0 keeps it for ever
+    """
+
+    integer_0 = 0
+    integer_30 = 30
+    integer_90 = 90
+
+
+class CodingSettingsUpdate(BaseModel):
+    hide_text: bool | None = None
+    keep_text_days: KeepTextDays2 | None = Field(
+        None, description="The days to keep text; 0 keeps it for ever"
+    )
+
+
+class CodingRepository(BaseModel):
+    id: str = Field(..., description="Stable for one folder on this machine")
+    name: str = Field(
+        ...,
+        description="The last part of the folder's path. When `hide_text` is on, it is `repository-` and\nthe start of `id`, so the filter still works.\n",
+    )
+    path: str | None = Field(
+        None, description="The folder, with `~` for the home folder. Private text."
+    )
+
+
+class CodingTokens(BaseModel):
+    """
+    Token counts from the usage that the agent recorded. They are apart, because a token
+    read from the cache costs a small part of a new one. A message that several session
+    files hold counts once, in the session that owns it.
+
+    """
+
+    input: int = Field(..., description="New input that did not go into the cache")
+    cache_write: int = Field(..., description="New input that went into the cache")
+    cache_read: int = Field(..., description="Input that came from the cache")
+    output: int
+
+
+class CodingFactKind(Enum):
+    """
+    `unmarked_failures`: checks whose output shows a failure while the log has no error
+    mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
+    that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
+    that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+    `compacted`: the agent shortened its context.
+
+    """
+
+    unmarked_failures = "unmarked_failures"
+    long_wait = "long_wait"
+    blocked_calls = "blocked_calls"
+    subagent_output = "subagent_output"
+    compacted = "compacted"
+
+
+class CodingStepRef(BaseModel):
+    """
+    Where a step is, so a page can open its session at this step
+    """
+
+    step_id: str
+    session_id: str
+    subagent_id: str | None = Field(
+        None, description="Absent for a step of the main agent"
+    )
+    seq: int
+
+
+class CodingSessionLink(BaseModel):
+    session_id: str
+    title: str | None = Field(None, description="Private text")
+    inherited_steps: int = Field(
+        ..., description="How many steps at the start are copies from that session"
+    )
+
+
+class CodingFacetValue(BaseModel):
+    value: str
+    label: str | None = Field(
+        None, description="The text to show, when it is not the value"
+    )
+    count: int
+
+
+class Facets(BaseModel):
+    """
+    The values of each filter with their number of sessions. A filter's own values are
+    counted without that filter, so the other choices stay visible.
+
+    """
+
+    agents: list[CodingFacetValue]
+    repositories: list[CodingFacetValue]
+    facts: list[CodingFacetValue]
+
+
+class CodingProblemKind(Enum):
+    unmarked_failure = "unmarked_failure"
+    error = "error"
+    blocked = "blocked"
+    long_wait = "long_wait"
+
+
+class CodingProblem(BaseModel):
+    """
+    One step that is worth a look
+    """
+
+    kind: CodingProblemKind
+    step: CodingStepRef
+    at: AwareDatetime
+    title: str | None = Field(None, description="The title of the step. Private text.")
+
+
+class Kind5(Enum):
+    LLM = "LLM"
+    TOOL = "TOOL"
+    COMPACTION = "COMPACTION"
+
+
+class CodingMark(Enum):
+    """
+    What the log says about a tool call. `ok` means only that the result has no error mark;
+    `CodingCheck` says what the output shows. `denied`: the user or a permission rule
+    refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
+    it. `no_result`: the log ends without a result.
+
+    """
+
+    ok = "ok"
+    error = "error"
+    denied = "denied"
+    hook_blocked = "hook_blocked"
+    interrupted = "interrupted"
+    no_result = "no_result"
+
+
+class Verdict(Enum):
+    """
+    `failed` needs text that only a failed run of the tool prints. `unknown`: the output
+    has no text that decides it.
+
+    """
+
+    passed = "passed"
+    failed = "failed"
+    unknown = "unknown"
+
+
+class CodingCheck(BaseModel):
+    """
+    What the output of a test, build, lint or type check shows. Only a command that the
+    reader knows has one.
+
+    """
+
+    tool: str = Field(
+        ..., description="The check that ran, such as `go test`, `pytest` or `tsc`"
+    )
+    verdict: Verdict = Field(
+        ...,
+        description="`failed` needs text that only a failed run of the tool prints. `unknown`: the output\nhas no text that decides it.\n",
+    )
+    evidence: str | None = Field(
+        None, description="The line of the output that shows the failure. Private text."
+    )
+    unmarked: bool = Field(
+        ...,
+        description="True when the output shows a failure and the log has no error mark",
+    )
+    feeds_pipe: bool | None = Field(
+        None,
+        description="True when the check itself writes into a pipe and the shell returned the result of\nthe next command. False under `set -o pipefail`, which returns the check's result.\n",
+    )
+
+
+class State1(Enum):
+    """
+    `none`: the history has no text here. `hidden`: the setting `hide_text` was on when
+    the text came, or has removed it. `expired`: the text was older than
+    `keep_text_days`.
+
+    """
+
+    stored = "stored"
+    none = "none"
+    hidden = "hidden"
+    expired = "expired"
+
+
+class CodingText(BaseModel):
+    state: State1 = Field(
+        ...,
+        description="`none`: the history has no text here. `hidden`: the setting `hide_text` was on when\nthe text came, or has removed it. `expired`: the text was older than\n`keep_text_days`.\n",
+    )
+    text: str | None = Field(
+        None,
+        description="The text. It is untrusted; show it as text and never as markup.",
+    )
+    original_bytes: int | None = Field(
+        None, description="The size before Continua cut it"
+    )
+    cut: bool | None = Field(
+        None,
+        description="True when the middle or the end was cut. A long result keeps its start and its end,\nwith a line between them that says how much is missing.\n",
+    )
+    masked: int | None = Field(
+        None, description="How many secrets were replaced before the text was stored"
+    )
+
+
+class CodingStepText(BaseModel):
+    input: CodingText
+    output: CodingText
+
+
+class Kind6(Enum):
+    unmarked_failures = "unmarked_failures"
+
+
+class CodingChange(BaseModel):
+    text: str = Field(..., description="The exact text for the user to copy")
+    put_in: str = Field(
+        ...,
+        description="The file of the repository where it belongs, such as `CLAUDE.md`",
+    )
+
+
+class State2(Enum):
+    open = "open"
+    applied = "applied"
+    rejected = "rejected"
+
+
+class CodingDecision(BaseModel):
+    state: State2
+    reason: str | None = Field(None, description="Why the user rejected the finding")
+    decided_at: AwareDatetime | None = None
+
+
+class CodingDecisionRequest(BaseModel):
+    state: State2
+    reason: str | None = Field(
+        None, description="Needed for `rejected`", max_length=500, min_length=1
+    )
+
+
+class Result(Enum):
+    """
+    `still_measuring`: under 20 failed checks since the change, whatever their marks;
+    `after` has the counts so far. From 20 on, `seen_again` means that at least one of
+    them has no mark, and `not_seen` that all have one. `cannot_compare`: the part of
+    the checks that the reader understood differs by more than 5 points between the two
+    sides, or another version of the detector counted one side and that side cannot be
+    counted again.
+
+    """
+
+    still_measuring = "still_measuring"
+    seen_again = "seen_again"
+    not_seen = "not_seen"
+    cannot_compare = "cannot_compare"
+
+
+class CodingCheckCount(BaseModel):
+    failed: int
+    unmarked: int
+    understood: int = Field(
+        ..., description="Runs of the check whose output shows whether they passed"
+    )
+    unknown: int = Field(..., description="Runs whose output does not decide it")
+
+
+class CodingFindingCase(BaseModel):
+    step: CodingStepRef
+    session_title: str | None = Field(None, description="Private text")
+    at: AwareDatetime
+    command: str | None = Field(None, description="Private text")
+    evidence: str | None = Field(
+        None, description="The line of the output that shows the failure. Private text."
+    )
+    feeds_pipe: bool
+    after_change: bool = Field(
+        ..., description="True when it ran after the user applied the change"
+    )
+
+
+class Kind7(Enum):
+    skill = "skill"
+    mcp_server = "mcp_server"
+
+
+class CodingExtensionUse(BaseModel):
+    agent: CodingAgentId
+    model: str | None = None
+    uses: int
+
+
+class CodingAgentVersion(BaseModel):
+    version: str
+    checked: bool = Field(
+        ..., description="Whether the reader was checked with this version"
+    )
+    session_count: int
+
+
+class Level1(Enum):
+    record_type = "record_type"
+    subtype = "subtype"
+    block_type = "block_type"
+    missing_field = "missing_field"
+
+
+class CodingUnknown(BaseModel):
+    level: Level1
+    name: str = Field(
+        ...,
+        description="The name of the type or field as the history has it. It can hold private text, so a\nreport that leaves this machine must not copy it.\n",
+    )
+    count: int
+    first_version: str | None = Field(
+        None, description="The oldest agent version that had it"
+    )
+
+
 class AISettings(BaseModel):
     provider: str = Field(
         ...,
@@ -3292,6 +3730,281 @@ class PolicyErrorDetail(BaseModel):
     problems: list[PolicyProblem]
 
 
+class CodingStatus(BaseModel):
+    state: State = Field(
+        ...,
+        description="`unavailable`: this server cannot have the section, because it stores its data in\nPostgres. `consent_needed`: nothing was read yet. `importing`: the first import\nruns, and the sessions that it has read are in the list already. `ready`: the\nimport is done, and new activity is read as it comes. `failed`: the section's file\ncannot be opened; `message` tells why.\n",
+    )
+    message: str | None = None
+    agents: list[CodingAgentSource]
+    import_: CodingImport | None = Field(None, alias="import")
+    settings: CodingSettings
+    stored_bytes: int | None = Field(
+        None,
+        description="The size of the section's file on disk. Absent before the consent.",
+    )
+
+
+class CodingFact(BaseModel):
+    kind: CodingFactKind
+    count: int | None = Field(
+        None,
+        description="How many checks, blocked calls or compactions. Absent for the other kinds.",
+    )
+    duration_ms: int | None = Field(
+        None, description="For `long_wait`, the length of the longest one"
+    )
+    share: float | None = Field(
+        None,
+        description="For `subagent_output`, the subagents' part of the output tokens, from 0 to 1",
+    )
+    label: str | None = Field(
+        None, description="For `long_wait`, the command. Private text."
+    )
+    step: CodingStepRef | None = None
+
+
+class CodingSession(BaseModel):
+    """
+    One session. Its numbers and facts have the work of its subagents in them, unless a
+    field says otherwise, and leave out what the session inherited: the copies at its start
+    count in the session that owns them. So the sum over all sessions counts nothing twice.
+
+    """
+
+    id: str = Field(
+        ...,
+        description="The name of the history file. The id inside its records can be another one.",
+    )
+    agent: CodingAgentId
+    agent_version: str | None = Field(
+        None, description="The newest agent version in the session"
+    )
+    title: str | None = Field(
+        None,
+        description="The task: the title that the agent or the user gave, else the first prompt in one\nline. Private text, and absent when the session has neither.\n",
+    )
+    repository: CodingRepository
+    branch: str | None = Field(None, description="Private text")
+    started_at: AwareDatetime = Field(
+        ..., description="The first record that is not inherited"
+    )
+    last_activity_at: AwareDatetime
+    live: bool = Field(
+        ..., description="True when the history file changed in the last 2 minutes"
+    )
+    length_ms: int = Field(
+        ...,
+        description="How long the main agent worked: the lengths of the requests together. The time\nbetween an answer and the next prompt does not count, and subagents add nothing,\nbecause they work while the main agent waits.\n",
+    )
+    longest_wait_ms: int | None = Field(
+        None,
+        description="The longest time that one command took until it returned. Absent without a command.",
+    )
+    tokens: CodingTokens
+    request_count: int = Field(..., description="The prompts of the user")
+    step_count: int = Field(
+        ..., description="The steps of the main agent and its subagents"
+    )
+    subagent_count: int
+    models: list[str]
+    facts: list[CodingFact] = Field(
+        ...,
+        description="What is worth a look, the most important first. A list shows the first one.",
+    )
+    continued_from: CodingSessionLink | None = None
+    numbers_checked: bool = Field(
+        ...,
+        description="False when the session has an agent version that the reader was not checked with, so\nits numbers can be wrong\n",
+    )
+    source_missing: bool | None = Field(
+        None,
+        description="True when the agent's own main history file is gone. What Continua has read of it\nstays.\n",
+    )
+
+
+class CodingSessionList(BaseModel):
+    sessions: list[CodingSession]
+    total: int = Field(..., description="How many sessions match the filters")
+    facets: Facets = Field(
+        ...,
+        description="The values of each filter with their number of sessions. A filter's own values are\ncounted without that filter, so the other choices stay visible.\n",
+    )
+
+
+class CodingRequest(BaseModel):
+    """
+    One prompt of the user, and what the agent did until the next one. Its tokens and facts
+    have the subagents that it started in them. An inherited request keeps its own numbers
+    here; they count in no total of this session.
+
+    """
+
+    id: str
+    number: int = Field(..., description="1 for the first request of the session")
+    prompt: str | None = Field(
+        None,
+        description="The start of the prompt, at most 500 characters. Private text.\n",
+    )
+    prompt_cut: bool | None = Field(
+        None, description="True when getCodingRequestText has more"
+    )
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    length_ms: int = Field(
+        ..., description="From the prompt to the end of the request's last step"
+    )
+    tokens: CodingTokens
+    step_count: int = Field(
+        ..., description="The steps of the main agent in this request"
+    )
+    first_seq: int | None = Field(
+        None, description="The `seq` of its first step. Absent when it has none."
+    )
+    inherited: bool = Field(
+        ...,
+        description="True when the request is a copy from the session that this one continues",
+    )
+    facts: list[CodingFact]
+
+
+class CodingSubagent(BaseModel):
+    """
+    One subagent. Its numbers and facts leave out the subagents that it started.
+    """
+
+    id: str
+    name: str | None = Field(
+        None, description="The type of the subagent, such as `Explore`"
+    )
+    task: str | None = Field(
+        None,
+        description="The short description that the parent agent gave. Private text.",
+    )
+    parent_step: CodingStepRef | None = None
+    parent_subagent_id: str | None = Field(
+        None,
+        description="The subagent that started this one. Absent when the main agent did.",
+    )
+    model: str | None = None
+    started_at: AwareDatetime
+    length_ms: int
+    tokens: CodingTokens
+    step_count: int
+    facts: list[CodingFact]
+
+
+class CodingStep(BaseModel):
+    """
+    One answer of the model, one tool call with its result, or one compaction. The names
+    that a platform `Span` also has mean the same here.
+
+    """
+
+    id: str
+    session_id: str
+    subagent_id: str | None = Field(
+        None, description="Absent for a step of the main agent"
+    )
+    request_id: str | None = None
+    seq: int = Field(
+        ..., description="The place of the step among the steps of its agent, from 1"
+    )
+    kind: Kind5
+    name: str = Field(
+        ...,
+        description="The tool, such as `Bash` or `mcp__tracker__get_issue`; for an answer, the model",
+    )
+    title: str | None = Field(
+        None,
+        description="One line that says what the step did: the command, the file, or the start of the\nanswer. Private text.\n",
+    )
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    latency_ms: int | None = Field(
+        None,
+        description="From the call to its result, with the time that a person needed to allow it. Absent\nwhen the log has no result.\n",
+    )
+    mark: CodingMark | None = None
+    check: CodingCheck | None = None
+    model: str | None = None
+    tokens: CodingTokens | None = None
+    started_subagent_id: str | None = Field(
+        None, description="The subagent that this call started"
+    )
+    inherited: bool = Field(
+        ...,
+        description="True when the step is a copy from the session that this one continues",
+    )
+    counted_in: str | None = Field(
+        None,
+        description="The session that owns the step, when that is another one. Its tokens count there, and\n`tokens` is zero here.\n",
+    )
+    has_input: bool
+    has_output: bool
+
+
+class CodingStepList(BaseModel):
+    steps: list[CodingStep]
+    total: int = Field(
+        ..., description="How many steps match the filters, on all pages"
+    )
+    next_after: int | None = Field(
+        None, description="The `after` of the next page. Absent on the last page."
+    )
+
+
+class CodingComparison(BaseModel):
+    """
+    The check before and after the user applied the change, for the same repository, agent,
+    check and detector version
+
+    """
+
+    result: Result = Field(
+        ...,
+        description="`still_measuring`: under 20 failed checks since the change, whatever their marks;\n`after` has the counts so far. From 20 on, `seen_again` means that at least one of\nthem has no mark, and `not_seen` that all have one. `cannot_compare`: the part of\nthe checks that the reader understood differs by more than 5 points between the two\nsides, or another version of the detector counted one side and that side cannot be\ncounted again.\n",
+    )
+    before: CodingCheckCount
+    after: CodingCheckCount
+
+
+class CodingExtension(BaseModel):
+    kind: Kind7
+    name: str
+    listed_sessions: int = Field(
+        ..., description="In how many sessions the agent could use it"
+    )
+    used_sessions: int
+    uses: int = Field(..., description="How many calls")
+    last_used_at: AwareDatetime | None = Field(
+        None, description="Absent when no use was seen"
+    )
+    used_by: list[CodingExtensionUse]
+    tools: list[CodingFacetValue] | None = Field(
+        None,
+        description="For an MCP server, the tools that were called, the most used first",
+    )
+
+
+class CodingAgentHealth(BaseModel):
+    agent: CodingAgentId
+    records: int
+    known_records: int
+    files_read: int
+    files_failed: int = Field(
+        ..., description="Files that could not be opened or read to the end"
+    )
+    skipped_lines: int = Field(
+        ...,
+        description="Complete lines that are not valid JSON. They are in neither record count.",
+    )
+    versions: list[CodingAgentVersion]
+    unknown: list[CodingUnknown] = Field(
+        ..., description="What the reader did not know, the most frequent first"
+    )
+
+
 class AISemanticSettings(BaseModel):
     supported: bool = Field(
         ...,
@@ -3434,6 +4147,73 @@ class PolicyError(BaseModel):
     code: str
     message: str
     detail: PolicyErrorDetail | None = None
+
+
+class CodingSessionDetail(BaseModel):
+    session: CodingSession
+    requests: list[CodingRequest]
+    subagents: list[CodingSubagent]
+    problems: list[CodingProblem] = Field(
+        ...,
+        description="The problems of the main agent and all subagents in the order of time, at most 200.\nInherited steps are not among them.\n",
+    )
+    problem_total: int = Field(
+        ..., description="How many there are, also when `problems` leaves some out"
+    )
+
+
+class CodingFinding(BaseModel):
+    """
+    One problem that came back in the same repository, with the same agent and the same
+    check, and one change that can stop it.
+
+    """
+
+    id: str
+    kind: Kind6
+    trial: bool = Field(
+        ..., description="True while it is not proven that the change helps"
+    )
+    agent: CodingAgentId
+    repository: CodingRepository
+    check: str = Field(..., description="The check, as in `CodingCheck.tool`")
+    failed: int = Field(
+        ..., description="How many runs of the check failed, by their output"
+    )
+    unmarked: int = Field(
+        ..., description="How many of them have no error mark in the log"
+    )
+    feeds_pipe: int = Field(
+        ..., description="How many of the unmarked ones write into a pipe"
+    )
+    session_count: int
+    first_seen_at: AwareDatetime
+    last_seen_at: AwareDatetime
+    change: CodingChange
+    decision: CodingDecision
+    comparison: CodingComparison | None = None
+
+
+class CodingFindingList(BaseModel):
+    findings: list[CodingFinding]
+
+
+class CodingFindingDetail(BaseModel):
+    finding: CodingFinding
+    cases: list[CodingFindingCase]
+    case_total: int
+
+
+class CodingExtensionList(BaseModel):
+    extensions: list[CodingExtension]
+    session_count: int = Field(
+        ..., description="How many sessions the filters match, so a count has a whole"
+    )
+
+
+class CodingHealth(BaseModel):
+    agents: list[CodingAgentHealth]
+    last_read_at: AwareDatetime | None = None
 
 
 class AIThreadDetail(BaseModel):

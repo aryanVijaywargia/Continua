@@ -2,9 +2,9 @@ name: E2E Tests
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, coding-agents]
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, coding-agents]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

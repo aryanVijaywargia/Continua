@@ -36,13 +36,13 @@ const (
 
 // Defines values for AIRunEventReason.
 const (
-	ContextWindow AIRunEventReason = "context_window"
-	DailyTokens   AIRunEventReason = "daily_tokens"
-	InputTokens   AIRunEventReason = "input_tokens"
-	OutputTokens  AIRunEventReason = "output_tokens"
-	Time          AIRunEventReason = "time"
-	ToolCalls     AIRunEventReason = "tool_calls"
-	Turns         AIRunEventReason = "turns"
+	AIRunEventReasonContextWindow AIRunEventReason = "context_window"
+	AIRunEventReasonDailyTokens   AIRunEventReason = "daily_tokens"
+	AIRunEventReasonInputTokens   AIRunEventReason = "input_tokens"
+	AIRunEventReasonOutputTokens  AIRunEventReason = "output_tokens"
+	AIRunEventReasonTime          AIRunEventReason = "time"
+	AIRunEventReasonToolCalls     AIRunEventReason = "tool_calls"
+	AIRunEventReasonTurns         AIRunEventReason = "turns"
 )
 
 // Defines values for AIRunEventType.
@@ -131,6 +131,133 @@ const (
 	CallKindModel CallKind = "model"
 	CallKindStep  CallKind = "step"
 	CallKindTool  CallKind = "tool"
+)
+
+// Defines values for CodingAgentId.
+const (
+	ClaudeCode CodingAgentId = "claude_code"
+	Codex      CodingAgentId = "codex"
+	GeminiCli  CodingAgentId = "gemini_cli"
+)
+
+// Defines values for CodingCheckVerdict.
+const (
+	CodingCheckVerdictFailed  CodingCheckVerdict = "failed"
+	CodingCheckVerdictPassed  CodingCheckVerdict = "passed"
+	CodingCheckVerdictUnknown CodingCheckVerdict = "unknown"
+)
+
+// Defines values for CodingComparisonResult.
+const (
+	CannotCompare  CodingComparisonResult = "cannot_compare"
+	NotSeen        CodingComparisonResult = "not_seen"
+	SeenAgain      CodingComparisonResult = "seen_again"
+	StillMeasuring CodingComparisonResult = "still_measuring"
+)
+
+// Defines values for CodingConsentRequestKeepTextDays.
+const (
+	CodingConsentRequestKeepTextDaysN0  CodingConsentRequestKeepTextDays = 0
+	CodingConsentRequestKeepTextDaysN30 CodingConsentRequestKeepTextDays = 30
+	CodingConsentRequestKeepTextDaysN90 CodingConsentRequestKeepTextDays = 90
+)
+
+// Defines values for CodingDecisionState.
+const (
+	CodingDecisionStateApplied  CodingDecisionState = "applied"
+	CodingDecisionStateOpen     CodingDecisionState = "open"
+	CodingDecisionStateRejected CodingDecisionState = "rejected"
+)
+
+// Defines values for CodingDecisionRequestState.
+const (
+	CodingDecisionRequestStateApplied  CodingDecisionRequestState = "applied"
+	CodingDecisionRequestStateOpen     CodingDecisionRequestState = "open"
+	CodingDecisionRequestStateRejected CodingDecisionRequestState = "rejected"
+)
+
+// Defines values for CodingExtensionKind.
+const (
+	McpServer CodingExtensionKind = "mcp_server"
+	Skill     CodingExtensionKind = "skill"
+)
+
+// Defines values for CodingFactKind.
+const (
+	CodingFactKindBlockedCalls     CodingFactKind = "blocked_calls"
+	CodingFactKindCompacted        CodingFactKind = "compacted"
+	CodingFactKindLongWait         CodingFactKind = "long_wait"
+	CodingFactKindSubagentOutput   CodingFactKind = "subagent_output"
+	CodingFactKindUnmarkedFailures CodingFactKind = "unmarked_failures"
+)
+
+// Defines values for CodingFindingKind.
+const (
+	CodingFindingKindUnmarkedFailures CodingFindingKind = "unmarked_failures"
+)
+
+// Defines values for CodingMark.
+const (
+	CodingMarkDenied      CodingMark = "denied"
+	CodingMarkError       CodingMark = "error"
+	CodingMarkHookBlocked CodingMark = "hook_blocked"
+	CodingMarkInterrupted CodingMark = "interrupted"
+	CodingMarkNoResult    CodingMark = "no_result"
+	CodingMarkOk          CodingMark = "ok"
+)
+
+// Defines values for CodingProblemKind.
+const (
+	CodingProblemKindBlocked         CodingProblemKind = "blocked"
+	CodingProblemKindError           CodingProblemKind = "error"
+	CodingProblemKindLongWait        CodingProblemKind = "long_wait"
+	CodingProblemKindUnmarkedFailure CodingProblemKind = "unmarked_failure"
+)
+
+// Defines values for CodingSettingsKeepTextDays.
+const (
+	CodingSettingsKeepTextDaysN0  CodingSettingsKeepTextDays = 0
+	CodingSettingsKeepTextDaysN30 CodingSettingsKeepTextDays = 30
+	CodingSettingsKeepTextDaysN90 CodingSettingsKeepTextDays = 90
+)
+
+// Defines values for CodingSettingsUpdateKeepTextDays.
+const (
+	N0  CodingSettingsUpdateKeepTextDays = 0
+	N30 CodingSettingsUpdateKeepTextDays = 30
+	N90 CodingSettingsUpdateKeepTextDays = 90
+)
+
+// Defines values for CodingStatusState.
+const (
+	CodingStatusStateConsentNeeded CodingStatusState = "consent_needed"
+	CodingStatusStateFailed        CodingStatusState = "failed"
+	CodingStatusStateImporting     CodingStatusState = "importing"
+	CodingStatusStateReady         CodingStatusState = "ready"
+	CodingStatusStateUnavailable   CodingStatusState = "unavailable"
+)
+
+// Defines values for CodingStepKind.
+const (
+	CodingStepKindCOMPACTION CodingStepKind = "COMPACTION"
+	CodingStepKindLLM        CodingStepKind = "LLM"
+	CodingStepKindTOOL       CodingStepKind = "TOOL"
+)
+
+// Defines values for CodingTextState.
+const (
+	Expired CodingTextState = "expired"
+	Hidden  CodingTextState = "hidden"
+	None    CodingTextState = "none"
+	Stored  CodingTextState = "stored"
+)
+
+// Defines values for CodingUnknownLevel.
+const (
+	BlockType    CodingUnknownLevel = "block_type"
+	MissingField CodingUnknownLevel = "missing_field"
+	RecordType   CodingUnknownLevel = "record_type"
+	Subtype      CodingUnknownLevel = "subtype"
 )
 
 // Defines values for CompareDiffStatus.
@@ -592,16 +719,16 @@ const (
 
 // Defines values for TraceDigestSpanKind.
 const (
-	TraceDigestSpanKindAGENT      TraceDigestSpanKind = "AGENT"
-	TraceDigestSpanKindCHAIN      TraceDigestSpanKind = "CHAIN"
-	TraceDigestSpanKindCUSTOM     TraceDigestSpanKind = "CUSTOM"
-	TraceDigestSpanKindEMBEDDING  TraceDigestSpanKind = "EMBEDDING"
-	TraceDigestSpanKindEVALUATOR  TraceDigestSpanKind = "EVALUATOR"
-	TraceDigestSpanKindGENERATION TraceDigestSpanKind = "GENERATION"
-	TraceDigestSpanKindGUARDRAIL  TraceDigestSpanKind = "GUARDRAIL"
-	TraceDigestSpanKindLLM        TraceDigestSpanKind = "LLM"
-	TraceDigestSpanKindRETRIEVAL  TraceDigestSpanKind = "RETRIEVAL"
-	TraceDigestSpanKindTOOL       TraceDigestSpanKind = "TOOL"
+	AGENT      TraceDigestSpanKind = "AGENT"
+	CHAIN      TraceDigestSpanKind = "CHAIN"
+	CUSTOM     TraceDigestSpanKind = "CUSTOM"
+	EMBEDDING  TraceDigestSpanKind = "EMBEDDING"
+	EVALUATOR  TraceDigestSpanKind = "EVALUATOR"
+	GENERATION TraceDigestSpanKind = "GENERATION"
+	GUARDRAIL  TraceDigestSpanKind = "GUARDRAIL"
+	LLM        TraceDigestSpanKind = "LLM"
+	RETRIEVAL  TraceDigestSpanKind = "RETRIEVAL"
+	TOOL       TraceDigestSpanKind = "TOOL"
 )
 
 // Defines values for TraceDigestSpanStatus.
@@ -692,6 +819,14 @@ const (
 	UndoStateManual       UndoState = "manual"
 	UndoStateNone         UndoState = "none"
 	UndoStateQueued       UndoState = "queued"
+)
+
+// Defines values for ListCodingSessionsParamsSort.
+const (
+	ListCodingSessionsParamsSortLastActivity ListCodingSessionsParamsSort = "last_activity"
+	ListCodingSessionsParamsSortLength       ListCodingSessionsParamsSort = "length"
+	ListCodingSessionsParamsSortLongestWait  ListCodingSessionsParamsSort = "longest_wait"
+	ListCodingSessionsParamsSortOutputTokens ListCodingSessionsParamsSort = "output_tokens"
 )
 
 // Defines values for ListSessionsParamsSortBy.
@@ -1444,6 +1579,741 @@ type ClientInfo struct {
 	Name    string  `json:"name"`
 	Version *string `json:"version,omitempty"`
 }
+
+// CodingAgentHealth defines model for CodingAgentHealth.
+type CodingAgentHealth struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// FilesFailed Files that could not be opened or read to the end
+	FilesFailed  int   `json:"files_failed"`
+	FilesRead    int   `json:"files_read"`
+	KnownRecords int64 `json:"known_records"`
+	Records      int64 `json:"records"`
+
+	// SkippedLines Complete lines that are not valid JSON. They are in neither record count.
+	SkippedLines int `json:"skipped_lines"`
+
+	// Unknown What the reader did not know, the most frequent first
+	Unknown  []CodingUnknown      `json:"unknown"`
+	Versions []CodingAgentVersion `json:"versions"`
+}
+
+// CodingAgentId A coding agent whose session histories Continua can read
+type CodingAgentId string
+
+// CodingAgentSource defines model for CodingAgentSource.
+type CodingAgentSource struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// Bytes The size of these files together
+	Bytes int64 `json:"bytes"`
+
+	// Consented Whether the user lets Continua read this agent
+	Consented bool `json:"consented"`
+
+	// DeletesAfterDays After how many days the agent deletes its own history by default. Absent when it
+	// keeps the history.
+	DeletesAfterDays *int `json:"deletes_after_days,omitempty"`
+
+	// Files How many history files the folder has
+	Files int `json:"files"`
+
+	// Folder The history folder, with `~` for the home folder
+	Folder *string `json:"folder,omitempty"`
+
+	// Found Whether this machine has a history folder of the agent
+	Found bool `json:"found"`
+}
+
+// CodingAgentVersion defines model for CodingAgentVersion.
+type CodingAgentVersion struct {
+	// Checked Whether the reader was checked with this version
+	Checked      bool   `json:"checked"`
+	SessionCount int    `json:"session_count"`
+	Version      string `json:"version"`
+}
+
+// CodingChange defines model for CodingChange.
+type CodingChange struct {
+	// PutIn The file of the repository where it belongs, such as `CLAUDE.md`
+	PutIn string `json:"put_in"`
+
+	// Text The exact text for the user to copy
+	Text string `json:"text"`
+}
+
+// CodingCheck What the output of a test, build, lint or type check shows. Only a command that the
+// reader knows has one.
+type CodingCheck struct {
+	// Evidence The line of the output that shows the failure. Private text.
+	Evidence *string `json:"evidence,omitempty"`
+
+	// FeedsPipe True when the check itself writes into a pipe and the shell returned the result of
+	// the next command. False under `set -o pipefail`, which returns the check's result.
+	FeedsPipe *bool `json:"feeds_pipe,omitempty"`
+
+	// Tool The check that ran, such as `go test`, `pytest` or `tsc`
+	Tool string `json:"tool"`
+
+	// Unmarked True when the output shows a failure and the log has no error mark
+	Unmarked bool `json:"unmarked"`
+
+	// Verdict `failed` needs text that only a failed run of the tool prints. `unknown`: the output
+	// has no text that decides it.
+	Verdict CodingCheckVerdict `json:"verdict"`
+}
+
+// CodingCheckVerdict `failed` needs text that only a failed run of the tool prints. `unknown`: the output
+// has no text that decides it.
+type CodingCheckVerdict string
+
+// CodingCheckCount defines model for CodingCheckCount.
+type CodingCheckCount struct {
+	Failed int `json:"failed"`
+
+	// Understood Runs of the check whose output shows whether they passed
+	Understood int `json:"understood"`
+
+	// Unknown Runs whose output does not decide it
+	Unknown  int `json:"unknown"`
+	Unmarked int `json:"unmarked"`
+}
+
+// CodingComparison The check before and after the user applied the change, for the same repository, agent,
+// check and detector version
+type CodingComparison struct {
+	After  CodingCheckCount `json:"after"`
+	Before CodingCheckCount `json:"before"`
+
+	// Result `still_measuring`: under 20 failed checks since the change, whatever their marks;
+	// `after` has the counts so far. From 20 on, `seen_again` means that at least one of
+	// them has no mark, and `not_seen` that all have one. `cannot_compare`: the part of
+	// the checks that the reader understood differs by more than 5 points between the two
+	// sides, or another version of the detector counted one side and that side cannot be
+	// counted again.
+	Result CodingComparisonResult `json:"result"`
+}
+
+// CodingComparisonResult `still_measuring`: under 20 failed checks since the change, whatever their marks;
+// `after` has the counts so far. From 20 on, `seen_again` means that at least one of
+// them has no mark, and `not_seen` that all have one. `cannot_compare`: the part of
+// the checks that the reader understood differs by more than 5 points between the two
+// sides, or another version of the detector counted one side and that side cannot be
+// counted again.
+type CodingComparisonResult string
+
+// CodingConsentRequest defines model for CodingConsentRequest.
+type CodingConsentRequest struct {
+	Agents []CodingAgentId `json:"agents"`
+
+	// HideText As in `CodingSettings`, set before the first read, so that the text is never stored.
+	// Left out, the setting stays as it is.
+	HideText *bool `json:"hide_text,omitempty"`
+
+	// KeepTextDays As in `CodingSettings`. Left out, the setting stays as it is.
+	KeepTextDays *CodingConsentRequestKeepTextDays `json:"keep_text_days,omitempty"`
+}
+
+// CodingConsentRequestKeepTextDays As in `CodingSettings`. Left out, the setting stays as it is.
+type CodingConsentRequestKeepTextDays int
+
+// CodingDecision defines model for CodingDecision.
+type CodingDecision struct {
+	DecidedAt *time.Time `json:"decided_at,omitempty"`
+
+	// Reason Why the user rejected the finding
+	Reason *string             `json:"reason,omitempty"`
+	State  CodingDecisionState `json:"state"`
+}
+
+// CodingDecisionState defines model for CodingDecision.State.
+type CodingDecisionState string
+
+// CodingDecisionRequest defines model for CodingDecisionRequest.
+type CodingDecisionRequest struct {
+	// Reason Needed for `rejected`
+	Reason *string                    `json:"reason,omitempty"`
+	State  CodingDecisionRequestState `json:"state"`
+}
+
+// CodingDecisionRequestState defines model for CodingDecisionRequest.State.
+type CodingDecisionRequestState string
+
+// CodingExtension defines model for CodingExtension.
+type CodingExtension struct {
+	Kind CodingExtensionKind `json:"kind"`
+
+	// LastUsedAt Absent when no use was seen
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+
+	// ListedSessions In how many sessions the agent could use it
+	ListedSessions int    `json:"listed_sessions"`
+	Name           string `json:"name"`
+
+	// Tools For an MCP server, the tools that were called, the most used first
+	Tools        *[]CodingFacetValue  `json:"tools,omitempty"`
+	UsedBy       []CodingExtensionUse `json:"used_by"`
+	UsedSessions int                  `json:"used_sessions"`
+
+	// Uses How many calls
+	Uses int `json:"uses"`
+}
+
+// CodingExtensionKind defines model for CodingExtension.Kind.
+type CodingExtensionKind string
+
+// CodingExtensionList defines model for CodingExtensionList.
+type CodingExtensionList struct {
+	Extensions []CodingExtension `json:"extensions"`
+
+	// SessionCount How many sessions the filters match, so a count has a whole
+	SessionCount int `json:"session_count"`
+}
+
+// CodingExtensionUse defines model for CodingExtensionUse.
+type CodingExtensionUse struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+	Model *string       `json:"model,omitempty"`
+	Uses  int           `json:"uses"`
+}
+
+// CodingFacetValue defines model for CodingFacetValue.
+type CodingFacetValue struct {
+	Count int `json:"count"`
+
+	// Label The text to show, when it is not the value
+	Label *string `json:"label,omitempty"`
+	Value string  `json:"value"`
+}
+
+// CodingFact defines model for CodingFact.
+type CodingFact struct {
+	// Count How many checks, blocked calls or compactions. Absent for the other kinds.
+	Count *int `json:"count,omitempty"`
+
+	// DurationMs For `long_wait`, the length of the longest one
+	DurationMs *int64 `json:"duration_ms,omitempty"`
+
+	// Kind `unmarked_failures`: checks whose output shows a failure while the log has no error
+	// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
+	// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
+	// that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+	// `compacted`: the agent shortened its context.
+	Kind CodingFactKind `json:"kind"`
+
+	// Label For `long_wait`, the command. Private text.
+	Label *string `json:"label,omitempty"`
+
+	// Share For `subagent_output`, the subagents' part of the output tokens, from 0 to 1
+	Share *float32 `json:"share,omitempty"`
+
+	// Step Where a step is, so a page can open its session at this step
+	Step *CodingStepRef `json:"step,omitempty"`
+}
+
+// CodingFactKind `unmarked_failures`: checks whose output shows a failure while the log has no error
+// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
+// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
+// that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+// `compacted`: the agent shortened its context.
+type CodingFactKind string
+
+// CodingFinding One problem that came back in the same repository, with the same agent and the same
+// check, and one change that can stop it.
+type CodingFinding struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent  CodingAgentId `json:"agent"`
+	Change CodingChange  `json:"change"`
+
+	// Check The check, as in `CodingCheck.tool`
+	Check string `json:"check"`
+
+	// Comparison The check before and after the user applied the change, for the same repository, agent,
+	// check and detector version
+	Comparison *CodingComparison `json:"comparison,omitempty"`
+	Decision   CodingDecision    `json:"decision"`
+
+	// Failed How many runs of the check failed, by their output
+	Failed int `json:"failed"`
+
+	// FeedsPipe How many of the unmarked ones write into a pipe
+	FeedsPipe    int               `json:"feeds_pipe"`
+	FirstSeenAt  time.Time         `json:"first_seen_at"`
+	Id           string            `json:"id"`
+	Kind         CodingFindingKind `json:"kind"`
+	LastSeenAt   time.Time         `json:"last_seen_at"`
+	Repository   CodingRepository  `json:"repository"`
+	SessionCount int               `json:"session_count"`
+
+	// Trial True while it is not proven that the change helps
+	Trial bool `json:"trial"`
+
+	// Unmarked How many of them have no error mark in the log
+	Unmarked int `json:"unmarked"`
+}
+
+// CodingFindingKind defines model for CodingFinding.Kind.
+type CodingFindingKind string
+
+// CodingFindingCase defines model for CodingFindingCase.
+type CodingFindingCase struct {
+	// AfterChange True when it ran after the user applied the change
+	AfterChange bool      `json:"after_change"`
+	At          time.Time `json:"at"`
+
+	// Command Private text
+	Command *string `json:"command,omitempty"`
+
+	// Evidence The line of the output that shows the failure. Private text.
+	Evidence  *string `json:"evidence,omitempty"`
+	FeedsPipe bool    `json:"feeds_pipe"`
+
+	// SessionTitle Private text
+	SessionTitle *string `json:"session_title,omitempty"`
+
+	// Step Where a step is, so a page can open its session at this step
+	Step CodingStepRef `json:"step"`
+}
+
+// CodingFindingDetail defines model for CodingFindingDetail.
+type CodingFindingDetail struct {
+	CaseTotal int                 `json:"case_total"`
+	Cases     []CodingFindingCase `json:"cases"`
+
+	// Finding One problem that came back in the same repository, with the same agent and the same
+	// check, and one change that can stop it.
+	Finding CodingFinding `json:"finding"`
+}
+
+// CodingFindingList defines model for CodingFindingList.
+type CodingFindingList struct {
+	Findings []CodingFinding `json:"findings"`
+}
+
+// CodingHealth defines model for CodingHealth.
+type CodingHealth struct {
+	Agents     []CodingAgentHealth `json:"agents"`
+	LastReadAt *time.Time          `json:"last_read_at,omitempty"`
+}
+
+// CodingImport defines model for CodingImport.
+type CodingImport struct {
+	FilesDone  int `json:"files_done"`
+	FilesTotal int `json:"files_total"`
+
+	// FinishedAt Absent while the import runs
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+
+	// Sessions How many sessions the import has stored
+	Sessions  int        `json:"sessions"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+}
+
+// CodingMark What the log says about a tool call. `ok` means only that the result has no error mark;
+// `CodingCheck` says what the output shows. `denied`: the user or a permission rule
+// refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
+// it. `no_result`: the log ends without a result.
+type CodingMark string
+
+// CodingProblem One step that is worth a look
+type CodingProblem struct {
+	At   time.Time         `json:"at"`
+	Kind CodingProblemKind `json:"kind"`
+
+	// Step Where a step is, so a page can open its session at this step
+	Step CodingStepRef `json:"step"`
+
+	// Title The title of the step. Private text.
+	Title *string `json:"title,omitempty"`
+}
+
+// CodingProblemKind defines model for CodingProblemKind.
+type CodingProblemKind string
+
+// CodingRepository defines model for CodingRepository.
+type CodingRepository struct {
+	// Id Stable for one folder on this machine
+	Id string `json:"id"`
+
+	// Name The last part of the folder's path. When `hide_text` is on, it is `repository-` and
+	// the start of `id`, so the filter still works.
+	Name string `json:"name"`
+
+	// Path The folder, with `~` for the home folder. Private text.
+	Path *string `json:"path,omitempty"`
+}
+
+// CodingRequest One prompt of the user, and what the agent did until the next one. Its tokens and facts
+// have the subagents that it started in them. An inherited request keeps its own numbers
+// here; they count in no total of this session.
+type CodingRequest struct {
+	EndedAt *time.Time   `json:"ended_at,omitempty"`
+	Facts   []CodingFact `json:"facts"`
+
+	// FirstSeq The `seq` of its first step. Absent when it has none.
+	FirstSeq *int64 `json:"first_seq,omitempty"`
+	Id       string `json:"id"`
+
+	// Inherited True when the request is a copy from the session that this one continues
+	Inherited bool `json:"inherited"`
+
+	// LengthMs From the prompt to the end of the request's last step
+	LengthMs int64 `json:"length_ms"`
+
+	// Number 1 for the first request of the session
+	Number int `json:"number"`
+
+	// Prompt The start of the prompt, at most 500 characters. Private text.
+	Prompt *string `json:"prompt,omitempty"`
+
+	// PromptCut True when getCodingRequestText has more
+	PromptCut *bool     `json:"prompt_cut,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+
+	// StepCount The steps of the main agent in this request
+	StepCount int `json:"step_count"`
+
+	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
+	// read from the cache costs a small part of a new one. A message that several session
+	// files hold counts once, in the session that owns it.
+	Tokens CodingTokens `json:"tokens"`
+}
+
+// CodingSession One session. Its numbers and facts have the work of its subagents in them, unless a
+// field says otherwise, and leave out what the session inherited: the copies at its start
+// count in the session that owns them. So the sum over all sessions counts nothing twice.
+type CodingSession struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// AgentVersion The newest agent version in the session
+	AgentVersion *string `json:"agent_version,omitempty"`
+
+	// Branch Private text
+	Branch        *string            `json:"branch,omitempty"`
+	ContinuedFrom *CodingSessionLink `json:"continued_from,omitempty"`
+
+	// Facts What is worth a look, the most important first. A list shows the first one.
+	Facts []CodingFact `json:"facts"`
+
+	// Id The name of the history file. The id inside its records can be another one.
+	Id             string    `json:"id"`
+	LastActivityAt time.Time `json:"last_activity_at"`
+
+	// LengthMs How long the main agent worked: the lengths of the requests together. The time
+	// between an answer and the next prompt does not count, and subagents add nothing,
+	// because they work while the main agent waits.
+	LengthMs int64 `json:"length_ms"`
+
+	// Live True when the history file changed in the last 2 minutes
+	Live bool `json:"live"`
+
+	// LongestWaitMs The longest time that one command took until it returned. Absent without a command.
+	LongestWaitMs *int64   `json:"longest_wait_ms,omitempty"`
+	Models        []string `json:"models"`
+
+	// NumbersChecked False when the session has an agent version that the reader was not checked with, so
+	// its numbers can be wrong
+	NumbersChecked bool             `json:"numbers_checked"`
+	Repository     CodingRepository `json:"repository"`
+
+	// RequestCount The prompts of the user
+	RequestCount int `json:"request_count"`
+
+	// SourceMissing True when the agent's own main history file is gone. What Continua has read of it
+	// stays.
+	SourceMissing *bool `json:"source_missing,omitempty"`
+
+	// StartedAt The first record that is not inherited
+	StartedAt time.Time `json:"started_at"`
+
+	// StepCount The steps of the main agent and its subagents
+	StepCount     int `json:"step_count"`
+	SubagentCount int `json:"subagent_count"`
+
+	// Title The task: the title that the agent or the user gave, else the first prompt in one
+	// line. Private text, and absent when the session has neither.
+	Title *string `json:"title,omitempty"`
+
+	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
+	// read from the cache costs a small part of a new one. A message that several session
+	// files hold counts once, in the session that owns it.
+	Tokens CodingTokens `json:"tokens"`
+}
+
+// CodingSessionDetail defines model for CodingSessionDetail.
+type CodingSessionDetail struct {
+	// ProblemTotal How many there are, also when `problems` leaves some out
+	ProblemTotal int `json:"problem_total"`
+
+	// Problems The problems of the main agent and all subagents in the order of time, at most 200.
+	// Inherited steps are not among them.
+	Problems []CodingProblem `json:"problems"`
+	Requests []CodingRequest `json:"requests"`
+
+	// Session One session. Its numbers and facts have the work of its subagents in them, unless a
+	// field says otherwise, and leave out what the session inherited: the copies at its start
+	// count in the session that owns them. So the sum over all sessions counts nothing twice.
+	Session   CodingSession    `json:"session"`
+	Subagents []CodingSubagent `json:"subagents"`
+}
+
+// CodingSessionLink defines model for CodingSessionLink.
+type CodingSessionLink struct {
+	// InheritedSteps How many steps at the start are copies from that session
+	InheritedSteps int    `json:"inherited_steps"`
+	SessionId      string `json:"session_id"`
+
+	// Title Private text
+	Title *string `json:"title,omitempty"`
+}
+
+// CodingSessionList defines model for CodingSessionList.
+type CodingSessionList struct {
+	// Facets The values of each filter with their number of sessions. A filter's own values are
+	// counted without that filter, so the other choices stay visible.
+	Facets struct {
+		Agents       []CodingFacetValue `json:"agents"`
+		Facts        []CodingFacetValue `json:"facts"`
+		Repositories []CodingFacetValue `json:"repositories"`
+	} `json:"facets"`
+	Sessions []CodingSession `json:"sessions"`
+
+	// Total How many sessions match the filters
+	Total int `json:"total"`
+}
+
+// CodingSettings Private text is every prompt, answer, command, path and result, and what is made of
+// them: titles, tasks of subagents, evidence lines and branch names. Each field that
+// holds private text is optional. It is absent when `hide_text` is on, and again when the
+// text is older than `keep_text_days`. Numbers, times, marks, verdicts, and the names of
+// tools, models, skills, servers and subagent types are no private text; they stay until
+// the session is deleted.
+type CodingSettings struct {
+	// HideText True when Continua stores no private text. False by default, because the data never
+	// leaves this machine.
+	HideText bool `json:"hide_text"`
+
+	// KeepTextDays After how many days private text goes away; 0 keeps it for ever. The default is 90.
+	KeepTextDays CodingSettingsKeepTextDays `json:"keep_text_days"`
+}
+
+// CodingSettingsKeepTextDays After how many days private text goes away; 0 keeps it for ever. The default is 90.
+type CodingSettingsKeepTextDays int
+
+// CodingSettingsUpdate defines model for CodingSettingsUpdate.
+type CodingSettingsUpdate struct {
+	HideText *bool `json:"hide_text,omitempty"`
+
+	// KeepTextDays The days to keep text; 0 keeps it for ever
+	KeepTextDays *CodingSettingsUpdateKeepTextDays `json:"keep_text_days,omitempty"`
+}
+
+// CodingSettingsUpdateKeepTextDays The days to keep text; 0 keeps it for ever
+type CodingSettingsUpdateKeepTextDays int
+
+// CodingStatus defines model for CodingStatus.
+type CodingStatus struct {
+	Agents  []CodingAgentSource `json:"agents"`
+	Import  *CodingImport       `json:"import,omitempty"`
+	Message *string             `json:"message,omitempty"`
+
+	// Settings Private text is every prompt, answer, command, path and result, and what is made of
+	// them: titles, tasks of subagents, evidence lines and branch names. Each field that
+	// holds private text is optional. It is absent when `hide_text` is on, and again when the
+	// text is older than `keep_text_days`. Numbers, times, marks, verdicts, and the names of
+	// tools, models, skills, servers and subagent types are no private text; they stay until
+	// the session is deleted.
+	Settings CodingSettings `json:"settings"`
+
+	// State `unavailable`: this server cannot have the section, because it stores its data in
+	// Postgres. `consent_needed`: nothing was read yet. `importing`: the first import
+	// runs, and the sessions that it has read are in the list already. `ready`: the
+	// import is done, and new activity is read as it comes. `failed`: the section's file
+	// cannot be opened; `message` tells why.
+	State CodingStatusState `json:"state"`
+
+	// StoredBytes The size of the section's file on disk. Absent before the consent.
+	StoredBytes *int64 `json:"stored_bytes,omitempty"`
+}
+
+// CodingStatusState `unavailable`: this server cannot have the section, because it stores its data in
+// Postgres. `consent_needed`: nothing was read yet. `importing`: the first import
+// runs, and the sessions that it has read are in the list already. `ready`: the
+// import is done, and new activity is read as it comes. `failed`: the section's file
+// cannot be opened; `message` tells why.
+type CodingStatusState string
+
+// CodingStep One answer of the model, one tool call with its result, or one compaction. The names
+// that a platform `Span` also has mean the same here.
+type CodingStep struct {
+	// Check What the output of a test, build, lint or type check shows. Only a command that the
+	// reader knows has one.
+	Check *CodingCheck `json:"check,omitempty"`
+
+	// CountedIn The session that owns the step, when that is another one. Its tokens count there, and
+	// `tokens` is zero here.
+	CountedIn *string    `json:"counted_in,omitempty"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	HasInput  bool       `json:"has_input"`
+	HasOutput bool       `json:"has_output"`
+	Id        string     `json:"id"`
+
+	// Inherited True when the step is a copy from the session that this one continues
+	Inherited bool           `json:"inherited"`
+	Kind      CodingStepKind `json:"kind"`
+
+	// LatencyMs From the call to its result, with the time that a person needed to allow it. Absent
+	// when the log has no result.
+	LatencyMs *int64 `json:"latency_ms,omitempty"`
+
+	// Mark What the log says about a tool call. `ok` means only that the result has no error mark;
+	// `CodingCheck` says what the output shows. `denied`: the user or a permission rule
+	// refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
+	// it. `no_result`: the log ends without a result.
+	Mark  *CodingMark `json:"mark,omitempty"`
+	Model *string     `json:"model,omitempty"`
+
+	// Name The tool, such as `Bash` or `mcp__tracker__get_issue`; for an answer, the model
+	Name      string  `json:"name"`
+	RequestId *string `json:"request_id,omitempty"`
+
+	// Seq The place of the step among the steps of its agent, from 1
+	Seq       int64     `json:"seq"`
+	SessionId string    `json:"session_id"`
+	StartedAt time.Time `json:"started_at"`
+
+	// StartedSubagentId The subagent that this call started
+	StartedSubagentId *string `json:"started_subagent_id,omitempty"`
+
+	// SubagentId Absent for a step of the main agent
+	SubagentId *string `json:"subagent_id,omitempty"`
+
+	// Title One line that says what the step did: the command, the file, or the start of the
+	// answer. Private text.
+	Title *string `json:"title,omitempty"`
+
+	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
+	// read from the cache costs a small part of a new one. A message that several session
+	// files hold counts once, in the session that owns it.
+	Tokens *CodingTokens `json:"tokens,omitempty"`
+}
+
+// CodingStepKind defines model for CodingStep.Kind.
+type CodingStepKind string
+
+// CodingStepList defines model for CodingStepList.
+type CodingStepList struct {
+	// NextAfter The `after` of the next page. Absent on the last page.
+	NextAfter *int64       `json:"next_after,omitempty"`
+	Steps     []CodingStep `json:"steps"`
+
+	// Total How many steps match the filters, on all pages
+	Total int `json:"total"`
+}
+
+// CodingStepRef Where a step is, so a page can open its session at this step
+type CodingStepRef struct {
+	Seq       int64  `json:"seq"`
+	SessionId string `json:"session_id"`
+	StepId    string `json:"step_id"`
+
+	// SubagentId Absent for a step of the main agent
+	SubagentId *string `json:"subagent_id,omitempty"`
+}
+
+// CodingStepText defines model for CodingStepText.
+type CodingStepText struct {
+	Input  CodingText `json:"input"`
+	Output CodingText `json:"output"`
+}
+
+// CodingSubagent One subagent. Its numbers and facts leave out the subagents that it started.
+type CodingSubagent struct {
+	Facts    []CodingFact `json:"facts"`
+	Id       string       `json:"id"`
+	LengthMs int64        `json:"length_ms"`
+	Model    *string      `json:"model,omitempty"`
+
+	// Name The type of the subagent, such as `Explore`
+	Name *string `json:"name,omitempty"`
+
+	// ParentStep Where a step is, so a page can open its session at this step
+	ParentStep *CodingStepRef `json:"parent_step,omitempty"`
+
+	// ParentSubagentId The subagent that started this one. Absent when the main agent did.
+	ParentSubagentId *string   `json:"parent_subagent_id,omitempty"`
+	StartedAt        time.Time `json:"started_at"`
+	StepCount        int       `json:"step_count"`
+
+	// Task The short description that the parent agent gave. Private text.
+	Task *string `json:"task,omitempty"`
+
+	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
+	// read from the cache costs a small part of a new one. A message that several session
+	// files hold counts once, in the session that owns it.
+	Tokens CodingTokens `json:"tokens"`
+}
+
+// CodingText defines model for CodingText.
+type CodingText struct {
+	// Cut True when the middle or the end was cut. A long result keeps its start and its end,
+	// with a line between them that says how much is missing.
+	Cut *bool `json:"cut,omitempty"`
+
+	// Masked How many secrets were replaced before the text was stored
+	Masked *int `json:"masked,omitempty"`
+
+	// OriginalBytes The size before Continua cut it
+	OriginalBytes *int64 `json:"original_bytes,omitempty"`
+
+	// State `none`: the history has no text here. `hidden`: the setting `hide_text` was on when
+	// the text came, or has removed it. `expired`: the text was older than
+	// `keep_text_days`.
+	State CodingTextState `json:"state"`
+
+	// Text The text. It is untrusted; show it as text and never as markup.
+	Text *string `json:"text,omitempty"`
+}
+
+// CodingTextState `none`: the history has no text here. `hidden`: the setting `hide_text` was on when
+// the text came, or has removed it. `expired`: the text was older than
+// `keep_text_days`.
+type CodingTextState string
+
+// CodingTokens Token counts from the usage that the agent recorded. They are apart, because a token
+// read from the cache costs a small part of a new one. A message that several session
+// files hold counts once, in the session that owns it.
+type CodingTokens struct {
+	// CacheRead Input that came from the cache
+	CacheRead int64 `json:"cache_read"`
+
+	// CacheWrite New input that went into the cache
+	CacheWrite int64 `json:"cache_write"`
+
+	// Input New input that did not go into the cache
+	Input  int64 `json:"input"`
+	Output int64 `json:"output"`
+}
+
+// CodingUnknown defines model for CodingUnknown.
+type CodingUnknown struct {
+	Count int `json:"count"`
+
+	// FirstVersion The oldest agent version that had it
+	FirstVersion *string            `json:"first_version,omitempty"`
+	Level        CodingUnknownLevel `json:"level"`
+
+	// Name The name of the type or field as the history has it. It can hold private text, so a
+	// report that leaves this machine must not copy it.
+	Name string `json:"name"`
+}
+
+// CodingUnknownLevel defines model for CodingUnknown.Level.
+type CodingUnknownLevel string
 
 // CompareDiffStatus defines model for CompareDiffStatus.
 type CompareDiffStatus string
@@ -4142,6 +5012,12 @@ type AIRunId = openapi_types.UUID
 // AIThreadId defines model for AIThreadId.
 type AIThreadId = openapi_types.UUID
 
+// CodingFindingId defines model for CodingFindingId.
+type CodingFindingId = string
+
+// CodingSessionId defines model for CodingSessionId.
+type CodingSessionId = string
+
 // ExecutorId defines model for ExecutorId.
 type ExecutorId = string
 
@@ -4171,6 +5047,15 @@ type AINotFound = Error
 
 // AIRemoteChange defines model for AIRemoteChange.
 type AIRemoteChange = Error
+
+// CodingNoConsent defines model for CodingNoConsent.
+type CodingNoConsent = Error
+
+// CodingNotFound defines model for CodingNotFound.
+type CodingNotFound = Error
+
+// CodingNotImplemented defines model for CodingNotImplemented.
+type CodingNotImplemented = Error
 
 // EngineBusy defines model for EngineBusy.
 type EngineBusy = Error
@@ -4296,6 +5181,69 @@ type StartAIRunParams struct {
 type QueryAnalyticsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
+}
+
+// ListCodingExtensionsParams defines parameters for ListCodingExtensions.
+type ListCodingExtensionsParams struct {
+	// Agent Only the sessions of this agent
+	Agent *CodingAgentId `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Repository Only the sessions of this repository, by `CodingRepository.id`
+	Repository *string `form:"repository,omitempty" json:"repository,omitempty"`
+}
+
+// GetCodingFindingParams defines parameters for GetCodingFinding.
+type GetCodingFindingParams struct {
+	// Limit How many cases to return, the newest first
+	Limit  *int `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// ListCodingSessionsParams defines parameters for ListCodingSessions.
+type ListCodingSessionsParams struct {
+	// Agent Only the sessions of this agent
+	Agent *CodingAgentId `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Repository Only the sessions of this repository, by `CodingRepository.id`
+	Repository *string `form:"repository,omitempty" json:"repository,omitempty"`
+
+	// Fact Only the sessions that have this fact, whether or not it is their first one
+	Fact *CodingFactKind `form:"fact,omitempty" json:"fact,omitempty"`
+
+	// Since Only the sessions with activity at or after this time
+	Since *time.Time `form:"since,omitempty" json:"since,omitempty"`
+
+	// Q Only the sessions whose title, repository, branch or id contains this text; case does not matter
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Sort `last_activity` puts the newest activity first; the others put the largest value
+	// first. Equal values are in the order of `last_activity`, then of `id`.
+	Sort   *ListCodingSessionsParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
+	Limit  *int                          `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *int                          `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// ListCodingSessionsParamsSort defines parameters for ListCodingSessions.
+type ListCodingSessionsParamsSort string
+
+// ListCodingStepsParams defines parameters for ListCodingSteps.
+type ListCodingStepsParams struct {
+	// SubagentId The steps of this subagent, by `CodingSubagent.id`
+	SubagentId *string `form:"subagent_id,omitempty" json:"subagent_id,omitempty"`
+
+	// RequestId Only the steps of this request, by `CodingRequest.id`
+	RequestId *string `form:"request_id,omitempty" json:"request_id,omitempty"`
+
+	// Only Only the steps with this problem: `unmarked_failure` is a check whose output shows
+	// a failure while the log has no error mark, `error` is a result that the log marks
+	// as an error, `blocked` is a call that was denied or that a hook stopped, and
+	// `long_wait` is a shell command of 5 minutes or more. Like every filter here, it
+	// covers one agent: `CodingSessionDetail.problems` has those of all agents.
+	Only *CodingProblemKind `form:"only,omitempty" json:"only,omitempty"`
+
+	// After Only the steps with a larger `seq`
+	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListSessionsParams defines parameters for ListSessions.
@@ -4615,6 +5563,15 @@ type StartAIRunJSONRequestBody = AIRunRequest
 // QueryAnalyticsJSONRequestBody defines body for QueryAnalytics for application/json ContentType.
 type QueryAnalyticsJSONRequestBody = AnalyticsQueryRequest
 
+// GiveCodingConsentJSONRequestBody defines body for GiveCodingConsent for application/json ContentType.
+type GiveCodingConsentJSONRequestBody = CodingConsentRequest
+
+// DecideCodingFindingJSONRequestBody defines body for DecideCodingFinding for application/json ContentType.
+type DecideCodingFindingJSONRequestBody = CodingDecisionRequest
+
+// UpdateCodingSettingsJSONRequestBody defines body for UpdateCodingSettings for application/json ContentType.
+type UpdateCodingSettingsJSONRequestBody = CodingSettingsUpdate
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
 
@@ -4925,6 +5882,51 @@ type ServerInterface interface {
 	// Count and measure traces or spans in groups
 	// (POST /api/analytics/query)
 	QueryAnalytics(w http.ResponseWriter, r *http.Request, params QueryAnalyticsParams)
+	// Let Continua read the session histories
+	// (POST /api/coding/consent)
+	GiveCodingConsent(w http.ResponseWriter, r *http.Request)
+	// Delete everything that the section has stored
+	// (DELETE /api/coding/data)
+	DeleteCodingData(w http.ResponseWriter, r *http.Request)
+	// List the skills and MCP servers that the sessions listed or used
+	// (GET /api/coding/extensions)
+	ListCodingExtensions(w http.ResponseWriter, r *http.Request, params ListCodingExtensionsParams)
+	// List the findings
+	// (GET /api/coding/findings)
+	ListCodingFindings(w http.ResponseWriter, r *http.Request)
+	// Read one finding with its cases
+	// (GET /api/coding/findings/{id})
+	GetCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId, params GetCodingFindingParams)
+	// Record what the user did with a finding
+	// (PUT /api/coding/findings/{id}/decision)
+	DecideCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId)
+	// Read how well the reader understands the histories
+	// (GET /api/coding/health)
+	GetCodingHealth(w http.ResponseWriter, r *http.Request)
+	// Read the whole stored prompt of one request
+	// (GET /api/coding/requests/{id}/text)
+	GetCodingRequestText(w http.ResponseWriter, r *http.Request, id string)
+	// List the sessions of all coding agents
+	// (GET /api/coding/sessions)
+	ListCodingSessions(w http.ResponseWriter, r *http.Request, params ListCodingSessionsParams)
+	// Delete one session from Continua
+	// (DELETE /api/coding/sessions/{id})
+	DeleteCodingSession(w http.ResponseWriter, r *http.Request, id CodingSessionId)
+	// Read one session with its requests and subagents
+	// (GET /api/coding/sessions/{id})
+	GetCodingSession(w http.ResponseWriter, r *http.Request, id CodingSessionId)
+	// List the steps of a session, page by page
+	// (GET /api/coding/sessions/{id}/steps)
+	ListCodingSteps(w http.ResponseWriter, r *http.Request, id CodingSessionId, params ListCodingStepsParams)
+	// Change the privacy settings of the section
+	// (PUT /api/coding/settings)
+	UpdateCodingSettings(w http.ResponseWriter, r *http.Request)
+	// Read the state of the coding agents section
+	// (GET /api/coding/status)
+	GetCodingStatus(w http.ResponseWriter, r *http.Request)
+	// Read the stored text of one step
+	// (GET /api/coding/steps/{id}/text)
+	GetCodingStepText(w http.ResponseWriter, r *http.Request, id string)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -5252,6 +6254,96 @@ func (_ Unimplemented) StartAIRun(w http.ResponseWriter, r *http.Request, id AIT
 // Count and measure traces or spans in groups
 // (POST /api/analytics/query)
 func (_ Unimplemented) QueryAnalytics(w http.ResponseWriter, r *http.Request, params QueryAnalyticsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Let Continua read the session histories
+// (POST /api/coding/consent)
+func (_ Unimplemented) GiveCodingConsent(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Delete everything that the section has stored
+// (DELETE /api/coding/data)
+func (_ Unimplemented) DeleteCodingData(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List the skills and MCP servers that the sessions listed or used
+// (GET /api/coding/extensions)
+func (_ Unimplemented) ListCodingExtensions(w http.ResponseWriter, r *http.Request, params ListCodingExtensionsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List the findings
+// (GET /api/coding/findings)
+func (_ Unimplemented) ListCodingFindings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read one finding with its cases
+// (GET /api/coding/findings/{id})
+func (_ Unimplemented) GetCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId, params GetCodingFindingParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Record what the user did with a finding
+// (PUT /api/coding/findings/{id}/decision)
+func (_ Unimplemented) DecideCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read how well the reader understands the histories
+// (GET /api/coding/health)
+func (_ Unimplemented) GetCodingHealth(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read the whole stored prompt of one request
+// (GET /api/coding/requests/{id}/text)
+func (_ Unimplemented) GetCodingRequestText(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List the sessions of all coding agents
+// (GET /api/coding/sessions)
+func (_ Unimplemented) ListCodingSessions(w http.ResponseWriter, r *http.Request, params ListCodingSessionsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Delete one session from Continua
+// (DELETE /api/coding/sessions/{id})
+func (_ Unimplemented) DeleteCodingSession(w http.ResponseWriter, r *http.Request, id CodingSessionId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read one session with its requests and subagents
+// (GET /api/coding/sessions/{id})
+func (_ Unimplemented) GetCodingSession(w http.ResponseWriter, r *http.Request, id CodingSessionId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List the steps of a session, page by page
+// (GET /api/coding/sessions/{id}/steps)
+func (_ Unimplemented) ListCodingSteps(w http.ResponseWriter, r *http.Request, id CodingSessionId, params ListCodingStepsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Change the privacy settings of the section
+// (PUT /api/coding/settings)
+func (_ Unimplemented) UpdateCodingSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read the state of the coding agents section
+// (GET /api/coding/status)
+func (_ Unimplemented) GetCodingStatus(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read the stored text of one step
+// (GET /api/coding/steps/{id}/text)
+func (_ Unimplemented) GetCodingStepText(w http.ResponseWriter, r *http.Request, id string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -6343,6 +7435,535 @@ func (siw *ServerInterfaceWrapper) QueryAnalytics(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.QueryAnalytics(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GiveCodingConsent operation middleware
+func (siw *ServerInterfaceWrapper) GiveCodingConsent(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GiveCodingConsent(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteCodingData operation middleware
+func (siw *ServerInterfaceWrapper) DeleteCodingData(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteCodingData(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingExtensions operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingExtensions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingExtensionsParams
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "repository" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "repository", r.URL.Query(), &params.Repository)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repository", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingExtensions(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingFindings operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingFindings(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingFindings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingFinding operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingFinding(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id CodingFindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCodingFindingParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "offset", r.URL.Query(), &params.Offset)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingFinding(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DecideCodingFinding operation middleware
+func (siw *ServerInterfaceWrapper) DecideCodingFinding(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id CodingFindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DecideCodingFinding(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingHealth operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingHealth(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingHealth(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingRequestText operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingRequestText(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingRequestText(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingSessions operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingSessions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingSessionsParams
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "repository" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "repository", r.URL.Query(), &params.Repository)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repository", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "fact" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "fact", r.URL.Query(), &params.Fact)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fact", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "since" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "since", r.URL.Query(), &params.Since)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "since", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "q", r.URL.Query(), &params.Q)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "sort" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "sort", r.URL.Query(), &params.Sort)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sort", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "offset", r.URL.Query(), &params.Offset)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingSessions(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteCodingSession operation middleware
+func (siw *ServerInterfaceWrapper) DeleteCodingSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id CodingSessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteCodingSession(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingSession operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id CodingSessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingSession(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingSteps operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingSteps(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id CodingSessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingStepsParams
+
+	// ------------- Optional query parameter "subagent_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "subagent_id", r.URL.Query(), &params.SubagentId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subagent_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "request_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "request_id", r.URL.Query(), &params.RequestId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "request_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "only" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "only", r.URL.Query(), &params.Only)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "only", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "after" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "after", r.URL.Query(), &params.After)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingSteps(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateCodingSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateCodingSettings(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateCodingSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingStatus(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingStepText operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingStepText(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingStepText(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9301,6 +10922,51 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/analytics/query", wrapper.QueryAnalytics)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/coding/consent", wrapper.GiveCodingConsent)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/coding/data", wrapper.DeleteCodingData)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/extensions", wrapper.ListCodingExtensions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/findings", wrapper.ListCodingFindings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/findings/{id}", wrapper.GetCodingFinding)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/coding/findings/{id}/decision", wrapper.DecideCodingFinding)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/health", wrapper.GetCodingHealth)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/requests/{id}/text", wrapper.GetCodingRequestText)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/sessions", wrapper.ListCodingSessions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/coding/sessions/{id}", wrapper.DeleteCodingSession)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/sessions/{id}", wrapper.GetCodingSession)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/sessions/{id}/steps", wrapper.ListCodingSteps)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/coding/settings", wrapper.UpdateCodingSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/status", wrapper.GetCodingStatus)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/steps/{id}/text", wrapper.GetCodingStepText)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)
