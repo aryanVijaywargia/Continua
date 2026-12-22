@@ -21,7 +21,7 @@ import (
 
 // readerVersion is the version of the Reader. A change of what it finds in the same file
 // needs a new one, and then every file is read again. So does a new shell.CheckVersion.
-const readerVersion = 1
+const readerVersion = 2
 
 // liveFor is how long after its last change a file is looked at in every round.
 const liveFor = 24 * time.Hour
