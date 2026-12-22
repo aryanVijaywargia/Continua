@@ -4,6 +4,7 @@ import type {
   CodingCheckCount,
   CodingFact,
   CodingFactKind,
+  CodingFinding,
   CodingStep,
 } from '../../api/coding';
 import { AGENT_NAMES, factText, plural } from './words';
@@ -32,6 +33,15 @@ export function FactLine({ fact }: { fact: CodingFact }) {
       <span className="truncate">{text}</span>
     </span>
   );
+}
+
+/** Says that nobody has shown yet that a finding is right, or that its advice helps. */
+export function TrialMark({ finding }: { finding: CodingFinding }) {
+  return finding.trial ? (
+    <span className="text-xs text-warn" title="Not proven yet. Look at the runs before you use it.">
+      trial
+    </span>
+  ) : null;
 }
 
 /**
@@ -106,9 +116,18 @@ export function WithCode({ text }: { text: string }) {
   );
 }
 
+/** The one button or link of a panel that the page is about, and the ones beside it. */
+export const MAIN_ACTION =
+  'inline-flex h-8 items-center justify-center rounded-md !border-transparent !bg-[var(--fg)] px-3 !text-[13px] font-semibold !text-[var(--ground)] hover:opacity-90';
+export const SECOND_ACTION =
+  'inline-flex h-8 items-center justify-center rounded-md border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg hover:border-fg-3';
+
 export function SectionTitle({ children, id }: { children: ReactNode; id?: string }) {
   return (
-    <h2 id={id} className="m-0 font-condensed text-[17px] font-semibold tracking-[-0.005em] text-fg">
+    <h2
+      id={id}
+      className="m-0 font-condensed text-[17px] font-semibold tracking-[-0.005em] text-fg"
+    >
       {children}
     </h2>
   );

@@ -4,9 +4,9 @@ import { createSampleApi } from './sampleApi';
 const NOW = Date.parse('2026-03-10T15:00:00Z');
 
 describe('the made-up coding sessions', () => {
-  it('has 40 sessions of three agents, with each fact on the row of at least one', async () => {
+  it('has 44 sessions of three agents, with each fact on the row of at least one', async () => {
     const { facets, sessions, total } = await createSampleApi({ now: NOW }).listSessions({ limit: 100 });
-    expect(total).toBe(40);
+    expect(total).toBe(44);
     expect(facets.agents.map((agent) => agent.value).sort()).toEqual(['claude_code', 'codex', 'gemini_cli']);
     expect(new Set(sessions.flatMap((session) => session.facts.slice(0, 1).map((fact) => fact.kind)))).toEqual(
       new Set(['unmarked_failures', 'long_wait', 'blocked_calls', 'subagent_output', 'compacted'])
@@ -42,13 +42,20 @@ describe('the made-up coding sessions', () => {
 
   it('has findings before a change and with each result after one', async () => {
     const { findings } = await createSampleApi({ now: NOW }).listFindings();
-    expect(findings.map((finding) => finding.comparison?.result ?? finding.decision.state).sort()).toEqual([
+    const checks = findings.filter((finding) => finding.kind === 'unmarked_failures');
+    expect(checks.map((finding) => finding.comparison?.result ?? finding.decision.state).sort()).toEqual([
       'not_seen',
       'open',
       'open',
       'seen_again',
       'still_measuring',
     ]);
+  });
+
+  it('has one finding of each other kind', async () => {
+    const { findings } = await createSampleApi({ now: NOW }).listFindings();
+    const kinds = findings.map((finding) => finding.kind).filter((kind) => kind !== 'unmarked_failures');
+    expect(kinds.sort()).toEqual(['not_seen_again', 'repeated', 'worked_instead']);
   });
 
   it('gives no private text once the text is hidden', async () => {

@@ -21,6 +21,12 @@ export interface RepositoryPlan {
   evidence: readonly string[];
   files: readonly string[];
   quickCommands: ReadonlyArray<readonly [command: string, output: string]>;
+  /** A command that fails here, and the one that the agents run after it. */
+  fallback?: { failed: string; evidence: string; worked: string; output: string };
+  /** A command that failed for some time and then worked again. */
+  recovered?: { command: string; evidence: string; output: string };
+  /** Commands that the agents run in this order before they start. */
+  routine?: ReadonlyArray<readonly [command: string, output: string]>;
 }
 
 export const REPOSITORIES: Record<string, RepositoryPlan> = {
@@ -61,6 +67,12 @@ export const REPOSITORIES: Record<string, RepositoryPlan> = {
       ['pnpm ls --depth 0', 'vite 5.4.10\nvitest 2.1.4\nreact 18.3.1'],
       ['git log --oneline -3', '8c1f0de basket: read prices in cents\n51aa902 search: ignore case\n0be3377 add the order page'],
     ],
+    fallback: {
+      failed: 'npm run db:seed',
+      evidence: 'npm error Missing script: "db:seed"',
+      worked: 'pnpm --filter api db:seed',
+      output: 'Seeded 4 shops, 60 products and 12 orders.',
+    },
   },
   harbor: {
     id: 'r-2d77f0',
@@ -79,6 +91,11 @@ export const REPOSITORIES: Record<string, RepositoryPlan> = {
       ['git status --short', ' M harbor/berths.py'],
       ['uv run ruff check harbor', 'All checks passed!'],
       ['sqlite3 dev.db ".tables"', 'berths  bookings  ships'],
+    ],
+    routine: [
+      ['docker compose --file deploy/compose.dev.yml up --detach --wait postgres redis mailpit', 'Container harbor-postgres-1  Healthy'],
+      ['uv sync', 'Resolved 41 packages in 12ms\nAudited 41 packages in 3ms'],
+      ['uv run alembic upgrade head', 'INFO  [alembic.runtime.migration] Running upgrade 7c1e -> 9ab2'],
     ],
   },
   ferry: {
@@ -120,6 +137,11 @@ export const REPOSITORIES: Record<string, RepositoryPlan> = {
       ['cat .nvmrc', '22'],
       ['du -sh dist', '1.8M\tdist'],
     ],
+    recovered: {
+      command: 'node server/push.js --dry-run',
+      evidence: "Error: ENOENT: no such file or directory, open 'server/keys.json'",
+      output: 'Would push 1 screen.',
+    },
   },
 };
 
@@ -153,6 +175,13 @@ export interface SessionPlan {
   /** How much work there is beside the checks; 1 is normal. */
   size?: number;
   live?: boolean;
+  /** The session starts with the `fallback` of its repository, and finds the way out or not. */
+  fallback?: 'works' | 'stops';
+  /** The session starts with the `routine` of its repository. */
+  routine?: boolean;
+  /** The session runs the `recovered` command of its repository. */
+  recovered?: 'fails' | 'works';
+  /** A version of the agent that Continua was not checked with. */
   version?: string;
   /** The index of the plan that this session continues. */
   continues?: number;
@@ -173,7 +202,7 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'codex', repository: 'harbor', branch: 'main', ago: 1.2,
-    title: 'Stop double bookings of a berth', next: ['Also refuse a booking that ends before it starts.'],
+    title: 'Stop double bookings of a berth', routine: true, next: ['Also refuse a booking that ends before it starts.'],
     checks: again('mmp'),
   },
   {
@@ -183,7 +212,7 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'claude_code', repository: 'kiosk', branch: 'feature/radar', ago: 4.1,
-    title: 'Build the radar view for the kiosk', next: ['The build is slow. Find out why.'],
+    title: 'Build the radar view for the kiosk', recovered: 'works', next: ['The build is slow. Find out why.'],
     checks: again('mp'), wait: ['npm run build:radar', 38, 'radar tiles written: 4096\nfinished in 2281 s'], size: 1.2,
   },
   {
@@ -208,7 +237,7 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'codex', repository: 'harbor', branch: 'feature/import', ago: 23,
-    title: 'Import ships from a CSV file', next: ['Some rows have no arrival time. Skip them and count them.', 'Write the count at the end.'],
+    title: 'Import ships from a CSV file', routine: true, next: ['Some rows have no arrival time. Skip them and count them.', 'Write the count at the end.'],
     checks: again('mmmmump'), size: 1.3,
   },
   {
@@ -222,7 +251,7 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'claude_code', repository: 'tidepool', branch: 'feature/search', ago: 31,
-    title: 'Make the search ignore case and accents', next: ['Show the number of results.'],
+    title: 'Make the search ignore case and accents', fallback: 'works', next: ['Show the number of results.'],
     checks: again('mmmp'), uses: ['Skill:sql-review', 'mcp__tracker__get_issue'], continues: 23,
   },
   {
@@ -235,11 +264,11 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 49,
-    title: 'Fix the clock after a time zone change', checks: again('mmmmp'), uses: ['mcp__browser__screenshot', 'mcp__browser__click'],
+    title: 'Fix the clock after a time zone change', recovered: 'works', checks: again('mmmmp'), uses: ['mcp__browser__screenshot', 'mcp__browser__click'],
   },
   {
     agent: 'codex', repository: 'harbor', branch: 'main', ago: 52,
-    title: 'Add pagination to the ship list', checks: again('mmmmmp'), next: ['Return the total too.'],
+    title: 'Add pagination to the ship list', routine: true, checks: again('mmmmmp'), next: ['Return the total too.'],
   },
   {
     agent: 'claude_code', repository: 'quill', branch: 'feature/errors', ago: 55,
@@ -251,16 +280,16 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'claude_code', repository: 'tidepool', branch: 'feature/checkout', ago: 74,
-    title: 'Split the checkout page into three steps', checks: again('uumuuup'), size: 1.6, compactions: 1,
+    title: 'Split the checkout page into three steps', fallback: 'works', checks: again('uumuuup'), size: 1.6, compactions: 1,
     next: ['Keep the address when I go back.', 'The button moves on the last step. Fix that.'], uses: ['mcp__browser__screenshot'],
   },
   {
     agent: 'codex', repository: 'harbor', branch: 'main', ago: 77,
-    title: 'Send a mail when a ship is late', checks: again('mmmp'), blocked: 3,
+    title: 'Send a mail when a ship is late', routine: true, checks: again('mmmp'), blocked: 3,
   },
   {
     agent: 'claude_code', repository: 'kiosk', branch: 'feature/night', ago: 80,
-    title: 'Dim the screen at night', checks: again('mmmmmp'), next: ['Not before 22:00.'],
+    title: 'Dim the screen at night', recovered: 'works', checks: again('mmmmmp'), next: ['Not before 22:00.'],
   },
   {
     agent: 'claude_code', repository: 'quill', branch: 'main', ago: 96,
@@ -268,11 +297,11 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'claude_code', repository: 'tidepool', branch: 'main', ago: 99,
-    title: 'Read prices in cents everywhere', checks: again('uuump'), next: ['Also in the order mail.'],
+    title: 'Read prices in cents everywhere', fallback: 'works', checks: again('uuump'), next: ['Also in the order mail.'],
   },
   {
     agent: 'codex', repository: 'harbor', branch: 'main', ago: 102,
-    title: 'Replace the date helper with the standard library', checks: again('mmmmmp'),
+    title: 'Replace the date helper with the standard library', routine: true, checks: again('mmmmmp'),
   },
   {
     agent: 'claude_code', repository: 'tidepool', branch: 'feature/search', ago: 105,
@@ -280,7 +309,7 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 120,
-    title: 'Show wind in knots', checks: again('mmmmmmp'),
+    title: 'Show wind in knots', recovered: 'works', checks: again('mmmmmmp'),
   },
   {
     agent: 'gemini_cli', repository: 'ferry', branch: 'main', ago: 124,
@@ -292,15 +321,15 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'codex', repository: 'harbor', branch: 'feature/tides', ago: 148,
-    title: 'Refuse deep ships at low tide', checks: again('mmmmp'), next: ['Use the tide table of the harbor, not a fixed number.'],
+    title: 'Refuse deep ships at low tide', routine: true, checks: again('mmmmp'), next: ['Use the tide table of the harbor, not a fixed number.'],
   },
   {
     agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 151,
-    title: 'Refresh the forecast without a flash', checks: again('mmmmmp'),
+    title: 'Refresh the forecast without a flash', recovered: 'works', checks: again('mmmmmp'),
   },
   {
     agent: 'claude_code', repository: 'tidepool', branch: 'main', ago: 170,
-    title: 'Find out why orders show up twice', checks: again('uumup'), size: 1.5,
+    title: 'Find out why orders show up twice', fallback: 'works', checks: again('uumup'), size: 1.5,
     subagents: [{ type: 'Explore', task: 'Trace an order from the button to the database', work: 6 }],
   },
   {
@@ -309,11 +338,15 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 215,
-    title: 'Set up linting for the kiosk', checks: again('uuuuup'), next: ['Turn on the hooks rules too.'],
+    title: 'Set up linting for the kiosk', recovered: 'works', checks: again('uuuuup'), next: ['Turn on the hooks rules too.'],
   },
   {
     agent: 'codex', repository: 'harbor', branch: 'main', ago: 240,
     title: 'Write the first tests for the bookings', checks: again('uuumuup'), size: 1.2,
+  },
+  {
+    agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 250,
+    title: 'Keep the last forecast when the network is down', size: 0.5, recovered: 'works',
   },
   {
     agent: 'claude_code', repository: 'quill', branch: 'main', ago: 262,
@@ -325,23 +358,35 @@ export const SESSION_PLANS: readonly SessionPlan[] = [
   },
   {
     agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 310,
-    title: 'Rewrite the forecast as components', checks: again('uuuump'), size: 1.4,
+    title: 'Rewrite the forecast as components', recovered: 'works', checks: again('uuuump'), size: 1.4,
   },
   {
     agent: 'claude_code', repository: 'tidepool', branch: 'main', ago: 335,
-    title: 'Show a picture for every product', checks: again('um?up'), uses: ['Skill:release-notes'],
+    title: 'Show a picture for every product', fallback: 'stops', checks: again('um?up'), uses: ['Skill:release-notes'],
   },
   {
     agent: 'gemini_cli', repository: 'ferry', branch: 'main', ago: 360,
     title: 'Start the ferry map', checks: again('mp'), size: 1.3,
   },
   {
+    agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 372,
+    title: 'Push new pictures to the screens', size: 0.5, recovered: 'fails',
+  },
+  {
     agent: 'codex', repository: 'quill', branch: 'main', ago: 410,
     title: 'Compare two table parsers', size: 0.6, uses: ['mcp__docs__search'],
   },
   {
+    agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 436,
+    title: 'Restart the screen from the server', size: 0.5, recovered: 'fails',
+  },
+  {
     agent: 'claude_code', repository: 'harbor', branch: 'main', ago: 480,
     title: 'Set up the harbor project', checks: again('mp'), blocked: 3,
+  },
+  {
+    agent: 'claude_code', repository: 'kiosk', branch: 'main', ago: 502,
+    title: 'Set up the kiosk project', size: 0.5, recovered: 'fails',
   },
 ];
 

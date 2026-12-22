@@ -145,7 +145,21 @@ function ExtensionTable({ rows, title }: { rows: CodingExtension[]; title: strin
   );
 }
 
+/** Under so many sessions, the counts do not say much about a skill or a server. */
+const ENOUGH_SESSIONS = 20;
+
 function UseShare({ row }: { row: CodingExtension }) {
+  return (
+    <>
+      <UseCount row={row} />
+      {row.listed_sessions < ENOUGH_SESSIONS ? (
+        <span className="mt-0.5 block text-xs text-fg-3">not enough history</span>
+      ) : null}
+    </>
+  );
+}
+
+function UseCount({ row }: { row: CodingExtension }) {
   if (row.uses === 0) {
     return (
       <span className="text-fg-3">

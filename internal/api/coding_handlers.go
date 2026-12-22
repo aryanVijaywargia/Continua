@@ -85,6 +85,14 @@ func (*Server) DecideCodingFinding(w http.ResponseWriter, _ *http.Request, _ Cod
 	writeCodingNotImplemented(w, "decideCodingFinding")
 }
 
+func (*Server) ReviewCodingFinding(w http.ResponseWriter, _ *http.Request, _ CodingFindingId) {
+	writeCodingNotImplemented(w, "reviewCodingFinding")
+}
+
+func (*Server) GetCodingDraft(w http.ResponseWriter, _ *http.Request, _ CodingFindingId, _ CodingDraftKind) {
+	writeCodingNotImplemented(w, "getCodingDraft")
+}
+
 func (*Server) ListCodingExtensions(w http.ResponseWriter, _ *http.Request, _ ListCodingExtensionsParams) {
 	writeCodingNotImplemented(w, "listCodingExtensions")
 }

@@ -31,6 +31,8 @@ func TestCodingRoutes_AnswerNotImplemented(t *testing.T) {
 		{http.MethodGet, "/api/coding/findings", "", "listCodingFindings"},
 		{http.MethodGet, "/api/coding/findings/f1", "", "getCodingFinding"},
 		{http.MethodPut, "/api/coding/findings/f1/decision", `{"state":"applied"}`, "decideCodingFinding"},
+		{http.MethodPut, "/api/coding/findings/f1/review", `{"verdict":"right"}`, "reviewCodingFinding"},
+		{http.MethodGet, "/api/coding/findings/f1/drafts/skill", "", "getCodingDraft"},
 		{http.MethodGet, "/api/coding/extensions", "", "listCodingExtensions"},
 		{http.MethodGet, "/api/coding/health", "", "getCodingHealth"},
 	}

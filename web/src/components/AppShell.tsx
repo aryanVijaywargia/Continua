@@ -71,16 +71,6 @@ const CODING_NAV: NavItem[] = [
     label: 'Reader',
     icon: <path d="M8 4C6.5 3 4.5 2.8 2.5 3v9.5c2-.2 4 0 5.5 1 1.5-1 3.5-1.2 5.5-1V3c-2-.2-4 0-5.5 1zM8 4v9.5" />,
   },
-  // Ideas that the clickable design shows and no release has.
-  ...(import.meta.env.MODE === 'design'
-    ? [
-        {
-          path: `${CODING_PATH}/later`,
-          label: 'Later',
-          icon: <path d="M8 4.5V8l2.5 1.5M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z" />,
-        },
-      ]
-    : []),
 ];
 
 const OVERVIEW_NAV: NavItem = {

@@ -176,10 +176,16 @@ const (
 	CodingDecisionRequestStateRejected CodingDecisionRequestState = "rejected"
 )
 
+// Defines values for CodingDraftKind.
+const (
+	CodingDraftKindEval  CodingDraftKind = "eval"
+	CodingDraftKindSkill CodingDraftKind = "skill"
+)
+
 // Defines values for CodingExtensionKind.
 const (
-	McpServer CodingExtensionKind = "mcp_server"
-	Skill     CodingExtensionKind = "skill"
+	CodingExtensionKindMcpServer CodingExtensionKind = "mcp_server"
+	CodingExtensionKindSkill     CodingExtensionKind = "skill"
 )
 
 // Defines values for CodingFactKind.
@@ -191,9 +197,18 @@ const (
 	CodingFactKindUnmarkedFailures CodingFactKind = "unmarked_failures"
 )
 
+// Defines values for CodingFindingDraftsOff.
+const (
+	TextDeleted CodingFindingDraftsOff = "text_deleted"
+	TextHidden  CodingFindingDraftsOff = "text_hidden"
+)
+
 // Defines values for CodingFindingKind.
 const (
+	CodingFindingKindNotSeenAgain     CodingFindingKind = "not_seen_again"
+	CodingFindingKindRepeated         CodingFindingKind = "repeated"
 	CodingFindingKindUnmarkedFailures CodingFindingKind = "unmarked_failures"
+	CodingFindingKindWorkedInstead    CodingFindingKind = "worked_instead"
 )
 
 // Defines values for CodingMark.
@@ -212,6 +227,19 @@ const (
 	CodingProblemKindError           CodingProblemKind = "error"
 	CodingProblemKindLongWait        CodingProblemKind = "long_wait"
 	CodingProblemKindUnmarkedFailure CodingProblemKind = "unmarked_failure"
+)
+
+// Defines values for CodingReviewVerdict.
+const (
+	CodingReviewVerdictRight CodingReviewVerdict = "right"
+	CodingReviewVerdictWrong CodingReviewVerdict = "wrong"
+)
+
+// Defines values for CodingReviewRequestVerdict.
+const (
+	CodingReviewRequestVerdictNone  CodingReviewRequestVerdict = "none"
+	CodingReviewRequestVerdictRight CodingReviewRequestVerdict = "right"
+	CodingReviewRequestVerdictWrong CodingReviewRequestVerdict = "wrong"
 )
 
 // Defines values for CodingSettingsKeepTextDays.
@@ -1682,7 +1710,7 @@ type CodingCheckCount struct {
 }
 
 // CodingComparison The check before and after the user applied the change, for the same repository, agent,
-// check and detector version
+// check and detector version. Only `unmarked_failures` has it.
 type CodingComparison struct {
 	After  CodingCheckCount `json:"after"`
 	Before CodingCheckCount `json:"before"`
@@ -1724,8 +1752,11 @@ type CodingDecision struct {
 	DecidedAt *time.Time `json:"decided_at,omitempty"`
 
 	// Reason Why the user rejected the finding
-	Reason *string             `json:"reason,omitempty"`
-	State  CodingDecisionState `json:"state"`
+	Reason *string `json:"reason,omitempty"`
+
+	// Skill The name of the skill that the user made
+	Skill *string             `json:"skill,omitempty"`
+	State CodingDecisionState `json:"state"`
 }
 
 // CodingDecisionState defines model for CodingDecision.State.
@@ -1734,12 +1765,36 @@ type CodingDecisionState string
 // CodingDecisionRequest defines model for CodingDecisionRequest.
 type CodingDecisionRequest struct {
 	// Reason Needed for `rejected`
-	Reason *string                    `json:"reason,omitempty"`
-	State  CodingDecisionRequestState `json:"state"`
+	Reason *string `json:"reason,omitempty"`
+
+	// Skill For `applied`, when the change is a skill: its name, so that `since_change` can count
+	// the sessions that use it
+	Skill *string                    `json:"skill,omitempty"`
+	State CodingDecisionRequestState `json:"state"`
 }
 
 // CodingDecisionRequestState defines model for CodingDecisionRequest.State.
 type CodingDecisionRequestState string
+
+// CodingDraft defines model for CodingDraft.
+type CodingDraft struct {
+	// Files A skill is one `SKILL.md`. An eval is a task folder of Harbor. What the history does
+	// not say has the words `FILL IN`.
+	Files []struct {
+		// Path The path in the folder
+		Path string `json:"path"`
+
+		// Text Private text
+		Text string `json:"text"`
+	} `json:"files"`
+
+	// Folder Where the files belong in the repository
+	Folder string          `json:"folder"`
+	Kind   CodingDraftKind `json:"kind"`
+}
+
+// CodingDraftKind defines model for CodingDraftKind.
+type CodingDraftKind string
 
 // CodingExtension defines model for CodingExtension.
 type CodingExtension struct {
@@ -1821,42 +1876,60 @@ type CodingFact struct {
 // `compacted`: the agent shortened its context.
 type CodingFactKind string
 
-// CodingFinding One problem that came back in the same repository, with the same agent and the same
-// check, and one change that can stop it.
+// CodingFinding Something that came back in the same repository with the same agent. The object with the
+// name of the `kind` has its numbers, and the other three are missing. When the user has
+// applied a change, that object stops counting at this time.
+//
+// All kinds but `unmarked_failures` are made of commands or requests, so they are missing
+// while that text is hidden or after it is deleted.
 type CodingFinding struct {
 	// Agent A coding agent whose session histories Continua can read
 	Agent  CodingAgentId `json:"agent"`
-	Change CodingChange  `json:"change"`
-
-	// Check The check, as in `CodingCheck.tool`
-	Check string `json:"check"`
+	Change *CodingChange `json:"change,omitempty"`
 
 	// Comparison The check before and after the user applied the change, for the same repository, agent,
-	// check and detector version
+	// check and detector version. Only `unmarked_failures` has it.
 	Comparison *CodingComparison `json:"comparison,omitempty"`
 	Decision   CodingDecision    `json:"decision"`
 
-	// Failed How many runs of the check failed, by their output
-	Failed int `json:"failed"`
+	// Drafts What the user can make from this finding
+	Drafts []CodingDraftKind `json:"drafts"`
 
-	// FeedsPipe How many of the unmarked ones write into a pipe
-	FeedsPipe    int               `json:"feeds_pipe"`
-	FirstSeenAt  time.Time         `json:"first_seen_at"`
-	Id           string            `json:"id"`
-	Kind         CodingFindingKind `json:"kind"`
-	LastSeenAt   time.Time         `json:"last_seen_at"`
-	Repository   CodingRepository  `json:"repository"`
-	SessionCount int               `json:"session_count"`
+	// DraftsOff Why the drafts cannot be written now
+	DraftsOff   *CodingFindingDraftsOff `json:"drafts_off,omitempty"`
+	FirstSeenAt time.Time               `json:"first_seen_at"`
+	Id          string                  `json:"id"`
 
-	// Trial True while it is not proven that the change helps
-	Trial bool `json:"trial"`
+	// Kind `unmarked_failures`: a check failed and the log has no error mark.
+	// `worked_instead`: a command failed in several sessions, and the same other command then
+	// worked soon after it. A blocked or denied call never counts as such a failure.
+	// `repeated`: the same commands or the same request in several sessions.
+	// `not_seen_again`: a command failed in several sessions and not in many later ones that
+	// used it. It gives no advice.
+	Kind         CodingFindingKind   `json:"kind"`
+	LastSeenAt   time.Time           `json:"last_seen_at"`
+	NotSeenAgain *CodingNotSeenAgain `json:"not_seen_again,omitempty"`
 
-	// Unmarked How many of them have no error mark in the log
-	Unmarked int `json:"unmarked"`
+	// Repeated Has either `commands` or `request`
+	Repeated   *CodingRepeated  `json:"repeated,omitempty"`
+	Repository CodingRepository `json:"repository"`
+	Review     *CodingReview    `json:"review,omitempty"`
+
+	// SessionCount How many sessions have a case
+	SessionCount int `json:"session_count"`
+
+	// SinceChange What came after the user applied the change, for `worked_instead` and `repeated`. It
+	// gives no verdict.
+	SinceChange *CodingSinceChange `json:"since_change,omitempty"`
+
+	// Trial True while it is not proven that findings of this kind are right and help
+	Trial            bool                    `json:"trial"`
+	UnmarkedFailures *CodingUnmarkedFailures `json:"unmarked_failures,omitempty"`
+	WorkedInstead    *CodingWorkedInstead    `json:"worked_instead,omitempty"`
 }
 
-// CodingFindingKind defines model for CodingFinding.Kind.
-type CodingFindingKind string
+// CodingFindingDraftsOff Why the drafts cannot be written now
+type CodingFindingDraftsOff string
 
 // CodingFindingCase defines model for CodingFindingCase.
 type CodingFindingCase struct {
@@ -1868,8 +1941,10 @@ type CodingFindingCase struct {
 	Command *string `json:"command,omitempty"`
 
 	// Evidence The line of the output that shows the failure. Private text.
-	Evidence  *string `json:"evidence,omitempty"`
-	FeedsPipe bool    `json:"feeds_pipe"`
+	Evidence *string `json:"evidence,omitempty"`
+
+	// FeedsPipe Only for `unmarked_failures`
+	FeedsPipe *bool `json:"feeds_pipe,omitempty"`
 
 	// SessionTitle Private text
 	SessionTitle *string `json:"session_title,omitempty"`
@@ -1883,10 +1958,22 @@ type CodingFindingDetail struct {
 	CaseTotal int                 `json:"case_total"`
 	Cases     []CodingFindingCase `json:"cases"`
 
-	// Finding One problem that came back in the same repository, with the same agent and the same
-	// check, and one change that can stop it.
+	// Finding Something that came back in the same repository with the same agent. The object with the
+	// name of the `kind` has its numbers, and the other three are missing. When the user has
+	// applied a change, that object stops counting at this time.
+	//
+	// All kinds but `unmarked_failures` are made of commands or requests, so they are missing
+	// while that text is hidden or after it is deleted.
 	Finding CodingFinding `json:"finding"`
 }
+
+// CodingFindingKind `unmarked_failures`: a check failed and the log has no error mark.
+// `worked_instead`: a command failed in several sessions, and the same other command then
+// worked soon after it. A blocked or denied call never counts as such a failure.
+// `repeated`: the same commands or the same request in several sessions.
+// `not_seen_again`: a command failed in several sessions and not in many later ones that
+// used it. It gives no advice.
+type CodingFindingKind string
 
 // CodingFindingList defines model for CodingFindingList.
 type CodingFindingList struct {
@@ -1918,6 +2005,25 @@ type CodingImport struct {
 // it. `no_result`: the log ends without a result.
 type CodingMark string
 
+// CodingNotSeenAgain defines model for CodingNotSeenAgain.
+type CodingNotSeenAgain struct {
+	// Command Private text
+	Command string `json:"command"`
+
+	// Failed How many times it failed
+	Failed int `json:"failed"`
+
+	// Sessions The newest sessions that used the command, the oldest first
+	Sessions []struct {
+		At        time.Time `json:"at"`
+		Failed    int       `json:"failed"`
+		SessionId string    `json:"session_id"`
+	} `json:"sessions"`
+
+	// SessionsSince How many sessions used the command after the last failure
+	SessionsSince int `json:"sessions_since"`
+}
+
 // CodingProblem One step that is worth a look
 type CodingProblem struct {
 	At   time.Time         `json:"at"`
@@ -1932,6 +2038,16 @@ type CodingProblem struct {
 
 // CodingProblemKind defines model for CodingProblemKind.
 type CodingProblemKind string
+
+// CodingRepeated Has either `commands` or `request`
+type CodingRepeated struct {
+	// Commands The commands in their order, or one long command. Private text.
+	Commands *[]string `json:"commands,omitempty"`
+
+	// Request What the user typed. Private text.
+	Request *string `json:"request,omitempty"`
+	Times   int     `json:"times"`
+}
 
 // CodingRepository defines model for CodingRepository.
 type CodingRepository struct {
@@ -1981,6 +2097,28 @@ type CodingRequest struct {
 	// files hold counts once, in the session that owns it.
 	Tokens CodingTokens `json:"tokens"`
 }
+
+// CodingReview defines model for CodingReview.
+type CodingReview struct {
+	// Reason Why the finding is wrong
+	Reason  *string             `json:"reason,omitempty"`
+	Verdict CodingReviewVerdict `json:"verdict"`
+}
+
+// CodingReviewVerdict defines model for CodingReview.Verdict.
+type CodingReviewVerdict string
+
+// CodingReviewRequest defines model for CodingReviewRequest.
+type CodingReviewRequest struct {
+	// Reason Needed for `wrong`
+	Reason *string `json:"reason,omitempty"`
+
+	// Verdict `none` takes the last review back
+	Verdict CodingReviewRequestVerdict `json:"verdict"`
+}
+
+// CodingReviewRequestVerdict `none` takes the last review back
+type CodingReviewRequestVerdict string
 
 // CodingSession One session. Its numbers and facts have the work of its subagents in them, unless a
 // field says otherwise, and leave out what the session inherited: the copies at its start
@@ -2114,6 +2252,20 @@ type CodingSettingsUpdate struct {
 
 // CodingSettingsUpdateKeepTextDays The days to keep text; 0 keeps it for ever
 type CodingSettingsUpdateKeepTextDays int
+
+// CodingSinceChange What came after the user applied the change, for `worked_instead` and `repeated`. It
+// gives no verdict.
+type CodingSinceChange struct {
+	// Sessions How many later sessions could show the change: for `worked_instead` those that used
+	// one of the two commands, for `repeated` all in this repository with this agent
+	Sessions int `json:"sessions"`
+
+	// SessionsAgain How many of them failed the same way, or repeated the same
+	SessionsAgain int `json:"sessions_again"`
+
+	// SessionsWithSkill How many of them used the skill of the decision, when it names one
+	SessionsWithSkill *int `json:"sessions_with_skill,omitempty"`
+}
 
 // CodingStatus defines model for CodingStatus.
 type CodingStatus struct {
@@ -2317,6 +2469,39 @@ type CodingUnknown struct {
 
 // CodingUnknownLevel defines model for CodingUnknown.Level.
 type CodingUnknownLevel string
+
+// CodingUnmarkedFailures defines model for CodingUnmarkedFailures.
+type CodingUnmarkedFailures struct {
+	// Check The check, as in `CodingCheck.tool`
+	Check string `json:"check"`
+
+	// Failed How many runs of the check failed, by their output
+	Failed int `json:"failed"`
+
+	// FeedsPipe How many of the unmarked ones write into a pipe
+	FeedsPipe int `json:"feeds_pipe"`
+
+	// Unmarked How many of them have no error mark in the log
+	Unmarked int `json:"unmarked"`
+}
+
+// CodingWorkedInstead defines model for CodingWorkedInstead.
+type CodingWorkedInstead struct {
+	// FailedCommand Private text
+	FailedCommand string `json:"failed_command"`
+
+	// FailedSessions In how many sessions it failed
+	FailedSessions int `json:"failed_sessions"`
+
+	// Within How many commands after the failure count as soon
+	Within int `json:"within"`
+
+	// WorkedCommand Private text
+	WorkedCommand string `json:"worked_command"`
+
+	// WorkedSessions In how many of them the other command worked soon after it
+	WorkedSessions int `json:"worked_sessions"`
+}
 
 // CompareDiffStatus defines model for CompareDiffStatus.
 type CompareDiffStatus string
@@ -5572,6 +5757,9 @@ type GiveCodingConsentJSONRequestBody = CodingConsentRequest
 // DecideCodingFindingJSONRequestBody defines body for DecideCodingFinding for application/json ContentType.
 type DecideCodingFindingJSONRequestBody = CodingDecisionRequest
 
+// ReviewCodingFindingJSONRequestBody defines body for ReviewCodingFinding for application/json ContentType.
+type ReviewCodingFindingJSONRequestBody = CodingReviewRequest
+
 // UpdateCodingSettingsJSONRequestBody defines body for UpdateCodingSettings for application/json ContentType.
 type UpdateCodingSettingsJSONRequestBody = CodingSettingsUpdate
 
@@ -5903,6 +6091,12 @@ type ServerInterface interface {
 	// Record what the user did with a finding
 	// (PUT /api/coding/findings/{id}/decision)
 	DecideCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId)
+	// Write a skill or an eval from a finding
+	// (GET /api/coding/findings/{id}/drafts/{kind})
+	GetCodingDraft(w http.ResponseWriter, r *http.Request, id CodingFindingId, kind CodingDraftKind)
+	// Say whether a finding is right
+	// (PUT /api/coding/findings/{id}/review)
+	ReviewCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId)
 	// Read how well the reader understands the histories
 	// (GET /api/coding/health)
 	GetCodingHealth(w http.ResponseWriter, r *http.Request)
@@ -6293,6 +6487,18 @@ func (_ Unimplemented) GetCodingFinding(w http.ResponseWriter, r *http.Request, 
 // Record what the user did with a finding
 // (PUT /api/coding/findings/{id}/decision)
 func (_ Unimplemented) DecideCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Write a skill or an eval from a finding
+// (GET /api/coding/findings/{id}/drafts/{kind})
+func (_ Unimplemented) GetCodingDraft(w http.ResponseWriter, r *http.Request, id CodingFindingId, kind CodingDraftKind) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Say whether a finding is right
+// (PUT /api/coding/findings/{id}/review)
+func (_ Unimplemented) ReviewCodingFinding(w http.ResponseWriter, r *http.Request, id CodingFindingId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -7620,6 +7826,77 @@ func (siw *ServerInterfaceWrapper) DecideCodingFinding(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DecideCodingFinding(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingDraft operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingDraft(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id CodingFindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "kind" -------------
+	var kind CodingDraftKind
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kind", chi.URLParam(r, "kind"), &kind, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingDraft(w, r, id, kind)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReviewCodingFinding operation middleware
+func (siw *ServerInterfaceWrapper) ReviewCodingFinding(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id CodingFindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReviewCodingFinding(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10943,6 +11220,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/coding/findings/{id}/decision", wrapper.DecideCodingFinding)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/findings/{id}/drafts/{kind}", wrapper.GetCodingDraft)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/coding/findings/{id}/review", wrapper.ReviewCodingFinding)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/health", wrapper.GetCodingHealth)

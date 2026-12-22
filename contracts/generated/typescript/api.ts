@@ -2427,12 +2427,57 @@ export interface paths {
         get?: never;
         /**
          * Record what the user did with a finding
-         * @description `applied` says that the user made the change; the comparison of before and after
-         *     starts at this time. `rejected` hides the finding from the front page and needs a
+         * @description `applied` says that the user made the change; `comparison` or `since_change` counts
+         *     from this time on. `rejected` hides the finding from the front page and needs a
          *     `reason`. `open` takes the last decision back. Continua changes no file of the user.
          *
          */
         put: operations["decideCodingFinding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/findings/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say whether a finding is right
+         * @description The reviews decide if a kind of finding stays. A finding with the verdict `wrong` is not
+         *     on the front page.
+         *
+         */
+        put: operations["reviewCodingFinding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/findings/{id}/drafts/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Write a skill or an eval from a finding
+         * @description Fills a fixed template from the finding, with the masked text. The user can change it and
+         *     copy it. `CodingFinding.drafts` has the kinds that a finding can give. No model writes a
+         *     draft, and Continua writes no file and runs no eval.
+         *
+         */
+        get: operations["getCodingDraft"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -5784,17 +5829,55 @@ export interface components {
             input: components["schemas"]["CodingText"];
             output: components["schemas"]["CodingText"];
         };
-        /** @description One problem that came back in the same repository, with the same agent and the same
-         *     check, and one change that can stop it.
+        /**
+         * @description `unmarked_failures`: a check failed and the log has no error mark.
+         *     `worked_instead`: a command failed in several sessions, and the same other command then
+         *     worked soon after it. A blocked or denied call never counts as such a failure.
+         *     `repeated`: the same commands or the same request in several sessions.
+         *     `not_seen_again`: a command failed in several sessions and not in many later ones that
+         *     used it. It gives no advice.
+         *
+         * @enum {string}
+         */
+        CodingFindingKind: "unmarked_failures" | "worked_instead" | "repeated" | "not_seen_again";
+        /** @description Something that came back in the same repository with the same agent. The object with the
+         *     name of the `kind` has its numbers, and the other three are missing. When the user has
+         *     applied a change, that object stops counting at this time.
+         *
+         *     All kinds but `unmarked_failures` are made of commands or requests, so they are missing
+         *     while that text is hidden or after it is deleted.
          *      */
         CodingFinding: {
             id: string;
-            /** @enum {string} */
-            kind: "unmarked_failures";
-            /** @description True while it is not proven that the change helps */
+            kind: components["schemas"]["CodingFindingKind"];
+            /** @description True while it is not proven that findings of this kind are right and help */
             trial: boolean;
             agent: components["schemas"]["CodingAgentId"];
             repository: components["schemas"]["CodingRepository"];
+            /** @description How many sessions have a case */
+            session_count: number;
+            /** Format: date-time */
+            first_seen_at: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            unmarked_failures?: components["schemas"]["CodingUnmarkedFailures"];
+            worked_instead?: components["schemas"]["CodingWorkedInstead"];
+            repeated?: components["schemas"]["CodingRepeated"];
+            not_seen_again?: components["schemas"]["CodingNotSeenAgain"];
+            /** @description What the user can make from this finding */
+            drafts: components["schemas"]["CodingDraftKind"][];
+            /**
+             * @description Why the drafts cannot be written now
+             * @enum {string}
+             */
+            drafts_off?: "text_hidden" | "text_deleted";
+            review?: components["schemas"]["CodingReview"];
+            change?: components["schemas"]["CodingChange"];
+            decision: components["schemas"]["CodingDecision"];
+            comparison?: components["schemas"]["CodingComparison"];
+            since_change?: components["schemas"]["CodingSinceChange"];
+        };
+        CodingUnmarkedFailures: {
             /** @description The check, as in `CodingCheck.tool` */
             check: string;
             /** @description How many runs of the check failed, by their output */
@@ -5803,14 +5886,72 @@ export interface components {
             unmarked: number;
             /** @description How many of the unmarked ones write into a pipe */
             feeds_pipe: number;
-            session_count: number;
-            /** Format: date-time */
-            first_seen_at: string;
-            /** Format: date-time */
-            last_seen_at: string;
-            change: components["schemas"]["CodingChange"];
-            decision: components["schemas"]["CodingDecision"];
-            comparison?: components["schemas"]["CodingComparison"];
+        };
+        CodingWorkedInstead: {
+            /** @description Private text */
+            failed_command: string;
+            /** @description In how many sessions it failed */
+            failed_sessions: number;
+            /** @description Private text */
+            worked_command: string;
+            /** @description In how many of them the other command worked soon after it */
+            worked_sessions: number;
+            /** @description How many commands after the failure count as soon */
+            within: number;
+        };
+        /** @description Has either `commands` or `request` */
+        CodingRepeated: {
+            /** @description The commands in their order, or one long command. Private text. */
+            commands?: string[];
+            /** @description What the user typed. Private text. */
+            request?: string;
+            times: number;
+        };
+        CodingNotSeenAgain: {
+            /** @description Private text */
+            command: string;
+            /** @description How many times it failed */
+            failed: number;
+            /** @description The newest sessions that used the command, the oldest first */
+            sessions: {
+                session_id: string;
+                /** Format: date-time */
+                at: string;
+                failed: number;
+            }[];
+            /** @description How many sessions used the command after the last failure */
+            sessions_since: number;
+        };
+        CodingReview: {
+            /** @enum {string} */
+            verdict: "right" | "wrong";
+            /** @description Why the finding is wrong */
+            reason?: string;
+        };
+        CodingReviewRequest: {
+            /**
+             * @description `none` takes the last review back
+             * @enum {string}
+             */
+            verdict: "none" | "right" | "wrong";
+            /** @description Needed for `wrong` */
+            reason?: string;
+        };
+        /** @enum {string} */
+        CodingDraftKind: "skill" | "eval";
+        CodingDraft: {
+            kind: components["schemas"]["CodingDraftKind"];
+            /** @description Where the files belong in the repository */
+            folder: string;
+            /** @description A skill is one `SKILL.md`. An eval is a task folder of Harbor. What the history does
+             *     not say has the words `FILL IN`.
+             *      */
+            files: {
+                /** @description The path in the folder */
+                path: string;
+                /** @description Private text */
+                text: string;
+            }[];
         };
         CodingChange: {
             /** @description The exact text for the user to copy */
@@ -5823,6 +5964,8 @@ export interface components {
             state: "open" | "applied" | "rejected";
             /** @description Why the user rejected the finding */
             reason?: string;
+            /** @description The name of the skill that the user made */
+            skill?: string;
             /** Format: date-time */
             decided_at?: string;
         };
@@ -5831,9 +5974,26 @@ export interface components {
             state: "open" | "applied" | "rejected";
             /** @description Needed for `rejected` */
             reason?: string;
+            /** @description For `applied`, when the change is a skill: its name, so that `since_change` can count
+             *     the sessions that use it
+             *      */
+            skill?: string;
+        };
+        /** @description What came after the user applied the change, for `worked_instead` and `repeated`. It
+         *     gives no verdict.
+         *      */
+        CodingSinceChange: {
+            /** @description How many later sessions could show the change: for `worked_instead` those that used
+             *     one of the two commands, for `repeated` all in this repository with this agent
+             *      */
+            sessions: number;
+            /** @description How many of them failed the same way, or repeated the same */
+            sessions_again: number;
+            /** @description How many of them used the skill of the decision, when it names one */
+            sessions_with_skill?: number;
         };
         /** @description The check before and after the user applied the change, for the same repository, agent,
-         *     check and detector version
+         *     check and detector version. Only `unmarked_failures` has it.
          *      */
         CodingComparison: {
             /**
@@ -5876,7 +6036,8 @@ export interface components {
             command?: string;
             /** @description The line of the output that shows the failure. Private text. */
             evidence?: string;
-            feeds_pipe: boolean;
+            /** @description Only for `unmarked_failures` */
+            feeds_pipe?: boolean;
             /** @description True when it ran after the user applied the change */
             after_change: boolean;
         };
@@ -10493,6 +10654,76 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["CodingNotFound"];
             409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    reviewCodingFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The finding id */
+                id: components["parameters"]["CodingFindingId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description The finding after the review */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingFinding"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The finding id */
+                id: components["parameters"]["CodingFindingId"];
+                kind: components["schemas"]["CodingDraftKind"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The draft */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingDraft"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            /** @description Code `coding_consent_needed`, as everywhere in this section, or code
+             *     `coding_text_missing`: the finding has `drafts_off`.
+             *      */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             501: components["responses"]["CodingNotImplemented"];
         };
     };
