@@ -138,7 +138,7 @@ func TestNormalizeReadsTheContinuaEventType(t *testing.T) {
 	}
 	req, _, err := Normalize(exportOf(nil, span), "batch")
 	require.NoError(t, err)
-	var types []string
+	types := make([]string, 0, len(req.Events))
 	for _, event := range req.Events {
 		types = append(types, deref(event.EventType))
 	}
