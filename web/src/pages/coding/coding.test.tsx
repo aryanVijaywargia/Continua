@@ -534,7 +534,9 @@ describe('the charts of Home', () => {
       .filter((column) => !/: (0|0 of 0)$/.test(column.getAttribute('aria-label')!))
       .at(-1)!;
 
-  it('open the sessions of a day from its column, in place of the chosen time', async () => {
+  // Late in the evening, a session goes over midnight and is on both days.
+  it.each([12, 23])('open the sessions of a day from its column, at %i:10', async (hour) => {
+    vi.setSystemTime(new Date().setHours(hour, 10, 0, 0));
     keepView({ period: '30d' });
     const { router, user } = open('/agents');
     const column = lastColumn(await findChart('Sessions'));
