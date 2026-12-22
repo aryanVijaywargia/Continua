@@ -125,6 +125,10 @@ func (u *Update) totals(session int64) error {
 	if err != nil {
 		return err
 	}
+	times, err := readTimes(u.ctx, u.q, session)
+	if err != nil {
+		return err
+	}
 	longest, err := u.q.LongestCommand(u.ctx, session)
 	if err != nil {
 		return err
@@ -138,7 +142,7 @@ func (u *Update) totals(session int64) error {
 		return err
 	}
 	row := codingsqlite.SetTotalsParams{
-		LengthUs:    requests.LengthUs,
+		LengthUs:    times.length(),
 		InputTokens: steps.InputTokens, CacheWriteTokens: steps.CacheWriteTokens,
 		CacheReadTokens: steps.CacheReadTokens, OutputTokens: steps.OutputTokens,
 		RequestCount: requests.Requests, StepCount: steps.Steps, InheritedSteps: inherited, ID: session,

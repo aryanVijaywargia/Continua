@@ -22,6 +22,9 @@ const (
 	maxLine = 100_000
 	// How often `bash -c` can be inside `bash -c`.
 	maxDepth = 4
+	// How many commands of a line are read for what is inside them. An `eval` in another one is read
+	// again for each level.
+	maxInners = 200
 )
 
 // Command is one program that a line runs.
@@ -58,6 +61,8 @@ type Command struct {
 	readsFrom string
 	// inline is the script of an interpreter that is in the line itself.
 	inline string
+	// open is true when another command adds arguments to it, as `xargs` does.
+	open bool
 }
 
 // condition is that the commands from first up to last, without last itself, have failed, or
@@ -73,26 +78,34 @@ type Line struct {
 	// Commands has the programs in the order of the line. It is empty when the shell itself
 	// would not understand the line.
 	Commands []Command
+	// inner has the programs that run inside another command of the line, as in `$(...)` or after
+	// `xargs`. They say nothing about the result of the line, so only SharesWork looks at them.
+	inner []Command
+	// works is what SharesWork compares, or nil before the first time.
+	works *works
 }
 
 // Parse reads a line.
 func Parse(line string) *Line {
-	p := parser{printer: syntax.NewPrinter(), codes: map[string][]span{}}
+	p := parser{printer: syntax.NewPrinter(), codes: map[string][]span{}, inners: new(int)}
 	if len(line) <= maxLine {
 		p.script(line, place{decides: true}, false)
 	}
-	return &Line{Commands: p.commands}
+	return &Line{Commands: p.commands, inner: p.inner}
 }
 
 type parser struct {
 	printer   *syntax.Printer
 	commands  []Command
+	inner     []Command
 	pipelines int
 	depth     int
 	// last is the pipeline whose result $? has, and codes the commands whose result is in a
 	// variable.
 	last  pipeline
 	codes map[string][]span
+	// inners counts how often the line had something inside another command.
+	inners *int
 }
 
 // span is the commands from first up to end, without end itself.
@@ -147,6 +160,78 @@ func (p *parser) script(text string, at place, pipefail bool) {
 		return
 	}
 	p.statements(file.Stmts, at, &options{pipefail: pipefail})
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch node := node.(type) {
+		case *syntax.CmdSubst:
+			p.inside(func(p *parser) { p.statements(node.Stmts, place{}, &options{}) })
+		case *syntax.ProcSubst:
+			p.inside(func(p *parser) { p.statements(node.Stmts, place{}, &options{}) })
+		}
+		return true
+	})
+}
+
+// inside reads commands that run inside another one.
+func (p *parser) inside(read func(p *parser)) {
+	*p.inners++
+	if *p.inners > maxInners {
+		return
+	}
+	inner := parser{printer: p.printer, depth: p.depth, codes: map[string][]span{}, inners: p.inners}
+	read(&inner)
+	p.inner = slices.Concat(p.inner, inner.commands, inner.inner)
+}
+
+// started reads the command that this program gets as its arguments and runs.
+func (p *parser) started(program string, args []string) {
+	if p.depth >= maxDepth {
+		return
+	}
+	p.depth++
+	defer func() { p.depth-- }()
+	switch program {
+	case "eval":
+		p.inside(func(p *parser) { p.script(strings.Join(args, " "), place{}, false) })
+	case "xargs":
+		end := optionsEnd(args, []string{"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"})
+		p.runOpen(args[end:], replacedBy(args[:end]))
+	case "find":
+		for i, arg := range args {
+			if !strings.HasPrefix(arg, "-exec") && !strings.HasPrefix(arg, "-ok") {
+				continue
+			}
+			words := args[i+1:]
+			if end := slices.IndexFunc(words, func(word string) bool { return word == ";" || word == "+" }); end >= 0 {
+				words = words[:end]
+			}
+			p.runOpen(words, "{}")
+		}
+	}
+}
+
+// replacedBy returns the word that xargs puts its input in the place of.
+func replacedBy(options []string) string {
+	for i, option := range options {
+		if word, ok := strings.CutPrefix(option, "-I"); ok && word != "" {
+			return word
+		} else if ok && i+1 < len(options) {
+			return options[i+1]
+		}
+	}
+	return "{}"
+}
+
+// runOpen reads the command that `xargs` or `find` starts, without the places for its arguments.
+func (p *parser) runOpen(words []string, input string) {
+	isPlace := func(word string) bool { return word == input }
+	words = slices.DeleteFunc(slices.Clone(words), isPlace)
+	p.inside(func(p *parser) {
+		p.run(words, place{}, &options{})
+		for i := range p.commands {
+			c := &p.commands[i] // The place can also be in the script of a shell.
+			c.Args, c.open = slices.DeleteFunc(slices.Clone(c.Args), isPlace), true
+		}
+	})
 }
 
 // statements reads a list, whose last statement decides the result.
@@ -380,6 +465,11 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 	for _, word := range call.Args {
 		words = append(words, p.word(word))
 	}
+	p.run(words, at, set)
+}
+
+// run reads a program and its arguments.
+func (p *parser) run(words []string, at place, set *options) {
 	words = unwrap(words)
 	if len(words) == 0 {
 		return
@@ -412,6 +502,10 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 		readsFrom:   at.readsFrom,
 		inline:      inlineScript(program, args, at.input),
 	})
+	if at.input != "" && slices.Contains(shells, program) && subcommandOf(program, args) == "" {
+		p.inside(func(p *parser) { p.script(at.input, place{}, false) })
+	}
+	p.started(program, args)
 }
 
 // nested reads the script of `bash -c`, whose commands stand where the shell stood.

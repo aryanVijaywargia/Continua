@@ -136,7 +136,7 @@ func codingRequest(request *coding.Request) CodingRequest {
 	return CodingRequest{
 		Id: request.ID, Number: int(request.Number), Prompt: present(request.Prompt), PromptCut: present(request.PromptCut),
 		StartedAt: request.StartedAt, EndedAt: &request.EndedAt,
-		LengthMs: request.EndedAt.Sub(request.StartedAt).Milliseconds(), Tokens: codingTokens(request.Tokens),
+		LengthMs: request.Length.Milliseconds(), Tokens: codingTokens(request.Tokens),
 		StepCount: int(request.Steps), FirstSeq: request.FirstSeq, Inherited: request.Inherited,
 		Facts: mapAll(request.Facts, codingFact),
 	}

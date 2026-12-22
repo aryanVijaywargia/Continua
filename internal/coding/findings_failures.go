@@ -55,6 +55,7 @@ func (g *group) notSeenAgain(key string, failed, uses []*run) (Finding, bool) {
 	f := g.finding(FindingNotSeenAgain, key)
 	f.setCases(failed)
 	f.NotSeenAgain = &NotSeenAgain{Command: failed[0].what(), Failed: len(failed), SessionsSince: len(later)}
+	f.OfSessions, f.StillTrue = len(sessionsOf(uses)), NoLonger
 	f.hint = "The command that failed before: " + f.NotSeenAgain.Command
 	bySession := map[*Session]*SessionUse{}
 	for _, r := range uses {
@@ -95,7 +96,7 @@ func (r *run) replaces(failure *run) bool {
 func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	f := g.finding(FindingWorkedInstead, key)
 	before, after := f.split(failed)
-	if !cameBack(before) {
+	if !cameBack(before) || g.wasRefused(before) {
 		return Finding{}, false
 	}
 	worked := map[string][]*run{}
@@ -124,6 +125,10 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 		more := sessions*places >= moreCommon*usual[command]*failedSessions &&
 			sessions*others >= moreCommon*elsewhere[command]*failedSessions
 		if sessions >= findingSessions && sessions*2 >= failedSessions && more && sessions > bestSessions {
+			if g.wasRefused(worked[command]) {
+				g.leftOut[key] = true
+				continue
+			}
 			best, bestSessions = command, sessions
 		}
 	}
@@ -137,6 +142,7 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	}
 	f.Change = "Run `" + f.WorkedInstead.Worked + "`, not `" + f.WorkedInstead.Failed + "`."
 	f.hint = "The command that worked: " + f.WorkedInstead.Worked
+	f.OfSessions, f.StillTrue = len(sessionsOf(uses)), g.truth(failed, uses)
 
 	chances := map[*Session]bool{}
 	for _, r := range uses {
@@ -153,6 +159,11 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	}
 	g.sinceChange(&f, chances, after)
 	return f, true
+}
+
+// wasRefused is that of the project, for any of these commands.
+func (g *group) wasRefused(runs []*run) bool {
+	return slices.ContainsFunc(runs, func(r *run) bool { return g.project.wasRefused(r.text) })
 }
 
 // elsewhere counts, before the change, in how many of the sessions without the failure each

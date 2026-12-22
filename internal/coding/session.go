@@ -34,7 +34,9 @@ type Request struct {
 	PromptCut bool
 	StartedAt time.Time
 	EndedAt   time.Time
-	Tokens    agentlog.Tokens
+	// Length is how long the agent worked on it, as Session.Length.
+	Length time.Duration
+	Tokens agentlog.Tokens
 	// Steps are those of the main agent.
 	Steps int64
 	// FirstSeq is nil for a request without a step.
@@ -205,6 +207,10 @@ func (db *DB) addRequests(ctx context.Context, detail *SessionDetail, partOf fun
 	if err != nil {
 		return err
 	}
+	times, err := readTimes(ctx, db.q, detail.Session.row.ID)
+	if err != nil {
+		return err
+	}
 	for i := range rows {
 		row, sum := &rows[i], partOf(rows[i].Number)
 		prompt := deref(row.Prompt)
@@ -215,8 +221,8 @@ func (db *DB) addRequests(ctx context.Context, detail *SessionDetail, partOf fun
 		shown = shorten(shown, maxPrompt)
 		detail.Requests = append(detail.Requests, Request{
 			ID: publicID(source.ID, row.Number), Number: row.Number, Prompt: shown, PromptCut: shown != prompt,
-			StartedAt: timeOf(row.StartedAt), EndedAt: timeOf(row.EndedAt), Tokens: sum.tokens, Steps: sum.steps,
-			FirstSeq: row.FirstSeq, Inherited: row.CountedIn != nil, Facts: sum.facts(),
+			StartedAt: timeOf(row.StartedAt), EndedAt: timeOf(row.EndedAt), Length: microseconds(times.ofRequest(row.Number)),
+			Tokens: sum.tokens, Steps: sum.steps, FirstSeq: row.FirstSeq, Inherited: row.CountedIn != nil, Facts: sum.facts(),
 		})
 	}
 	return nil

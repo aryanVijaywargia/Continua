@@ -761,7 +761,41 @@ func TestFindings_AreKept(t *testing.T) {
 
 	_, _, writes := db.found.get(settings)
 	db.found.drop()
-	db.found.put([]Finding{*f}, settings, writes)
+	db.found.put(foundAll{findings: []Finding{*f}}, settings, writes)
 	_, kept, _ = db.found.get(settings)
 	assert.False(t, kept, "a search that began before a write must not be kept")
+}
+
+// A refusal days later says that neither command is to run without the user.
+func TestFindings_NoWorkedInsteadAfterALaterRefusal(t *testing.T) {
+	const worked = "pnpm --filter web check"
+	for _, refused := range []string{"pnpm run test:web", worked, "cd web && " + worked} {
+		db := openTestDB(t)
+		storeAll(t, db, append(quietDays(),
+			failThen(9, missingScript, agentlog.Failed, worked), failThen(8, missingScript, agentlog.Failed, worked),
+			failThen(7, missingScript, agentlog.Failed, worked), day(3, "y").sh(refused, "", agentlog.Denied))...)
+		assert.Empty(t, findingsOf(t, db, FindingWorkedInstead), refused)
+		if habits := habitsOf(t, db, HabitFailing); assert.Len(t, habits, 1, refused) {
+			assert.True(t, habits[0].Refused, refused)
+		}
+	}
+}
+
+// Work that was refused in one session is no work to make a skill from.
+func TestFindings_NoRepeatedAfterALaterRefusal(t *testing.T) {
+	const long = "docker build --build-arg VERSION=1 --platform linux/amd64 --tag shop:latest --push ."
+	chain := []string{"make migrate", "make seed", "make serve"}
+	for _, tc := range []struct {
+		refused  string
+		commands []string
+		found    int
+	}{
+		{"make deploy", chain, 1}, {"make seed", chain, 0}, {"cd shop && make serve", chain, 0},
+		{"make deploy", []string{long}, 1}, {long, []string{long}, 0}, {"echo $(" + long + ")", []string{long}, 0},
+	} {
+		db := openTestDB(t)
+		storeAll(t, db, doing(9, "a", tc.commands...), doing(8, "b", tc.commands...), doing(7, "c", tc.commands...),
+			day(3, "y").sh(tc.refused, "", agentlog.Denied))
+		assert.Len(t, findingsOf(t, db, FindingRepeated), tc.found, tc.refused)
+	}
 }

@@ -1,0 +1,185 @@
+package answers
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding"
+)
+
+func TestSummarize(t *testing.T) {
+	ctx := context.Background()
+	db, facts := openFacts(t)
+	project := projectID(t, db, facts.Name)
+	all, err := Summarize(ctx, db, &coding.Filter{Projects: []string{project}})
+	require.NoError(t, err)
+
+	assert.Equal(t, facts.Sessions, all.Total.Sessions)
+	page, err := db.Sessions(ctx, &coding.SessionQuery{Filter: coding.Filter{Projects: []string{project}}, Limit: 100})
+	require.NoError(t, err)
+	var tokens agentlog.Tokens
+	var active time.Duration
+	problems := 0
+	for i := range page.Sessions {
+		tokens = tokens.Add(page.Sessions[i].Tokens)
+		active += page.Sessions[i].Length
+		if page.Sessions[i].HasProblem() {
+			problems++
+		}
+	}
+	assert.Equal(t, Totals{Sessions: facts.Sessions, WithProblems: problems, Active: active, Tokens: tokens}, all.Total, "as in the list of sessions")
+	assert.Equal(t, 3, problems)
+	assert.Equal(t, []ProblemCount{{Kind: coding.UnmarkedFailures, Sessions: 3, Times: 3}}, all.Problems)
+	assert.Nil(t, all.Previous, "a period without a start has none before it")
+	assert.Len(t, all.Claims, topClaims)
+	assert.Equal(t, len(facts.Facts), all.ClaimTotal)
+	assert.Empty(t, all.NotCovered)
+	assert.WithinDuration(t, time.Now().Add(-24*time.Hour), all.ReadUpTo, time.Hour)
+
+	require.Len(t, all.ByAgent, 1)
+	assert.Equal(t, all.Total, all.ByAgent[0].Totals)
+	require.Len(t, all.ByProject, 1)
+	assert.Equal(t, facts.Name, all.ByProject[0].Repository.Name)
+	require.Len(t, all.ByModel, 1)
+	assert.Equal(t, tokens, all.ByModel[0].Tokens)
+	assert.WithinDuration(t, page.Sessions[len(page.Sessions)-1].StartedAt, all.ByModel[0].FirstSeen, time.Minute)
+	var days Totals
+	for i := range all.ByDay {
+		part := &all.ByDay[i]
+		assert.Equal(t, part.Day, startOfDay(part.Day))
+		days.Tokens, days.Active = days.Tokens.Add(part.Tokens), days.Active+part.Active
+	}
+	assert.Equal(t, Totals{Tokens: tokens, Active: active}, days)
+}
+
+func TestSummarize_Period(t *testing.T) {
+	ctx := context.Background()
+	db, facts := openFacts(t)
+	// The sessions are two days apart, and the last one is a day old. The ends of the weeks are
+	// not at the time of a session.
+	noon := time.Now().Add(-12 * time.Hour)
+	filter := &coding.Filter{Projects: []string{projectID(t, db, facts.Name)}, From: noon.Add(-10 * 24 * time.Hour), To: noon}
+	recent, err := Summarize(ctx, db, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 5, recent.Total.Sessions)
+	require.NotNil(t, recent.Previous)
+	assert.Equal(t, 5, recent.Previous.Sessions)
+	assert.NotZero(t, recent.Previous.Tokens.Output)
+	require.Len(t, recent.ByModel, 1)
+	assert.WithinDuration(t, time.Now().Add(-47*24*time.Hour), recent.ByModel[0].FirstSeen, 2*time.Hour, "a model is not new because the period is")
+
+	require.Len(t, recent.Weeks, weeks)
+	sum := 0
+	for i, w := range recent.Weeks {
+		sum += w.Sessions
+		assert.Equal(t, week, w.To.Sub(w.From))
+		if i > 0 {
+			assert.Equal(t, recent.Weeks[i-1].To, w.From)
+		}
+	}
+	assert.Equal(t, 14, sum, "28 days, whatever the period is")
+
+	filter.From = time.Now().Add(-365 * 24 * time.Hour)
+	year, err := Summarize(ctx, db, filter)
+	require.NoError(t, err)
+	assert.Nil(t, year.Previous, "nothing is that old")
+}
+
+func TestEachDay(t *testing.T) {
+	midnight := time.Date(2026, 3, 10, 0, 0, 0, 0, time.Local)
+	var took []time.Duration
+	eachDay(midnight.Add(-time.Hour), midnight.Add(26*time.Hour), func(day time.Time, d time.Duration) {
+		assert.Equal(t, midnight.AddDate(0, 0, len(took)-1), day)
+		took = append(took, d)
+	})
+	assert.Equal(t, []time.Duration{time.Hour, 24 * time.Hour, 2 * time.Hour}, took)
+}
+
+func TestTokens(t *testing.T) {
+	assert.Equal(t, "11,000", tokens(43_000))
+	assert.Equal(t, "5,000", tokens(20_000))
+	assert.Equal(t, "900", tokens(3_999))
+}
+
+func TestShort(t *testing.T) {
+	assert.Equal(t, "`a b`", command("a\n  b"))
+	assert.Equal(t, 1+maxQuote+1, len([]rune(command(strings.Repeat("é", 200)))))
+}
+
+// In some zones the clock skips midnight, or has it twice.
+func TestEachDay_ClockChanges(t *testing.T) {
+	for _, name := range []string{"Atlantic/Azores", "America/Havana", "America/Santiago", "Africa/Cairo", "Europe/Berlin", "Asia/Beirut", "UTC"} {
+		zone, err := time.LoadLocation(name)
+		require.NoError(t, err)
+		start := time.Date(2026, time.January, 1, 12, 7, 0, 0, zone)
+		var last time.Time
+		var sum time.Duration
+		days := 0
+		eachDay(start, start.Add(400*24*time.Hour), func(day time.Time, took time.Duration) {
+			require.True(t, day.After(last), "%s: %s after %s", name, day, last)
+			require.LessOrEqual(t, took, 25*time.Hour, "%s: %s", name, day)
+			last, sum, days = day, sum+took, days+1
+		})
+		assert.Equal(t, 400*24*time.Hour, sum, name)
+		assert.Equal(t, 401, days, name)
+	}
+}
+
+func TestDaysBefore(t *testing.T) {
+	local := time.Local
+	t.Cleanup(func() { time.Local = local })
+	zone, err := time.LoadLocation("Europe/Berlin")
+	require.NoError(t, err)
+	time.Local = zone
+	at := func(month time.Month, day, hour int) time.Time {
+		return time.Date(2026, month, day, hour, 0, 0, 0, zone)
+	}
+	for name, tc := range map[string]struct{ from, to, wantFrom, wantTo time.Time }{
+		"today until now":              {at(12, 22, 0), at(12, 22, 13), at(12, 21, 0), at(12, 21, 13)},
+		"a whole day":                  {at(12, 21, 0), at(12, 22, 0), at(12, 20, 0), at(12, 21, 0)},
+		"seven days until now":         {at(12, 15, 13), at(12, 22, 13), at(12, 8, 13), at(12, 15, 13)},
+		"this month until now":         {at(12, 1, 0), at(12, 22, 13), at(11, 9, 0), at(11, 30, 13)},
+		"the day after a short day":    {at(3, 30, 0), at(3, 30, 9), at(3, 29, 0), at(3, 29, 9)},
+		"a short day":                  {at(3, 29, 0), at(3, 30, 0), at(3, 28, 0), at(3, 29, 0)},
+		"a week with a long day in it": {at(10, 20, 0), at(10, 27, 0), at(10, 13, 0), at(10, 20, 0)},
+	} {
+		from, to := daysBefore(tc.from.UTC(), tc.to.UTC())
+		assert.True(t, tc.wantFrom.Equal(from) && tc.wantTo.Equal(to), "%s: %s to %s", name, from, to)
+	}
+}
+
+func TestGrouped(t *testing.T) {
+	const pipefail, claude, codex = "Set pipefail.", agentlog.ClaudeCode, agentlog.Codex
+	unused, unmarked, repeated := string(coding.HabitUnused), string(coding.FindingUnmarked), string(coding.FindingRepeated)
+	shop, blog := coding.Repository{ID: "shop"}, coding.Repository{ID: "blog"}
+	groups := Grouped([]Claim{
+		{ID: "1", Kind: unmarked, Agent: claude, Repository: shop, Change: pipefail},
+		{ID: "2", Kind: string(coding.HabitFailing), Agent: claude, Repository: shop},
+		{ID: "3", Kind: unmarked, Agent: claude, Repository: shop, Change: pipefail},
+		{ID: "4", Kind: string(coding.HabitFailing), Agent: claude, Repository: shop},
+		{ID: "5", Kind: unmarked, Agent: codex, Repository: shop, Change: pipefail},
+		{ID: "6", Kind: unmarked, Agent: claude, Repository: blog, Change: pipefail},
+		{ID: "7", Kind: repeated, Agent: claude, Repository: shop, Change: "Make a skill."},
+		{ID: "8", Kind: repeated, Agent: claude, Repository: shop, Change: "Make a skill."},
+		{ID: "9", Kind: unused, Agent: claude, Repository: shop, Change: "Switch off a."},
+		{ID: "10", Kind: unused, Agent: claude, Repository: shop, Change: "Switch off b."},
+		{ID: "11", Kind: unused, Agent: claude, Setup: true, Change: "Switch off c."},
+		{ID: "12", Kind: unmarked, Agent: claude, Repository: shop, Change: pipefail, StillTrue: coding.NoLonger},
+		{ID: "13", Kind: unmarked, Agent: claude, Repository: shop, Change: pipefail},
+	})
+	got := make([]string, 0, len(groups))
+	for _, group := range groups {
+		ids := group.ID
+		for _, other := range group.SameChange {
+			ids += " " + other.ID
+		}
+		got = append(got, ids)
+	}
+	assert.Equal(t, []string{"1 3 13", "2", "4", "5", "6", "7", "8", "9 10", "11", "12"}, got)
+}

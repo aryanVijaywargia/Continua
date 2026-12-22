@@ -17,7 +17,7 @@ func TestCodingFindings(t *testing.T) {
 	findings := getCoding[CodingFindingList](t, router, "/api/coding/findings").Findings
 	require.Len(t, findings, 1)
 	finding := findings[0]
-	assert.Equal(t, CodingFindingKindUnmarkedFailures, finding.Kind)
+	assert.Equal(t, UnmarkedFailures, finding.Kind)
 	assert.Equal(t, &CodingUnmarkedFailures{Check: "go test", Failed: 3, Unmarked: 3}, finding.UnmarkedFailures)
 	assert.Equal(t, "CLAUDE.md", finding.Change.PutIn)
 	assert.Equal(t, []CodingDraftKind{CodingDraftKindSkill, CodingDraftKindEval}, finding.Drafts)

@@ -147,6 +147,39 @@ const (
 	CodingCheckVerdictUnknown CodingCheckVerdict = "unknown"
 )
 
+// Defines values for CodingClaimScope.
+const (
+	CodingClaimScopeProject CodingClaimScope = "project"
+	CodingClaimScopeSetup   CodingClaimScope = "setup"
+)
+
+// Defines values for CodingClaimStillTrue.
+const (
+	CodingClaimStillTrueNo      CodingClaimStillTrue = "no"
+	CodingClaimStillTrueUnknown CodingClaimStillTrue = "unknown"
+	CodingClaimStillTrueYes     CodingClaimStillTrue = "yes"
+)
+
+// Defines values for CodingClaimExtensionKind.
+const (
+	CodingClaimExtensionKindMcpServer CodingClaimExtensionKind = "mcp_server"
+	CodingClaimExtensionKindSkill     CodingClaimExtensionKind = "skill"
+)
+
+// Defines values for CodingClaimKind.
+const (
+	CodingClaimKindFailingCommand      CodingClaimKind = "failing_command"
+	CodingClaimKindFailingExtension    CodingClaimKind = "failing_extension"
+	CodingClaimKindLargeOutput         CodingClaimKind = "large_output"
+	CodingClaimKindNotSeenAgain        CodingClaimKind = "not_seen_again"
+	CodingClaimKindRefusedCommand      CodingClaimKind = "refused_command"
+	CodingClaimKindRepeated            CodingClaimKind = "repeated"
+	CodingClaimKindRepeatedCompactions CodingClaimKind = "repeated_compactions"
+	CodingClaimKindUnmarkedFailures    CodingClaimKind = "unmarked_failures"
+	CodingClaimKindUnusedExtension     CodingClaimKind = "unused_extension"
+	CodingClaimKindWorkedInstead       CodingClaimKind = "worked_instead"
+)
+
 // Defines values for CodingComparisonResult.
 const (
 	CannotCompare  CodingComparisonResult = "cannot_compare"
@@ -184,8 +217,8 @@ const (
 
 // Defines values for CodingExtensionKind.
 const (
-	CodingExtensionKindMcpServer CodingExtensionKind = "mcp_server"
-	CodingExtensionKindSkill     CodingExtensionKind = "skill"
+	McpServer CodingExtensionKind = "mcp_server"
+	Skill     CodingExtensionKind = "skill"
 )
 
 // Defines values for CodingFactKind.
@@ -205,10 +238,10 @@ const (
 
 // Defines values for CodingFindingKind.
 const (
-	CodingFindingKindNotSeenAgain     CodingFindingKind = "not_seen_again"
-	CodingFindingKindRepeated         CodingFindingKind = "repeated"
-	CodingFindingKindUnmarkedFailures CodingFindingKind = "unmarked_failures"
-	CodingFindingKindWorkedInstead    CodingFindingKind = "worked_instead"
+	NotSeenAgain     CodingFindingKind = "not_seen_again"
+	Repeated         CodingFindingKind = "repeated"
+	UnmarkedFailures CodingFindingKind = "unmarked_failures"
+	WorkedInstead    CodingFindingKind = "worked_instead"
 )
 
 // Defines values for CodingMark.
@@ -898,16 +931,16 @@ const (
 
 // Defines values for ListTracesParamsEngineRunStatus.
 const (
-	ListTracesParamsEngineRunStatusCancelled      ListTracesParamsEngineRunStatus = "cancelled"
-	ListTracesParamsEngineRunStatusCompleted      ListTracesParamsEngineRunStatus = "completed"
-	ListTracesParamsEngineRunStatusContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
-	ListTracesParamsEngineRunStatusFailed         ListTracesParamsEngineRunStatus = "failed"
-	ListTracesParamsEngineRunStatusQuarantined    ListTracesParamsEngineRunStatus = "quarantined"
-	ListTracesParamsEngineRunStatusQueued         ListTracesParamsEngineRunStatus = "queued"
-	ListTracesParamsEngineRunStatusRunning        ListTracesParamsEngineRunStatus = "running"
-	ListTracesParamsEngineRunStatusSuspended      ListTracesParamsEngineRunStatus = "suspended"
-	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
-	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
+	Cancelled      ListTracesParamsEngineRunStatus = "cancelled"
+	Completed      ListTracesParamsEngineRunStatus = "completed"
+	ContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
+	Failed         ListTracesParamsEngineRunStatus = "failed"
+	Quarantined    ListTracesParamsEngineRunStatus = "quarantined"
+	Queued         ListTracesParamsEngineRunStatus = "queued"
+	Running        ListTracesParamsEngineRunStatus = "running"
+	Suspended      ListTracesParamsEngineRunStatus = "suspended"
+	Terminated     ListTracesParamsEngineRunStatus = "terminated"
+	Waiting        ListTracesParamsEngineRunStatus = "waiting"
 )
 
 // AICapabilities defines model for AICapabilities.
@@ -1639,6 +1672,15 @@ type CodingAgentHealth struct {
 // CodingAgentId A coding agent whose session histories Continua can read
 type CodingAgentId string
 
+// CodingAgentPart defines model for CodingAgentPart.
+type CodingAgentPart struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// Totals What some sessions add up to in the period
+	Totals CodingTotals `json:"totals"`
+}
+
 // CodingAgentSource defines model for CodingAgentSource.
 type CodingAgentSource struct {
 	// Agent A coding agent whose session histories Continua can read
@@ -1718,6 +1760,139 @@ type CodingCheckCount struct {
 	Unmarked int `json:"unmarked"`
 }
 
+// CodingClaim defines model for CodingClaim.
+type CodingClaim struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// Change What makes it better for good. Absent when the histories do not show it.
+	Change *string `json:"change,omitempty"`
+
+	// Extension The skill or the MCP server that the claim is about. Absent when it is about none.
+	Extension *CodingClaimExtension `json:"extension,omitempty"`
+
+	// FindingId The finding to decide about, or to draft from. Absent when there is none.
+	FindingId   *string   `json:"finding_id,omitempty"`
+	FirstSeenAt time.Time `json:"first_seen_at"`
+
+	// Id Stays the same while the claim is about the same thing
+	Id string `json:"id"`
+
+	// Kind - `worked_instead`, `unmarked_failures`, `repeated` and `not_seen_again`: a finding of
+	//   that kind. The user can decide about it.
+	// - `failing_command`: a command fails in many of the sessions that run it, and the
+	//   histories show none that worked instead.
+	// - `refused_command`: the user, a rule or a hook refused a command again and again.
+	// - `large_output`: the same call put a large result into the context again and again.
+	// - `repeated_compactions`: sessions filled their context more than one time.
+	// - `unused_extension`: a skill or an MCP server that many sessions had and none used.
+	// - `failing_extension`: many calls of a skill or an MCP server fail.
+	Kind       CodingClaimKind `json:"kind"`
+	LastSeenAt time.Time       `json:"last_seen_at"`
+
+	// Next What an agent does now
+	Next string `json:"next"`
+
+	// OfSessions How many sessions could have had it: those that ran the command or used the
+	// extension, or all of the agent in the project
+	OfSessions int `json:"of_sessions"`
+
+	// Proof The newest case of each of the last sessions, at most three
+	Proof []CodingProof `json:"proof"`
+
+	// Repository The project. Absent when `scope` is `setup`.
+	Repository *CodingRepository `json:"repository,omitempty"`
+
+	// SameChange The other claims that the same change answers. Only there when the claims are
+	// grouped, and when there are some.
+	SameChange *[]CodingSameChange `json:"same_change,omitempty"`
+
+	// Says What the sessions show, with the numbers. Commands are in backticks. It can have private
+	// text.
+	Says string `json:"says"`
+
+	// Scope Whether it is about one project or about the whole setup of the user
+	Scope CodingClaimScope `json:"scope"`
+
+	// Sessions In how many sessions it was seen
+	Sessions int `json:"sessions"`
+
+	// StillTrue - `yes`: it came back in the last sessions.
+	// - `no`: the last sessions that could have had it did not.
+	// - `unknown`: the last sessions do not say it.
+	StillTrue CodingClaimStillTrue `json:"still_true"`
+
+	// Times How often it was seen
+	Times int `json:"times"`
+
+	// Where The file of the repository where `change` belongs, such as `CLAUDE.md`
+	Where *string `json:"where,omitempty"`
+}
+
+// CodingClaimScope Whether it is about one project or about the whole setup of the user
+type CodingClaimScope string
+
+// CodingClaimStillTrue - `yes`: it came back in the last sessions.
+// - `no`: the last sessions that could have had it did not.
+// - `unknown`: the last sessions do not say it.
+type CodingClaimStillTrue string
+
+// CodingClaimCase defines model for CodingClaimCase.
+type CodingClaimCase struct {
+	At time.Time `json:"at"`
+
+	// Command The command, the call or the prompt. Private text.
+	Command *string `json:"command,omitempty"`
+
+	// Evidence The line of the output that shows the failure. Private text.
+	Evidence  *string `json:"evidence,omitempty"`
+	SessionId string  `json:"session_id"`
+
+	// SessionTitle Private text
+	SessionTitle *string `json:"session_title,omitempty"`
+
+	// Step Absent when the whole session is the case
+	Step *CodingStepRef `json:"step,omitempty"`
+}
+
+// CodingClaimDetail defines model for CodingClaimDetail.
+type CodingClaimDetail struct {
+	CaseTotal int               `json:"case_total"`
+	Cases     []CodingClaimCase `json:"cases"`
+	Claim     CodingClaim       `json:"claim"`
+}
+
+// CodingClaimExtension The skill or the MCP server that the claim is about. Absent when it is about none.
+type CodingClaimExtension struct {
+	Kind CodingClaimExtensionKind `json:"kind"`
+
+	// Name The name of a skill of a plugin starts with that of the plugin and a colon
+	Name string `json:"name"`
+}
+
+// CodingClaimExtensionKind defines model for CodingClaimExtension.Kind.
+type CodingClaimExtensionKind string
+
+// CodingClaimKind - `worked_instead`, `unmarked_failures`, `repeated` and `not_seen_again`: a finding of
+//
+//		that kind. The user can decide about it.
+//	  - `failing_command`: a command fails in many of the sessions that run it, and the
+//	    histories show none that worked instead.
+//	  - `refused_command`: the user, a rule or a hook refused a command again and again.
+//	  - `large_output`: the same call put a large result into the context again and again.
+//	  - `repeated_compactions`: sessions filled their context more than one time.
+//	  - `unused_extension`: a skill or an MCP server that many sessions had and none used.
+//	  - `failing_extension`: many calls of a skill or an MCP server fail.
+type CodingClaimKind string
+
+// CodingClaimList defines model for CodingClaimList.
+type CodingClaimList struct {
+	Claims []CodingClaim `json:"claims"`
+
+	// Total How many claims match, also those after `limit`
+	Total int `json:"total"`
+}
+
 // CodingComparison The check before and after the user applied the change, for the same repository, agent,
 // check and detector version. Only `unmarked_failures` has it.
 type CodingComparison struct {
@@ -1769,6 +1944,15 @@ type CodingCost struct {
 	Usd        float64            `json:"usd"`
 }
 
+// CodingDayPart defines model for CodingDayPart.
+type CodingDayPart struct {
+	// Day The day in the time zone of the server
+	Day openapi_types.Date `json:"day"`
+
+	// Totals What some sessions add up to in the period
+	Totals CodingTotals `json:"totals"`
+}
+
 // CodingDecision defines model for CodingDecision.
 type CodingDecision struct {
 	DecidedAt *time.Time `json:"decided_at,omitempty"`
@@ -1797,6 +1981,23 @@ type CodingDecisionRequest struct {
 
 // CodingDecisionRequestState defines model for CodingDecisionRequest.State.
 type CodingDecisionRequestState string
+
+// CodingDone What the agents did. The parts of `by_agent` and `by_project` add up to the total. A
+// session is in the part of each day on which it did something, and of each model that
+// answered in it, so `sessions` of these parts can add up to more.
+type CodingDone struct {
+	ByAgent []CodingAgentPart `json:"by_agent"`
+
+	// ByDay The days on which an agent did something, the oldest first
+	ByDay []CodingDayPart `json:"by_day"`
+
+	// ByModel The histories do not say how long each model worked, so its `active_ms` is 0
+	ByModel   []CodingModelPart   `json:"by_model"`
+	ByProject []CodingProjectPart `json:"by_project"`
+
+	// Total What some sessions add up to in the period
+	Total CodingTotals `json:"total"`
+}
 
 // CodingDraft defines model for CodingDraft.
 type CodingDraft struct {
@@ -2084,6 +2285,16 @@ type CodingMatchList struct {
 	Total int `json:"total"`
 }
 
+// CodingModelPart defines model for CodingModelPart.
+type CodingModelPart struct {
+	// FirstSeenAt When the model first answered in the sessions of the filters, also before the period
+	FirstSeenAt time.Time `json:"first_seen_at"`
+	Model       string    `json:"model"`
+
+	// Totals What some sessions add up to in the period
+	Totals CodingTotals `json:"totals"`
+}
+
 // CodingNotSeenAgain defines model for CodingNotSeenAgain.
 type CodingNotSeenAgain struct {
 	// Command Private text
@@ -2099,6 +2310,68 @@ type CodingNotSeenAgain struct {
 	SessionsSince int `json:"sessions_since"`
 }
 
+// CodingOverview defines model for CodingOverview.
+type CodingOverview struct {
+	// ClaimTotal How many claims there are when they are `grouped`
+	ClaimTotal int `json:"claim_total"`
+
+	// Claims The first claims, as `/api/coding/claims` returns them with `grouped`
+	Claims []CodingClaim `json:"claims"`
+
+	// Done What the agents did. The parts of `by_agent` and `by_project` add up to the total. A
+	// session is in the part of each day on which it did something, and of each model that
+	// answered in it, so `sessions` of these parts can add up to more.
+	Done CodingDone `json:"done"`
+
+	// NotCovered What the numbers leave out, in plain sentences
+	NotCovered []string `json:"not_covered"`
+
+	// Previous The same hours of the days before the period, so that a part of today is compared with the
+	// same part of yesterday. Absent when the period has no `from`, or when no session is that
+	// old.
+	Previous *CodingPreviousTotals `json:"previous,omitempty"`
+
+	// ReadUpTo The time of the newest step that Continua has read. Absent without one.
+	ReadUpTo *time.Time `json:"read_up_to,omitempty"`
+	Spent    struct {
+		// SessionsWithoutTokens How many sessions have no token count in their history. They are not in the sum.
+		SessionsWithoutTokens int `json:"sessions_without_tokens"`
+
+		// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
+		// read from the cache costs a small part of a new one. A message that several session
+		// files hold counts once, in the session that owns it.
+		Tokens CodingTokens `json:"tokens"`
+	} `json:"spent"`
+
+	// Weeks The four weeks before `to`, or before now, the oldest first. They follow the filters,
+	// but not `from`.
+	Weeks []CodingWeek `json:"weeks"`
+	Wrong struct {
+		// Kinds The kinds of problems that some session has. A session can have several.
+		Kinds []CodingProblemCount `json:"kinds"`
+
+		// Sessions How many sessions have a problem
+		Sessions int `json:"sessions"`
+	} `json:"wrong"`
+}
+
+// CodingPreviousTotals defines model for CodingPreviousTotals.
+type CodingPreviousTotals struct {
+	// ActiveMs How long the main agents worked, as the `length_ms` of a session
+	ActiveMs int64     `json:"active_ms"`
+	From     time.Time `json:"from"`
+	Sessions int       `json:"sessions"`
+	To       time.Time `json:"to"`
+
+	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
+	// read from the cache costs a small part of a new one. A message that several session
+	// files hold counts once, in the session that owns it.
+	Tokens CodingTokens `json:"tokens"`
+
+	// WithProblems How many of the sessions have a problem
+	WithProblems int `json:"with_problems"`
+}
+
 // CodingProblem One step that is worth a look
 type CodingProblem struct {
 	At   time.Time         `json:"at"`
@@ -2111,8 +2384,41 @@ type CodingProblem struct {
 	Title *string `json:"title,omitempty"`
 }
 
+// CodingProblemCount defines model for CodingProblemCount.
+type CodingProblemCount struct {
+	// Kind `unmarked_failures`: checks whose output shows a failure while the log has no error
+	// mark. `long_wait`: a shell command that took 5 minutes or more until it returned; a call
+	// that waits for a subagent is none. `blocked_calls`: 3 or more calls that were denied or
+	// that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
+	// `compacted`: the agent shortened its context.
+	Kind     CodingFactKind `json:"kind"`
+	Sessions int            `json:"sessions"`
+
+	// Times How often it happened in these sessions, also outside the period
+	Times int `json:"times"`
+}
+
 // CodingProblemKind defines model for CodingProblemKind.
 type CodingProblemKind string
+
+// CodingProjectPart defines model for CodingProjectPart.
+type CodingProjectPart struct {
+	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
+	// folder without Git. A session in the home folder has no project.
+	Repository CodingRepository `json:"repository"`
+
+	// Totals What some sessions add up to in the period
+	Totals CodingTotals `json:"totals"`
+}
+
+// CodingProof defines model for CodingProof.
+type CodingProof struct {
+	At        time.Time `json:"at"`
+	SessionId string    `json:"session_id"`
+
+	// Step Absent when the whole session is the case
+	Step *CodingStepRef `json:"step,omitempty"`
+}
 
 // CodingRepeated Has either `commands` or `request`
 type CodingRepeated struct {
@@ -2154,7 +2460,7 @@ type CodingRequest struct {
 	// Inherited True when the request is a copy from the session that this one continues
 	Inherited bool `json:"inherited"`
 
-	// LengthMs From the prompt to the end of the request's last step
+	// LengthMs How long the agent worked on it, as the `length_ms` of the session. A long wait makes it shorter than the time until `ended_at`.
 	LengthMs int64 `json:"length_ms"`
 
 	// Number 1 for the first request of the session
@@ -2198,6 +2504,19 @@ type CodingReviewRequest struct {
 // CodingReviewRequestVerdict `none` takes the last review back
 type CodingReviewRequestVerdict string
 
+// CodingSameChange defines model for CodingSameChange.
+type CodingSameChange struct {
+	// About The command or the name of the extension. It can have private text.
+	About string `json:"about"`
+
+	// Extension The skill or the MCP server that the claim is about. Absent when it is about none.
+	Extension *CodingClaimExtension `json:"extension,omitempty"`
+	FindingId *string               `json:"finding_id,omitempty"`
+
+	// Id The id of the claim
+	Id string `json:"id"`
+}
+
 // CodingSession One session. Its numbers and facts have the work of its subagents in them, unless a
 // field says otherwise, and leave out what the session inherited: the copies at its start
 // count in the session that owns them. So the sum over all sessions counts nothing twice.
@@ -2228,7 +2547,9 @@ type CodingSession struct {
 
 	// LengthMs How long the main agent worked: the lengths of the requests together. The time
 	// between an answer and the next prompt does not count, and subagents add nothing,
-	// because they work while the main agent waits.
+	// because they work while the main agent waits. A pause in a request, in which no
+	// agent did a step, counts for at most 5 minutes, and one step for at most 10,
+	// because the history does not say how much of it was the wait for a yes.
 	LengthMs int64 `json:"length_ms"`
 
 	// Live True when the history file changed in the last 2 minutes
@@ -2556,6 +2877,21 @@ type CodingTokens struct {
 	Output int64 `json:"output"`
 }
 
+// CodingTotals What some sessions add up to in the period
+type CodingTotals struct {
+	// ActiveMs How long the main agents worked, as the `length_ms` of a session
+	ActiveMs int64 `json:"active_ms"`
+	Sessions int   `json:"sessions"`
+
+	// Tokens Token counts from the usage that the agent recorded. They are apart, because a token
+	// read from the cache costs a small part of a new one. A message that several session
+	// files hold counts once, in the session that owns it.
+	Tokens CodingTokens `json:"tokens"`
+
+	// WithProblems How many of the sessions have a problem
+	WithProblems int `json:"with_problems"`
+}
+
 // CodingUnknown defines model for CodingUnknown.
 type CodingUnknown struct {
 	Count int `json:"count"`
@@ -2585,6 +2921,14 @@ type CodingUnmarkedFailures struct {
 
 	// Unmarked How many of them have no error mark in the log
 	Unmarked int `json:"unmarked"`
+}
+
+// CodingWeek defines model for CodingWeek.
+type CodingWeek struct {
+	From         time.Time `json:"from"`
+	Sessions     int       `json:"sessions"`
+	To           time.Time `json:"to"`
+	WithProblems int       `json:"with_problems"`
 }
 
 // CodingWorkedInstead defines model for CodingWorkedInstead.
@@ -5488,6 +5832,42 @@ type QueryAnalyticsParams struct {
 	ProjectId *SelectedProjectId `form:"project_id,omitempty" json:"project_id,omitempty"`
 }
 
+// ListCodingClaimsParams defines parameters for ListCodingClaims.
+type ListCodingClaimsParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
+
+	// Kind Only claims of these kinds
+	Kind *[]CodingClaimKind `form:"kind,omitempty" json:"kind,omitempty"`
+
+	// Grouped True puts the claims of one agent that ask for the same change into the
+	// `same_change` of the first of them. All extensions to switch off in one place are
+	// one change. `total` and `limit` then count what is left.
+	Grouped *bool `form:"grouped,omitempty" json:"grouped,omitempty"`
+	Limit   *int  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetCodingClaimParams defines parameters for GetCodingClaim.
+type GetCodingClaimParams struct {
+	// Limit How many cases to return, the newest first
+	Limit  *int `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
 // ListCodingExtensionsParams defines parameters for ListCodingExtensions.
 type ListCodingExtensionsParams struct {
 	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
@@ -5533,6 +5913,26 @@ type GetCodingFindingParams struct {
 	// Limit How many cases to return, the newest first
 	Limit  *int `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// GetCodingOverviewParams defines parameters for GetCodingOverview.
+type GetCodingOverviewParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
 }
 
 // ListCodingSessionsParams defines parameters for ListCodingSessions.
@@ -6243,6 +6643,12 @@ type ServerInterface interface {
 	// Count and measure traces or spans in groups
 	// (POST /api/analytics/query)
 	QueryAnalytics(w http.ResponseWriter, r *http.Request, params QueryAnalyticsParams)
+	// List what the sessions show, in plain sentences
+	// (GET /api/coding/claims)
+	ListCodingClaims(w http.ResponseWriter, r *http.Request, params ListCodingClaimsParams)
+	// Read one claim with its cases
+	// (GET /api/coding/claims/{id})
+	GetCodingClaim(w http.ResponseWriter, r *http.Request, id string, params GetCodingClaimParams)
 	// Let Continua read the session histories
 	// (POST /api/coding/consent)
 	GiveCodingConsent(w http.ResponseWriter, r *http.Request)
@@ -6270,6 +6676,9 @@ type ServerInterface interface {
 	// Read how well the reader understands the histories
 	// (GET /api/coding/health)
 	GetCodingHealth(w http.ResponseWriter, r *http.Request)
+	// Read what the coding agents did, what went wrong and what it used
+	// (GET /api/coding/overview)
+	GetCodingOverview(w http.ResponseWriter, r *http.Request, params GetCodingOverviewParams)
 	// Read the whole stored prompt of one request
 	// (GET /api/coding/requests/{id}/text)
 	GetCodingRequestText(w http.ResponseWriter, r *http.Request, id string)
@@ -6627,6 +7036,18 @@ func (_ Unimplemented) QueryAnalytics(w http.ResponseWriter, r *http.Request, pa
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// List what the sessions show, in plain sentences
+// (GET /api/coding/claims)
+func (_ Unimplemented) ListCodingClaims(w http.ResponseWriter, r *http.Request, params ListCodingClaimsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read one claim with its cases
+// (GET /api/coding/claims/{id})
+func (_ Unimplemented) GetCodingClaim(w http.ResponseWriter, r *http.Request, id string, params GetCodingClaimParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // Let Continua read the session histories
 // (POST /api/coding/consent)
 func (_ Unimplemented) GiveCodingConsent(w http.ResponseWriter, r *http.Request) {
@@ -6678,6 +7099,12 @@ func (_ Unimplemented) ReviewCodingFinding(w http.ResponseWriter, r *http.Reques
 // Read how well the reader understands the histories
 // (GET /api/coding/health)
 func (_ Unimplemented) GetCodingHealth(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Read what the coding agents did, what went wrong and what it used
+// (GET /api/coding/overview)
+func (_ Unimplemented) GetCodingOverview(w http.ResponseWriter, r *http.Request, params GetCodingOverviewParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -7832,6 +8259,145 @@ func (siw *ServerInterfaceWrapper) QueryAnalytics(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListCodingClaims operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingClaims(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingClaimsParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "kind", r.URL.Query(), &params.Kind)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "grouped" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "grouped", r.URL.Query(), &params.Grouped)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "grouped", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingClaims(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingClaim operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingClaim(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCodingClaimParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "offset", r.URL.Query(), &params.Offset)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingClaim(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GiveCodingConsent operation middleware
 func (siw *ServerInterfaceWrapper) GiveCodingConsent(w http.ResponseWriter, r *http.Request) {
 
@@ -8165,6 +8731,71 @@ func (siw *ServerInterfaceWrapper) GetCodingHealth(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCodingHealth(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingOverview operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingOverview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCodingOverviewParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingOverview(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11533,6 +12164,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/analytics/query", wrapper.QueryAnalytics)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/claims", wrapper.ListCodingClaims)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/claims/{id}", wrapper.GetCodingClaim)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/coding/consent", wrapper.GiveCodingConsent)
 	})
 	r.Group(func(r chi.Router) {
@@ -11558,6 +12195,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/health", wrapper.GetCodingHealth)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/overview", wrapper.GetCodingOverview)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/requests/{id}/text", wrapper.GetCodingRequestText)

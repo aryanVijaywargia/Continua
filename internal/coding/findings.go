@@ -88,8 +88,12 @@ type Finding struct {
 	Agent      agentlog.Agent
 	Repository Repository
 	Sessions   int
+	// OfSessions is how many sessions could have had it: those that ran the command, or all of
+	// the agent in the project.
+	OfSessions int
 	FirstSeen  time.Time
 	LastSeen   time.Time
+	StillTrue  Truth
 
 	Unmarked      *Unmarked
 	WorkedInstead *WorkedInstead
@@ -181,7 +185,11 @@ type run struct {
 	tool, verdict                                   string
 	feedsPipe, readsOnly                            bool
 	checkByMain                                     bool
-	checkVersion                                    int64
+	// extension is the skill or the MCP server of a call that failed, and "" for a command.
+	extension string
+	// bytes is the size of a large result.
+	bytes        int64
+	checkVersion int64
 	// afterBlock is true for a call that was refused and for what the same agent did after it
 	// in the same request, which can be a way around the refusal. It teaches nothing.
 	afterBlock bool
@@ -220,19 +228,54 @@ type skillUse struct {
 	at      time.Time
 }
 
+// project is what the groups of one repository share.
+type project struct {
+	// refused has the commands that any agent was not allowed to run, by their text.
+	refused map[string]*shell.Line
+	// known has the answers of wasRefused by the command.
+	known map[string]bool
+}
+
+// wasRefused reports whether the command, or one that does the same work, was refused in any
+// session of the project. Then neither it nor another one in its place is good advice.
+func (p *project) wasRefused(command string) bool {
+	if len(p.refused) == 0 || command == "" {
+		return false
+	}
+	refused, ok := p.known[command]
+	if !ok {
+		line := shell.Parse(command)
+		for _, other := range p.refused {
+			if refused = line.SharesWork(other); refused {
+				break
+			}
+		}
+		if p.known == nil {
+			p.known = map[string]bool{}
+		}
+		p.known[command] = refused
+	}
+	return refused
+}
+
 // group is what one agent did in one repository.
 type group struct {
 	agent      agentlog.Agent
 	repository Repository
 	// folders has the ids of the other folders that are or were a part of it.
 	folders  []string
+	project  *project
 	sessions []*Session
 	// lanes has the commands of each history file in their order.
 	lanes    [][]*run
 	requests []*run
 	skills   []skillUse
-	answers  map[string]answer
-	now      time.Time
+	// outputs has the calls with a large result, by what they called.
+	outputs map[string][]*run
+	answers map[string]answer
+	now     time.Time
+	// leftOut has the failures for which something worked instead, but it was refused elsewhere.
+	leftOut map[string]bool
 }
 
 type answer struct {
@@ -250,7 +293,13 @@ type foundCache struct {
 	writes   int
 	at       time.Time
 	settings Settings
+	found    foundAll
+}
+
+// foundAll is what one reading of all commands finds.
+type foundAll struct {
 	findings []Finding
+	habits   []Habit
 }
 
 // maxFoundAge bounds how old the findings can be: time changes them too, and so can another
@@ -261,71 +310,90 @@ func (c *foundCache) drop() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.writes++
-	c.at, c.findings = time.Time{}, nil
+	c.at, c.found = time.Time{}, foundAll{}
 }
 
-// get returns the findings when they are still good, and else the number of writes so far.
+// get returns what was found when it is still good, and else the number of writes so far.
 // Another process can have changed the settings, and then hidden text must not come back.
-func (c *foundCache) get(settings Settings) (findings []Finding, ok bool, writes int) {
+func (c *foundCache) get(settings Settings) (found foundAll, ok bool, writes int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return slices.Clone(c.findings), c.settings == settings && time.Since(c.at) < maxFoundAge, c.writes
+	return c.found, c.settings == settings && time.Since(c.at) < maxFoundAge, c.writes
 }
 
-// put keeps the findings, unless something was written since get returned writes.
-func (c *foundCache) put(findings []Finding, settings Settings, writes int) {
+// put keeps what was found, unless something was written since get returned writes.
+func (c *foundCache) put(found foundAll, settings Settings, writes int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.writes == writes {
-		c.at, c.settings, c.findings = time.Now(), settings, slices.Clone(findings)
+		c.at, c.settings, c.found = time.Now(), settings, found
 	}
 }
 
 // Findings finds what came back, the open findings first and then by the last case.
 func (db *DB) Findings(ctx context.Context) ([]Finding, error) {
+	found, err := db.findAll(ctx)
+	return slices.Clone(found.findings), err
+}
+
+// findAll returns the findings and the habits. The caller must not change them.
+func (db *DB) findAll(ctx context.Context) (foundAll, error) {
 	db.found.finding.Lock()
 	defer db.found.finding.Unlock()
 	settings, err := db.Settings(ctx)
 	if err != nil {
-		return nil, err
+		return foundAll{}, err
 	}
-	findings, ok, writes := db.found.get(settings)
+	found, ok, writes := db.found.get(settings)
 	if ok {
-		return findings, nil
+		return found, nil
 	}
-	findings, err = db.find(ctx, settings)
+	found, err = db.find(ctx, settings)
 	if err != nil {
-		return nil, err
+		return foundAll{}, err
 	}
-	db.found.put(findings, settings, writes)
-	return findings, nil
+	db.found.put(found, settings, writes)
+	return found, nil
 }
 
 // FindingsOf returns the findings with a case that the filter picks, in the order of Findings.
 // The numbers of such a finding are still those of all its cases.
 func (db *DB) FindingsOf(ctx context.Context, filter *Filter) ([]Finding, error) {
 	findings, err := db.Findings(ctx)
-	return slices.DeleteFunc(findings, func(f Finding) bool {
-		return !slices.ContainsFunc(f.cases, func(r *run) bool {
-			return filter.covers(r.at) && filter.hasProject(r.session) && filter.hasAgent(r.session) && filter.hasMachine(r.session)
-		})
-	}), err
+	return slices.DeleteFunc(findings, func(f Finding) bool { return !filter.picksOne(f.cases) }), err
 }
 
-func (db *DB) find(ctx context.Context, settings Settings) ([]Finding, error) {
+// picksOne reports whether the filter picks one of these cases.
+func (f *Filter) picksOne(cases []*run) bool {
+	return slices.ContainsFunc(cases, func(r *run) bool {
+		return f.covers(r.at) && f.hasProject(r.session) && f.hasAgent(r.session) && f.hasMachine(r.session)
+	})
+}
+
+func (db *DB) find(ctx context.Context, settings Settings) (foundAll, error) {
 	answers, trial, err := db.answers(ctx)
 	if err != nil {
-		return nil, err
+		return foundAll{}, err
 	}
-	groups, err := db.groups(ctx, answers)
+	all, err := db.allSessions(ctx)
 	if err != nil {
-		return nil, err
+		return foundAll{}, err
+	}
+	groups, err := db.groups(ctx, all, answers)
+	if err != nil {
+		return foundAll{}, err
+	}
+	habits, err := db.extensionHabits(ctx, all)
+	if err != nil {
+		return foundAll{}, err
 	}
 	var findings []Finding
 	for _, g := range groups {
 		findings = append(findings, g.unmarkedFailures()...)
-		findings = append(findings, g.failures()...)
+		failures := g.failures()
+		findings = append(findings, failures...)
 		findings = append(findings, g.repeated()...)
+		habits = append(habits, g.habits(failures)...)
 		// The findings keep their cases, and without this each case keeps all commands after it.
 		for _, lane := range g.lanes {
 			for _, r := range lane {
@@ -343,7 +411,10 @@ func (db *DB) find(ctx context.Context, settings Settings) ([]Finding, error) {
 		closed := func(f *Finding) int { return int(flag(f.Decision.State != DecisionOpen)) }
 		return cmp.Or(cmp.Compare(closed(&a), closed(&b)), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
 	})
-	return findings, nil
+	slices.SortStableFunc(habits, func(a, b Habit) int {
+		return cmp.Or(b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
+	})
+	return foundAll{findings, habits}, nil
 }
 
 // Finding finds one finding again.
@@ -390,11 +461,7 @@ func (db *DB) answers(ctx context.Context) (answers map[string]answer, trial map
 }
 
 // groups reads the commands and the typed requests, without inherited ones.
-func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, error) {
-	all, err := db.allSessions(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (db *DB) groups(ctx context.Context, all []Session, answers map[string]answer) ([]*group, error) {
 	former, err := db.q.ListFormerFolders(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the folders of the projects: %w", err)
@@ -405,6 +472,7 @@ func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, 
 	}
 	var groups []*group
 	byKey, bySession := map[[2]string]*group{}, map[int64]*group{}
+	projects := map[string]*project{}
 	sessions := make(map[int64]*Session, len(all))
 	for i := range all {
 		session := &all[i]
@@ -414,9 +482,12 @@ func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, 
 		key := [2]string{session.Repository.ID, string(session.Agent)}
 		g := byKey[key]
 		if g == nil {
+			if projects[key[0]] == nil {
+				projects[key[0]] = &project{refused: map[string]*shell.Line{}}
+			}
 			g = &group{
-				agent: session.Agent, repository: session.Repository, folders: folders[session.Repository.ID],
-				answers: answers, now: time.Now(),
+				agent: session.Agent, repository: session.Repository, folders: folders[session.Repository.ID], project: projects[key[0]],
+				answers: answers, now: time.Now(), leftOut: map[string]bool{},
 			}
 			byKey[key] = g
 			groups = append(groups, g)
@@ -459,7 +530,7 @@ func (db *DB) groups(ctx context.Context, answers map[string]answer) ([]*group, 
 			g.skills = append(g.skills, skillUse{session: sessions[row.Session], skill: row.Name, at: timeOf(row.LastAt)})
 		}
 	}
-	return groups, nil
+	return groups, db.addOutputs(ctx, sessions, bySession)
 }
 
 // blocks has the refused calls. What comes after one can be a way around it. The agent and its
@@ -539,8 +610,11 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 					afterBlock: after, nearBlock: near,
 				})
 			}
-			for i := range lane {
-				lane[i].next = lane[i+1:]
+			for i, r := range lane {
+				r.next = lane[i+1:]
+				if r.blocked() && r.text != "" {
+					g.project.refused[r.text] = shell.Parse(r.text)
+				}
 			}
 			g.lanes = append(g.lanes, lane)
 		}
@@ -552,15 +626,13 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 // finding returns a finding with what all kinds have. key says what came back.
 func (g *group) finding(kind FindingKind, key ...string) Finding {
 	parts := append([]string{g.repository.ID, string(g.agent), string(kind)}, key...)
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	f := Finding{ID: hex.EncodeToString(sum[:8]), Kind: kind, Agent: g.agent, Repository: g.repository}
+	f := Finding{ID: idOf(parts...), Kind: kind, Agent: g.agent, Repository: g.repository}
 	f.answeredAs = f.ID
 	if _, ok := g.answers[f.ID]; !ok {
 		// The user can have answered before the folder became a part of this project.
 		for _, folder := range g.folders {
 			parts[0] = folder
-			sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-			if id := hex.EncodeToString(sum[:8]); g.answers[id].decision.State != "" {
+			if id := idOf(parts...); g.answers[id].decision.State != "" {
 				f.answeredAs = id
 				break
 			}
@@ -573,7 +645,12 @@ func (g *group) finding(kind FindingKind, key ...string) Finding {
 	return f
 }
 
-// Counts reports whether a case at this time came before the user applied a change, which
+func idOf(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:8])
+}
+
+// counts reports whether a case at this time came before the user applied a change, which
 // ends the counting.
 func (f *Finding) counts(at time.Time) bool {
 	return f.Decision.State != DecisionApplied || !at.After(f.Decision.At)
@@ -710,6 +787,9 @@ func (g *group) unmarkedFailures() (findings []Finding) {
 			}
 		}
 		f.Change = pipefailChange
+		// Only a failure says whether the log still has no mark for one.
+		f.OfSessions = len(sessionsOf(byTool[tool]))
+		f.StillTrue = g.truth(cases, slices.DeleteFunc(slices.Clone(byTool[tool]), func(r *run) bool { return r.verdict != string(shell.Failed) }))
 		if f.Decision.State == DecisionApplied {
 			f.Comparison = compare(before, after)
 		}

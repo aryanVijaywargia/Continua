@@ -481,6 +481,13 @@ func (db *DB) FindProjects(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the folders: %w", err)
 	}
+	var projects []string
+	for _, row := range rows {
+		if project, there := db.folders.projectOf(deref(row.Path)); there && project != "" {
+			projects = append(projects, project)
+		}
+	}
+	db.folders.learnNames(projects, sameFolder)
 	found := map[string]string{}
 	for _, row := range rows {
 		// A path with a hidden secret in it is not the folder.

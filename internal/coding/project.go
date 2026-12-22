@@ -6,7 +6,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -44,6 +43,8 @@ const (
 type folders struct {
 	mu    sync.Mutex
 	looks map[string]*look
+	// names has the name that a project goes by, for each other name of its folder.
+	names map[string]string
 }
 
 type look struct {
@@ -57,6 +58,16 @@ type look struct {
 // projectOf is projectFolder that does not wait for long: without an answer the folder counts
 // as one that is not there.
 func (f *folders) projectOf(folder string) (project string, there bool) {
+	project, there = f.look(folder)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if name := f.names[project]; name != "" {
+		return name, there
+	}
+	return project, there
+}
+
+func (f *folders) look(folder string) (project string, there bool) {
 	f.mu.Lock()
 	l := f.looks[folder]
 	if l == nil || l.finished() && time.Since(l.at) > lookAgain {
@@ -112,7 +123,7 @@ func projectFolder(folder string) (project string, there bool) {
 	if info, err := os.Stat(target); err != nil || !info.IsDir() {
 		return folder, false
 	}
-	if target = onDisk(target); isHome(target) {
+	if isHome(target) {
 		return "", true
 	}
 	// A home folder can be a repository too, of settings, and the projects in it are no part of
@@ -156,36 +167,27 @@ func (f *folders) left(folder, stored string) bool {
 	}
 }
 
-// spelled returns the path of a folder with the names that the file system lists. A Mac finds a
-// folder also by a name in another case or in another form of Unicode, and it is one folder.
-func spelled(folder string, list func(string) ([]os.DirEntry, error), same func(a, b string) bool) string {
-	parent, name := filepath.Split(folder)
-	if name == "" {
-		return folder
-	}
-	parent = spelled(filepath.Clean(parent), list, same)
-	folder = filepath.Join(parent, name)
-	entries, err := list(parent)
-	if err != nil || slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == name }) {
-		return folder
-	}
-	for _, entry := range entries {
-		if other := filepath.Join(parent, entry.Name()); same(folder, other) {
-			return other
+// learnNames says which of these project folders are one folder with two names, and takes the first
+// name for all of them from now on: a Mac finds a folder also by a name in another case or in
+// another form of Unicode. It never lists a parent folder to find the real name, because macOS then
+// asks the user whether Continua may look into Documents.
+func (f *folders) learnNames(projects []string, same func(a, b string) bool) {
+	projects = slices.Compact(slices.Sorted(slices.Values(projects)))
+	names := map[string]string{}
+	for i, project := range projects {
+		if first := slices.IndexFunc(projects[:i], func(other string) bool { return names[other] == "" && same(other, project) }); first >= 0 {
+			names[project] = projects[first]
 		}
 	}
-	return folder
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.names = names
 }
 
-func onDisk(folder string) string {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		return folder // Two names are two folders.
-	}
-	return spelled(folder, os.ReadDir, func(a, b string) bool {
-		one, err := os.Lstat(a)
-		other, otherErr := os.Lstat(b)
-		return err == nil && otherErr == nil && os.SameFile(one, other)
-	})
+func sameFolder(a, b string) bool {
+	one, err := os.Stat(a)
+	other, otherErr := os.Stat(b)
+	return err == nil && otherErr == nil && os.SameFile(one, other)
 }
 
 func isHome(folder string) bool {
@@ -225,7 +227,6 @@ func mainCopy(folder string) (project string, there bool) {
 	if err != nil {
 		return folder, false
 	}
-	whole = onDisk(whole)
 	main := whole
 	if strings.HasPrefix(filepath.Base(whole), ".") { // .git, or a bare one that is hidden, such as .bare.
 		main = filepath.Dir(whole)

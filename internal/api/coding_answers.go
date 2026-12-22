@@ -1,0 +1,159 @@
+package api
+
+import (
+	"net/http"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
+
+	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/answers"
+)
+
+const (
+	defaultCodingClaims = 50
+	maxCodingClaims     = 200
+)
+
+// GetCodingOverview handles GET /api/coding/overview.
+func (s *Server) GetCodingOverview(w http.ResponseWriter, r *http.Request, params GetCodingOverviewParams) {
+	if refusesProblem(w, r) {
+		return
+	}
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
+		overview, err := answers.Summarize(r.Context(), db, &filter)
+		if err != nil {
+			return nil, err
+		}
+		return codingOverview(overview), nil
+	})
+}
+
+// ListCodingClaims handles GET /api/coding/claims.
+//
+//nolint:gocritic // hugeParam: ServerInterface takes the parameters by value.
+func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params ListCodingClaimsParams) {
+	if refusesProblem(w, r) {
+		return
+	}
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
+		kinds := mapAll(valueOf(params.Kind), func(kind *CodingClaimKind) string { return string(*kind) })
+		claims, err := answers.Claims(r.Context(), db, &filter, kinds...)
+		if err != nil {
+			return nil, err
+		}
+		if valueOf(params.Grouped) {
+			claims = answers.Grouped(claims)
+		}
+		limit := int(normalizeLimit(params.Limit, defaultCodingClaims, maxCodingClaims))
+		return CodingClaimList{Claims: mapAll(claims[:min(limit, len(claims))], codingClaim), Total: len(claims)}, nil
+	})
+}
+
+// GetCodingClaim handles GET /api/coding/claims/{id}.
+func (s *Server) GetCodingClaim(w http.ResponseWriter, r *http.Request, id string, params GetCodingClaimParams) {
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		claim, err := answers.FindClaim(r.Context(), db, id)
+		if err != nil {
+			return nil, err
+		}
+		cases, total, err := claim.Cases(r.Context(), db,
+			int(normalizeLimit(params.Limit, defaultCodingCases, maxCodingCases)), max(0, valueOf(params.Offset)))
+		return CodingClaimDetail{Claim: codingClaim(claim), Cases: mapAll(cases, codingClaimCase), CaseTotal: total}, err
+	})
+}
+
+func codingOverview(overview *answers.Overview) CodingOverview {
+	mapped := CodingOverview{
+		Done: CodingDone{
+			Total: codingTotals(&overview.Total),
+			ByAgent: mapAll(overview.ByAgent, func(part *answers.Part) CodingAgentPart {
+				return CodingAgentPart{Agent: CodingAgentId(part.Agent), Totals: codingTotals(&part.Totals)}
+			}),
+			ByProject: mapAll(overview.ByProject, func(part *answers.Part) CodingProjectPart {
+				return CodingProjectPart{Repository: codingRepository(part.Repository), Totals: codingTotals(&part.Totals)}
+			}),
+			ByModel: mapAll(overview.ByModel, func(part *answers.Part) CodingModelPart {
+				return CodingModelPart{Model: part.Model, FirstSeenAt: part.FirstSeen, Totals: codingTotals(&part.Totals)}
+			}),
+			ByDay: mapAll(overview.ByDay, func(part *answers.Part) CodingDayPart {
+				return CodingDayPart{Day: openapi_types.Date{Time: part.Day}, Totals: codingTotals(&part.Totals)}
+			}),
+		},
+		Weeks: mapAll(overview.Weeks, func(week *answers.Week) CodingWeek {
+			return CodingWeek{From: week.From, To: week.To, Sessions: week.Sessions, WithProblems: week.WithProblems}
+		}),
+		Claims: mapAll(overview.Claims, codingClaim), ClaimTotal: overview.ClaimTotal,
+		NotCovered: append([]string{}, overview.NotCovered...), ReadUpTo: present(overview.ReadUpTo),
+	}
+	mapped.Wrong.Sessions = overview.Total.WithProblems
+	mapped.Wrong.Kinds = mapAll(overview.Problems, func(problem *answers.ProblemCount) CodingProblemCount {
+		return CodingProblemCount{Kind: CodingFactKind(problem.Kind), Sessions: problem.Sessions, Times: problem.Times}
+	})
+	mapped.Spent.Tokens, mapped.Spent.SessionsWithoutTokens = codingTokens(overview.Total.Tokens), overview.WithoutTokens
+	if overview.Previous != nil {
+		past := overview.Previous
+		previous := codingTotals(&past.Totals)
+		mapped.Previous = &CodingPreviousTotals{
+			From: past.From, To: past.To,
+			Sessions: previous.Sessions, WithProblems: previous.WithProblems, ActiveMs: previous.ActiveMs, Tokens: previous.Tokens,
+		}
+	}
+	return mapped
+}
+
+func codingTotals(totals *answers.Totals) CodingTotals {
+	return CodingTotals{
+		Sessions: totals.Sessions, WithProblems: totals.WithProblems, ActiveMs: totals.Active.Milliseconds(),
+		Tokens: codingTokens(totals.Tokens),
+	}
+}
+
+func codingClaim(claim *answers.Claim) CodingClaim {
+	mapped := CodingClaim{
+		Id: claim.ID, Kind: CodingClaimKind(claim.Kind), Says: homePaths(claim.Says), Agent: CodingAgentId(claim.Agent),
+		Scope: CodingClaimScopeSetup, Times: claim.Times, Sessions: claim.Sessions, OfSessions: claim.OfSessions,
+		FirstSeenAt: claim.FirstSeen, LastSeenAt: claim.LastSeen, StillTrue: CodingClaimStillTrue(claim.StillTrue),
+		Proof: mapAll(claim.Proof, func(proof *coding.Proof) CodingProof {
+			return CodingProof{SessionId: proof.Step.SessionID, Step: codingCaseStep(&proof.Step), At: proof.At}
+		}),
+		Next: homePaths(claim.Next), Change: present(homePaths(claim.Change)), Where: present(claim.Where), FindingId: present(claim.FindingID),
+		Extension: codingClaimExtension(claim.Extension),
+	}
+	if len(claim.SameChange) > 0 {
+		same := mapAll(claim.SameChange, func(other *answers.Claim) CodingSameChange {
+			return CodingSameChange{
+				Id: other.ID, About: homePaths(other.About()), FindingId: present(other.FindingID), Extension: codingClaimExtension(other.Extension),
+			}
+		})
+		mapped.SameChange = &same
+	}
+	if !claim.Setup {
+		repository := codingRepository(claim.Repository)
+		mapped.Scope, mapped.Repository = CodingClaimScopeProject, &repository
+	}
+	return mapped
+}
+
+func codingClaimExtension(extension *answers.Extension) *CodingClaimExtension {
+	if extension == nil {
+		return nil
+	}
+	return &CodingClaimExtension{Kind: CodingClaimExtensionKind(extension.Kind), Name: extension.Name}
+}
+
+func codingClaimCase(c *coding.Case) CodingClaimCase {
+	return CodingClaimCase{
+		SessionId: c.Step.SessionID, Step: codingCaseStep(&c.Step), SessionTitle: present(c.SessionTitle), At: c.At,
+		Command: present(homePaths(c.Command)), Evidence: present(homePaths(c.Evidence)),
+	}
+}
+
+// codingCaseStep returns nil for a case that is a whole session.
+func codingCaseStep(step *coding.StepRef) *CodingStepRef {
+	if step.ID == "" {
+		return nil
+	}
+	return codingStepRef(step)
+}

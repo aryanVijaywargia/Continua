@@ -107,16 +107,36 @@ JOIN messages ON messages.id = steps.message
 WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_verdict = 'failed' AND steps.mark = 'ok';
 
 -- name: RequestTotals :one
--- The prompts of the main file that count in the session, and the time from each to the end
--- of its last step.
+-- The prompts of the main file that count in the session.
 SELECT count(*) AS requests,
        CAST(coalesce(min(requests.started_at), 0) AS INTEGER) AS first_at,
-       CAST(coalesce(max(requests.ended_at), 0) AS INTEGER) AS last_at,
-       CAST(coalesce(sum(requests.ended_at - requests.started_at), 0) AS INTEGER) AS length_us
+       CAST(coalesce(max(requests.ended_at), 0) AS INTEGER) AS last_at
 FROM sources
 JOIN requests ON requests.source = sources.id
 JOIN messages ON messages.id = requests.message
 WHERE sources.session = ? AND sources.subagent_id = '' AND messages.counted_in IS NULL;
+
+-- name: ListSessionRequestTimes :many
+-- As ListRequestSpans, for one session and with the inherited requests.
+SELECT requests.number, requests.started_at, requests.ended_at, messages.counted_in IS NOT NULL AS inherited
+FROM sources
+JOIN requests ON requests.source = sources.id
+JOIN messages ON messages.id = requests.message
+WHERE sources.session = ? AND sources.subagent_id = ''
+ORDER BY requests.started_at;
+
+-- name: ListSessionStepTimes :many
+-- As SumActivity, for one session and with the inherited steps.
+SELECT messages.counted_in IS NOT NULL AS inherited, CAST(min(steps.started_at) AS INTEGER) AS started_at,
+       CAST(max(min(steps.started_at + CAST(sqlc.arg(longest_us) AS INTEGER),
+           CASE WHEN steps.mark IN ('denied', 'hook_blocked') OR steps.name IN ('AskUserQuestion', 'ExitPlanMode', 'request_user_input')
+                THEN steps.started_at ELSE coalesce(steps.ended_at, steps.started_at) END)) AS INTEGER) AS ended_at
+FROM sources
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = sqlc.arg(session)
+GROUP BY inherited, steps.started_at / 60000000
+ORDER BY started_at;
 
 -- name: ContinuedFrom :one
 SELECT owner.session FROM messages
