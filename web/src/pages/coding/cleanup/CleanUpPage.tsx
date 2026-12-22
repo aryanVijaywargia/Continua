@@ -4,16 +4,19 @@ import { DateTime } from '../../../components/ui/DateTime';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import {
   Action,
-  Chip,
+  Card,
+  CardHead,
   LoadError,
   PAGE,
   PageTitle,
   QUIET_ACTION,
-  SectionTitle,
   Sentence,
-  WaitingRows,
+  STACK,
+  TEXT_LINK,
+  Waiting,
 } from '../kit';
 import { useChangeCodingSetup, useCodingCleanUp } from '../queries';
+import { WHOLE_SETUP } from '../suggestions/useSuggestions';
 import { useAllTime } from '../view';
 import { AGENT_NAMES, plural, serverName } from '../words';
 
@@ -82,7 +85,7 @@ export function CleanUpPage() {
   const kept = data?.done.filter(({ state }) => state === 'kept') ?? [];
 
   return (
-    <div className={PAGE}>
+    <div className={`${PAGE} ${STACK}`}>
       <PageTitle lead="Skills, MCP servers and rules that your agents do not need. Switching one off changes a setting of your agent, or takes a rule out of its file. Nothing is deleted, and you can bring back each one below.">
         Clean up
       </PageTitle>
@@ -94,28 +97,31 @@ export function CleanUpPage() {
             onRetry={() => void cleanUp.refetch()}
           />
         ) : (
-          <WaitingRows rows={4} />
+          <Waiting className="h-[360px]" />
         )
       ) : (
         <>
           {data.reading ? (
-            <p role="status" className="mt-7 max-w-[72ch] leading-[1.5] text-fg-2">
-              Continua is still reading your sessions. What no session used shows up here after
-              that.
-            </p>
+            <Card label="To switch off">
+              <p role="status" className="m-0 text-fg-2">
+                Continua is still reading your sessions. What no session used shows up here after
+                that.
+              </p>
+            </Card>
           ) : items.length === 0 ? (
-            <p className="mt-7 max-w-[72ch] leading-[1.5] text-fg-2">
-              Nothing has to go right now. Something shows up here when no session used it for some
-              weeks, when it is there two times, or when it does not work any more.
-            </p>
+            <Card label="To switch off">
+              <p className="m-0 text-fg-2">
+                Nothing has to go right now. Something shows up here when no session used it for
+                some weeks, when it is there two times, or when it does not work any more.
+              </p>
+            </Card>
           ) : null}
           {GROUPS.map(({ lead, reason, title }) => {
             const group = canGo.filter((item) => item.reason === reason);
             return group.length > 0 ? (
-              <section key={reason} aria-labelledby={reason} className="mt-8">
-                <SectionTitle id={reason}>{title}</SectionTitle>
-                <p className="m-0 mt-1 max-w-[72ch] text-[13px] leading-[1.5] text-fg-2">{lead}</p>
-                <ul className="m-0 mt-2.5 list-none border-t border-line-strong p-0">
+              <Card key={reason} labelledBy={reason}>
+                <CardHead id={reason} title={title} note={lead} />
+                <ul className="m-0 list-none p-0">
                   {group.map((item) => (
                     <Row
                       key={item.id}
@@ -127,11 +133,11 @@ export function CleanUpPage() {
                     />
                   ))}
                 </ul>
-              </section>
+              </Card>
             ) : null;
           })}
           {canGo.length > 0 ? (
-            <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line bg-ground py-3">
+            <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line bg-ground py-3">
               <Action
                 main
                 busy={change.isPending}
@@ -140,7 +146,7 @@ export function CleanUpPage() {
               >
                 {ticked.length > 0 ? `Switch off ${ticked.length}` : 'Switch off'}
               </Action>
-              <span className="min-w-0 flex-1 text-[13px] leading-[1.45] text-fg-2">
+              <span className="min-w-0 flex-1 text-xs text-fg-3">
                 {ticked.length === 0
                   ? 'Tick what you no longer need.'
                   : 'It counts for new sessions. Those that are open now keep what they have.'}
@@ -148,7 +154,7 @@ export function CleanUpPage() {
             </div>
           ) : null}
           {change.isError ? (
-            <p role="alert" className="m-0 mt-2 text-[13px] text-err">
+            <p role="alert" className="m-0 text-err">
               {change.error.message}
             </p>
           ) : null}
@@ -187,16 +193,14 @@ export function CleanUpPage() {
   );
 }
 
+/** A row of a card. */
+const ROW = 'flex items-start gap-3 border-t border-line py-2.5 first:border-t-0';
+
+/** What it is, for which projects it is there, and whose setup it is in. */
 function Where({ item: { agent, kind, repository } }: { item: CodingSetupItem }) {
   return (
-    <span className="mt-1 flex flex-wrap gap-1.5">
-      <Chip>{KINDS[kind]}</Chip>
-      {repository ? (
-        <Chip>Only {repository.name}</Chip>
-      ) : (
-        <Chip tone="accent">Your whole setup</Chip>
-      )}
-      <Chip>{AGENT_NAMES[agent]}</Chip>
+    <span className="block text-xs text-fg-3">
+      {KINDS[kind]} · <span>{repository?.name ?? WHOLE_SETUP}</span> · {AGENT_NAMES[agent]}
     </span>
   );
 }
@@ -216,24 +220,24 @@ function Row({
 }) {
   const name = nameOf(item);
   return (
-    <li className="flex items-start gap-3 border-b border-line py-3.5">
+    <li className={ROW}>
       <input
         type="checkbox"
         id={item.id}
         checked={isTicked}
         onChange={({ target }) => onTick(target.checked)}
-        className="mt-1 h-[18px] w-[18px] shrink-0 accent-[var(--accent)]"
+        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)] max-md:h-5 max-md:w-5"
       />
       <div className="min-w-0 flex-1">
-        <label htmlFor={item.id} className="block break-words font-bold leading-[1.4]">
+        <label htmlFor={item.id} className="block font-medium [overflow-wrap:anywhere]">
           <Sentence>{name}</Sentence>
         </label>
         <Where item={item} />
-        <p className="m-0 mt-1.5 max-w-[72ch] break-words leading-[1.5] text-fg-2">
+        <p className="m-0 mt-1 max-w-[90ch] break-words leading-[1.5] text-fg-2">
           <Sentence>{item.says}</Sentence>
         </p>
-        <details className="mt-1 max-w-[72ch] text-[13px] leading-[1.5]">
-          <summary className="w-fit cursor-pointer font-semibold text-accent max-md:py-1.5">
+        <details className="mt-1 max-w-[90ch] text-xs leading-[1.5]">
+          <summary className={`w-fit cursor-pointer ${TEXT_LINK} max-md:py-1.5`}>
             What Continua changes
           </summary>
           <p className="m-0 mt-1 break-words text-fg-2">
@@ -245,7 +249,7 @@ function Row({
         type="button"
         aria-label={`Keep ${name}`}
         aria-disabled={busy || undefined}
-        className={`-mt-1.5 ${QUIET_ACTION}`}
+        className={`-my-1 ${QUIET_ACTION}`}
         onClick={() => {
           if (!busy) onKeep();
         }}
@@ -273,14 +277,14 @@ function ByHand({
   }
   if (items.length === 0) return null;
   return (
-    <section aria-labelledby="by-hand" className="mt-9">
-      <SectionTitle id="by-hand">Only you can switch these off</SectionTitle>
-      <ul className="m-0 mt-2.5 list-none border-t border-line-strong p-0">
+    <Card labelledBy="by-hand">
+      <CardHead id="by-hand" title="Only you can switch these off" />
+      <ul className="m-0 list-none p-0">
         {[...ways].map(([way, group]) => (
-          <li key={way} className="flex items-start gap-3 border-b border-line py-3">
+          <li key={way} className={ROW}>
             <div className="min-w-0 flex-1 leading-[1.5]">
               <Sentence>{way}</Sentence>
-              <span className="mt-0.5 block font-mono text-[12.5px] text-fg-2 [overflow-wrap:anywhere]">
+              <span className="mt-0.5 block font-mono text-xs text-fg-2 [overflow-wrap:anywhere]">
                 {group.map(nameOf).sort().join(', ')}
               </span>
             </div>
@@ -288,7 +292,7 @@ function ByHand({
               type="button"
               aria-label={`Keep ${plural(group.length, 'thing')}: ${way}`}
               aria-disabled={busy || undefined}
-              className={`-mt-1.5 ${QUIET_ACTION}`}
+              className={`-my-1 ${QUIET_ACTION}`}
               onClick={() => {
                 if (!busy) onKeep(group.map(({ id }) => id));
               }}
@@ -298,7 +302,7 @@ function ByHand({
           </li>
         ))}
       </ul>
-    </section>
+    </Card>
   );
 }
 
@@ -316,20 +320,20 @@ function DoneList({
   title: string;
 }) {
   return items.length > 0 ? (
-    <section aria-label={title} className="mt-9">
-      <SectionTitle>{title}</SectionTitle>
-      <ul className="m-0 mt-2.5 list-none border-t border-line-strong p-0">
+    <Card label={title}>
+      <CardHead title={title} />
+      <ul className="m-0 list-none p-0">
         {items.map((item) => (
-          <li key={item.id} className="flex items-start gap-3 border-b border-line py-3">
+          <li key={item.id} className={ROW}>
             <div className="min-w-0 flex-1 leading-[1.5]">
-              <span className="block break-words font-semibold">
+              <span className="block font-medium [overflow-wrap:anywhere]">
                 <Sentence>{nameOf(item)}</Sentence>
               </span>
-              <span className="block break-words text-[13px] text-fg-2">
+              <span className="block break-words text-fg-2">
                 <Sentence>{item.says}</Sentence>
               </span>
-              <span className="block text-[13px] text-fg-3">
-                {KINDS[item.kind]}, {item.repository?.name ?? 'your whole setup'},{' '}
+              <span className="block text-xs text-fg-3">
+                {KINDS[item.kind]} · {item.repository?.name ?? WHOLE_SETUP} ·{' '}
                 <DateTime relative value={item.at} />
               </span>
             </div>
@@ -337,7 +341,7 @@ function DoneList({
               type="button"
               aria-label={`${action}: ${nameOf(item)}`}
               aria-disabled={busy || undefined}
-              className={`-mt-1.5 ${QUIET_ACTION}`}
+              className={`-my-1 ${QUIET_ACTION}`}
               onClick={() => {
                 if (!busy) onUndo(item.id);
               }}
@@ -347,7 +351,7 @@ function DoneList({
           </li>
         ))}
       </ul>
-    </section>
+    </Card>
   ) : null;
 }
 
@@ -382,14 +386,14 @@ function Result({
       ref={box}
       tabIndex={-1}
       role="status"
-      className="sticky bottom-4 z-20 mt-6 w-fit max-w-full rounded-[10px] bg-tip px-4 py-2.5 text-tip-on shadow-lg focus-visible:!outline-none"
+      className="sticky bottom-4 z-20 w-fit max-w-full rounded-[8px] border border-line-strong bg-tip px-3.5 py-2 text-tip-on shadow-lg focus-visible:!outline-none"
     >
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-semibold">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-medium">
         <span>{worked.length > 0 ? RESULTS[action](worked.length) : 'Nothing is changed.'}</span>
         {changes.length > 0 ? (
           <button
             type="button"
-            className="underline max-md:min-h-[40px]"
+            className="underline underline-offset-[3px] max-md:min-h-[40px]"
             onClick={() => {
               if (!busy) onUndo(changes);
             }}
@@ -397,12 +401,16 @@ function Result({
             Undo
           </button>
         ) : null}
-        <button type="button" className="underline max-md:min-h-[40px]" onClick={onClose}>
+        <button
+          type="button"
+          className="underline underline-offset-[3px] max-md:min-h-[40px]"
+          onClick={onClose}
+        >
           Close
         </button>
       </div>
       {failed.length > 0 ? (
-        <ul className="m-0 mt-1.5 list-none space-y-1 p-0 text-[13px] leading-[1.45]">
+        <ul className="m-0 mt-1.5 list-none space-y-1 p-0 leading-[1.45]">
           {failed.map(({ id, name, problem }) => (
             <li key={id} className="whitespace-pre-line break-words">
               {name ? `${name}: ` : ''}

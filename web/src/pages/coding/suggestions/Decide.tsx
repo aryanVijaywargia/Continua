@@ -29,7 +29,7 @@ export function Decide({
   const save = (decision: Pick<CodingDecisionRequest, 'reason' | 'state'>) =>
     decide.mutate({ ...decision, ids }, { onSuccess: () => onSaved({ ...decision, ids }) });
   return (
-    <div className="mt-5">
+    <div className="mt-4">
       {asking ? (
         <div className="max-w-[480px]">
           <ReasonForm
@@ -58,7 +58,7 @@ export function Decide({
         </div>
       )}
       {decide.isError ? (
-        <p role="alert" className="m-0 mt-2 text-[13px] text-err">
+        <p role="alert" className="m-0 mt-2 text-err">
           {decide.error.message}
         </p>
       ) : null}

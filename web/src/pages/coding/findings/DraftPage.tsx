@@ -7,23 +7,32 @@ import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { downloadTextFile } from '../../../utils/downloadText';
 import {
   BackLink,
+  Card,
+  CardHead,
+  DUO,
+  HERO,
+  InBar,
   LoadError,
   MAIN_ACTION,
   PAGE,
-  PageTitle,
+  QUIET_ACTION,
   SECOND_ACTION,
-  SectionTitle,
+  TEXT_LINK,
   Waiting,
 } from '../kit';
 import { NotHere } from '../NotHere';
 import { useCodingDraft, useCodingFinding, useDraftEdit } from '../queries';
 import { FILL_IN, folderScript, improvePrompt, skillFolder } from './draftText';
+import { BESIDE, ROOMY } from './look';
 import { AGENT_NAMES, draftPath, findingPath, findingTitle, PATHS } from '../words';
 
 const TITLES: Record<CodingDraftKind, string> = {
   skill: 'Create a skill',
   eval: 'Create an eval',
 };
+
+/** One more thing to do, below a line. */
+const PART = 'mt-4 border-t border-line pt-3.5';
 
 /** A skill or an eval that Continua wrote from a finding, for the user to change and copy. */
 export function DraftPage({ kind }: { kind: CodingDraftKind }) {
@@ -66,7 +75,10 @@ export function DraftPage({ kind }: { kind: CodingDraftKind }) {
           }}
         />
       ) : (
-        <Waiting className="h-[320px]" />
+        <div className={DUO}>
+          <Waiting className="h-[560px]" />
+          <Waiting className="h-[320px]" />
+        </div>
       )}
     </div>
   );
@@ -90,6 +102,7 @@ function DraftContent({
   const [open, setOpen] = useState(0);
   const file = files[open];
   const first = draft.files[open];
+  const fileName = file.path.split('/').at(-1)!;
   const folder = kind === 'skill' ? skillFolder(draft.folder, file.text) : draft.folder;
   const gaps = files.filter(({ text }) => text.includes(FILL_IN)).map(({ path }) => path);
   const setText = (text: string) => {
@@ -100,29 +113,32 @@ function DraftContent({
 
   return (
     <div className={PAGE}>
-      <BackLink to={findingPath(finding.id)}>{findingTitle(finding)}</BackLink>
-      <div className="mt-5">
-        <PageTitle lead="A draft from your sessions, not tested. Read it and change what you like.">
-          {TITLES[kind]}
-        </PageTitle>
-      </div>
-      <div className="mt-6 grid gap-x-12 gap-y-9 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
-        <div className="min-w-0">
+      <InBar>
+        <BackLink to={findingPath(finding.id)}>
+          <span className="max-w-[min(48ch,70vw)] truncate">{findingTitle(finding)}</span>
+        </BackLink>
+      </InBar>
+      <div className={DUO}>
+        <Card className={ROOMY}>
+          <h1 className={HERO}>{TITLES[kind]}</h1>
+          <p className="m-0 mt-1 text-fg-2">
+            A draft from your sessions, not tested. Read it and change what you like.
+          </p>
           {error ? (
-            <p role="alert" className="m-0 mb-3 text-[13px] text-err">
+            <p role="alert" className="m-0 mt-3 text-err">
               {error}
             </p>
           ) : null}
           {files.length > 1 ? (
-            <div role="group" aria-label="Files" className="mb-3 flex flex-wrap gap-1.5">
+            <div role="group" aria-label="Files" className="mt-4 flex flex-wrap gap-1">
               {files.map(({ path }, index) => (
                 <button
                   key={path}
                   type="button"
                   aria-pressed={index === open}
                   onClick={() => setOpen(index)}
-                  className={`h-7 rounded-[3px] px-2 font-mono text-xs ${
-                    index === open ? 'bg-sel text-sel-fg' : 'text-fg-2 hover:bg-hover hover:text-fg'
+                  className={`min-h-[28px] rounded-[6px] px-2 font-mono text-xs max-md:min-h-[40px] ${
+                    index === open ? 'bg-sel text-fg' : 'text-fg-2 hover:bg-hover hover:text-fg'
                   }`}
                 >
                   {path}
@@ -130,14 +146,14 @@ function DraftContent({
               ))}
             </div>
           ) : null}
-          <div className="flex items-baseline justify-between gap-4 pb-1.5">
-            <label htmlFor={id} className="min-w-0 break-all font-mono text-xs text-fg-2">
+          <div className="mt-3 flex min-h-[28px] items-center justify-between gap-4 pb-1">
+            <label htmlFor={id} className="min-w-0 break-all font-mono text-xs text-fg-3">
               {folder}/{file.path}
             </label>
             {file.text === first.text ? null : (
               <button
                 type="button"
-                className="shrink-0 text-xs text-accent hover:underline"
+                className={`-mr-2 shrink-0 ${QUIET_ACTION}`}
                 onClick={() => setText(first.text)}
               >
                 Undo my changes
@@ -150,50 +166,53 @@ function DraftContent({
             spellCheck={false}
             rows={Math.min(30, Math.max(12, first.text.split('\n').length + 1))}
             onChange={(event) => setText(event.target.value)}
-            className="block w-full resize-y rounded-[7px] border border-line-strong bg-soft px-4 py-3.5 font-mono text-[13px] leading-[21px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="block w-full resize-y rounded-[8px] border border-line-strong bg-code px-3 py-2.5 font-mono text-xs leading-[1.7] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
-        </div>
-        <section
-          aria-labelledby={`${id}-use`}
-          className="self-start rounded-[10px] border border-line-strong px-5 pb-5 pt-4 lg:sticky lg:top-[calc(var(--top)+20px)]"
-        >
-          <SectionTitle id={`${id}-use`}>
-            {kind === 'skill' ? 'Put it in your repository' : 'Put the folder in your repository'}
-          </SectionTitle>
+        </Card>
+        <Card labelledBy={`${id}-use`} className={`${ROOMY} ${BESIDE}`}>
+          <CardHead
+            id={`${id}-use`}
+            title={
+              kind === 'skill' ? 'Put it in your repository' : 'Put the folder in your repository'
+            }
+          />
           {gaps.length > 0 ? (
-            <p className="m-0 mt-2 text-[13px] leading-5 text-warn">
+            <p className="m-0 mb-2 text-warn">
               Look for “{FILL_IN}” in {gaps.join(' and ')}. Your sessions do not say what goes
               there.
             </p>
           ) : null}
-          <p className="m-0 mt-2 text-[13px] leading-5 text-fg-2">
+          <p className="m-0 text-fg-2 [overflow-wrap:anywhere]">
             {kind === 'skill'
               ? `Save it as ${folder}/${file.path} in ${finding.repository.name}.`
               : `Paste the copied text into a terminal in ${finding.repository.name}. It makes the folder with its ${files.length} files.`}
           </p>
-          <CopyButton
-            bare
-            getValue={() => (kind === 'skill' ? file.text : folderScript(folder, files))}
-            idleLabel={kind === 'skill' ? 'Copy the skill' : 'Copy the folder'}
-            successLabel="Copied"
-            errorLabel="Could not copy"
-            className={`mt-3 min-w-[150px] ${MAIN_ACTION}`}
-          />
-          <button
-            type="button"
-            className="ml-4 text-[13px] text-accent hover:underline"
-            onClick={() => downloadTextFile(file.path.split('/').at(-1)!, file.text)}
-          >
-            Download {file.path.split('/').at(-1)}
-          </button>
-          <p className="m-0 mt-2 text-xs leading-[18px] text-fg-3">
+          <div className="mt-3 flex flex-wrap gap-2">
+            <CopyButton
+              bare
+              getValue={() => (kind === 'skill' ? file.text : folderScript(folder, files))}
+              idleLabel={kind === 'skill' ? 'Copy the skill' : 'Copy the folder'}
+              successLabel="Copied"
+              errorLabel="Could not copy"
+              className={`min-w-[120px] ${MAIN_ACTION}`}
+            />
+            <button
+              type="button"
+              className={SECOND_ACTION}
+              onClick={() => downloadTextFile(fileName, file.text)}
+            >
+              Download {fileName}
+            </button>
+          </div>
+          <p className="m-0 mt-3 text-xs leading-[1.5] text-fg-3">
             {kind === 'skill'
               ? 'Continua does not change your files.'
-              : 'Continua does not change your files and does not run evals. Harbor and the tools that read its task folders can run this one.'}
+              : 'Continua does not change your files and does not run evals. Harbor and the tools that read its task folders can run this one.'}{' '}
+            Names, paths and your own words can be in the draft. Read it before you share it.
           </p>
 
-          <div className="mt-5 border-t border-line pt-4">
-            <p className="m-0 text-[13px] leading-5 text-fg-2">
+          <div className={PART}>
+            <p className="m-0 text-fg-2">
               This is a template with facts from your sessions. {AGENT_NAMES[finding.agent]} knows
               the repository and can make it better.
             </p>
@@ -203,22 +222,19 @@ function DraftContent({
               idleLabel="Copy a request to improve it"
               successLabel="Copied"
               errorLabel="Could not copy"
-              className={`mt-3 min-w-[240px] ${SECOND_ACTION}`}
+              className={`mt-3 min-w-[196px] ${SECOND_ACTION}`}
             />
           </div>
-          <p className="m-0 mt-4 text-xs leading-[18px] text-fg-3">
-            Names, paths and your own words can be in the draft. Read it before you share it.
-          </p>
           {kind === 'skill' && finding.drafts.includes('eval') ? (
-            <p className="m-0 mt-5 border-t border-line pt-4 text-[13px] leading-5 text-fg-2">
+            <p className={`mb-0 text-fg-2 ${PART}`}>
               Not sure that the skill helps?{' '}
-              <Link to={draftPath(finding.id, 'eval')} className="text-accent hover:underline">
+              <Link to={draftPath(finding.id, 'eval')} className={TEXT_LINK}>
                 Create an eval
               </Link>{' '}
               to test the agent with and without it.
             </p>
           ) : null}
-        </section>
+        </Card>
       </div>
     </div>
   );

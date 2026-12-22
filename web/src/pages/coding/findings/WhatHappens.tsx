@@ -2,9 +2,10 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingFinding, CodingFindingCase, CodingReviewRequest } from '../../../api/coding';
 import { formatDateTime } from '../../../utils/format';
-import { Action, QUIET_ACTION, SECOND_ACTION, SectionTitle } from '../kit';
+import { Action, Code, QUIET_ACTION, SECOND_ACTION, SectionTitle, TEXT_LINK } from '../kit';
 import { FailedRuns, FailedRunsLegend } from '../parts';
 import { useReviewCodingFinding } from '../queries';
+import { Block } from '../suggestions/parts';
 import { plural, sessionPath } from '../words';
 import { ReasonForm } from './ReasonForm';
 
@@ -17,7 +18,7 @@ export function WhatHappens({
   finding: CodingFinding;
 }) {
   return (
-    <section aria-labelledby="what-happens">
+    <section aria-labelledby="what-happens" className="mt-5">
       <SectionTitle id="what-happens">
         {finding.kind === 'not_seen_again' ? 'What happened' : 'What happens'}
       </SectionTitle>
@@ -30,7 +31,7 @@ export function WhatHappens({
   );
 }
 
-const TEXT = 'm-0 mt-2 max-w-[62ch] text-[14px] leading-[22px] text-fg';
+const TEXT = 'm-0 mt-1.5 max-w-[76ch] leading-[1.5]';
 
 function UnmarkedFailures({
   cases,
@@ -54,8 +55,7 @@ function UnmarkedFailures({
               ? 'all of them'
               : `${failures.feeds_pipe} of the ${failures.unmarked}`}
             , the check writes into a pipe. The shell then returns the result of the last command in
-            the pipe, not the result of{' '}
-            <span className="font-mono text-[13px]">{failures.check}</span>.
+            the pipe, not the result of <Code>{failures.check}</Code>.
           </>
         ) : null}
       </p>
@@ -72,19 +72,19 @@ function UnmarkedFailures({
 
 function Example({ command, evidence }: { command: string; evidence?: string }) {
   return (
-    <figure className="m-0 mt-5 rounded-[7px] border border-line bg-soft px-3.5 py-3 font-mono text-xs leading-[19px]">
-      <Command>{command}</Command>
-      <div className="break-words text-err">{evidence}</div>
-      <figcaption className="mt-2 font-sans text-xs text-fg-2">
-        From one of your sessions.
-      </figcaption>
+    <figure className="m-0 mt-4">
+      <figcaption className="mb-1.5 text-xs text-fg-3">From one of your sessions</figcaption>
+      <Block>
+        <Command>{command}</Command>
+        <div className="text-err">{evidence}</div>
+      </Block>
     </figure>
   );
 }
 
 function Command({ children }: { children: string }) {
   return (
-    <div className="break-words text-fg">
+    <div>
       <span className="select-none text-fg-3">$ </span>
       {children}
     </div>
@@ -109,16 +109,16 @@ function WorkedInstead({
         the next {within} commands. The next session does not know this and can start with the same
         error.
       </p>
-      <div className="mt-4 grid gap-3 font-mono text-xs leading-[19px] md:grid-cols-2">
-        <div className="rounded-[7px] border border-line bg-soft px-3.5 py-3">
-          <div className="mb-1.5 font-sans font-medium text-err">Failed</div>
+      <div className="mt-4 grid gap-3 md:grid-cols-2">
+        <Block>
+          <div className="font-sans font-medium text-err">Failed</div>
           <Command>{failed_command}</Command>
-          {evidence ? <div className="mt-1 break-words text-err">{evidence}</div> : null}
-        </div>
-        <div className="rounded-[7px] border border-line bg-soft px-3.5 py-3">
-          <div className="mb-1.5 font-sans font-medium text-ok">Worked soon after it</div>
+          {evidence ? <div className="text-err">{evidence}</div> : null}
+        </Block>
+        <Block>
+          <div className="font-sans font-medium text-ok">Worked soon after it</div>
           <Command>{worked_command}</Command>
-        </div>
+        </Block>
       </div>
     </>
   );
@@ -129,8 +129,8 @@ function Repeated({ commands, request, times }: NonNullable<CodingFinding['repea
     return (
       <>
         <p className={TEXT}>You typed this request {plural(times, 'time')}.</p>
-        <blockquote className="m-0 mt-4 border-l-[3px] border-line-strong pl-3 text-[14px] leading-[22px] text-fg">
-          {request}
+        <blockquote className="m-0 mt-3">
+          <Block>{request}</Block>
         </blockquote>
       </>
     );
@@ -141,13 +141,15 @@ function Repeated({ commands, request, times }: NonNullable<CodingFinding['repea
         The agents ran {commands.length === 1 ? 'this command' : 'these commands in this order'}{' '}
         {plural(times, 'time')}.
       </p>
-      <ol className="m-0 mt-4 list-none rounded-[7px] border border-line bg-soft px-3.5 py-3 font-mono text-xs leading-[22px]">
-        {commands.map((command) => (
-          <li key={command}>
-            <Command>{command}</Command>
-          </li>
-        ))}
-      </ol>
+      <Block className="mt-3">
+        <ol className="m-0 list-none p-0">
+          {commands.map((command) => (
+            <li key={command}>
+              <Command>{command}</Command>
+            </li>
+          ))}
+        </ol>
+      </Block>
     </>
   );
 }
@@ -160,8 +162,7 @@ function NotSeenAgain({
   return (
     <>
       <p className={TEXT}>
-        Not seen in the last {plural(sessions_since, 'session')} that used{' '}
-        <span className="font-mono text-[13px]">{command}</span>.
+        Not seen in the last {plural(sessions_since, 'session')} that used <Code>{command}</Code>.
       </p>
       <ol className="m-0 mt-4 flex list-none flex-wrap gap-1 p-0">
         {sessions.map(({ at, failed, session_id }) => (
@@ -169,7 +170,7 @@ function NotSeenAgain({
             <Link
               to={sessionPath(session_id)}
               aria-label={`Session of ${formatDateTime(at)}, ${failed > 0 ? 'failed' : 'did not fail'}`}
-              className={`block h-9 w-7 hover:opacity-70 ${failed > 0 ? 'bg-err' : 'border border-line-strong'}`}
+              className={`block h-9 w-7 rounded-[3px] hover:opacity-70 max-md:h-10 ${failed > 0 ? 'bg-err' : 'border border-line-strong'}`}
             />
           </li>
         ))}
@@ -201,17 +202,13 @@ function Review({ finding: { id, review } }: { finding: CodingFinding }) {
     <div
       ref={reviewRef}
       tabIndex={-1}
-      className="mt-6 max-w-[62ch] text-[13px] text-fg-2 focus-visible:!outline-none"
+      className="mt-5 max-w-[62ch] text-fg-2 focus-visible:!outline-none"
     >
       {review && step === 'read' ? (
         <p role="status" className="m-0">
           You said that this is {review.verdict}
           {review.reason ? `: ${review.reason}` : ''}.{' '}
-          <button
-            type="button"
-            className="text-accent hover:underline"
-            onClick={() => go('choose')}
-          >
+          <button type="button" className={TEXT_LINK} onClick={() => go('choose')}>
             Change this
           </button>
         </p>

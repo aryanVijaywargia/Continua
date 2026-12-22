@@ -6,8 +6,8 @@
 @import '@fontsource/ibm-plex-sans-condensed/600.css';
 @import '@fontsource/ibm-plex-mono/400.css';
 @import '@fontsource/ibm-plex-mono/500.css';
-@import '@fontsource-variable/atkinson-hyperlegible-next/wght.css';
-@import '@fontsource-variable/atkinson-hyperlegible-mono/wght.css';
+@import '@fontsource-variable/geist/wght.css';
+@import '@fontsource-variable/geist-mono/wght.css';
 
 @tailwind base;
 @tailwind components;
@@ -93,77 +93,119 @@
   }
 
   /*
-   * The coding agents section has a look of its own: a white page with thin lines, and red
-   * only for problems. It sets the same tokens, so shared components follow it.
+   * The coding agents section has a look of its own: compact, with cards on a quiet ground, and
+   * red only for problems. It sets the same tokens, so shared components follow it. The series
+   * colors were checked for color blindness on the card, in both themes.
    */
   .logbook {
-    --font-sans: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+    --font-sans: 'Geist Variable', system-ui, sans-serif;
     --font-condensed: var(--font-sans);
-    --font-mono: 'Atkinson Hyperlegible Mono Variable', ui-monospace, monospace;
+    --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
 
-    --ground: #ffffff;
-    --rail: #f3f5f9;
+    --ground: #fafafb;
+    --rail: #f4f5f7;
     --panel: #ffffff;
     --raised: #ffffff;
-    --soft: #f6f8fb;
-    --code: #f6f8fb;
-    --line: #e3e7ee;
-    --line-strong: #cbd2de;
-    --fg: #111a2e;
-    --fg-2: #3d475c;
-    --fg-3: #5f6980;
-    --accent: #2143d6;
+    --soft: #f0f1f4;
+    --code: #f4f5f7;
+    --line: #e6e7ec;
+    --line-strong: #d0d3db;
+    --fg: #14161b;
+    --fg-2: #474b57;
+    --fg-3: #666b79;
+    --accent: #2f5fe0;
     --on-accent: #ffffff;
-    --accent-bg: #e8edff;
-    --ok: #0c6b35;
-    --good: #e4f5ea;
-    --err: #c7301b;
-    --alarm: #d8412b;
-    --err-bg: #fdece8;
-    --err-line: rgba(199, 48, 27, 0.35);
+    --accent-bg: #e9effd;
+    --ok: #187a4c;
+    --good: #e3f4ea;
+    --err: #c9371b;
+    --alarm: #d63f22;
+    --err-bg: #fcebe6;
+    --err-line: rgba(201, 55, 27, 0.35);
     --warn: #8a5300;
-    --warn-bg: #fff4da;
+    --warn-bg: #fdf2da;
     --warn-line: rgba(138, 83, 0, 0.3);
-    --hover: #eaeef5;
-    --sel: #e8edff;
-    --mark: #2143d6;
-    --bar: #cbd2de;
-    --block: #2a3550;
-    --tip: #111a2e;
-    --on-tip: #ffffff;
+    --hover: #f0f1f4;
+    --sel: #e6e8ed;
+    --mark: #2f5fe0;
+    --bar: #d5d8e0;
+    --block: #2f5fe0;
+    --tip: #ffffff;
+    --on-tip: #14161b;
+
+    /* The series of a chart, always in this order. The last one is for all the others. */
+    --series-1: #2f5fe0;
+    --series-2: #b87503;
+    --series-3: #0f8a72;
+    --series-4: #8a3fcf;
+    --series-rest: #9a9fad;
+    /* From no session to many, and from few problems to many. */
+    --heat-0: #eceef2;
+    --heat-1: #c9d7fb;
+    --heat-2: #95b1f5;
+    --heat-3: #5a83ea;
+    --heat-4: #2450c4;
+    --hurt-1: #f8cfc5;
+    --hurt-2: #f0a08e;
+    --hurt-3: #e06a50;
+    --hurt-4: #b92e14;
+    /* The parts of one whole. */
+    --part-1: #1d3f9e;
+    --part-2: #2f5fe0;
+    --part-3: #86a6f3;
+    --part-4: #c9d7fb;
   }
 
   html.dark .logbook {
-    --ground: #0f131b;
-    --rail: #0a0d13;
-    --panel: #0f131b;
-    --raised: #171c27;
-    --soft: #141922;
-    --code: #0a0d13;
-    --line: #242c3a;
-    --line-strong: #364154;
-    --fg: #e9edf5;
-    --fg-2: #b6bfce;
-    --fg-3: #8d97aa;
-    --accent: #93a9ff;
-    --on-accent: #0b1020;
-    --accent-bg: #1b2547;
-    --ok: #6bd493;
-    --good: #12301f;
-    --err: #ff8573;
-    --alarm: #f0553f;
-    --err-bg: #3a1a16;
-    --err-line: rgba(255, 133, 115, 0.35);
-    --warn: #f2bc55;
-    --warn-bg: #33270e;
-    --warn-line: rgba(242, 188, 85, 0.3);
-    --hover: #1a202c;
-    --sel: #1b2547;
-    --mark: #93a9ff;
-    --bar: #364154;
-    --block: #c5cedf;
-    --tip: #e9edf5;
-    --on-tip: #0f131b;
+    --ground: #0e0f12;
+    --rail: #0a0b0d;
+    --panel: #15161a;
+    --raised: #15161a;
+    --soft: #1c1e23;
+    --code: #0e0f12;
+    --line: #22242a;
+    --line-strong: #343740;
+    --fg: #eef0f4;
+    --fg-2: #b4b8c4;
+    --fg-3: #8b90a0;
+    --accent: #7c9ffa;
+    --on-accent: #0a0b0d;
+    --accent-bg: #1b2440;
+    --ok: #46b883;
+    --good: #132a20;
+    --err: #f2654a;
+    --alarm: #f2654a;
+    --err-bg: #331a15;
+    --err-line: rgba(242, 101, 74, 0.35);
+    --warn: #e3b052;
+    --warn-bg: #2e2410;
+    --warn-line: rgba(227, 176, 82, 0.3);
+    --hover: #1c1e23;
+    --sel: #24262d;
+    --mark: #7c9ffa;
+    --bar: #3a3e49;
+    --block: #5b86f7;
+    --tip: #0e0f12;
+    --on-tip: #eef0f4;
+
+    --series-1: #5b86f7;
+    --series-2: #c88c25;
+    --series-3: #2fa58c;
+    --series-4: #b06fe6;
+    --series-rest: #5d6272;
+    --heat-0: #1d1f25;
+    --heat-1: #253562;
+    --heat-2: #34509c;
+    --heat-3: #4a6fd4;
+    --heat-4: #7ea1ff;
+    --hurt-1: #6b3227;
+    --hurt-2: #a04431;
+    --hurt-3: #d4583f;
+    --hurt-4: #ff8a70;
+    --part-1: #34509c;
+    --part-2: #5b86f7;
+    --part-3: #a9c0ff;
+    --part-4: #e3eaff;
   }
 
   /*
@@ -442,13 +484,16 @@
     background: var(--ground);
     color: var(--fg);
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: 13px;
     line-height: 1.45;
     overflow-wrap: break-word;
+    scrollbar-color: color-mix(in srgb, var(--fg-3) 45%, transparent) transparent;
+    scrollbar-width: thin;
+    -webkit-font-smoothing: antialiased;
   }
   .logbook :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline-offset: 1px;
   }
   .console-theme
     :is(a, button, input, select, textarea, [tabindex]):focus-visible {

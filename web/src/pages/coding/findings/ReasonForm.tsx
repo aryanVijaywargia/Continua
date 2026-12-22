@@ -29,7 +29,7 @@ export function ReasonForm({
   };
   return (
     <form onSubmit={submit} noValidate>
-      <label htmlFor={id} className="block text-[13px] font-medium text-fg">
+      <label htmlFor={id} className="block font-medium text-fg">
         {label}
       </label>
       <textarea
@@ -44,7 +44,7 @@ export function ReasonForm({
           setReason(event.target.value);
           setMissing(false);
         }}
-        className="mt-1.5 w-full resize-y rounded-[7px] border border-line-strong bg-ground px-2.5 py-2 text-[13px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent aria-[invalid=true]:border-err"
+        className="mt-1.5 w-full resize-y rounded-[8px] border border-line-strong bg-ground px-2.5 py-2 text-[13px] text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent aria-[invalid=true]:border-err"
       />
       {missing ? (
         <p id={`${id}-missing`} role="alert" className="m-0 mt-1 text-xs text-err">

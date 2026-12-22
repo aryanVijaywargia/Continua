@@ -7,9 +7,22 @@ import { ThemeMenu } from '../../../components/ThemeMenu';
 import { PageErrorBoundary } from '../../../components/ui/PageErrorBoundary';
 import { useElementHeight } from '../../../hooks/useElementWidth';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { BarPlaceContext } from '../barPlace';
 import { ConsentPage } from '../ConsentPage';
-import { Code, LoadError, MAIN_ACTION, PAGE, PageTitle, Waiting } from '../kit';
+import {
+  Bar,
+  Card,
+  Code,
+  LoadError,
+  MAIN_ACTION,
+  PAGE,
+  PageTitle,
+  QUIET_ACTION,
+  STACK,
+  Waiting,
+} from '../kit';
 import { LIST_POLL_MS, useCodingFacets, useCodingStatus, useRefreshCoding } from '../queries';
+import { ONE_CARD_PAGE } from '../Row';
 import { CameFromContext, CodingViewContext, useCodingViewState, type CodingView } from '../view';
 import { PATHS, plural, whenInSentence } from '../words';
 import { SideMenu } from './SideMenu';
@@ -17,7 +30,10 @@ import { TopBar } from './TopBar';
 
 const WIDE = '(min-width: 920px)';
 const RAIL =
-  'border-line bg-rail px-3 py-3 min-[920px]:sticky min-[920px]:top-0 min-[920px]:flex min-[920px]:h-screen min-[920px]:w-[250px] min-[920px]:shrink-0 min-[920px]:flex-col min-[920px]:gap-[18px] min-[920px]:overflow-y-auto min-[920px]:pb-3.5 min-[920px]:pt-4 max-[919px]:border-b min-[920px]:border-r';
+  'border-line bg-rail px-2.5 py-3 min-[920px]:sticky min-[920px]:top-0 min-[920px]:flex min-[920px]:h-screen min-[920px]:w-[248px] min-[920px]:shrink-0 min-[920px]:flex-col min-[920px]:gap-3 min-[920px]:overflow-y-auto min-[920px]:[scroll-padding-bottom:150px] max-[919px]:border-b min-[920px]:border-r';
+const RAIL_HEAD = 'flex h-8 items-center gap-1 pl-2 max-[919px]:h-10';
+/** As high as the bar with one line, so that nothing moves when it comes. */
+const BAR = 'min-h-[53px] border-b border-line bg-ground';
 
 /**
  * The frame of the coding agents section: the side menu, the filters, and one page. Nothing is
@@ -47,10 +63,10 @@ export function CodingFrame() {
   if (!status && !statusQuery.isError) return <WaitingFrame />;
   return (
     <div className="logbook min-h-screen">
-      <header className="flex items-center gap-3 border-b border-line bg-rail px-4 py-3 md:px-8">
+      <header className="flex h-[53px] items-center gap-3 border-b border-line bg-rail px-3 md:px-6">
         <Brand />
         <span className="flex-1" />
-        <Link to="/traces" className="text-[13px] font-semibold text-fg-2 hover:text-fg">
+        <Link to="/traces" className={QUIET_ACTION}>
           Traces and engine
         </Link>
         <ThemeMenu />
@@ -58,20 +74,25 @@ export function CodingFrame() {
       <main>
         {status?.state === 'consent_needed' ? (
           <ConsentPage status={status} />
-        ) : status ? (
-          <div className={PAGE}>
-            <PageTitle lead={status.message}>
-              {status.state === 'failed' ? 'Coding agents could not open' : 'Not available here'}
-            </PageTitle>
-          </div>
         ) : (
-          <div className={PAGE}>
-            <LoadError
-              title="Could not load the coding agents."
-              error={statusQuery.error}
-              onRetry={() => void statusQuery.refetch()}
-              retrying={statusQuery.isFetching}
-            />
+          <div className={ONE_CARD_PAGE}>
+            {status ? (
+              <Card className="!p-4 md:!p-6">
+                <PageTitle>
+                  {status.state === 'failed'
+                    ? 'Coding agents could not open'
+                    : 'Not available here'}
+                </PageTitle>
+                <p className="m-0 mt-1.5 text-fg-2 [overflow-wrap:anywhere]">{status.message}</p>
+              </Card>
+            ) : (
+              <LoadError
+                title="Could not load the coding agents."
+                error={statusQuery.error}
+                onRetry={() => void statusQuery.refetch()}
+                retrying={statusQuery.isFetching}
+              />
+            )}
           </div>
         )}
       </main>
@@ -84,21 +105,26 @@ function WaitingFrame() {
   return (
     <div className="logbook min-h-screen min-[920px]:flex min-[920px]:items-start">
       <aside className={RAIL}>
-        <div className="flex items-center gap-1 pl-2">
+        <div className={RAIL_HEAD}>
           <Brand />
           <span className="flex-1" />
           <ThemeMenu />
         </div>
       </aside>
       <main aria-busy="true" className="min-w-0 flex-1">
-        <div className={PAGE}>
-          <Waiting className="h-9 max-w-[420px]" />
-          <Waiting className="mt-6 h-[240px]" />
+        <div className={BAR} />
+        <div className={`${PAGE} ${STACK}`}>
+          <Waiting className="h-[108px]" />
+          <Waiting className="h-[376px]" />
         </div>
       </main>
     </div>
   );
 }
+
+/** Each address is a page that starts anew, but a picked skill only changes a part of its page. */
+const pageKey = (pathname: string) =>
+  pathname.startsWith(`${PATHS.skills}/`) ? PATHS.skills : pathname;
 
 /** A link opens a page at its top. Back and Forward keep the place that the browser restores. */
 function useTopOfNewPage() {
@@ -127,6 +153,7 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
   const view = useCodingViewState();
   useKnownScope(view);
   const [topBarHeight, topBar] = useElementHeight<HTMLDivElement>();
+  const [barPlace, setBarPlace] = useState<HTMLElement | null>(null);
   const content = useRef<HTMLElement>(null);
   const location = useLocation();
   const cameFrom = useRef<Location>();
@@ -148,7 +175,7 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
             Skip to the page
           </button>
           <aside className={RAIL}>
-            <div className="flex items-center gap-1 pl-2">
+            <div className={RAIL_HEAD}>
               <Brand />
               <span className="flex-1" />
               <ThemeMenu />
@@ -157,7 +184,7 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
                   type="button"
                   aria-expanded={menuOpen}
                   onClick={() => setMenuOpen((open) => !open)}
-                  className="ml-1 inline-flex min-h-[40px] items-center gap-2 rounded-[7px] border border-line-strong bg-raised px-3 font-semibold text-fg"
+                  className="ml-1 inline-flex min-h-[40px] items-center gap-2 rounded-[6px] border border-line-strong bg-raised px-3 text-xs font-medium text-fg"
                 >
                   {menuOpen ? (
                     <X aria-hidden="true" className="h-4 w-4" />
@@ -176,12 +203,12 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
             style={{ '--top': `${isWide ? topBarHeight : 0}px` } as CSSProperties}
           >
             <div ref={topBar} className="z-30 min-[920px]:sticky min-[920px]:top-0">
-              <TopBar />
+              <TopBar place={setBarPlace} />
             </div>
             {goneSince ? (
               <p
                 role="alert"
-                className="m-0 border-b border-line bg-warn-bg px-4 py-2 text-[13px] text-fg md:px-8"
+                className="m-0 border-b border-line bg-warn-bg px-3 py-2 text-xs text-fg md:px-6"
               >
                 <strong>Continua does not answer.</strong> What you see is from{' '}
                 {whenInSentence(goneSince.toISOString())}. If it is not running, start it with{' '}
@@ -192,8 +219,10 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
               <ImportStrip progress={status.import} />
             ) : null}
             <main ref={content} tabIndex={-1} className="outline-none">
-              <PageErrorBoundary key={location.pathname} resetKey={location.pathname}>
-                <Outlet context={status} />
+              <PageErrorBoundary key={pageKey(location.pathname)} resetKey={location.pathname}>
+                <BarPlaceContext.Provider value={barPlace}>
+                  <Outlet context={status} />
+                </BarPlaceContext.Provider>
               </PageErrorBoundary>
             </main>
           </div>
@@ -205,12 +234,13 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
 
 function Brand() {
   return (
-    <Link to="/agents" className="flex items-center gap-2.5 rounded-[5px] text-fg">
+    <Link
+      to="/agents"
+      aria-label="Continua, coding agents"
+      className="flex items-center gap-2 rounded-[6px] text-sm font-semibold text-fg [&_svg]:h-5 [&_svg]:w-5"
+    >
       <BrandMark />
-      <span className="leading-[1.15]">
-        <span className="block text-base font-extrabold tracking-[-0.01em]">Continua</span>
-        <span className="block text-[12.5px] text-fg-3">Coding agents</span>
-      </span>
+      Continua
     </Link>
   );
 }
@@ -218,16 +248,14 @@ function Brand() {
 function ImportStrip({ progress }: { progress: NonNullable<CodingStatus['import']> }) {
   const share = progress.files_total === 0 ? 0 : progress.files_done / progress.files_total;
   return (
-    <div className="relative border-b border-line px-4 py-2 text-[13px] text-fg-2 md:px-8">
-      <span role="status">
-        Reading your sessions: {progress.files_done} of {plural(progress.files_total, 'file')}. You
-        can use the pages while this runs.
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-xs text-fg-3 md:px-6">
+      <span role="status" className="text-fg-2">
+        Reading your sessions: {progress.files_done} of {plural(progress.files_total, 'file')}
       </span>
-      <span
-        aria-hidden="true"
-        className="absolute inset-x-0 bottom-[-1px] h-0.5 origin-left bg-accent transition-transform duration-300"
-        style={{ transform: `scaleX(${share})` }}
-      />
+      <span className="w-[120px]">
+        <Bar share={share} />
+      </span>
+      You can use the pages while this runs.
     </div>
   );
 }

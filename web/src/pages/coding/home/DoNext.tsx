@@ -1,94 +1,98 @@
+import type { ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import type { CodingWeek } from '../../../api/coding';
-import { Label, LoadError, Planned, SECOND_ACTION, Sentence, TEXT_LINK, WaitingRows } from '../kit';
-import { ScopeChip } from '../suggestions/ScopeChip';
+import type { CodingActivity } from '../../../api/coding';
+import { Card, CardHead, LoadError, Planned, QUIET_ACTION, Sentence, Waiting } from '../kit';
+import { TypeAndPlace } from '../suggestions/parts';
 import { suggestionPath, useSuggestions } from '../suggestions/useSuggestions';
 import { modelName, PATHS, plainSentence } from '../words';
 
-const SHOWN = 3;
+const SHOWN = 4;
 const NEW_MODEL_MS = 14 * 24 * 3_600_000;
 
-/** The first suggestions, which make the setup of the person better. `weeks` can come after them. */
-export function DoNext({ weeks = [] }: { weeks?: CodingWeek[] }) {
+/** The first suggestions, which make the setup of the person better. */
+export function DoNext({ newest }: { newest?: CodingActivity['new_models'][number] }) {
   const { claimsQuery, findingsQuery, open } = useSuggestions();
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
-  const since = Date.now() - NEW_MODEL_MS;
-  // In the first week that Continua knows, every model would be a new one.
-  const firstWeek = weeks.findIndex(({ sessions }) => sessions > 0);
-  const newest = weeks
-    .slice(firstWeek + 1)
-    .flatMap(({ new_models }) => new_models)
-    .at(-1);
-  const isNew = newest !== undefined && Date.parse(newest.first_seen_at) > since;
+  const isNew = newest && Date.parse(newest.first_seen_at) > Date.now() - NEW_MODEL_MS;
 
+  if (failed?.error) {
+    return (
+      <LoadError
+        title="Could not load the suggestions."
+        error={failed.error}
+        onRetry={() => void failed.refetch()}
+      />
+    );
+  }
+  if (findingsQuery.isPending || claimsQuery.isPending) return <Waiting className="h-[320px]" />;
   return (
-    <section aria-labelledby="do-next" className="min-w-0">
-      <Label>
-        <span id="do-next">Do next, to make your setup better</span>
-      </Label>
-      {failed?.error ? (
-        <LoadError
-          title="Could not load the suggestions."
-          error={failed.error}
-          onRetry={() => void failed.refetch()}
-        />
-      ) : findingsQuery.isPending || claimsQuery.isPending ? (
-        <WaitingRows rows={3} />
-      ) : (
-        <ol className="m-0 mt-2 list-none p-0">
-          {open.slice(0, SHOWN).map((suggestion, index) => (
-            <li
-              key={suggestion.id}
-              className="flex items-start gap-3 border-b border-line py-3 last:border-b-0"
+    <Card labelledBy="do-next">
+      <CardHead id="do-next" title="Do next">
+        {open.length > SHOWN ? (
+          <Link to={PATHS.suggestions} className={`-mr-2 ${QUIET_ACTION}`}>
+            All {open.length}
+            <span className="sr-only"> suggestions</span>
+          </Link>
+        ) : null}
+      </CardHead>
+      <ul className="-mx-2 my-0 list-none divide-y divide-line p-0">
+        {open.slice(0, SHOWN).map((suggestion) => (
+          <li key={suggestion.id}>
+            <Row
+              to={suggestionPath(suggestion)}
+              label={`Open: ${plainSentence(suggestion.title)}`}
+              title={<Sentence>{suggestion.title}</Sentence>}
             >
-              <span aria-hidden="true" className="w-3.5 shrink-0 font-extrabold text-accent">
-                {index + 1}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block break-words font-semibold leading-[1.4]">
-                  <Sentence>{suggestion.title}</Sentence>
-                </span>
-                <span className="mt-1 block">
-                  <ScopeChip suggestion={suggestion} />
-                </span>
-              </span>
-              <Link
-                to={suggestionPath(suggestion)}
-                aria-label={`Open: ${plainSentence(suggestion.title)}`}
-                className={SECOND_ACTION}
-              >
-                Open
-              </Link>
-            </li>
-          ))}
-          {open.length === 0 ? (
-            <li className="py-3 leading-[1.5] text-fg-2">
-              Nothing to change right now. A suggestion shows up here when something comes back in
-              several sessions.
-            </li>
-          ) : null}
-          {isNew ? (
-            <li className="flex items-start gap-3 border-t border-line py-3">
-              <span aria-hidden="true" className="w-3.5 shrink-0 text-accent">
-                ◆
-              </span>
-              <span className="min-w-0 flex-1 leading-[1.45] text-fg-2">
-                <strong className="block text-fg">{modelName(newest.model)} is new here</strong>
+              <TypeAndPlace suggestion={suggestion} />
+            </Row>
+          </li>
+        ))}
+        {open.length === 0 ? (
+          <li className="px-2 py-2 text-fg-2">
+            Nothing to change right now. A suggestion shows up here when something comes back in
+            several sessions.
+          </li>
+        ) : null}
+        {isNew ? (
+          <li>
+            <Row to={PATHS.evals} title={`${modelName(newest.model)} is new here`}>
+              <span className="block text-xs text-fg-3">
                 A skill that helped an older model may do nothing for this one. Testing your skills
                 again: <Planned />
               </span>
-              <Link to={PATHS.evals} className={SECOND_ACTION}>
-                Evals
-              </Link>
-            </li>
-          ) : null}
-        </ol>
-      )}
-      {open.length > SHOWN ? (
-        <Link to={PATHS.suggestions} className={`mt-1 inline-block ${TEXT_LINK}`}>
-          All {open.length} suggestions
-        </Link>
-      ) : null}
-    </section>
+            </Row>
+          </li>
+        ) : null}
+      </ul>
+    </Card>
+  );
+}
+
+function Row({
+  children,
+  label,
+  title,
+  to,
+}: {
+  children: ReactNode;
+  label?: string;
+  title: ReactNode;
+  to: string;
+}) {
+  return (
+    <Link
+      to={to}
+      aria-label={label}
+      className="flex items-center gap-2.5 rounded-[6px] px-2 py-2 hover:bg-hover"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium [overflow-wrap:anywhere] [text-wrap:pretty]">
+          {title}
+        </span>
+        {children}
+      </span>
+      <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+    </Link>
   );
 }
