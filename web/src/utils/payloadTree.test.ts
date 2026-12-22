@@ -4,6 +4,9 @@ import {
   collectExpandablePaths,
   collectInitiallyExpandedPaths,
   findPayloadMatches,
+  formatLeafValueForDisplay,
+  MAX_TREE_DEPTH,
+  type TreeNode,
 } from './payloadTree';
 
 describe('payloadTree', () => {
@@ -31,6 +34,25 @@ describe('payloadTree', () => {
       path: '$.messages',
       type: 'array',
     });
+  });
+
+  it('shows what is nested too deep as JSON text', () => {
+    const levels = 9_000;
+    const data: unknown = JSON.parse('{"a":'.repeat(levels) + '"needle"' + '}'.repeat(levels));
+
+    const tree = buildPayloadTree(data);
+    let node: TreeNode = tree;
+    while (node.type === 'object') {
+      node = node.children[0]!;
+    }
+
+    expect(node.depth).toBe(MAX_TREE_DEPTH);
+    expect(collectExpandablePaths(tree).size).toBe(MAX_TREE_DEPTH);
+    if (node.type !== 'primitive') {
+      throw new Error('Expected JSON text');
+    }
+    expect(formatLeafValueForDisplay(node)).toMatch(/^\{"a":\{"a":.*"needle"\}+$/);
+    expect(findPayloadMatches(tree, 'needle').matches).toHaveLength(1);
   });
 
   it('uses collision-safe paths for object keys that look like array accessors', () => {

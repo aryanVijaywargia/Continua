@@ -7,6 +7,7 @@ import {
   classifyEffectEvent,
   type RetrySafetyAssessment,
 } from '../utils/retrySafety';
+import { compactJson } from '../utils/safeJson';
 
 export interface RetrySafetyAnalysis {
   spanAssessments: Map<string, RetrySafetyAssessment>;
@@ -90,7 +91,7 @@ function buildRetrySafetySignature(spans: Span[], events: TimelineEvent[]): stri
         assessment?.hasExternalSideEffect ?? '',
         assessment?.idempotent ?? '',
         assessment?.idempotencyKey ?? '',
-        JSON.stringify(event.payload ?? null),
+        compactJson(event.payload ?? null),
       ].join(':');
     })
     .join('|');

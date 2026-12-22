@@ -1,0 +1,318 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "telemetry.sdk.language",
+            "value": {
+              "stringValue": "python"
+            }
+          },
+          {
+            "key": "telemetry.sdk.name",
+            "value": {
+              "stringValue": "opentelemetry"
+            }
+          },
+          {
+            "key": "telemetry.sdk.version",
+            "value": {
+              "stringValue": "1.46.2"
+            }
+          },
+          {
+            "key": "service.instance.id",
+            "value": {
+              "stringValue": "73444e7e-4b30-4c40-88ad-2e900207fdb4"
+            }
+          },
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "unknown_service:python"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "langfuse-sdk",
+            "version": "5.3.0",
+            "attributes": [
+              {
+                "key": "public_key",
+                "value": {
+                  "stringValue": "pk-test"
+                }
+              }
+            ]
+          },
+          "spans": [
+            {
+              "traceId": "26120732349c9a14b1d324729feb5c8b",
+              "spanId": "3a2d9f78e7da0c8b",
+              "parentSpanId": "15029b176806886b",
+              "name": "call model",
+              "kind": "SPAN_KIND_INTERNAL",
+              "startTimeUnixNano": "1797970360641495066",
+              "endTimeUnixNano": "1797970360641774918",
+              "attributes": [
+                {
+                  "key": "user.id",
+                  "value": {
+                    "stringValue": "ann"
+                  }
+                },
+                {
+                  "key": "session.id",
+                  "value": {
+                    "stringValue": "chat-1"
+                  }
+                },
+                {
+                  "key": "langfuse.trace.tags",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "a"
+                        },
+                        {
+                          "stringValue": "b"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "langfuse.trace.name",
+                  "value": {
+                    "stringValue": "weather chat"
+                  }
+                },
+                {
+                  "key": "langfuse.environment",
+                  "value": {
+                    "stringValue": "staging"
+                  }
+                },
+                {
+                  "key": "langfuse.release",
+                  "value": {
+                    "stringValue": "v42"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.input",
+                  "value": {
+                    "stringValue": "[{\"role\": \"user\", \"content\": \"weather?\"}]"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.model.name",
+                  "value": {
+                    "stringValue": "gpt-4o-mini"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.type",
+                  "value": {
+                    "stringValue": "generation"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.output",
+                  "value": {
+                    "stringValue": "{\"role\": \"assistant\", \"content\": \"sunny\"}"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.usage_details",
+                  "value": {
+                    "stringValue": "{\"input\": 12, \"output\": 5, \"total\": 17}"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.cost_details",
+                  "value": {
+                    "stringValue": "{\"input\": 0.001, \"output\": 0.002}"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 256
+            },
+            {
+              "traceId": "26120732349c9a14b1d324729feb5c8b",
+              "spanId": "b22cd4b764c4abd5",
+              "parentSpanId": "15029b176806886b",
+              "name": "lookup",
+              "kind": "SPAN_KIND_INTERNAL",
+              "startTimeUnixNano": "1797970360641888306",
+              "endTimeUnixNano": "1797970360642044920",
+              "attributes": [
+                {
+                  "key": "user.id",
+                  "value": {
+                    "stringValue": "ann"
+                  }
+                },
+                {
+                  "key": "session.id",
+                  "value": {
+                    "stringValue": "chat-1"
+                  }
+                },
+                {
+                  "key": "langfuse.trace.tags",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "a"
+                        },
+                        {
+                          "stringValue": "b"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "langfuse.trace.name",
+                  "value": {
+                    "stringValue": "weather chat"
+                  }
+                },
+                {
+                  "key": "langfuse.environment",
+                  "value": {
+                    "stringValue": "staging"
+                  }
+                },
+                {
+                  "key": "langfuse.release",
+                  "value": {
+                    "stringValue": "v42"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.input",
+                  "value": {
+                    "stringValue": "Oslo"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.type",
+                  "value": {
+                    "stringValue": "retriever"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.level",
+                  "value": {
+                    "stringValue": "ERROR"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.status_message",
+                  "value": {
+                    "stringValue": "index offline"
+                  }
+                }
+              ],
+              "status": {
+                "message": "index offline",
+                "code": "STATUS_CODE_ERROR"
+              },
+              "flags": 256
+            },
+            {
+              "traceId": "26120732349c9a14b1d324729feb5c8b",
+              "spanId": "15029b176806886b",
+              "name": "answer",
+              "kind": "SPAN_KIND_INTERNAL",
+              "startTimeUnixNano": "1797970360640811158",
+              "endTimeUnixNano": "1797970360642099191",
+              "attributes": [
+                {
+                  "key": "langfuse.internal.is_app_root",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "langfuse.environment",
+                  "value": {
+                    "stringValue": "staging"
+                  }
+                },
+                {
+                  "key": "langfuse.release",
+                  "value": {
+                    "stringValue": "v42"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.input",
+                  "value": {
+                    "stringValue": "{\"q\": \"weather?\"}"
+                  }
+                },
+                {
+                  "key": "user.id",
+                  "value": {
+                    "stringValue": "ann"
+                  }
+                },
+                {
+                  "key": "session.id",
+                  "value": {
+                    "stringValue": "chat-1"
+                  }
+                },
+                {
+                  "key": "langfuse.trace.tags",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "a"
+                        },
+                        {
+                          "stringValue": "b"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "langfuse.trace.name",
+                  "value": {
+                    "stringValue": "weather chat"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.type",
+                  "value": {
+                    "stringValue": "agent"
+                  }
+                },
+                {
+                  "key": "langfuse.observation.output",
+                  "value": {
+                    "stringValue": "sunny"
+                  }
+                }
+              ],
+              "status": {},
+              "flags": 256
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -314,11 +314,9 @@ func BuildSessionComparison(
 	return builder.build(), nil
 }
 
-type sessionCompareHeuristicKey struct {
-	Scope   string
-	Name    string
-	Kind    string
-	Ordinal int
+type sessionCompareStepKey struct {
+	Name string
+	Kind string
 }
 
 type sessionCompareSpanRecord struct {
@@ -467,61 +465,92 @@ func (b *sessionComparisonBuilder) matchStableSpans() {
 	}
 }
 
+// matchHeuristicSpans pairs the spans that no id matched, by name and kind, in each scope
+// that both traces have. A pair makes a scope of its children, so it goes on until a round
+// finds nothing.
 func (b *sessionComparisonBuilder) matchHeuristicSpans() int {
 	matches := 0
 	for {
-		baselineGroups := b.groupHeuristicCandidates(b.baselineSpans, b.baselineBySpanID)
-		candidateGroups := b.groupHeuristicCandidates(b.candidateSpans, b.candidateBySpanID)
-
+		candidates := unmatchedSpansByScope(b.candidateSpans, b.candidateBySpanID)
 		matchedThisRound := 0
-		for key, baselineGroup := range baselineGroups {
-			candidateGroup := candidateGroups[key]
-			if len(baselineGroup) != 1 || len(candidateGroup) != 1 {
-				continue
-			}
-			if baselineGroup[0].matched != nil || candidateGroup[0].matched != nil {
-				continue
-			}
-			b.assignSpanPair(baselineGroup[0], candidateGroup[0], SessionCompareMatchSourceHeuristic, "name_kind_ordinal")
-			matchedThisRound++
-			matches++
+		for scope, baseline := range unmatchedSpansByScope(b.baselineSpans, b.baselineBySpanID) {
+			matchedThisRound += b.matchSiblings(baseline, candidates[scope])
 		}
-
 		if matchedThisRound == 0 {
-			break
+			return matches
+		}
+		matches += matchedThisRound
+	}
+}
+
+// matchSiblings aligns the steps of one scope: first the longest sequence of steps that both
+// have in the same order, then, for a step that moved, the nth of a name and kind with the
+// nth of the other trace.
+func (b *sessionComparisonBuilder) matchSiblings(baseline, candidate []*sessionCompareSpanRecord) int {
+	matches := 0
+	pair := func(left, right *sessionCompareSpanRecord, reason string) {
+		b.assignSpanPair(left, right, SessionCompareMatchSourceHeuristic, reason)
+		matches++
+	}
+
+	// common[i][j] is the length of the longest common sequence of baseline[i:] and candidate[j:].
+	common := make([][]int, len(baseline)+1)
+	for i := range common {
+		common[i] = make([]int, len(candidate)+1)
+	}
+	for i := len(baseline) - 1; i >= 0; i-- {
+		for j := len(candidate) - 1; j >= 0; j-- {
+			if baseline[i].stepKey() == candidate[j].stepKey() {
+				common[i][j] = common[i+1][j+1] + 1
+			} else {
+				common[i][j] = max(common[i+1][j], common[i][j+1])
+			}
+		}
+	}
+	for i, j := 0, 0; i < len(baseline) && j < len(candidate); {
+		switch {
+		case baseline[i].stepKey() == candidate[j].stepKey():
+			pair(baseline[i], candidate[j], "name_kind_sequence")
+			i++
+			j++
+		case common[i+1][j] >= common[i][j+1]:
+			i++
+		default:
+			j++
+		}
+	}
+
+	moved := make(map[sessionCompareStepKey][]*sessionCompareSpanRecord)
+	for _, span := range candidate {
+		if span.matched == nil {
+			moved[span.stepKey()] = append(moved[span.stepKey()], span)
+		}
+	}
+	for _, span := range baseline {
+		key := span.stepKey()
+		if span.matched == nil && len(moved[key]) > 0 {
+			pair(span, moved[key][0], "name_kind_ordinal")
+			moved[key] = moved[key][1:]
 		}
 	}
 	return matches
 }
 
-func (b *sessionComparisonBuilder) groupHeuristicCandidates(
+// unmatchedSpansByScope keeps the order of spans in each scope.
+func unmatchedSpansByScope(
 	spans []*sessionCompareSpanRecord,
 	bySpanID map[string]*sessionCompareSpanRecord,
-) map[sessionCompareHeuristicKey][]*sessionCompareSpanRecord {
-	groups := make(map[sessionCompareHeuristicKey][]*sessionCompareSpanRecord)
-	// Ordinal counts the spans of one name and kind, so that a step that only one trace
-	// has does not move the steps after it.
-	ordinals := make(map[sessionCompareHeuristicKey]int)
-
+) map[string][]*sessionCompareSpanRecord {
+	scopes := make(map[string][]*sessionCompareSpanRecord)
 	for _, span := range spans {
-		scope, eligible := span.heuristicScope(bySpanID)
-		if !eligible {
-			continue
-		}
-
-		key := sessionCompareHeuristicKey{Scope: scope, Name: span.normalizedName, Kind: span.rawKind}
-		ordinal := ordinals[key]
-		ordinals[key] = ordinal + 1
-
 		if span.matched != nil {
 			continue
 		}
-
-		key.Ordinal = ordinal
-		groups[key] = append(groups[key], span)
+		if scope, eligible := span.heuristicScope(bySpanID); eligible {
+			scopes[scope] = append(scopes[scope], span)
+		}
 	}
-
-	return groups
+	return scopes
 }
 
 func (b *sessionComparisonBuilder) appendBaselineBranch(
@@ -903,6 +932,10 @@ func (b *sessionComparisonBuilder) assignSpanPair(
 	candidate.matchSource = &source
 	candidate.matchReason = &reason
 	candidate.pairID = pairID
+}
+
+func (s *sessionCompareSpanRecord) stepKey() sessionCompareStepKey {
+	return sessionCompareStepKey{Name: s.normalizedName, Kind: s.rawKind}
 }
 
 func (s *sessionCompareSpanRecord) heuristicScope(bySpanID map[string]*sessionCompareSpanRecord) (string, bool) {

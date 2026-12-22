@@ -59,6 +59,19 @@ describe('useRetrySafetyAnalysis', () => {
     expect(result.current.spanAssessments).toBe(firstResult.spanAssessments);
   });
 
+  it('reads an effect whose payload is nested thousands of levels deep', () => {
+    const failedSpan = createSpan({ span_id: 'failed-span', status: 'FAILED', name: 'Failed' });
+    const effect = createTimelineEvent({
+      span_id: failedSpan.span_id,
+      event_type: 'effect',
+      payload: { effect_kind: 'tool_call', input: JSON.parse(`${'['.repeat(20_000)}${']'.repeat(20_000)}`) },
+    });
+
+    const { result } = renderHook(() => useRetrySafetyAnalysis([failedSpan], [effect]));
+
+    expect(result.current.spanAssessments.has(failedSpan.span_id)).toBe(true);
+  });
+
   it('recomputes when a new effect event changes the failed-span assessment', () => {
     const failedSpan = createSpan({
       span_id: 'failed-span',

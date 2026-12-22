@@ -24,6 +24,9 @@ describe('argumentDiff', () => {
     expect(argumentDiff({ n: { a: 1 } }, { n: [1] })).toEqual([
       { path: '$.n', call: { a: 1 }, recorded: [1] },
     ]);
+    const deep = (value: string): unknown => JSON.parse('['.repeat(5_000) + value + ']'.repeat(5_000));
+    expect(argumentDiff(deep('1'), deep('1'))).toEqual([]);
+    expect(argumentDiff(deep('1'), deep('2'))).toHaveLength(1);
     expect(argumentDiff('a', null)).toEqual([{ path: '$', call: 'a', recorded: null }]);
   });
 });

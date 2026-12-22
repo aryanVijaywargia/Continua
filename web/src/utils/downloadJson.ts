@@ -1,7 +1,7 @@
-import { stringifyExactJson } from './exactJson';
+import { indentedJson } from './safeJson';
 
 export function downloadJsonFile(filename: string, data: unknown) {
-  const blob = new Blob([stringifyExactJson(data, 2)], {
+  const blob = new Blob([indentedJson(data)], {
     type: 'application/json',
   });
   const url = URL.createObjectURL(blob);

@@ -55,9 +55,16 @@ export function parseExactJson(text: string): unknown {
   if (marked === text) {
     return plain;
   }
-  return JSON.parse(marked, (_key, value: unknown) =>
-    typeof value === 'string' && value.startsWith(mark) ? BigInt(value.slice(mark.length)) : value
-  ) as unknown;
+  try {
+    return JSON.parse(marked, (_key, value: unknown) =>
+      typeof value === 'string' && value.startsWith(mark) ? BigInt(value.slice(mark.length)) : value
+    ) as unknown;
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return plain; // Too deep for the stack: the value counts more than its last digits.
+    }
+    throw error;
+  }
 }
 
 /** JSON.stringify, with the digits of each bigint. */

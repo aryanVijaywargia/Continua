@@ -5,12 +5,12 @@ import type {
   TimelineEvent,
   TimelineTraceStatus,
 } from '../api/client';
-import { stringifyExactJson } from '../utils/exactJson';
 import { evaluateStaleTraceSignal } from '../utils/failureAnalysis';
 import {
   classifyRunningTrace,
   type WaitStallAssessment,
 } from '../utils/waitStallAnalysis';
+import { compactJson } from '../utils/safeJson';
 
 interface UseWaitStallAnalysisOptions {
   traceStatus: TimelineTraceStatus | null;
@@ -58,7 +58,7 @@ export function useWaitStallAnalysis({
     events,
     now,
   });
-  const signature = `${buildWaitStallSignature(traceStatus, spans, events)}::${stringifyExactJson(
+  const signature = `${buildWaitStallSignature(traceStatus, spans, events)}::${compactJson(
     engineWait ?? null
   )}`;
 
@@ -130,7 +130,7 @@ function buildWaitStallSignature(
         event.sequence ?? '',
         event.span_id ?? '',
         event.span_name ?? '',
-        JSON.stringify(event.payload ?? null),
+        compactJson(event.payload ?? null),
       ].join(':')
     )
     .join('|');

@@ -5,8 +5,9 @@
 // the other GitHub token prefixes, AIza, xox, and the keys of GitLab, npm, Hugging Face,
 // SendGrid, DigitalOcean, Shopify and Google OAuth), Slack webhooks, JWTs, PEM blocks, bearer and basic
 // credentials, cookies, URL passwords, and the values of keys named like password, secret,
-// token or api_key, in JSON, in Python dicts, and in key=value and key: value pairs. Personal
-// data: email addresses, phone numbers, and card numbers that pass the Luhn check.
+// token or api_key: in JSON, in Python dicts, in key=value and key: value pairs, also when they
+// are URL-encoded, in YAML blocks, after a flag, and as the name and the value of a header.
+// Personal data: email addresses, phone numbers, and card numbers that pass the Luhn check.
 //
 // The name of a key decides how much its value must look like a secret (class), and a value
 // that is code, such as getToken(), stays. A name that says identifier, such as order_id,
@@ -21,7 +22,8 @@
 // it is, and a match never starts inside an escape such as \n, so a log line with escaped
 // JSON in it keeps its escapes.
 //
-// Redaction is best effort: a secret in free text that no pattern knows goes through.
+// Redaction is best effort: a secret in free text that no pattern knows goes through, and so
+// does one in Base64 without a key that names it.
 package redact
 
 import (
@@ -29,6 +31,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -65,6 +68,7 @@ type patterns struct {
 	// rule, such as the JWT rule, finds the same value elsewhere.
 	first, rest []rule
 	names       keyNames
+	forms       forms
 	// pair matches a key that can have a class and the sign after it.
 	pair *regexp.Regexp
 	// code and path match values without quotes that are code: the start of a call or of a
@@ -82,9 +86,13 @@ type patterns struct {
 // redacts never compiles them.
 var compiled = sync.OnceValue(func() *patterns {
 	const name = `[A-Za-z_]\w*`
+	// arguments matches a character of a command, also over a line that ends in a backslash. It
+	// stops at the next command.
+	const arguments = `(?:[^\n\f|;&]|&[^\n\f&]|\\[\n\f])`
 	return &patterns{
 		names: compileKeyNames(),
-		pair:  regexp.MustCompile(`(?i)([a-z0-9_.\-]*(?:` + strings.Join(keyWords, "|") + `)[a-z0-9_.\-]*)(?:\\*["']\]?)?\s*(:=|=>|=+|:+)\s*`),
+		forms: compileForms(),
+		pair:  regexp.MustCompile(`(?i)([a-z0-9_.\-]*(?:` + strings.Join(keyWords, "|") + `)[a-z0-9_.\-]*)(?:\\*["']\]?|%22)?\s*(:=|=>|=+|:+|%3[ad])\s*(?:%22)?`),
 		code: regexp.MustCompile(`^(?:[&*!]*(?:[A-Za-z_]+|` + name + `(?:(?:\.|->|::|\?\.)` + name + `)+)!?[(\[{<]|` + name + `\(.*\)$|` +
 			`\([^)]*$|\[\]|\$[({]|\$[A-Z_][A-Z0-9_]*$|\{\{|%[a-z]\W*$|<[A-Za-z]|(?:await|new|function|async|lambda|range)$)`),
 		path:        regexp.MustCompile(`^` + name + `(?:(?:\.|->|::|\?\.)` + name + `)*$`),
@@ -115,6 +123,13 @@ var compiled = sync.OnceValue(func() *patterns {
 			// [truncated] is where ingest cut the text.
 			{kind: secret, words: []string{"://"}, re: regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s/:@"\\]+:([^\s/@"\\]+?)(?:@|\.\.\.\[truncated\])`), group: 1},
 			{kind: secret, words: []string{"bearer"}, re: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9\-._~+/]{16,}=*)`), group: 1},
+			// The user and password of curl, and the password of mysql, which has no space before it.
+			{kind: secret, words: []string{"curl"}, re: regexp.MustCompile(`\bcurl\b` + arguments + `*?\s(?:-u|--user|--proxy-user)[ =]?\\*["']?[^\s:"'\\]+:([^\s"'\\]+)`), group: 1, valid: notCode},
+			{kind: secret, words: []string{"mysql", "mariadb"}, re: regexp.MustCompile(`\b(?:mysql|mariadb)[a-z\-]*\s(?:` + arguments + `*?\s)??-p\\*["']?([^\s"'\\]+)`), group: 1,
+				valid: func(p *patterns, before, value string) bool {
+					isPort := strings.Trim(value, digits+":") == "" && (len(value) <= 5 || strings.Contains(value, ":"))
+					return !isPort && notCode(p, before, value) // docker run -p3306:3306
+				}},
 			{kind: secret, words: []string{"sk-"}, re: regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{16,}`), valid: notWords},
 			{kind: secret, words: []string{"sk_", "rk_", "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "aiza", "xox",
 				"glpat-", "npm_", "hf_", "whsec_", "sg.", "dop_v1_", "shpat_", "shpca_", "shppa_", "shpss_", "ya29.", "hooks.slack.com/"},
@@ -182,6 +197,11 @@ func (r *Redactor) redactText(text string) string {
 		text = r.replace(text, secret, findPairs(p, maskEscapes(text)))
 	}
 	apply(p.rest)
+	if hasAny(folded, keyWords) {
+		// Last: a form knows only where a value starts. Before the other rules it would cut off
+		// the start of a key, of a URL or of KEY="...", which they need to find the rest.
+		text = r.replace(text, secret, p.forms.find(p, maskEscapes(text)))
+	}
 	return text
 }
 
@@ -200,10 +220,10 @@ func (r *Redactor) apply(p *patterns, rule *rule, text string) string {
 	return r.replace(text, rule.kind, found)
 }
 
-// startsRedacted reports whether value starts with a placeholder. A text can pass through a
+// startsRedacted reports whether value starts with a placeholder, also in backticks. A text can pass through a
 // Redactor twice, and no rule replaces a placeholder.
 func (p *patterns) startsRedacted(value string) bool {
-	at := p.placeholder.FindStringIndex(value[:min(len(value), maxHead)])
+	at := p.placeholder.FindStringIndex(strings.TrimLeft(value[:min(len(value), maxHead)], "`("))
 	return len(at) > 0 && at[0] == 0
 }
 
@@ -291,6 +311,11 @@ type frame struct {
 	// tokens.
 	key  string
 	next class
+	// named is the class of the name in an object such as {"name": "X-Api-Key", "value": "..."}.
+	named class
+	// items counts the values of an array, and last is the one before, when it is a string.
+	items int
+	last  string
 }
 
 // redactJSON redacts each key, string and number of the valid JSON document doc and
@@ -334,6 +359,9 @@ func (r *Redactor) redactJSON(doc string) string {
 		case string:
 			if at.object && at.wantKey {
 				top.key, top.next, top.wantKey = v, p.classInside(at.class, v), false
+				if p.forms.valueOf.MatchString(v) {
+					top.next = max(top.next, at.named)
+				}
 				if redacted := r.redactText(v); redacted != v {
 					out.WriteString(doc[last:literal])
 					out.WriteString(quote(redacted))
@@ -341,7 +369,10 @@ func (r *Redactor) redactJSON(doc string) string {
 				}
 				continue
 			}
-			replacement = r.jsonString(p, &at, v)
+			replacement = r.jsonString(p, &at, v, doc[end:])
+			if at.object && p.forms.nameOf.MatchString(at.key) {
+				top.named = p.classOfName(v)
+			}
 		case json.Number:
 			replacement = r.jsonNumber(p, &at, v.String())
 		}
@@ -350,8 +381,11 @@ func (r *Redactor) redactJSON(doc string) string {
 			out.WriteString(replacement)
 			last = end
 		}
-		if len(stack) > 0 && stack[len(stack)-1].object {
-			stack[len(stack)-1].wantKey = true
+		if len(stack) > 0 {
+			parent := &stack[len(stack)-1]
+			parent.wantKey = parent.object
+			parent.items++
+			parent.last, _ = token.(string)
 		}
 	}
 	out.WriteString(doc[last:])
@@ -359,9 +393,12 @@ func (r *Redactor) redactJSON(doc string) string {
 }
 
 // jsonString returns the literal that replaces the string value at the place at, or "" to
-// keep it.
-func (r *Redactor) jsonString(p *patterns, at *frame, value string) string {
-	if p.isSecret(at.next, value) {
+// keep it. rest is the document after the value.
+func (r *Redactor) jsonString(p *patterns, at *frame, value, rest string) string {
+	isArgument := !at.object && p.forms.flagAlone.MatchString(at.last) && p.isFlagSecret(at.last, value)
+	isPair := !at.object && at.items == 1 && !slices.Contains(listKeys, at.key) && p.isPairSecret(at.last, value) &&
+		strings.HasPrefix(strings.TrimLeft(rest, " \t\r\n"), "]")
+	if p.isSecret(at.next, value) || isArgument || isPair {
 		return quote(r.placeholder(secret, value))
 	}
 	if allDigits(value) && p.isIDKey(at.key) {
@@ -408,6 +445,9 @@ func (r *Redactor) placeholder(k kind, value string) string {
 	r.placeholders[value] = placeholder
 	return placeholder
 }
+
+// notCode rejects a variable, such as $DB_PASSWORD.
+func notCode(p *patterns, _, value string) bool { return !p.isCode("password", value) }
 
 // notWords rejects a name of words, such as sk-learn-is-a-python-library.
 func notWords(_ *patterns, _, value string) bool {

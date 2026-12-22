@@ -1,4 +1,5 @@
 import type { TimelineEvent } from '../api/client';
+import { compactJson } from './safeJson';
 
 export interface StateChangeDetails {
   key: string;
@@ -164,11 +165,7 @@ export function formatInlineSemanticValue(value: unknown): string {
     return String(value);
   }
 
-  try {
-    return JSON.stringify(value) ?? 'unserializable';
-  } catch {
-    return 'unserializable';
-  }
+  return compactJson(value);
 }
 
 export function isStructuredSemanticValue(value: unknown): boolean {

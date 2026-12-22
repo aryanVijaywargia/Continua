@@ -19,10 +19,10 @@ import {
   formatLeafValueForClipboard,
   formatLeafValueForDisplay,
   isCollectionNode,
-  serializeJsonForClipboard,
   type PayloadMatch,
   type TreeNode,
 } from '../utils/payloadTree';
+import { indentedJson } from '../utils/safeJson';
 
 interface PayloadInspectorProps {
   data: unknown;
@@ -248,7 +248,7 @@ export function PayloadInspector({
         </button>
         <CopyButton
           aria-label="Copy full JSON"
-          getValue={() => serializeJsonForClipboard(data)}
+          getValue={() => indentedJson(data)}
           idleLabel="Copy full JSON"
           successLabel="Copied JSON"
         />
@@ -346,7 +346,7 @@ function PayloadNodeRow({
                 matchId={valueMatchId}
                 registerMatchElement={registerMatchElement}
               >
-                {formatLeafValueForDisplay(node.value)}
+                {formatLeafValueForDisplay(node)}
               </HighlightableText>
             )}
 
@@ -359,7 +359,7 @@ function PayloadNodeRow({
               className="ml-auto"
               getValue={() =>
                 isCollectionNode(node)
-                  ? serializeJsonForClipboard(node.value)
+                  ? indentedJson(node.value)
                   : formatLeafValueForClipboard(node.value)
               }
               idleLabel="Copy"

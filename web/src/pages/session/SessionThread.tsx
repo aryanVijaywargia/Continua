@@ -13,7 +13,6 @@ import { SpanKindTag } from '../../components/ui/SpanKindTag';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { UnavailableDuration } from '../../components/ui/UnavailableDuration';
 import { StepName, TraceName } from '../../components/ui/TraceName';
-import { stringifyExactJson } from '../../utils/exactJson';
 import { findPrimaryFailedSpan } from '../../utils/failureAnalysis';
 import {
   formatCost,
@@ -22,6 +21,7 @@ import {
   getTraceTiming,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
+import { compactJson } from '../../utils/safeJson';
 import { summarizeTimelineEvent } from '../../utils/timeline';
 import { isTerminalTraceStatus } from '../sessionCompareUtils';
 import { CompareRoleButton } from './SessionCompareBar';
@@ -321,7 +321,7 @@ function MessageRow({
     );
   }
   if (value != null) {
-    const json = stringifyExactJson(value);
+    const json = compactJson(value);
     return (
       <TurnRow label={label}>
         <p className="break-all font-mono text-xs text-fg-2">

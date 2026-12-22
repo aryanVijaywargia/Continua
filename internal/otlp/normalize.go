@@ -297,9 +297,15 @@ type traceContext struct {
 	native         sessionContext
 	standard       sessionContext
 	conversationID string
-	workflow       string
-	spans          []ingest.SpanInput
-	events         []ingest.EventInput
+	// vendor holds the ids of the Langfuse and LangSmith attributes.
+	vendor      sessionContext
+	workflow    string
+	vendorName  string
+	tags        []string
+	environment string
+	release     string
+	spans       []ingest.SpanInput
+	events      []ingest.EventInput
 }
 
 type sessionContext struct {
@@ -327,7 +333,19 @@ func (t *traceContext) observe(attrs, resourceAttrs map[string]any) {
 	t.standard.userName = cmp.Or(t.standard.userName, attr(attrUserFullName), attr(attrUserName))
 	t.conversationID = cmp.Or(t.conversationID, attr(attrGenAIConversationID))
 
+	t.vendor.sessionID = cmp.Or(t.vendor.sessionID,
+		boundedID(attr(attrLangfuseSessionID), attr(attrLangSmithSessionID), attr(attrLangSmithThreadID), attr(attrLangSmithConversationID)))
+	t.vendor.userID = cmp.Or(t.vendor.userID, boundedID(attr(attrLangfuseUserID), attr(attrLangSmithUserID)))
+
 	t.workflow = cmp.Or(t.workflow, attr(attrWorkflowName))
+	t.vendorName = cmp.Or(t.vendorName, attr(attrLangfuseTraceName))
+	t.environment = cmp.Or(t.environment, attr(attrLangfuseEnvironment))
+	t.release = cmp.Or(t.release, attr(attrLangfuseRelease))
+	for _, tag := range stringsAttr(attrs, attrLangfuseTags) {
+		if !slices.Contains(t.tags, tag) {
+			t.tags = append(t.tags, tag)
+		}
+	}
 }
 
 // traceInput derives the trace row from its spans. OTLP has no trace record, so:
@@ -335,21 +353,16 @@ func (t *traceContext) observe(attrs, resourceAttrs map[string]any) {
 //   - the root span (the one without a parent) settles the trace: once it has ended, its
 //     status and end time become the trace's. Spans from other exports never settle or
 //     reopen it, so a trace whose root is never exported here stays running.
-//   - the name is the workflow name, else the root span's name. Without either, the
-//     earliest span's name is a fallback that only fills a trace with no name yet. A root
-//     span's name likewise never replaces a workflow name an earlier export set.
+//   - the name is the workflow name, else the Langfuse trace name, else the root span's name.
+//     Without any, the earliest span's name is a fallback that only fills a trace with no name
+//     yet. A root span's name likewise never replaces a name of the other two that an earlier
+//     export set.
 //   - the session is the first one the spans name, in export order: continua.session.id,
-//     else session.id, else gen_ai.conversation.id. A trace already filed under a
-//     session stays there.
+//     else session.id, else gen_ai.conversation.id, else that of Langfuse or LangSmith. A
+//     trace already filed under a session stays there.
 func (t *traceContext) traceInput() (ingest.TraceInput, error) {
-	// A GenAI conversation id is only a fallback session, so one over the limit files no
-	// session instead of rejecting the trace.
-	conversationID := t.conversationID
-	if len(conversationID) > ingest.MaxIdentityBytes {
-		conversationID = ""
-	}
-	sessionID := cmp.Or(t.native.sessionID, t.standard.sessionID, conversationID)
-	userID := cmp.Or(t.native.userID, t.standard.userID)
+	sessionID := cmp.Or(t.native.sessionID, t.standard.sessionID, boundedID(t.conversationID), t.vendor.sessionID)
+	userID := cmp.Or(t.native.userID, t.standard.userID, t.vendor.userID)
 	userName := cmp.Or(t.native.userName, t.standard.userName)
 
 	// These are the only attacker-controlled values materialized onto a session row.
@@ -374,11 +387,14 @@ func (t *traceContext) traceInput() (ingest.TraceInput, error) {
 
 	earliest := slices.MinFunc(t.spans, func(a, b ingest.SpanInput) int { return a.StartTime.Compare(b.StartTime) })
 	input := ingest.TraceInput{
-		TraceID:   t.traceID,
-		Name:      nonEmptyPtr(t.workflow),
-		SessionID: nonEmptyPtr(sessionID),
-		UserID:    nonEmptyPtr(userID),
-		StartTime: &earliest.StartTime,
+		TraceID:     t.traceID,
+		Name:        nonEmptyPtr(cmp.Or(t.workflow, t.vendorName)),
+		SessionID:   nonEmptyPtr(sessionID),
+		UserID:      nonEmptyPtr(userID),
+		Tags:        t.tags,
+		Environment: nonEmptyPtr(t.environment),
+		Release:     nonEmptyPtr(t.release),
+		StartTime:   &earliest.StartTime,
 		SessionContext: ingest.SessionContextInput{
 			Name:     nonEmptyPtr(t.native.sessionName),
 			UserID:   nonEmptyPtr(userID),
@@ -456,12 +472,15 @@ func normalizeSpan(
 		otel[metaLinksKey] = links
 	}
 
-	// GenAI beats OpenInference for every field. The response model is the model that
-	// served the request, such as a dated snapshot of the requested alias.
+	// GenAI beats OpenInference for every field, and both beat the attributes of a vendor. The
+	// response model is the model that served the request, such as a dated snapshot of the
+	// requested alias.
 	input, output := inputSource.take(attrs, events), outputSource.take(attrs, events)
-	model := cmp.Or(stringAttr(attrs, attrGenAIResponseModel), stringAttr(attrs, attrGenAIRequestModel), stringAttr(attrs, attrOIModel))
+	model := cmp.Or(stringAttr(attrs, attrGenAIResponseModel), stringAttr(attrs, attrGenAIRequestModel),
+		stringAttr(attrs, attrOIModel), stringAttr(attrs, attrLangfuseModel))
 	provider := cmp.Or(stringAttr(attrs, attrGenAIProvider), stringAttr(attrs, attrGenAISystem), stringAttr(attrs, attrOIProvider))
 	promptTokens, completionTokens, totalTokens := tokenUsage(attrs)
+	level := spanLevel(attrs)
 
 	return ingest.SpanInput{
 		TraceID:          traceIDHex,
@@ -469,8 +488,9 @@ func normalizeSpan(
 		ParentSpanID:     parentSpanID,
 		Name:             cmp.Or(span.GetName(), unnamedSpan),
 		Type:             spanType(attrs),
-		Status:           spanStatus(span),
-		StatusMessage:    nonEmptyPtr(span.GetStatus().GetMessage()),
+		Status:           spanStatus(span, level),
+		StatusMessage:    nonEmptyPtr(cmp.Or(span.GetStatus().GetMessage(), stringAttr(attrs, attrLangfuseStatusMessage))),
+		Level:            level,
 		StartTime:        startTime,
 		EndTime:          endTime,
 		Input:            input,
@@ -480,6 +500,7 @@ func normalizeSpan(
 		PromptTokens:     promptTokens,
 		CompletionTokens: completionTokens,
 		TotalTokens:      totalTokens,
+		TotalCost:        spanCost(attrs),
 		Metadata:         spanMetadata(otel, attrs),
 	}, events, nil
 }
@@ -521,7 +542,8 @@ func spanLinks(links []*tracepb.Span_Link) ([]map[string]any, error) {
 
 // spanEvents maps a span's events onto span events. An exception event, which
 // record_exception writes, becomes an error-level exception event; its attributes,
-// stack trace included, are the payload like any other event's.
+// stack trace included, are the payload like any other event's. An event with
+// continua.event.type has that type.
 func spanEvents(events []*tracepb.Span_Event, traceIDHex, spanIDHex string) ([]ingest.EventInput, error) {
 	out := make([]ingest.EventInput, 0, len(events))
 	for i, event := range events {
@@ -546,6 +568,9 @@ func spanEvents(events []*tracepb.Span_Event, traceIDHex, spanIDHex string) ([]i
 		if ts := spanTimestamp(event.GetTimeUnixNano()); !ts.IsZero() {
 			input.EventTs = &ts
 		}
+		if eventType := stringAttr(attrs, attrContinuaEventType); ingest.IsEventType(eventType) {
+			input.EventType = &eventType
+		}
 		if event.GetName() == exceptionEventName {
 			eventType, level := eventTypeException, eventLevelError
 			input.EventType, input.Level = &eventType, &level
@@ -566,12 +591,20 @@ func exceptionMessage(attrs map[string]any) string {
 	return cmp.Or(message, excType)
 }
 
-// spanType reads the GenAI operation name, else the OpenInference span kind.
+// spanType reads the GenAI operation name, else the OpenInference span kind, else the type
+// of a Langfuse observation. The kind of a LangSmith run comes first: its SDK derives the
+// GenAI operation from it, and writes "embeddings" for a retriever.
 func spanType(attrs map[string]any) *string {
-	spanType, ok := spanTypeByGenAIOperation[stringAttr(attrs, attrGenAIOperation)]
+	spanType, ok := spanTypeByVendorKind[strings.ToLower(stringAttr(attrs, attrLangSmithKind))]
+	if !ok {
+		spanType, ok = spanTypeByGenAIOperation[stringAttr(attrs, attrGenAIOperation)]
+	}
 	if !ok {
 		kind := strings.ToUpper(strings.TrimSpace(stringAttr(attrs, attrSpanKind)))
 		spanType, ok = spanTypeByOpenInferenceKind[kind]
+	}
+	if !ok {
+		spanType, ok = spanTypeByVendorKind[strings.ToLower(stringAttr(attrs, attrLangfuseType))]
 	}
 	if !ok {
 		return nil
@@ -579,8 +612,12 @@ func spanType(attrs map[string]any) *string {
 	return &spanType
 }
 
-func spanStatus(span *tracepb.Span) *string {
-	if span.GetStatus().GetCode() == tracepb.Status_STATUS_CODE_ERROR {
+// spanStatus is failed for an ERROR status, or for a Langfuse observation of the level ERROR,
+// whose SDK can leave the status of the span unset.
+func spanStatus(span *tracepb.Span, level *string) *string {
+	code := span.GetStatus().GetCode()
+	if code == tracepb.Status_STATUS_CODE_ERROR ||
+		code == tracepb.Status_STATUS_CODE_UNSET && level != nil && *level == eventLevelError {
 		status := statusFailed
 		return &status
 	}

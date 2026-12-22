@@ -1,8 +1,10 @@
-import { stringifyExactJson } from './exactJson';
+import { compactJson } from './safeJson';
 
 export const INITIAL_COLLAPSE_DEPTH = 2;
 export const INITIAL_COLLAPSE_CHILD_COUNT = 200;
 export const MAX_EXPAND_ALL_NODE_COUNT = 5000;
+/** A value nested deeper shows as JSON text: thousands of rows inside each other crash the page. */
+export const MAX_TREE_DEPTH = 200;
 const SIMPLE_OBJECT_KEY_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 export type PayloadPathSegment = string | number;
@@ -30,6 +32,8 @@ export interface ArrayNode extends PayloadTreeNodeBase {
 
 export interface PrimitiveNode extends PayloadTreeNodeBase {
   type: 'primitive';
+  /** The value is the JSON text of an object or array below MAX_TREE_DEPTH. */
+  isJsonText?: boolean;
   /** A bigint is an integer that a number cannot hold (exactJson.ts). */
   value: string | number | bigint | boolean | null;
 }
@@ -95,10 +99,8 @@ export function describeCollection(node: ObjectNode | ArrayNode): string {
   return `[${node.childCount} ${pluralize(node.childCount, 'item')}]`;
 }
 
-export function formatLeafValueForDisplay(
-  value: PrimitiveNode['value']
-): string {
-  if (typeof value === 'string') {
+export function formatLeafValueForDisplay({ isJsonText, value }: PrimitiveNode): string {
+  if (typeof value === 'string' && !isJsonText) {
     return `"${value}"`;
   }
 
@@ -115,20 +117,26 @@ export function formatLeafValueForClipboard(
   return String(value);
 }
 
-export function serializeJsonForClipboard(value: unknown): string {
-  try {
-    return stringifyExactJson(value, 2) || 'null';
-  } catch {
-    return String(value);
-  }
-}
-
 function buildNode(
   value: unknown,
   key: PayloadPathSegment | null,
   path: string,
   depth: number
 ): TreeNode {
+  if (depth === MAX_TREE_DEPTH && value !== null && typeof value === 'object') {
+    return {
+      type: 'primitive',
+      childCount: 0,
+      defaultExpanded: false,
+      depth,
+      isJsonText: true,
+      key,
+      path,
+      subtreeNodeCount: 1,
+      value: compactJson(value),
+    };
+  }
+
   if (Array.isArray(value)) {
     const children = value.map((item, index) =>
       buildNode(item, index, appendPathSegment(path, index), depth + 1)

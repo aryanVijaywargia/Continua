@@ -45,4 +45,9 @@ describe('exact JSON', () => {
       });
     }
   });
+
+  it('reads a value that is too deep for the stack', () => {
+    const text = `[9007199254740993,${'['.repeat(20_000)}${']'.repeat(20_000)}]`;
+    expect(parseExactJson(text)).toHaveLength(2);
+  });
 });

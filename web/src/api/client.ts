@@ -13,9 +13,10 @@ import {
   buildSessionsQueryString,
   type FetchSessionsParams,
 } from '../utils/sessionsSearchParams';
-import { parseExactJson, stringifyExactJson } from '../utils/exactJson';
+import { parseExactJson } from '../utils/exactJson';
 import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import { readRawJson } from '../utils/rawJson';
+import { compactJson } from '../utils/safeJson';
 
 const ACCESS_TOKEN_STORAGE_KEY = 'continua_access_token';
 
@@ -981,7 +982,7 @@ function withJsonBody(body?: unknown): RequestInit {
 
   return {
     method: 'POST',
-    body: stringifyExactJson(body),
+    body: compactJson(body),
   };
 }
 

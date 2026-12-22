@@ -92,6 +92,44 @@ await sdk.shutdown(); // sends the spans that are still in the batch
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080 node otel-hello.mjs
 ```
 
+## Langfuse and LangSmith SDKs
+
+An app that uses the Langfuse or the LangSmith SDK can send its traces to Continua too, with
+their sessions, users, models, tokens, inputs and outputs.
+
+Give Langfuse a tracer provider that also exports to Continua:
+
+```python
+from langfuse import Langfuse
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+provider = TracerProvider()
+provider.add_span_processor(
+    BatchSpanProcessor(OTLPSpanExporter(endpoint="http://localhost:8080/v1/traces"))
+)
+langfuse = Langfuse(tracer_provider=provider)
+```
+
+Langfuse still gets the traces too, and its SDK needs the Langfuse keys: without them it creates
+no spans.
+
+LangSmith needs its OpenTelemetry packages and environment variables. With
+`LANGSMITH_OTEL_ONLY`, it sends the traces to Continua and not to LangSmith. Without the
+packages, it prints a warning and sends them to LangSmith only:
+
+```bash
+pip install "langsmith[otel]"
+export LANGSMITH_TRACING=true
+export LANGSMITH_OTEL_ENABLED=true
+export LANGSMITH_OTEL_ONLY=true
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:8080
+```
+
+With an access token, write the header for LangSmith with a space, because its SDK does not
+decode `%20`: `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer <token>"`.
+
 ## Metrics and logs
 
 Continua stores traces only. It answers `501` to OTLP metrics and logs, and the SDK then logs
@@ -121,7 +159,8 @@ export OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<token>,x-continua-pro
 ## What Continua reads
 
 Continua maps the OpenTelemetry GenAI and the OpenInference attributes to the span's type,
-model, provider, tokens, input and output. `session.id` puts a trace in a session. Every other
+model, provider, tokens, cost, input and output, and then those of the Langfuse and LangSmith
+SDKs. `session.id` puts a trace in a session. Every other
 attribute stays in the span's metadata. The
 [attribute table](/api-reference/auth-and-headers#genai-and-openinference-attributes) has the
 full mapping, and [OTLP/HTTP trace ingest](/api-reference/auth-and-headers#otlp%2Fhttp-trace-ingest)

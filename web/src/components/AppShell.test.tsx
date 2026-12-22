@@ -106,6 +106,7 @@ function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}
               <Route path="/investigate/bad" element={<BrokenPage />} />
               <Route path="/investigate/:threadId?" element={<Page label="Investigate content" />} />
               <Route path="/broken" element={<BrokenPage />} />
+              <Route path="/tools/engine-health" element={<textarea aria-label="Question" autoFocus />} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -490,6 +491,48 @@ describe('AppShell', () => {
 
     expect(screen.getByRole('navigation', { name: 'Mobile primary' })).toBeInTheDocument();
     expect(screen.getByLabelText('Project')).toHaveValue(PRIMARY_PROJECT_ID);
+  });
+
+  it('keeps the focus in the open drawer and closes it on Escape', async () => {
+    const user = userEvent.setup();
+    setMatchMediaMatches(false);
+
+    renderShell();
+
+    const opener = await screen.findByRole('button', { name: 'Open navigation' });
+    await user.click(opener);
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    for (let presses = 0; presses < 20; presses += 1) {
+      await user.tab();
+      expect(drawer).toContainElement(document.activeElement as HTMLElement);
+    }
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
+  it('closes the drawer on a link to the page that is open', async () => {
+    const user = userEvent.setup();
+    setMatchMediaMatches(false);
+    renderShell();
+
+    await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
+    await user.click(screen.getByRole('link', { name: 'Overview' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('leaves the focus to the page that a link in the drawer opens', async () => {
+    const user = userEvent.setup();
+    setMatchMediaMatches(false);
+    renderShell();
+
+    await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
+    await user.click(await screen.findByTitle('Open engine health'));
+
+    expect(await screen.findByLabelText('Question')).toHaveFocus();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('switches the theme mode from the command palette', async () => {
