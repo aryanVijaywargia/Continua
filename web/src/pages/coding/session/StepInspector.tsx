@@ -5,6 +5,7 @@ import type { CodingSession, CodingStep, CodingText } from '../../../api/coding'
 import { CopyIconButton } from '../../../components/trace/CopyIconButton';
 import { DateTime } from '../../../components/ui/DateTime';
 import { formatBytes, formatDuration, formatTokens } from '../../../utils/format';
+import { TEXT_LINK } from '../kit';
 import { CheckResult } from '../parts';
 import { useCodingFindings, useCodingSteps, useCodingStepText } from '../queries';
 import { costText, findingPath, markText, plural, sessionPath, toolName } from '../words';
@@ -53,8 +54,8 @@ export function StepInspector({
 
   return (
     <section aria-label="Open step">
-      <div className="sticky top-0 z-10 flex h-10 items-center gap-1 border-b border-line bg-panel pl-4 pr-2">
-        <h2 className="m-0 truncate font-mono text-xs font-medium text-fg">
+      <div className="sticky top-0 z-10 flex h-11 items-center gap-1 rounded-tr-[10px] bg-panel pl-4 pr-2">
+        <h2 className="m-0 truncate text-[13px] font-semibold text-fg">
           {step?.kind === 'LLM' ? 'Answer' : step ? toolName(step.name) : 'Step'}
         </h2>
         <span className="flex-1" />
@@ -79,7 +80,7 @@ export function StepInspector({
       {step ? (
         <StepBody key={step.id} found={found} session={session} step={step} />
       ) : (
-        <p className="m-0 px-4 py-5 text-[13px] text-fg-2">
+        <p className="m-0 px-4 py-3 text-fg-2">
           {stepsQuery.isPending || isLater
             ? 'Loading the step.'
             : stepsQuery.isError
@@ -106,7 +107,7 @@ function IconButton({
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] text-fg-2 hover:bg-hover hover:text-fg"
+      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-hover hover:text-fg max-md:h-10 max-md:w-10"
     >
       {children}
     </button>
@@ -142,27 +143,27 @@ function StepBody({
   ];
 
   return (
-    <div className="px-4 pb-8 pt-3">
+    <div className="px-4 pb-5 pt-1">
       {step.check ? <CheckExplained check={step.check} session={session} /> : null}
       {step.counted_in ? (
-        <p className="m-0 mb-3 text-[13px] text-fg-2">
+        <p className="m-0 mb-3 text-fg-2">
           A copy from{' '}
-          <Link to={sessionPath(step.counted_in)} className="text-accent hover:underline">
+          <Link to={sessionPath(step.counted_in)} className={TEXT_LINK}>
             the session before this one
           </Link>
           . Its tokens count there.
         </p>
       ) : null}
-      <dl className="m-0 grid grid-cols-[92px_minmax(0,1fr)] gap-y-1 text-xs">
+      <dl className="m-0 grid grid-cols-[92px_minmax(0,1fr)] gap-y-1.5 text-xs">
         {facts.map(([label, value]) => (
           <div key={label} className="contents">
             <dt className="text-fg-3">{label}</dt>
-            <dd className="m-0 break-words font-mono text-fg">{value}</dd>
+            <dd className="m-0 break-words text-fg">{value}</dd>
           </div>
         ))}
       </dl>
       {textQuery.isError ? (
-        <p role="alert" className="mt-4 text-[13px] text-err">
+        <p role="alert" className="m-0 mt-4 text-err">
           Could not load the text: {textQuery.error.message}
         </p>
       ) : textQuery.data ? (
@@ -199,7 +200,7 @@ function CheckExplained({
   const findingsQuery = useCodingFindings();
   if (!check.unmarked) {
     return (
-      <p className="m-0 mb-3 text-[13px]">
+      <p className="m-0 mb-3">
         <span className="font-mono text-xs text-fg-2">{check.tool}</span>{' '}
         <CheckResult check={check} />
       </p>
@@ -212,7 +213,7 @@ function CheckExplained({
       candidate.unmarked_failures?.check === check.tool
   );
   return (
-    <div className="mb-4 border-l-[3px] border-err bg-err-bg px-3 py-2.5 text-[13px] leading-5 text-fg">
+    <div className="mb-4 rounded-[8px] bg-err-bg px-3 py-2.5 text-fg">
       <p className="m-0 font-medium">The output shows a failure. The log has no error mark.</p>
       {check.feeds_pipe ? (
         <p className="m-0 mt-1 text-fg-2">
@@ -220,10 +221,7 @@ function CheckExplained({
         </p>
       ) : null}
       {finding ? (
-        <Link
-          to={findingPath(finding.id)}
-          className="mt-1.5 inline-block text-xs font-medium text-accent hover:underline"
-        >
+        <Link to={findingPath(finding.id)} className={`mt-1.5 inline-block text-xs ${TEXT_LINK}`}>
           {plural(finding.unmarked_failures?.unmarked ?? 0, 'time')} in {finding.repository.name}:
           see what to change
         </Link>
@@ -279,7 +277,7 @@ function TextBlock({
   return (
     <div className="mt-4">
       <div className="mb-1 flex items-center gap-2 text-xs text-fg-3">
-        <h3 className="m-0 text-xs font-normal">{label}</h3>
+        <h3 className="m-0 text-xs font-medium">{label}</h3>
         {text.state === 'stored' ? (
           <CopyIconButton aria-label={`Copy the ${label.toLowerCase()}`} getValue={() => content} />
         ) : null}
@@ -287,7 +285,7 @@ function TextBlock({
         {text.cut ? <span>cut from {formatBytes(text.original_bytes)}</span> : null}
       </div>
       {text.state === 'stored' ? (
-        <pre className="relative m-0 max-h-[420px] overflow-auto whitespace-pre-wrap break-words rounded-[3px] bg-code px-3 py-2.5 font-mono text-xs leading-[18px] text-fg">
+        <pre className="relative m-0 max-h-[420px] overflow-auto whitespace-pre-wrap break-words rounded-[6px] bg-code px-3 py-2.5 font-mono text-xs leading-[18px] text-fg">
           {place ? (
             <FoundText place={place} scrollTo={scrollBlockTo} text={content} />
           ) : (
@@ -295,7 +293,7 @@ function TextBlock({
           )}
         </pre>
       ) : (
-        <p className="m-0 text-[13px] text-fg-2">{NO_TEXT[text.state]}</p>
+        <p className="m-0 text-fg-2">{NO_TEXT[text.state]}</p>
       )}
     </div>
   );

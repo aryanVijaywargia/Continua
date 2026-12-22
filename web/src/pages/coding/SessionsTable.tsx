@@ -1,6 +1,7 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
+import { ArrowDown } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import type { CodingSession } from '../../api/coding';
+import type { CodingSession, CodingSessionSort } from '../../api/coding';
 import { isTypingTarget } from '../traces/keyboard';
 import { Dot, NUMBER, TD, TH } from './kit';
 import { MatchText } from './parts';
@@ -34,20 +35,24 @@ const WIDEST = 'hidden min-[1280px]:table-cell';
  * in the traces table.
  */
 export function SessionsTable({
-  byWait = false,
   keys = false,
   label,
+  onSort,
   q = '',
   sessions,
+  sort,
 }: {
-  /** Shows the longest wait in place of the length. */
-  byWait?: boolean;
   keys?: boolean;
   label: string;
+  /** Gets the order that a click on a column asks for: undefined for the newest first. */
+  onSort?: (sort: CodingSessionSort | undefined) => void;
   /** The text that the person searches for, or ''. */
   q?: string;
   sessions: readonly CodingSession[];
+  /** By the longest wait, the column of the length shows the wait. */
+  sort?: CodingSessionSort;
 }) {
+  const byWait = sort === 'longest_wait';
   const bodyRef = useRef<HTMLTableSectionElement>(null);
 
   useEffect(() => {
@@ -73,7 +78,7 @@ export function SessionsTable({
     <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0">
       <thead className="max-md:sr-only">
         <tr>
-          <th scope="col" className={`${TH} w-[13%] ${WIDE}`}>
+          <th scope="col" className={`${TH} w-[132px] ${WIDE}`}>
             When
           </th>
           <th scope="col" className={TH}>
@@ -85,15 +90,26 @@ export function SessionsTable({
           <th scope="col" className={`${TH} ${WIDE} w-[17%] min-[1280px]:w-[14%]`}>
             Project
           </th>
-          <th scope="col" className={`${TH} ${WIDEST} w-[12%]`}>
+          <th scope="col" className={`${TH} ${WIDEST} w-[116px]`}>
             Model
           </th>
-          <th scope="col" className={`${TH} ${NUMBER} ${WIDE} w-[10%] min-[1280px]:w-[8%]`}>
+          <NumberHead
+            className={`${WIDE} ${byWait ? 'w-[112px]' : 'w-[88px]'}`}
+            onSort={onSort}
+            sort={byWait ? 'longest_wait' : 'length'}
+            sorted={sort}
+          >
             {byWait ? 'Longest wait' : 'Worked'}
-          </th>
-          <th scope="col" className={`${TH} ${NUMBER} ${WIDEST} w-[8%]`}>
-            <span title="Estimated from list prices">Cost</span>
-          </th>
+          </NumberHead>
+          <NumberHead
+            className={`${WIDEST} w-[92px]`}
+            onSort={onSort}
+            sort="estimated_cost"
+            sorted={sort}
+            title="Estimated from list prices"
+          >
+            Cost
+          </NumberHead>
         </tr>
       </thead>
       <tbody ref={bodyRef}>
@@ -107,6 +123,51 @@ export function SessionsTable({
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** The head of a column of numbers. A click puts the largest first, and one more the newest. */
+function NumberHead({
+  children,
+  className,
+  onSort,
+  sort,
+  sorted,
+  title,
+}: {
+  children: string;
+  className: string;
+  onSort?: (sort: CodingSessionSort | undefined) => void;
+  sort: CodingSessionSort;
+  sorted?: CodingSessionSort;
+  title?: string;
+}) {
+  const isSorted = sort === sorted;
+  return (
+    <th
+      scope="col"
+      aria-sort={isSorted ? 'descending' : undefined}
+      title={title}
+      className={`${TH} ${NUMBER} ${className}`}
+    >
+      {onSort ? (
+        <button
+          type="button"
+          onClick={() => onSort(isSorted ? undefined : sort)}
+          className={`group/sort inline-flex min-h-[24px] items-center gap-0.5 rounded-[4px] hover:text-fg ${
+            isSorted ? 'text-fg' : ''
+          }`}
+        >
+          <ArrowDown
+            aria-hidden="true"
+            className={`h-3 w-3 ${isSorted ? '' : 'opacity-0 group-hover/sort:opacity-60'}`}
+          />
+          {children}
+        </button>
+      ) : (
+        children
+      )}
+    </th>
   );
 }
 
@@ -130,7 +191,9 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
       }}
       className="group cursor-pointer hover:bg-hover focus-visible:bg-sel focus-visible:!outline-offset-[-2px]"
     >
-      <td className={`${TD} ${WIDE} text-fg-2`}>{whenText(session.last_activity_at)}</td>
+      <td className={`${TD} ${WIDE} whitespace-nowrap text-fg-2`}>
+        {whenText(session.last_activity_at)}
+      </td>
       <th scope="row" className={`${TD} text-left font-normal`}>
         <Link
           to={path}
@@ -172,8 +235,10 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
       <td className={`${TD} ${WIDEST} text-fg-2`}>
         <Models session={session} />
       </td>
-      <td className={`${TD} ${NUMBER} ${WIDE}`}>{longDuration(ms)}</td>
-      <td className={`${TD} ${NUMBER} ${WIDEST} ${cost === NO_COST ? 'text-fg-3' : ''}`}>{cost}</td>
+      <td className={`${TD} ${NUMBER} ${WIDE} text-fg-2`}>{longDuration(ms)}</td>
+      <td className={`${TD} ${NUMBER} ${WIDEST} ${cost === NO_COST ? 'text-fg-3' : 'text-fg-2'}`}>
+        {cost}
+      </td>
     </tr>
   );
 }
@@ -198,7 +263,7 @@ function Models({ session: { agent, models } }: { session: CodingSession }) {
 /** What went wrong in a session, or that nothing was seen. Red is only for a problem. */
 export function Outcome({ session }: { session: CodingSession }) {
   const problem = problemOf(session);
-  if (!problem) return <span className="text-fg-3">Nothing seen</span>;
+  if (!problem) return <span className="sr-only">Nothing seen</span>;
   return (
     <span className="flex min-w-0 items-center gap-2" title={factText(problem)}>
       <Dot />

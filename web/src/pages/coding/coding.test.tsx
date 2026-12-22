@@ -364,7 +364,12 @@ describe('the simple view', () => {
     const api = createSampleApi();
     const id = await idOf(api, 'nested tables');
     const { router, user } = open(`/agents/sessions/${id}`, api);
-    expect(await screen.findByText('A check failed, and the log did not say so.')).toBeVisible();
+    const problem = await screen.findByRole('region', {
+      name: 'A check failed, and the log did not say so',
+    });
+    expect(
+      within(problem).getByRole('heading', { name: '3 checks failed without a mark' })
+    ).toBeVisible();
     expect(screen.queryByRole('navigation', { name: 'Requests' })).not.toBeInTheDocument();
 
     await user.click(screen.getAllByRole('link', { name: /go test/ })[0]);
@@ -397,6 +402,27 @@ describe('the session list', () => {
     await waitFor(() => expect(rowTitles()[0]).toBe('Build the radar view for the kiosk'));
     expect(screen.getByRole('columnheader', { name: 'Longest wait' })).toBeInTheDocument();
     expect(router.state.location.search).toBe('?sort=longest_wait');
+  });
+
+  it('sorts by a click on a column, and one more click brings back the newest first', async () => {
+    const { router, user } = open(PATHS.sessions);
+    await screen.findByText('44 sessions');
+    const newest = rowTitles()[0];
+    await user.click(screen.getByRole('button', { name: 'Worked' }));
+    await waitFor(() => expect(router.state.location.search).toBe('?sort=length'));
+    await user.click(screen.getByRole('button', { name: 'Cost' }));
+    await waitFor(() => expect(router.state.location.search).toBe('?sort=estimated_cost'));
+    expect(screen.getByRole('columnheader', { name: 'Cost' })).toHaveAttribute(
+      'aria-sort',
+      'descending'
+    );
+    expect(screen.getByRole('columnheader', { name: 'Worked' })).not.toHaveAttribute('aria-sort');
+    expect(screen.getByLabelText('Order')).toHaveValue('estimated_cost');
+    await waitFor(() => expect(rowTitles()[0]).not.toBe(newest));
+
+    await user.click(screen.getByRole('button', { name: 'Cost' }));
+    await waitFor(() => expect(rowTitles()[0]).toBe(newest));
+    expect(router.state.location.search).toBe('');
   });
 
   it('keeps its filters in the URL and says when nothing matches', async () => {

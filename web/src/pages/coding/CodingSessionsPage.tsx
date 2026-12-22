@@ -1,7 +1,7 @@
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import type { CodingFactKind, CodingSessionSort, CodingStatus } from '../../api/coding';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { Action, LoadError, PAGE, PageTitle, SECOND_ACTION, WaitingRows } from './kit';
+import { Action, Card, LoadError, PAGE, PageTitle, SECOND_ACTION, STACK, Waiting } from './kit';
 import { FilterSelect } from './parts';
 import { useCodingSessions } from './queries';
 import { SearchBox } from './SearchBox';
@@ -48,18 +48,17 @@ export function CodingSessionsPage() {
     );
 
   return (
-    <div className={PAGE}>
-      <PageTitle lead="Every session in the time and the projects that you chose. Search finds commands, files and words in all of their text.">
-        Sessions
-      </PageTitle>
-      <div className="mt-5 flex flex-wrap items-center gap-2.5">
-        <SearchBox
-          label="Search inside sessions"
-          placeholder="Search inside sessions: a command, a file, a word you typed"
-          value={own.q ?? ''}
-          onChange={(q) => change({ q: q || undefined })}
-          widthClass="min-w-0 flex-[1_1_300px] !h-[38px] !rounded-[9px] !border-line-strong"
-        />
+    <div className={`${PAGE} ${STACK}`}>
+      <PageTitle>Sessions</PageTitle>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+        <div className="min-w-0 flex-[1_1_260px] max-md:basis-full">
+          <SearchBox
+            label="Search inside sessions"
+            placeholder="A command, a file, or a word you typed"
+            value={own.q ?? ''}
+            onChange={(q) => change({ q: q || undefined })}
+          />
+        </div>
         <FilterSelect
           label="Show"
           all="All sessions"
@@ -89,9 +88,9 @@ export function CodingSessionsPage() {
             .map(([value, label]) => ({ value, label }))}
         />
       </div>
-      <p role="status" className="m-0 mb-1 mt-5 text-[13px] font-semibold text-fg-2">
+      <p role="status" className="m-0 -mt-1 text-xs tabular-nums text-fg-3">
         {total === undefined
-          ? ' '
+          ? '\u00a0'
           : sessionsQuery.isPlaceholderData
             ? own.q
               ? 'Searching'
@@ -105,9 +104,9 @@ export function CodingSessionsPage() {
           onRetry={() => void sessionsQuery.refetch()}
         />
       ) : sessionsQuery.isPending ? (
-        <WaitingRows rows={8} />
+        <Waiting className="h-[620px]" />
       ) : sessions.length === 0 && !sessionsQuery.isPlaceholderData ? (
-        <div className="border-t border-line py-9 text-fg-2">
+        <Card className="!py-6 text-fg-2">
           <p className="m-0">
             {filtered
               ? 'No session matches. Try another word, a longer period, or more projects.'
@@ -122,33 +121,36 @@ export function CodingSessionsPage() {
               Clear the search
             </button>
           ) : null}
-        </div>
+        </Card>
       ) : (
-        <div aria-busy={sessionsQuery.isPlaceholderData} className="aria-busy:opacity-50">
-          <SessionsTable
-            keys
-            byWait={own.sort === 'longest_wait'}
-            label="Sessions"
-            q={own.q}
-            sessions={sessions}
-          />
-        </div>
-      )}
-      {sessionsQuery.hasNextPage ? (
-        <div className="flex items-center gap-3 py-4">
-          <Action
-            busy={sessionsQuery.isFetchingNextPage}
-            onClick={() => void sessionsQuery.fetchNextPage()}
-          >
-            Show more
-          </Action>
-          {sessionsQuery.isFetchNextPageError ? (
-            <span role="alert" className="text-err">
-              {sessionsQuery.error.message}
-            </span>
+        <Card className="!pb-1.5 !pt-1">
+          <div aria-busy={sessionsQuery.isPlaceholderData} className="aria-busy:opacity-50">
+            <SessionsTable
+              keys
+              label="Sessions"
+              onSort={(sort) => change({ sort })}
+              q={own.q}
+              sessions={sessions}
+              sort={own.sort}
+            />
+          </div>
+          {sessionsQuery.hasNextPage ? (
+            <div className="flex items-center gap-3 border-t border-line py-2">
+              <Action
+                busy={sessionsQuery.isFetchingNextPage}
+                onClick={() => void sessionsQuery.fetchNextPage()}
+              >
+                Show more
+              </Action>
+              {sessionsQuery.isFetchNextPageError ? (
+                <span role="alert" className="text-err">
+                  {sessionsQuery.error.message}
+                </span>
+              ) : null}
+            </div>
           ) : null}
-        </div>
-      ) : null}
+        </Card>
+      )}
     </div>
   );
 }
