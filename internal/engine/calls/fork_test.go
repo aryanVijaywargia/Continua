@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -368,6 +370,33 @@ func TestAStaleArmHoldsNothing(t *testing.T) {
 	assert.Equal(t, &live, bound.Process)
 }
 
+// A fork that nobody starts holds the writes of other agents for an hour, and not until a person
+// ends it (#756). After that it holds only a write that would repeat a recorded one: the agent of
+// the fork can have started without its CONTINUA_RUN_ID. An agent can still start on it later.
+func TestAForkThatNobodyStarts(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		recorder := f.attach(t, "recorder")
+		f.record(t, recorder.mergeCall(`{"pr": 1}`), `{"merged": 1}`)
+		require.Equal(t, calls.ActionExecute, f.begin(t, recorder.mergeCall(`{"pr": 4}`)).Action)
+		f.fork(t, &calls.Fork{})
+		time.Sleep(59 * time.Minute)
+		held := f.unboundWrite(t, "shim 1", "github", `{"pr": 2}`)
+		assert.Equal(t, calls.ActionWait, held.Action)
+		time.Sleep(2 * time.Minute)
+		assert.Equal(t, calls.ActionExecute, f.unboundWrite(t, "shim 2", "github", `{"pr": 2}`).Action)
+		assert.Equal(t, calls.ActionWait, f.unboundWrite(t, "shim 2b", "github", `{"pr": 1}`).Action, "a recorded write")
+		assert.Equal(t, calls.ActionWait, f.unboundWrite(t, "shim 2c", "github", `{"pr": 4}`).Action, "it may have run")
+
+		process := self(t)
+		bound, err := calls.BindRun(context.Background(), f.engine, f.project, f.run.ID, process, nil)
+		require.NoError(t, err)
+		assert.Equal(t, journal.RunStatusArmed, bound.Status)
+		assert.Equal(t, calls.ActionWait, f.unboundWrite(t, "shim 3", "github", `{"pr": 3}`).Action, "its agent starts")
+	})
+}
+
 // A fork without through_seq replays the steps that its source has when it forks: a source that
 // still runs does not add to the set.
 func TestAForkReplaysTheStepsOfItsSourceAtTheFork(t *testing.T) {
@@ -411,17 +440,24 @@ func TestAnArmedReplayHoldsTheWritesOfAReleasedReplay(t *testing.T) {
 	assert.Equal(t, f.run.ID, answer.Gate.OriginRunID)
 }
 
-// CONTINUA_RUN_ID binds an armed run only in the project of the shim: a shim of another project
-// does not end the arm.
+// CONTINUA_RUN_ID, and the process of `continua run --fork`, bind an armed run only in the project
+// of the shim: a shim of another project does not end the arm.
 func TestAShimOfAnotherProjectDoesNotBindAFork(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, shortGrace)
 	f.record(t, f.attach(t, "recorder").mergeCall(`{"pr": 1}`), `{"merged": 1}`)
-	f.fork(t, &calls.Fork{})
-	e, err := calls.RegisterExecutor(context.Background(), f.engine, f.otherProject(t), &journal.Executor{
-		ID: "other", Kind: journal.ExecutorKindShim, Cwd: "/work", RunID: &f.run.ID,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, f.run.ID, *e.RunID)
+	process := self(t)
+	f.fork(t, &calls.Fork{Process: &process})
+	register := func(project uuid.UUID, e *journal.Executor) {
+		e.Kind, e.Cwd = journal.ExecutorKindShim, "/work"
+		registered, err := calls.RegisterExecutor(context.Background(), f.engine, project, e)
+		require.NoError(t, err)
+		assert.Equal(t, f.run.ID, *registered.RunID)
+	}
+	other := f.otherProject(t)
+	register(other, &journal.Executor{ID: "by id", RunID: &f.run.ID})
+	register(other, &journal.Executor{ID: "by process", PIDChain: []journal.Process{process}})
 	assert.Equal(t, journal.RunStatusArmed, f.detail(t).Status)
+	register(f.project, &journal.Executor{ID: "its own", PIDChain: []journal.Process{process}})
+	assert.Equal(t, journal.RunStatusOpen, f.detail(t).Status)
 }

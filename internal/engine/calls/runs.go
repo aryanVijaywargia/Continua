@@ -18,16 +18,15 @@ import (
 // RegisterExecutor stores the executor e. Without a RunID it gets the run of the nearest
 // `continua run` process in its process chain: an agent does not always give the
 // CONTINUA_RUN_ID of its environment to the MCP servers that it starts. Either run is fixed
-// for the executor, and an armed run is bound from then on (#592): the run of the process
-// chain, or the run of the RunID in the project of the request, projectID. A run of another
-// project stays armed: the calls of the executor fail there (ErrOtherProject).
+// for the executor, and an armed run in the project of the request, projectID, is bound from then
+// on (#592). A run of another project stays armed: the calls of the executor fail there
+// (ErrOtherProject).
 func RegisterExecutor(
 	ctx context.Context, engine *supervisor.Supervisor, projectID uuid.UUID, e *journal.Executor,
 ) (executor journal.Executor, err error) {
 	err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 		var run journal.Run
 		var err error
-		chained := false
 		if e.RunID != nil {
 			if run, err = tx.Run(ctx, *e.RunID); err != nil {
 				return err
@@ -41,12 +40,12 @@ func RegisterExecutor(
 			if err != nil {
 				return err
 			}
-			e.RunID, chained = &run.ID, true
+			e.RunID = &run.ID
 		}
 		if e.RunID != nil {
 			e.RunBinding = journal.RunBindingFixed
 		}
-		if chained || e.RunID != nil && run.ProjectID == projectID {
+		if e.RunID != nil && run.ProjectID == projectID {
 			if err := bind(ctx, tx, &run); err != nil {
 				return err
 			}
@@ -125,7 +124,8 @@ type RunEnd struct {
 
 // EndRun ends the project's run and its trace. Ending a run again with the same status
 // changes nothing, and with another one fails with ErrRunEnded. A call that still runs
-// keeps running, and Complete records its result. Cancelling also cancels the run's
+// keeps running, and Complete records its result, while its executor lives. A read of an
+// executor that is gone ends as failed. Cancelling also cancels the run's
 // pending gates.
 func EndRun(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, end *RunEnd,
@@ -158,6 +158,19 @@ func EndRun(
 		}
 		if end.Status == journal.RunStatusCancelled {
 			if err := tx.CancelGates(ctx, runID); err != nil {
+				return err
+			}
+		}
+		reading, err := tx.ReadingExecutors(ctx, runID)
+		if err != nil {
+			return err
+		}
+		for _, executorID := range reading {
+			// The end of an executor that is attached ends its reads later (markInDoubt).
+			if !engine.Lost(executorID) {
+				continue
+			}
+			if err := tx.EndLostReads(ctx, executorID); err != nil {
 				return err
 			}
 		}

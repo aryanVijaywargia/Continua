@@ -733,7 +733,7 @@ func (t *Tx) DropDeniedCall(ctx context.Context, runID uuid.UUID, clientCallID s
 	return nil
 }
 
-// RunningExecutors returns the executors that have a running write step.
+// RunningExecutors returns the executors that have a running step.
 func (t *Tx) RunningExecutors(ctx context.Context) ([]string, error) {
 	ids, err := t.q.ListRunningExecutors(ctx)
 	if err != nil {
@@ -746,13 +746,58 @@ func (t *Tx) RunningExecutors(ctx context.Context) ([]string, error) {
 // returns their number: each call may have run, and its result is lost. A nil executorID
 // selects the steps that no executor ran, the calls that the server itself sent
 // upstream. Running read steps stay running: a read that runs again does no harm, so it
-// needs no decision (#591).
+// needs no decision (#591). EndLostReads ends those of a run that ended.
 func (t *Tx) MarkInDoubt(ctx context.Context, executorID *string) (int64, error) {
 	marked, err := t.q.MarkStepsInDoubt(ctx, executorID)
 	if err != nil {
 		return 0, fmt.Errorf("mark the running steps of a gone executor in doubt: %w", err)
 	}
 	return marked, nil
+}
+
+// lostRead is the error of a read whose executor and run are gone, so that no pass runs it again.
+const lostRead = "The agent ended before it had the answer of this call."
+
+// ReadingExecutors returns the executors that have a running read in the run.
+func (t *Tx) ReadingExecutors(ctx context.Context, runID uuid.UUID) ([]string, error) {
+	ids, err := t.q.ListRunningExecutorsOfRun(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("list the executors with running reads of run %s: %w", runID, err)
+	}
+	return ids, nil
+}
+
+// EndLostReads marks the running reads of an executor that is gone failed, in the runs that ended,
+// and closes their spans. In a run that is open, the next pass can run them again.
+func (t *Tx) EndLostReads(ctx context.Context, executorID string) error {
+	rows, err := t.q.ListRunningReads(ctx, &executorID)
+	if err != nil {
+		return fmt.Errorf("list the running reads of executor %q: %w", executorID, err)
+	}
+	steps, err := stepsFromRows(rows)
+	if err != nil {
+		return err
+	}
+	for i := range steps {
+		st, message := &steps[i], lostRead
+		run, err := t.Run(ctx, st.RunID)
+		if err != nil {
+			return err
+		}
+		now := t.Now()
+		st.Status, st.Error, st.EndedAt = StepStatusFailed, &message, &now
+		if _, err := t.UpdateStep(ctx, st); err != nil {
+			return err
+		}
+		// The delete of a project removes the spans before the runs, in several transactions. An
+		// error here would keep the engine from marking any write of a gone executor.
+		if err := t.UpdateStepSpan(ctx, run.TraceID, st.SpanID, &SpanState{
+			Status: string(StepStatusFailed), StatusMessage: &message, StartTime: *st.StartedAt, EndTime: &now,
+		}); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 // StepCounts is the number of a run's steps.

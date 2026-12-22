@@ -130,8 +130,7 @@ type Config struct {
 	// Stdin and Stdout are the connection to the agent.
 	Stdin  io.Reader
 	Stdout io.WriteCloser
-	// Stderr is the standard error of the shim and of a stdio upstream. It is a file, so
-	// the upstream writes to it itself.
+	// Stderr is the standard error of the shim, which also gets that of a stdio upstream.
 	Stderr *os.File
 }
 

@@ -143,7 +143,7 @@ func TestMarkInDoubt(t *testing.T) {
 
 		executors, err := tx.RunningExecutors(ctx)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"shim-a", "shim-b"}, executors)
+		assert.Equal(t, []string{"shim-a", "shim-b", "shim-c"}, executors)
 		marked, err := tx.MarkInDoubt(ctx, ptr("shim-a"))
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), marked)
@@ -154,7 +154,7 @@ func TestMarkInDoubt(t *testing.T) {
 		assert.Equal(t, []string{"a write", "server write"}, inDoubt())
 		executors, err = tx.RunningExecutors(ctx)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"shim-b"}, executors)
+		assert.Equal(t, []string{"shim-a", "shim-b", "shim-c"}, executors, "the reads of shim-a and shim-c still run")
 	})
 }
 

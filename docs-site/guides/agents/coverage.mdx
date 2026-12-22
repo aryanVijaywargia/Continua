@@ -69,7 +69,8 @@ What a recorded call gives you today:
   that shim can be the agent's, which lost the fork. The gate names the fork. The wait ends
   when a shim joins the fork, when you release or cancel it, or when `continua run` exits or
   is killed. A fork whose recording was deleted holds no write. A fork that you arm in the
-  console and never start holds writes until you release or cancel it.
+  console and do not start holds each such write for an hour. After that it holds only the writes
+  that would repeat a recorded one, until you release or cancel it.
 - **Not yet built:** undo: its endpoint answers `501 not_implemented`. A completed write
   already stores [how to undo it](/guides/agents/policy#undo), also one in doubt whose result
   you supply. An SDK run waits for your decision and takes it. The shim and the front do not
@@ -112,7 +113,7 @@ P7, the client facts of Claude Code 2.1.350:
 | Hold of a call with progress every 5 s | no cut in 240 s; 47 progress messages passed through the shim |
 | Hold of a call through the front | no cut in 240 s, without progress |
 | A server restart during an HTTP call | the model sees "MCP server "NAME" connection closed before the tool call was answered. The tool may have run: check whether it did before running it again." |
-| A shim killed with `kill -9` | the model sees `Connection closed`, but only when the MCP server ends too: on macOS the server stays alive, and Claude Code waited 3 minutes for it in our test ([#750](https://github.com/aryanVijaywargia/Continua/issues/750)) |
+| A shim killed with `kill -9` | the model sees `Connection closed`. In our test on macOS it saw that only when the MCP server ended too, 3 minutes later. Since [#750](https://github.com/aryanVijaywargia/Continua/issues/750) the connection closes with the shim, which a process test checks |
 
 ## Test results with Hermes
 

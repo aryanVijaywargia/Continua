@@ -58,7 +58,8 @@ pass before is dead. Start the program again after that time.
 A tool is a write unless you say `effect="read"`. The difference matters when a call broke off,
 for example with a crash or Ctrl+C in the middle:
 
-- A read runs again.
+- A read runs again. A read that ended returns its recorded result, but only for equal
+  arguments. With other arguments the function runs.
 - A write may have taken effect, so it never runs again by itself. The next pass stops at the
   call, and prints a warning with the link to the console. Check what happened. Then supply the
   result, approve the call to run it again, or reject it, which raises `GateRejectedError`.

@@ -279,7 +279,6 @@ function StepInspector({
       : 'loading';
   const isFailed = span.status === 'FAILED';
   const notClosed = isNotClosedStep(span, getTraceTiming(trace).running);
-  const hasError = isFailed || Boolean(span.error_message);
   // Null until the user picks a tab. This component is keyed by span, so
   // each newly selected step starts on its own default tab.
   const [pickedTab, setPickedTab] = useState<StepTab | null>(null);
@@ -297,7 +296,7 @@ function StepInspector({
     { id: 'attributes', label: 'Attributes' },
     { id: 'events', label: 'Events', count: timelineLoad.hasSnapshot ? spanEvents.length : undefined },
     { id: 'state', label: 'State diff', count: stateChanges.length || undefined },
-    ...(hasError ? [{ id: 'error' as const, label: 'Error' }] : []),
+    ...(isFailed ? [{ id: 'error' as const, label: 'Error' }] : []),
   ];
   // A failed step opens on its events, where the error sits in context, or on
   // its Error tab when it has no events. Events can load after the first
@@ -381,7 +380,10 @@ function StepInspector({
           ) : null}
         </div>
         {span.error_message ? (
-          <p className="truncate font-mono text-xs text-err" title={span.error_message}>
+          <p
+            className={`truncate font-mono text-xs ${isFailed ? 'text-err' : 'text-fg-2'}`}
+            title={span.error_message}
+          >
             {span.error_message.split('\n')[0]}
           </p>
         ) : null}
@@ -437,7 +439,7 @@ function StepInspector({
             />
             <PayloadSection
               emptyLabel={
-                hasError
+                isFailed
                   ? 'No output was recorded. The step failed: see the Error tab.'
                   : 'No output payload was recorded for this step.'
               }
@@ -495,7 +497,7 @@ function StepInspector({
           ) : timelineLoad.hasSnapshot ? (
             <InspectorEmptyState>
               No events were recorded for this step.
-              {hasError ? ' The error message is on the Error tab.' : null}
+              {isFailed ? ' The error message is on the Error tab.' : null}
             </InspectorEmptyState>
           ) : (
             <TimelineNotLoaded />

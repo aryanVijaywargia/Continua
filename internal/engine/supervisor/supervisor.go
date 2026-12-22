@@ -414,7 +414,8 @@ func (s *Supervisor) deletePayloads() {
 }
 
 // markInDoubt marks the running write steps of executorID, or with "" those of every
-// executor, in_doubt in one transaction, except while the executor holds an attachment.
+// executor, in_doubt in one transaction, except while the executor holds an attachment. It also
+// ends its running reads in the runs that ended (EndLostReads).
 // This is where a step loses its executor; the gate on such a step is #591.
 //
 // It tries until the transaction commits, so that no step of a gone executor stays
@@ -440,6 +441,9 @@ func (s *Supervisor) markInDoubt(executorID string) bool {
 					return err
 				}
 				marked[id] = steps
+				if err := tx.EndLostReads(ctx, id); err != nil {
+					return err
+				}
 			}
 			return nil
 		})
@@ -479,6 +483,16 @@ func (s *Supervisor) liveness(executorID string) Liveness {
 	default:
 		return LivenessGone
 	}
+}
+
+// Lost reports whether the executor holds no attachment after the start grace. It says so
+// before Liveness does, which is unknown until the steps of the executor are marked: a
+// transaction that ends a run between the two must end the reads itself, because the marking
+// found the run open.
+func (s *Supervisor) Lost(executorID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.graceOver && s.attached[executorID] == 0
 }
 
 // LiveInGroup returns the executors of the capture group that hold an attachment.

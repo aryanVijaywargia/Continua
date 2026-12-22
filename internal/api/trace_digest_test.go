@@ -414,7 +414,7 @@ func TestGetTraceDigestOfAnAbandonedCall(t *testing.T) {
 	spans := getOK[SpanList](t, f, tracePath+"/spans").Spans
 	require.Len(t, spans, 1)
 	assert.Equal(t, abandoned.SpanId, spans[0].SpanId)
-	assert.Equal(t, SpanStatus("FAILED"), spans[0].Status)
+	assert.Equal(t, SpanStatus("COMPLETED"), spans[0].Status, "nothing failed")
 	assert.Equal(t, "The call did not go upstream.", *spans[0].ErrorMessage)
 
 	d := getOK[TraceDigest](t, f, tracePath+"/digest")

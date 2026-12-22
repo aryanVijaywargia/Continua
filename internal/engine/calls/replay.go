@@ -3,6 +3,7 @@ package calls
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -157,6 +158,10 @@ func (b *beginning) gated(ctx context.Context, kind journal.GateKind, candidates
 	return b.answerFor(ctx, &updated)
 }
 
+// armedTime is how long a replay without a process holds each write of the agents that have no run.
+// A person arms it in the console, and starts its agent within minutes or not at all.
+const armedTime = time.Hour
+
 // armed holds a write of an executor that has no run of its own while the project has an armed
 // replay of its server (#592). The executor can be one of the agent that the replay is for,
 // which lost both its CONTINUA_RUN_ID and the `continua run` process among its ancestors: then
@@ -167,6 +172,10 @@ func (b *beginning) gated(ctx context.Context, kind journal.GateKind, candidates
 // `continua run` ends it when its command exits, or when the process of `continua run --fork`
 // that the replay has is gone. A call of a run that replays is the replay's own: replayed
 // decides it. A replay whose source run was deleted does not know its set, and holds nothing.
+//
+// A replay that got no process for armedTime probably has no agent, so other writes run from then
+// on. It still holds a write that equals one of its set, with or without an outcome: an agent that started
+// with CONTINUA_RUN_ID, and whose shims did not get it, looks the same.
 func (b *beginning) armed(ctx context.Context) (Answer, bool, error) {
 	if _, replaying := b.run.ReplaySet(); replaying || !b.call.unbound || b.call.Server == nil ||
 		b.call.effect() != journal.StepEffectWrite {
@@ -177,6 +186,17 @@ func (b *beginning) armed(ctx context.Context) (Answer, bool, error) {
 		return Answer{}, false, err
 	}
 	for i := range replays {
+		if replays[i].Process == nil && b.tx.Now().Sub(replays[i].CreatedAt) >= armedTime {
+			set, _ := replays[i].ReplaySet()
+			if set == nil {
+				continue
+			}
+			if repeats, err := b.tx.Repeats(ctx, set, b.lookup); err != nil {
+				return Answer{}, false, err
+			} else if !repeats {
+				continue
+			}
+		}
 		// The process came from this machine (fork, bind): its pid and start are of this
 		// system. Reading them is a system call, and waits for nothing.
 		if p := replays[i].Process; p == nil || !proc.Gone(int(p.PID), p.StartTime) {

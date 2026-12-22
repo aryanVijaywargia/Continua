@@ -1070,6 +1070,9 @@ paths:
 
         A second request with the same `name` and `run_key` returns the run that the
         first created.
+
+        The trace gets the `name` of the run. When its exporter sends a trace name of its own,
+        the trace gets that one, and the run keeps its name.
       tags: [Runs]
       requestBody:
         required: true
@@ -1269,7 +1272,8 @@ paths:
       description: |
         Marks the run and its trace `completed` or `failed`. `continua run` calls it when
         its command exits. No call can begin on the run afterwards, but the result of a
-        call that still runs is recorded. A run that has this status already stays as it
+        call that still runs is recorded while its executor is attached. A read of an executor
+        that is gone becomes `failed`. A run that has this status already stays as it
         is; one with another end gets `409`.
       tags: [Runs]
       parameters:
@@ -1309,7 +1313,7 @@ paths:
       description: |
         Marks the run and its trace `cancelled`, and cancels the run's pending gates. No
         call can begin on the run afterwards, but the result of a call that still runs is
-        recorded. A run that is `cancelled` already stays as it is; a finished one gets
+        recorded, except that of a read whose executor is gone: it becomes `failed`. A run that is `cancelled` already stays as it is; a finished one gets
         `409`.
       tags: [Runs]
       parameters:
@@ -1350,9 +1354,11 @@ paths:
         the replay set calls, from a shim that nothing binds to a run, waits on an `approval` gate
         in its own run whose `origin_run_id` is the fork, and does not go upstream. A fork that
         went live, a fork whose source run was deleted, and a fork whose `process` is gone hold
-        nothing. `continua run --fork` sends `process` and ends the run when its command exits,
-        which also ends the arm. A fork with the `process` of a `continua run` that has a live
-        fork of this run already returns that fork. An armed run cannot be forked: bind it.
+        nothing. A fork that is armed for an hour without a `process` holds only a new write that
+        equals a step of its replay set. `continua run --fork` sends `process` and ends the run
+        when its command exits, which also ends the arm. A fork with the `process` of a
+        `continua run` that has a live fork of this run already returns that fork. An armed run
+        cannot be forked: bind it.
 
         The response has the command that starts the agent on the new run. `undo_after` is
         not implemented yet and answers `501`.
@@ -1550,16 +1556,20 @@ paths:
         its own executor (see `pass_id`). A new pass of the run replays the history of the
         agents that are gone, and only of those. An agent lives while one executor of its
         pass or of its `capture_group` holds its attachment. The pass gets each recorded
-        outcome at most once. A write is never dropped and never repeated in silence: when
-        the server can be sure of neither, it answers `deny`. The first rule that applies to
-        a new call decides:
+        outcome at most once. A write is never dropped and never repeated in silence, while one
+        agent works in the run: when the server can be sure of neither, it answers `deny`. The
+        server cannot tell two agents in one run apart. When one of them ends and starts again,
+        or another one starts, it gets the outcomes that any gone agent left, with `resumed`,
+        also for a write that it wants as a new one. Give each agent a run of its own. The first
+        rule that applies to a new call decides:
 
         1. The pass was denied for an equal call, or did not get its answer, and the outcome
            arrived since then, with completeCall. The call gets that outcome, and does not
            run. `reason` says so to the agent, which can have wanted a new call.
         2. The pass got `execute` for a new step with this call before, and did not abandon
            it. It is past the history of the call and on its own, and gets no outcome of
-           another pass for it any more. Rule 6 is next.
+           another pass for it any more. The same holds after it ran a read of a gone agent
+           again (rule 3): it gets no older result. Rule 6 is next.
         3. A gone agent left a step with the same arguments and `occurrence`. A recorded
            result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
            read that has neither runs again. A read that failed, or whose result has
@@ -1569,7 +1579,8 @@ paths:
            call gets the oldest one.
         5. The call has a `step_name`, and a gone agent left a step with this name and
            `occurrence`, and with other arguments. The call gets that step as in rule 3,
-           with `diverged`. A read that runs again runs with the new arguments. This rule
+           with `diverged`. A read that runs again runs with the new arguments, and a read
+           does not get the outcome of a read with other arguments: rule 7 is next. This rule
            ends for a name when the pass gets `execute` for a new step with it, or `deny`
            by rule 6.
         6. The call is a write that may have run. While an equal write of the run is
@@ -1765,7 +1776,8 @@ paths:
         nothing and returns the step. The executor needs no attachment, so it can still
         report a result after it closed the attachment or lost it. Such a late result
         settles a step that is `in_doubt`, and cancels its `in_doubt` gate while that is
-        `pending`. The server records it also when the run has ended.
+        `pending`. The server records it also when the run has ended, except for a read
+        whose executor was gone then: that step is `failed` and stays so.
 
         A result over 8 MiB does not fail the call. The step completes, and the journal
         keeps the start of the result in its place: `output.truncated` is true. The
@@ -6653,9 +6665,9 @@ components:
           type: integer
           description: >-
             Spans of engine-run steps whose call was abandoned before it went
-            upstream. Such a span shows as failed with the message "The call did
-            not go upstream.", but nothing failed, so the digest does not count it
-            as a failure or a root cause.
+            upstream. Such a span shows as completed with the message "The call did
+            not go upstream.", and in data from older versions as failed. Nothing
+            failed, so the digest does not count it as a failure or a root cause.
         tokens_in:
           type: integer
           format: int64
