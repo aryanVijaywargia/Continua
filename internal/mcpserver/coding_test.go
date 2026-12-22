@@ -299,7 +299,7 @@ func TestCoding_WrongArguments(t *testing.T) {
 		{"coding_overview", `{"focus":"speed"}`, "focus must be one of all, problems, cost, skills"},
 		{"coding_overview", `{"days":0}`, "days must be from 1 to 365"},
 		{"coding_overview", `{"folder":"/"}`, `unknown field "folder"`},
-		{"coding_suggestions", `{"kind":"refused_command"}`, "kind must be one of worked_instead"},
+		{"coding_suggestions", `{"kind":"failing_command"}`, "kind must be one of worked_instead"},
 		{"coding_extensions", `{"name":"heliotrope"}`, "no session of this project had"},
 		{"coding_extensions", `{"kind":"agent"}`, "kind must be one of skill, mcp_server"},
 		{"coding_search", `{}`, "query needs one to 6 words"},
@@ -336,6 +336,8 @@ func TestCoding_HiddenText(t *testing.T) {
 	assert.Contains(t, answer["not_covered"].([]any)[0], "text is hidden")
 	assert.Equal(t, false, c.ask(t, "coding_check_command", map[string]any{"command": "make preview"})["known"])
 	assert.Empty(t, list(c.ask(t, "coding_search", map[string]any{"query": "berth"}), "sessions"))
+	assert.Contains(t, c.ask(t, "coding_search", map[string]any{"query": "berth", "match": "any"})["next"], "Continua cannot know it")
+	assert.Contains(t, c.ask(t, "coding_overview", map[string]any{"focus": "skills"})["repeated_work"], "cannot say if work repeats")
 	assert.NotContains(t, strings.Join(c.said, ""), "harbor")
 }
 

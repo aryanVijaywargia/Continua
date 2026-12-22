@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,12 +60,19 @@ func TestSearchWords(t *testing.T) {
 	add("close", start.Add(-time.Hour), "Look at the pump and the valve", "ls")
 	add("one", start, "Only the pump", "ls")
 	add("live", time.Now(), "The pump and the valve now", "ls")
-	found, total, err := db.SearchWords(ctx, &Filter{}, []string{"VALVE", "pump"}, 1, 5)
+	search := func(limit, matches int, words ...string) ([]WordsFound, int, error) {
+		page, err := db.SearchWords(ctx, &WordQuery{Filter: &Filter{}, Words: words, Limit: limit, Matches: matches})
+		if err != nil {
+			return nil, 0, err
+		}
+		return page.Sessions, page.Total, nil
+	}
+	found, total, err := search(1, 5, "VALVE", "pump")
 	require.NoError(t, err)
 	assert.Equal(t, 2, total)
 	require.Len(t, found, 1)
 	assert.Equal(t, "close", found[0].Session.ID, "both words are in one text")
-	found, _, err = db.SearchWords(ctx, &Filter{}, []string{"valve", "pump"}, 5, 1)
+	found, _, err = search(5, 1, "valve", "pump")
 	require.NoError(t, err)
 	require.Len(t, found, 2)
 	assert.Equal(t, "apart", found[1].Session.ID)
@@ -73,18 +81,53 @@ func TestSearchWords(t *testing.T) {
 	// The input of a tool is JSON, where a quote and a backslash look different.
 	add("quoted", start.Add(time.Hour), "Find it", `{"command":"rg \"name=\\\"foo\\\"\" src\\win\\app.go"}`)
 	for _, word := range []string{`name=\"foo`, `src\win\app.go`, "app.go"} {
-		found, _, err = db.SearchWords(ctx, &Filter{}, []string{word, "find"}, 5, 1)
+		found, _, err = search(5, 1, word, "find")
 		require.NoError(t, err)
 		require.Len(t, found, 1, word)
 		assert.NotEmpty(t, found[0].Best, word)
 	}
 	for _, words := range [][]string{{"100%"}, {"pump", "motor"}} {
-		_, total, err = db.SearchWords(ctx, &Filter{}, words, 5, 1)
+		_, total, err = search(5, 1, words...)
 		require.NoError(t, err)
 		assert.Zero(t, total, words)
 	}
-	_, _, err = db.SearchWords(ctx, &Filter{}, nil, 5, 1)
+	_, _, err = search(5, 1)
 	assert.Error(t, err)
+}
+
+// A search for any of the words says how often each one is there, so one search is enough to know
+// that nothing is.
+func TestSearchWords_Any(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	for i, prompt := range []string{"The horn and the siren", "The horn is loud", "The horn again", "Something else"} {
+		h := newHistory("/home/dev/shop", start.Add(time.Duration(i)*time.Hour)).prompt(prompt).answer(1)
+		store(t, db, mainFile(fmt.Sprint("s", i)), &h.Batch)
+	}
+	page, err := db.SearchWords(ctx, &WordQuery{Filter: &Filter{}, Words: []string{"horn", "siren", "whistle"}, Any: true, Limit: 2, Matches: 1})
+	require.NoError(t, err)
+	assert.Equal(t, []int{3, 1, 0}, page.Each)
+	assert.Equal(t, 3, page.Total)
+	require.Len(t, page.Sessions, 2)
+	assert.Equal(t, []string{"s0", "s2"}, []string{page.Sessions[0].Session.ID, page.Sessions[1].Session.ID}, "the rarest word first, and then the newest")
+	assert.Equal(t, "siren", page.Sessions[0].Best[0].Text)
+
+	// One rare word tells more than two that are everywhere, and several rare ones more than one.
+	for i, prompt := range []string{"A foghorn", "The horn and the lamp", "The horn and the lamp", "The horn and the lamp", "The keel, the rope and the lamp", "The keel, the rope and the lamp"} {
+		h := newHistory("/home/dev/shop", start.Add(time.Duration(10+i)*time.Hour)).prompt(prompt).answer(1)
+		store(t, db, mainFile(fmt.Sprint("t", i)), &h.Batch)
+	}
+	first := func(words ...string) string {
+		page, err := db.SearchWords(ctx, &WordQuery{Filter: &Filter{}, Words: words, Any: true, Limit: 1, Matches: 1})
+		require.NoError(t, err)
+		return page.Sessions[0].Session.ID
+	}
+	assert.Equal(t, "s0", first("horn", "lamp", "siren"))
+	assert.Equal(t, "t5", first("foghorn", "keel", "rope"))
+
+	page, err = db.SearchWords(ctx, &WordQuery{Filter: &Filter{}, Words: []string{"horn", "whistle"}, Limit: 2, Matches: 1})
+	require.NoError(t, err)
+	assert.Zero(t, page.Total)
+	assert.Equal(t, []int{7, 0}, page.Each)
 }
 
 func TestHistory(t *testing.T) {
@@ -189,10 +232,10 @@ func TestOpenReadOnly_HidesExpiredText(t *testing.T) {
 	require.ErrorIs(t, db.DeleteSession(ctx, "s0"), sqlite.ErrReadOnly)
 	_, err = db.file.ReadDB().ExecContext(ctx, "DELETE FROM main.texts")
 	require.Error(t, err)
-	found, _, err := db.SearchWords(ctx, &Filter{}, []string{"walrus"}, 5, 5)
+	found, err := db.SearchWords(ctx, &WordQuery{Filter: &Filter{}, Words: []string{"walrus"}, Limit: 5, Matches: 5})
 	require.NoError(t, err)
-	require.Len(t, found, 1)
-	assert.Equal(t, "s1", found[0].Session.ID)
+	require.Len(t, found.Sessions, 1)
+	assert.Equal(t, "s1", found.Sessions[0].Session.ID)
 	for line, known := range map[string]bool{"make old": false, "make new": true} {
 		history, err := db.History(ctx, repositoryID("/home/dev/shop"), shell.Parse(line))
 		require.NoError(t, err)

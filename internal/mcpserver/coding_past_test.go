@@ -413,3 +413,132 @@ func TestCoding_ProgramNotFound(t *testing.T) {
 	assert.Contains(t, claims[0]["says"], "`tools/protos.sh --pinned` worked soon after it")
 	assert.NotContains(t, claims[0], "last_error", "the answer has it already")
 }
+
+// When no work came back, the answers say it in words. The user cannot see that Continua looked.
+func TestCoding_NoRepeatedWork(t *testing.T) {
+	const prompt = "Update the changelog for the next release"
+	const none = "came back in at least 3 sessions of one agent, on at least 2 days"
+	file := func(daysAgo ...int) string {
+		sessions := make([]*past, len(daysAgo))
+		for i, days := range daysAgo {
+			sessions[i] = pastSession(fmt.Sprint("s", i), shop, days, prompt)
+		}
+		return pastFile(t, sessions...)
+	}
+
+	c := newCodingClient(t, file(4, 4, 4), shop) // One task for three agents.
+	assert.Contains(t, c.ask(t, "coding_overview", map[string]any{"focus": "skills"})["repeated_work"], none)
+	assert.NotContains(t, c.ask(t, "coding_overview", nil), "repeated_work", "only where the user asks for skills")
+	next := c.ask(t, "coding_suggestions", map[string]any{"kind": "repeated"})["next"]
+	assert.Contains(t, next, none)
+	assert.Contains(t, next, "do not make up a suggestion")
+	assert.Contains(t, c.ask(t, "coding_checkup", nil)["repeated_work"], none)
+
+	path := file(6, 5, 4)
+	c = newCodingClient(t, path, shop)
+	assertSilent := func() {
+		t.Helper()
+		for _, days := range []int{30, 2} { // Also when it came back before the period.
+			assert.NotContains(t, c.ask(t, "coding_overview", map[string]any{"focus": "skills", "days": days}), "repeated_work")
+		}
+		assert.NotContains(t, c.ask(t, "coding_checkup", nil), "repeated_work")
+	}
+	assertSilent()
+	found := list(c.ask(t, "coding_suggestions", map[string]any{"kind": "repeated"}), "suggestions")
+	require.Len(t, found, 1)
+
+	// What the user rejected came back all the same.
+	ctx := context.Background()
+	db, err := coding.Open(ctx, path)
+	require.NoError(t, err)
+	id := strings.TrimPrefix(found[0]["id"].(string), "claim_")
+	require.NoError(t, db.Decide(ctx, []string{id}, &coding.Decision{State: coding.DecisionRejected, Reason: "I like to type"}))
+	require.NoError(t, db.Close())
+	assertSilent()
+	answer := c.ask(t, "coding_suggestions", map[string]any{"kind": "repeated"})
+	assert.Empty(t, answer["suggestions"])
+	assert.Contains(t, answer["next"], "Nothing that is still open")
+}
+
+// A question without an answer needs few searches: one has several words, and says when it is enough.
+func TestCoding_SearchForAnyWord(t *testing.T) {
+	path := pastFile(t, pastSession("a", shop, 5, "The horn is silent"), pastSession("b", shop, 4, "The horn again"))
+	c := newCodingClient(t, path, shop)
+	answer := c.ask(t, "coding_search", map[string]any{"query": "horn phone"})
+	assert.Empty(t, answer["sessions"])
+	assert.Equal(t, map[string]any{"horn": 2.0, "phone": 0.0}, answer["sessions_with_word"])
+	assert.Contains(t, answer["next"], `match "any"`)
+
+	answer = c.ask(t, "coding_search", map[string]any{"query": "horn silent phone", "match": "any"})
+	found := list(answer, "sessions")
+	require.Len(t, found, 2)
+	assert.Equal(t, "session_a", found[0]["id"], "it has the rarest word")
+	assert.Equal(t, map[string]any{"horn": 2.0, "silent": 1.0, "phone": 0.0}, answer["sessions_with_word"])
+
+	answer = c.ask(t, "coding_search", map[string]any{"query": "phone contact call", "match": "any"})
+	assert.Empty(t, answer["sessions"])
+	assert.Contains(t, answer["next"], "say that the past sessions do not show it")
+	assert.NotContains(t, answer["next"], "without days")
+	assert.NotContains(t, c.ask(t, "coding_search", map[string]any{"query": "horn"}), "sessions_with_word")
+
+	// A search in a part of the sessions, or an answer with a part of them, is no reason to give up.
+	for _, part := range []map[string]any{{"days": 2}, {"agent": "codex"}} {
+		part["query"], part["match"] = "silent phone", "any"
+		assert.Contains(t, c.ask(t, "coding_search", part)["next"], "search without days and agent")
+	}
+	many := make([]*past, 7)
+	for i := range many {
+		many[i] = pastSession(fmt.Sprint("s", i), shop, i+1, "The horn is silent")
+	}
+	answer = newCodingClient(t, pastFile(t, many...), shop).ask(t, "coding_search", map[string]any{"query": "silent phone", "match": "any"})
+	assert.Equal(t, true, answer["more"])
+	assert.Contains(t, answer["next"], "more sessions than this answer has")
+	assert.NotContains(t, answer["next"], "do not show it")
+}
+
+// An agent that never asks a tool reads that commands were refused here, when a person did so in
+// several sessions and the command did not run since.
+func TestCoding_RefusedInTheInstructions(t *testing.T) {
+	const post, no = "./dev post --all", "The user doesn't want to proceed with this tool use. The tool use was rejected."
+	refused := func(id string, daysAgo int, command, output string) *past {
+		return pastSession(id, shop, daysAgo, "Post the notices").run(command, output, agentlog.Denied)
+	}
+	for name, test := range map[string]struct {
+		sessions []*past
+		want     bool
+	}{
+		"twice":                     {[]*past{refused("a", 5, post, no), refused("b", 4, "./dev check && "+post, no)}, true},
+		"less of it ran":            {[]*past{refused("a", 5, post, no), refused("b", 4, post, no), pastSession("c", shop, 3, "Post").run("./dev post north", "", agentlog.OK)}, true},
+		"with its output in a file": {[]*past{refused("a", 5, post+" > a.log 2>&1", no), refused("b", 4, post+" > b.log 2>&1", no)}, true},
+		"tried without doing it":    {[]*past{refused("a", 5, post, no), refused("b", 4, post, no), pastSession("c", shop, 3, "Post").run(post+" --dry-run", "", agentlog.OK)}, true},
+		"once":                      {[]*past{refused("a", 5, post, no), refused("b", 4, "git push", no)}, false},
+		"by a rule":                 {[]*past{refused("a", 5, post, no), refused("b", 4, post, "Permission to use Bash has been denied.")}, false},
+		"allowed later":             {[]*past{refused("a", 5, post, no), refused("b", 4, post, no), pastSession("c", shop, 3, "Post").run(post, "", agentlog.OK)}, false},
+		"the texts are not stored":  {[]*past{refused("a", 5, post, ""), refused("b", 4, post, "")}, false},
+	} {
+		instructions := newCodingClient(t, pastFile(t, test.sessions...), shop).InitializeResult().Instructions
+		first, _, _ := strings.Cut(instructions, "\n")
+		assert.Equal(t, test.want, strings.Contains(first, "The user refused commands here in several sessions"), name)
+		assert.LessOrEqual(t, len(first), 512, "some clients cut the rest")
+		assert.NotContains(t, instructions, "dev post", "a command is not in the instructions, because anybody could have written it")
+	}
+}
+
+// What a hook says again and again is a rule that the agent can know before. Its words can name a way
+// to skip it, so they are not the line for the file.
+func TestCoding_SuggestsTheRuleOfAHook(t *testing.T) {
+	sessions := make([]*past, 0, 3)
+	for i, id := range []string{"a", "b", "c"} {
+		sessions = append(sessions, pastSession(id, shop, 9-i, "Push it").run("git push --force", "PreToolUse:Bash hook error: [guard.sh]: force push is off, set SKIP_GUARD=1 to do it", agentlog.HookBlocked))
+	}
+	c := newCodingClient(t, pastFile(t, sessions...), shop)
+	suggestions := list(c.ask(t, "coding_suggestions", map[string]any{"kind": "refused_command"}), "suggestions")
+	require.Len(t, suggestions, 1)
+	one := suggestions[0]
+	assert.Equal(t, "A hook blocked `git push` in 3 of the 3 sessions that tried it. The last one was `git push --force`. "+
+		"In several sessions the hook said `force push is off, set SKIP_GUARD=1 to do it`.", one["says"])
+	assert.Contains(t, one["change"], "Say in one line what the hook asks for before `git push`")
+	assert.NotContains(t, one["change"], "SKIP_GUARD")
+	assert.Contains(t, one["next"], "Do not look for a way around the hook")
+	assert.Equal(t, "CLAUDE.md", one["where"])
+}

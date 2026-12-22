@@ -72,6 +72,39 @@ func TestReportRepeated_AfterARefusal(t *testing.T) {
 	assert.Contains(t, out.String(), "12 after a refusal (9 of them ran and are only a check, a commit or git add, some with a build)")
 }
 
+func TestReportRefused(t *testing.T) {
+	db := openTestDB(t)
+	const no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
+	const hook = "PreToolUse:Bash hook error: [guard.sh]: no force push"
+	storeAll(t, db,
+		day(20, "Post it").sh("./dev post --all", no, agentlog.Denied).sh("./dev post north", "posted", agentlog.OK),
+		day(14, "Merge").sh("gh pr merge 11", "Permission to use Bash has been denied.", agentlog.Denied).sh("gh pr merge 12", "", agentlog.Denied),
+		day(13, "Push").sh("git push --force", hook, agentlog.HookBlocked),
+		day(12, "Push").sh("git push -f", hook, agentlog.HookBlocked),
+	)
+	var out strings.Builder
+	require.NoError(t, db.WriteReport(context.Background(), &out))
+	assert.Contains(t, out.String(), "refused commands, of 6 in 4 sessions:\n  claude_code: 1 by a person, 1 by a rule or the agent, 2 by a hook, 1 unknown\n"+
+		"  equal programs that a hook blocked: 1 in 2 sessions, 0 in 3, 0 of them on 2 days\n")
+}
+
+func TestPersonRefused(t *testing.T) {
+	const rejected = "The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file)."
+	for output, want := range map[string]bool{
+		"The user doesn't want to proceed with this tool use. " + rejected + " STOP what you are doing":                                                true,
+		"The user doesn't want to proceed with this tool use. " + rejected + " Correction to the text above: this call was stopped while running, not": false,
+		"The user doesn't want to take this action right now. STOP what you are doing":                                                                 false,
+		"Permission for this tool use was denied. " + rejected + " The user declined it.":                                                              true,
+		"Permission for this tool use was denied: it requires interactive approval":                                                                    false,
+		"Permission to use Bash has been denied.":                                                                                                      false,
+		`exec_command failed: CreateProcess { message: "Rejected(\"rejected by user\")" }`:                                                             true,
+		`exec_command failed: CreateProcess { message: "Rejected(\"blocked by policy\")" }`:                                                            false,
+		"exec command rejected by user": true,
+	} {
+		assert.Equal(t, want, personRefused(output), output)
+	}
+}
+
 func TestSimilar(t *testing.T) {
 	texts := []string{
 		"Fix the failing tests of the cart", "fix cart tests, they are failing again", "Add a dark mode to the settings page", "go on", "Fix it",
