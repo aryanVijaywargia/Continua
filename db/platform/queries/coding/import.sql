@@ -101,23 +101,36 @@ SET name = excluded.name,
 
 -- name: UpsertCommand :exec
 INSERT INTO commands (
-    source, seq, command, program, subcommand, normalized, evidence, exit_code, error_class,
-    check_tool, check_verdict, feeds_pipe
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    source, seq, command, program, subcommand, normalized, evidence, reads_only, exit_code, error_class,
+    check_tool, check_verdict, feeds_pipe, check_version
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET evidence = excluded.evidence,
     exit_code = excluded.exit_code,
     error_class = excluded.error_class,
     check_tool = excluded.check_tool,
     check_verdict = excluded.check_verdict,
-    feeds_pipe = excluded.feeds_pipe;
+    feeds_pipe = excluded.feeds_pipe,
+    check_version = excluded.check_version;
 
 -- name: AddListed :exec
 INSERT INTO listed_extensions (source, kind, name) VALUES (?, ?, ?) ON CONFLICT DO NOTHING;
 
+-- name: ListSources :many
+SELECT sources.id, sources.file_key, sources.missing FROM sources
+JOIN sessions ON sessions.id = sources.session
+WHERE sessions.agent = ?;
+
+-- name: SetMissing :exec
+UPDATE sources SET missing = ? WHERE id = ?;
+
+-- name: HasRequest :one
+SELECT EXISTS (SELECT 1 FROM requests WHERE record_id = ? AND source = ?);
+
 -- name: GetStep :one
-SELECT steps.*, messages.key AS message_key FROM steps
+SELECT steps.*, messages.key AS message_key, commands.command FROM steps
 JOIN messages ON messages.id = steps.message
+LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
 WHERE steps.source_id = sqlc.arg(source_id) AND steps.source = sqlc.arg(source);
 
 -- name: UpsertRequest :exec
@@ -129,14 +142,23 @@ SET record_id = excluded.record_id,
     typed = excluded.typed,
     message = excluded.message,
     started_at = excluded.started_at,
-    ended_at = excluded.ended_at,
+    ended_at = max(excluded.ended_at, requests.ended_at),
     first_seq = excluded.first_seq;
+
+-- name: ExtendRequest :exec
+UPDATE requests SET ended_at = max(ended_at, sqlc.arg(ended_at)) WHERE source = sqlc.arg(source) AND number = sqlc.arg(number);
 
 -- name: DeleteRequest :one
 DELETE FROM requests WHERE source = ? AND number = ? RETURNING message;
 
 -- name: GetText :one
 SELECT * FROM texts WHERE source = ? AND role = ? AND n = ?;
+
+-- name: AddStepTitle :exec
+-- The first text of an answer is its title.
+INSERT INTO texts (source, role, n, at, state, text, original_bytes, cut, masked)
+VALUES (?, 'step_title', ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT DO NOTHING;
 
 -- name: UpsertText :exec
 INSERT INTO texts (source, role, n, at, state, text, original_bytes, cut, masked)

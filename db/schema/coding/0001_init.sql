@@ -212,6 +212,8 @@ CREATE TABLE commands (
     -- The line of the output that shows that the check failed.
     evidence    TEXT,
 
+    -- 1 when the command changes nothing, such as ls or git status.
+    reads_only  INTEGER NOT NULL CHECK (reads_only IN (0, 1)),
     exit_code   INTEGER,
     -- Why the command failed, or NULL when the output does not say.
     error_class TEXT    CHECK (error_class IN (
@@ -219,8 +221,11 @@ CREATE TABLE commands (
     -- For a test, build, lint or type check, what the output shows, as in the contract.
     check_tool    TEXT,
     check_verdict TEXT  CHECK (check_verdict IN ('passed', 'failed', 'unknown')),
-    -- 1 when the shell returned the result of the next command in the pipe.
+    -- 1 when the shell returns the result of the next command in the pipe, not that of the
+    -- check.
     feeds_pipe    INTEGER NOT NULL CHECK (feeds_pipe IN (0, 1)),
+    -- shell.CheckVersion. Verdicts of two versions cannot be compared.
+    check_version INTEGER NOT NULL,
     PRIMARY KEY (source, seq),
     CHECK ((check_tool IS NULL) = (check_verdict IS NULL))
 ) STRICT;

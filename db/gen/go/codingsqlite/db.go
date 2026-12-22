@@ -30,6 +30,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addListedStmt, err = db.PrepareContext(ctx, addListed); err != nil {
 		return nil, fmt.Errorf("error preparing query AddListed: %w", err)
 	}
+	if q.addStepTitleStmt, err = db.PrepareContext(ctx, addStepTitle); err != nil {
+		return nil, fmt.Errorf("error preparing query AddStepTitle: %w", err)
+	}
 	if q.addUnknownStmt, err = db.PrepareContext(ctx, addUnknown); err != nil {
 		return nil, fmt.Errorf("error preparing query AddUnknown: %w", err)
 	}
@@ -90,6 +93,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.describeSourceStmt, err = db.PrepareContext(ctx, describeSource); err != nil {
 		return nil, fmt.Errorf("error preparing query DescribeSource: %w", err)
 	}
+	if q.extendRequestStmt, err = db.PrepareContext(ctx, extendRequest); err != nil {
+		return nil, fmt.Errorf("error preparing query ExtendRequest: %w", err)
+	}
 	if q.getMessageStmt, err = db.PrepareContext(ctx, getMessage); err != nil {
 		return nil, fmt.Errorf("error preparing query GetMessage: %w", err)
 	}
@@ -107,6 +113,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getTextStmt, err = db.PrepareContext(ctx, getText); err != nil {
 		return nil, fmt.Errorf("error preparing query GetText: %w", err)
+	}
+	if q.hasRequestStmt, err = db.PrepareContext(ctx, hasRequest); err != nil {
+		return nil, fmt.Errorf("error preparing query HasRequest: %w", err)
 	}
 	if q.hideCommandsStmt, err = db.PrepareContext(ctx, hideCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query HideCommands: %w", err)
@@ -131,6 +140,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listConsentsStmt, err = db.PrepareContext(ctx, listConsents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListConsents: %w", err)
+	}
+	if q.listSourcesStmt, err = db.PrepareContext(ctx, listSources); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSources: %w", err)
 	}
 	if q.listWrongOwnersStmt, err = db.PrepareContext(ctx, listWrongOwners); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWrongOwners: %w", err)
@@ -161,6 +173,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setMessageRangeStmt, err = db.PrepareContext(ctx, setMessageRange); err != nil {
 		return nil, fmt.Errorf("error preparing query SetMessageRange: %w", err)
+	}
+	if q.setMissingStmt, err = db.PrepareContext(ctx, setMissing); err != nil {
+		return nil, fmt.Errorf("error preparing query SetMissing: %w", err)
 	}
 	if q.setOwnerStmt, err = db.PrepareContext(ctx, setOwner); err != nil {
 		return nil, fmt.Errorf("error preparing query SetOwner: %w", err)
@@ -214,6 +229,11 @@ func (q *Queries) Close() error {
 	if q.addListedStmt != nil {
 		if cerr := q.addListedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addListedStmt: %w", cerr)
+		}
+	}
+	if q.addStepTitleStmt != nil {
+		if cerr := q.addStepTitleStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing addStepTitleStmt: %w", cerr)
 		}
 	}
 	if q.addUnknownStmt != nil {
@@ -316,6 +336,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing describeSourceStmt: %w", cerr)
 		}
 	}
+	if q.extendRequestStmt != nil {
+		if cerr := q.extendRequestStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing extendRequestStmt: %w", cerr)
+		}
+	}
 	if q.getMessageStmt != nil {
 		if cerr := q.getMessageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getMessageStmt: %w", cerr)
@@ -344,6 +369,11 @@ func (q *Queries) Close() error {
 	if q.getTextStmt != nil {
 		if cerr := q.getTextStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getTextStmt: %w", cerr)
+		}
+	}
+	if q.hasRequestStmt != nil {
+		if cerr := q.hasRequestStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hasRequestStmt: %w", cerr)
 		}
 	}
 	if q.hideCommandsStmt != nil {
@@ -384,6 +414,11 @@ func (q *Queries) Close() error {
 	if q.listConsentsStmt != nil {
 		if cerr := q.listConsentsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listConsentsStmt: %w", cerr)
+		}
+	}
+	if q.listSourcesStmt != nil {
+		if cerr := q.listSourcesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSourcesStmt: %w", cerr)
 		}
 	}
 	if q.listWrongOwnersStmt != nil {
@@ -434,6 +469,11 @@ func (q *Queries) Close() error {
 	if q.setMessageRangeStmt != nil {
 		if cerr := q.setMessageRangeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setMessageRangeStmt: %w", cerr)
+		}
+	}
+	if q.setMissingStmt != nil {
+		if cerr := q.setMissingStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setMissingStmt: %w", cerr)
 		}
 	}
 	if q.setOwnerStmt != nil {
@@ -542,6 +582,7 @@ type Queries struct {
 	tx                           *sql.Tx
 	addConsentStmt               *sql.Stmt
 	addListedStmt                *sql.Stmt
+	addStepTitleStmt             *sql.Stmt
 	addUnknownStmt               *sql.Stmt
 	addVersionStmt               *sql.Stmt
 	clearSourceStmt              *sql.Stmt
@@ -562,12 +603,14 @@ type Queries struct {
 	deleteUnusedRepositoriesStmt *sql.Stmt
 	describeSessionStmt          *sql.Stmt
 	describeSourceStmt           *sql.Stmt
+	extendRequestStmt            *sql.Stmt
 	getMessageStmt               *sql.Stmt
 	getSessionByMainKeyStmt      *sql.Stmt
 	getSettingsStmt              *sql.Stmt
 	getSourceStmt                *sql.Stmt
 	getStepStmt                  *sql.Stmt
 	getTextStmt                  *sql.Stmt
+	hasRequestStmt               *sql.Stmt
 	hideCommandsStmt             *sql.Stmt
 	hideRepositoriesStmt         *sql.Stmt
 	hideTextsStmt                *sql.Stmt
@@ -576,6 +619,7 @@ type Queries struct {
 	insertSessionStmt            *sql.Stmt
 	insertSourceStmt             *sql.Stmt
 	listConsentsStmt             *sql.Stmt
+	listSourcesStmt              *sql.Stmt
 	listWrongOwnersStmt          *sql.Stmt
 	longestCommandStmt           *sql.Stmt
 	publicIDTakenStmt            *sql.Stmt
@@ -586,6 +630,7 @@ type Queries struct {
 	setKeepTextDaysStmt          *sql.Stmt
 	setLastMessageStmt           *sql.Stmt
 	setMessageRangeStmt          *sql.Stmt
+	setMissingStmt               *sql.Stmt
 	setOwnerStmt                 *sql.Stmt
 	setRebuildNeededStmt         *sql.Stmt
 	setSharedMessageRangeStmt    *sql.Stmt
@@ -607,6 +652,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		tx:                           tx,
 		addConsentStmt:               q.addConsentStmt,
 		addListedStmt:                q.addListedStmt,
+		addStepTitleStmt:             q.addStepTitleStmt,
 		addUnknownStmt:               q.addUnknownStmt,
 		addVersionStmt:               q.addVersionStmt,
 		clearSourceStmt:              q.clearSourceStmt,
@@ -627,12 +673,14 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteUnusedRepositoriesStmt: q.deleteUnusedRepositoriesStmt,
 		describeSessionStmt:          q.describeSessionStmt,
 		describeSourceStmt:           q.describeSourceStmt,
+		extendRequestStmt:            q.extendRequestStmt,
 		getMessageStmt:               q.getMessageStmt,
 		getSessionByMainKeyStmt:      q.getSessionByMainKeyStmt,
 		getSettingsStmt:              q.getSettingsStmt,
 		getSourceStmt:                q.getSourceStmt,
 		getStepStmt:                  q.getStepStmt,
 		getTextStmt:                  q.getTextStmt,
+		hasRequestStmt:               q.hasRequestStmt,
 		hideCommandsStmt:             q.hideCommandsStmt,
 		hideRepositoriesStmt:         q.hideRepositoriesStmt,
 		hideTextsStmt:                q.hideTextsStmt,
@@ -641,6 +689,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertSessionStmt:            q.insertSessionStmt,
 		insertSourceStmt:             q.insertSourceStmt,
 		listConsentsStmt:             q.listConsentsStmt,
+		listSourcesStmt:              q.listSourcesStmt,
 		listWrongOwnersStmt:          q.listWrongOwnersStmt,
 		longestCommandStmt:           q.longestCommandStmt,
 		publicIDTakenStmt:            q.publicIDTakenStmt,
@@ -651,6 +700,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setKeepTextDaysStmt:          q.setKeepTextDaysStmt,
 		setLastMessageStmt:           q.setLastMessageStmt,
 		setMessageRangeStmt:          q.setMessageRangeStmt,
+		setMissingStmt:               q.setMissingStmt,
 		setOwnerStmt:                 q.setOwnerStmt,
 		setRebuildNeededStmt:         q.setRebuildNeededStmt,
 		setSharedMessageRangeStmt:    q.setSharedMessageRangeStmt,

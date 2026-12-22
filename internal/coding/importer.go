@@ -1,0 +1,418 @@
+package coding
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
+	"github.com/continua-ai/continua/internal/agentlog"
+)
+
+const (
+	// roundEvery is the time between two looks at the live files, and at the folders for
+	// new ones. fullEvery is the time between two looks at every file.
+	roundEvery = 2 * time.Second
+	fullEvery  = time.Minute
+	// waitForResult is how long after the last change of its file a command can get a result.
+	waitForResult = 24 * time.Hour
+)
+
+// Progress says how far the importer is.
+type Progress struct {
+	// FilesTotal counts the history files, FilesDone those that are read to their end, and
+	// FilesFailed those that could not be read at the last try.
+	FilesTotal, FilesDone, FilesFailed int
+	StartedAt                          time.Time
+	// FinishedAt is when all files were read for the first time, or zero.
+	FinishedAt time.Time
+	// LastReadAt is when the importer last compared the store with the files.
+	LastReadAt time.Time
+}
+
+// importer reads the history files into the DB, and goes on with what the agents add. It
+// reads one file at a time, the main files before those of the subagents, the newest first.
+type importer struct {
+	db        *DB
+	histories []agentlog.History
+	// round is the time between two looks at the live files.
+	round time.Duration
+
+	// done has the size and the time of each file at its last import, by its key, also when
+	// that failed.
+	done map[string]fileState
+	// running has the texts of the commands without a result, by the key of their file and
+	// their SourceID. The stored text can be hidden or cut. After a new start of the server a
+	// command without its whole text gets no check.
+	running map[[2]string]string
+
+	mu       sync.Mutex
+	progress Progress
+}
+
+type fileState struct {
+	size    int64
+	modTime time.Time
+	// name and startedBy are those of a subagent. The agent can write them after the file.
+	name, startedBy string
+	failed          bool
+}
+
+func stateOf(file *agentlog.File) fileState {
+	state := fileState{size: file.Size, modTime: file.ModTime}
+	if subagent := file.Source.Subagent; subagent != nil {
+		state.name, state.startedBy = subagent.Name, subagent.StartedBy
+	}
+	return state
+}
+
+// work is a file that changed, with the history that reads it.
+type work struct {
+	agentlog.File
+	history agentlog.History
+}
+
+func newImporter(db *DB, histories []agentlog.History) *importer {
+	return &importer{db: db, histories: histories, round: roundEvery, done: map[string]fileState{}, running: map[[2]string]string{}}
+}
+
+func (im *importer) state() Progress {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	return im.progress
+}
+
+// run imports until ctx ends.
+func (im *importer) run(ctx context.Context) {
+	im.mu.Lock()
+	im.progress = Progress{StartedAt: time.Now().UTC()}
+	im.mu.Unlock()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	var lastFull time.Time
+	lastErr := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		started := time.Now()
+		full := started.Sub(lastFull) >= fullEvery
+		if full {
+			lastFull = started
+		}
+		more, err := im.once(ctx, full, started.Add(im.round))
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			lastErr = ""
+		} else if err = withoutPath(err); err.Error() != lastErr { // Not again every round.
+			lastErr = err.Error()
+			slog.Error("coding_import_failed", "err", err)
+		}
+		if more {
+			timer.Reset(0)
+		} else {
+			timer.Reset(im.round)
+		}
+	}
+}
+
+// once lists the files and imports those that changed. It stops at the deadline and reports
+// that there are more: the next call finds new activity first and then goes on.
+func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (more bool, err error) {
+	if full {
+		// After a failed rebuild, text that must be gone is still in the file.
+		if err := im.db.finishRemoval(ctx); err != nil {
+			return false, err
+		}
+	}
+	var todo []work
+	var listErrs error
+	total := 0
+	listed := map[string]bool{}
+	for _, history := range im.histories {
+		files, listErr := history.Files(full)
+		listErrs = errors.Join(listErrs, listErr)
+		total += len(files)
+		if full && listErr == nil {
+			if err := im.db.markMissing(ctx, history.Agent(), files); err != nil {
+				return false, err
+			}
+		}
+		for _, file := range files {
+			if full {
+				listed[file.Source.Key] = true
+			}
+			file.ModTime = file.ModTime.Truncate(time.Microsecond) // As it is stored.
+			changed, err := im.changed(ctx, history, &file, full)
+			if err != nil {
+				return false, err
+			}
+			if changed {
+				todo = append(todo, work{file, history})
+			}
+		}
+	}
+	if full && listErrs == nil {
+		maps.DeleteFunc(im.done, func(key string, _ fileState) bool { return !listed[key] })
+		maps.DeleteFunc(im.running, func(id [2]string, _ string) bool { return time.Since(im.done[id[0]].modTime) > waitForResult })
+	}
+	slices.SortStableFunc(todo, func(a, b work) int {
+		return cmp.Or(cmp.Compare(flag(a.Source.Subagent != nil), flag(b.Source.Subagent != nil)), b.ModTime.Compare(a.ModTime))
+	})
+	for i := range todo {
+		im.report(total, len(todo)-i)
+		if i > 0 && time.Now().After(deadline) { // Each call gets on, also when the look took long.
+			return true, listErrs
+		}
+		state := stateOf(&todo[i].File)
+		if err := im.importFile(ctx, todo[i].history, &todo[i].File); err != nil {
+			if ctx.Err() != nil {
+				return false, err
+			}
+			if errors.Is(err, ErrMoved) || errors.Is(err, errRewritten) {
+				continue // The next round looks again.
+			}
+			state.failed = true
+			// The path is private text, and the log is a file that people share.
+			slog.Warn("coding_file_failed", "file", todo[i].Source.Key, "err", withoutPath(err))
+		}
+		im.done[todo[i].Source.Key] = state
+	}
+	im.report(total, 0)
+	return false, listErrs
+}
+
+// ReadOnce reads what these histories have now, whether or not the user lets Continua read
+// the agent. It is for made-up histories.
+func (db *DB) ReadOnce(ctx context.Context, histories ...agentlog.History) (Progress, error) {
+	im := newImporter(db, histories)
+	// Not a full look: the real files of the agent are not in these histories, and are not gone.
+	_, err := im.once(ctx, false, time.Now().Add(time.Hour))
+	return im.state(), err
+}
+
+// changed reports whether a file has something that is not stored. One that failed is tried
+// again when it changes and at each full look.
+func (im *importer) changed(ctx context.Context, history agentlog.History, file *agentlog.File, full bool) (bool, error) {
+	state, ok := im.done[file.Source.Key]
+	if !ok {
+		source, err := im.db.q.GetSource(ctx, file.Source.Key)
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("read the position in a history file: %w", err)
+		}
+		// A stop can come between two parts of a file.
+		if int(source.ReaderVersion) != history.ReaderVersion() || source.ReadOffset < source.FileSize {
+			return true, nil
+		}
+		state = fileState{
+			size: source.FileSize, modTime: time.UnixMicro(source.ModifiedAt),
+			name: orEmpty(source.SubagentName), startedBy: orEmpty(source.StartedBy),
+		}
+		im.done[file.Source.Key] = state
+	}
+	if full && state.failed {
+		return true, nil
+	}
+	now := stateOf(file)
+	return state.size != now.size || !state.modTime.Equal(now.modTime) || state.name != now.name || state.startedBy != now.startedBy, nil
+}
+
+func (im *importer) report(total, left int) {
+	failed := 0
+	for _, state := range im.done {
+		if state.failed {
+			failed++
+		}
+	}
+	now := time.Now().UTC()
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	im.progress.FilesTotal, im.progress.FilesDone, im.progress.FilesFailed = total, total-left, failed
+	im.progress.LastReadAt = now
+	if left == 0 && im.progress.FinishedAt.IsZero() {
+		im.progress.FinishedAt = now
+	}
+}
+
+// withoutPath returns the cause of an error of the file system without the path in it.
+func withoutPath(err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Errorf("%s: %w", pathErr.Op, pathErr.Err)
+	}
+	return err
+}
+
+// markMissing notes which files are gone. What was read of them stays.
+func (db *DB) markMissing(ctx context.Context, agent agentlog.Agent, files []agentlog.File) error {
+	sources, err := db.q.ListSources(ctx, string(agent))
+	if err != nil {
+		return fmt.Errorf("list the history files that were read: %w", err)
+	}
+	there := make(map[string]bool, len(files))
+	for i := range files {
+		there[files[i].Source.Key] = true
+	}
+	sources = slices.DeleteFunc(sources, func(s codingsqlite.ListSourcesRow) bool { return (s.Missing == 0) == there[s.FileKey] })
+	if len(sources) == 0 {
+		return nil
+	}
+	err = db.write(ctx, func(q *codingsqlite.Queries) error {
+		for _, source := range sources {
+			if err := q.SetMissing(ctx, codingsqlite.SetMissingParams{Missing: 1 - source.Missing, ID: source.ID}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("note which history files are gone: %w", err)
+	}
+	return nil
+}
+
+// importFile stores what a file has after the stored position. A file that was written again,
+// or that another version of the reader read, takes the place of what is stored in one
+// transaction. Otherwise each batch commits, so the start of a long file shows early.
+func (im *importer) importFile(ctx context.Context, history agentlog.History, file *agentlog.File) error {
+	db, key := im.db, file.Source.Key
+	source, err := db.q.GetSource(ctx, key)
+	isNew := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !isNew {
+		return fmt.Errorf("read the position in a history file: %w", err)
+	}
+	position := positionOf(&source)
+	f, err := os.Open(file.Path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	in, err := newInput(f, history.ReaderVersion())
+	if err != nil {
+		return err
+	}
+	goesOn := !isNew && in.goOn(&position)
+	var state string
+	var before agentlog.Stored
+	if goesOn {
+		state, before = position.ReaderState, stored{ctx: ctx, q: db.q, source: source.ID, key: key, running: im.running}
+	}
+	reader, err := history.NewReader(&file.Source, state, before)
+	if err != nil {
+		return err
+	}
+	if isNew || goesOn {
+		for !in.ended {
+			part, err := in.next(ctx, reader)
+			if err != nil {
+				return err
+			}
+			if err := db.Import(ctx, &file.Source, part.apply); err != nil {
+				return err
+			}
+			im.noteCommands(key, part.batch)
+		}
+		return nil
+	}
+	return db.Import(ctx, &file.Source, func(u *Update) error {
+		if err := u.Reset(); err != nil {
+			return err
+		}
+		for !in.ended {
+			part, err := in.next(ctx, reader)
+			if err != nil {
+				return err
+			}
+			if err := part.apply(u); err != nil {
+				return err
+			}
+			im.noteCommands(key, part.batch)
+		}
+		return nil
+	})
+}
+
+// noteCommands keeps the texts of the commands that have no result yet.
+func (im *importer) noteCommands(key string, batch *agentlog.Batch) {
+	texts := make(map[int64]string, len(batch.Commands))
+	for i := range batch.Commands {
+		texts[batch.Commands[i].Seq] = batch.Commands[i].Text
+	}
+	for i := range batch.Steps {
+		step := &batch.Steps[i]
+		if !step.Command {
+			continue
+		}
+		id := [2]string{key, step.SourceID}
+		if !step.End.IsZero() {
+			delete(im.running, id)
+		} else if text, ok := texts[step.Seq]; ok {
+			im.running[id] = text
+		}
+	}
+}
+
+// stored implements agentlog.Stored for one file.
+type stored struct {
+	ctx    context.Context
+	q      *codingsqlite.Queries
+	source int64
+	// key and running are as in importer.running.
+	key     string
+	running map[[2]string]string
+}
+
+func (s stored) Step(sourceID string) (step *agentlog.Step, command string, err error) {
+	row, err := s.q.GetStep(s.ctx, codingsqlite.GetStepParams{SourceID: sourceID, Source: s.source})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("read a step: %w", err)
+	}
+	step = &agentlog.Step{
+		Seq: row.Seq, Request: int(row.Request), SourceID: sourceID, Kind: agentlog.Kind(row.Kind), Name: row.Name,
+		Message: row.MessageKey, Start: time.UnixMicro(row.StartedAt).UTC(), Command: row.IsCommand == 1,
+		Tokens: agentlog.Tokens{
+			Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,
+		},
+		Mark: agentlog.Mark(orEmpty(row.Mark)), StartedSubagent: orEmpty(row.StartedSubagent), Skill: orEmpty(row.Skill),
+	}
+	if row.EndedAt != nil {
+		step.End = time.UnixMicro(*row.EndedAt).UTC()
+	}
+	if command, ok := s.running[[2]string{s.key, sourceID}]; ok {
+		return step, command, nil
+	}
+	return step, orEmpty(row.Command), nil
+}
+
+func (s stored) HasRequest(recordID string) (bool, error) {
+	found, err := s.q.HasRequest(s.ctx, codingsqlite.HasRequestParams{RecordID: recordID, Source: s.source})
+	if err != nil {
+		return false, fmt.Errorf("look for a request: %w", err)
+	}
+	return found != 0, nil
+}
+
+func orEmpty(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
