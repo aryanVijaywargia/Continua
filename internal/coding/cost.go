@@ -12,14 +12,22 @@ import (
 // pricedAtOnce is how many answers updatePrices has in memory.
 const pricedAtOnce = 5000
 
-// updatePrices gives every stored answer its cost from the current price list, when the costs
-// are from another one. It needs no history file, because the agent may have deleted it.
+// totalsVersion goes up when Update.totals computes something in another way: 2 leaves long waits out
+// of the length of a session.
+const totalsVersion = 2
+
+// computedWith is what the stored costs and totals were computed with. It is the price_version of
+// the settings, which had only the version of the price list when the totals had version 1.
+const computedWith = price.Version + (totalsVersion-1)<<16
+
+// updatePrices gives every stored answer its cost from the current price list, and every session its
+// totals, when they were computed in another way. It needs no history file, because the agent may have deleted it.
 func (db *DB) updatePrices(ctx context.Context) error {
 	settings, err := db.q.GetSettings(ctx)
 	if err != nil {
 		return fmt.Errorf("read the settings: %w", err)
 	}
-	if settings.PriceVersion == price.Version {
+	if settings.PriceVersion == computedWith {
 		return nil
 	}
 	err = db.write(ctx, func(q *codingsqlite.Queries) error {
@@ -36,7 +44,7 @@ func (db *DB) updatePrices(ctx context.Context) error {
 				return err
 			}
 		}
-		return q.SetPriceVersion(ctx, price.Version)
+		return q.SetPriceVersion(ctx, computedWith)
 	})
 	if err != nil {
 		return fmt.Errorf("update the prices: %w", err)

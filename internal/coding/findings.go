@@ -230,8 +230,8 @@ type skillUse struct {
 
 // project is what the groups of one repository share.
 type project struct {
-	// refused has the commands that any agent was not allowed to run.
-	refused []*shell.Line
+	// refused has the commands that any agent was not allowed to run, by their text.
+	refused map[string]*shell.Line
 	// known has the answers of wasRefused by the command.
 	known map[string]bool
 }
@@ -244,7 +244,12 @@ func (p *project) wasRefused(command string) bool {
 	}
 	refused, ok := p.known[command]
 	if !ok {
-		refused = slices.ContainsFunc(p.refused, shell.Parse(command).SharesWork)
+		line := shell.Parse(command)
+		for _, other := range p.refused {
+			if refused = line.SharesWork(other); refused {
+				break
+			}
+		}
 		if p.known == nil {
 			p.known = map[string]bool{}
 		}
@@ -478,7 +483,7 @@ func (db *DB) groups(ctx context.Context, all []Session, answers map[string]answ
 		g := byKey[key]
 		if g == nil {
 			if projects[key[0]] == nil {
-				projects[key[0]] = &project{}
+				projects[key[0]] = &project{refused: map[string]*shell.Line{}}
 			}
 			g = &group{
 				agent: session.Agent, repository: session.Repository, folders: folders[session.Repository.ID], project: projects[key[0]],
@@ -608,7 +613,7 @@ func (db *DB) addRuns(ctx context.Context, sessions map[int64]*Session, groups m
 			for i, r := range lane {
 				r.next = lane[i+1:]
 				if r.blocked() && r.text != "" {
-					g.project.refused = append(g.project.refused, shell.Parse(r.text))
+					g.project.refused[r.text] = shell.Parse(r.text)
 				}
 			}
 			g.lanes = append(g.lanes, lane)
