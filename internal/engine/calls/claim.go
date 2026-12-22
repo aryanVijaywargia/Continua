@@ -294,5 +294,8 @@ func (b *beginning) rejected(ctx context.Context, st *journal.Step, gate *journa
 	if err != nil {
 		return Answer{}, err
 	}
-	return deny(&updated, reason), b.closeSpan(ctx, &updated)
+	if err := b.closeSpan(ctx, &updated); err != nil {
+		return Answer{}, err
+	}
+	return b.answerFor(ctx, &updated)
 }

@@ -223,6 +223,17 @@ WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg
 ORDER BY engine_steps.seq
 LIMIT 1;
 
+-- name: ListLastOutcomes :many
+-- The last equal calls of the pass that ended, the newest first. The index has them in this
+-- order, so the search reads only a few of them.
+SELECT * FROM engine_steps
+WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
+  AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND engine_steps.args_hash = sqlc.arg(args_hash) AND engine_steps.tool IS sqlc.narg(tool)
+  AND engine_steps.step_name IS sqlc.narg(step_name)
+ORDER BY engine_steps.seq DESC
+LIMIT 20;
+
 -- name: InsertPassCall :exec
 -- Two calls of a pass can wait for the decision on one step, and each keeps it.
 INSERT INTO engine_pass_calls (run_id, pass_id, called, began, args_hash, seq)

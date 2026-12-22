@@ -505,6 +505,18 @@ func (r reader) StepsOwed(ctx context.Context, c *PassCall) ([]Step, error) {
 	return stepsWithCallKey(rows, c.Key)
 }
 
+// LastOutcomes returns some of the pass's own steps with the arguments of the call and an
+// outcome, the newest first. They can be of another server.
+func (r reader) LastOutcomes(ctx context.Context, c *PassCall) ([]Step, error) {
+	rows, err := r.q.ListLastOutcomes(ctx, enginesqlite.ListLastOutcomesParams{
+		RunID: c.RunID, PassID: &c.PassID, ArgsHash: &c.ArgsHash, Tool: c.Tool, StepName: c.StepName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the last outcomes of %q of pass %q in run %s: %w", c.Key, c.PassID, c.RunID, err)
+	}
+	return stepsFromRows(rows)
+}
+
 // HasEachStep reports whether the pass has the outcome of each step with the name of the call that
 // ran or can run, with the numbers from 1 to the one before occurrence.
 func (r reader) HasEachStep(ctx context.Context, c *PassCall, occurrence int64) (bool, error) {

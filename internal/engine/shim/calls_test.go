@@ -1217,6 +1217,48 @@ func TestAResultThatTheAgentDoesNotGet(t *testing.T) {
 		assert.True(t, *again.Undelivered)
 		assert.NotNil(t, again.Result)
 	})
+	// The agent cancels a call while its result goes to continua. Continua hears of the cancel at
+	// once, and after that the result counts as one that the agent did not get. The next equal call
+	// of the session waits for that (#801).
+	t.Run("the agent cancels before continua has the result", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeContinua(t)
+		held, release := hold(f, "complete", "{}%.0s")
+		s := startShim(t, f, newDoneServer(t).URL)
+		s.call(1)
+		<-held
+		s.send(cancel)
+		assert.True(t, *requireSent[completeRequest](t, f, "cancelled", 1).Undelivered)
+		s.call(2)
+		assert.Never(t, func() bool { return len(f.sent("begin")) > 1 }, 100*time.Millisecond, time.Millisecond)
+		close(release)
+		requireSent[beginRequest](t, f, "begin", 2)
+		again := f.sent("complete")[1]
+		var end completeRequest
+		require.NoError(t, json.Unmarshal(again.body, &end))
+		assert.True(t, *end.Undelivered)
+		assert.NotNil(t, end.Result)
+	})
+	// The recorded outcome of a call can be an error. It goes back as a recorded result does, and
+	// continua hears when the agent has it (#802).
+	t.Run("the agent cancels a call with a recorded error", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeContinua(t)
+		held, release := hold(f, "begin", `{"run_id":%q,"seq":1,"action":"deny","reason":"The write is refused.","recorded":true}`)
+		server := newDoneServer(t)
+		s := startShim(t, f, server.URL)
+		cancelled(s, held)
+		close(release)
+		given := requireSent[completeRequest](t, f, "complete", 1)
+		assert.True(t, *given.Undelivered)
+		s.call(2)
+		assert.Contains(t, s.nextToolError(2), "The write is refused.")
+		read := requireSent[completeRequest](t, f, "complete", 2)
+		assert.False(t, *read.Undelivered)
+		assert.NotEqual(t, given.ClientCallId, read.ClientCallId)
+		s.end()
+		assert.Empty(t, server.received(methodToolsCall))
+	})
 	// The answer to the begin of a cancelled call is a recorded result, and the session goes on.
 	// The result goes back at once, so that an equal call of another session gets it (#742). The
 	// next equal call of this session gets it too, after continua has it back.

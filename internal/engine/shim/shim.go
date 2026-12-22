@@ -39,7 +39,9 @@
 // while the session goes on, and the next equal call of the session waits until continua has
 // the result back: before, continua counts it as used up, and the call would run again. The
 // shim also tells continua that the agent got a recorded result. Until continua knows one or
-// the other, an equal write of another session waits (calls.ErrAnswerUnread).
+// the other, an equal write of another session waits (calls.ErrAnswerUnread). It waits in the
+// same way for a call that the agent cancelled while it runs: the shim says so at once
+// (awaitLate).
 //
 // The end of the agent. The shim ends its attachment as soon as the agent is gone, as its
 // own death does, and sends no more calls upstream. The server marks the calls in flight
@@ -208,6 +210,8 @@ type shim struct {
 	mu sync.Mutex
 	// inFlight has the calls that the agent made, by idKey, until they have an answer.
 	inFlight map[string]*call
+	// ending has the calls whose end is there, by idKey, until the agent got it.
+	ending map[string]*call
 	// unanswered has the first of the equal calls without an answer, by the run that its baggage
 	// names and its call key.
 	unanswered map[callInRun]*call
@@ -307,7 +311,7 @@ func newShim(cfg *Config, log *logger, executor *contract.ExecutorRegisterReques
 		cfg: cfg, log: log, client: c, link: newLink(c, log, cfg.FailOpen, beginWait, executor),
 		attached: attached, detach: detach, stop: stop, beginWait: beginWait,
 		catalog: newCatalog(), executorID: executor.ExecutorId, passID: passID, ctx: ctx, answers: newTracker(), records: newTracker(), uploads: newTracker(),
-		inFlight: map[string]*call{}, unanswered: map[callInRun]*call{}, turn: first, passes: newPasses(),
+		inFlight: map[string]*call{}, ending: map[string]*call{}, unanswered: map[callInRun]*call{}, turn: first, passes: newPasses(),
 	}
 }
 
@@ -407,14 +411,17 @@ func (s *shim) fromAgent(line []byte) {
 		s.callTool(&m)
 		return
 	case methodCancelled:
-		if c := s.inFlightCall(m.cancelledKey()); c != nil {
-			if !c.cancelSent() {
+		if c := s.openCall(m.cancelledKey()); c != nil {
+			sent, late := c.cancelSent()
+			if !sent {
 				return // the upstream does not know the request
 			}
-			// It stays in flight, because a result can still come. Nobody waits for it, but the
-			// next equal call does.
-			s.awaitLate(c)
-			s.finish(c)
+			if !late {
+				// It stays in flight, because a result can still come. Nobody waits for it, but the
+				// next equal call does.
+				s.awaitLate(c)
+				s.finish(c)
+			}
 		}
 	case methodInitialize:
 		s.link.identify(m.initializedBy())

@@ -221,6 +221,9 @@ func answerToAPI(a *calls.Answer) CallBeginResponse {
 		out.Gate = &gate
 	case calls.ActionDeny:
 		out.Reason = &a.Reason
+		if a.Recorded {
+			out.Recorded = &a.Recorded
+		}
 		if a.Gate != nil {
 			gate := gateToAPI(a.Gate)
 			out.Gate = &gate

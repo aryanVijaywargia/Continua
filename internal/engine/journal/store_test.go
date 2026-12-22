@@ -499,6 +499,9 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		{"GetOldestOutcome :one", []string{
 			steps + "idx_engine_steps_outcome (run_id=? AND pass_id=? AND args_hash=? AND tool=? AND step_name=?)",
 		}},
+		{"ListLastOutcomes :many", []string{
+			steps + "idx_engine_steps_outcome (run_id=? AND pass_id=? AND args_hash=? AND tool=? AND step_name=?)",
+		}},
 		{"GetPassCall :one", []string{passCalls + " AND args_hash=?)"}},
 		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
 		{"ListStepsOfCall :many", []string{steps + "idx_engine_steps_call (client_call_id=? AND executor_id=?)"}},
@@ -524,7 +527,7 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 				assert.Contains(t, strings.Join(plan, "\n"), want)
 			}
 			assert.NotContains(t, strings.Join(plan, "\n"), "SCAN")
-			if strings.HasPrefix(tt.query, "GetOldestOutcome") {
+			if strings.HasPrefix(tt.query, "GetOldestOutcome") || strings.HasPrefix(tt.query, "ListLastOutcomes") {
 				assert.NotContains(t, strings.Join(plan, "\n"), "TEMP B-TREE", "the index has the order")
 			}
 		})

@@ -979,6 +979,91 @@ func (q *Queries) InsertWithdrawnCall(ctx context.Context, arg InsertWithdrawnCa
 	return err
 }
 
+const listLastOutcomes = `-- name: ListLastOutcomes :many
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
+WHERE engine_steps.run_id = ?1 AND engine_steps.pass_id = ?2
+  AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND engine_steps.args_hash = ?3 AND engine_steps.tool IS ?4
+  AND engine_steps.step_name IS ?5
+ORDER BY engine_steps.seq DESC
+LIMIT 20
+`
+
+type ListLastOutcomesParams struct {
+	RunID    uuid.UUID
+	PassID   *string
+	ArgsHash *string
+	Tool     *string
+	StepName *string
+}
+
+// The last equal calls of the pass that ended, the newest first. The index has them in this
+// order, so the search reads only a few of them.
+func (q *Queries) ListLastOutcomes(ctx context.Context, arg ListLastOutcomesParams) ([]EngineStep, error) {
+	rows, err := q.query(ctx, q.listLastOutcomesStmt, listLastOutcomes,
+		arg.RunID,
+		arg.PassID,
+		arg.ArgsHash,
+		arg.Tool,
+		arg.StepName,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineStep{}
+	for rows.Next() {
+		var i EngineStep
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Seq,
+			&i.StepKey,
+			&i.PassID,
+			&i.Occurrence,
+			&i.Kind,
+			&i.Server,
+			&i.Tool,
+			&i.StepName,
+			&i.ArgsHash,
+			&i.Effect,
+			&i.Status,
+			&i.InputRef,
+			&i.EffectiveInputRef,
+			&i.OutputRef,
+			&i.IsError,
+			&i.Error,
+			&i.Attempt,
+			&i.ClientCallID,
+			&i.JsonrpcID,
+			&i.ExecutorID,
+			&i.SourceRunID,
+			&i.SourceSeq,
+			&i.Resumed,
+			&i.Diverged,
+			&i.GateID,
+			&i.CompensatesSeq,
+			&i.CompletionOrder,
+			&i.UndoState,
+			&i.UndoSpec,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.SpanID,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenWrites = `-- name: ListOpenWrites :many
 SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at FROM engine_steps
 WHERE run_id = ?1 AND status IN ('running', 'in_doubt') AND effect = 'write'

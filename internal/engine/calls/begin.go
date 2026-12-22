@@ -29,6 +29,8 @@ type beginning struct {
 	// lost is true after the wait for a session that is gone, and did not say whether the agent
 	// got its answer (unread).
 	lost bool
+	// arrived is when the server got the begin.
+	arrived time.Time
 	// again is true when the caller sent the begin before (repeated).
 	again bool
 	// diverged is true when the call missed the replay set of its run and runs anyway.
@@ -63,7 +65,8 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 //     and other arguments, unless the pass is on its own for the name or was denied for it.
 //  7. heldUp: a write that may have run, in another pass or for another call of this one,
 //     is denied, or waits on the in_doubt gate of a step in doubt (inDoubt). One that a live
-//     agent made too waits for that agent a moment.
+//     agent made too waits for that agent a moment. One that the agent cancelled in another
+//     session, or that just ended there, waits until that session said how it ended.
 //  8. begun: the call runs, as a new step. In a replay run the replay set decides first
 //     (replayed): the call can get a recorded outcome, or wait on a divergence gate.
 //
@@ -494,11 +497,19 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 			if _, err := b.gone(*st.ExecutorID); err != nil {
 				return Answer{}, false, err
 			}
+			if cancelled, err := b.cancelled(ctx, st); err != nil {
+				return Answer{}, false, err
+			} else if cancelled {
+				return Answer{}, false, unreadError{executorID: *st.ExecutorID}
+			}
 		}
 	}
 	if b.call.StepName == nil {
 		if a, found, err := b.unread(ctx); found || err != nil {
 			return a, found, err
+		}
+		if err := b.justEnded(ctx); err != nil {
+			return Answer{}, false, err
 		}
 		return Answer{}, false, b.leaving()
 	}
@@ -515,6 +526,42 @@ func (b *beginning) heldUp(ctx context.Context) (a Answer, found bool, err error
 		return a, true, err
 	}
 	return Answer{}, false, b.leaving()
+}
+
+// cancelled reports whether the write st, which runs in another session of the pass, is one that
+// the agent cancelled (a completion without an end). The call can be the same one, made again, so
+// it does not run beside it: the end of st, or the word that it is in doubt, is on its way.
+func (b *beginning) cancelled(ctx context.Context, st *journal.Step) (bool, error) {
+	if *st.PassID != b.call.PassID || *st.ExecutorID == b.call.ExecutorID {
+		return false, nil // a session knows its own calls
+	}
+	denied, err := b.tx.DeniedStep(ctx, st.RunID, *st.ClientCallID)
+	if errors.Is(err, journal.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && denied.Seq == st.Seq, err
+}
+
+// justEnded holds up a write while an equal one of another session of the pass ended less than
+// leaveWait ago. The agent can have cancelled that one before it got the result: then its session
+// says so now, and the call gets the result (owed). A write that began after this call is
+// another one, so the wait has an end.
+func (b *beginning) justEnded(ctx context.Context) error {
+	last, err := b.tx.LastOutcomes(ctx, b.lookup)
+	if err != nil {
+		return err
+	}
+	for i := range last {
+		st := &last[i]
+		if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) || st.Resumed ||
+			st.Effect != journal.StepEffectWrite || st.StartedAt.After(b.arrived) {
+			continue
+		}
+		if until := st.EndedAt.Add(leaveWait); b.tx.Now().Before(until) {
+			return endedError{until: until}
+		}
+	}
+	return nil
 }
 
 // tellsRead reports whether the caller of the write says later if its agent got the recorded
@@ -544,7 +591,9 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 			return Answer{}, false, unreadError{executorID: *st.ExecutorID}
 		}
 		a, err := b.resume(ctx, st)
-		a.Reason = recorded
+		if a.Action == ActionReplay {
+			a.Reason = recorded
+		}
 		return a, true, err
 	}
 	return Answer{}, false, nil
@@ -850,7 +899,9 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 		if st.Error != nil {
 			reason = *st.Error
 		}
-		return deny(st, reason), nil
+		a := deny(st, reason)
+		a.Recorded = equal(st.ClientCallID, &b.call.ClientCallID)
+		return a, nil
 	case journal.StepStatusInDoubt:
 		if asks, err := b.asks(ctx, st); err != nil {
 			return Answer{}, err

@@ -404,6 +404,148 @@ func TestAnUnreadResultHoldsUpTheOtherSession(t *testing.T) {
 	}
 }
 
+// The agent cancels a write that runs in one session, and makes it again in the other one. That
+// call waits for the end of the first one, also when the word of the cancel comes a little later
+// than the begin, or when the write just ended (#801).
+func TestACancelledWriteHoldsUpTheOtherSession(t *testing.T) {
+	t.Parallel()
+	yes, no, lost := true, false, "lost"
+	cancelled := calls.Completion{Undelivered: &yes}
+	result := json.RawMessage(`"ran"`)
+	type end struct {
+		at time.Duration
+		calls.Completion
+	}
+	for _, tt := range []struct {
+		name string
+		// ends are what the first session says, at which time after the begin of the other one.
+		ends []end
+		dies time.Duration
+		want calls.Action
+		wait time.Duration
+	}{
+		{"it ends", []end{{0, cancelled}, {500 * time.Millisecond, calls.Completion{Result: result, Undelivered: &yes}}},
+			0, calls.ActionReplay, 500 * time.Millisecond},
+		{"it ends, and the word of the cancel is late", []end{
+			{200 * time.Millisecond, cancelled}, {500 * time.Millisecond, calls.Completion{Result: result, Undelivered: &yes}},
+		}, 0, calls.ActionReplay, 500 * time.Millisecond},
+		{"it is in doubt", []end{{0, cancelled}, {900 * time.Millisecond, calls.Completion{Error: &lost, OutcomeUnknown: true, Undelivered: &yes}}},
+			0, calls.ActionWait, 900 * time.Millisecond},
+		{"it fails", []end{{0, cancelled}, {500 * time.Millisecond, calls.Completion{Error: &lost, Undelivered: &yes}}},
+			0, calls.ActionDeny, 500 * time.Millisecond},
+		{"its session ends", []end{{0, cancelled}}, 300 * time.Millisecond, calls.ActionWait, 300 * time.Millisecond},
+		{"its session says nothing more", []end{{0, cancelled}}, 0, "", time.Second},
+		{"it ended before the word of the cancel", []end{{-time.Millisecond, calls.Completion{Result: result, Undelivered: &no}}, {200 * time.Millisecond, cancelled}},
+			0, calls.ActionReplay, 250 * time.Millisecond},
+		{"it ends during the wait, before the word of the cancel", []end{
+			{200 * time.Millisecond, calls.Completion{Result: result, Undelivered: &no}}, {400 * time.Millisecond, cancelled},
+		}, 0, calls.ActionReplay, 450 * time.Millisecond},
+		{"it ended, and the agent has the result", []end{{-time.Millisecond, calls.Completion{Result: result, Undelivered: &no}}},
+			0, calls.ActionExecute, 250 * time.Millisecond},
+		{"it ended a while ago", []end{{-time.Second, calls.Completion{Result: result, Undelivered: &no}}}, 0, calls.ActionExecute, 0},
+		{"the agent wants both", nil, 0, calls.ActionExecute, 250 * time.Millisecond},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				time.Sleep(time.Second)
+				agent := f.agentLife("agent")
+				one, two := agent.connect(t), agent.connect(t)
+				call, answer := one.call(`{}`, nil)
+				require.Equal(t, calls.ActionExecute, answer.Action)
+				time.Sleep(2 * time.Second)
+				begin := time.Now().Add(time.Second)
+				for _, e := range tt.ends {
+					time.AfterFunc(time.Until(begin.Add(e.at)), func() { one.end(call, &answer, e.Completion) })
+				}
+				if tt.dies > 0 {
+					time.AfterFunc(time.Until(begin.Add(tt.dies)), one.die)
+				}
+				time.Sleep(time.Until(begin))
+				synctest.Wait()
+				_, again, err := two.try(`{}`, nil)
+				assert.InDelta(t, tt.wait, time.Since(begin), float64(40*time.Millisecond))
+				if tt.want == "" {
+					require.ErrorIs(t, err, calls.ErrAnswerUnread)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, again.Action)
+				assert.Equal(t, tt.want == calls.ActionDeny, again.Recorded)
+				if tt.want == calls.ActionReplay {
+					assert.NotEmpty(t, again.Reason)
+					assert.JSONEq(t, string(result), string(again.Value))
+				}
+				synctest.Wait()
+			})
+		})
+	}
+}
+
+// A completion without an end is only for a call that the caller sent, and that its agent gave up.
+func TestACompletionWithoutAnEnd(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	c := f.agentLife("agent").connect(t)
+	call, answer := c.call(`{}`, nil)
+	complete := func(undelivered *bool) (journal.Step, error) {
+		return calls.Complete(ctx, f.engine, f.project, f.run.ID, answer.Step.Seq, &calls.Completion{ClientCallID: call.ClientCallID, Undelivered: undelivered})
+	}
+	yes, no := true, false
+	for _, undelivered := range []*bool{nil, &no} {
+		_, err := complete(undelivered)
+		require.ErrorIs(t, err, calls.ErrInvalidCall)
+	}
+	for range 2 {
+		st, err := complete(&yes)
+		require.NoError(t, err)
+		assert.Equal(t, journal.StepStatusRunning, st.Status)
+	}
+	_, err := calls.Abandon(ctx, f.engine, f.project, f.run.ID, answer.Step.Seq, call.ClientCallID)
+	require.NoError(t, err)
+	_, err = complete(&yes)
+	require.ErrorIs(t, err, calls.ErrNotHeld)
+}
+
+// The recorded outcome of a write can be an error. It is on its way to the agent as a recorded
+// result is, so the same write of another session waits, and gets it when the agent did not (#802).
+func TestARecordedErrorHoldsUpTheOtherSession(t *testing.T) {
+	t.Parallel()
+	for _, undelivered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("undelivered %t", undelivered), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				first := f.agentLife("first").connect(t)
+				call, answer := first.call(`{}`, nil)
+				refused := "refused"
+				first.end(call, &answer, calls.Completion{Error: &refused})
+				first.die()
+				time.Sleep(time.Second)
+
+				agent := f.agentLife("agent")
+				one, two := agent.connect(t), agent.connect(t)
+				call, answer = one.call(`{}`, nil)
+				require.Equal(t, calls.ActionDeny, answer.Action)
+				assert.Equal(t, refused, answer.Reason)
+				assert.True(t, answer.Recorded)
+				time.AfterFunc(100*time.Millisecond, func() {
+					one.end(call, &answer, calls.Completion{Error: &refused, Undelivered: &undelivered})
+				})
+				start := time.Now()
+				_, again := two.call(`{}`, nil)
+				assert.InDelta(t, 100*time.Millisecond, time.Since(start), float64(40*time.Millisecond))
+				assert.Equal(t, undelivered, again.Recorded)
+				if !undelivered {
+					assert.Equal(t, calls.ActionExecute, again.Action, "the agent has the error, and wants a new write")
+				}
+			})
+		})
+	}
+}
+
 // A session knows what became of its own calls, so an agent with one session never waits.
 func TestAnUnreadResultDoesNotHoldUpItsOwnSession(t *testing.T) {
 	t.Parallel()
@@ -736,6 +878,8 @@ type sessionMode struct {
 	// unfixed is a session for each call without a fixed run and without a trace, as on
 	// Windows. lost loses answers of begins, which the shim then sends again.
 	unfixed, lost bool
+	// cancel lets the agent cancel a write that runs, and make it again in any session.
+	cancel bool
 }
 
 // sessionModel runs programs of equal writes in agents whose sessions end at any moment, and
@@ -773,6 +917,9 @@ type sessionAgent struct {
 type session struct {
 	*connection
 	flying []*flyingCall
+	// held is when the server has the ends of the cancelled calls: until then the shim makes no
+	// other call.
+	held time.Time
 }
 
 // flyingCall is a call without an answer for its agent.
@@ -807,6 +954,7 @@ func TestRandomSessionsRunEachWriteOnce(t *testing.T) {
 	for _, mode := range []sessionMode{
 		{name: "a session for each call", agents: 1, restarts: 3},
 		{name: "sessions at the same time", agents: 1, restarts: 3, open: 3},
+		{name: "sessions at the same time, and cancels", agents: 1, restarts: 3, open: 3, cancel: true},
 		{name: "two agents", agents: 2, restarts: 2, open: 2},
 		{name: "two agents with a session for each call", agents: 2, restarts: 2},
 		{name: "agents that cannot be told apart", agents: 1, restarts: 3, open: 2, parent: true},
@@ -916,6 +1064,8 @@ func (m *sessionModel) step(a *sessionAgent) (done bool) {
 		m.logf("%s ends", a.sessions[i].id)
 		m.endSession(a, a.sessions[i])
 		a.sessions = slices.Delete(a.sessions, i, i+1)
+	case flying && m.mode.cancel && m.chance(3):
+		m.cancel(a)
 	case flying && m.chance(2):
 		m.move(a)
 	case left > 0:
@@ -965,6 +1115,8 @@ func (m *sessionModel) call(a *sessionAgent) {
 		m.logf("idle")
 		time.Sleep(idle)
 	}
+	time.Sleep(time.Until(s.held))
+	synctest.Wait()
 	call, answer := s.call(key, tc)
 	m.logf("%s write %s: %s step %d %s %s", call.ClientCallID, key, answer.Action, answer.Step.Seq, answer.Value, answer.Reason)
 	a.todo[key]--
@@ -1026,6 +1178,45 @@ func (m *sessionModel) move(a *sessionAgent) {
 		if m.mode.open == 0 {
 			m.endSession(a, s)
 			a.sessions = slices.DeleteFunc(a.sessions, func(other *session) bool { return other == s })
+		}
+		return
+	}
+}
+
+// cancel cancels a write that runs, and the agent wants it again. The session says so before the
+// end of the write, or a moment after the end that it took for one that the agent gets.
+func (m *sessionModel) cancel(a *sessionAgent) {
+	for _, s := range a.sessions {
+		if len(s.flying) == 0 {
+			continue
+		}
+		c := s.flying[0]
+		if c.result == nil {
+			m.send(c)
+		}
+		s.flying = s.flying[1:]
+		m.logf("%s is cancelled", c.ClientCallID)
+		a.todo[c.key]++
+		a.owed[stepID(&c.answer)] = true
+		yes, no, lost := true, false, "lost"
+		say := func(ms int, end calls.Completion) {
+			after := time.Duration(ms) * time.Millisecond
+			if until := time.Now().Add(after); until.After(s.held) {
+				s.held = until
+			}
+			time.AfterFunc(after, func() { s.end(c.Call, &c.answer, end) })
+		}
+		word := m.random.IntN(200)
+		switch m.random.IntN(3) {
+		case 0:
+			say(word, calls.Completion{Undelivered: &yes})
+			say(word+m.random.IntN(700), calls.Completion{Result: c.result, Undelivered: &yes})
+		case 1:
+			say(word, calls.Completion{Undelivered: &yes})
+			say(700, calls.Completion{Error: &lost, OutcomeUnknown: true, Undelivered: &yes})
+		case 2:
+			s.end(c.Call, &c.answer, calls.Completion{Result: c.result, Undelivered: &no})
+			say(word, calls.Completion{Undelivered: &yes})
 		}
 		return
 	}

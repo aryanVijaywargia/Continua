@@ -1463,6 +1463,11 @@ type CallBeginResponse struct {
 	// of an earlier agent.
 	Reason *string `json:"reason,omitempty"`
 
+	// Recorded For `deny`. True when `reason` is the recorded error of the step, which this call
+	// has now. It is an outcome, as the result of a `replay` is: the caller says with
+	// completeCall (`undelivered`) whether the agent got it.
+	Recorded *bool `json:"recorded,omitempty"`
+
 	// Result For `replay`. The recorded result (any valid JSON).
 	Result interface{} `json:"result,omitempty"`
 
@@ -1520,11 +1525,15 @@ type CallCompleteRequest struct {
 	// step as undelivered that is `in_doubt` because the attachment of its executor
 	// ended.
 	//
-	// A shim also sends `false` for a write that answered `replay`, once the agent has
-	// that result. Until the server knows whether the agent has it, the begin of an equal
-	// write in another session of the agent waits up to 1 s, and gets `409` with code
+	// With neither `result` nor `error`, `true` says that the agent does not get the end
+	// of a call that still runs, or the outcome that the server has already.
+	//
+	// A shim also sends `false` for a write that answered `replay`, or `deny` with
+	// `recorded`, once the agent has that outcome. Until the server knows whether the
+	// agent has it, or while a cancelled write runs, the begin of an equal write in
+	// another session of the agent waits up to 1 s, and gets `409` with code
 	// `answer_unread` after that. When the first session ended without a word, the equal
-	// write gets the result.
+	// write gets the outcome.
 	Undelivered *bool `json:"undelivered,omitempty"`
 }
 

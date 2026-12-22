@@ -63,9 +63,10 @@ var (
 	ErrNotAttached = errors.New("the executor holds no attachment")
 	// ErrWithdrawn reports the begin of a call that its executor withdrew before (Withdraw).
 	ErrWithdrawn = errors.New("the caller withdrew this call")
-	// ErrAnswerUnread reports a write while another session of its agent has the recorded result
-	// of an equal one, and did not say yet whether the agent got it. The begin can go again.
-	ErrAnswerUnread = errors.New("another session of this agent has the recorded result of an equal call on its way")
+	// ErrAnswerUnread reports a write while another session of its agent has an equal one, and did
+	// not say yet how it ended for the agent: it has the recorded outcome on its way to the agent,
+	// or the agent cancelled it and it still runs. The begin can go again.
+	ErrAnswerUnread = errors.New("another session of this agent did not say yet how an equal call ended")
 	// ErrCallIDReused reports a client call id that another call of the run has.
 	ErrCallIDReused = errors.New("another call of the run has this client call id")
 	// ErrNotHeld reports a result from a caller that does not hold the step, or for a
@@ -154,7 +155,8 @@ const (
 	ActionReplay Action = "replay"
 	// ActionWait waits for the decision on Answer.Gate.
 	ActionWait Action = "wait"
-	// ActionDeny does not run the call, for Answer.Reason.
+	// ActionDeny does not run the call, for Answer.Reason. With Answer.Recorded the reason is the
+	// recorded outcome of the call.
 	ActionDeny Action = "deny"
 )
 
@@ -167,7 +169,13 @@ type Answer struct {
 	// Reason is why the call is denied. With ActionReplay it is empty, or what the agent must
 	// know about the result.
 	Reason string
+	// Recorded is true for a denial that is the recorded error of the step, which the call has
+	// now: it is an outcome, as that of ActionReplay.
+	Recorded bool
 }
+
+// givesOutcome reports whether the call gets the recorded outcome of the step.
+func (a *Answer) givesOutcome() bool { return a.Action == ActionReplay || a.Recorded }
 
 // IdempotencyKey is the key that the caller sends upstream with a call. It is the same
 // each time that the step runs.
@@ -258,16 +266,27 @@ func (e leavingError) Error() string {
 	return fmt.Sprintf("executors %q have the same call and hold an attachment", e.executorIDs)
 }
 
-// unreadWait is how long a write waits until another session of its agent says whether the agent
-// got the recorded result of an equal call. The session says so right after it wrote the result.
+// endedError reports that the write would run beside an equal call of another session of the pass
+// that just ended. The agent can have cancelled that call before it got the result, and the word
+// of its session can be on its way until this time.
+type endedError struct{ until time.Time }
+
+func (e endedError) Error() string {
+	return "an equal call of another session of the agent just ended"
+}
+
+// unreadWait is how long a write waits until another session of its agent says how an equal
+// call ended for the agent. It says whether the agent got a recorded outcome right after it wrote
+// that.
 const unreadWait = time.Second
 
 // unreadError reports that the write would run beside an equal call of another session of the
-// pass, which got a recorded result that its agent may not have.
+// pass, which got a recorded outcome that its agent may not have, or which the agent cancelled
+// while it runs.
 type unreadError struct{ executorID string }
 
 func (e unreadError) Error() string {
-	return fmt.Sprintf("executor %q did not say whether the agent got its answer", e.executorID)
+	return fmt.Sprintf("executor %q did not say how its call ended for the agent", e.executorID)
 }
 
 // awaitRead waits a moment for that word. It returns true when the session is gone and said
@@ -281,11 +300,15 @@ func awaitRead(ctx context.Context, engine *supervisor.Supervisor, unread unread
 	case waited >= unreadWait:
 		return false, fmt.Errorf("executor %q: %w", unread.executorID, ErrAnswerUnread)
 	}
+	return false, sleep(ctx, 20*time.Millisecond)
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():
-		return false, ctx.Err()
-	case <-time.After(20 * time.Millisecond):
-		return false, nil
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
 	}
 }
 
@@ -305,6 +328,8 @@ func begin(
 	var unread unreadError
 	var unreadSince time.Time
 	lost := false
+	var justEnded endedError
+	arrived := time.Now()
 	for {
 		// Not in the transaction, which the marking of a dead executor's steps waits for.
 		if _, err := engine.AwaitLiveness(ctx, undecided.executorID); err != nil {
@@ -346,10 +371,10 @@ func begin(
 				return err
 			}
 			b := newBeginning(tx, engine, &run, keyed, waited)
-			b.lost = lost
+			b.lost, b.arrived = lost, arrived
 			answer, err = b.answer(ctx)
 			// A begin that comes again, maybe late, tells nothing new about what the agent has.
-			if err != nil || b.again || answer.Action != ActionReplay || !b.tellsRead(&answer.Step) {
+			if err != nil || b.again || !answer.givesOutcome() || !b.tellsRead(&answer.Step) {
 				return err
 			}
 			return tx.KeepUnreadAnswer(ctx, &answer.Step, c.ClientCallID)
@@ -366,6 +391,12 @@ func begin(
 				return Answer{}, err
 			}
 			waited = !detached
+			continue
+		}
+		if errors.As(err, &justEnded) {
+			if err := sleep(ctx, time.Until(justEnded.until)); err != nil {
+				return Answer{}, err
+			}
 			continue
 		}
 		if errors.As(err, &unread) {

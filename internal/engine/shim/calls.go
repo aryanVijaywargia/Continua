@@ -46,8 +46,10 @@ type call struct {
 	// settled is closed when continua has the end of the call that came from the upstream.
 	settled chan struct{}
 
-	mu              sync.Mutex
-	sent, cancelled bool
+	mu sync.Mutex
+	// delivered is true once the answer goes to the agent: a cancel that comes later changes
+	// nothing.
+	sent, cancelled, delivered bool
 	// step is nil for a call that the journal does not have.
 	step *step
 	// answer is the answer that the agent gets, once it is known, and source where it is from.
@@ -70,13 +72,26 @@ const (
 )
 
 // cancelSent records that the agent cancelled the call, and returns whether it went
-// upstream. One that did not will not go any more.
-func (c *call) cancelSent() bool {
+// upstream. One that did not will not go any more. It returns late for a call whose answer the
+// agent has already.
+func (c *call) cancelSent() (sent, late bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.delivered {
+		return c.sent, true
+	}
 	c.cancelled = true
 	c.stop()
-	return c.sent
+	return c.sent, false
+}
+
+// deliver reports whether the answer still goes to the agent as the end of the call: the agent
+// did not cancel the call, and is not gone.
+func (c *call) deliver(attached context.Context) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.delivered = !c.cancelled && attached.Err() == nil
+	return c.delivered
 }
 
 // state returns the step of the call, and whether the agent cancelled it.
@@ -273,11 +288,15 @@ func (c *call) wasRepeated() bool {
 	return c.repeated
 }
 
-// inFlightCall returns the call with this id, or nil.
-func (s *shim) inFlightCall(id string) *call {
+// openCall returns the call with this id that the agent can still cancel, or nil: one in
+// flight, or one whose result goes to continua before the agent gets it.
+func (s *shim) openCall(id string) *call {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.inFlight[id]
+	if c := s.inFlight[id]; c != nil {
+		return c
+	}
+	return s.ending[id]
 }
 
 // take returns the call with this id, or nil, to the one that ends it.
@@ -285,7 +304,10 @@ func (s *shim) take(id string) *call {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.inFlight[id]
-	delete(s.inFlight, id)
+	if c != nil {
+		delete(s.inFlight, id)
+		s.ending[id] = c
+	}
 	return c
 }
 
@@ -310,6 +332,11 @@ func (s *shim) reply(c *call, line []byte, source answerSource) {
 func (s *shim) finish(c *call) {
 	c.finished.Do(func() {
 		s.free(c)
+		s.mu.Lock()
+		if id := idKey(c.id); s.ending[id] == c {
+			delete(s.ending, id)
+		}
+		s.mu.Unlock()
 		close(c.ended)
 		s.answers.done()
 	})
@@ -334,6 +361,10 @@ func (s *shim) decide(c *call) {
 	}
 	s.passes.count(c.begun, answer.RunId)
 	s.publishCatalog(answer.RunId)
+	if answer.givesOutcome() {
+		s.replay(c, answer)
+		return
+	}
 	if _, cancelled := c.state(); cancelled && answer.Action == contract.CallActionDeny {
 		// The agent does not get this answer. When it makes the call again, it does.
 		s.passes.leave(c.begun, false)
@@ -344,19 +375,22 @@ func (s *shim) decide(c *call) {
 	case contract.CallActionExecute:
 		// The arguments of the answer are those of the call: only a gate (#588) has others.
 		s.send(c, &step{run: answer.RunId, seq: answer.Seq})
-	case contract.CallActionReplay:
-		s.replay(c, answer)
 	case contract.CallActionDeny:
-		reason := *answer.Reason
-		if !strings.HasSuffix(reason, calls.MakeAgain) {
-			// The same call gets the same answer until somebody finds out what is true.
-			reason += " " + calls.AskTheUser
-		}
-		s.refuse(c, reason)
+		s.refuse(c, denyReason(answer))
 	default:
 		// A gate. The claim of a decision comes with #589; until then the shim cannot wait.
 		s.refuse(c, waitReason(answer.Gate))
 	}
+}
+
+// denyReason tells the agent why its call is denied.
+func denyReason(answer *beginAnswer) string {
+	reason := *answer.Reason
+	if !strings.HasSuffix(reason, calls.MakeAgain) {
+		// The same call gets the same answer until somebody finds out what is true.
+		reason += " " + calls.AskTheUser
+	}
+	return reason
 }
 
 // waitReason tells the agent why its call waits on the gate. An in_doubt gate holds an equal
@@ -538,21 +572,24 @@ func (s *shim) drop(c *call) {
 	s.finish(c)
 }
 
-// replay answers a call with the result that an earlier pass of the run recorded, or with
-// the one of this pass that the agent did not get.
+// replay answers a call with the outcome that an earlier pass of the run recorded, or with
+// the one of this pass that the agent did not get: a result, or the error of a call that failed.
 func (s *shim) replay(c *call, answer *beginAnswer) {
 	recorded := &step{run: answer.RunId, seq: answer.Seq}
-	if s.undelivered(c) {
+	if !c.deliver(s.attached) {
 		s.passes.keep(c.begun, recorded)
 		s.giveBack(c.begun, recorded)
 		s.drop(c)
 		return
 	}
 	var line []byte
-	if answer.Truncated != nil && *answer.Truncated {
+	switch {
+	case answer.Action == contract.CallActionDeny:
+		line = toolErrorLine(c.id, c.meta.ProtocolVersion, denyReason(answer))
+	case answer.Truncated != nil && *answer.Truncated:
 		line = toolErrorLine(c.id, c.meta.ProtocolVersion, "This call ran before, in this run or in the run that it "+
 			"replays, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
-	} else {
+	default:
 		result := answer.Result
 		if answer.Reason != nil {
 			result = withNote(result, "Continua: "+*answer.Reason)
@@ -774,9 +811,9 @@ func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) 
 // settle records the end of a call and then gives the agent its answer. When continua is
 // away the agent does not wait for it: settle goes on until continua has the record. It
 // does not wait for the agent. The next equal call of the pass waits until the agent got the
-// answer or lost it, since a lost answer is recorded again. After the denial of an equal call
-// that came before this end (awaitEqual), the next one gets this end from continua: it waits
-// until continua has it.
+// answer or lost it, since a lost answer is recorded again. When the agent cancelled the call,
+// also while continua got its end, or after the denial of an equal call that came before this
+// end (awaitEqual), the next one gets this end from continua: it waits until continua has it.
 func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool) error, answer []byte) {
 	release := s.passes.hold(c.key)
 	c.ends(answer, fromServer)
@@ -784,15 +821,16 @@ func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool
 	s.records.add()
 	go func() {
 		defer s.records.done()
-		if repeated {
-			defer s.passes.hold(c.key)()
-		}
 		ctx, cancel := context.WithTimeout(s.ctx, answerWait)
 		undelivered := repeated || s.undelivered(c)
 		err := record(ctx, undelivered)
 		cancel()
-		changed := !undelivered && s.undelivered(c)
+		changed := !c.deliver(s.attached) && !undelivered
 		undelivered = undelivered || changed
+		if undelivered {
+			// The next equal call gets this end from continua.
+			defer s.passes.hold(c.key)()
+		}
 		s.free(c)
 		s.agent.answer(answer, func(lost bool) {
 			if lost && !undelivered {
@@ -819,6 +857,9 @@ const lateWait = time.Second
 // without the result, the shim records that the call is in doubt, and the next equal call is
 // denied until the result comes. The end of the session puts the call in doubt too.
 //
+// The next equal call can come in another session of the agent. So the shim tells continua at
+// once that the agent cancelled this one, and continua holds that call up until then (#801).
+//
 // Continua counts each MCP tool as a write until it can trust the hints of a server (#595),
 // so no call of the shim is a read that could run again here.
 func (s *shim) awaitLate(c *call) {
@@ -831,6 +872,9 @@ func (s *shim) awaitLate(c *call) {
 	go func() {
 		defer s.records.done()
 		defer release()
+		telling, stop := context.WithCancel(s.ctx)
+		defer stop()
+		s.tellCancelled(telling, c, st)
 		select {
 		case <-c.settled:
 			return
@@ -844,6 +888,21 @@ func (s *shim) awaitLate(c *call) {
 		record := s.completion(c, st, &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown})
 		again := func(ctx context.Context) error { return record(ctx, true) }
 		s.persist(s.endOf(c), again, again(s.ctx))
+	}()
+}
+
+// tellCancelled tells continua in the background that the agent cancelled the call, which still
+// runs, until ctx ends: the end of the call says so too.
+func (s *shim) tellCancelled(ctx context.Context, c *call, st *step) {
+	s.records.add()
+	go func() {
+		defer s.records.done()
+		for n := 0; ; n++ {
+			err := s.client.cancelled(ctx, st, c.request.ClientCallId)
+			if err == nil || !retryable(err) || !sleep(ctx, retryDelay(n)) {
+				return
+			}
+		}
 	}()
 }
 
@@ -937,10 +996,14 @@ func (s *shim) settlement(
 		return nil, err
 	}
 	st := &step{run: answer.RunId, seq: answer.Seq}
-	if !s.passes.settle(c.begun, answer.Action, st) {
+	action := answer.Action
+	if answer.givesOutcome() {
+		action = contract.CallActionReplay // a recorded error goes back as a recorded result does
+	}
+	if !s.passes.settle(c.begun, action, st) {
 		return nil, nil
 	}
-	if answer.Action == contract.CallActionReplay {
+	if action == contract.CallActionReplay {
 		s.giveBack(c.begun, st)
 		return nil, nil
 	}
@@ -1154,7 +1217,7 @@ func (p *passes) leave(b *begun, settle bool) (ask bool) {
 
 // settle ends the search for the answer of a begin. It returns whether the step of the
 // answer is left without a call: a step that would run, and then no call gets the begin, or
-// one with a recorded result, which goes back to continua. The result can go back already: a
+// one with a recorded outcome, which goes back to continua. The outcome can go back already: a
 // later call took the begin over and got the result, and the agent cancelled that call too.
 func (p *passes) settle(b *begun, action contract.CallAction, st *step) bool {
 	p.mu.Lock()

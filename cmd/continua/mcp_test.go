@@ -1318,6 +1318,163 @@ func TestWrapACancelledReplayAndAnotherOpenSession(t *testing.T) {
 	}
 }
 
+// An agent cancels a write that runs, and makes it again in its other open session. The write
+// runs once, and the agent gets its result, or hears that it may have run (#801).
+func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
+	t.Parallel()
+	const cancelled = `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`
+	const ping = `{"jsonrpc":"2.0","id":9,"method":"ping"}`
+	// sessions starts two sessions of the agent. The first one is behind the proxy, and makes the
+	// write, which ends with release.
+	sessions := func(t *testing.T) (proxy *continuaProxy, one, two *testAgent, args, path string, release func()) {
+		t.Helper()
+		_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+		run := createRun(t, server).Id.String()
+		path = filepath.Join(t.TempDir(), "counter")
+		two = startWrapped(t, server, run, wrapArgs(t)...)
+		two.call(1, "append_line", appendArgs(path, "two"))
+		assert.Equal(t, "appended two", two.nextResult(1, false))
+		proxy = newContinuaProxy(t, server)
+		one = startWrapped(t, proxy.URL, run, wrapArgs(t)...)
+		args, release = heldArgs(t, path)
+		one.call(1, "append_line", args)
+		require.Eventually(t, func() bool { return len(linesOf(path)) == 2 }, 30*time.Second, time.Millisecond)
+		return proxy, one, two, args, path, release
+	}
+	// newWrite checks that the write ran once so far, and that a call after its answer runs.
+	newWrite := func(t *testing.T, two *testAgent, id int, args, path string) {
+		t.Helper()
+		assert.Equal(t, []string{"two", "one"}, linesOf(path), "the write runs once")
+		two.call(id, "append_line", args)
+		assert.Equal(t, "appended one", two.nextResult(id, false))
+		assert.Equal(t, []string{"two", "one", "one"}, linesOf(path), "a new write runs")
+		assert.Zero(t, two.exit())
+	}
+
+	t.Run("the write ends while the other session waits", func(t *testing.T) {
+		t.Parallel()
+		_, one, two, args, path, release := sessions(t)
+		one.send(cancelled)
+		two.call(2, "append_line", args)
+		time.Sleep(600 * time.Millisecond)
+		release()
+		assert.Equal(t, "appended one", two.nextRecorded(2))
+		newWrite(t, two, 3, args, path)
+	})
+	t.Run("the write does not end", func(t *testing.T) {
+		t.Parallel()
+		_, one, two, args, path, release := sessions(t)
+		one.send(cancelled)
+		two.call(2, "append_line", args)
+		assertInDoubt(t, two.nextResult(2, true))
+		release()
+		one.nextResult(1, false)
+		two.call(3, "append_line", args)
+		assert.Equal(t, "appended one", two.nextRecorded(3))
+		newWrite(t, two, 4, args, path)
+	})
+	t.Run("the first session is killed", func(t *testing.T) {
+		t.Parallel()
+		_, one, two, args, path, _ := sessions(t)
+		one.send(cancelled)
+		require.NoError(t, one.cmd.Process.Kill())
+		two.call(2, "append_line", args)
+		assertInDoubt(t, two.nextResult(2, true))
+		assert.Equal(t, []string{"two", "one"}, linesOf(path), "the write runs once")
+	})
+	// The result of the write is on its way to continua, or continua has it, when the agent
+	// cancels the call.
+	for _, recorded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the result waits for continua, which has it %t", recorded), func(t *testing.T) {
+			t.Parallel()
+			proxy, one, two, args, path, release := sessions(t)
+			held, goOn := proxy.hold(":complete")
+			proxy.mu.Lock()
+			proxy.after = recorded
+			proxy.mu.Unlock()
+			release()
+			<-held
+			one.send(cancelled)
+			one.send(ping)
+			two.call(2, "append_line", args)
+			assert.Contains(t, one.next(), `"id":9`)
+			time.Sleep(600 * time.Millisecond)
+			close(goOn)
+			assert.Equal(t, "appended one", two.nextRecorded(2))
+			newWrite(t, two, 3, args, path)
+		})
+	}
+	// The same in one session.
+	t.Run("the result waits for continua, one session", func(t *testing.T) {
+		t.Parallel()
+		proxy, one, _, args, path, release := sessions(t)
+		held, goOn := proxy.hold(":complete")
+		release()
+		<-held
+		one.send(cancelled)
+		one.call(2, "append_line", args)
+		close(goOn)
+		one.nextResult(1, false)
+		assert.Equal(t, "appended one", one.nextRecorded(2))
+		newWrite(t, one, 3, args, path)
+	})
+	t.Run("the agent wants two writes", func(t *testing.T) {
+		t.Parallel()
+		_, one, two, args, path, release := sessions(t)
+		two.call(2, "append_line", args)
+		require.Eventually(t, func() bool { return len(linesOf(path)) == 3 }, 30*time.Second, time.Millisecond)
+		release()
+		assert.Equal(t, "appended one", one.nextResult(1, false))
+		assert.Equal(t, "appended one", two.nextResult(2, false))
+		assert.Equal(t, []string{"two", "one", "one"}, linesOf(path), "both writes run")
+	})
+}
+
+// The recorded outcome of a write can be an error. An agent that cancels the call that gets it,
+// and makes the call again in its other open session, gets the error there, and the write does
+// not run again (#802).
+func TestWrapACancelledReplayOfAFailedWrite(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+	run, record := createRun(t, server).Id.String(), filepath.Join(t.TempDir(), "record")
+	const args = `{"n":1}`
+	made := func() (n int) {
+		for _, line := range linesOf(record) {
+			if strings.Contains(line, `"tools/call"`) {
+				n++
+			}
+		}
+		return n
+	}
+	earlier := startNextAgent(t, server, run, wrapArgs(t, "--record", record)...)
+	earlier.call(1, "none", args)
+	assert.Contains(t, earlier.next(), "Unknown tool: none")
+	assert.Zero(t, earlier.exit())
+	require.Equal(t, 1, made())
+
+	two := startWrapped(t, server, run, wrapArgs(t, "--record", record)...)
+	two.call(1, "ask", `{}`) // the session has its run
+	two.next()
+	two.next()
+	proxy := newContinuaProxy(t, server)
+	proxy.stop, proxy.after = ":resolve", true
+	one := startWrapped(t, proxy.URL, run, wrapArgs(t, "--record", record)...)
+	one.call(1, "none", args)
+	<-proxy.held
+	one.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
+	one.send(`{"jsonrpc":"2.0","id":9,"method":"ping"}`)
+	assert.Contains(t, one.next(), `"id":9`)
+	before := made()
+	two.call(2, "none", args)
+	time.Sleep(400 * time.Millisecond)
+	close(proxy.release)
+	assert.Contains(t, two.nextResult(2, true), "Unknown tool: none")
+	assert.Equal(t, before, made(), "the write does not run again")
+	two.call(3, "none", args)
+	assert.Contains(t, two.next(), `"error"`, "a new call runs")
+	assert.Equal(t, before+1, made())
+}
+
 // continuaProxy stands between a shim and the server. A test can stop it at a request, to
 // kill either of them at that point, and point it at the next server. Without a server it
 // closes each connection.

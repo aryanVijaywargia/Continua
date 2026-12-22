@@ -1690,6 +1690,11 @@ paths:
         result that comes later still settles it, cancels its pending gate, and then the
         next equal call of the pass gets that result. A read becomes `failed`.
 
+        A caller whose agent cancels a call that still runs says so at once, with
+        `undelivered` true and neither `result` nor `error`. The step keeps its status until
+        the caller sends its end, and an equal write in another session of the agent waits for
+        that end.
+
         Only the caller that holds the step can complete it, named by `client_call_id`;
         another one gets `409` with code `call_not_held`. A repeated request changes
         nothing and returns the step. The executor needs no attachment, so it can still
@@ -4555,9 +4560,10 @@ components:
         run (code `run_ended`), or a claim or abandon by a caller that does not hold the
         step. Code `executor_not_attached` means that the executor of a call holds no
         attachment. Code `call_withdrawn` means that the executor withdrew the call before
-        (withdrawCall). Code `answer_unread` means that another session of the same agent got
-        the recorded result of an equal write, and did not say yet whether the agent has it:
-        send the begin again. Codes `run_busy`, `run_taken` and `run_has_other_key` are for the executors of kind
+        (withdrawCall). Code `answer_unread` means that another session of the same agent has an
+        equal write, and did not say yet how it ended for the agent: it got the recorded
+        outcome, and the agent may not have it, or the agent cancelled it and it still runs.
+        Send the begin again. Codes `run_busy`, `run_taken` and `run_has_other_key` are for the executors of kind
         `sdk`: see registerExecutor. Code `client_call_id_reused` means that another call has this
         `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
         `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
@@ -9468,6 +9474,12 @@ components:
             an earlier call of this pass. The caller shows it to the agent with the result,
             because the agent can have wanted a new call. Without it the result is the history
             of an earlier agent.
+        recorded:
+          type: boolean
+          description: |
+            For `deny`. True when `reason` is the recorded error of the step, which this call
+            has now. It is an outcome, as the result of a `replay` is: the caller says with
+            completeCall (`undelivered`) whether the agent got it.
     CallClaimRequest:
       type: object
       required:
@@ -9525,11 +9537,15 @@ components:
             step as undelivered that is `in_doubt` because the attachment of its executor
             ended.
 
-            A shim also sends `false` for a write that answered `replay`, once the agent has
-            that result. Until the server knows whether the agent has it, the begin of an equal
-            write in another session of the agent waits up to 1 s, and gets `409` with code
+            With neither `result` nor `error`, `true` says that the agent does not get the end
+            of a call that still runs, or the outcome that the server has already.
+
+            A shim also sends `false` for a write that answered `replay`, or `deny` with
+            `recorded`, once the agent has that outcome. Until the server knows whether the
+            agent has it, or while a cancelled write runs, the begin of an equal write in
+            another session of the agent waits up to 1 s, and gets `409` with code
             `answer_unread` after that. When the first session ended without a word, the equal
-            write gets the result.
+            write gets the outcome.
     CallAbandonRequest:
       type: object
       required:
