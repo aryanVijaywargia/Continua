@@ -2,16 +2,7 @@ import { Link2 } from 'lucide-react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import type { CodingOverview, CodingStatus } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
-import {
-  Label,
-  LoadError,
-  PAGE,
-  PageTitle,
-  Planned,
-  SECOND_ACTION,
-  TEXT_LINK,
-  Waiting,
-} from '../kit';
+import { Label, LoadError, PAGE, PageTitle, SECOND_ACTION, TEXT_LINK, Waiting } from '../kit';
 import { useCodingOverview } from '../queries';
 import { useScopeName } from '../useScopeName';
 import { periodTitle, useCodingView } from '../view';
@@ -29,7 +20,7 @@ import { Weeks } from './Weeks';
 export function HomePage() {
   useDocumentTitle('Coding agents');
   const { period, query } = useCodingView();
-  const { agents } = useOutletContext<CodingStatus>();
+  const { agents, projects = [] } = useOutletContext<CodingStatus>();
   const scopeName = useScopeName();
   const overviewQuery = useCodingOverview(query);
   const overview = overviewQuery.data;
@@ -44,7 +35,9 @@ export function HomePage() {
         .map(({ agent }) => (
           <p key={agent} className="m-0 mt-2 text-[13px]">
             <Link to={PATHS.settings} className={TEXT_LINK}>
-              Continua can read {AGENT_NAMES[agent]} too
+              {projects.length > 0
+                ? `Continua reads only some projects of ${AGENT_NAMES[agent]}`
+                : `Continua can read ${AGENT_NAMES[agent]} too`}
             </Link>
           </p>
         ))}
@@ -111,16 +104,14 @@ function ConnectCard() {
     <section className="mt-11 flex flex-wrap items-center gap-x-5 gap-y-3 rounded-[10px] border border-line-strong px-[22px] py-[18px]">
       <Link2 aria-hidden="true" strokeWidth={1.75} className="h-[22px] w-[22px] text-accent" />
       <div className="min-w-0 flex-[1_1_300px]">
-        <h2 className="m-0 flex flex-wrap items-center gap-2 text-sm font-bold">
-          Let your agent read this for you <Planned />
-        </h2>
+        <h2 className="m-0 text-sm font-bold">Let your agent read this for you</h2>
         <p className="m-0 mt-0.5 max-w-[70ch] leading-[1.5] text-fg-2">
-          Before a coding agent starts a task, it can ask Continua what went wrong last time and
-          which skills it really uses.
+          Claude Code and Codex can ask Continua what went wrong before, what worked instead, and
+          which skills are really used.
         </p>
       </div>
       <Link to={PATHS.connect} className={SECOND_ACTION}>
-        See how it will work
+        Connect an agent
       </Link>
     </section>
   );

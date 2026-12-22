@@ -124,7 +124,10 @@ func TestCoding_Facts(t *testing.T) {
 		assert.Regexp(t, "(?m)^"+fact.Kind+" .*"+regexp.QuoteMeta(fact.About), said.String())
 	}
 
-	c.ask(t, "coding_suggestions", map[string]any{"limit": 20})
+	suggested := c.ask(t, "coding_suggestions", map[string]any{"limit": 20})
+	// These are the pages of web/src/pages/coding/codingRoutes.tsx.
+	assert.Regexp(t, `/agents/suggestions$`, suggested["url"])
+	assert.Regexp(t, `/agents/suggestions/[0-9a-f]+$`, c.ask(t, "coding_open", map[string]any{"id": list(suggested, "suggestions")[0]["id"]})["url"])
 	c.ask(t, "coding_extensions", nil)
 	c.ask(t, "coding_extensions", map[string]any{"scope": "setup"})
 	c.ask(t, "coding_extensions", map[string]any{"name": "tracker"})

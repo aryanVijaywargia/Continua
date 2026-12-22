@@ -536,7 +536,7 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 	}
 	claims = answers.Grouped(slices.DeleteFunc(claims, changed))
 	result := &suggestionsAnswer{
-		Project: q.project.Name, Suggestions: []claim{}, URL: q.agents + "/findings", Trust: trust, rest: rest{offset: in.Offset},
+		Project: q.project.Name, Suggestions: []claim{}, URL: q.agents + "/suggestions", Trust: trust, rest: rest{offset: in.Offset},
 		Next: "Open one proof with coding_open. Then show the user the change, and apply it only after they agree.",
 	}
 	for i := range claims {

@@ -167,7 +167,7 @@ func (q *question) openClaim(ctx context.Context, in *opening) (answer, error) {
 		}
 	}
 	if c.FindingID != "" {
-		result.URL += "/findings/" + c.FindingID
+		result.URL += "/suggestions/" + c.FindingID
 	}
 	for i := range cases {
 		seen := &cases[i]
