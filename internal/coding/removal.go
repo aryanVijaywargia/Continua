@@ -50,7 +50,7 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 		}); err != nil {
 			return err
 		}
-		return q.SetRebuildNeeded(ctx, 1)
+		return q.NoteRemoval(ctx)
 	})
 	if err != nil {
 		return fmt.Errorf("delete the session %s: %w", id, err)
@@ -147,7 +147,7 @@ func removeFile(ctx context.Context, q *codingsqlite.Queries, key string) error 
 			return err
 		}
 	}
-	return errors.Join(dropUnused(ctx, q), q.SetRebuildNeeded(ctx, 1))
+	return errors.Join(dropUnused(ctx, q), q.NoteRemoval(ctx))
 }
 
 // expiry returns the time before which text is too old, or zero to keep all of it.
@@ -161,7 +161,8 @@ func expiry(keepTextDays int64, now time.Time) time.Time {
 // ExpireText removes the text that is older than the setting keep_text_days, also from the
 // free pages of the file. The numbers stay.
 func (db *DB) ExpireText(ctx context.Context) error {
-	if err := db.write(ctx, func(q *codingsqlite.Queries) error { return expireText(ctx, q, time.Now()) }); err != nil {
+	// Mostly nothing is too old, and then what was found stays. NoteRemoval says when it is not so.
+	if err := db.add(ctx, func(q *codingsqlite.Queries) error { return expireText(ctx, q, time.Now()) }); err != nil {
 		return fmt.Errorf("remove the old text: %w", err)
 	}
 	return db.finishRemoval(ctx)
@@ -189,5 +190,5 @@ func expireText(ctx context.Context, q *codingsqlite.Queries, now time.Time) err
 	if removed == 0 {
 		return nil
 	}
-	return q.SetRebuildNeeded(ctx, 1)
+	return q.NoteRemoval(ctx)
 }

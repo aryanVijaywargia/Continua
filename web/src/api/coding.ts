@@ -102,36 +102,48 @@ export interface CodingStepsQuery {
   limit?: number;
 }
 
-/** One method for each operation of `/api/coding` in the contract. */
+/**
+ * One method for each operation of `/api/coding` in the contract. Each read of a page takes the signal
+ * of its query: a page that the user leaves must not hold one of the few connections that the browser
+ * has to one server.
+ */
 export interface CodingApi {
-  getStatus(): Promise<CodingStatus>;
+  getStatus(signal?: AbortSignal): Promise<CodingStatus>;
   giveConsent(body: CodingConsentRequest): Promise<CodingStatus>;
   /** Stops reading one of the projects of the status, and keeps what is stored. */
   takeBackPermission(project: string): Promise<CodingStatus>;
   updateSettings(body: CodingSettingsUpdate): Promise<CodingStatus>;
   deleteData(): Promise<void>;
-  /** A search reads all stored text, so the page aborts one that it no longer needs. */
   listSessions(query: CodingSessionsQuery, signal?: AbortSignal): Promise<CodingSessionList>;
-  getSession(id: string): Promise<CodingSessionDetail>;
+  getSession(id: string, signal?: AbortSignal): Promise<CodingSessionDetail>;
   deleteSession(id: string): Promise<void>;
   listMatches(
     sessionId: string,
     query: { q: string; limit?: number },
     signal?: AbortSignal
   ): Promise<CodingMatchList>;
-  listSteps(sessionId: string, query: CodingStepsQuery): Promise<CodingStepList>;
-  getStepText(id: string): Promise<CodingStepText>;
-  getRequestText(id: string): Promise<CodingText>;
-  getOverview(query: CodingFilter): Promise<CodingOverview>;
-  listClaims(query: CodingClaimsQuery): Promise<CodingClaimList>;
-  listFindings(query: CodingFilter): Promise<CodingFindingList>;
-  getFinding(id: string, query?: { limit?: number }): Promise<CodingFindingDetail>;
+  listSteps(
+    sessionId: string,
+    query: CodingStepsQuery,
+    signal?: AbortSignal
+  ): Promise<CodingStepList>;
+  getStepText(id: string, signal?: AbortSignal): Promise<CodingStepText>;
+  getRequestText(id: string, signal?: AbortSignal): Promise<CodingText>;
+  /** The numbers without the claims. `listClaims` has those, because they can take much longer. */
+  getOverview(query: CodingFilter, signal?: AbortSignal): Promise<CodingOverview>;
+  listClaims(query: CodingClaimsQuery, signal?: AbortSignal): Promise<CodingClaimList>;
+  listFindings(query: CodingFilter, signal?: AbortSignal): Promise<CodingFindingList>;
+  getFinding(
+    id: string,
+    query?: { limit?: number },
+    signal?: AbortSignal
+  ): Promise<CodingFindingDetail>;
   /** One decision for findings and claims, for all of them or for none. */
   decide(body: CodingDecisionRequest): Promise<void>;
   reviewFinding(id: string, body: CodingReviewRequest): Promise<CodingFinding>;
-  getDraft(findingId: string, kind: CodingDraftKind): Promise<CodingDraft>;
-  listExtensions(query: CodingFilter): Promise<CodingExtensionList>;
-  getHealth(): Promise<CodingHealth>;
+  getDraft(findingId: string, kind: CodingDraftKind, signal?: AbortSignal): Promise<CodingDraft>;
+  listExtensions(query: CodingFilter, signal?: AbortSignal): Promise<CodingExtensionList>;
+  getHealth(signal?: AbortSignal): Promise<CodingHealth>;
 }
 
 const get = <T>(path: string, query: object = {}, signal?: AbortSignal) => {
@@ -153,28 +165,28 @@ const id = encodeURIComponent;
 
 /** CodingApi on the Continua server. */
 export const codingServerApi: CodingApi = {
-  getStatus: () => get('status'),
+  getStatus: (signal) => get('status', {}, signal),
   giveConsent: (body) => send('POST', 'consent', body),
   takeBackPermission: (project) =>
     fetchAPI(`/api/coding/permissions/${id(project)}`, { method: 'DELETE' }),
   updateSettings: (body) => send('PUT', 'settings', body),
   deleteData: () => remove('data'),
   listSessions: (query, signal) => get('sessions', query, signal),
-  getSession: (session) => get(`sessions/${id(session)}`),
+  getSession: (session, signal) => get(`sessions/${id(session)}`, {}, signal),
   deleteSession: (session) => remove(`sessions/${id(session)}`),
   listMatches: (session, query, signal) => get(`sessions/${id(session)}/matches`, query, signal),
-  listSteps: (session, query) => get(`sessions/${id(session)}/steps`, query),
-  getStepText: (step) => get(`steps/${id(step)}/text`),
-  getRequestText: (request) => get(`requests/${id(request)}/text`),
-  getOverview: (query) => get('overview', query),
-  listClaims: (query) => get('claims', query),
-  listFindings: (query) => get('findings', query),
-  getFinding: (finding, query) => get(`findings/${id(finding)}`, query),
+  listSteps: (session, query, signal) => get(`sessions/${id(session)}/steps`, query, signal),
+  getStepText: (step, signal) => get(`steps/${id(step)}/text`, {}, signal),
+  getRequestText: (request, signal) => get(`requests/${id(request)}/text`, {}, signal),
+  getOverview: (query, signal) => get('overview', { ...query, claims: false }, signal),
+  listClaims: (query, signal) => get('claims', query, signal),
+  listFindings: (query, signal) => get('findings', query, signal),
+  getFinding: (finding, query, signal) => get(`findings/${id(finding)}`, query, signal),
   decide: async (body) => {
     await requestAPI('/api/coding/decisions', { method: 'PUT', body: JSON.stringify(body) });
   },
   reviewFinding: (finding, body) => send('PUT', `findings/${id(finding)}/review`, body),
-  getDraft: (finding, kind) => get(`findings/${id(finding)}/drafts/${kind}`),
-  listExtensions: (query) => get('extensions', query),
-  getHealth: () => get('health'),
+  getDraft: (finding, kind, signal) => get(`findings/${id(finding)}/drafts/${kind}`, {}, signal),
+  listExtensions: (query, signal) => get('extensions', query, signal),
+  getHealth: (signal) => get('health', {}, signal),
 };

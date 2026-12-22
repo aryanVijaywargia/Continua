@@ -139,7 +139,7 @@ func (q *Queries) DeleteProjectConsents(ctx context.Context) error {
 }
 
 const getSettings = `-- name: GetSettings :one
-SELECT id, hide_text, keep_text_days, rebuild_needed, last_source, price_version, totals_version FROM settings
+SELECT id, hide_text, keep_text_days, rebuild_needed, last_source, price_version, totals_version, removals FROM settings
 `
 
 func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
@@ -153,6 +153,7 @@ func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
 		&i.LastSource,
 		&i.PriceVersion,
 		&i.TotalsVersion,
+		&i.Removals,
 	)
 	return i, err
 }
@@ -348,6 +349,25 @@ func (q *Queries) NameMachine(ctx context.Context, name string) error {
 	return err
 }
 
+const noteRebuild = `-- name: NoteRebuild :exec
+UPDATE settings SET rebuild_needed = 0
+`
+
+func (q *Queries) NoteRebuild(ctx context.Context) error {
+	_, err := q.exec(ctx, q.noteRebuildStmt, noteRebuild)
+	return err
+}
+
+const noteRemoval = `-- name: NoteRemoval :exec
+UPDATE settings SET rebuild_needed = 1, removals = removals + 1
+`
+
+// Text went out of the tables, and the file needs a rebuild.
+func (q *Queries) NoteRemoval(ctx context.Context) error {
+	_, err := q.exec(ctx, q.noteRemovalStmt, noteRemoval)
+	return err
+}
+
 const readAllAgain = `-- name: ReadAllAgain :exec
 UPDATE sources SET reader_version = 0, read_offset = 0
 `
@@ -398,15 +418,6 @@ UPDATE settings SET price_version = ? WHERE id = 1
 
 func (q *Queries) SetPriceVersion(ctx context.Context, priceVersion int64) error {
 	_, err := q.exec(ctx, q.setPriceVersionStmt, setPriceVersion, priceVersion)
-	return err
-}
-
-const setRebuildNeeded = `-- name: SetRebuildNeeded :exec
-UPDATE settings SET rebuild_needed = ?1
-`
-
-func (q *Queries) SetRebuildNeeded(ctx context.Context, needed int64) error {
-	_, err := q.exec(ctx, q.setRebuildNeededStmt, setRebuildNeeded, needed)
 	return err
 }
 

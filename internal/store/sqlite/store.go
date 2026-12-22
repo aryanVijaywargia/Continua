@@ -156,7 +156,7 @@ func OpenFileReadOnly(ctx context.Context, path string, component Component, set
 	if err := checkSchemaVersion(ctx, path, component); err != nil {
 		return nil, err
 	}
-	connector, err := moderncsqlite.NewConnector(fileURI(path) + "?mode=rw&" + readPragmas)
+	connector, err := moderncsqlite.NewConnector(fileURI(path) + "?mode=rw&" + component.readPragmas())
 	if err != nil {
 		return nil, fmt.Errorf("open %s for reads: %w", path, err)
 	}

@@ -43,7 +43,7 @@ func (db *DB) updateTotals(ctx context.Context) error {
 		return fmt.Errorf("read the sessions: %w", err)
 	}
 	for part := range slices.Chunk(sessions, countedAtOnce) {
-		err := db.write(ctx, func(q *codingsqlite.Queries) error {
+		err := db.add(ctx, func(q *codingsqlite.Queries) error {
 			update := &Update{ctx: ctx, q: q}
 			for _, session := range part {
 				if err := update.totals(session); err != nil {
@@ -56,7 +56,7 @@ func (db *DB) updateTotals(ctx context.Context) error {
 			return fmt.Errorf("update the totals: %w", err)
 		}
 	}
-	return db.write(ctx, func(q *codingsqlite.Queries) error {
+	return db.add(ctx, func(q *codingsqlite.Queries) error {
 		return errors.Join(q.SetPriceVersion(ctx, price.Version), q.SetTotalsVersion(ctx, totalsVersion))
 	})
 }
@@ -68,7 +68,7 @@ func (db *DB) priceAnswers(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		err = db.write(ctx, func(q *codingsqlite.Queries) error {
+		err = db.add(ctx, func(q *codingsqlite.Queries) error {
 			for i := range answers {
 				answer := &answers[i]
 				cost := price.Of(&agentlog.Step{

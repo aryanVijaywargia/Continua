@@ -4467,6 +4467,10 @@ class CodingClaim(BaseModel):
 
 
 class CodingClaimList(BaseModel):
+    outdated: bool = Field(
+        ...,
+        description="True when the agents did something since Continua last searched all sessions. The list is\nfrom before that, and the server searches again on its own, so ask again after some seconds.\n",
+    )
     claims: list[CodingClaim]
     total: int = Field(
         ..., description="How many claims match, also those after `limit`"
@@ -4785,6 +4789,10 @@ class CodingFinding(BaseModel):
 
 
 class CodingFindingList(BaseModel):
+    outdated: bool = Field(
+        ...,
+        description="True when the agents did something since Continua last searched all sessions. The list is\nfrom before that, and the server searches again on its own, so ask again after some seconds.\n",
+    )
     findings: list[CodingFinding]
 
 
@@ -4803,12 +4811,12 @@ class CodingOverview(BaseModel):
         ...,
         description="The four weeks before `to`, or before now, the oldest first. They follow the filters,\nbut not `from`.\n",
     )
-    claims: list[CodingClaim] = Field(
-        ...,
+    claims: list[CodingClaim] | None = Field(
+        None,
         description="The first claims, as `/api/coding/claims` returns them with `grouped`",
     )
-    claim_total: int = Field(
-        ..., description="How many claims there are when they are `grouped`"
+    claim_total: int | None = Field(
+        None, description="How many claims there are when they are `grouped`"
     )
     not_covered: list[str] = Field(
         ..., description="What the numbers leave out, in plain sentences"

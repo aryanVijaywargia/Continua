@@ -83,13 +83,17 @@ type Update struct {
 	removed  bool
 	// moved is true when the file went to another session.
 	moved bool
+	// wasStored is true when the file was stored before, and again when it is stored from its start
+	// then.
+	again, wasStored bool
 }
 
 // Import fails with ErrDeleted for a file of a session that the user deleted. Otherwise it
 // runs fn in one transaction that changes what is stored of source, and then computes
 // the owners and the totals of the sessions that this touches.
 func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Update) error) error {
-	return db.write(ctx, func(q *codingsqlite.Queries) error {
+	var removed bool
+	err := db.add(ctx, func(q *codingsqlite.Queries) error {
 		settings, err := q.GetSettings(ctx)
 		if err != nil {
 			return fmt.Errorf("read the settings: %w", err)
@@ -105,7 +109,7 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 		}
 		u := &Update{
 			ctx: ctx, q: q, hide: settings.HideText == 1, expired: expiry(settings.KeepTextDays, time.Now()),
-			from: source, folders: &db.folders, messages: map[string]int64{},
+			from: source, folders: db.folders, messages: map[string]int64{},
 		}
 		if err := u.open(); err != nil {
 			return fmt.Errorf("open a history file: %w", err)
@@ -116,8 +120,13 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 		if err := u.finish(); err != nil {
 			return fmt.Errorf("compute the totals: %w", err)
 		}
+		removed = u.again || u.moved
 		return nil
 	})
+	if removed {
+		db.found.drop() // A step can get the id of one that is gone.
+	}
+	return err
 }
 
 // open finds the rows of the file and of its session, and creates them for a new one.
@@ -125,6 +134,7 @@ func (u *Update) open() error {
 	var err error
 	u.source, err = u.q.GetSource(u.ctx, u.from.Key)
 	if err == nil {
+		u.wasStored = true
 		if u.session, err = u.q.GetSession(u.ctx, u.source.Session); err != nil {
 			return err
 		}
@@ -207,6 +217,7 @@ func (u *Update) newSession() error {
 // Reset removes everything that is stored of the file, before Apply stores the file from its
 // start again.
 func (u *Update) Reset() error {
+	u.again = u.wasStored
 	if err := u.removing(); err != nil {
 		return err
 	}
@@ -236,7 +247,7 @@ func (u *Update) noteOldText() error {
 	if old == 0 {
 		return nil
 	}
-	return u.q.SetRebuildNeeded(u.ctx, 1)
+	return u.q.NoteRemoval(u.ctx)
 }
 
 // expiredBefore is expired as the store has it, before every text when all is kept.

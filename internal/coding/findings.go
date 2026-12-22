@@ -10,7 +10,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -285,81 +284,10 @@ func (a *answers) find(repository string, key ...string) (id, answeredAs string,
 	return id, id, answer{}
 }
 
-// foundCache keeps the findings until the next write, because a page asks for them again and
-// again and finding them reads every command.
-type foundCache struct {
-	// finding is held while one caller finds them, and the others wait for its result.
-	finding sync.Mutex
-	// deciding is held while a decision goes into the file and then into found, so that two of
-	// them come into both in the same order.
-	deciding sync.Mutex
-	// mu guards the fields below. A write never waits for a search.
-	mu       sync.Mutex
-	writes   int
-	at       time.Time
-	settings Settings
-	found    foundAll
-	// known has what an answer needs of each finding and habit of the last search. A write does
-	// not empty it, so that an answer never waits for a search. It has no text.
-	known map[string]known
-}
-
-// known is under which id finding_answers has a finding or a habit, and its kind.
-type known struct{ answeredAs, kind string }
-
 // foundAll is what one reading of all commands finds.
 type foundAll struct {
 	findings []Finding
 	habits   []Habit
-}
-
-// maxFoundAge bounds how old the findings can be: time changes them too, and so can another
-// process that has the file open.
-const maxFoundAge = time.Minute
-
-func (c *foundCache) drop() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.writes++
-	c.at, c.found = time.Time{}, foundAll{}
-}
-
-// forget makes the next answer look again whether its finding is still there.
-func (c *foundCache) forget() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.known = nil
-}
-
-// get returns what was found when it is still good, and else the number of writes so far.
-// Another process can have changed the settings, and then hidden text must not come back.
-func (c *foundCache) get(settings Settings) (found foundAll, ok bool, writes int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.found, c.settings == settings && time.Since(c.at) < maxFoundAge, c.writes
-}
-
-// put keeps what was found, unless something was written since get returned writes.
-func (c *foundCache) put(found foundAll, settings Settings, writes int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.known = found.known()
-	if c.writes == writes {
-		c.at, c.settings, c.found = time.Now(), settings, found
-	}
-}
-
-// decided is drop after the user decided, which changes no other number of what was found. So
-// what is kept gets the decision, and nobody has to search again.
-func (c *foundCache) decided(ids []string, decision Decision) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.writes++
-	found, ok := c.found.decided(ids, decision)
-	if !ok {
-		c.at = time.Time{}
-	}
-	c.found = found
 }
 
 func (all foundAll) known() map[string]known {
@@ -408,30 +336,23 @@ func (all foundAll) decided(ids []string, decision Decision) (found foundAll, ok
 	return found, true
 }
 
+// reviewed returns a copy in which this finding has the review. The kinds in trial are not proven.
+func (all foundAll) reviewed(id string, review Review, trial map[FindingKind]bool) foundAll {
+	found := foundAll{slices.Clone(all.findings), all.habits}
+	for i := range found.findings {
+		f := &found.findings[i]
+		f.Trial = trial[f.Kind]
+		if f.ID == id {
+			f.Review, f.answeredAs = review, id
+		}
+	}
+	return found
+}
+
 // Findings finds what came back, the open findings first and then by the last case.
 func (db *DB) Findings(ctx context.Context) ([]Finding, error) {
 	found, err := db.findAll(ctx)
 	return slices.Clone(found.findings), err
-}
-
-// findAll returns the findings and the habits. The caller must not change them.
-func (db *DB) findAll(ctx context.Context) (foundAll, error) {
-	db.found.finding.Lock()
-	defer db.found.finding.Unlock()
-	settings, err := db.Settings(ctx)
-	if err != nil {
-		return foundAll{}, err
-	}
-	found, ok, writes := db.found.get(settings)
-	if ok {
-		return found, nil
-	}
-	found, err = db.find(ctx, settings)
-	if err != nil {
-		return foundAll{}, err
-	}
-	db.found.put(found, settings, writes)
-	return found, nil
 }
 
 // FindingsOf returns the findings with a case that the filter picks, in the order of Findings.
