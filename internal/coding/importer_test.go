@@ -604,7 +604,7 @@ func TestImporter_SkillsLineByLine(t *testing.T) {
 		want  map[string]int64
 	}{
 		"two typed": {
-			[]string{listing, user(1, "<command-name>/notes</command-name>\n<command-args>/forms</command-args>", ""), text(2, "/home/dev/.claude/skills/notes"), text(3, "/home/dev/.claude/skills/forms"), says(4, `{"type":"text","text":"Done."}`)},
+			[]string{listing, user(1, "<command-name>/notes</command-name>", ""), text(2, "/home/dev/.claude/skills/notes"), user(3, "<command-name>/forms</command-name>", ""), text(4, "/home/dev/.claude/skills/forms"), says(5, `{"type":"text","text":"Done."}`)},
 			map[string]int64{"notes": 1, "forms": 1},
 		},
 		"read":        {[]string{listing, user(1, "x", ""), calls(2, "Read", plugin), result(2), calls(3, "Read", plugin), result(3), calls(4, "Bash", `{"command":"cat .claude/skills/notes/SKILL.md"}`), result(4)}, map[string]int64{"shop:tidy": 1, "notes": 1}},

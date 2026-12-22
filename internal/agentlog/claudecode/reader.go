@@ -48,8 +48,10 @@ type state struct {
 	Recent []string `json:"recent,omitempty"`
 	// Skill is the skill that the user started with the last prompt, until the model answers.
 	Skill string `json:"skill,omitempty"`
-	// Expanded is true when the text of that skill came.
+	// Expanded is true when the text of that skill came, so that the model has it.
 	Expanded bool `json:"expanded,omitempty"`
+	// Joined has the ids of the other prompts that are in the current request.
+	Joined []string `json:"joined,omitempty"`
 	// Read has the call that first read the file of a skill, by the skill. It is empty for one
 	// that the session started in another way, or whose file it changed.
 	Read map[string]string `json:"read,omitempty"`
@@ -247,7 +249,9 @@ func (r *reader) user(rec *record, at time.Time) {
 	text := plainText(parts)
 	for i := range parts {
 		if rec.IsMeta && rec.SourceToolUseID == "" && strings.HasPrefix(parts[i].Text, expansion) {
-			r.expanded(parts[i].Text, at)
+			// The other part of the record can have the whole name.
+			name, _ := between(parts[0].Text, "<command-name>", "</command-name>")
+			r.expanded(strings.TrimPrefix(name, "/"), parts[i].Text, at)
 		}
 	}
 	if rec.IsCompactSummary && r.state.Request == nil || strings.HasPrefix(text, "<bash-input>") {
@@ -260,6 +264,9 @@ func (r *reader) user(rec *record, at time.Time) {
 		r.dropCommand()
 		return
 	}
+	if strings.HasPrefix(text, interruption) {
+		r.unanswered(at)
+	}
 	for _, prefix := range notPrompts {
 		if strings.HasPrefix(text, prefix) {
 			return
@@ -270,9 +277,11 @@ func (r *reader) user(rec *record, at time.Time) {
 	}
 }
 
+const interruption = "[Request interrupted by user"
+
 // notPrompts are the starts of the texts that the agent writes in the name of the user.
 var notPrompts = []string{
-	"[Request interrupted by user", "<task-notification>", "<local-command-caveat>",
+	interruption, "<task-notification>", "<local-command-caveat>",
 	"<bash-input>", "<bash-stdout>", "<bash-stderr>",
 }
 
@@ -311,20 +320,28 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 		r.Unknown(agentlog.MissingField, "uuid")
 		return
 	}
-	if r.HasRequest(rec.UUID) || r.Err != nil {
+	if r.HasRequest(rec.UUID) || slices.Contains(r.state.Joined, rec.UUID) || r.Err != nil {
 		return
 	}
-	r.EndRequest()
 	next := &build.Request{Changed: true}
-	r.typed, r.state.Skill, r.state.Expanded = "", "", false
 	name, isCommand := between(text, "<command-name>", "</command-name>")
-	if isCommand && strings.HasPrefix(text, "<command-") {
+	isCommand = isCommand && strings.HasPrefix(text, "<command-")
+	goesOn := isCommand && r.goesOn(rec, at)
+	r.unanswered(at)
+	if isCommand {
 		args, _ := between(text, "<command-args>", "</command-args>")
 		text, next.Command = strings.TrimSpace(name+" "+args), true
 		if r.typed = strings.TrimPrefix(strings.TrimSpace(name), "/"); r.IsListed(agentlog.Skill, r.typed) {
 			r.state.Skill = r.typed
 		}
 	}
+	if goesOn {
+		r.state.Joined = append(r.state.Joined, rec.UUID)
+		r.AddText(agentlog.Prompt, int64(r.state.Request.Number), at, text)
+		return
+	}
+	r.EndRequest()
+	r.state.Joined = nil
 	next.Request = agentlog.Request{
 		Number: 1, RecordID: rec.UUID, PromptID: rec.PromptID, Typed: !r.subagent && isTyped(rec),
 		CopyKey: rec.copyKey(), Start: at, End: at,
@@ -341,6 +358,30 @@ func (r *reader) prompt(rec *record, at time.Time, text string) {
 	r.state.Request = next
 	r.Text(agentlog.Prompt, int64(next.Number), at, text)
 	r.title(fromPrompt, text)
+}
+
+// unanswered ends a prompt that got no answer. A skill that it started is still in use.
+func (r *reader) unanswered(at time.Time) {
+	if r.state.Expanded {
+		r.invoked(r.state.Skill, at)
+	}
+	r.typed, r.state.Skill, r.state.Expanded = "", "", false
+}
+
+// joinWithin is how long the agent can take to load the skills of one prompt.
+const joinWithin = time.Minute
+
+// goesOn reports whether a command is in the same prompt as the skill before it: the agent writes
+// "/tidy /notes" as two prompts, each with the text of its skill.
+func (r *reader) goesOn(rec *record, at time.Time) bool {
+	current := r.state.Request
+	if current == nil || !current.Command || !r.state.Expanded || current.FirstSeq != 0 {
+		return false
+	}
+	if rec.PromptID != "" && current.PromptID != "" {
+		return rec.PromptID == current.PromptID && at.Sub(current.Start) <= joinWithin
+	}
+	return at.Sub(current.Start) <= time.Second
 }
 
 // copyKey returns the id of the record that this one is a copy of, or its own.
@@ -364,7 +405,7 @@ func between(text, start, end string) (string, bool) {
 // printed something, and the model never saw it.
 func (r *reader) dropCommand() {
 	current := r.state.Request
-	if current == nil || !current.Command || current.FirstSeq != 0 {
+	if current == nil || !current.Command || current.FirstSeq != 0 || len(r.state.Joined) > 0 {
 		return
 	}
 	number := int64(current.Number)
@@ -446,24 +487,21 @@ const expansion = "Base directory for this skill: "
 
 // expanded notes the skill whose text comes after a prompt, also when the agent never listed
 // it. The name that the user typed is not saved before that, because it can be anything. When
-// it is in an earlier batch, the folder has the name, without that of a plugin. The next texts
-// are of more skills in the same prompt, as in "/tidy /notes". A subagent can get skills before
-// it starts.
-func (r *reader) expanded(text string, at time.Time) {
+// it is in an earlier batch, the folder has the name, without that of a plugin. A subagent gets
+// the skills of its definition after its first prompt, with their names.
+func (r *reader) expanded(name, text string, at time.Time) {
 	folder, _, _ := strings.Cut(strings.TrimPrefix(text, expansion), "\n")
 	folder = strings.TrimSpace(folder)
-	skill := folder[strings.LastIndexAny(folder, `/\\`)+1:]
+	folder = folder[strings.LastIndexAny(folder, `/\\`)+1:]
 	current := r.state.Request
-	isFirst := current != nil && current.Command && current.Answer == "" && !r.state.Expanded
 	switch {
-	case isFirst && r.state.Skill != "":
-		r.state.Expanded = true
-	case isFirst:
-		if skill = cmp.Or(r.typed, skill); skillName.MatchString(skill) {
+	case current != nil && current.Answer != "":
+	case current != nil && current.Command:
+		if skill := cmp.Or(r.state.Skill, r.typed, folder); skillName.MatchString(skill) {
 			r.state.Skill, r.state.Expanded = skill, true
 		}
-	case r.state.Expanded && current != nil && current.Answer == "" || r.subagent && (current == nil || current.Number == 1 && current.Answer == ""):
-		r.invoked(skill, at)
+	case r.subagent && (current == nil || current.Number == 1):
+		r.invoked(cmp.Or(name, folder), at)
 	}
 }
 
@@ -641,7 +679,7 @@ func (r *reader) ran(s *build.Step, output *string) {
 // markOf says what the log says about a call with a result.
 func markOf(rec *record, isError, interrupted bool, output string) agentlog.Mark {
 	switch {
-	case rec.ToolDenialKind == "interrupted", strings.HasPrefix(output, "[Request interrupted by user"):
+	case rec.ToolDenialKind == "interrupted", strings.HasPrefix(output, interruption):
 		return agentlog.Interrupted
 	// The agent gives such a call the same kind as one that a rule of the user refused.
 	case isError && strings.HasPrefix(output, "PreToolUse:") && strings.Contains(output, "hook error"):
