@@ -11,6 +11,7 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -263,6 +264,16 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 			Source: u.source.ID, Kind: string(agentlog.Skill), Name: invoked.Skill, InvokedAt: &at,
 		}); err != nil {
 			return err
+		}
+	}
+	for _, invoked := range batch.Invoked {
+		if i := strings.LastIndexByte(invoked.Skill, ':'); i > 0 {
+			folder := invoked.Skill[i+1:]
+			if err := u.q.NameSkillOfPlugin(u.ctx, codingsqlite.NameSkillOfPluginParams{
+				Source: u.source.ID, FullName: &invoked.Skill, FolderName: &folder,
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	for i := range batch.Texts {

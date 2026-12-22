@@ -8,7 +8,7 @@ import (
 
 // CheckVersion changes when Check can give another answer for the same command. Counts of
 // two versions cannot be compared.
-const CheckVersion = 5
+const CheckVersion = 6
 
 // Verdict is what the output of a check shows.
 type Verdict string
@@ -388,6 +388,9 @@ func (l *Line) withoutSaid(check int, output string, all bool) string {
 		for text := range strings.Lines(strings.ReplaceAll(said, `\n`, "\n")) {
 			if text = strings.TrimSpace(text); text == "" {
 				continue
+			}
+			if all && c.repeats && bareFail.MatchString(text) {
+				continue // In a loop nothing says which of these lines are from the check.
 			}
 			places := regexp.MustCompile(`(?m)^[ \t]*`+regexp.QuoteMeta(text)+`[ \t]*$`).FindAllStringIndex(output, -1)
 			if !c.repeats && len(places) > 1 { // The others are from a program.

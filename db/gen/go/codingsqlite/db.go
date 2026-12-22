@@ -243,6 +243,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.longestCommandStmt, err = db.PrepareContext(ctx, longestCommand); err != nil {
 		return nil, fmt.Errorf("error preparing query LongestCommand: %w", err)
 	}
+	if q.nameSkillOfPluginStmt, err = db.PrepareContext(ctx, nameSkillOfPlugin); err != nil {
+		return nil, fmt.Errorf("error preparing query NameSkillOfPlugin: %w", err)
+	}
 	if q.publicIDTakenStmt, err = db.PrepareContext(ctx, publicIDTaken); err != nil {
 		return nil, fmt.Errorf("error preparing query PublicIDTaken: %w", err)
 	}
@@ -703,6 +706,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing longestCommandStmt: %w", cerr)
 		}
 	}
+	if q.nameSkillOfPluginStmt != nil {
+		if cerr := q.nameSkillOfPluginStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing nameSkillOfPluginStmt: %w", cerr)
+		}
+	}
 	if q.publicIDTakenStmt != nil {
 		if cerr := q.publicIDTakenStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing publicIDTakenStmt: %w", cerr)
@@ -965,6 +973,7 @@ type Queries struct {
 	listVersionsStmt             *sql.Stmt
 	listWrongOwnersStmt          *sql.Stmt
 	longestCommandStmt           *sql.Stmt
+	nameSkillOfPluginStmt        *sql.Stmt
 	publicIDTakenStmt            *sql.Stmt
 	readAllAgainStmt             *sql.Stmt
 	rememberDeletedStmt          *sql.Stmt
@@ -1074,6 +1083,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listVersionsStmt:             q.listVersionsStmt,
 		listWrongOwnersStmt:          q.listWrongOwnersStmt,
 		longestCommandStmt:           q.longestCommandStmt,
+		nameSkillOfPluginStmt:        q.nameSkillOfPluginStmt,
 		publicIDTakenStmt:            q.publicIDTakenStmt,
 		readAllAgainStmt:             q.readAllAgainStmt,
 		rememberDeletedStmt:          q.rememberDeletedStmt,

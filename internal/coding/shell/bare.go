@@ -1,7 +1,7 @@
 package shell
 
 import (
-	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -13,7 +13,7 @@ const maxBareCheck = 200
 
 // BareCheck returns the part of the line that runs a check, to be used again in another line:
 // with the `cd` before it, and without the filters after it. It is "" when the line does
-// anything else, or only works in one place.
+// anything else, when it only works in one place, and when it has a value that can be private.
 func BareCheck(line string) string {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(line), "")
 	if err != nil {
@@ -52,7 +52,10 @@ func bareCheck(line string, stmt *syntax.Stmt) (bare string, isCheck bool) {
 			return "", false
 		}
 		c := &commands[0]
-		if c.Program == "cd" && len(c.Args) == 1 && !path.IsAbs(c.Args[0]) && !strings.ContainsAny(c.Args[0], "$~") {
+		if isPrivate(cmd) {
+			return "", false
+		}
+		if c.Program == "cd" && len(c.Args) == 1 {
 			return text, false
 		}
 		if directTool(c) != nil || checkScript.MatchString(c.script()) {
@@ -73,6 +76,30 @@ func bareCheck(line string, stmt *syntax.Stmt) (bare string, isCheck bool) {
 		}
 	}
 	return "", false
+}
+
+// privateWord is a variable, an address, or a path from the root or the home folder. A word can
+// be a script of its own, as in `bash -c`.
+var privateWord = regexp.MustCompile("[$][\\w({]|`|" + `(^|[\s;&|(])\w+\+?=|(^(-\w)?|[=:,;@\s])[/~]|(^|=)[A-Za-z]:\\`)
+
+// isPrivate is true for a command with values that belong to one computer or one moment, or that
+// can be a secret. Only a relative path and the options of the tool are for everybody.
+func isPrivate(call *syntax.CallExpr) bool {
+	if len(call.Assigns) > 0 {
+		return true
+	}
+	p := parser{printer: syntax.NewPrinter()}
+	return slices.ContainsFunc(call.Args, func(word *syntax.Word) bool {
+		expands := false
+		syntax.Walk(word, func(node syntax.Node) bool {
+			switch node.(type) {
+			case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp, *syntax.ProcSubst:
+				expands = true
+			}
+			return !expands
+		})
+		return expands || privateWord.MatchString(p.word(word))
+	})
 }
 
 func sourceOf(line string, node syntax.Node) string {

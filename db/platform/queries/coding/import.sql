@@ -121,6 +121,14 @@ SET evidence = excluded.evidence,
 INSERT INTO listed_extensions (source, kind, name, invoked_at) VALUES (?, ?, ?, ?)
 ON CONFLICT DO UPDATE SET invoked_at = coalesce(excluded.invoked_at, invoked_at);
 
+-- name: NameSkillOfPlugin :exec
+-- Gives the steps of a skill the name with that of its plugin. A step can have only the name of
+-- the folder of the skill, and that can be a skill of its own.
+UPDATE steps SET skill = sqlc.arg(full_name)
+WHERE steps.source = sqlc.arg(source) AND steps.skill = sqlc.arg(folder_name) AND NOT EXISTS (
+    SELECT 1 FROM listed_extensions
+    WHERE listed_extensions.source = steps.source AND listed_extensions.kind = 'skill' AND listed_extensions.name = steps.skill);
+
 -- name: HasListed :one
 SELECT EXISTS (SELECT 1 FROM listed_extensions WHERE source = ? AND kind = ? AND name = ?);
 

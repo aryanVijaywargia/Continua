@@ -587,6 +587,26 @@ func (q *Queries) ListSources(ctx context.Context, agent string) ([]ListSourcesR
 	return items, nil
 }
 
+const nameSkillOfPlugin = `-- name: NameSkillOfPlugin :exec
+UPDATE steps SET skill = ?1
+WHERE steps.source = ?2 AND steps.skill = ?3 AND NOT EXISTS (
+    SELECT 1 FROM listed_extensions
+    WHERE listed_extensions.source = steps.source AND listed_extensions.kind = 'skill' AND listed_extensions.name = steps.skill)
+`
+
+type NameSkillOfPluginParams struct {
+	FullName   *string
+	Source     int64
+	FolderName *string
+}
+
+// Gives the steps of a skill the name with that of its plugin. A step can have only the name of
+// the folder of the skill, and that can be a skill of its own.
+func (q *Queries) NameSkillOfPlugin(ctx context.Context, arg NameSkillOfPluginParams) error {
+	_, err := q.exec(ctx, q.nameSkillOfPluginStmt, nameSkillOfPlugin, arg.FullName, arg.Source, arg.FolderName)
+	return err
+}
+
 const publicIDTaken = `-- name: PublicIDTaken :one
 SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ?)
 `

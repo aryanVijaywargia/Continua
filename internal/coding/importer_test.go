@@ -530,3 +530,49 @@ func TestImporter_RemovesOldText(t *testing.T) {
 	im.expiredAt = time.Now().Add(-expireEvery)
 	assert.Zero(t, texts())
 }
+
+// The text of a skill names only its folder, also when the skill is of a plugin. Where the
+// import stops in the file changes nothing.
+func TestImporter_ASkillOfAPlugin(t *testing.T) {
+	t.Parallel()
+	at := func(minute int) string { return start.Add(time.Duration(minute) * time.Minute).Format(time.RFC3339) }
+	content := func(id, text string, minute int, more string) string {
+		return fmt.Sprintf(`{"type":"user","uuid":%q,"timestamp":%q,%s"cwd":"/home/dev/shop","version":"2.1.0","message":{"role":"user","content":%q}}`, id, at(minute), more, text)
+	}
+	inUse := func(skills string) string {
+		return fmt.Sprintf(`{"type":"attachment","uuid":"u","timestamp":%q,"attachment":{"type":"invoked_skills","skills":[%s]}}`, at(4), skills)
+	}
+	for name, test := range map[string]struct {
+		typed, inUse string
+		want         []string
+	}{
+		"of a plugin":     {"shop:tidy", `{"name":"shop:tidy"}`, []string{"shop:tidy"}},
+		"both are in use": {"tidy", `{"name":"shop:tidy"},{"name":"tidy"}`, []string{"shop:tidy", "tidy"}},
+		"no plugin":       {"tidy", `{"name":"tidy"}`, []string{"tidy"}},
+	} {
+		lines := []string{
+			content("p1", "<command-message>"+test.typed+"</command-message>\n<command-name>/"+test.typed+"</command-name>", 0, ""),
+			content("p2", "Base directory for this skill: /home/dev/plugins/shop/skills/tidy\n\nTidy up.", 1, `"isMeta":true,`),
+			fmt.Sprintf(`{"type":"assistant","uuid":"a1","timestamp":%q,"message":{"id":"m1","role":"assistant","model":"m","content":[{"type":"text","text":"Done."}],"usage":{"output_tokens":1}}}`, at(2)),
+			inUse(test.inUse), "",
+		}
+		for stop := 1; stop < len(lines); stop++ {
+			folder := t.TempDir()
+			path := historyFile(t, folder, append(slices.Clone(lines[:stop]), "")...)
+			db := openTestDB(t)
+			im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
+			importOnce(t, im)
+			appendTo(t, path, strings.Join(lines[stop:], "\n"))
+			importOnce(t, im)
+			extensions, _, err := db.Extensions(context.Background(), "", "")
+			require.NoError(t, err)
+			used := make([]string, 0, len(extensions))
+			for i := range extensions {
+				require.EqualValues(t, 1, extensions[i].Uses, "%s, stop after %d", name, stop)
+				used = append(used, extensions[i].Name)
+			}
+			slices.Sort(used)
+			assert.Equal(t, test.want, used, "%s, stop after %d", name, stop)
+		}
+	}
+}
