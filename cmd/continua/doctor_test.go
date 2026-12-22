@@ -18,6 +18,7 @@ import (
 
 	"github.com/continua-ai/continua/db/schema"
 	engineschema "github.com/continua-ai/continua/db/schema/engine"
+	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/sqlite"
@@ -185,4 +186,21 @@ func TestDoctorOnPostgres(t *testing.T) {
 	require.EqualError(t, err, "doctor found 1 problem(s)")
 	assert.Regexp(t, `Schema:   PROBLEM: platform 999999: this binary knows platform \d+, so it cannot migrate `+
 		`the database: run a newer continua\n`, out)
+}
+
+// The report about the coding agents section needs its file, and does not create it.
+func TestDoctorReport(t *testing.T) {
+	home := setSQLiteServeTestEnv(t)
+	t.Setenv("LOG_LEVEL", "")
+	out, err := runCommand(t, nil, "doctor", "--report")
+	require.ErrorContains(t, err, "no session histories", out)
+	assert.NoDirExists(t, home)
+
+	db, err := coding.Open(t.Context(), filepath.Join(home, "coding.db"))
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	out, err = runCommand(t, nil, "doctor", "--report")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "Sessions: 0, text stored: true, text kept for 90 days\n")
+	assert.NotContains(t, out, home)
 }
