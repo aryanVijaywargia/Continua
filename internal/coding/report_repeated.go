@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding/shell"
 )
 
 // reportedProjects is how many projects the report has numbers of.
@@ -59,13 +61,25 @@ func (g *group) reportRequests(line func(string, ...any)) {
 	line("  requests: %d typed, %d too short, %d commands of the agent", len(g.requests), short, slash)
 	line("  the same words: %s", inSessions(same))
 	line("  similar words: %s, the largest in %d sessions", inSessions(alike), largest)
+	hour, halfDay := 0, 0
+	for _, runs := range alike {
+		if len(sessionsOf(runs)) < findingSessions || cameBack(runs) {
+			continue
+		}
+		first := slices.MinFunc(runs, func(a, b *run) int { return a.at.Compare(b.at) })
+		last := slices.MaxFunc(runs, func(a, b *run) int { return a.at.Compare(b.at) })
+		hour += int(flag(last.at.Sub(first.at) <= time.Hour))
+		halfDay += int(flag(last.at.Sub(first.at) >= 6*time.Hour))
+	}
+	line("  similar words in 3 sessions of one day: %d within an hour, %d over 6 hours or more", hour, halfDay)
 }
 
 func (g *group) reportCommands(line func(string, ...any)) {
-	all, reads, failed, after, refused := 0, 0, 0, 0, 0
+	all, reads, failed, after, refused, everyday := 0, 0, 0, 0, 0, 0
 	free := make([][]*run, 0, len(g.lanes)) // What changes something, without the rules about refusals.
+	var harmless [][]*run                   // Only checks, commits and `git add`, also after a refusal of something else.
 	for _, lane := range g.lanes {
-		var work []*run
+		var work, safe []*run
 		for _, r := range lane {
 			all++
 			switch {
@@ -75,6 +89,16 @@ func (g *group) reportCommands(line func(string, ...any)) {
 			case r.mark == agentlog.Failed && r.tool == "":
 				failed++
 				continue
+			}
+			if len(shell.Parse(r.text).Kinds(false)) > 0 && !g.project.staysRefused(r.text) {
+				everyday += int(flag(r.afterBlock))
+				if len(safe) == 0 || safe[len(safe)-1].what() != r.what() {
+					safe = append(safe, r)
+				}
+			} else {
+				harmless, safe = append(harmless, safe), nil
+			}
+			switch {
 			case r.afterBlock:
 				after++
 			case g.project.staysRefused(r.text):
@@ -84,13 +108,14 @@ func (g *group) reportCommands(line func(string, ...any)) {
 				work = append(work, r)
 			}
 		}
-		free = append(free, work)
+		free, harmless = append(free, work), append(harmless, safe)
 	}
-	line("  commands: %d, %d only read, %d failed, %d after a refusal, %d of a kind that was refused", all, reads, failed, after, refused)
+	line("  commands: %d, %d only read, %d failed, %d after a refusal (%d of them only a check, a commit or git add), %d of a kind that was refused",
+		all, reads, failed, after, everyday, refused)
 	for _, of := range []struct {
 		name  string
 		lanes [][]*run
-	}{{"with the rules about refusals", g.workLanes()}, {"without them", free}} {
+	}{{"with the rules about refusals", g.workLanes()}, {"without them", free}, {"only checks, commits and git add", harmless}} {
 		line("  3 equal commands in a row, %s: %s", of.name, inSessions(rowsOf(of.lanes, func(r *run) string { return r.normalized })))
 		line("  3 equal programs in a row, %s: %s", of.name, inSessions(rowsOf(of.lanes, (*run).what)))
 		line("  3 equal programs in one request, %s: %s", of.name, inSessions(stepsOf(of.lanes)))

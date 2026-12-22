@@ -57,6 +57,21 @@ func TestReportRepeated(t *testing.T) {
 	}
 }
 
+// Checks and commits after a refusal of something else count in a line of their own.
+func TestReportRepeated_AfterARefusal(t *testing.T) {
+	db := openTestDB(t)
+	work := func(daysAgo int) *history {
+		return day(daysAgo, "Ship the web console to staging").sh("terraform apply", "", agentlog.Denied).sh("go test ./...", "ok  \texample.com/a\t0.1s", agentlog.OK).
+			sh("git add a.go", "", agentlog.OK).sh("git commit -m 'x'", "", agentlog.OK)
+	}
+	storeAll(t, db, work(9), work(8), work(7))
+	var out strings.Builder
+	require.NoError(t, db.WriteReport(context.Background(), &out))
+	assert.Contains(t, out.String(), "3 equal programs in a row, with the rules about refusals: 0 in 2 sessions")
+	assert.Contains(t, out.String(), "3 equal programs in a row, only checks, commits and git add: 1 in 2 sessions, 1 in 3, 1 of them on 2 days")
+	assert.Contains(t, out.String(), "12 after a refusal (9 of them only a check, a commit or git add)")
+}
+
 func TestSimilar(t *testing.T) {
 	texts := []string{
 		"Fix the failing tests of the cart", "fix cart tests, they are failing again", "Add a dark mode to the settings page", "go on", "Fix it",
