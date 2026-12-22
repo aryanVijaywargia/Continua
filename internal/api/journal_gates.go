@@ -17,7 +17,7 @@ import (
 // decision and the decision. internal/engine/gates decides; the handlers here read
 // requests and write answers.
 
-// The bounds of waitGate's wait_ms.
+// The bounds of the wait_ms of waitGate and claimCall.
 const (
 	defaultGateWait = 25 * time.Second
 	maxGateWait     = 55 * time.Second
@@ -109,13 +109,8 @@ func (s *Server) WaitGate(w http.ResponseWriter, r *http.Request, id GateId, par
 	if !ok {
 		return
 	}
-	wait := defaultGateWait
-	if params.WaitMs != nil {
-		wait = time.Duration(*params.WaitMs) * time.Millisecond
-	}
-	if wait < 0 || wait > maxGateWait {
-		writeError(w, http.StatusBadRequest, "invalid_request",
-			fmt.Sprintf("wait_ms is from 0 to %d", maxGateWait.Milliseconds()))
+	wait, ok := gateWait(w, params.WaitMs)
+	if !ok {
 		return
 	}
 	g, err := gates.Wait(r.Context(), engine, projectID, gateID, wait)
@@ -127,6 +122,20 @@ func (s *Server) WaitGate(w http.ResponseWriter, r *http.Request, id GateId, par
 	default:
 		writeJSON(w, http.StatusOK, gateToAPI(&g))
 	}
+}
+
+// gateWait returns the wait of a wait_ms, or answers 400 and returns false.
+func gateWait(w http.ResponseWriter, waitMs *int) (time.Duration, bool) {
+	wait := defaultGateWait
+	if waitMs != nil {
+		wait = time.Duration(*waitMs) * time.Millisecond
+	}
+	if wait < 0 || wait > maxGateWait {
+		writeError(w, http.StatusBadRequest, "invalid_request",
+			fmt.Sprintf("wait_ms is from 0 to %d", maxGateWait.Milliseconds()))
+		return 0, false
+	}
+	return wait, true
 }
 
 // DecideGate implements ServerInterface.

@@ -1239,9 +1239,9 @@ func TestAResultThatTheAgentDoesNotGet(t *testing.T) {
 		s.call(2)
 		assert.Never(t, func() bool { return len(f.sent("begin")) > 1 }, 100*time.Millisecond, time.Millisecond,
 			"the next call has no begin until continua has the result back")
+		given := requireSent[completeRequest](t, f, "complete", 1)
 		close(releaseBack)
 		assert.Equal(t, `{"jsonrpc":"2.0","id":2,"result":`+doneResult+`}`, s.next())
-		given := requireSent[completeRequest](t, f, "complete", 1)
 		again := requireSent[beginRequest](t, f, "begin", 2)
 		var first beginRequest
 		require.NoError(t, json.Unmarshal(f.sent("begin")[0].body, &first))
@@ -1250,7 +1250,10 @@ func TestAResultThatTheAgentDoesNotGet(t *testing.T) {
 		assert.NotEqual(t, first.ClientCallId, again.ClientCallId, "the old id has the answer that the agent did not get")
 		s.end()
 		assert.Empty(t, server.received(methodToolsCall))
-		assert.Len(t, f.sent("complete"), 1)
+		read := requireSent[completeRequest](t, f, "complete", 2)
+		assert.Equal(t, again.ClientCallId, read.ClientCallId)
+		assert.False(t, *read.Undelivered, "the agent got the result of the second call")
+		assert.Len(t, f.sent("complete"), 2)
 		assert.Empty(t, f.sent("withdraw"))
 	})
 	t.Run("continua does not take the result back in time", func(t *testing.T) {
@@ -1298,8 +1301,7 @@ func TestAResultThatTheAgentDoesNotGet(t *testing.T) {
 		assert.Equal(t, first.ClientCallId, again.ClientCallId, "the call gets the answer to the old id")
 		assert.Contains(t, s.log(), "continua does not know that the agent did not get a result of toy")
 	})
-	// No begin gets an answer after the end of the session, which ends the attachment. So the
-	// shim does not wait for the answer of the begin on its way, and withdraws the call: the
+	// After the end of the session the shim does not wait for the answer of the begin on its way, and withdraws the call: the
 	// answer can be lost or late, and continua gives back the recorded result.
 	for _, cancelled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("the session ends without the answer, cancelled %t", cancelled), func(t *testing.T) {
@@ -1355,7 +1357,10 @@ func TestARecordedResultSaysSo(t *testing.T) {
 		}
 		s.end()
 		assert.Empty(t, server.received(methodToolsCall))
-		assert.Empty(t, f.sent("complete"))
+		read := requireSent[completeRequest](t, f, "complete", 1)
+		assert.False(t, *read.Undelivered, "continua learns that the agent has the result (#745)")
+		assert.Nil(t, read.Result)
+		assert.Len(t, f.sent("complete"), 1)
 	}
 }
 

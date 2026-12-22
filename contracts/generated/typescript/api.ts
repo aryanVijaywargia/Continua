@@ -725,7 +725,8 @@ export interface paths {
          *        another pass for it any more. Rule 6 is next.
          *     3. A gone agent left a step with the same arguments and `occurrence`. A recorded
          *        result comes back as `replay` with `resumed`, a recorded error as `deny`, and a
-         *        read that has neither runs again. A write that is `in_doubt` is held as in
+         *        read that has neither runs again. A read that failed, or whose result has
+         *        `is_error`, has no outcome for any rule: the call runs as a new step. A write that is `in_doubt` is held as in
          *        rule 6.
          *     4. A gone agent left an outcome for the same arguments at another `occurrence`. The
          *        call gets the oldest one.
@@ -828,20 +829,32 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Wait for the decision on a call's gate and claim it (not implemented yet)
-         * @description Long poll for the caller that holds the step's gate, named by `client_call_id`.
-         *     While the gate is `pending`, it answers `204` when `wait_ms` passes. Once the
-         *     gate is decided, it claims the decision in one transaction and answers as
-         *     beginCall does:
+         * Wait for the decision on a call's gate and claim it
+         * @description Long poll for a caller whose begin was answered with `wait`, named by its
+         *     `client_call_id`. While the gate is `pending`, it answers `204` when `wait_ms`
+         *     passes. Once the gate is decided, it claims the decision in one transaction and
+         *     answers as beginCall does:
          *
          *     - `execute` for `approve` and `go_live`, and for an expired gate with
          *       `on_timeout: allow`. The gate becomes `consumed`, the step `running`, and the
-         *       caller its claimant. `effective_args` has any edits from the decision.
-         *     - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream.
+         *       caller its claimant. `effective_args` has any edits from the decision. `go_live`
+         *       also drops the rest of the replay set, as releaseRun does.
+         *     - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream, and the
+         *       gate becomes `consumed`.
          *     - `deny` for `reject`, for an expired gate with `on_timeout: deny`, for a
-         *       cancelled gate, and for a step whose gate a retried call adopted.
+         *       cancelled gate, and for a step whose gate a retried call adopted. `gate` has the
+         *       decision.
          *
-         *     A repeated claim by the same caller gets the same answer.
+         *     The step of an `in_doubt` gate belongs to the earlier call that may have run. Every
+         *     call that got `wait` for it can claim the decision; the first one takes the step,
+         *     and runs it with the arguments that may have run. A later one gets the outcome, or
+         *     `deny` while there is none. When the claimant dies while the call runs, the write is
+         *     `in_doubt` again, and the next equal call opens a new gate: one approval runs one
+         *     call. After `reject` the step stays `in_doubt`, and each equal call of the run is
+         *     denied.
+         *
+         *     A repeated claim by the same caller gets the same answer. The executor needs its
+         *     attachment, as for beginCall.
          *
          */
         post: operations["claimCall"];
@@ -912,9 +925,11 @@ export interface paths {
          *     the caller whose `client_call_id` got `execute` for the step from beginCall or
          *     claimCall. The step must be `running`, or `in_doubt` because the caller lost its
          *     attachment. It becomes `abandoned`, which a retry treats as not run: the same call
-         *     gets a new step, or what an earlier pass left for it. A `consumed` gate becomes
-         *     `approved` again, and a pending `in_doubt` gate of the step `cancelled`. A repeated
-         *     request changes nothing and returns the step. A step that the caller completed with
+         *     gets a new step, or what an earlier pass left for it. A pending `in_doubt` gate of
+         *     the step becomes `cancelled`. A write with an `attempt` over 1 becomes `in_doubt`
+         *     instead: this attempt did not run, but an earlier one may have. An approval is used
+         *     up then, and the next equal call waits on a new gate. A repeated request changes
+         *     nothing and returns the step. A step that the caller completed with
          *     `outcome_unknown` went upstream, so it stays `in_doubt` and the request gets
          *     `409 call_not_held`.
          *
@@ -995,11 +1010,11 @@ export interface paths {
         put?: never;
         /**
          * Withdraw a call whose begin got no answer
-         * @description For an executor that sent a begin, did not get the answer, and can no longer send the
-         *     begin again, because the MCP session of the call ended and with it the attachment.
-         *     The agent did not get the answer, whatever it was, and the call did not go upstream.
-         *     The call is named by `executor_id` and `client_call_id`, in any run of the project:
-         *     the executor does not know the run that the server chose.
+         * @description For an executor that sent a begin and did not get the answer, because the MCP session
+         *     of the call ended or the answer is late. The agent does not get the answer, whatever
+         *     it is, and the call does not go upstream. The call is named by `executor_id` and
+         *     `client_call_id`, in any run of the project: the executor does not know the run that
+         *     the server chose.
          *
          *     A step that the call holds without an outcome becomes `abandoned`, as with
          *     abandonCall. A recorded result or error that the call got goes back to its pass,
@@ -1008,11 +1023,9 @@ export interface paths {
          *     step a later pass took over leaves nothing to do. A repeated request changes
          *     nothing.
          *
-         *     The executor must hold no attachment: while it does, a begin of the call can still
-         *     come, and take what the withdrawal gave back. After the end of the attachment the
-         *     server answers no begin of the executor, so what it answered before is final. The
-         *     server waits up to 1 s for that end, and during the start grace. An executor that
-         *     still holds its attachment then gets `409` with code `executor_attached`.
+         *     The begin can still be on its way, also while the executor holds its attachment. It
+         *     gets `409` with code `call_withdrawn` then, and uses nothing up. The withdrawal also
+         *     counts when the client goes before the answer.
          *
          */
         post: operations["withdrawCall"];
@@ -1238,6 +1251,15 @@ export interface paths {
          *     CLI undo run, or an SDK process. Registering the same `executor_id` again
          *     updates the record, for example with `client_info` after the agent's
          *     `initialize`. A `run_id` that names no run gets `404`.
+         *
+         *     One executor of kind `sdk` holds a run at a time, because two passes of one program
+         *     would both run its writes. It takes the run when it registers with the `run_id`. That
+         *     gets `409` with code `run_busy` while the executor that holds the run is attached, and
+         *     during the start grace, when that one can still attach again: try again. Once a later
+         *     executor took the run, each begin, claim and registration of the earlier one gets
+         *     `409` with code `run_taken`. All executors of kind `sdk` of a run have the same
+         *     `client_info.name` and `client_info.key`: another one gets `409` with code
+         *     `run_has_other_key`.
          *
          *     An `executor_id` belongs to one process for its whole life. A new process must
          *     not reuse the id of an earlier one: the server would take the calls of the
@@ -4581,6 +4603,12 @@ export interface components {
              *     an agent makes it again, and a later pass makes the two once. In a new run the
              *     pass has no earlier call, so it starts again at 1 there too.
              *
+             *     With a `step_name`, do not count a call that got a step which the pass had before,
+             *     such as the call that gets an undelivered outcome again. A later pass gets that step
+             *     once. After a pass was denied for a name, or did not get an outcome of it, a new
+             *     write of that name runs only when the pass has the outcome of each step of the name,
+             *     and its number follows the numbers of those steps. Until then it is denied.
+             *
              *     A caller that compares arguments in its own way, such as by their text, can
              *     count other numbers than by the `args_hash` of the server. A new pass still gets
              *     each recorded result once.
@@ -4640,13 +4668,19 @@ export interface components {
             is_error?: boolean;
             /** @description For `replay`. True when the result comes from an earlier pass of this run, not from a source run. */
             resumed?: boolean;
+            /** @description For `replay`. True when the step has a `step_name` and ran with other arguments than
+             *     this call has. A caller that sees it warns: the name can stand for two steps.
+             *      */
+            diverged?: boolean;
             /** @description For `replay`. True when the original result was over 8 MiB. `result` is then the
              *     object that PayloadRef describes, with the start of the original.
              *      */
             truncated?: boolean;
             /** @description For `replay`. The recorded step. */
             source?: components["schemas"]["StepRef"];
-            /** @description For `wait`. The gate the call waits on. The caller polls claimCall for the decision. */
+            /** @description For `wait`: the gate the call waits on. The caller polls claimCall for the decision.
+             *     For a `deny` of claimCall: the gate with the decision.
+             *      */
             gate?: components["schemas"]["Gate"];
             /**
              * Format: int64
@@ -4663,8 +4697,10 @@ export interface components {
             reason?: string;
         };
         CallClaimRequest: {
-            /** @description The caller that began the step, or that adopted its gate */
+            /** @description The call that got `wait` for the step */
             client_call_id: string;
+            /** @description The attached executor of the caller, which runs the call after an approval */
+            executor_id: string;
             /**
              * @description How long to wait for a decision, in milliseconds
              * @default 25000
@@ -4699,6 +4735,12 @@ export interface components {
              *     used up for the pass, and that call runs again. Without it, the server takes a
              *     step as undelivered that is `in_doubt` because the attachment of its executor
              *     ended.
+             *
+             *     A shim also sends `false` for a write that answered `replay`, once the agent has
+             *     that result. Until the server knows whether the agent has it, the begin of an equal
+             *     write in another session of the agent waits up to 1 s, and gets `409` with code
+             *     `answer_unread` after that. When the first session ended without a word, the equal
+             *     write gets the result.
              *      */
             undelivered?: boolean;
         };
@@ -4827,10 +4869,14 @@ export interface components {
         };
         /** @enum {string} */
         ExecutorKind: "shim" | "cli" | "sdk";
-        /** @description The MCP `clientInfo` that the agent sent in `initialize` */
+        /** @description The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+         *     SDK run
+         *      */
         ClientInfo: {
             name: string;
             version?: string;
+            /** @description The key of an SDK run. An SDK sends it. */
+            key?: string;
         };
         ExecutorRegisterRequest: {
             /** @description An id that the process makes for itself, such as a UUID. No other process uses it */
@@ -5236,8 +5282,11 @@ export interface components {
         /** @description The request conflicts with the engine's state, for example a call on a finished
          *     run (code `run_ended`), or a claim or abandon by a caller that does not hold the
          *     step. Code `executor_not_attached` means that the executor of a call holds no
-         *     attachment, and `executor_attached` that the executor of a withdrawal still holds
-         *     one. Code `client_call_id_reused` means that another call has this
+         *     attachment. Code `call_withdrawn` means that the executor withdrew the call before
+         *     (withdrawCall). Code `answer_unread` means that another session of the same agent got
+         *     the recorded result of an equal write, and did not say yet whether the agent has it:
+         *     send the begin again. Codes `run_busy`, `run_taken` and `run_has_other_key` are for the executors of kind
+         *     `sdk`: see registerExecutor. Code `client_call_id_reused` means that another call has this
          *     `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
          *     `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
          *     and `run_not_armed` for bindRun. Code `invalid_policy` means that the
@@ -6976,7 +7025,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The abandoned step */
+            /** @description The step, `abandoned` or `in_doubt` */
             200: {
                 headers: {
                     [name: string]: unknown;

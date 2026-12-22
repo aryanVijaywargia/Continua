@@ -41,10 +41,6 @@ func writeNotImplemented(w http.ResponseWriter, operationID string) {
 		"Engine v2 does not implement "+operationID+" yet.")
 }
 
-func (*Server) ClaimCall(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
-	writeNotImplemented(w, "claimCall")
-}
-
 func (*Server) GetUndoPlan(w http.ResponseWriter, _ *http.Request, _ RunId, _ GetUndoPlanParams) {
 	writeNotImplemented(w, "getUndoPlan")
 }
@@ -239,8 +235,16 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "run_in_other_project", err.Error())
 	case errors.Is(err, calls.ErrNotAttached):
 		writeError(w, http.StatusConflict, "executor_not_attached", err.Error())
-	case errors.Is(err, calls.ErrAttached):
-		writeError(w, http.StatusConflict, "executor_attached", err.Error())
+	case errors.Is(err, calls.ErrRunBusy):
+		writeError(w, http.StatusConflict, "run_busy", err.Error())
+	case errors.Is(err, calls.ErrRunTaken):
+		writeError(w, http.StatusConflict, "run_taken", err.Error())
+	case errors.Is(err, calls.ErrOtherProgram):
+		writeError(w, http.StatusConflict, "run_has_other_key", err.Error())
+	case errors.Is(err, calls.ErrWithdrawn):
+		writeError(w, http.StatusConflict, "call_withdrawn", err.Error())
+	case errors.Is(err, calls.ErrAnswerUnread):
+		writeError(w, http.StatusConflict, "answer_unread", err.Error())
 	case errors.Is(err, calls.ErrCallIDReused):
 		writeError(w, http.StatusConflict, "client_call_id_reused", err.Error())
 	case errors.As(err, &policyChanged):
@@ -289,6 +293,9 @@ func executorFromAPI(req *ExecutorRegisterRequest) *journal.Executor {
 		if req.ClientInfo.Version != nil {
 			executor.ClientInfo.Version = *req.ClientInfo.Version
 		}
+		if req.ClientInfo.Key != nil {
+			executor.ClientInfo.Key = *req.ClientInfo.Key
+		}
 	}
 	return executor
 }
@@ -317,6 +324,9 @@ func executorToAPI(engine *supervisor.Supervisor, executor *journal.Executor) Ex
 		out.ClientInfo = &ClientInfo{Name: info.Name}
 		if info.Version != "" {
 			out.ClientInfo.Version = &info.Version
+		}
+		if info.Key != "" {
+			out.ClientInfo.Key = &info.Key
 		}
 	}
 	return out

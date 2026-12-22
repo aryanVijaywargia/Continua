@@ -140,14 +140,14 @@ class Continua:
         """
         global _current_client, _atexit_registered
 
-        self.endpoint, headers = resolve_connection(endpoint, project, token)
+        self.endpoint, self.headers = resolve_connection(endpoint, project, token)
         self.max_retries = max_retries
         self.base_delay = base_delay
         self.max_delay = max_delay
 
         self._client = httpx.Client(
             base_url=self.endpoint,
-            headers=headers,
+            headers=self.headers,
             timeout=30.0,
         )
         self._batch = BatchQueue(

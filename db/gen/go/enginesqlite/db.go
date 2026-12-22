@@ -42,11 +42,23 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countStepsInKeyRangeStmt, err = db.PrepareContext(ctx, countStepsInKeyRange); err != nil {
 		return nil, fmt.Errorf("error preparing query CountStepsInKeyRange: %w", err)
 	}
+	if q.countStepsOfNameStmt, err = db.PrepareContext(ctx, countStepsOfName); err != nil {
+		return nil, fmt.Errorf("error preparing query CountStepsOfName: %w", err)
+	}
+	if q.countWithdrawnCallStmt, err = db.PrepareContext(ctx, countWithdrawnCall); err != nil {
+		return nil, fmt.Errorf("error preparing query CountWithdrawnCall: %w", err)
+	}
 	if q.createRunStmt, err = db.PrepareContext(ctx, createRun); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateRun: %w", err)
 	}
+	if q.deleteDeniedCallStmt, err = db.PrepareContext(ctx, deleteDeniedCall); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteDeniedCall: %w", err)
+	}
 	if q.deletePassCallStmt, err = db.PrepareContext(ctx, deletePassCall); err != nil {
 		return nil, fmt.Errorf("error preparing query DeletePassCall: %w", err)
+	}
+	if q.deleteUnreadAnswerStmt, err = db.PrepareContext(ctx, deleteUnreadAnswer); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteUnreadAnswer: %w", err)
 	}
 	if q.deleteUnreferencedPayloadsStmt, err = db.PrepareContext(ctx, deleteUnreferencedPayloads); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteUnreferencedPayloads: %w", err)
@@ -120,6 +132,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getRunByTraceIDStmt, err = db.PrepareContext(ctx, getRunByTraceID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetRunByTraceID: %w", err)
 	}
+	if q.getRunHolderStmt, err = db.PrepareContext(ctx, getRunHolder); err != nil {
+		return nil, fmt.Errorf("error preparing query GetRunHolder: %w", err)
+	}
 	if q.getStepStmt, err = db.PrepareContext(ctx, getStep); err != nil {
 		return nil, fmt.Errorf("error preparing query GetStep: %w", err)
 	}
@@ -149,6 +164,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.insertTakenCallStmt, err = db.PrepareContext(ctx, insertTakenCall); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertTakenCall: %w", err)
+	}
+	if q.insertWithdrawnCallStmt, err = db.PrepareContext(ctx, insertWithdrawnCall); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertWithdrawnCall: %w", err)
 	}
 	if q.listArmedReplaysOfServerStmt, err = db.PrepareContext(ctx, listArmedReplaysOfServer); err != nil {
 		return nil, fmt.Errorf("error preparing query ListArmedReplaysOfServer: %w", err)
@@ -185,6 +203,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listStepsOwedStmt, err = db.PrepareContext(ctx, listStepsOwed); err != nil {
 		return nil, fmt.Errorf("error preparing query ListStepsOwed: %w", err)
+	}
+	if q.listUnreadStepsStmt, err = db.PrepareContext(ctx, listUnreadSteps); err != nil {
+		return nil, fmt.Errorf("error preparing query ListUnreadSteps: %w", err)
 	}
 	if q.listUnsettledCallsStmt, err = db.PrepareContext(ctx, listUnsettledCalls); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUnsettledCalls: %w", err)
@@ -234,6 +255,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.updateStepSpanStmt, err = db.PrepareContext(ctx, updateStepSpan); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateStepSpan: %w", err)
 	}
+	if q.upsertUnreadAnswerStmt, err = db.PrepareContext(ctx, upsertUnreadAnswer); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertUnreadAnswer: %w", err)
+	}
 	return &q, nil
 }
 
@@ -269,14 +293,34 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing countStepsInKeyRangeStmt: %w", cerr)
 		}
 	}
+	if q.countStepsOfNameStmt != nil {
+		if cerr := q.countStepsOfNameStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countStepsOfNameStmt: %w", cerr)
+		}
+	}
+	if q.countWithdrawnCallStmt != nil {
+		if cerr := q.countWithdrawnCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countWithdrawnCallStmt: %w", cerr)
+		}
+	}
 	if q.createRunStmt != nil {
 		if cerr := q.createRunStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing createRunStmt: %w", cerr)
 		}
 	}
+	if q.deleteDeniedCallStmt != nil {
+		if cerr := q.deleteDeniedCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteDeniedCallStmt: %w", cerr)
+		}
+	}
 	if q.deletePassCallStmt != nil {
 		if cerr := q.deletePassCallStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deletePassCallStmt: %w", cerr)
+		}
+	}
+	if q.deleteUnreadAnswerStmt != nil {
+		if cerr := q.deleteUnreadAnswerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteUnreadAnswerStmt: %w", cerr)
 		}
 	}
 	if q.deleteUnreferencedPayloadsStmt != nil {
@@ -399,6 +443,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getRunByTraceIDStmt: %w", cerr)
 		}
 	}
+	if q.getRunHolderStmt != nil {
+		if cerr := q.getRunHolderStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getRunHolderStmt: %w", cerr)
+		}
+	}
 	if q.getStepStmt != nil {
 		if cerr := q.getStepStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getStepStmt: %w", cerr)
@@ -447,6 +496,11 @@ func (q *Queries) Close() error {
 	if q.insertTakenCallStmt != nil {
 		if cerr := q.insertTakenCallStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertTakenCallStmt: %w", cerr)
+		}
+	}
+	if q.insertWithdrawnCallStmt != nil {
+		if cerr := q.insertWithdrawnCallStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertWithdrawnCallStmt: %w", cerr)
 		}
 	}
 	if q.listArmedReplaysOfServerStmt != nil {
@@ -507,6 +561,11 @@ func (q *Queries) Close() error {
 	if q.listStepsOwedStmt != nil {
 		if cerr := q.listStepsOwedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listStepsOwedStmt: %w", cerr)
+		}
+	}
+	if q.listUnreadStepsStmt != nil {
+		if cerr := q.listUnreadStepsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listUnreadStepsStmt: %w", cerr)
 		}
 	}
 	if q.listUnsettledCallsStmt != nil {
@@ -589,6 +648,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing updateStepSpanStmt: %w", cerr)
 		}
 	}
+	if q.upsertUnreadAnswerStmt != nil {
+		if cerr := q.upsertUnreadAnswerStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertUnreadAnswerStmt: %w", cerr)
+		}
+	}
 	return err
 }
 
@@ -634,8 +698,12 @@ type Queries struct {
 	countRunStepsStmt              *sql.Stmt
 	countRunsStmt                  *sql.Stmt
 	countStepsInKeyRangeStmt       *sql.Stmt
+	countStepsOfNameStmt           *sql.Stmt
+	countWithdrawnCallStmt         *sql.Stmt
 	createRunStmt                  *sql.Stmt
+	deleteDeniedCallStmt           *sql.Stmt
 	deletePassCallStmt             *sql.Stmt
+	deleteUnreadAnswerStmt         *sql.Stmt
 	deleteUnreferencedPayloadsStmt *sql.Stmt
 	endRunTraceStmt                *sql.Stmt
 	getActivePolicyStmt            *sql.Stmt
@@ -660,6 +728,7 @@ type Queries struct {
 	getRunByProcessStmt            *sql.Stmt
 	getRunByTakenTraceStmt         *sql.Stmt
 	getRunByTraceIDStmt            *sql.Stmt
+	getRunHolderStmt               *sql.Stmt
 	getStepStmt                    *sql.Stmt
 	getStepByClientCallIDStmt      *sql.Stmt
 	getStepByKeyStmt               *sql.Stmt
@@ -670,6 +739,7 @@ type Queries struct {
 	insertPolicyStmt               *sql.Stmt
 	insertStepStmt                 *sql.Stmt
 	insertTakenCallStmt            *sql.Stmt
+	insertWithdrawnCallStmt        *sql.Stmt
 	listArmedReplaysOfServerStmt   *sql.Stmt
 	listGatesStmt                  *sql.Stmt
 	listOpenWritesStmt             *sql.Stmt
@@ -682,6 +752,7 @@ type Queries struct {
 	listStepsDeniedStmt            *sql.Stmt
 	listStepsOfCallStmt            *sql.Stmt
 	listStepsOwedStmt              *sql.Stmt
+	listUnreadStepsStmt            *sql.Stmt
 	listUnsettledCallsStmt         *sql.Stmt
 	markStepsInDoubtStmt           *sql.Stmt
 	nextCompletionOrderStmt        *sql.Stmt
@@ -698,6 +769,7 @@ type Queries struct {
 	updateRunStmt                  *sql.Stmt
 	updateStepStmt                 *sql.Stmt
 	updateStepSpanStmt             *sql.Stmt
+	upsertUnreadAnswerStmt         *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
@@ -710,8 +782,12 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countRunStepsStmt:              q.countRunStepsStmt,
 		countRunsStmt:                  q.countRunsStmt,
 		countStepsInKeyRangeStmt:       q.countStepsInKeyRangeStmt,
+		countStepsOfNameStmt:           q.countStepsOfNameStmt,
+		countWithdrawnCallStmt:         q.countWithdrawnCallStmt,
 		createRunStmt:                  q.createRunStmt,
+		deleteDeniedCallStmt:           q.deleteDeniedCallStmt,
 		deletePassCallStmt:             q.deletePassCallStmt,
+		deleteUnreadAnswerStmt:         q.deleteUnreadAnswerStmt,
 		deleteUnreferencedPayloadsStmt: q.deleteUnreferencedPayloadsStmt,
 		endRunTraceStmt:                q.endRunTraceStmt,
 		getActivePolicyStmt:            q.getActivePolicyStmt,
@@ -736,6 +812,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getRunByProcessStmt:            q.getRunByProcessStmt,
 		getRunByTakenTraceStmt:         q.getRunByTakenTraceStmt,
 		getRunByTraceIDStmt:            q.getRunByTraceIDStmt,
+		getRunHolderStmt:               q.getRunHolderStmt,
 		getStepStmt:                    q.getStepStmt,
 		getStepByClientCallIDStmt:      q.getStepByClientCallIDStmt,
 		getStepByKeyStmt:               q.getStepByKeyStmt,
@@ -746,6 +823,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertPolicyStmt:               q.insertPolicyStmt,
 		insertStepStmt:                 q.insertStepStmt,
 		insertTakenCallStmt:            q.insertTakenCallStmt,
+		insertWithdrawnCallStmt:        q.insertWithdrawnCallStmt,
 		listArmedReplaysOfServerStmt:   q.listArmedReplaysOfServerStmt,
 		listGatesStmt:                  q.listGatesStmt,
 		listOpenWritesStmt:             q.listOpenWritesStmt,
@@ -758,6 +836,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listStepsDeniedStmt:            q.listStepsDeniedStmt,
 		listStepsOfCallStmt:            q.listStepsOfCallStmt,
 		listStepsOwedStmt:              q.listStepsOwedStmt,
+		listUnreadStepsStmt:            q.listUnreadStepsStmt,
 		listUnsettledCallsStmt:         q.listUnsettledCallsStmt,
 		markStepsInDoubtStmt:           q.markStepsInDoubtStmt,
 		nextCompletionOrderStmt:        q.nextCompletionOrderStmt,
@@ -774,5 +853,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		updateRunStmt:                  q.updateRunStmt,
 		updateStepStmt:                 q.updateStepStmt,
 		updateStepSpanStmt:             q.updateStepSpanStmt,
+		upsertUnreadAnswerStmt:         q.upsertUnreadAnswerStmt,
 	}
 }

@@ -51,6 +51,11 @@ func RegisterExecutor(
 				return err
 			}
 		}
+		if e.RunID != nil && e.Kind == journal.ExecutorKindSDK {
+			if err := takeRun(ctx, tx, engine, e); err != nil {
+				return err
+			}
+		}
 		executor, err = tx.RegisterExecutor(ctx, e)
 		return err
 	})

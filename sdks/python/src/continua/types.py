@@ -2192,7 +2192,7 @@ class CallBeginRequest(BaseModel):
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The MCP sessions of one\npass do not know of each other, so each can count its own calls. The server does\nnot count it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once. In a new run the\npass has no earlier call, so it starts again at 1 there too.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The MCP sessions of one\npass do not know of each other, so each can count its own calls. The server does\nnot count it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once. In a new run the\npass has no earlier call, so it starts again at 1 there too.\n\nWith a `step_name`, do not count a call that got a step which the pass had before,\nsuch as the call that gets an undelivered outcome again. A later pass gets that step\nonce. After a pass was denied for a name, or did not get an outcome of it, a new\nwrite of that name runs only when the pass has the outcome of each step of the name,\nand its number follows the numbers of those steps. Until then it is denied.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
         ge=1,
     )
     occurrence_run_id: UUID | None = Field(
@@ -2232,8 +2232,11 @@ class CallAction(Enum):
 
 class CallClaimRequest(BaseModel):
     client_call_id: str = Field(
+        ..., description="The call that got `wait` for the step", min_length=1
+    )
+    executor_id: str = Field(
         ...,
-        description="The caller that began the step, or that adopted its gate",
+        description="The attached executor of the caller, which runs the call after an approval",
         min_length=1,
     )
     wait_ms: int | None = Field(
@@ -2262,7 +2265,7 @@ class CallCompleteRequest(BaseModel):
     )
     undelivered: bool | None = Field(
         None,
-        description="True when the agent does not get this end of the call, because it cancelled the\ncall or its MCP session ended first. The next equal call of the pass, in any\nsession, then gets it and does not run. Send it again with `true` when the session\nends after the step was completed and before the answer is written, also for a\nstep that answered `replay`. Send it at once, also while the session goes on, and\nsend no begin of an equal call before the server has it: until then the outcome is\nused up for the pass, and that call runs again. Without it, the server takes a\nstep as undelivered that is `in_doubt` because the attachment of its executor\nended.\n",
+        description="True when the agent does not get this end of the call, because it cancelled the\ncall or its MCP session ended first. The next equal call of the pass, in any\nsession, then gets it and does not run. Send it again with `true` when the session\nends after the step was completed and before the answer is written, also for a\nstep that answered `replay`. Send it at once, also while the session goes on, and\nsend no begin of an equal call before the server has it: until then the outcome is\nused up for the pass, and that call runs again. Without it, the server takes a\nstep as undelivered that is `in_doubt` because the attachment of its executor\nended.\n\nA shim also sends `false` for a write that answered `replay`, once the agent has\nthat result. Until the server knows whether the agent has it, the begin of an equal\nwrite in another session of the agent waits up to 1 s, and gets `409` with code\n`answer_unread` after that. When the first session ended without a word, the equal\nwrite gets the result.\n",
     )
 
 
@@ -2432,11 +2435,14 @@ class ExecutorKind(Enum):
 
 class ClientInfo(BaseModel):
     """
-    The MCP `clientInfo` that the agent sent in `initialize`
+    The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
+    SDK run
+
     """
 
     name: str
     version: str | None = None
+    key: str | None = Field(None, description="The key of an SDK run. An SDK sends it.")
 
 
 class ExecutorRegisterRequest(BaseModel):
@@ -3332,6 +3338,10 @@ class CallBeginResponse(BaseModel):
         None,
         description="For `replay`. True when the result comes from an earlier pass of this run, not from a source run.",
     )
+    diverged: bool | None = Field(
+        None,
+        description="For `replay`. True when the step has a `step_name` and ran with other arguments than\nthis call has. A caller that sees it warns: the name can stand for two steps.\n",
+    )
     truncated: bool | None = Field(
         None,
         description="For `replay`. True when the original result was over 8 MiB. `result` is then the\nobject that PayloadRef describes, with the start of the original.\n",
@@ -3339,7 +3349,7 @@ class CallBeginResponse(BaseModel):
     source: StepRef | None = Field(None, description="For `replay`. The recorded step.")
     gate: Gate | None = Field(
         None,
-        description="For `wait`. The gate the call waits on. The caller polls claimCall for the decision.",
+        description="For `wait`: the gate the call waits on. The caller polls claimCall for the decision.\nFor a `deny` of claimCall: the gate with the decision.\n",
     )
     hold_for_ms: int | None = Field(
         None,

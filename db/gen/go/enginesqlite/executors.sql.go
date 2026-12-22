@@ -77,6 +77,37 @@ func (q *Queries) GetPassExecutor(ctx context.Context, arg GetPassExecutorParams
 	return i, err
 }
 
+const getRunHolder = `-- name: GetRunHolder :one
+SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding, pass_id FROM engine_executors
+WHERE run_id = ? AND kind = 'sdk'
+ORDER BY registered_at DESC
+LIMIT 1
+`
+
+// The SDK executor of the run that registered last. No two have the same registered_at.
+func (q *Queries) GetRunHolder(ctx context.Context, runID *uuid.UUID) (EngineExecutor, error) {
+	row := q.queryRow(ctx, q.getRunHolderStmt, getRunHolder, runID)
+	var i EngineExecutor
+	err := row.Scan(
+		&i.ExecutorID,
+		&i.Kind,
+		&i.Server,
+		&i.UpstreamArgv,
+		&i.UpstreamUrl,
+		&i.Cwd,
+		&i.PidChain,
+		&i.ClientInfo,
+		&i.CaptureGroup,
+		&i.RunID,
+		&i.RegisteredAt,
+		&i.UpdatedAt,
+		&i.UpstreamSha256,
+		&i.RunBinding,
+		&i.PassID,
+	)
+	return i, err
+}
+
 const registerExecutor = `-- name: RegisterExecutor :one
 INSERT INTO engine_executors (
     executor_id, kind, server, upstream_argv, upstream_url, upstream_sha256, cwd, pid_chain,
@@ -85,7 +116,7 @@ INSERT INTO engine_executors (
     ?1, ?2, ?3, ?4,
     ?5, ?6, ?7, ?8,
     ?9, ?10, ?11, ?12,
-    ?13, ?14, ?14
+    ?13, ?14, ?15
 )
 ON CONFLICT (executor_id) DO UPDATE
 SET kind = excluded.kind,
@@ -118,6 +149,7 @@ type RegisterExecutorParams struct {
 	RunID          *uuid.UUID
 	RunBinding     *string
 	PassID         *string
+	RegisteredAt   int64
 	Now            int64
 }
 
@@ -138,6 +170,7 @@ func (q *Queries) RegisterExecutor(ctx context.Context, arg RegisterExecutorPara
 		arg.RunID,
 		arg.RunBinding,
 		arg.PassID,
+		arg.RegisteredAt,
 		arg.Now,
 	)
 	var i EngineExecutor

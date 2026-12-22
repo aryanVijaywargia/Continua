@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/proc"
 	"github.com/continua-ai/continua/internal/ingest"
@@ -438,6 +439,18 @@ func TestCompletionsOnTheWire(t *testing.T) {
 	}
 }
 
+// A new pass gets the result of a step with a name also with other arguments. The answer says so.
+// A step that differs from the source of a replay is another case: a user decided on it.
+func TestAnswerWithOtherArguments(t *testing.T) {
+	t.Parallel()
+	for _, resumed := range []bool{true, false} {
+		answer := answerToAPI(&calls.Answer{Action: calls.ActionReplay, Step: journal.Step{
+			Resumed: resumed, Diverged: true, Output: &journal.PayloadRef{},
+		}})
+		assert.Equal(t, resumed, *answer.Diverged)
+	}
+}
+
 // The call of an executor that does not hold its attachment does not run.
 func TestCallWithoutAnAttachment(t *testing.T) {
 	t.Parallel()
@@ -519,8 +532,10 @@ func TestOutcomesAndToolCatalogs(t *testing.T) {
 	rec = call(f.router, http.MethodPost, "/v1/calls:withdraw", `{"client_call_id":"c4"}`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	rec = call(f.router, http.MethodPost, "/v1/calls:withdraw", `{"executor_id":"shim-1","client_call_id":"c4"}`)
-	assert.Equal(t, http.StatusConflict, rec.Code, "the executor is still attached")
-	assert.Equal(t, "executor_attached", decodeJSONBody[Error](t, rec).Code)
+	assert.Equal(t, http.StatusNoContent, rec.Code, "also before the begin comes, and while the executor is attached")
+	rec = call(f.router, http.MethodPost, runPath+"/calls:begin", beginBody("c4", `{"pr":3}`))
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, "call_withdrawn", decodeJSONBody[Error](t, rec).Code)
 
 	// The name of a server can have a character that a path escapes.
 	catalogPath := runPath + "/tool-catalogs/my%2Fserver"

@@ -130,10 +130,11 @@ WHERE engine_steps.run_id = sqlc.arg(run_id)
 ORDER BY seq;
 
 -- name: ListStepsOwed :many
--- ListStepsDenied without the steps whose outcome the pass got: it resumed them, or had
--- them before. A pass that began the step itself and was denied for it is owed it too: its
--- agent saw a denial, and the outcome can come from somebody else. So is a pass whose call
--- holds the step and was denied: its agent did not get the answer.
+-- ListStepsDenied without the steps that the pass got: a call of it took them over
+-- (engine_taken_calls has a row for each time that a step changed hands), or had them before. A
+-- pass that began the step itself and was denied for it is owed it too: its agent saw a denial,
+-- and the outcome can come from somebody else. So is a pass whose call holds the step and was
+-- denied: its agent did not get the answer.
 SELECT * FROM engine_steps
 WHERE engine_steps.run_id = sqlc.arg(run_id)
   AND engine_steps.seq IN (
@@ -145,10 +146,9 @@ WHERE engine_steps.run_id = sqlc.arg(run_id)
         WHERE engine_denied_calls.run_id = engine_steps.run_id
           AND engine_denied_calls.client_call_id = engine_steps.client_call_id
           AND engine_denied_calls.pass_id = sqlc.arg(pass_id)) = 1
-    OR (engine_steps.pass_id <> sqlc.arg(pass_id) OR engine_steps.resumed = 0)
-      AND (SELECT count(*) FROM engine_taken_calls
-           WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
-             AND engine_taken_calls.pass_id = sqlc.arg(pass_id)) = 0)
+    OR (SELECT count(*) FROM engine_taken_calls
+        WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+          AND (engine_taken_calls.pass_id = sqlc.arg(pass_id) OR engine_steps.pass_id = sqlc.arg(pass_id))) = 0)
 ORDER BY seq;
 
 -- name: ListUnsettledCalls :many
@@ -167,10 +167,9 @@ WHERE engine_denied_calls.pass_id = sqlc.arg(pass_id)
   AND +engine_steps.step_key < CAST(sqlc.arg(to_key) AS TEXT)
   AND engine_steps.status IN ('running', 'in_doubt', 'completed', 'replayed', 'failed')
   AND (engine_denied_calls.client_call_id = engine_steps.client_call_id
-    OR (engine_steps.pass_id <> sqlc.arg(pass_id) OR engine_steps.resumed = 0)
-      AND (SELECT count(*) FROM engine_taken_calls
-           WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
-             AND engine_taken_calls.pass_id = sqlc.arg(pass_id)) = 0)
+    OR (SELECT count(*) FROM engine_taken_calls
+        WHERE engine_taken_calls.run_id = engine_steps.run_id AND engine_taken_calls.seq = engine_steps.seq
+          AND (engine_taken_calls.pass_id = sqlc.arg(pass_id) OR engine_steps.pass_id = sqlc.arg(pass_id))) = 0)
 ORDER BY 1 DESC;
 
 -- name: CountCallsWithID :one
@@ -196,13 +195,25 @@ WHERE run_id = sqlc.arg(run_id) AND pass_id > sqlc.arg(after_pass_id)
 ORDER BY pass_id
 LIMIT 1;
 
+-- name: CountStepsOfName :one
+-- The steps with a name that ran or can run, and the numbers below that of the call for which the
+-- pass has their outcome. A step of the pass without an outcome can be one of a call that the
+-- program gave up while an answer was on its way.
+SELECT count(*) AS steps,
+    count(DISTINCT CASE WHEN pass_id = sqlc.arg(pass_id) AND occurrence < sqlc.arg(occurrence)
+        AND status IN ('completed', 'replayed', 'failed') THEN occurrence END) AS numbers
+FROM engine_steps
+WHERE run_id = sqlc.arg(run_id) AND kind = sqlc.arg(kind) AND step_name = sqlc.arg(step_name)
+  AND step_key >= sqlc.arg(from_key) AND step_key < sqlc.arg(to_key) AND status <> 'abandoned';
+
 -- name: GetOldestOutcome :one
 -- The oldest step with an outcome for a call that the pass from_pass_id left, and that the
 -- pass never had. The index has the steps of a call in seq order, so the search ends at the
--- first one.
+-- first one. A read that failed has no outcome: it runs again.
 SELECT * FROM engine_steps
 WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(from_pass_id)
   AND engine_steps.status IN ('completed', 'replayed', 'failed')
+  AND NOT (engine_steps.effect = 'read' AND (engine_steps.is_error = 1 OR engine_steps.status = 'failed'))
   AND engine_steps.args_hash = sqlc.arg(args_hash) AND engine_steps.tool IS sqlc.narg(tool)
   AND engine_steps.step_name IS sqlc.narg(step_name) AND engine_steps.server IS sqlc.narg(server)
   AND engine_steps.kind = sqlc.arg(kind)
@@ -213,8 +224,10 @@ ORDER BY engine_steps.seq
 LIMIT 1;
 
 -- name: InsertPassCall :exec
+-- Two calls of a pass can wait for the decision on one step, and each keeps it.
 INSERT INTO engine_pass_calls (run_id, pass_id, called, began, args_hash, seq)
-VALUES (sqlc.arg(run_id), sqlc.arg(pass_id), sqlc.arg(called), sqlc.arg(began), sqlc.arg(args_hash), sqlc.arg(seq));
+VALUES (sqlc.arg(run_id), sqlc.arg(pass_id), sqlc.arg(called), sqlc.arg(began), sqlc.arg(args_hash), sqlc.arg(seq))
+ON CONFLICT DO NOTHING;
 
 -- name: DeletePassCall :exec
 DELETE FROM engine_pass_calls
@@ -222,11 +235,16 @@ WHERE run_id = sqlc.arg(run_id) AND pass_id = sqlc.arg(pass_id) AND called = sql
   AND began = sqlc.arg(began) AND args_hash = sqlc.arg(args_hash) AND seq = sqlc.arg(seq);
 
 -- name: GetPassCall :one
--- The first step of the pass for the call.
-SELECT seq FROM engine_pass_calls
-WHERE run_id = sqlc.arg(run_id) AND pass_id = sqlc.arg(pass_id) AND called = sqlc.arg(called)
-  AND began = sqlc.arg(began) AND args_hash = sqlc.arg(args_hash)
-ORDER BY seq
+-- The first step of the pass for the call. A step that another call waited for can be abandoned
+-- later: it did not run, so it was given to nobody.
+SELECT engine_pass_calls.seq FROM engine_pass_calls
+WHERE engine_pass_calls.run_id = sqlc.arg(run_id) AND engine_pass_calls.pass_id = sqlc.arg(pass_id)
+  AND engine_pass_calls.called = sqlc.arg(called)
+  AND engine_pass_calls.began = sqlc.arg(began) AND engine_pass_calls.args_hash = sqlc.arg(args_hash)
+  AND (SELECT count(*) FROM engine_steps
+       WHERE engine_steps.run_id = engine_pass_calls.run_id AND engine_steps.seq = engine_pass_calls.seq
+         AND engine_steps.status = 'abandoned') = 0
+ORDER BY engine_pass_calls.seq
 LIMIT 1;
 
 -- name: GetPassCallWithAnyArgs :one
@@ -252,10 +270,15 @@ ON CONFLICT (run_id, client_call_id) DO NOTHING;
 -- name: GetDeniedCall :one
 SELECT * FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?;
 
+-- name: DeleteDeniedCall :exec
+DELETE FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?;
+
 -- name: GetReplayHit :one
 -- The oldest step of the replay set with an outcome for the call, which no step of the replay
 -- run consumed: none has it as its source_seq. (A count, because sqlc does not see the
--- parameters in a NOT EXISTS.)
+-- parameters in a NOT EXISTS, and the slice last, because sqlc
+-- numbers the parameters.) A read that failed has no outcome and runs again, unless the fork
+-- put an output in its place.
 SELECT * FROM engine_steps
 WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc.arg(through_seq)
   AND engine_steps.status IN ('completed', 'replayed', 'failed')
@@ -264,6 +287,8 @@ WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc
   AND engine_steps.kind = sqlc.arg(kind)
   AND (SELECT count(*) FROM engine_steps AS consumer
        WHERE consumer.run_id = sqlc.arg(run_id) AND consumer.source_seq = engine_steps.seq) = 0
+  AND (NOT (engine_steps.effect = 'read' AND (engine_steps.is_error = 1 OR engine_steps.status = 'failed'))
+    OR engine_steps.seq IN (sqlc.slice(overridden)))
 ORDER BY engine_steps.seq
 LIMIT 1;
 
@@ -286,13 +311,30 @@ LIMIT sqlc.arg(max_candidates);
 -- have run, and one that waits on a gate or is pending can run once somebody decides. None of
 -- them has an outcome to consume. A step that did not run and will not (abandoned, superseded)
 -- and a read without an outcome are not left. A compensation is not a call of the agent.
+--
+-- An SDK tool that another tool calls has the step name "<step key of the outer call> > <name>".
+-- It is not left when the outer call was served: then the outer tool does not run, and nothing
+-- makes the inner call. A read that failed and ran again has several steps, so there the name has
+-- the occurrence of the outer call in place of the number of its key.
 SELECT engine_steps.seq FROM engine_steps
 WHERE engine_steps.run_id = sqlc.arg(source_run_id) AND engine_steps.seq <= sqlc.arg(through_seq)
   AND engine_steps.kind <> 'undo'
+  AND (SELECT count(*) FROM engine_steps AS outer_step
+       JOIN engine_steps AS served ON served.run_id = sqlc.arg(run_id) AND served.source_seq = outer_step.seq
+       WHERE engine_steps.kind = 'tool' AND outer_step.run_id = engine_steps.run_id
+         AND outer_step.step_key = substr(engine_steps.step_name, 1, instr(engine_steps.step_name, ' > ') - 1)) = 0
+  AND (SELECT count(*) FROM engine_steps AS served
+       JOIN engine_steps AS outer_step ON outer_step.run_id = served.source_run_id AND outer_step.seq = served.source_seq
+       WHERE engine_steps.kind = 'tool' AND instr(engine_steps.step_name, ' > ') > 0
+         AND served.run_id = sqlc.arg(run_id) AND outer_step.effect = 'read'
+         AND outer_step.step_name || '#' || outer_step.occurrence
+           = substr(engine_steps.step_name, 1, instr(engine_steps.step_name, ' > ') - 1)) = 0
   AND (engine_steps.status IN ('completed', 'replayed', 'failed')
     OR engine_steps.effect = 'write' AND engine_steps.status IN ('running', 'in_doubt', 'awaiting_gate', 'pending'))
   AND (SELECT count(*) FROM engine_steps AS consumer
        WHERE consumer.run_id = sqlc.arg(run_id) AND consumer.source_seq = engine_steps.seq) = 0
+  AND (NOT (engine_steps.effect = 'read' AND (engine_steps.is_error = 1 OR engine_steps.status = 'failed'))
+    OR engine_steps.seq IN (sqlc.slice(overridden)))
 ORDER BY engine_steps.seq
 LIMIT 1;
 
@@ -301,3 +343,29 @@ LIMIT 1;
 SELECT seq FROM engine_steps
 WHERE run_id = sqlc.arg(run_id) AND source_seq = sqlc.arg(source_seq)
 LIMIT 1;
+
+-- name: InsertWithdrawnCall :exec
+-- An executor that the server does not know has no call.
+INSERT INTO engine_withdrawn_calls (executor_id, client_call_id)
+SELECT engine_executors.executor_id, CAST(sqlc.arg(client_call_id) AS TEXT) FROM engine_executors
+WHERE engine_executors.executor_id = sqlc.arg(executor_id)
+ON CONFLICT DO NOTHING;
+
+-- name: CountWithdrawnCall :one
+SELECT count(*) FROM engine_withdrawn_calls WHERE executor_id = ? AND client_call_id = ?;
+
+-- name: UpsertUnreadAnswer :exec
+INSERT INTO engine_unread_answers (run_id, seq, client_call_id)
+VALUES (sqlc.arg(run_id), sqlc.arg(seq), sqlc.arg(client_call_id))
+ON CONFLICT (run_id, seq) DO UPDATE SET client_call_id = excluded.client_call_id;
+
+-- name: DeleteUnreadAnswer :exec
+DELETE FROM engine_unread_answers WHERE run_id = ? AND seq = ? AND client_call_id = ?;
+
+-- name: ListUnreadSteps :many
+-- The steps whose recorded result a call of the pass got, when its agent may not have it yet.
+SELECT engine_steps.* FROM engine_unread_answers
+JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+WHERE engine_unread_answers.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
+  AND engine_steps.client_call_id = engine_unread_answers.client_call_id
+ORDER BY engine_steps.seq;

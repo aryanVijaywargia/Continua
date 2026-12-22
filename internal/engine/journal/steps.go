@@ -394,7 +394,7 @@ func (c *PassCall) called() (string, error) {
 }
 
 // KeepPassCall records for Began that the pass began the step itself, or for GivenAway that
-// its call got the outcome of the step, which has other arguments.
+// its call got the outcome of the step, which has other arguments, or waits for it.
 func (t *Tx) KeepPassCall(ctx context.Context, c *PassCall, st *Step, began bool) error {
 	called, err := c.called()
 	if err != nil {
@@ -409,19 +409,20 @@ func (t *Tx) KeepPassCall(ctx context.Context, c *PassCall, st *Step, began bool
 	return nil
 }
 
-// DropPassCall takes back what KeepPassCall recorded for a step that its pass began and then
-// abandoned. It changes nothing for a step that the pass took over.
-func (t *Tx) DropPassCall(ctx context.Context, st *Step) error {
+// DropPassCall takes back what KeepPassCall recorded for the pass: for began, of a step that it
+// began and then abandoned, and otherwise of a step whose own call came after all. It changes
+// nothing when there is no such record.
+func (t *Tx) DropPassCall(ctx context.Context, passID string, st *Step, began bool) error {
 	c := &PassCall{Kind: st.Kind, Server: st.Server, Tool: st.Tool, StepName: st.StepName}
 	called, err := c.called()
 	if err != nil {
 		return err
 	}
 	err = t.q.DeletePassCall(ctx, enginesqlite.DeletePassCallParams{
-		RunID: st.RunID, PassID: *st.PassID, Called: called, Began: 1, ArgsHash: *st.ArgsHash, Seq: st.Seq,
+		RunID: st.RunID, PassID: passID, Called: called, Began: flag(began), ArgsHash: *st.ArgsHash, Seq: st.Seq,
 	})
 	if err != nil {
-		return fmt.Errorf("drop %s for pass %q: %w", stepName(st.RunID, st.Seq), *st.PassID, err)
+		return fmt.Errorf("drop %s for pass %q: %w", stepName(st.RunID, st.Seq), passID, err)
 	}
 	return nil
 }
@@ -451,8 +452,8 @@ func (r reader) Began(ctx context.Context, c *PassCall, anyArgs bool) (bool, err
 	return true, nil
 }
 
-// GivenAway returns the step with the arguments of the call whose outcome the pass got for
-// a call with other arguments.
+// GivenAway returns the step with the arguments of the call whose outcome the pass got, or waits
+// for, with a call that has other arguments.
 func (r reader) GivenAway(ctx context.Context, c *PassCall) (Step, error) {
 	called, err := c.called()
 	if err != nil {
@@ -492,7 +493,7 @@ func (r reader) StepsDenied(ctx context.Context, c *PassCall) ([]Step, error) {
 }
 
 // StepsOwed returns those of StepsDenied whose outcome the pass is owed: no call of the
-// pass got it after the denial.
+// pass got it, or took the step over to run it again, after the denial.
 func (r reader) StepsOwed(ctx context.Context, c *PassCall) ([]Step, error) {
 	from, to := stepKeys(c.Key)
 	rows, err := r.q.ListStepsOwed(ctx, enginesqlite.ListStepsOwedParams{
@@ -502,6 +503,19 @@ func (r reader) StepsOwed(ctx context.Context, c *PassCall) ([]Step, error) {
 		return nil, fmt.Errorf("list the steps %q of run %s owed to pass %q: %w", c.Key, c.RunID, c.PassID, err)
 	}
 	return stepsWithCallKey(rows, c.Key)
+}
+
+// HasEachStep reports whether the pass has the outcome of each step with the name of the call that
+// ran or can run, with the numbers from 1 to the one before occurrence.
+func (r reader) HasEachStep(ctx context.Context, c *PassCall, occurrence int64) (bool, error) {
+	from, to := stepKeys(c.Key)
+	row, err := r.q.CountStepsOfName(ctx, enginesqlite.CountStepsOfNameParams{
+		RunID: c.RunID, PassID: &c.PassID, Occurrence: &occurrence, Kind: string(c.Kind), StepName: c.StepName, FromKey: from, ToKey: to,
+	})
+	if err != nil {
+		return false, fmt.Errorf("count the steps %q of run %s: %w", c.Key, c.RunID, err)
+	}
+	return row.Steps == occurrence-1 && row.Numbers == occurrence-1, nil
 }
 
 // UnsettledRuns returns the runs, newest first, that have an equal call of the pass whose
@@ -595,7 +609,60 @@ func (t *Tx) DenyCall(ctx context.Context, st *Step, clientCallID, passID string
 	if err != nil {
 		return fmt.Errorf("deny call %q for %s: %w", clientCallID, stepName(st.RunID, st.Seq), err)
 	}
+	return t.DropUnreadAnswer(ctx, st, clientCallID)
+}
+
+// KeepUnreadAnswer records that the call got the recorded outcome of the step, and that nobody
+// knows yet whether its agent did.
+func (t *Tx) KeepUnreadAnswer(ctx context.Context, st *Step, clientCallID string) error {
+	err := t.q.UpsertUnreadAnswer(ctx, enginesqlite.UpsertUnreadAnswerParams{
+		RunID: st.RunID, Seq: st.Seq, ClientCallID: clientCallID,
+	})
+	if err != nil {
+		return fmt.Errorf("keep the unread answer of call %q for %s: %w", clientCallID, stepName(st.RunID, st.Seq), err)
+	}
 	return nil
+}
+
+// DropUnreadAnswer takes back KeepUnreadAnswer: it is known whether the agent of the call has
+// the outcome of the step. It changes nothing for another call.
+func (t *Tx) DropUnreadAnswer(ctx context.Context, st *Step, clientCallID string) error {
+	err := t.q.DeleteUnreadAnswer(ctx, enginesqlite.DeleteUnreadAnswerParams{
+		RunID: st.RunID, Seq: st.Seq, ClientCallID: clientCallID,
+	})
+	if err != nil {
+		return fmt.Errorf("drop the unread answer of call %q for %s: %w", clientCallID, stepName(st.RunID, st.Seq), err)
+	}
+	return nil
+}
+
+// UnreadSteps returns the steps of the run whose recorded outcome a call of the pass got
+// (KeepUnreadAnswer), in seq order.
+func (r reader) UnreadSteps(ctx context.Context, runID uuid.UUID, passID string) ([]Step, error) {
+	rows, err := r.q.ListUnreadSteps(ctx, enginesqlite.ListUnreadStepsParams{RunID: runID, PassID: &passID})
+	if err != nil {
+		return nil, fmt.Errorf("list the unread answers of pass %q in run %s: %w", passID, runID, err)
+	}
+	return stepsFromRows(rows)
+}
+
+// WithdrawCall records that the call of the executor is withdrawn. It changes nothing for an
+// executor that the journal does not have.
+func (t *Tx) WithdrawCall(ctx context.Context, executorID, clientCallID string) error {
+	err := t.q.InsertWithdrawnCall(ctx, enginesqlite.InsertWithdrawnCallParams{ExecutorID: executorID, ClientCallID: clientCallID})
+	if err != nil {
+		return fmt.Errorf("withdraw call %q of executor %q: %w", clientCallID, executorID, err)
+	}
+	return nil
+}
+
+// Withdrawn reports whether the call of the executor is withdrawn (WithdrawCall).
+func (r reader) Withdrawn(ctx context.Context, executorID, clientCallID string) (bool, error) {
+	n, err := r.q.CountWithdrawnCall(ctx, enginesqlite.CountWithdrawnCallParams{ExecutorID: executorID, ClientCallID: clientCallID})
+	if err != nil {
+		return false, fmt.Errorf("look up the withdrawal of call %q of executor %q: %w", clientCallID, executorID, err)
+	}
+	return n > 0, nil
 }
 
 // DeniedStep returns the run's step for which the call with this id was denied.
@@ -605,6 +672,26 @@ func (r reader) DeniedStep(ctx context.Context, runID uuid.UUID, clientCallID st
 		return Step{}, rowErr(err, fmt.Sprintf("step of run %s that denied call %q", runID, clientCallID))
 	}
 	return r.Step(ctx, runID, call.Seq)
+}
+
+// DeniedCall returns the pass of the call with this id, and the seq of the run's step for which
+// it was denied.
+func (r reader) DeniedCall(ctx context.Context, runID uuid.UUID, clientCallID string) (passID string, seq int64, err error) {
+	call, err := r.q.GetDeniedCall(ctx, enginesqlite.GetDeniedCallParams{RunID: runID, ClientCallID: clientCallID})
+	if err != nil {
+		return "", 0, rowErr(err, fmt.Sprintf("denied call %q of run %s", clientCallID, runID))
+	}
+	return call.PassID, call.Seq, nil
+}
+
+// DropDeniedCall takes back DenyCall for a call that got the outcome of the step after all, or
+// the step itself. It changes nothing for a call that was not denied.
+func (t *Tx) DropDeniedCall(ctx context.Context, runID uuid.UUID, clientCallID string) error {
+	err := t.q.DeleteDeniedCall(ctx, enginesqlite.DeleteDeniedCallParams{RunID: runID, ClientCallID: clientCallID})
+	if err != nil {
+		return fmt.Errorf("drop the denial of call %q of run %s: %w", clientCallID, runID, err)
+	}
+	return nil
 }
 
 // RunningExecutors returns the executors that have a running write step.

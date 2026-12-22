@@ -19,7 +19,8 @@
 // gone for the supervisor. The steps of an agent that lives, or whose executor may still attach
 // again, are not touched: two agents that work in one run at the same time both run their
 // calls. The server sees a death a little late, so a write that another live agent made too
-// waits for that agent a moment (leaveWait) before it runs.
+// waits for that agent a moment (leaveWait) before it runs. Two passes of an SDK program do not
+// live at the same time: one SDK executor holds a run (holdsRun).
 //
 // A write runs at most once without a decision of a user. A write that ran when its
 // executor died may have reached the upstream, so nobody gets Execute for it again, and
@@ -60,8 +61,11 @@ var (
 	ErrOtherProject = errors.New("the run of this process is in another project")
 	// ErrNotAttached reports a call by an executor that holds no attachment.
 	ErrNotAttached = errors.New("the executor holds no attachment")
-	// ErrAttached reports a withdrawal by an executor that still holds its attachment.
-	ErrAttached = errors.New("the executor holds an attachment")
+	// ErrWithdrawn reports the begin of a call that its executor withdrew before (Withdraw).
+	ErrWithdrawn = errors.New("the caller withdrew this call")
+	// ErrAnswerUnread reports a write while another session of its agent has the recorded result
+	// of an equal one, and did not say yet whether the agent got it. The begin can go again.
+	ErrAnswerUnread = errors.New("another session of this agent has the recorded result of an equal call on its way")
 	// ErrCallIDReused reports a client call id that another call of the run has.
 	ErrCallIDReused = errors.New("another call of the run has this client call id")
 	// ErrNotHeld reports a result from a caller that does not hold the step, or for a
@@ -254,6 +258,37 @@ func (e leavingError) Error() string {
 	return fmt.Sprintf("executors %q have the same call and hold an attachment", e.executorIDs)
 }
 
+// unreadWait is how long a write waits until another session of its agent says whether the agent
+// got the recorded result of an equal call. The session says so right after it wrote the result.
+const unreadWait = time.Second
+
+// unreadError reports that the write would run beside an equal call of another session of the
+// pass, which got a recorded result that its agent may not have.
+type unreadError struct{ executorID string }
+
+func (e unreadError) Error() string {
+	return fmt.Sprintf("executor %q did not say whether the agent got its answer", e.executorID)
+}
+
+// awaitRead waits a moment for that word. It returns true when the session is gone and said
+// nothing for leaveWait: then its agent counts as one that did not get the result. A live
+// session that says nothing until the time is over gives ErrAnswerUnread.
+func awaitRead(ctx context.Context, engine *supervisor.Supervisor, unread unreadError, since time.Time) (lost bool, err error) {
+	waited := time.Since(since)
+	switch gone := engine.Liveness(unread.executorID) == supervisor.LivenessGone; {
+	case gone && waited >= leaveWait:
+		return true, nil
+	case waited >= unreadWait:
+		return false, fmt.Errorf("executor %q: %w", unread.executorID, ErrAnswerUnread)
+	}
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-time.After(20 * time.Millisecond):
+		return false, nil
+	}
+}
+
 func begin(
 	ctx context.Context, engine *supervisor.Supervisor, c *Call,
 	findRun func(context.Context, *journal.Tx, *newCall) (journal.Run, error),
@@ -267,6 +302,9 @@ func begin(
 	var leaving leavingError
 	var until time.Time
 	waited := false
+	var unread unreadError
+	var unreadSince time.Time
+	lost := false
 	for {
 		// Not in the transaction, which the marking of a dead executor's steps waits for.
 		if _, err := engine.AwaitLiveness(ctx, undecided.executorID); err != nil {
@@ -278,10 +316,18 @@ func begin(
 			// In the transaction: if the attachment ends from here on, the marking finds
 			// the step that this transaction writes.
 			if engine.Liveness(c.ExecutorID) != supervisor.LivenessLive {
-				return fmt.Errorf("executor %q: %w", c.ExecutorID, ErrNotAttached)
+				return notAttached(ctx, tx, c.ExecutorID)
+			}
+			if withdrawn, err := tx.Withdrawn(ctx, c.ExecutorID, c.ClientCallID); err != nil {
+				return err
+			} else if withdrawn {
+				return fmt.Errorf("call %q: %w", c.ClientCallID, ErrWithdrawn)
 			}
 			run, err := findRun(ctx, tx, prepared)
 			if err != nil {
+				return err
+			}
+			if err := holdsRun(ctx, tx, run.ID, c.ExecutorID); err != nil {
 				return err
 			}
 			if ended(&run) {
@@ -299,8 +345,14 @@ func begin(
 			if err != nil {
 				return err
 			}
-			answer, err = newBeginning(tx, engine, &run, keyed, waited).answer(ctx)
-			return err
+			b := newBeginning(tx, engine, &run, keyed, waited)
+			b.lost = lost
+			answer, err = b.answer(ctx)
+			// A begin that comes again, maybe late, tells nothing new about what the agent has.
+			if err != nil || b.again || answer.Action != ActionReplay || !b.tellsRead(&answer.Step) {
+				return err
+			}
+			return tx.KeepUnreadAnswer(ctx, &answer.Step, c.ClientCallID)
 		})
 		if errors.As(err, &undecided) {
 			continue
@@ -316,6 +368,15 @@ func begin(
 			waited = !detached
 			continue
 		}
+		if errors.As(err, &unread) {
+			if unreadSince.IsZero() {
+				unreadSince = time.Now()
+			}
+			if lost, err = awaitRead(ctx, engine, unread, unreadSince); err != nil {
+				return Answer{}, err
+			}
+			continue
+		}
 		if err != nil {
 			return Answer{}, err
 		}
@@ -328,7 +389,8 @@ func begin(
 }
 
 // value returns the value that the caller needs: the arguments to send, or the recorded
-// result. It reads a large one after the transaction.
+// result. It reads a large one after the transaction. input is the arguments of the call when
+// the caller sent them, else nil.
 func value(
 	ctx context.Context, engine *supervisor.Supervisor, a *Answer, input *journal.PreparedPayload,
 ) (json.RawMessage, error) {
@@ -344,10 +406,10 @@ func value(
 	case ActionWait, ActionDeny:
 		return nil, nil
 	}
-	switch ref.SHA256 {
-	case "":
+	switch {
+	case ref.SHA256 == "":
 		return ref.Value, nil
-	case input.SHA256():
+	case input != nil && ref.SHA256 == input.SHA256():
 		return input.Value(), nil
 	}
 	reads, err := engine.Journal(ctx)
