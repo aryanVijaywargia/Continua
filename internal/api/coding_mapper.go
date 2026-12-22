@@ -79,6 +79,23 @@ func (s *Server) codingSession(session *coding.Session) CodingSession {
 			SessionId: from.SessionID, Title: present(from.Title), InheritedSteps: int(from.InheritedSteps),
 		}
 	}
+	if session.Found != nil {
+		mapped.Found = &CodingFound{Total: session.Found.Total, Best: codingMatch(&session.Found.Best)}
+	}
+	return mapped
+}
+
+func codingMatch(match *coding.Match) CodingMatch {
+	mapped := CodingMatch{
+		In: CodingMatchIn(match.Role), Name: present(match.Name), RequestNumber: present(int(match.Request)),
+		Before: match.Before, Text: match.Text, After: match.After,
+	}
+	if match.Step != nil {
+		mapped.Step = codingStepRef(match.Step)
+	}
+	if match.Kind == agentlog.Answer && match.Role == agentlog.Output {
+		mapped.In = Answer
+	}
 	return mapped
 }
 

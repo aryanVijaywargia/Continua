@@ -1,9 +1,9 @@
-import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingRequest, CodingSession } from '../../../api/coding';
 import { formatDuration } from '../../../utils/format';
 import { FactLine } from '../parts';
 import { plural, sessionPath } from '../words';
+import { useKeptInView } from './useKeptInView';
 
 /** The requests of a session. The copies from an earlier session stay folded until asked for. */
 export function RequestList({
@@ -22,17 +22,7 @@ export function RequestList({
   showInherited: boolean;
 }) {
   const shown = requests.filter((request) => showInherited || !request.inherited);
-  const selectedRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    // Not scrollIntoView, which also moves the page.
-    const selected = selectedRef.current;
-    const list = selected?.offsetParent;
-    if (!selected || !list) return;
-    const top = selected.offsetTop;
-    const bottom = top + selected.offsetHeight;
-    if (top < list.scrollTop) list.scrollTop = top;
-    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
-  }, [selectedId]);
+  const selectedRef = useKeptInView<HTMLButtonElement>(selectedId);
   return (
     <nav aria-label="Requests">
       {continuedFrom?.inherited_steps === 0 ? (

@@ -30,6 +30,8 @@ export const LIST_POLL_MS = 15_000;
 const SESSION_PAGE_SIZE = 50;
 const STEP_PAGE_SIZE = 200;
 const FINDING_CASES = 200;
+/** The most that the contract allows. */
+const MAX_MATCHES = 200;
 /** Every query of the section starts with this key, so one call can refresh them all. */
 const CODING_KEY = ['coding'] as const;
 
@@ -55,15 +57,16 @@ export function useCodingSessions(query: CodingSessionsQuery, sessionsRead?: num
   }, [client, sessionsRead]);
   return useInfiniteQuery({
     queryKey: [...CODING_KEY, 'sessions', query],
-    queryFn: ({ pageParam }) =>
-      api.listSessions({ ...query, offset: pageParam, limit: SESSION_PAGE_SIZE }),
+    queryFn: ({ pageParam, signal }) =>
+      api.listSessions({ ...query, offset: pageParam, limit: SESSION_PAGE_SIZE }, signal),
     initialPageParam: 0,
     getNextPageParam: (page, pages) => {
       const loaded = pages.reduce((total, { sessions }) => total + sessions.length, 0);
       return page.sessions.length > 0 && loaded < page.total ? loaded : undefined;
     },
     placeholderData: keepPreviousData,
-    refetchInterval: LIST_POLL_MS,
+    // A search reads all stored text, so it is not repeated on its own.
+    refetchInterval: query.q ? false : LIST_POLL_MS,
   });
 }
 
@@ -82,6 +85,22 @@ export function useCodingSession(id: string) {
     queryKey: [...CODING_KEY, 'session', id],
     queryFn: () => api.getSession(id),
     refetchInterval: ({ state }) => (state.data?.session.live ? LIVE_POLL_MS : LIST_POLL_MS),
+  });
+}
+
+/** The places of a text in a session. They are read again when `state` of the session changes. */
+export function useCodingMatches(sessionId: string, q: string, state: string) {
+  const api = useCodingApi();
+  const client = useQueryClient();
+  const shownState = useRef(state);
+  useEffect(() => {
+    if (shownState.current === state) return;
+    shownState.current = state;
+    void client.invalidateQueries({ queryKey: [...CODING_KEY, 'matches', sessionId] });
+  }, [client, sessionId, state]);
+  return useQuery({
+    queryKey: [...CODING_KEY, 'matches', sessionId, q],
+    queryFn: ({ signal }) => api.listMatches(sessionId, { q, limit: MAX_MATCHES }, signal),
   });
 }
 

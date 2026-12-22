@@ -28,6 +28,8 @@ export type CodingFindingDetail = Schemas['CodingFindingDetail'];
 export type CodingFindingKind = Schemas['CodingFindingKind'];
 export type CodingFindingList = Schemas['CodingFindingList'];
 export type CodingHealth = Schemas['CodingHealth'];
+export type CodingMatch = Schemas['CodingMatch'];
+export type CodingMatchList = Schemas['CodingMatchList'];
 export type CodingProblem = Schemas['CodingProblem'];
 export type CodingProblemKind = Schemas['CodingProblemKind'];
 export type CodingRequest = Schemas['CodingRequest'];
@@ -74,9 +76,15 @@ export interface CodingApi {
   giveConsent(body: CodingConsentRequest): Promise<CodingStatus>;
   updateSettings(body: CodingSettingsUpdate): Promise<CodingStatus>;
   deleteData(): Promise<void>;
-  listSessions(query: CodingSessionsQuery): Promise<CodingSessionList>;
+  /** A search reads all stored text, so the page aborts one that it no longer needs. */
+  listSessions(query: CodingSessionsQuery, signal?: AbortSignal): Promise<CodingSessionList>;
   getSession(id: string): Promise<CodingSessionDetail>;
   deleteSession(id: string): Promise<void>;
+  listMatches(
+    sessionId: string,
+    query: { q: string; limit?: number },
+    signal?: AbortSignal
+  ): Promise<CodingMatchList>;
   listSteps(sessionId: string, query: CodingStepsQuery): Promise<CodingStepList>;
   getStepText(id: string): Promise<CodingStepText>;
   getRequestText(id: string): Promise<CodingText>;
@@ -92,12 +100,12 @@ export interface CodingApi {
   getHealth(): Promise<CodingHealth>;
 }
 
-const get = <T>(path: string, query: object = {}) => {
+const get = <T>(path: string, query: object = {}, signal?: AbortSignal) => {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
     if (value !== undefined) search.set(name, String(value));
   }
-  return fetchAPI<T>(`/api/coding/${path}${search.size > 0 ? `?${search}` : ''}`);
+  return fetchAPI<T>(`/api/coding/${path}${search.size > 0 ? `?${search}` : ''}`, { signal });
 };
 
 const send = <T>(method: 'POST' | 'PUT', path: string, body: object) =>
@@ -115,9 +123,10 @@ export const codingServerApi: CodingApi = {
   giveConsent: (body) => send('POST', 'consent', body),
   updateSettings: (body) => send('PUT', 'settings', body),
   deleteData: () => remove('data'),
-  listSessions: (query) => get('sessions', query),
+  listSessions: (query, signal) => get('sessions', query, signal),
   getSession: (session) => get(`sessions/${id(session)}`),
   deleteSession: (session) => remove(`sessions/${id(session)}`),
+  listMatches: (session, query, signal) => get(`sessions/${id(session)}/matches`, query, signal),
   listSteps: (session, query) => get(`sessions/${id(session)}/steps`, query),
   getStepText: (step) => get(`steps/${id(step)}/text`),
   getRequestText: (request) => get(`requests/${id(request)}/text`),

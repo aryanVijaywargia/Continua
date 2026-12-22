@@ -18,6 +18,9 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { useCodingRequestText, useCodingSession, useDeleteCodingSession } from '../queries';
 import { LiveMark } from '../SessionsTable';
 import { AGENT_NAMES, plural, uncheckedText, UNTITLED_SESSION } from '../words';
+import { SearchBox } from '../SearchBox';
+import { findPlace, FoundText } from './FoundText';
+import { MatchList } from './MatchList';
 import { ProblemList } from './ProblemList';
 import { RequestList } from './RequestList';
 import { isSameStep, readSessionView, type SessionView } from './selection';
@@ -62,21 +65,28 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
   const [showInherited, setShowInherited] = useState(false);
   const [allOrphans, setAllOrphans] = useState(false);
   const view = readSessionView(detail, search);
+  const q = search.get('q')?.trim() ?? '';
   const { request, step } = view;
 
-  const openRequest = (number: number) => setSearch({ request: String(number) });
+  /** Opens a place of the session and keeps the search. */
+  const openPlace = useCallback(
+    (place: Record<string, string>, replace = false) =>
+      setSearch({ ...place, ...(q ? { q } : {}) }, { replace }),
+    [q, setSearch]
+  );
+  const openRequest = (number: number) => openPlace({ request: String(number) });
   const openStep = useCallback(
     (ref: Pick<CodingStepRef, 'seq' | 'subagent_id'>, replace = false) =>
-      setSearch(
+      openPlace(
         { step: String(ref.seq), ...(ref.subagent_id ? { subagent: ref.subagent_id } : {}) },
-        { replace }
+        replace
       ),
-    [setSearch]
+    [openPlace]
   );
   const requestNumber = request?.number;
   const closeStep = useCallback(
-    () => setSearch(requestNumber ? { request: String(requestNumber) } : {}, { replace: true }),
-    [requestNumber, setSearch]
+    () => openPlace(requestNumber ? { request: String(requestNumber) } : {}, true),
+    [openPlace, requestNumber]
   );
   const problemIndex = problems.findIndex((problem) => isSameStep(problem.step, step));
   const moveProblem = useCallback(
@@ -132,6 +142,7 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
   const inspector = step ? (
     <StepInspector
       onClose={closeStep}
+      found={q}
       problems={{
         current: problemIndex === -1 ? undefined : problemIndex + 1,
         total: detail.problem_total,
@@ -140,6 +151,38 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
       requestId={request?.id}
       selection={step}
       session={session}
+    />
+  ) : null;
+  const find = useCallback(
+    (text: string) =>
+      setSearch(
+        (current) => {
+          const next = new URLSearchParams(current);
+          if (text) next.set('q', text);
+          else next.delete('q');
+          return next;
+        },
+        { replace: true }
+      ),
+    [setSearch]
+  );
+  const searchBox = (
+    <SearchBox
+      label="Search in this session"
+      placeholder="Search in this session"
+      value={q}
+      onChange={find}
+      widthClass="w-full"
+    />
+  );
+  const matchList = q ? (
+    <MatchList
+      q={q}
+      session={session}
+      view={view}
+      onSelect={(match) =>
+        match.step ? openStep(match.step) : openRequest(match.request_number ?? 1)
+      }
     />
   ) : null;
   const selectStep = (selected: CodingStep) => openStep(selected);
@@ -167,18 +210,27 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
         {isWide ? (
           <div className="border-r border-line">
             <div className="sticky top-0 max-h-screen overflow-y-auto">
-              <RequestList
-                continuedFrom={session.continued_from}
-                requests={requests}
-                selectedId={request?.id}
-                showInherited={showInherited || Boolean(request?.inherited)}
-                onSelect={openRequest}
-                onToggleInherited={() => setShowInherited((shown) => !shown)}
-              />
+              <div className="border-b border-line p-2">{searchBox}</div>
+              {matchList ?? (
+                <RequestList
+                  continuedFrom={session.continued_from}
+                  requests={requests}
+                  selectedId={request?.id}
+                  showInherited={showInherited || Boolean(request?.inherited)}
+                  onSelect={openRequest}
+                  onToggleInherited={() => setShowInherited((shown) => !shown)}
+                />
+              )}
             </div>
           </div>
         ) : (
           <div className="border-b border-line">
+            <div className="border-b border-line p-2">{searchBox}</div>
+            {matchList ? (
+              <div className="relative max-h-[40vh] overflow-y-auto border-b border-line">
+                {matchList}
+              </div>
+            ) : null}
             <RequestSelect requests={requests} selected={request} onSelect={openRequest} />
             {problems.length > 0 ? (
               <details>
@@ -194,6 +246,7 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
           {request ? (
             <RequestSteps
               detail={detail}
+              found={q}
               request={request}
               showAll={showAll}
               view={view}
@@ -371,9 +424,12 @@ function RequestSteps({
   onToggleAll,
   request,
   showAll,
+  found,
   view,
 }: {
   detail: CodingSessionDetail;
+  /** The text that the person searches for, or ''. */
+  found: string;
   onSelect: (step: CodingStep) => void;
   onToggleAll: () => void;
   request: CodingRequest;
@@ -382,6 +438,11 @@ function RequestSteps({
 }) {
   const fullPrompt = useCodingRequestText(request.id, Boolean(request.prompt_cut));
   const prompt = fullPrompt.data?.text ?? request.prompt;
+  const place = prompt ? findPlace(prompt, found) : null;
+  // An open step has its own place in view.
+  const scrollTo = (mark: HTMLElement) => {
+    if (!view.step) mark.scrollIntoView({ block: 'center' });
+  };
   const isCut = Boolean(
     request.prompt_cut && !fullPrompt.isPending && (!fullPrompt.data?.text || fullPrompt.data.cut)
   );
@@ -390,7 +451,7 @@ function RequestSteps({
       <div className="border-b border-line px-5 py-4">
         {prompt ? (
           <p className="m-0 max-w-[72ch] whitespace-pre-wrap text-[15px] leading-[23px] text-fg">
-            {prompt}
+            {place ? <FoundText place={place} scrollTo={scrollTo} text={prompt} /> : prompt}
           </p>
         ) : null}
         {isCut ? (

@@ -282,6 +282,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.sameFirstMessageStmt, err = db.PrepareContext(ctx, sameFirstMessage); err != nil {
 		return nil, fmt.Errorf("error preparing query SameFirstMessage: %w", err)
 	}
+	if q.searchSessionStmt, err = db.PrepareContext(ctx, searchSession); err != nil {
+		return nil, fmt.Errorf("error preparing query SearchSession: %w", err)
+	}
+	if q.searchSessionsStmt, err = db.PrepareContext(ctx, searchSessions); err != nil {
+		return nil, fmt.Errorf("error preparing query SearchSessions: %w", err)
+	}
 	if q.setDecisionStmt, err = db.PrepareContext(ctx, setDecision); err != nil {
 		return nil, fmt.Errorf("error preparing query SetDecision: %w", err)
 	}
@@ -795,6 +801,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing sameFirstMessageStmt: %w", cerr)
 		}
 	}
+	if q.searchSessionStmt != nil {
+		if cerr := q.searchSessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing searchSessionStmt: %w", cerr)
+		}
+	}
+	if q.searchSessionsStmt != nil {
+		if cerr := q.searchSessionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing searchSessionsStmt: %w", cerr)
+		}
+	}
 	if q.setDecisionStmt != nil {
 		if cerr := q.setDecisionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setDecisionStmt: %w", cerr)
@@ -1050,6 +1066,8 @@ type Queries struct {
 	requestExistsStmt            *sql.Stmt
 	requestTotalsStmt            *sql.Stmt
 	sameFirstMessageStmt         *sql.Stmt
+	searchSessionStmt            *sql.Stmt
+	searchSessionsStmt           *sql.Stmt
 	setDecisionStmt              *sql.Stmt
 	setFollowedStmt              *sql.Stmt
 	setFollowsStmt               *sql.Stmt
@@ -1168,6 +1186,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		requestExistsStmt:            q.requestExistsStmt,
 		requestTotalsStmt:            q.requestTotalsStmt,
 		sameFirstMessageStmt:         q.sameFirstMessageStmt,
+		searchSessionStmt:            q.searchSessionStmt,
+		searchSessionsStmt:           q.searchSessionsStmt,
 		setDecisionStmt:              q.setDecisionStmt,
 		setFollowedStmt:              q.setFollowedStmt,
 		setFollowsStmt:               q.setFollowsStmt,
