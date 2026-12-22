@@ -7,7 +7,7 @@ import {
   Route,
   RouterProvider,
 } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodingApi, CodingFindingKind } from '../../api/coding';
 import { ThemeProvider } from '../../hooks/ThemeProvider';
 import { CodingApiContext } from './CodingApiContext';
@@ -32,6 +32,10 @@ function keepView({
   sessionStorage.setItem('continua_coding_scope', JSON.stringify({ period: 'all', ...scope }));
 }
 beforeEach(() => keepView());
+
+/** The made-up sessions are some hours old, so how many a day has depends on the hour. */
+const setClockToNoon = () => vi.setSystemTime(new Date().setHours(12, 0, 0, 0));
+afterEach(() => vi.useRealTimers());
 
 function open(path: string, api: CodingApi = createSampleApi()) {
   const router = createMemoryRouter(
@@ -141,6 +145,7 @@ describe('Home', () => {
   });
 
   it('counts the chosen time and compares it with the time before', async () => {
+    setClockToNoon();
     keepView({ advanced: false, period: '7d' });
     const { user } = open('/agents');
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
@@ -288,6 +293,7 @@ describe('Home', () => {
 
 describe('the chosen projects, agent and time', () => {
   it('never shows the numbers of one time under the name of another', async () => {
+    setClockToNoon();
     const api = createSampleApi();
     const { user } = open('/agents', api);
     expect(await screen.findByText(/your agents worked in 44 sessions/)).toBeInTheDocument();
@@ -319,6 +325,7 @@ describe('the chosen projects, agent and time', () => {
   });
 
   it('starts with everything when the browser holds something that it does not know', async () => {
+    setClockToNoon();
     sessionStorage.setItem(
       'continua_coding_scope',
       JSON.stringify({ projects: 'harbor-api', period: 'century', agent: 'toString' })

@@ -54,17 +54,30 @@ func NewService(path string, histories ...agentlog.History) *Service {
 	return &Service{path: path, histories: histories, round: roundEvery}
 }
 
-// Start opens the file when the user gave the consent earlier, and goes on reading. A file that cannot open does
-// not stop the server: the section shows Err.
+// Open opens the file when the user gave the consent earlier, and brings it up to date, which can take
+// minutes. A file that cannot open does not stop the server: the section shows Err.
+func (s *Service) Open(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.openExisting(ctx)
+}
+
+// Start goes on reading, and opens the file first when Open did not.
 func (s *Service) Start(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.started = true
+	if s.db == nil && s.openErr == nil {
+		s.openExisting(ctx)
+	}
+	s.read(ctx, nil)
+}
+
+func (s *Service) openExisting(ctx context.Context) {
 	if _, err := os.Stat(s.path); errors.Is(err, fs.ErrNotExist) {
 		return
 	}
 	s.open(ctx)
-	s.read(ctx, nil)
 }
 
 func (s *Service) open(ctx context.Context) {

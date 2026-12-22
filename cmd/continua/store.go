@@ -9,6 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	codingschema "github.com/continua-ai/continua/db/schema/coding"
+	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/pg"
@@ -34,6 +36,24 @@ func openStore(ctx context.Context, cfg *config.Config) (s store.Store, closeSto
 		return nil, nil, fmt.Errorf("open the database: %w", err)
 	}
 	return pg.New(pool), func() error { pool.Close(); return nil }, nil
+}
+
+// codingFile is what the file of the coding agents section holds.
+var codingFile = sqlite.Component{Name: coding.SchemaComponent, Migrations: codingschema.Migrations}
+
+// announceMigration prints a line when an earlier version wrote the SQLite file at path. Opening the
+// file changes it to this version, and nothing else shows meanwhile.
+func announceMigration(ctx context.Context, out io.Writer, path string, component sqlite.Component) {
+	// What cannot be read here fails again when the file opens, with its reason.
+	if old, err := sqlite.NeedsMigration(ctx, path, component); err != nil || !old {
+		return
+	}
+	size, wal, err := sqlite.Sizes(path)
+	if err != nil {
+		return
+	}
+	fmt.Fprintf(out, "Changing %s (%s) to the format of this version. It happens once, and takes some minutes when the "+
+		"file is large. You can stop it: the file then stays as it was, and the next start begins again.\n", path, byteSize(size+wal))
 }
 
 // openReadOnlyStore opens the platform store that cfg picks for reads only, and applies
