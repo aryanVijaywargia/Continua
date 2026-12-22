@@ -3,6 +3,7 @@ package ingest_test
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -128,9 +129,8 @@ func TestIngest_TraceTotalsAreCurrentWhenIngestReturns(t *testing.T) {
 	assert.Equal(t, steps[len(steps)-1].want, readTraceTotals(t, s, projectID, traceID), "a resent batch key changes nothing")
 }
 
-// One span's cost fits spans.total_cost, a NUMERIC(12,6), but the sum of a trace's spans
-// need not. The rollup runs in the ingest transaction, so an overflow there would fail
-// the whole batch.
+// One span costs $999,999.999999 at most, but the sum of a trace's spans can be more. The
+// rollup runs in the ingest transaction, so an overflow there would fail the whole batch.
 func TestIngest_TraceCostSumCanPassOneSpansLimit(t *testing.T) {
 	s := testutil.NewStore(t)
 	ctx := context.Background()
@@ -150,6 +150,32 @@ func TestIngest_TraceCostSumCanPassOneSpansLimit(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, 2*cost, readTraceTotals(t, s, projectID, traceID).Cost)
+}
+
+// A trace and a span keep a cost below $0.0000005, which NUMERIC(12,6) stored as 0 (#373).
+func TestIngest_KeepsSmallCosts(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	projectID := testutil.CreateProject(t, s).ID
+	cost := 0.0000004
+	spans := func(traceID string, n int) (spans []ingest.SpanInput) {
+		for i := range n {
+			spans = append(spans, ingest.SpanInput{
+				TraceID: traceID, SpanID: strconv.Itoa(i), Name: "embed", StartTime: time.Now().UTC(), TotalCost: &cost,
+			})
+		}
+		return spans
+	}
+
+	_, err := newTestService(s).Ingest(ctx, projectID, &ingest.IngestRequest{
+		BatchKey: uuid.NewString(),
+		Traces:   []ingest.TraceInput{{TraceID: "one"}, {TraceID: "many"}},
+		Spans:    append(spans("one", 1), spans("many", 500)...),
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, 0.0000004, readTraceTotals(t, s, projectID, "one").Cost)
+	assert.Equal(t, 0.0002, readTraceTotals(t, s, projectID, "many").Cost)
 }
 
 // An event changes no trace total, so a batch of only events does not rewrite the

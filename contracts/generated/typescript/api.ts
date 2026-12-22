@@ -1620,9 +1620,7 @@ export interface paths {
          *     error_rate uses the status of the row itself: a completed trace with a failed span
          *     is not a failed trace.
          *
-         *     Costs are rounded to 10 decimals, average durations to 3 and error rates to 4. The
-         *     stored cost of a trace is already rounded to 6 decimals, so for very small costs
-         *     the sum over traces can differ from the sum over their spans.
+         *     Costs are rounded to 10 decimals, average durations to 3 and error rates to 4.
          *
          */
         post: operations["queryAnalytics"];

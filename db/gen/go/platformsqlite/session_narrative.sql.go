@@ -29,8 +29,8 @@ SELECT
     -- SUM fails on an integer overflow, so they are a TOTAL, a REAL: exact up to 2^53.
     CAST(min(TOTAL(t.total_tokens_in), 9223372036854775807) AS INTEGER) AS total_tokens_in,
     CAST(min(TOTAL(t.total_tokens_out), 9223372036854775807) AS INTEGER) AS total_tokens_out,
-    -- Rounded to the 6 decimals of Postgres NUMERIC(12,6), without the REAL sum's drift.
-    round(COALESCE(SUM(t.total_cost), 0), 6) AS total_cost_usd,
+    -- Rounded as a trace's total is (rollups.sql), without the REAL sum's drift.
+    round(COALESCE(SUM(t.total_cost), 0), 10) AS total_cost_usd,
     CAST(COALESCE(
         MIN(COALESCE(t.start_time, t.server_received_at)),
         -62135596800000000

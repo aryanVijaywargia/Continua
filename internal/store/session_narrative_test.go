@@ -95,7 +95,7 @@ func TestBuildSessionNarrative_SummaryCostCanPassOneMillionDollars(t *testing.T)
 	base := time.Date(2099, 3, 20, 9, 0, 0, 0, time.UTC)
 
 	// A trace total has no upper bound, so one trace or the session sum can pass $1M.
-	// A span's cost is below $1M on Postgres (numeric(12,6)), so the big trace has two.
+	// Ingest takes a span's cost below $1M only, so the big trace has two.
 	big := createNarrativeTrace(t, s, projectID, session.ID, "trace-big", "Big", "ok", base, testutil.Ptr(base.Add(time.Minute)), nil)
 	createUsageSpan(t, s, projectID, big.ID, "usage-1", base, 0, 0, 600_000.25)
 	createUsageSpan(t, s, projectID, big.ID, "usage-2", base, 0, 0, 600_000.25)

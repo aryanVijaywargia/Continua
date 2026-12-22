@@ -88,7 +88,8 @@ func (s *Store) CountSessions(ctx context.Context, scope store.Scope) (int64, er
 
 // UpsertSessionContext resolves a session by (project_id, external_id) and materializes
 // the supplied context with first-non-empty-wins semantics: stored non-empty values are
-// never replaced, missing fields are filled, and metadata merges additively.
+// never replaced, missing fields are filled, and metadata merges additively. A context
+// that changes nothing leaves the row, updated_at included, as it is.
 func (t *Tx) UpsertSessionContext(
 	ctx context.Context,
 	projectID uuid.UUID,
@@ -100,6 +101,16 @@ func (t *Tx) UpsertSessionContext(
 		return store.Session{}, fmt.Errorf("encode session metadata: %w", err)
 	}
 
+	session, err := t.q.GetSessionWithContext(ctx, platform.GetSessionWithContextParams{
+		ProjectID:   projectID,
+		ExternalID:  externalID,
+		NewName:     params.Name,
+		NewUserID:   params.UserID,
+		NewMetadata: encoded,
+	})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return sessionOrErr(session, err)
+	}
 	return sessionOrErr(t.q.UpsertSessionContext(ctx, platform.UpsertSessionContextParams{
 		ProjectID:  projectID,
 		ExternalID: externalID,

@@ -220,19 +220,9 @@ func applyMigrations(databaseURL, migrationsDir, migrationsTable string) error {
 	return nil
 }
 
+// dropDatabase drops the database with the connections that are still open to it.
 func dropDatabase(ctx context.Context, adminPool *pgxpool.Pool, databaseName string) error {
-	if _, err := adminPool.Exec(ctx, `
-		SELECT pg_terminate_backend(pid)
-		FROM pg_stat_activity
-		WHERE datname = $1
-		  AND pid <> pg_backend_pid()
-		  AND usename = current_user
-		  AND backend_type = 'client backend'
-	`, databaseName); err != nil {
-		return fmt.Errorf("terminate active connections: %w", err)
-	}
-
-	if _, err := adminPool.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s", quoteIdentifier(databaseName))); err != nil {
+	if _, err := adminPool.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", quoteIdentifier(databaseName))); err != nil {
 		return fmt.Errorf("drop database: %w", err)
 	}
 	return nil
