@@ -136,28 +136,55 @@ func (s *Session) Times(kind FactKind) int {
 	}
 }
 
+// OnlyInherited reports whether every step of the session is a copy that counts in another one.
+func (s *Session) OnlyInherited() bool { return s.Steps == 0 && s.row.InheritedSteps > 0 }
+
 // Limits is what the file cannot say.
 type Limits struct {
 	Settings
-	// Oldest and ReadUpTo are the times of the first and the last step, or zero.
-	Oldest, ReadUpTo time.Time
-	// SkippedLines is how many lines of the histories are not valid.
+	// ReadUpTo is the time of the newest step in the file, or zero.
+	ReadUpTo time.Time
+	// Oldest is the time of the first step of the sessions that the filter picks, or zero.
+	Oldest time.Time
+	// SkippedLines is how many lines of the histories of these sessions are not valid.
 	SkippedLines int64
 }
 
-// Limits reads what the file cannot say.
-func (db *DB) Limits(ctx context.Context) (*Limits, error) {
+// Limits reads what the file cannot say about the projects, agents and machines of a filter. The
+// period makes no difference.
+func (db *DB) Limits(ctx context.Context, filter *Filter) (*Limits, error) {
 	settings, err := db.Settings(ctx)
 	if err != nil {
 		return nil, err
 	}
-	row, err := db.q.ReadLimits(ctx)
+	all, err := db.allSessions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read how far the histories are read: %w", err)
+		return nil, err
 	}
-	limits := &Limits{Settings: settings, SkippedLines: row.SkippedLines}
-	if row.LastAt != 0 {
-		limits.Oldest, limits.ReadUpTo = timeOf(row.FirstAt), timeOf(row.LastAt)
+	ever := *filter
+	ever.From, ever.To = time.Time{}, time.Time{}
+	picked, err := db.pick(ctx, all, &ever)
+	if err != nil {
+		return nil, err
+	}
+	skipped, err := db.q.ListSkippedLines(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read which lines are not valid: %w", err)
+	}
+	limits := &Limits{Settings: settings}
+	for i := range all {
+		s := &all[i]
+		if s.LastActivity.After(limits.ReadUpTo) {
+			limits.ReadUpTo = s.LastActivity
+		}
+		if picked[s.row.ID] != nil && s.row.StartedAt != nil && (limits.Oldest.IsZero() || s.StartedAt.Before(limits.Oldest)) {
+			limits.Oldest = s.StartedAt
+		}
+	}
+	for _, row := range skipped {
+		if picked[row.Session] != nil {
+			limits.SkippedLines += row.Lines
+		}
 	}
 	return limits, nil
 }

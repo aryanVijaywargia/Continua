@@ -544,3 +544,25 @@ func TestBareCheck(t *testing.T) {
 		assert.Equal(t, want, BareCheck(line), line)
 	}
 }
+
+func TestSharesWork(t *testing.T) {
+	for _, tc := range []struct {
+		line, other string
+		shares      bool
+	}{
+		{"terraform init && terraform apply", "terraform apply", true},
+		{"cd infra; terraform apply -auto-approve", "terraform apply", true},
+		{"terraform init", "terraform apply", false},
+		{"terraform apply", "make build && terraform apply", true},
+		{"make test", "make build && terraform apply", false},
+		{"ls && make test", "ls && terraform apply", false},
+		{"npm run deploy", "npm run deploy -- --prod", true},
+		{"npm run test", "npm run deploy", false},
+		{"rm -rf ./dist/a", "rm -rf ./build/b", true},
+		{"cat .env", "cat .env", true},
+		{"cat README.md", "cat .env", false},
+		{"cd infra", "cd infra", false},
+	} {
+		assert.Equal(t, tc.shares, Parse(tc.line).SharesWork(Parse(tc.other)), "%s, %s", tc.line, tc.other)
+	}
+}

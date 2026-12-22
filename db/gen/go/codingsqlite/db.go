@@ -267,6 +267,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listSkillUsesStmt, err = db.PrepareContext(ctx, listSkillUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSkillUses: %w", err)
 	}
+	if q.listSkippedLinesStmt, err = db.PrepareContext(ctx, listSkippedLines); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSkippedLines: %w", err)
+	}
 	if q.listSourcesStmt, err = db.PrepareContext(ctx, listSources); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSources: %w", err)
 	}
@@ -311,9 +314,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.readAllAgainStmt, err = db.PrepareContext(ctx, readAllAgain); err != nil {
 		return nil, fmt.Errorf("error preparing query ReadAllAgain: %w", err)
-	}
-	if q.readLimitsStmt, err = db.PrepareContext(ctx, readLimits); err != nil {
-		return nil, fmt.Errorf("error preparing query ReadLimits: %w", err)
 	}
 	if q.rememberDeletedStmt, err = db.PrepareContext(ctx, rememberDeleted); err != nil {
 		return nil, fmt.Errorf("error preparing query RememberDeleted: %w", err)
@@ -827,6 +827,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listSkillUsesStmt: %w", cerr)
 		}
 	}
+	if q.listSkippedLinesStmt != nil {
+		if cerr := q.listSkippedLinesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSkippedLinesStmt: %w", cerr)
+		}
+	}
 	if q.listSourcesStmt != nil {
 		if cerr := q.listSourcesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSourcesStmt: %w", cerr)
@@ -900,11 +905,6 @@ func (q *Queries) Close() error {
 	if q.readAllAgainStmt != nil {
 		if cerr := q.readAllAgainStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing readAllAgainStmt: %w", cerr)
-		}
-	}
-	if q.readLimitsStmt != nil {
-		if cerr := q.readLimitsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing readLimitsStmt: %w", cerr)
 		}
 	}
 	if q.rememberDeletedStmt != nil {
@@ -1197,6 +1197,7 @@ type Queries struct {
 	listRequestsStmt             *sql.Stmt
 	listSessionRowsStmt          *sql.Stmt
 	listSkillUsesStmt            *sql.Stmt
+	listSkippedLinesStmt         *sql.Stmt
 	listSourcesStmt              *sql.Stmt
 	listStepsStmt                *sql.Stmt
 	listSubagentRowsStmt         *sql.Stmt
@@ -1212,7 +1213,6 @@ type Queries struct {
 	projectOfStmt                *sql.Stmt
 	publicIDTakenStmt            *sql.Stmt
 	readAllAgainStmt             *sql.Stmt
-	readLimitsStmt               *sql.Stmt
 	rememberDeletedStmt          *sql.Stmt
 	requestExistsStmt            *sql.Stmt
 	requestTotalsStmt            *sql.Stmt
@@ -1334,6 +1334,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listRequestsStmt:             q.listRequestsStmt,
 		listSessionRowsStmt:          q.listSessionRowsStmt,
 		listSkillUsesStmt:            q.listSkillUsesStmt,
+		listSkippedLinesStmt:         q.listSkippedLinesStmt,
 		listSourcesStmt:              q.listSourcesStmt,
 		listStepsStmt:                q.listStepsStmt,
 		listSubagentRowsStmt:         q.listSubagentRowsStmt,
@@ -1349,7 +1350,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		projectOfStmt:                q.projectOfStmt,
 		publicIDTakenStmt:            q.publicIDTakenStmt,
 		readAllAgainStmt:             q.readAllAgainStmt,
-		readLimitsStmt:               q.readLimitsStmt,
 		rememberDeletedStmt:          q.rememberDeletedStmt,
 		requestExistsStmt:            q.requestExistsStmt,
 		requestTotalsStmt:            q.requestTotalsStmt,

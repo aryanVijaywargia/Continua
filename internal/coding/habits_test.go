@@ -92,3 +92,32 @@ func TestHabits_AFindingSaysMore(t *testing.T) {
 	theFinding(t, db, FindingWorkedInstead)
 	assert.Empty(t, habitsOf(t, db, HabitFailing))
 }
+
+// What is left out of the answer about one project is not what is left out of another one.
+func TestLimits_OfAProject(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	mine, other := day(3, "x").sh("make a", "", agentlog.OK), newHistory("/home/dev/blog", time.Now().AddDate(0, 0, -200)).prompt("y").answer(1)
+	mine.SkippedLines, other.SkippedLines = 2, 5
+	storeAll(t, db, mine, other, day(1, "z"))
+	copied := *mine
+	store(t, db, mainFile("s9"), &copied.Batch)
+
+	all, err := db.allSessions(ctx)
+	require.NoError(t, err)
+	var shop string
+	for i := range all {
+		if s := &all[i]; s.ID == "s0" {
+			shop = s.Repository.ID
+		}
+		assert.Equal(t, all[i].ID == "s9", all[i].OnlyInherited(), all[i].ID)
+	}
+	limits, err := db.Limits(ctx, &Filter{Projects: []string{shop}, From: time.Now().AddDate(0, 0, -2)})
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), limits.SkippedLines)
+	assert.WithinDuration(t, time.Now().AddDate(0, 0, -3), limits.Oldest, 25*time.Hour)
+	limits, err = db.Limits(ctx, &Filter{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(9), limits.SkippedLines)
+	assert.WithinDuration(t, time.Now().AddDate(0, 0, -200), limits.Oldest, time.Hour)
+}
