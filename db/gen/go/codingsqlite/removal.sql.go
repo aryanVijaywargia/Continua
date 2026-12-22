@@ -67,6 +67,17 @@ func (q *Queries) ExpireTexts(ctx context.Context, before int64) (int64, error) 
 	return result.RowsAffected()
 }
 
+const getMainKeyOfFile = `-- name: GetMainKeyOfFile :one
+SELECT sessions.main_key FROM sources JOIN sessions ON sessions.id = sources.session WHERE sources.file_key = ?
+`
+
+func (q *Queries) GetMainKeyOfFile(ctx context.Context, fileKey string) (string, error) {
+	row := q.queryRow(ctx, q.getMainKeyOfFileStmt, getMainKeyOfFile, fileKey)
+	var main_key string
+	err := row.Scan(&main_key)
+	return main_key, err
+}
+
 const getSessionByPublicID = `-- name: GetSessionByPublicID :one
 SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers, failed_check_source, failed_check_seq, failed_again, failed_again_source, failed_again_seq FROM sessions WHERE public_id = ?
 `

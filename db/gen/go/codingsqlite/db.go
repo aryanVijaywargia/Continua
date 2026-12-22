@@ -141,6 +141,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.followsStmt, err = db.PrepareContext(ctx, follows); err != nil {
 		return nil, fmt.Errorf("error preparing query Follows: %w", err)
 	}
+	if q.getMainKeyOfFileStmt, err = db.PrepareContext(ctx, getMainKeyOfFile); err != nil {
+		return nil, fmt.Errorf("error preparing query GetMainKeyOfFile: %w", err)
+	}
 	if q.getMessageStmt, err = db.PrepareContext(ctx, getMessage); err != nil {
 		return nil, fmt.Errorf("error preparing query GetMessage: %w", err)
 	}
@@ -663,6 +666,11 @@ func (q *Queries) Close() error {
 	if q.followsStmt != nil {
 		if cerr := q.followsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing followsStmt: %w", cerr)
+		}
+	}
+	if q.getMainKeyOfFileStmt != nil {
+		if cerr := q.getMainKeyOfFileStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getMainKeyOfFileStmt: %w", cerr)
 		}
 	}
 	if q.getMessageStmt != nil {
@@ -1283,6 +1291,7 @@ type Queries struct {
 	extendRequestStmt            *sql.Stmt
 	failedAgainWithoutTextStmt   *sql.Stmt
 	followsStmt                  *sql.Stmt
+	getMainKeyOfFileStmt         *sql.Stmt
 	getMessageStmt               *sql.Stmt
 	getOutputStmt                *sql.Stmt
 	getSessionStmt               *sql.Stmt
@@ -1436,6 +1445,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		extendRequestStmt:            q.extendRequestStmt,
 		failedAgainWithoutTextStmt:   q.failedAgainWithoutTextStmt,
 		followsStmt:                  q.followsStmt,
+		getMainKeyOfFileStmt:         q.getMainKeyOfFileStmt,
 		getMessageStmt:               q.getMessageStmt,
 		getOutputStmt:                q.getOutputStmt,
 		getSessionStmt:               q.getSessionStmt,

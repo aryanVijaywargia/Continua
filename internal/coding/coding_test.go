@@ -21,6 +21,7 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	codingschema "github.com/continua-ai/continua/db/schema/coding"
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/filelock"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
@@ -614,6 +615,27 @@ func TestFinishRemoval_GoesOnWithoutTheRequest(t *testing.T) {
 	cancel()
 	require.NoError(t, db.finishRemoval(ctx))
 	assert.Empty(t, filesWith(t, path, "canary"))
+	require.NoError(t, db.Close())
+}
+
+// Two processes can remove text from one file. The note that the bytes are gone comes before
+// another process can write, or it would also count for text that this one removes after the
+// rebuild.
+func TestFinishRemoval_KeepsOtherWritersOut(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "coding.db")
+	db, err := Open(context.Background(), path)
+	require.NoError(t, err)
+	gate := path + ".write.lock"
+	require.FileExists(t, gate)
+	ran := false
+	require.NoError(t, db.file.Rebuild(context.Background(), func(*sql.Tx) error {
+		ran = true
+		_, err := filelock.TryLock(gate)
+		assert.ErrorIs(t, err, filelock.ErrLocked)
+		return nil
+	}))
+	assert.True(t, ran)
 	require.NoError(t, db.Close())
 }
 

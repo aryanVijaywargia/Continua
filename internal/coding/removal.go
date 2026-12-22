@@ -2,6 +2,8 @@ package coding
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -74,19 +76,41 @@ func (db *DB) Deleted(ctx context.Context) (Deleted, error) {
 // Has reports whether a file belongs to what the user deleted.
 func (d Deleted) Has(source *agentlog.Source) bool {
 	_, isOfDeleted := d[source.MainKey]
-	return isOfDeleted || d[source.Key] || slices.ContainsFunc(source.Parents, func(parent string) bool { return d[parent] })
+	return isOfDeleted || d.hasThread(source)
 }
 
-// rememberDeleted adds the files that are left out because of their session. Later the history
-// can say that they belong to another one.
-func (db *DB) rememberDeleted(ctx context.Context, keys []string) error {
-	if len(keys) == 0 {
+// hasThread reports whether the user deleted the file itself, or one that it is below.
+func (d Deleted) hasThread(source *agentlog.Source) bool {
+	return d[source.Key] || d[source.MainKey] || slices.ContainsFunc(source.Parents, func(parent string) bool { return d[parent] })
+}
+
+// rememberDeleted adds the files that are left out because of their session or a parent: later
+// the history can say that they belong to another session. What is stored of them goes, because
+// the history can say only after the import of a file which subagent it is from.
+//
+// A main file that was not there is no parent that the user deleted. When it goes away again,
+// its subagents seem to be of the deleted session, so one that is stored in another session
+// stays.
+func (db *DB) rememberDeleted(ctx context.Context, deleted Deleted, files []agentlog.Source) error {
+	if len(files) == 0 {
 		return nil
 	}
 	err := db.write(ctx, func(q *codingsqlite.Queries) error {
 		now := time.Now().UnixMicro()
-		for _, key := range keys {
+		for i := range files {
+			key := files[i].Key
+			if !deleted.hasThread(&files[i]) {
+				main, err := q.GetMainKeyOfFile(ctx, key)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				} else if err == nil && main != files[i].MainKey {
+					continue
+				}
+			}
 			if err := q.RememberDeletedFile(ctx, codingsqlite.RememberDeletedFileParams{MainKey: key, DeletedAt: now}); err != nil {
+				return err
+			}
+			if err := removeFile(ctx, q, key); err != nil {
 				return err
 			}
 		}
@@ -95,7 +119,32 @@ func (db *DB) rememberDeleted(ctx context.Context, keys []string) error {
 	if err != nil {
 		return fmt.Errorf("remember the files of deleted sessions: %w", err)
 	}
-	return nil
+	return db.finishRemoval(ctx)
+}
+
+// removeFile removes what is stored of a file, if anything, and its session when that has no
+// other file.
+func removeFile(ctx context.Context, q *codingsqlite.Queries, key string) error {
+	source, err := q.GetSource(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	session, err := q.GetSession(ctx, source.Session)
+	if err != nil {
+		return err
+	}
+	u := &Update{ctx: ctx, q: q, session: session, source: source}
+	if err := u.leave(); err != nil {
+		return err
+	}
+	if len(u.affected) > 0 {
+		if err := u.setOwners(unique(u.affected)); err != nil {
+			return err
+		}
+	}
+	return errors.Join(dropUnused(ctx, q), q.SetRebuildNeeded(ctx, 1))
 }
 
 // expiry returns the time before which text is too old, or zero to keep all of it.

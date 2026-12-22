@@ -18,6 +18,9 @@ INSERT INTO deleted_sessions (main_key, deleted_at)
 SELECT sources.file_key, sqlc.arg(deleted_at) FROM sources WHERE sources.session = sqlc.arg(session)
 ON CONFLICT DO UPDATE SET only_subagents = 0;
 
+-- name: GetMainKeyOfFile :one
+SELECT sessions.main_key FROM sources JOIN sessions ON sessions.id = sources.session WHERE sources.file_key = ?;
+
 -- name: IsDeleted :one
 SELECT EXISTS (SELECT 1 FROM deleted_sessions WHERE main_key = sqlc.arg(main_key) OR main_key = sqlc.arg(file_key) AND only_subagents = 0);
 
