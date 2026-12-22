@@ -964,7 +964,9 @@ func TestWrapASilentTimeout(t *testing.T) {
 		t.Parallel()
 		_, server := startServerProcess(t, serverEnv(t)...)
 		path := filepath.Join(t.TempDir(), "counter")
-		a := startWrapped(t, server, "", append([]string{"--begin-wait", "3s"}, wrapArgs(t)...)...)
+		// The first call begins within this time also on a slow machine, and the second one waits
+		// for all of it.
+		a := startWrapped(t, server, "", append([]string{"--begin-wait", "10s"}, wrapArgs(t)...)...)
 		slow, release := heldArgs(t, path)
 		a.call(1, "append_line", slow)
 		written(t, path, 1)

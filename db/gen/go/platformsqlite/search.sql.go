@@ -20,6 +20,7 @@ SELECT s.rowid, 'span', t.rowid, s.rowid, s.name, s.status_message, s.span_id
 FROM spans s
 CROSS JOIN traces t ON t.id = s.trace_id
 WHERE s.rowid > (SELECT COALESCE(MAX(last.rowid), 0) FROM (SELECT rowid FROM fts_meta ORDER BY rowid DESC LIMIT 1) AS last WHERE last.rowid > 0)
+ORDER BY 1
 `
 
 // Add the traces and spans that the transaction inserted to fts_meta. A new row has a
@@ -28,6 +29,8 @@ WHERE s.rowid > (SELECT COALESCE(MAX(last.rowid), 0) FROM (SELECT rowid FROM fts
 // (for a trace, below the smallest, because its rowid is negated there).
 // CROSS JOIN makes SQLite find the new spans first. With the statistics of a large file it
 // would else read the spans of every trace.
+// The ORDER BY gives FTS5 ascending rowids. For a rowid below the last one it writes what
+// it holds in memory to the file first, which is one write and merge per new trace.
 func (q *Queries) IndexNewRows(ctx context.Context) error {
 	_, err := q.exec(ctx, q.indexNewRowsStmt, indexNewRows)
 	return err

@@ -7,6 +7,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -96,6 +97,52 @@ SELECT id, project_id, name, user_id, metadata, created_at, updated_at, external
 
 func (q *Queries) GetSession(ctx context.Context, id uuid.UUID) (Session, error) {
 	row := q.db.QueryRow(ctx, getSession, id)
+	var i Session
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Name,
+		&i.UserID,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExternalID,
+	)
+	return i, err
+}
+
+const getSessionWithContext = `-- name: GetSessionWithContext :one
+SELECT id, project_id, name, user_id, metadata, created_at, updated_at, external_id FROM sessions
+WHERE project_id = $1 AND external_id = $2
+  AND name IS NOT DISTINCT FROM COALESCE(NULLIF(name, ''), NULLIF($3::text, ''))
+  AND user_id IS NOT DISTINCT FROM COALESCE(NULLIF(user_id, ''), NULLIF($4::text, ''))
+  AND metadata = $5::jsonb || CASE
+      WHEN COALESCE(metadata ->> 'user_name', '') = '' THEN metadata - 'user_name'
+      ELSE metadata
+  END
+FOR KEY SHARE
+`
+
+type GetSessionWithContextParams struct {
+	ProjectID   uuid.UUID       `json:"project_id"`
+	ExternalID  string          `json:"external_id"`
+	NewName     *string         `json:"new_name"`
+	NewUserID   *string         `json:"new_user_id"`
+	NewMetadata json.RawMessage `json:"new_metadata"`
+}
+
+// The session, when UpsertSessionContext with the same context would change none of its
+// fields. It takes no lock that another ingest waits for, while the upsert locks the row
+// until its batch commits, so batches of one session waited for each other (#315). KEY
+// SHARE only stops a delete of the session before the trace that references it commits.
+func (q *Queries) GetSessionWithContext(ctx context.Context, arg GetSessionWithContextParams) (Session, error) {
+	row := q.db.QueryRow(ctx, getSessionWithContext,
+		arg.ProjectID,
+		arg.ExternalID,
+		arg.NewName,
+		arg.NewUserID,
+		arg.NewMetadata,
+	)
 	var i Session
 	err := row.Scan(
 		&i.ID,

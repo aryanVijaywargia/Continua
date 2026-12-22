@@ -180,6 +180,31 @@ func TestWriteConnectionPreparesEachQueryOnce(t *testing.T) {
 	assert.NoFileExists(t, path+"-wal")
 }
 
+// FTS5 deletes a merged segment with a range of ids. With the row counts of a new file the
+// planner read the whole table for it, on the connection of the server that made the file
+// (#826).
+func TestFTSDataKeepsTheStatisticsOfALargeTable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "continua.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+	checkPlans := func() {
+		for _, table := range []string{"fts_meta_data", "fts_payload_data"} {
+			var id, parent, notUsed int
+			var detail string
+			require.NoError(t, s.write.QueryRow("EXPLAIN QUERY PLAN DELETE FROM "+table+" WHERE id >= 1 AND id <= 2").
+				Scan(&id, &parent, &notUsed, &detail))
+			assert.Equal(t, "SEARCH "+table+" USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)", detail)
+		}
+	}
+	checkPlans()
+	_, err = s.write.Exec("ANALYZE")
+	require.NoError(t, err)
+	require.NoError(t, s.optimize(ctx))
+	checkPlans()
+}
+
 // fileURI escapes the characters that a file: URI gives a meaning ('?', '#', '%') and a
 // Windows path's backslashes; SQLite decodes each %HH back to its byte. The URI of a
 // Windows path is the same on every OS, so this runs everywhere.

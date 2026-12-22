@@ -42,8 +42,8 @@
 //
 // Differences from the Postgres store (internal/store/pg):
 //   - Times are microseconds since the Unix epoch, and read back as UTC.
-//   - A span's cost is stored unrounded, so a cost below 0.0000005 is kept (#373). A
-//     trace's total cost is the sum rounded to 6 decimals.
+//   - A trace's total cost is the sum of its spans rounded to 10 decimals, where Postgres
+//     keeps the exact sum (#373).
 //   - The span triggers of the schema keep a trace's span totals, so RollupTrace reads
 //     the trace row only (#522).
 //   - Search finds words with the FTS5 table fts_meta, which folds case and diacritics
@@ -223,8 +223,8 @@ func (s *Store) open(ctx context.Context) error {
 	}
 	// 0x10002 checks every table, not only those this connection has queried: SQLite's
 	// advice for a connection that has just opened.
-	if _, err := s.write.ExecContext(ctx, "PRAGMA optimize=0x10002"); err != nil {
-		return fmt.Errorf("gather planner statistics: %w", err)
+	if err := gatherStatistics(ctx, s.write, "PRAGMA optimize=0x10002"); err != nil {
+		return err
 	}
 	if s.writeQ, err = platformsqlite.Prepare(ctx, s.write); err != nil {
 		return fmt.Errorf("prepare the queries on the write connection: %w", err)
@@ -321,11 +321,44 @@ func (s *Store) optimizeEvery(interval time.Duration) {
 // optimize runs PRAGMA optimize, which may write statistics, as a writer.
 func (s *Store) optimize(ctx context.Context) error {
 	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
-		if _, err := conn.ExecContext(ctx, "PRAGMA optimize"); err != nil {
-			return fmt.Errorf("gather planner statistics: %w", err)
-		}
-		return nil
+		return gatherStatistics(ctx, conn, "PRAGMA optimize")
 	})
+}
+
+// gatherStatistics runs a PRAGMA optimize and then gives the FTS5 data tables the
+// statistics of a large table. FTS5 deletes each segment that it merged with a range of
+// ids. When the statistics say that the table has a few rows, as they do for a new file,
+// the planner reads the whole table for each such delete, so ingest slows down with the
+// size of the file until the next optimize. The range is right at every size. A deleted
+// row would not do: SQLite keeps the last row count of a table without statistics.
+func gatherStatistics(ctx context.Context, conn interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, optimize string,
+) error {
+	if _, err := conn.ExecContext(ctx, optimize); err != nil {
+		return fmt.Errorf("gather planner statistics: %w", err)
+	}
+	// PRAGMA optimize creates sqlite_stat1 only when it analyzes a table.
+	var tables int
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'sqlite_stat1'").Scan(&tables); err != nil {
+		return fmt.Errorf("find the planner statistics: %w", err)
+	}
+	if tables == 0 {
+		return nil
+	}
+	res, err := conn.ExecContext(ctx, "UPDATE sqlite_stat1 SET stat = '1000000' WHERE tbl GLOB 'fts_*_data' AND stat <> '1000000'")
+	if err != nil {
+		return fmt.Errorf("set the planner statistics of the search index: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	// Makes this connection, which runs the deletes of FTS5, read the statistics again.
+	if _, err := conn.ExecContext(ctx, "ANALYZE sqlite_schema"); err != nil {
+		return fmt.Errorf("reload the planner statistics: %w", err)
+	}
+	return nil
 }
 
 // WithTx implements store.Store. A transaction that waited past busy_timeout for a

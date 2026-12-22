@@ -34,7 +34,7 @@ func TestStores_DocumentedDifferences(t *testing.T) {
 	testutil.UpsertSpan(t, s, &store.UpsertSpanParams{
 		ProjectID: projectID, TraceID: trace.ID, SpanID: "span-1", Name: "op",
 		Type: "llm", Status: "completed", Level: "default", StartTime: start, EndTime: &end,
-		Input: json.RawMessage(`{"b": 1,"a":2}`), TotalCost: testutil.Ptr(0.0000004),
+		Input: json.RawMessage(`{"b": 1,"a":2}`),
 	})
 	spans, err := s.ListSpanSummariesByTrace(ctx, scope, trace.ID)
 	require.NoError(t, err)
@@ -66,10 +66,6 @@ func TestStores_DocumentedDifferences(t *testing.T) {
 		payload, err := s.GetSpanPayload(ctx, scope, trace.ID, span.ID)
 		require.NoError(t, err)
 		assert.Equal(t, byStore(onPostgres, `{"a": 2, "b": 1}`, `{"b": 1,"a":2}`), string(payload.Input))
-	})
-
-	t.Run("span cost is unrounded on SQLite (#373)", func(t *testing.T) {
-		assert.Equal(t, byStore(onPostgres, 0, 0.0000004), *span.TotalCost)
 	})
 }
 
