@@ -2221,6 +2221,10 @@ class CallBeginRequest(BaseModel):
         description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it. Without it the call counts as a write.\nSo does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.\n",
     )
     trace_context: TraceContext | None = None
+    confirms_errors: bool | None = Field(
+        None,
+        description="True when the caller says with completeCall (`undelivered`) whether the agent got a\nrecorded error (`recorded` in the answer), as it does for a recorded result. Until\nthen an equal write of another MCP session of the pass waits. A shim from before\n`recorded` does not say it, and that write would wait for as long as it lives.\n",
+    )
 
 
 class CallAction(Enum):
@@ -2265,7 +2269,7 @@ class CallCompleteRequest(BaseModel):
     )
     undelivered: bool | None = Field(
         None,
-        description="True when the agent does not get this end of the call, because it cancelled the\ncall or its MCP session ended first. The next equal call of the pass, in any\nsession, then gets it and does not run. Send it again with `true` when the session\nends after the step was completed and before the answer is written, also for a\nstep that answered `replay`. Send it at once, also while the session goes on, and\nsend no begin of an equal call before the server has it: until then the outcome is\nused up for the pass, and that call runs again. Without it, the server takes a\nstep as undelivered that is `in_doubt` because the attachment of its executor\nended.\n\nA shim also sends `false` for a write that answered `replay`, once the agent has\nthat result. Until the server knows whether the agent has it, the begin of an equal\nwrite in another session of the agent waits up to 1 s, and gets `409` with code\n`answer_unread` after that. When the first session ended without a word, the equal\nwrite gets the result.\n",
+        description="True when the agent does not get this end of the call, because it cancelled the\ncall or its MCP session ended first. The next equal call of the pass, in any\nsession, then gets it and does not run. Send it again with `true` when the session\nends after the step was completed and before the answer is written, also for a\nstep that answered `replay`. Send it at once, also while the session goes on, and\nsend no begin of an equal call before the server has it: until then the outcome is\nused up for the pass, and that call runs again. Without it, the server takes a\nstep as undelivered that is `in_doubt` because the attachment of its executor\nended.\n\nWith neither `result` nor `error`, `true` says that the agent does not get the end\nof a call that still runs, or the outcome that the server has already.\n\nA shim also sends `false` for a write that answered `replay`, or `deny` with\n`recorded`, once the agent has that outcome. Until the server knows whether the\nagent has it, or while a cancelled write runs, the begin of an equal write in\nanother session of the agent waits up to 1 s, and gets `409` with code\n`answer_unread` after that. When the first session ended without a word, the equal\nwrite gets the outcome.\n",
     )
 
 
@@ -3358,6 +3362,10 @@ class CallBeginResponse(BaseModel):
     reason: str | None = Field(
         None,
         description="For `deny`: why the call does not run. For `replay`: that the result is the one of\nan earlier call of this pass. The caller shows it to the agent with the result,\nbecause the agent can have wanted a new call. Without it the result is the history\nof an earlier agent.\n",
+    )
+    recorded: bool | None = Field(
+        None,
+        description="For `deny`. True when `reason` is the recorded error of the step, which this call\nhas now. It is an outcome, as the result of a `replay` is: a caller that sent\n`confirms_errors` says with completeCall (`undelivered`) whether the agent got it.\n",
     )
 
 

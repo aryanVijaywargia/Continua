@@ -13,11 +13,12 @@ import (
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 )
 
-// Completion is how a call that went upstream ended.
+// Completion is how a call that went upstream ended, or that its agent does not get the end.
 type Completion struct {
 	ClientCallID string
 	// Result is the upstream result, any JSON value. It is nil for a call without one,
-	// which has an Error.
+	// which has an Error. With neither, and with Undelivered true, the call has no end yet, or
+	// continua has it already.
 	Result json.RawMessage
 	// IsError is the error flag of the result.
 	IsError bool
@@ -47,6 +48,10 @@ type Completion struct {
 // undelivered end does the same: the agent can live on, and make the call again in another
 // session.
 //
+// A caller whose agent cancelled a call that still runs says so at once: a completion that is
+// undelivered and has no result and no error. The step keeps its status, and an equal write of
+// another session of the agent waits for the end (cancelled).
+//
 // A write that completes also stores how to undo it, as the policy version of its run says
 // (prepareUndo). What goes wrong there never fails the completion.
 //
@@ -59,8 +64,9 @@ func Complete(
 	if c.ClientCallID == "" {
 		return journal.Step{}, fmt.Errorf("%w: client_call_id is required", ErrInvalidCall)
 	}
-	if (c.Result == nil) == (c.Error == nil) {
-		return journal.Step{}, fmt.Errorf("%w: a completion has either a result or an error", ErrInvalidCall)
+	noEnd := c.Result == nil && c.Error == nil
+	if noEnd && (c.Undelivered == nil || !*c.Undelivered) || c.Result != nil && c.Error != nil {
+		return journal.Step{}, fmt.Errorf("%w: a completion has either a result or an error, or neither and undelivered", ErrInvalidCall)
 	}
 	if c.OutcomeUnknown && c.Error == nil {
 		return journal.Step{}, fmt.Errorf("%w: outcome_unknown goes with an error", ErrInvalidCall)
@@ -93,6 +99,10 @@ func Complete(
 			return err
 		}
 		st = held
+		open := st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt
+		if !open && !hasOutcome(&st) {
+			return fmt.Errorf("step %d of run %s is %s: %w", seq, runID, st.Status, ErrNotHeld)
+		}
 		undelivered := st.Status == journal.StepStatusInDoubt && engine.Liveness(*st.ExecutorID) != supervisor.LivenessLive
 		if c.Undelivered != nil {
 			undelivered = *c.Undelivered
@@ -106,8 +116,8 @@ func Complete(
 			// The agent got the recorded outcome, or DenyCall gave it back.
 			return tx.DropUnreadAnswer(ctx, &st, c.ClientCallID)
 		}
-		if st.Status != journal.StepStatusRunning && st.Status != journal.StepStatusInDoubt {
-			return fmt.Errorf("step %d of run %s is %s: %w", seq, runID, st.Status, ErrNotHeld)
+		if noEnd {
+			return nil
 		}
 		if c.OutcomeUnknown && st.Effect == journal.StepEffectWrite {
 			if st.Error != nil {

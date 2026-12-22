@@ -1244,7 +1244,7 @@ func TestALateErrorAfterADenial(t *testing.T) {
 	for range 2 {
 		answer := f.begin(t, c)
 		assert.Equal(t, calls.ActionDeny, answer.Action)
-		assert.Equal(t, refused, answer.Reason)
+		assert.Equal(t, "This call did not run. This is the recorded error of an earlier equal call: "+refused, answer.Reason)
 	}
 	assert.Equal(t, calls.ActionExecute, f.begin(t, second.mergeCall(`{}`)).Action)
 }

@@ -199,7 +199,7 @@ const idleWindow = 10 * time.Minute
 //
 // The run key in the URL of the HTTP front (#585) comes between 5 and 6.
 func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *newCall) (journal.Run, error) {
-	c.unsettled, c.unbound = false, false
+	c.unsettled, c.unbound, c.named = false, false, false
 	if c.OccurrenceRunID != nil {
 		if known, err := tx.KnowsCall(ctx, *c.OccurrenceRunID, c.ClientCallID); err != nil {
 			return journal.Run{}, err
@@ -217,6 +217,7 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 		if err != nil {
 			return journal.Run{}, err
 		}
+		c.named = true
 		err = connect(ctx, tx, &executor, &run, journal.RunBindingContext)
 		return run, err
 	}

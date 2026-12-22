@@ -285,6 +285,12 @@ type beginAnswer struct {
 	Result json.RawMessage `json:"result"`
 }
 
+// givesOutcome reports whether the answer is the recorded outcome of the call: a result, or the
+// error of a call that failed.
+func (a *beginAnswer) givesOutcome() bool {
+	return a.Action == contract.CallActionReplay || a.Recorded != nil && *a.Recorded
+}
+
 // begin journals a call on the run that continua finds for it: also with a CONTINUA_RUN_ID,
 // which continua has from the registration, the trace context of the call comes first.
 func (c *client) begin(ctx context.Context, call *contract.CallBeginRequest) (*beginAnswer, error) {
@@ -308,6 +314,12 @@ func (c *client) complete(ctx context.Context, st *step, end *contract.CallCompl
 func (c *client) abandon(ctx context.Context, st *step, clientCallID string) error {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/v1/runs/%s/calls/%d:abandon", st.run, st.seq),
 		&contract.CallAbandonRequest{ClientCallId: clientCallID}, nil)
+}
+
+// cancelled says that the agent cancelled a call that still runs.
+func (c *client) cancelled(ctx context.Context, st *step, clientCallID string) error {
+	undelivered := true
+	return c.complete(ctx, st, &contract.CallCompleteRequest{ClientCallId: clientCallID, Undelivered: &undelivered})
 }
 
 // giveBack says that the agent did not get the recorded result of a step. Continua has the

@@ -409,6 +409,22 @@ func (t *Tx) KeepPassCall(ctx context.Context, c *PassCall, st *Step, began bool
 	return nil
 }
 
+// OtherRunsOfCall returns the newest runs, of any project and without the run of the call, in which
+// the pass began an equal call.
+func (r reader) OtherRunsOfCall(ctx context.Context, c *PassCall) ([]uuid.UUID, error) {
+	called, err := c.called()
+	if err != nil {
+		return nil, err
+	}
+	runs, err := r.q.ListOtherRunsOfCall(ctx, enginesqlite.ListOtherRunsOfCallParams{
+		RunID: c.RunID, PassID: c.PassID, Called: called, ArgsHash: c.ArgsHash,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the other runs of %q of pass %q: %w", c.Key, c.PassID, err)
+	}
+	return runs, nil
+}
+
 // DropPassCall takes back what KeepPassCall recorded for the pass: for began, of a step that it
 // began and then abandoned, and otherwise of a step whose own call came after all. It changes
 // nothing when there is no such record.
@@ -503,6 +519,18 @@ func (r reader) StepsOwed(ctx context.Context, c *PassCall) ([]Step, error) {
 		return nil, fmt.Errorf("list the steps %q of run %s owed to pass %q: %w", c.Key, c.RunID, c.PassID, err)
 	}
 	return stepsWithCallKey(rows, c.Key)
+}
+
+// LastOutcomes returns the pass's own steps with the arguments of the call that got their outcome
+// after the time, of the last 200 with an outcome. They can be of another server.
+func (r reader) LastOutcomes(ctx context.Context, c *PassCall, after time.Time) ([]Step, error) {
+	rows, err := r.q.ListLastOutcomes(ctx, enginesqlite.ListLastOutcomesParams{
+		RunID: c.RunID, EndedAfter: microsPtr(&after), PassID: &c.PassID, ArgsHash: &c.ArgsHash, Tool: c.Tool, StepName: c.StepName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the last outcomes of %q of pass %q in run %s: %w", c.Key, c.PassID, c.RunID, err)
+	}
+	return stepsFromRows(rows)
 }
 
 // HasEachStep reports whether the pass has the outcome of each step with the name of the call that
@@ -642,6 +670,17 @@ func (r reader) UnreadSteps(ctx context.Context, runID uuid.UUID, passID string)
 	rows, err := r.q.ListUnreadSteps(ctx, enginesqlite.ListUnreadStepsParams{RunID: runID, PassID: &passID})
 	if err != nil {
 		return nil, fmt.Errorf("list the unread answers of pass %q in run %s: %w", passID, runID, err)
+	}
+	return stepsFromRows(rows)
+}
+
+// UnreadStepsOfOtherRuns is UnreadSteps for the other runs, those of other projects too.
+func (r reader) UnreadStepsOfOtherRuns(ctx context.Context, runID uuid.UUID, passID string) ([]Step, error) {
+	rows, err := r.q.ListUnreadStepsOfOtherRuns(ctx, enginesqlite.ListUnreadStepsOfOtherRunsParams{
+		RunID: runID, PassID: &passID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the unread answers of pass %q outside of run %s: %w", passID, runID, err)
 	}
 	return stepsFromRows(rows)
 }

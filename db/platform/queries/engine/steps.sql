@@ -223,11 +223,34 @@ WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg
 ORDER BY engine_steps.seq
 LIMIT 1;
 
+-- name: ListLastOutcomes :many
+-- The equal calls of the pass that ended after a time. An agent can make one call thousands of
+-- times, so this looks at the last 200: the index has them in that order.
+SELECT * FROM engine_steps
+WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.ended_at > sqlc.arg(ended_after)
+  AND engine_steps.seq IN (
+      SELECT last.seq FROM engine_steps AS last
+      WHERE last.run_id = sqlc.arg(run_id) AND last.pass_id = sqlc.arg(pass_id)
+        AND last.status IN ('completed', 'replayed', 'failed')
+        AND last.args_hash = sqlc.arg(args_hash) AND last.tool IS sqlc.narg(tool)
+        AND last.step_name IS sqlc.narg(step_name)
+      ORDER BY last.seq DESC
+      LIMIT 200);
+
 -- name: InsertPassCall :exec
 -- Two calls of a pass can wait for the decision on one step, and each keeps it.
 INSERT INTO engine_pass_calls (run_id, pass_id, called, began, args_hash, seq)
 VALUES (sqlc.arg(run_id), sqlc.arg(pass_id), sqlc.arg(called), sqlc.arg(began), sqlc.arg(args_hash), sqlc.arg(seq))
 ON CONFLICT DO NOTHING;
+
+-- name: ListOtherRunsOfCall :many
+-- The newest other runs in which the pass began an equal call. A run has a row for each step.
+SELECT DISTINCT engine_pass_calls.run_id FROM engine_pass_calls
+WHERE engine_pass_calls.pass_id = sqlc.arg(pass_id) AND engine_pass_calls.called = sqlc.arg(called)
+  AND engine_pass_calls.args_hash = sqlc.arg(args_hash) AND engine_pass_calls.began = 1
+  AND engine_pass_calls.run_id <> sqlc.arg(run_id)
+ORDER BY engine_pass_calls.run_id DESC
+LIMIT 20;
 
 -- name: DeletePassCall :exec
 DELETE FROM engine_pass_calls
@@ -369,3 +392,13 @@ JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engi
 WHERE engine_unread_answers.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
   AND engine_steps.client_call_id = engine_unread_answers.client_call_id
 ORDER BY engine_steps.seq;
+
+-- name: ListUnreadStepsOfOtherRuns :many
+-- ListUnreadSteps in the other runs. The table has few rows: one for each recorded
+-- result that is on its way to an agent. The CROSS JOIN makes SQLite start with it.
+SELECT engine_steps.* FROM engine_unread_answers
+CROSS JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+WHERE engine_unread_answers.run_id <> sqlc.arg(run_id)
+  AND engine_steps.pass_id = sqlc.arg(pass_id)
+  AND engine_steps.client_call_id = engine_unread_answers.client_call_id
+ORDER BY engine_steps.run_id, engine_steps.seq;
