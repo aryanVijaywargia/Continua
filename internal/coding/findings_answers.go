@@ -48,6 +48,18 @@ func (db *DB) Cases(ctx context.Context, f *Finding, limit, offset int) (cases [
 // cleanReason masks the secrets of a text that the user wrote here: people paste commands.
 func cleanReason(reason string) string { return clean(agentlog.Input, reason).text }
 
+// answer changes what the user said about a finding, after it moved that to the id of now.
+func (db *DB) answer(ctx context.Context, f *Finding, set func(*codingsqlite.Queries) error) error {
+	return db.write(ctx, func(q *codingsqlite.Queries) error {
+		if f.answeredAs != f.ID {
+			if err := q.MoveAnswer(ctx, codingsqlite.MoveAnswerParams{Before: f.answeredAs, Finding: f.ID}); err != nil {
+				return err
+			}
+		}
+		return set(q)
+	})
+}
+
 // Decide stores what the user did with a finding, and returns the finding after it.
 func (db *DB) Decide(ctx context.Context, id string, decision *Decision) (*Finding, error) {
 	f, err := db.Finding(ctx, id)
@@ -59,7 +71,7 @@ func (db *DB) Decide(ctx context.Context, id string, decision *Decision) (*Findi
 		now := time.Now().UnixMicro()
 		row.Reason, row.Skill, row.DecidedAt = orNull(cleanReason(decision.Reason)), orNull(decision.Skill), &now
 	}
-	if err := db.write(ctx, func(q *codingsqlite.Queries) error { return q.SetDecision(ctx, row) }); err != nil {
+	if err := db.answer(ctx, f, func(q *codingsqlite.Queries) error { return q.SetDecision(ctx, row) }); err != nil {
 		return nil, fmt.Errorf("store the decision: %w", err)
 	}
 	after, err := db.Finding(ctx, id)
@@ -81,7 +93,7 @@ func (db *DB) Review(ctx context.Context, id string, review Review) (*Finding, e
 	row := codingsqlite.SetReviewParams{
 		Finding: id, Kind: string(f.Kind), Verdict: orNull(review.Verdict), ReviewReason: orNull(cleanReason(review.Reason)),
 	}
-	if err := db.write(ctx, func(q *codingsqlite.Queries) error { return q.SetReview(ctx, row) }); err != nil {
+	if err := db.answer(ctx, f, func(q *codingsqlite.Queries) error { return q.SetReview(ctx, row) }); err != nil {
 		return nil, fmt.Errorf("store the review: %w", err)
 	}
 	return db.Finding(ctx, id)

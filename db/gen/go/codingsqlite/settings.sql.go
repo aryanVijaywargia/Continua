@@ -110,6 +110,17 @@ func (q *Queries) GetSettings(ctx context.Context) (Setting, error) {
 	return i, err
 }
 
+const hereHasName = `-- name: HereHasName :one
+SELECT EXISTS (SELECT 1 FROM machines WHERE here = 1 AND name <> '')
+`
+
+func (q *Queries) HereHasName(ctx context.Context) (int64, error) {
+	row := q.queryRow(ctx, q.hereHasNameStmt, hereHasName)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const hideCommands = `-- name: HideCommands :exec
 UPDATE commands SET command = NULL, program = NULL, subcommand = NULL, normalized = NULL, evidence = NULL
 `
@@ -189,6 +200,16 @@ func (q *Queries) ListSessionIDs(ctx context.Context) ([]int64, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const nameMachine = `-- name: NameMachine :exec
+UPDATE machines SET name = ?1 WHERE here = 1 AND name = ''
+`
+
+// The user can give the machine another name, so a name that is there stays.
+func (q *Queries) NameMachine(ctx context.Context, name string) error {
+	_, err := q.exec(ctx, q.nameMachineStmt, nameMachine, name)
+	return err
 }
 
 const readAllAgain = `-- name: ReadAllAgain :exec

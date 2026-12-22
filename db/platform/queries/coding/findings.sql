@@ -58,3 +58,6 @@ SET state = excluded.state, reason = excluded.reason, skill = excluded.skill, de
 -- name: SetReview :exec
 INSERT INTO finding_answers (finding, kind, verdict, review_reason) VALUES (?, ?, ?, ?)
 ON CONFLICT (finding) DO UPDATE SET verdict = excluded.verdict, review_reason = excluded.review_reason;
+
+-- name: MoveAnswer :exec
+UPDATE finding_answers SET finding = sqlc.arg(finding) WHERE finding = sqlc.arg(before);

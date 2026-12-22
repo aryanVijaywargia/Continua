@@ -37,7 +37,7 @@ export function CodingSessionsPage() {
   const unread = status.agents.some((source) => source.consented)
     ? status.agents.filter((source) => source.found && !source.consented)
     : [];
-  const filtered = Boolean(query.agent || query.repository || query.fact || query.q);
+  const filtered = Boolean(query.agent || query.project || query.fact || query.q);
 
   const setFilter = (key: string, value: string | undefined) => {
     setSearch(
@@ -107,7 +107,7 @@ export function CodingSessionsPage() {
           />
           <FilterSelect
             label="Agent"
-            value={query.agent}
+            value={query.agent?.[0]}
             onChange={(value) => setFilter('agent', value)}
             options={(facets?.agents ?? []).map(({ count, value }) => ({
               value,
@@ -116,9 +116,9 @@ export function CodingSessionsPage() {
             }))}
           />
           <FilterSelect
-            label="Repository"
-            value={query.repository}
-            onChange={(value) => setFilter('repository', value)}
+            label="Project"
+            value={query.project?.[0]}
+            onChange={(value) => setFilter('project', value)}
             options={(facets?.repositories ?? []).map(({ count, label, value }) => ({
               value,
               count,

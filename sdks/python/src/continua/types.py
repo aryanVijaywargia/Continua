@@ -2798,14 +2798,33 @@ class CodingSettingsUpdate(BaseModel):
     )
 
 
+class CodingMachine(BaseModel):
+    """
+    A machine that sessions ran on
+    """
+
+    id: str
+    name: str = Field(..., description="The name of its host")
+
+
 class CodingRepository(BaseModel):
-    id: str = Field(..., description="Stable for one folder on this machine")
+    """
+    The project of a session: a repository, with its worktrees and its subfolders, or a
+    folder without Git. A session in the home folder has no project.
+
+    """
+
+    id: str = Field(
+        ...,
+        description="Stable for one folder on this machine, and `none` without a project",
+    )
     name: str = Field(
         ...,
-        description="The last part of the folder's path. When `hide_text` is on, it is `repository-` and\nthe start of `id`, so the filter still works.\n",
+        description="The last part of the folder's path. It stays when old text goes away, so the list of\nprojects is still of use. When `hide_text` is on, it is `repository-` and the start\nof `id`, so the filter still works.\n",
     )
     path: str | None = Field(
-        None, description="The folder, with `~` for the home folder. Private text."
+        None,
+        description="The folder, with `~` for the home folder. Private text, which goes away with the old\ntext of its sessions.\n",
     )
 
 
@@ -2932,6 +2951,7 @@ class Facets(BaseModel):
 
     agents: list[CodingFacetValue]
     repositories: list[CodingFacetValue]
+    machines: list[CodingFacetValue]
     facts: list[CodingFacetValue]
 
 
@@ -4334,6 +4354,7 @@ class CodingSession(BaseModel):
         description="The task: the title that the agent or the user gave, else the first prompt in one\nline. Private text, and absent when the session has neither.\n",
     )
     repository: CodingRepository
+    machine: CodingMachine
     branch: str | None = Field(None, description="Private text")
     started_at: AwareDatetime = Field(
         ..., description="The first record that is not inherited"

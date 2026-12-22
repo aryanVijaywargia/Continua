@@ -49,3 +49,10 @@ UPDATE steps SET cost_nanos = ? WHERE source = ? AND seq = ?;
 
 -- name: ListSessionIDs :many
 SELECT id FROM sessions ORDER BY id;
+
+-- name: NameMachine :exec
+-- The user can give the machine another name, so a name that is there stays.
+UPDATE machines SET name = sqlc.arg(name) WHERE here = 1 AND name = '';
+
+-- name: HereHasName :one
+SELECT EXISTS (SELECT 1 FROM machines WHERE here = 1 AND name <> '');

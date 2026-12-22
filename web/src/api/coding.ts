@@ -57,11 +57,18 @@ export type CodingSessionSort =
   | 'longest_wait'
   | 'estimated_cost';
 
-export interface CodingSessionsQuery {
-  agent?: CodingAgentId;
-  repository?: string;
+/** What every list of the section can be narrowed to. */
+export interface CodingFilter {
+  project?: string[];
+  agent?: CodingAgentId[];
+  machine?: string[];
+  from?: string;
+  to?: string;
+}
+
+export interface CodingSessionsQuery extends CodingFilter {
   fact?: CodingFactKind;
-  since?: string;
+  problem?: boolean;
   q?: string;
   sort?: CodingSessionSort;
   limit?: number;
@@ -94,22 +101,21 @@ export interface CodingApi {
   listSteps(sessionId: string, query: CodingStepsQuery): Promise<CodingStepList>;
   getStepText(id: string): Promise<CodingStepText>;
   getRequestText(id: string): Promise<CodingText>;
-  listFindings(): Promise<CodingFindingList>;
+  listFindings(query?: CodingFilter): Promise<CodingFindingList>;
   getFinding(id: string, query?: { limit?: number }): Promise<CodingFindingDetail>;
   decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding>;
   reviewFinding(id: string, body: CodingReviewRequest): Promise<CodingFinding>;
   getDraft(findingId: string, kind: CodingDraftKind): Promise<CodingDraft>;
-  listExtensions(query: {
-    agent?: CodingAgentId;
-    repository?: string;
-  }): Promise<CodingExtensionList>;
+  listExtensions(query: CodingFilter): Promise<CodingExtensionList>;
   getHealth(): Promise<CodingHealth>;
 }
 
 const get = <T>(path: string, query: object = {}, signal?: AbortSignal) => {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
-    if (value !== undefined) search.set(name, String(value));
+    for (const one of Array.isArray(value) ? value : [value]) {
+      if (one !== undefined) search.append(name, String(one));
+    }
   }
   return fetchAPI<T>(`/api/coding/${path}${search.size > 0 ? `?${search}` : ''}`, { signal });
 };
@@ -136,7 +142,7 @@ export const codingServerApi: CodingApi = {
   listSteps: (session, query) => get(`sessions/${id(session)}/steps`, query),
   getStepText: (step) => get(`steps/${id(step)}/text`),
   getRequestText: (request) => get(`requests/${id(request)}/text`),
-  listFindings: () => get('findings'),
+  listFindings: (query) => get('findings', query),
   getFinding: (finding, query) => get(`findings/${id(finding)}`, query),
   decideFinding: (finding, body) => send('PUT', `findings/${id(finding)}/decision`, body),
   reviewFinding: (finding, body) => send('PUT', `findings/${id(finding)}/review`, body),

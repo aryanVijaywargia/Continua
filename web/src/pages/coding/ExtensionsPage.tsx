@@ -17,8 +17,8 @@ const KINDS: ReadonlyArray<{ kind: CodingExtension['kind']; title: string }> = [
 export function ExtensionsPage() {
   useDocumentTitle('Skills and MCP servers');
   const [search, setSearch] = useSearchParams();
-  const { agent, repository } = readSessionsSearch(search);
-  const extensionsQuery = useCodingExtensions({ agent, repository });
+  const { agent, project } = readSessionsSearch(search);
+  const extensionsQuery = useCodingExtensions({ agent, project });
   const facets = useCodingFacets().data;
   const { extensions = [], session_count } = extensionsQuery.data ?? {};
   const setFilter = (key: string, value: string | undefined) => {
@@ -37,7 +37,7 @@ export function ExtensionsPage() {
           <>
             <FilterSelect
               label="Agent"
-              value={agent}
+              value={agent?.[0]}
               onChange={(value) => setFilter('agent', value)}
               options={(facets?.agents ?? []).map(({ value }) => ({
                 value,
@@ -45,9 +45,9 @@ export function ExtensionsPage() {
               }))}
             />
             <FilterSelect
-              label="Repository"
-              value={repository}
-              onChange={(value) => setFilter('repository', value)}
+              label="Project"
+              value={project?.[0]}
+              onChange={(value) => setFilter('project', value)}
               options={(facets?.repositories ?? []).map(({ label, value }) => ({
                 value,
                 label: label ?? value,

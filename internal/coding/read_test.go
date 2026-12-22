@@ -167,12 +167,13 @@ func TestSessions(t *testing.T) {
 		want  []string
 	}{
 		{"fact", SessionQuery{Fact: LongWait}, []string{"busy"}},
-		{"repository", SessionQuery{Repository: quiet.Repository.ID}, []string{"quiet"}},
+		{"problem", SessionQuery{Problem: true}, []string{"busy"}},
+		{"project", SessionQuery{Filter: Filter{Projects: []string{quiet.Repository.ID}}}, []string{"quiet"}},
 		{"text of the title", SessionQuery{Text: "CART"}, []string{"busy"}},
-		{"since", SessionQuery{Since: start.Add(30 * time.Minute)}, []string{"quiet"}},
+		{"since", SessionQuery{Filter: Filter{From: start.Add(30 * time.Minute)}}, []string{"quiet"}},
 		{"sort", SessionQuery{Sort: ByOutputTokens}, []string{"busy", "quiet"}},
 		{"sort without a command", SessionQuery{Sort: ByLongestWait}, []string{"busy", "quiet"}},
-		{"another agent", SessionQuery{Agent: "codex"}, nil},
+		{"another agent", SessionQuery{Filter: Filter{Agents: []agentlog.Agent{agentlog.Codex}}}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.query.Limit = 10
@@ -184,7 +185,7 @@ func TestSessions(t *testing.T) {
 	}
 
 	// A filter's own values are counted without it, and a page past the end is empty.
-	page, err = db.Sessions(ctx, &SessionQuery{Repository: quiet.Repository.ID, Limit: 1, Offset: 5})
+	page, err = db.Sessions(ctx, &SessionQuery{Filter: Filter{Projects: []string{quiet.Repository.ID}}, Limit: 1, Offset: 5})
 	require.NoError(t, err)
 	assert.Len(t, page.Repositories, 2)
 	assert.Empty(t, page.Facts)
@@ -405,7 +406,7 @@ func TestExtensions(t *testing.T) {
 	store(t, db, mainFile("one"), &one.Batch)
 	store(t, db, mainFile("two"), &two.Batch)
 
-	extensions, sessions, err := db.Extensions(ctx, "", "")
+	extensions, sessions, err := db.Extensions(ctx, &Filter{})
 	require.NoError(t, err)
 	assert.Equal(t, 2, sessions)
 	require.Len(t, extensions, 3)
@@ -431,7 +432,7 @@ func TestExtensions_SkillsInUse(t *testing.T) {
 	two.Invoked = inUse
 	store(t, db, mainFile("one"), &one.Batch)
 	store(t, db, mainFile("two"), &two.Batch)
-	extensions, _, err := db.Extensions(ctx, "", "")
+	extensions, _, err := db.Extensions(ctx, &Filter{})
 	require.NoError(t, err)
 	require.Len(t, extensions, 1)
 	assert.Equal(t, []any{2, 2, int64(2)}, []any{extensions[0].ListedSessions, extensions[0].UsedSessions, extensions[0].Uses})
@@ -444,7 +445,7 @@ func TestExtensions_SkillsInUse(t *testing.T) {
 	three.Invoked = inUse
 	store(t, db, mainFile("three"), &three.Batch)
 	require.NotContains(t, sessionLine(t, db, "three"), "0 inherited")
-	extensions, _, err = db.Extensions(ctx, "", "")
+	extensions, _, err = db.Extensions(ctx, &Filter{})
 	require.NoError(t, err)
 	assert.Equal(t, []any{2, int64(2)}, []any{extensions[0].UsedSessions, extensions[0].Uses})
 }

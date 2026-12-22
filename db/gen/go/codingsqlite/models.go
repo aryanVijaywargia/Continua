@@ -20,6 +20,13 @@ type FindingAnswer struct {
 	ReviewReason *string
 }
 
+type Repository struct {
+	ID      string
+	Name    *string
+	Path    *string
+	Project *string
+}
+
 type Session struct {
 	ID                   int64
 	Agent                string
@@ -48,6 +55,7 @@ type Session struct {
 	ContinuedFrom        *int64
 	InheritedSteps       int64
 	FollowsKey           *string
+	Machine              *string
 	CostNanos            int64
 	UnpricedAnswers      int64
 }

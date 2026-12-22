@@ -144,7 +144,6 @@ jobs:
           DATABASE_URL: postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
 
       - name: Run tests
-        # On a slow runner the largest packages take more than the default of 10 minutes.
         run: go test -v -race -timeout 20m -coverprofile=coverage.out ./...
         env:
           DATABASE_URL: ${{ matrix.store == 'postgres' && 'postgres://continua:continua@localhost:5432/continua_test?sslmode=disable' || '' }}

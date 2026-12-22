@@ -135,6 +135,22 @@ func (q *Queries) ClearSource(ctx context.Context, id int64) error {
 	return err
 }
 
+const clearUnusedRepositories = `-- name: ClearUnusedRepositories :exec
+UPDATE repositories SET name = NULL, path = NULL
+WHERE NOT EXISTS (
+    SELECT 1 FROM repositories AS folder
+    WHERE (folder.id = repositories.id OR folder.project = repositories.id)
+      AND (EXISTS (SELECT 1 FROM sources WHERE sources.repository = folder.id)
+        OR EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = folder.id)))
+`
+
+// A folder keeps its name and its path while a file or a session is in it, and a project while
+// one of its folders does.
+func (q *Queries) ClearUnusedRepositories(ctx context.Context) error {
+	_, err := q.exec(ctx, q.clearUnusedRepositoriesStmt, clearUnusedRepositories)
+	return err
+}
+
 const countSources = `-- name: CountSources :one
 SELECT count(*) FROM sources WHERE session = ?
 `
@@ -260,10 +276,14 @@ func (q *Queries) DeleteText(ctx context.Context, arg DeleteTextParams) error {
 
 const deleteUnusedRepositories = `-- name: DeleteUnusedRepositories :exec
 DELETE FROM repositories
-WHERE NOT EXISTS (SELECT 1 FROM sources WHERE sources.repository = repositories.id)
-  AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = repositories.id)
+WHERE NOT EXISTS (
+    SELECT 1 FROM repositories AS folder
+    WHERE (folder.id = repositories.id OR folder.project IN (repositories.id, repositories.project))
+      AND (EXISTS (SELECT 1 FROM sources WHERE sources.repository = folder.id)
+        OR EXISTS (SELECT 1 FROM sessions WHERE sessions.repository = folder.id)))
 `
 
+// The id of a folder stays while its project has a file or a session, for ListFormerFolders.
 func (q *Queries) DeleteUnusedRepositories(ctx context.Context) error {
 	_, err := q.exec(ctx, q.deleteUnusedRepositoriesStmt, deleteUnusedRepositories)
 	return err
@@ -345,7 +365,7 @@ func (q *Queries) GetOutput(ctx context.Context, arg GetOutputParams) (Text, err
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, cost_nanos, unpriced_answers FROM sessions WHERE id = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers FROM sessions WHERE id = ?
 `
 
 func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
@@ -379,6 +399,7 @@ func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 		&i.FollowsKey,
+		&i.Machine,
 		&i.CostNanos,
 		&i.UnpricedAnswers,
 	)
@@ -386,7 +407,7 @@ func (q *Queries) GetSession(ctx context.Context, id int64) (Session, error) {
 }
 
 const getSessionByMainKey = `-- name: GetSessionByMainKey :one
-SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, cost_nanos, unpriced_answers FROM sessions WHERE main_key = ?
+SELECT id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers FROM sessions WHERE main_key = ?
 `
 
 func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Session, error) {
@@ -420,6 +441,7 @@ func (q *Queries) GetSessionByMainKey(ctx context.Context, mainKey string) (Sess
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 		&i.FollowsKey,
+		&i.Machine,
 		&i.CostNanos,
 		&i.UnpricedAnswers,
 	)
@@ -567,6 +589,17 @@ func (q *Queries) HasListed(ctx context.Context, arg HasListedParams) (int64, er
 	return column_1, err
 }
 
+const hasPath = `-- name: HasPath :one
+SELECT EXISTS (SELECT 1 FROM repositories WHERE id = ? AND path IS NOT NULL)
+`
+
+func (q *Queries) HasPath(ctx context.Context, id string) (int64, error) {
+	row := q.queryRow(ctx, q.hasPathStmt, hasPath, id)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const hasRequest = `-- name: HasRequest :one
 SELECT EXISTS (SELECT 1 FROM requests WHERE record_id = ? AND source = ?)
 `
@@ -584,7 +617,8 @@ func (q *Queries) HasRequest(ctx context.Context, arg HasRequestParams) (int64, 
 }
 
 const insertSession = `-- name: InsertSession :one
-INSERT INTO sessions (agent, public_id, main_key, file_name) VALUES (?, ?, ?, ?) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, cost_nanos, unpriced_answers
+INSERT INTO sessions (agent, public_id, main_key, file_name, machine)
+VALUES (?, ?, ?, ?, (SELECT machines.id FROM machines WHERE machines.here = 1)) RETURNING id, agent, public_id, main_key, file_name, repository, agent_version, first_unshared_at, last_message_at, shares_messages, started_at, last_activity_at, length_us, longest_command_us, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, request_count, step_count, unmarked_failures, blocked_calls, compactions, subagent_output_tokens, continued_from, inherited_steps, follows_key, machine, cost_nanos, unpriced_answers
 `
 
 type InsertSessionParams struct {
@@ -630,6 +664,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 		&i.ContinuedFrom,
 		&i.InheritedSteps,
 		&i.FollowsKey,
+		&i.Machine,
 		&i.CostNanos,
 		&i.UnpricedAnswers,
 	)
@@ -675,6 +710,72 @@ func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) (Sou
 	return i, err
 }
 
+const listFolders = `-- name: ListFolders :many
+SELECT id, name, path, project FROM repositories WHERE path IS NOT NULL ORDER BY id
+`
+
+func (q *Queries) ListFolders(ctx context.Context) ([]Repository, error) {
+	rows, err := q.query(ctx, q.listFoldersStmt, listFolders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Repository{}
+	for rows.Next() {
+		var i Repository
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Path,
+			&i.Project,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFormerFolders = `-- name: ListFormerFolders :many
+SELECT id, project FROM repositories WHERE project <> id ORDER BY id
+`
+
+type ListFormerFoldersRow struct {
+	ID      string
+	Project *string
+}
+
+// The folders whose project is another one: what the user said about their findings is still
+// under the id of the folder.
+func (q *Queries) ListFormerFolders(ctx context.Context) ([]ListFormerFoldersRow, error) {
+	rows, err := q.query(ctx, q.listFormerFoldersStmt, listFormerFolders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFormerFoldersRow{}
+	for rows.Next() {
+		var i ListFormerFoldersRow
+		if err := rows.Scan(&i.ID, &i.Project); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSources = `-- name: ListSources :many
 SELECT sources.id, sources.file_key, sources.missing FROM sources
 JOIN sessions ON sessions.id = sources.session
@@ -710,6 +811,20 @@ func (q *Queries) ListSources(ctx context.Context, agent string) ([]ListSourcesR
 	return items, nil
 }
 
+const moveFolders = `-- name: MoveFolders :exec
+UPDATE repositories SET project = ?1 WHERE project = ?2
+`
+
+type MoveFoldersParams struct {
+	Project *string
+	Before  *string
+}
+
+func (q *Queries) MoveFolders(ctx context.Context, arg MoveFoldersParams) error {
+	_, err := q.exec(ctx, q.moveFoldersStmt, moveFolders, arg.Project, arg.Before)
+	return err
+}
+
 const nameSkillOfPlugin = `-- name: NameSkillOfPlugin :exec
 UPDATE steps SET skill = ?1
 WHERE steps.source = ?2 AND steps.skill = ?3 AND NOT EXISTS (
@@ -728,6 +843,17 @@ type NameSkillOfPluginParams struct {
 func (q *Queries) NameSkillOfPlugin(ctx context.Context, arg NameSkillOfPluginParams) error {
 	_, err := q.exec(ctx, q.nameSkillOfPluginStmt, nameSkillOfPlugin, arg.FullName, arg.Source, arg.FolderName)
 	return err
+}
+
+const projectOf = `-- name: ProjectOf :one
+SELECT project FROM repositories WHERE id = ?
+`
+
+func (q *Queries) ProjectOf(ctx context.Context, id string) (*string, error) {
+	row := q.queryRow(ctx, q.projectOfStmt, projectOf, id)
+	var project *string
+	err := row.Scan(&project)
+	return project, err
 }
 
 const publicIDTaken = `-- name: PublicIDTaken :one
@@ -782,6 +908,20 @@ type SetMissingParams struct {
 
 func (q *Queries) SetMissing(ctx context.Context, arg SetMissingParams) error {
 	_, err := q.exec(ctx, q.setMissingStmt, setMissing, arg.Missing, arg.ID)
+	return err
+}
+
+const setProject = `-- name: SetProject :exec
+UPDATE repositories SET project = ?1 WHERE id = ?2
+`
+
+type SetProjectParams struct {
+	Project *string
+	ID      string
+}
+
+func (q *Queries) SetProject(ctx context.Context, arg SetProjectParams) error {
+	_, err := q.exec(ctx, q.setProjectStmt, setProject, arg.Project, arg.ID)
 	return err
 }
 

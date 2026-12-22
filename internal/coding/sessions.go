@@ -42,6 +42,10 @@ const (
 
 var factKinds = []FactKind{UnmarkedFailures, LongWait, BlockedCalls, SubagentOutput, Compacted}
 
+// problemFacts are the facts that make a session one with a problem. The others are worth a
+// look, but nothing went wrong.
+var problemFacts = []FactKind{UnmarkedFailures, BlockedCalls}
+
 // Fact is something about a session, a request or a subagent that is worth a look.
 type Fact struct {
 	Kind FactKind
@@ -63,10 +67,16 @@ type StepRef struct {
 	Seq        int64
 }
 
-// Repository is a folder that agents worked in. When the text is hidden, Path is "" and Name
-// has a part of the ID, so a filter still works.
+// Repository is the project of a session: a repository with its worktrees and subfolders, or a
+// folder without Git. It is zero for a session in the home folder. When the text is hidden, Path
+// is "" and Name has a part of the ID, so a filter still works.
 type Repository struct {
 	ID, Name, Path string
+}
+
+// Machine is one that sessions ran on.
+type Machine struct {
+	ID, Name string
 }
 
 // Link says which session another one continues.
@@ -84,6 +94,7 @@ type Session struct {
 	Versions      []string
 	Title, Branch string
 	Repository    Repository
+	Machine       Machine
 	StartedAt     time.Time
 	LastActivity  time.Time
 	Live          bool
@@ -107,6 +118,10 @@ type Session struct {
 
 	row *codingsqlite.Session
 }
+
+// HasProblem reports whether something went wrong in the session. Every count of sessions with
+// problems goes by it.
+func (s *Session) HasProblem() bool { return slices.ContainsFunc(problemFacts, s.has) }
 
 // Cost is an estimate at the list prices of the APIs.
 type Cost struct {
@@ -137,11 +152,11 @@ const (
 
 // SessionQuery picks sessions. An empty field picks all.
 type SessionQuery struct {
-	Agent      agentlog.Agent
-	Repository string
-	Fact       FactKind
-	Since      time.Time
-	// Text is in the title, the repository, the branch or the ID, or in a stored text.
+	Filter
+	Fact FactKind
+	// Problem picks the sessions with a problem, as HasProblem says.
+	Problem bool
+	// Text is in the title, the project, the branch or the ID, or in a stored text.
 	Text string
 	Sort Sort
 	// Limit 0 returns no session, only the counts.
@@ -156,14 +171,18 @@ type FacetValue struct {
 
 // SessionPage is one page of the list. A filter's own values are counted without it.
 type SessionPage struct {
-	Sessions                    []Session
-	Total                       int
-	Agents, Repositories, Facts []FacetValue
+	Sessions                              []Session
+	Total                                 int
+	Agents, Repositories, Machines, Facts []FacetValue
 }
 
 // Sessions lists the sessions.
 func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, error) {
 	all, err := db.allSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inPeriod, err := db.inPeriod(ctx, all, &query.Filter)
 	if err != nil {
 		return nil, err
 	}
@@ -177,30 +196,33 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 	var found []Session
 	for i := range all {
 		session := &all[i]
-		agent, repository, fact := query.Agent == "" || session.Agent == query.Agent,
-			query.Repository == "" || session.Repository.ID == query.Repository,
-			query.Fact == "" || session.has(query.Fact)
-		if session.LastActivity.Before(query.Since) || (inTexts[session.row.ID] == nil && !session.contains(query.Text)) {
+		if !inPeriod[session.row.ID] || query.Problem && !session.HasProblem() ||
+			inTexts[session.row.ID] == nil && !session.contains(query.Text) {
 			continue
 		}
-		if repository && fact {
+		agent, repository, machine, fact := query.hasAgent(session), query.hasProject(session), query.hasMachine(session),
+			query.Fact == "" || session.has(query.Fact)
+		if repository && machine && fact {
 			page.Agents = count(page.Agents, string(session.Agent), "")
 		}
-		if agent && fact {
-			page.Repositories = count(page.Repositories, session.Repository.ID, session.Repository.Name)
+		if agent && machine && fact {
+			page.Repositories = count(page.Repositories, cmp.Or(session.Repository.ID, NoProject), session.Repository.Name)
 		}
-		if agent && repository {
+		if agent && repository && fact {
+			page.Machines = count(page.Machines, session.Machine.ID, session.Machine.Name)
+		}
+		if agent && repository && machine {
 			for _, kind := range factKinds {
 				if session.has(kind) {
 					page.Facts = count(page.Facts, string(kind), "")
 				}
 			}
-		}
-		if agent && repository && fact {
-			found = append(found, *session)
+			if fact {
+				found = append(found, *session)
+			}
 		}
 	}
-	for _, facet := range [][]FacetValue{page.Agents, page.Repositories} {
+	for _, facet := range [][]FacetValue{page.Agents, page.Repositories, page.Machines} {
 		slices.SortStableFunc(facet, func(a, b FacetValue) int { return cmp.Compare(b.Count, a.Count) })
 	}
 	slices.SortFunc(page.Facts, func(a, b FacetValue) int {
@@ -216,7 +238,11 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 	return page, db.addDetails(ctx, page.Sessions)
 }
 
-func repositoryOf(id, name, path string) Repository {
+func repositoryOf(row *codingsqlite.ListSessionRowsRow) Repository {
+	id, name, path := deref(row.ProjectID), deref(row.ProjectName), deref(row.ProjectPath)
+	if id != "" && name == "" { // The name of the folder came back, and the project is gone.
+		name, path = deref(row.FolderName), deref(row.FolderPath)
+	}
 	if name == "" && id != "" {
 		name = "repository-" + id[:min(6, len(id))]
 	}
@@ -252,7 +278,8 @@ func (db *DB) allSessions(ctx context.Context) ([]Session, error) {
 		*session = Session{
 			ID: row.PublicID, Agent: agentlog.Agent(row.Agent), AgentVersion: deref(row.AgentVersion),
 			Title: oneLine(rows[i].Title), Branch: deref(rows[i].Branch),
-			Repository: repositoryOf(deref(row.Repository), deref(rows[i].RepositoryName), deref(rows[i].RepositoryPath)),
+			Repository: repositoryOf(&rows[i]),
+			Machine:    Machine{ID: deref(row.Machine), Name: deref(rows[i].MachineName)},
 			StartedAt:  timeOf(deref(row.StartedAt)), LastActivity: timeOf(deref(row.LastActivityAt)),
 			Live:   isLive(row.LastActivityAt, now),
 			Length: microseconds(row.LengthUs),
