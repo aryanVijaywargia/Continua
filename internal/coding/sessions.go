@@ -100,6 +100,9 @@ type Session struct {
 	ContinuedFrom  *Link
 	// SourceMissing is true when the agent's own main history file is gone.
 	SourceMissing bool
+	// Found is nil when the list was asked for without a text, or only the title, the
+	// repository, the branch or the ID has it.
+	Found *Found
 
 	row *codingsqlite.Session
 }
@@ -121,8 +124,9 @@ type SessionQuery struct {
 	Repository string
 	Fact       FactKind
 	Since      time.Time
-	Text       string
-	Sort       Sort
+	// Text is in the title, the repository, the branch or the ID, or in a stored text.
+	Text string
+	Sort Sort
 	// Limit 0 returns no session, only the counts.
 	Limit, Offset int
 }
@@ -146,6 +150,12 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 	if err != nil {
 		return nil, err
 	}
+	var inTexts map[int64]*codingsqlite.SearchSessionsRow
+	if query.Text != "" {
+		if inTexts, err = db.searchSessions(ctx, query.Text); err != nil {
+			return nil, err
+		}
+	}
 	page := &SessionPage{}
 	var found []Session
 	for i := range all {
@@ -153,7 +163,7 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 		agent, repository, fact := query.Agent == "" || session.Agent == query.Agent,
 			query.Repository == "" || session.Repository.ID == query.Repository,
 			query.Fact == "" || session.has(query.Fact)
-		if session.LastActivity.Before(query.Since) || !session.contains(query.Text) {
+		if session.LastActivity.Before(query.Since) || (inTexts[session.row.ID] == nil && !session.contains(query.Text)) {
 			continue
 		}
 		if repository && fact {
@@ -183,6 +193,9 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 	page.Total = len(found)
 	start := min(query.Offset, len(found))
 	page.Sessions = found[start:min(start+query.Limit, len(found))]
+	if err := db.addFound(ctx, page.Sessions, query.Text, inTexts); err != nil {
+		return nil, err
+	}
 	return page, db.addDetails(ctx, page.Sessions)
 }
 

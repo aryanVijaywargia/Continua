@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 
@@ -43,7 +44,7 @@ func newRouter(server *Server, resolver middleware.ProjectResolver, inProcess bo
 	r.Use(chimiddleware.RequestID)
 	r.Use(chimiddleware.RealIP)
 	if !inProcess {
-		r.Use(chimiddleware.Logger)
+		r.Use(logRequests(os.Stdout))
 	}
 	r.Use(chimiddleware.Recoverer)
 	// The guard runs ahead of auth: a loopback bind needs no credential, so

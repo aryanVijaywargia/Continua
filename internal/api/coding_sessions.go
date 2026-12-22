@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
@@ -14,6 +15,9 @@ const (
 	maxCodingSessions     = 200
 	defaultCodingSteps    = 200
 	maxCodingSteps        = 500
+	defaultCodingMatches  = 100
+	maxCodingMatches      = 200
+	maxCodingSearch       = 200
 )
 
 // readCoding answers with what read returns.
@@ -56,6 +60,10 @@ func writeCodingError(w http.ResponseWriter, err error) {
 
 // ListCodingSessions handles GET /api/coding/sessions.
 func (s *Server) ListCodingSessions(w http.ResponseWriter, r *http.Request, params ListCodingSessionsParams) {
+	if utf8.RuneCountInString(valueOf(params.Q)) > maxCodingSearch {
+		writeError(w, http.StatusBadRequest, "invalid_request", "q has at most 200 characters.")
+		return
+	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		page, err := db.Sessions(r.Context(), &coding.SessionQuery{
 			Agent: agentlog.Agent(valueOf(params.Agent)), Repository: valueOf(params.Repository),
@@ -87,6 +95,22 @@ func (s *Server) GetCodingSession(w http.ResponseWriter, r *http.Request, id Cod
 			Subagents: mapAll(detail.Subagents, codingSubagent),
 			Problems:  mapAll(detail.Problems, codingProblem), ProblemTotal: detail.ProblemTotal,
 		}, nil
+	})
+}
+
+// ListCodingMatches handles GET /api/coding/sessions/{id}/matches.
+func (s *Server) ListCodingMatches(w http.ResponseWriter, r *http.Request, id CodingSessionId, params ListCodingMatchesParams) {
+	if length := utf8.RuneCountInString(params.Q); length == 0 || length > maxCodingSearch {
+		writeError(w, http.StatusBadRequest, "invalid_request", "q needs a text of 1 to 200 characters.")
+		return
+	}
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		matches, total, err := db.Matches(r.Context(), id, params.Q,
+			int(normalizeLimit(params.Limit, defaultCodingMatches, maxCodingMatches)))
+		if err != nil {
+			return nil, err
+		}
+		return CodingMatchList{Matches: mapAll(matches, codingMatch), Total: total}, nil
 	})
 }
 

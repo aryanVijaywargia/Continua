@@ -4535,7 +4535,11 @@ paths:
             format: date-time
         - name: q
           in: query
-          description: Only the sessions whose title, repository, branch or id contains this text; case does not matter
+          description: |
+            Only the sessions that contain this text: in the title, the repository, the branch or
+            the id, or in a stored prompt, answer, or input or output of a tool. The case of the
+            letters A to Z does not matter. A session with the text in its prompts, answers or
+            tools has `found`. Text that is hidden, expired, inherited or cut off is not found.
           schema:
             type: string
             maxLength: 200
@@ -4678,6 +4682,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CodingStepList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
+  /api/coding/sessions/{id}/matches:
+    get:
+      operationId: listCodingMatches
+      summary: Find a text inside a session
+      description: |
+        Returns the prompts of the session, and the answers, inputs and outputs of it and its
+        subagents, that contain the text exactly, also its spaces and line ends. The prompt of a
+        subagent is found as the input of the step that started it. What the session inherited
+        is found in the session that owns it. An input is searched as the history has it, mostly
+        JSON: a quote and a line end are found there, and a letter written as `\u00e9` is not.
+      tags: [Coding agents]
+      parameters:
+        - $ref: '#/components/parameters/CodingSessionId'
+        - name: q
+          in: query
+          required: true
+          description: The text; the case of the letters A to Z does not matter
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 100
+      responses:
+        '200':
+          description: The places in the order of time
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingMatchList'
         '400':
           $ref: '#/components/responses/InvalidRequest'
         '401':
@@ -10488,6 +10538,59 @@ components:
           description: |
             True when the agent's own main history file is gone. What Continua has read of it
             stays.
+        found:
+          $ref: '#/components/schemas/CodingFound'
+
+    CodingFound:
+      type: object
+      description: |
+        Where the text of a search is in a session. Only in a list that was asked for with `q`,
+        and absent for a session that has the text only in its title, repository, branch or id.
+      required: [total, best]
+      properties:
+        total:
+          type: integer
+          description: How many prompts, answers, inputs and outputs contain the text
+        best:
+          $ref: '#/components/schemas/CodingMatch'
+
+    CodingMatch:
+      type: object
+      description: One prompt, answer, input or output that contains the text of a search, with the first place in it
+      required: [in, before, text, after]
+      properties:
+        in:
+          type: string
+          enum: [prompt, answer, input, output]
+        name:
+          type: string
+          description: The tool, or the model of an answer; absent for a prompt
+        request_number:
+          type: integer
+          description: The request of a prompt; absent for a step
+        step:
+          $ref: '#/components/schemas/CodingStepRef'
+        before:
+          type: string
+          description: What is before the text, in one line. Private text, like the next two.
+        text:
+          type: string
+          description: The text that was searched for, as it is written here
+        after:
+          type: string
+
+    CodingMatchList:
+      type: object
+      required: [matches, total]
+      properties:
+        matches:
+          type: array
+          description: In the order of time
+          items:
+            $ref: '#/components/schemas/CodingMatch'
+        total:
+          type: integer
+          description: How many there are, also after the limit
 
     CodingSessionLink:
       type: object

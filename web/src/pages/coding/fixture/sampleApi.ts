@@ -15,6 +15,7 @@ import type {
   CodingFactKind,
   CodingFinding,
   CodingFindingDetail,
+  CodingMatch,
   CodingReview,
   CodingReviewRequest,
   CodingSession,
@@ -26,6 +27,7 @@ import type {
 } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
 import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from './plans';
+import { findInInput, findPlace } from '../session/findPlace';
 import { writeDraft } from './drafts';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
@@ -201,10 +203,17 @@ class SampleApi implements CodingApi {
     if ((query.limit ?? 0) > MAX_LIMIT) {
       throw new ApiError(400, 'invalid_request', `limit is at most ${MAX_LIMIT}.`);
     }
+    const all = this.visible().map((built): CodingSession => {
+      const places = query.q ? this.places(built, query.q) : [];
+      if (places.length === 0) return this.shown(built.session);
+      const best =
+        places.find((match) => match.in === 'prompt') ??
+        places.find((match) => match.in === 'answer') ??
+        places[0];
+      return { ...this.shown(built.session), found: { total: places.length, best } };
+    });
     const matching = (left?: keyof CodingSessionsQuery) =>
-      this.visible()
-        .map((built) => this.shown(built.session))
-        .filter((session) => matches(session, left ? { ...query, [left]: undefined } : query));
+      all.filter((session) => matches(session, left ? { ...query, [left]: undefined } : query));
     const value = SORT_VALUES[query.sort ?? 'last_activity'];
     const sessions = matching().sort((a, b) => value(b) - value(a));
     const offset = query.offset ?? 0;
@@ -248,6 +257,64 @@ class SampleApi implements CodingApi {
   async deleteSession(id: string): Promise<void> {
     this.find(id);
     this.sessions = this.built.filter((built) => built.session.id !== id);
+  }
+
+  async listMatches(sessionId: string, { limit = 100, q }: { q: string; limit?: number }) {
+    const places = this.places(this.find(sessionId), q);
+    return { matches: places.slice(0, limit), total: places.length };
+  }
+
+  /** The texts of a session that contain this one. */
+  private places(built: BuiltSession, q: string): CodingMatch[] {
+    if (this.status.settings.hide_text) return [];
+    const { prompts, requests, steps, texts } = built;
+    const inLine = (text: string) => text.replace(/\s+/g, ' ');
+    const place = (text = '', isInput = false) => {
+      const match = isInput ? findInInput(text, q) : findPlace(text, q);
+      if (!match) return [];
+      const end = match.index + match[0].length;
+      const start = Math.max(0, match.index - 60);
+      const read = (part: string) =>
+        inLine(
+          isInput && text.startsWith('{')
+            ? part.replace(/\\n/g, ' ').replace(/\\(["\\])/g, '$1')
+            : part
+        );
+      return [
+        {
+          before:
+            (start > 0 ? '…' : '') +
+            read(text.slice(start, match.index)).replace('{"command":"', ''),
+          text: read(match[0]),
+          after: read(text.slice(end, end + 160)) + (end + 160 < text.length ? '…' : ''),
+        },
+      ];
+    };
+    const found = [
+      ...requests
+        .filter((request) => !request.inherited)
+        .flatMap(({ id, number, started_at }) =>
+          place(prompts.get(id)).map((match) => ({
+            at: started_at,
+            match: { in: 'prompt' as const, request_number: number, ...match },
+          }))
+        ),
+      ...steps
+        .filter((step) => !step.inherited)
+        .flatMap((step) => {
+          const { input, output } = texts.get(step.id) ?? {};
+          const of = { name: step.name, step: stepRef(step) };
+          return [
+            ...place(input?.text, true).map((match) => ({ in: 'input' as const, ...of, ...match })),
+            ...place(output?.text).map((match) => ({
+              in: step.kind === 'LLM' ? ('answer' as const) : ('output' as const),
+              ...of,
+              ...match,
+            })),
+          ].map((match) => ({ at: step.started_at, match }));
+        }),
+    ];
+    return found.sort((a, b) => a.at.localeCompare(b.at)).map(({ match }) => match);
   }
 
   async listSteps(sessionId: string, query: Parameters<CodingApi['listSteps']>[1]) {
@@ -531,7 +598,7 @@ function matches(session: CodingSession, query: CodingSessionsQuery): boolean {
     (!query.repository || session.repository.id === query.repository) &&
     (!query.fact || hasFact(session, query.fact)) &&
     (!query.since || session.last_activity_at >= query.since) &&
-    (!query.q || text.includes(query.q.toLowerCase()))
+    (!query.q || session.found !== undefined || text.includes(query.q.toLowerCase()))
   );
 }
 

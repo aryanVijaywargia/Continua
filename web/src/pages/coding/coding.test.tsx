@@ -15,6 +15,10 @@ import { CHANGE_TEXT } from './fixture/findings';
 import { createSampleApi } from './fixture/sampleApi';
 import { StartPage } from './StartPage';
 
+// jsdom has no layout, so no way to scroll.
+const scrollIntoView = vi.fn();
+Element.prototype.scrollIntoView = scrollIntoView;
+
 function open(path: string, api: CodingApi = createSampleApi()) {
   const router = createMemoryRouter(
     createRoutesFromElements(
@@ -46,7 +50,7 @@ const rowTitles = () =>
 
 async function idOf(api: CodingApi, title: string): Promise<string> {
   const { sessions } = await api.listSessions({ q: title });
-  return sessions[0].id;
+  return sessions.find((session) => session.title?.includes(title))!.id;
 }
 
 async function findingOf(
@@ -136,6 +140,44 @@ describe('the session list', () => {
     expect(await screen.findByText('No session matches these filters.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear the filters' }));
     expect(await screen.findByText('44 sessions')).toBeInTheDocument();
+  });
+
+  it('finds text inside the sessions and opens the place', async () => {
+    const { router, user } = open('/agents');
+    await user.type(await screen.findByLabelText('Search sessions'), 'explain the ROUNDING');
+    expect(await screen.findByText('1 session found')).toBeInTheDocument();
+    const row = screen.getAllByRole('row').at(-1)!;
+    expect(row).toHaveTextContent('Prompt');
+    expect(within(row).getByText('Explain the rounding').tagName).toBe('MARK');
+    await user.click(within(row).getByRole('link'));
+    expect(router.state.location.search).toBe('?request=3&q=explain%20the%20ROUNDING');
+    const places = await screen.findByRole('region', { name: 'Places with the text' });
+    expect(await within(places).findByText('1 place')).toBeInTheDocument();
+    expect(within(places).getByRole('button')).toHaveAttribute('aria-current', 'true');
+    const request = screen.getByRole('region', { name: 'Request 3' });
+    const mark = await within(request).findByText('Explain the rounding');
+    expect(scrollIntoView.mock.contexts).toContain(mark);
+  });
+
+  it('shows no old answer while a search runs', async () => {
+    const api = createSampleApi();
+    const listSessions = api.listSessions.bind(api);
+    const { user } = open('/agents?q=nothing%20like%20this', api);
+    expect(await screen.findByText('No session matches these filters.')).toBeInTheDocument();
+    let answer = () => {};
+    const signals: Array<AbortSignal | undefined> = [];
+    api.listSessions = async (query, signal) => {
+      signals.push(signal);
+      if (query.q === 'rounding') await new Promise<void>((resolve) => (answer = resolve));
+      return listSessions(query);
+    };
+    await user.clear(screen.getByLabelText('Search sessions'));
+    await user.type(screen.getByLabelText('Search sessions'), 'rounding');
+    expect(await screen.findByText('Searching')).toBeInTheDocument();
+    expect(screen.queryByText('No session matches these filters.')).not.toBeInTheDocument();
+    expect(signals.at(-1)).toBeInstanceOf(AbortSignal);
+    act(() => answer());
+    expect(await screen.findByText(/sessions? found/)).toBeInTheDocument();
   });
 
   it('loads more sessions page by page, also past the largest page', async () => {
@@ -257,6 +299,68 @@ describe('a session', () => {
     expect(router.state.location.pathname).not.toContain(id);
   });
 
+  it('lists the places of a text, and keeps them while a step is open', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'Fix the basket total');
+    const { router, user } = open(`/agents/sessions/${id}`, api);
+    await user.type(await screen.findByLabelText('Search in this session'), 'test');
+    const places = await screen.findByRole('region', { name: 'Places with the text' });
+    const { matches } = await api.listMatches(id, { q: 'test' });
+    await waitFor(() => expect(within(places).getAllByRole('button')).toHaveLength(matches.length));
+    const index = matches.findIndex((match) => match.step);
+    await user.click(within(places).getAllByRole('button')[index]);
+    expect(router.state.location.search).toBe(`?step=${matches[index].step!.seq}&q=test`);
+    const inspector = await screen.findByRole('region', { name: 'Open step' });
+    expect((await within(inspector).findAllByText(/^test$/i))[0].tagName).toBe('MARK');
+    await user.keyboard('{Escape}');
+    expect(router.state.location.search).toContain('q=test');
+
+    await user.clear(screen.getByLabelText('Search in this session'));
+    expect(await screen.findByRole('navigation', { name: 'Requests' })).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Search in this session'), 'a*b(');
+    expect(
+      await screen.findByText('Not found. What is copied from an earlier session is found there.')
+    ).toBeInTheDocument();
+  });
+
+  it('shows the whole input when the text is not in the command', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'Fix the basket total');
+    const { matches } = await api.listMatches(id, { q: 'test' });
+    const { step } = matches.find((match) => match.step)!;
+    const input = '{"command":"npm test","description":"Run the \\"unicorn\\" tests"}';
+    const text = (value: string) => ({ state: 'stored' as const, text: value });
+    api.getStepText = async () => ({ input: text(input), output: text('ok') });
+    const steps = await api.listSteps(id, { limit: 500 });
+    api.listSteps = async () => ({
+      ...steps,
+      steps: steps.steps.map((row) => ({ ...row, has_input: true, title: 'npm test' })),
+    });
+    const { router } = open(`/agents/sessions/${id}?step=${step!.seq}&q=npm`, api);
+    expect(await screen.findByRole('heading', { name: 'Command' })).toBeInTheDocument();
+    await act(() =>
+      router.navigate(
+        `/agents/sessions/${id}?step=${step!.seq}&q=${encodeURIComponent('"unicorn"')}`
+      )
+    );
+    expect(await screen.findByRole('heading', { name: 'Input' })).toBeInTheDocument();
+    expect(screen.getByText('\\"unicorn\\"').tagName).toBe('MARK');
+  });
+
+  it('searches again when the session goes on', async () => {
+    const api = createSampleApi();
+    const id = await idOf(api, 'Fix the basket total');
+    const { client } = open(`/agents/sessions/${id}?q=zephyr`, api);
+    expect(await screen.findByText(/^Not found/)).toBeInTheDocument();
+    const detail = await api.getSession(id);
+    const match = { in: 'answer' as const, before: 'The ', text: 'zephyr', after: ' is here.' };
+    api.listMatches = async () => ({ matches: [match], total: 1 });
+    const session = { ...detail.session, last_activity_at: new Date().toISOString() };
+    api.getSession = async () => ({ ...detail, session });
+    await act(() => client.invalidateQueries({ queryKey: ['coding', 'session'] }));
+    expect(await screen.findByText('1 place')).toBeInTheDocument();
+  });
+
   it('can be deleted after a second question', async () => {
     const api = createSampleApi();
     const { router, user } = open(`/agents/sessions/${await idOf(api, 'radar view')}`, api);
@@ -271,11 +375,17 @@ describe('a session', () => {
   it('does not come back from memory once it is deleted', async () => {
     const api = createSampleApi();
     const id = await idOf(api, 'nested tables');
-    const { router, user } = open(`/agents/sessions/${id}`, api);
+    const { client, router, user } = open(`/agents/sessions/${id}`, api);
     await user.click(await screen.findByRole('button', { name: /^2.*Two levels work now/s }));
+    await user.type(screen.getByLabelText('Search in this session'), 'levels');
+    await within(await screen.findByRole('region', { name: 'Places with the text' })).findAllByText(
+      'levels'
+    );
     await user.click(screen.getByRole('button', { name: 'Delete from Continua' }));
     await user.click(screen.getByRole('button', { name: 'Delete session' }));
     await screen.findByText('43 sessions');
+    const inMemory = client.getQueryCache().getAll();
+    expect(JSON.stringify(inMemory.map(({ state }) => state.data ?? null))).not.toContain('levels');
     await router.navigate(-1);
     expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('Accept nested tables');

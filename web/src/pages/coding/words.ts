@@ -8,6 +8,7 @@ import type {
   CodingDraftKind,
   CodingFinding,
   CodingFindingKind,
+  CodingMatch,
   CodingProblemKind,
   CodingSession,
   CodingStep,
@@ -148,6 +149,20 @@ export const isOpen = ({ decision, review }: CodingFinding) =>
 export function stepPath(ref: CodingStepRef): string {
   const agent = ref.subagent_id ? `&subagent=${encodeURIComponent(ref.subagent_id)}` : '';
   return `/agents/sessions/${encodeURIComponent(ref.session_id)}?step=${ref.seq}${agent}`;
+}
+
+/** The page of a session, open at the place of a found text, with the search. */
+export function matchPath(sessionId: string, match: CodingMatch, q: string): string {
+  const place = match.step
+    ? stepPath(match.step)
+    : `${sessionPath(sessionId)}?request=${match.request_number}`;
+  return `${place}&q=${encodeURIComponent(q)}`;
+}
+
+export function matchName({ in: place, name }: CodingMatch): string {
+  if (place === 'prompt') return 'Prompt';
+  if (place === 'answer') return 'Answer';
+  return place === 'output' ? `${name}, output` : (name ?? 'Tool');
 }
 
 export const sessionPath = (id: string) => `/agents/sessions/${encodeURIComponent(id)}`;
