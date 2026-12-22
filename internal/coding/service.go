@@ -54,7 +54,7 @@ func (s *Service) Start(ctx context.Context) {
 		return
 	}
 	s.open(ctx)
-	s.read(ctx)
+	s.read(ctx, nil)
 }
 
 func (s *Service) open(ctx context.Context) {
@@ -64,8 +64,9 @@ func (s *Service) open(ctx context.Context) {
 	}
 }
 
-// read starts the importer for the agents that the user lets Continua read.
-func (s *Service) read(ctx context.Context) {
+// read starts the importer for the agents that the user lets Continua read. It goes on after
+// the last one, or nil.
+func (s *Service) read(ctx context.Context, last *importer) {
 	if s.db == nil {
 		return
 	}
@@ -88,6 +89,9 @@ func (s *Service) read(ctx context.Context) {
 	ended := make(chan struct{})
 	s.importer = newImporter(s.db, histories)
 	s.importer.round = s.round
+	if last != nil {
+		s.importer.running = last.running
+	}
 	s.stopImporter = func() {
 		cancel()
 		<-ended
@@ -99,12 +103,14 @@ func (s *Service) read(ctx context.Context) {
 }
 
 // pause stops the importer, so that nothing is written while the user's decision takes
-// effect.
-func (s *Service) pause() {
-	if s.importer != nil {
+// effect. It returns the importer that ran, or nil.
+func (s *Service) pause() *importer {
+	last := s.importer
+	if last != nil {
 		s.stopImporter()
 		s.importer, s.stopImporter = nil, nil
 	}
+	return last
 }
 
 // missing says why there is no open file.
@@ -172,8 +178,7 @@ func (s *Service) Consent(ctx context.Context, agents []agentlog.Agent, change S
 			return s.openErr
 		}
 	}
-	s.pause()
-	defer s.read(ctx)
+	defer s.read(ctx, s.pause())
 	return s.db.setConsents(ctx, agents, change, time.Now().UnixMicro())
 }
 
@@ -184,8 +189,7 @@ func (s *Service) ChangeSettings(ctx context.Context, change SettingsChange) err
 	if s.db == nil {
 		return s.missing()
 	}
-	s.pause()
-	defer s.read(context.WithoutCancel(ctx))
+	defer s.read(context.WithoutCancel(ctx), s.pause())
 	return s.db.ChangeSettings(ctx, change)
 }
 
@@ -200,7 +204,7 @@ func (s *Service) DeleteAll(ctx context.Context) error {
 	}
 	if err := sqlite.Delete(ctx, s.path); err != nil {
 		s.open(ctx) // Another process has it open.
-		s.read(ctx)
+		s.read(ctx, nil)
 		return fmt.Errorf("delete %s: %w", s.path, err)
 	}
 	s.openErr = nil

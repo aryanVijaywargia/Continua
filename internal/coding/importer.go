@@ -54,7 +54,8 @@ type importer struct {
 	// that failed.
 	done map[string]fileState
 	// running has the texts of the commands without a result, by the key of their file and
-	// their SourceID. The stored text can be hidden or cut.
+	// their SourceID. The stored text can be hidden or cut. After a new start of the server a
+	// command without its whole text gets no check.
 	running map[[2]string]string
 
 	mu       sync.Mutex
@@ -181,7 +182,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 	})
 	for i := range todo {
 		im.report(total, len(todo)-i)
-		if time.Now().After(deadline) {
+		if i > 0 && time.Now().After(deadline) { // Each call gets on, also when the look took long.
 			return true, listErrs
 		}
 		state := stateOf(&todo[i].File)

@@ -335,6 +335,41 @@ func TestImporter_ChecksACommandWithHiddenText(t *testing.T) {
 	}
 }
 
+// A change of the settings while a command runs does not lose its check.
+func TestService_ChecksACommandAfterAChange(t *testing.T) {
+	t.Parallel()
+	ctx, folder := context.Background(), t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), bashCall("t1", "go test ./...", 1), "")
+	s := NewService(filepath.Join(t.TempDir(), "coding.db"), claudecode.NewHistory(folder))
+	s.round = 10 * time.Millisecond
+	require.NoError(t, s.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{}))
+	count := func(where string) (n int) {
+		require.NoError(t, s.db.file.ReadDB().QueryRow("SELECT count(*) FROM commands WHERE "+where).Scan(&n))
+		return n
+	}
+	require.Eventually(t, func() bool { return count("1") == 1 }, 10*time.Second, time.Millisecond)
+	require.NoError(t, s.ChangeSettings(ctx, SettingsChange{HideText: ptr(true)}))
+	require.Equal(t, 1, count("command IS NULL"))
+	appendTo(t, path, bashResult("t1", "FAIL\tshop\t0.1s\nFAIL", 2)+"\n")
+	require.Eventually(t, func() bool { return count("check_verdict = 'failed'") == 1 }, 10*time.Second, time.Millisecond)
+	require.NoError(t, s.Close())
+}
+
+// A look that takes longer than its round still reads a file. A title without a time gets
+// that of its file.
+func TestImporter_SlowLook(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	historyFile(t, folder, `{"type":"custom-title","customTitle":"mine"}`, "")
+	db := openTestDB(t)
+	more, err := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)}).once(context.Background(), true, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	assert.False(t, more)
+	var same bool
+	require.NoError(t, db.file.ReadDB().QueryRow("SELECT t.at = s.modified_at FROM texts t JOIN sources s ON s.id = t.source WHERE t.text = 'mine'").Scan(&same))
+	assert.True(t, same)
+}
+
 // A request lasts until the result of its last step, also when the next one started before.
 func TestImporter_AResultAfterTheNextPrompt(t *testing.T) {
 	t.Parallel()
