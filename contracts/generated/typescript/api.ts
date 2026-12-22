@@ -5719,7 +5719,9 @@ export interface components {
              * Format: int64
              * @description How long the main agent worked: the lengths of the requests together. The time
              *     between an answer and the next prompt does not count, and subagents add nothing,
-             *     because they work while the main agent waits.
+             *     because they work while the main agent waits. A pause in a request, in which no
+             *     agent did a step, counts for at most 5 minutes, and one step for at most 10,
+             *     because the history does not say how much of it was the wait for a yes.
              *
              */
             length_ms: number;
@@ -5847,7 +5849,7 @@ export interface components {
             ended_at?: string;
             /**
              * Format: int64
-             * @description From the prompt to the end of the request's last step
+             * @description How long the agent worked on it, as the `length_ms` of the session. A long wait makes it shorter than the time until `ended_at`.
              */
             length_ms: number;
             tokens: components["schemas"]["CodingTokens"];
@@ -6226,12 +6228,22 @@ export interface components {
             with_problems: number;
             /**
              * Format: int64
-             * @description How long the main agents worked on requests
+             * @description How long the main agents worked, as the `length_ms` of a session
              */
             active_ms: number;
             tokens: components["schemas"]["CodingTokens"];
             /** @description Absent when no answer has a known price */
             estimated_cost?: components["schemas"]["CodingCost"];
+        };
+        /** @description The same hours of the days before the period, so that a part of today is compared with the
+         *     same part of yesterday. Absent when the period has no `from`, or when no session is that
+         *     old.
+         *      */
+        CodingPreviousTotals: components["schemas"]["CodingTotals"] & {
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
         };
         CodingOverview: {
             done: components["schemas"]["CodingDone"];
@@ -6246,16 +6258,14 @@ export interface components {
                 /** @description How many sessions have no token count in their history. They are not in the sum. */
                 sessions_without_tokens: number;
             };
-            /** @description The equally long period before. Absent when the period has no `from`, or when no
-             *     session is that old.
-             *      */
-            previous?: components["schemas"]["CodingTotals"];
+            previous?: components["schemas"]["CodingPreviousTotals"];
             /** @description The four weeks before `to`, or before now, the oldest first. They follow the filters,
              *     but not `from`.
              *      */
             weeks: components["schemas"]["CodingWeek"][];
-            /** @description The first claims, in the order of `/api/coding/claims` */
+            /** @description The first claims, as `/api/coding/claims` returns them with `grouped` */
             claims: components["schemas"]["CodingClaim"][];
+            /** @description How many claims there are when they are `grouped` */
             claim_total: number;
             /** @description What the numbers leave out, in plain sentences */
             not_covered: string[];
@@ -6377,6 +6387,26 @@ export interface components {
             where?: string;
             /** @description The finding to decide about, or to draft from. Absent when there is none. */
             finding_id?: string;
+            extension?: components["schemas"]["CodingClaimExtension"];
+            /** @description The other claims that the same change answers. Only there when the claims are
+             *     grouped, and when there are some.
+             *      */
+            same_change?: components["schemas"]["CodingSameChange"][];
+        };
+        /** @description The skill or the MCP server that the claim is about. Absent when it is about none. */
+        CodingClaimExtension: {
+            /** @enum {string} */
+            kind: "skill" | "mcp_server";
+            /** @description The name of a skill of a plugin starts with that of the plugin and a colon */
+            name: string;
+        };
+        CodingSameChange: {
+            /** @description The id of the claim */
+            id: string;
+            /** @description The command or the name of the extension. It can have private text. */
+            about: string;
+            finding_id?: string;
+            extension?: components["schemas"]["CodingClaimExtension"];
         };
         CodingProof: {
             session_id: string;
@@ -11058,6 +11088,11 @@ export interface operations {
                 to?: components["parameters"]["CodingTo"];
                 /** @description Only claims of these kinds */
                 kind?: components["schemas"]["CodingClaimKind"][];
+                /** @description True puts the claims of one agent that ask for the same change into the
+                 *     `same_change` of the first of them. All extensions to switch off in one place are
+                 *     one change. `total` and `limit` then count what is left.
+                 *      */
+                grouped?: boolean;
                 limit?: number;
             };
             header?: never;

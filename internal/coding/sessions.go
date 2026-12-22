@@ -102,7 +102,8 @@ type Session struct {
 	StartedAt     time.Time
 	LastActivity  time.Time
 	Live          bool
-	// Length is how long the main agent worked.
+	// Length is how long the main agent worked. Of a long wait only the first minutes count, as
+	// maxPause and maxCall say.
 	Length time.Duration
 	// LongestCommand is nil for a session without a command that returned.
 	LongestCommand *time.Duration

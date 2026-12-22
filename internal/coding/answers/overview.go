@@ -54,6 +54,12 @@ type Week struct {
 	coding.Count
 }
 
+// Past is the same hours of the days before a period.
+type Past struct {
+	From, To time.Time
+	Totals
+}
+
 // Overview is the short answer to what the agents did, what went wrong and what it cost.
 type Overview struct {
 	Total                              Totals
@@ -61,12 +67,11 @@ type Overview struct {
 	Problems                           []ProblemCount
 	// WithoutTokens is how many sessions have no token count, so the sum is too low.
 	WithoutTokens int
-	// Previous has the equally long period before, or is nil: the period has no start, or
-	// nothing is that old.
-	Previous *Totals
+	// Previous has the period before, or is nil: the period has no start, or nothing is that old.
+	Previous *Past
 	// Weeks ends with the week before the end of the period, or before now.
 	Weeks []Week
-	// Claims has the first ones, and ClaimTotal counts all.
+	// Claims has the first ones, as Grouped returns them, and ClaimTotal counts all of these.
 	Claims     []Claim
 	ClaimTotal int
 	// NotCovered says in sentences what the numbers leave out.
@@ -103,6 +108,7 @@ func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Over
 	if err != nil {
 		return nil, err
 	}
+	claims = Grouped(claims)
 	overview.Claims, overview.ClaimTotal = claims[:min(topClaims, len(claims))], len(claims)
 	if err := overview.addLimits(ctx, db, filter, activity, now); err != nil {
 		return nil, err
@@ -227,6 +233,17 @@ func earlier(a, b time.Time) time.Time {
 	return b
 }
 
+// daysBefore moves a period back by as few whole days as it needs to be over when it started. So
+// the morning of today is compared with the morning of yesterday, and not with the night.
+func daysBefore(from, to time.Time) (earlierFrom, earlierTo time.Time) {
+	from, to = from.Local(), to.Local()
+	days := max(1, int(to.Sub(from)/(24*time.Hour)))
+	for to.AddDate(0, 0, -days).After(from) {
+		days++
+	}
+	return from.AddDate(0, 0, -days), to.AddDate(0, 0, -days)
+}
+
 // addPast adds the period before, and the last weeks.
 func (o *Overview) addPast(ctx context.Context, db *coding.DB, filter *coding.Filter, now time.Time) error {
 	end := now
@@ -235,14 +252,13 @@ func (o *Overview) addPast(ctx context.Context, db *coding.DB, filter *coding.Fi
 	}
 	if !filter.From.IsZero() && filter.From.Before(end) {
 		before := *filter
-		before.From, before.To = filter.From.Add(-end.Sub(filter.From)), filter.From
+		before.From, before.To = daysBefore(filter.From, end)
 		activity, err := db.Activity(ctx, &before)
 		if err != nil {
 			return err
 		}
 		if len(activity.Sessions) > 0 {
-			total := totalsOf(activity)
-			o.Previous = &total
+			o.Previous = &Past{From: before.From, To: before.To, Totals: totalsOf(activity)}
 		}
 	}
 	filters := make([]coding.Filter, weeks)

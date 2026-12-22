@@ -336,6 +336,99 @@ func (q *Queries) ListRunsOfCommand(ctx context.Context, arg ListRunsOfCommandPa
 	return items, nil
 }
 
+const listSessionRequestTimes = `-- name: ListSessionRequestTimes :many
+SELECT requests.number, requests.started_at, requests.ended_at, messages.counted_in IS NOT NULL AS inherited
+FROM sources
+JOIN requests ON requests.source = sources.id
+JOIN messages ON messages.id = requests.message
+WHERE sources.session = ? AND sources.subagent_id = ''
+ORDER BY requests.started_at
+`
+
+type ListSessionRequestTimesRow struct {
+	Number    int64
+	StartedAt int64
+	EndedAt   int64
+	Inherited bool
+}
+
+// As ListRequestSpans, for one session and with the inherited requests.
+func (q *Queries) ListSessionRequestTimes(ctx context.Context, session int64) ([]ListSessionRequestTimesRow, error) {
+	rows, err := q.query(ctx, q.listSessionRequestTimesStmt, listSessionRequestTimes, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionRequestTimesRow{}
+	for rows.Next() {
+		var i ListSessionRequestTimesRow
+		if err := rows.Scan(
+			&i.Number,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.Inherited,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionStepTimes = `-- name: ListSessionStepTimes :many
+SELECT messages.counted_in IS NOT NULL AS inherited, CAST(min(steps.started_at) AS INTEGER) AS started_at,
+       CAST(max(min(steps.started_at + CAST(?1 AS INTEGER),
+           CASE WHEN steps.mark IN ('denied', 'hook_blocked') OR steps.name IN ('AskUserQuestion', 'ExitPlanMode', 'request_user_input')
+                THEN steps.started_at ELSE coalesce(steps.ended_at, steps.started_at) END)) AS INTEGER) AS ended_at
+FROM sources
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+WHERE sources.session = ?2
+GROUP BY inherited, steps.started_at / 60000000
+ORDER BY started_at
+`
+
+type ListSessionStepTimesParams struct {
+	LongestUs int64
+	Session   int64
+}
+
+type ListSessionStepTimesRow struct {
+	Inherited bool
+	StartedAt int64
+	EndedAt   int64
+}
+
+// As SumActivity, for one session and with the inherited steps.
+func (q *Queries) ListSessionStepTimes(ctx context.Context, arg ListSessionStepTimesParams) ([]ListSessionStepTimesRow, error) {
+	rows, err := q.query(ctx, q.listSessionStepTimesStmt, listSessionStepTimes, arg.LongestUs, arg.Session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionStepTimesRow{}
+	for rows.Next() {
+		var i ListSessionStepTimesRow
+		if err := rows.Scan(&i.Inherited, &i.StartedAt, &i.EndedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWrongOwners = `-- name: ListWrongOwners :many
 SELECT ranked.id, ranked.session, ranked.source, CAST(ranked.owner AS INTEGER) AS owner
 FROM (
@@ -422,8 +515,7 @@ func (q *Queries) LongestCommand(ctx context.Context, session int64) (int64, err
 const requestTotals = `-- name: RequestTotals :one
 SELECT count(*) AS requests,
        CAST(coalesce(min(requests.started_at), 0) AS INTEGER) AS first_at,
-       CAST(coalesce(max(requests.ended_at), 0) AS INTEGER) AS last_at,
-       CAST(coalesce(sum(requests.ended_at - requests.started_at), 0) AS INTEGER) AS length_us
+       CAST(coalesce(max(requests.ended_at), 0) AS INTEGER) AS last_at
 FROM sources
 JOIN requests ON requests.source = sources.id
 JOIN messages ON messages.id = requests.message
@@ -434,20 +526,13 @@ type RequestTotalsRow struct {
 	Requests int64
 	FirstAt  int64
 	LastAt   int64
-	LengthUs int64
 }
 
-// The prompts of the main file that count in the session, and the time from each to the end
-// of its last step.
+// The prompts of the main file that count in the session.
 func (q *Queries) RequestTotals(ctx context.Context, session int64) (RequestTotalsRow, error) {
 	row := q.queryRow(ctx, q.requestTotalsStmt, requestTotals, session)
 	var i RequestTotalsRow
-	err := row.Scan(
-		&i.Requests,
-		&i.FirstAt,
-		&i.LastAt,
-		&i.LengthUs,
-	)
+	err := row.Scan(&i.Requests, &i.FirstAt, &i.LastAt)
 	return i, err
 }
 

@@ -56,6 +56,8 @@ type Command struct {
 	readsFrom string
 	// inline is the script of an interpreter that is in the line itself.
 	inline string
+	// open is true when another command adds arguments to it, as `xargs` does.
+	open bool
 }
 
 // condition is that the commands from first up to last, without last itself, have failed, or
@@ -71,6 +73,9 @@ type Line struct {
 	// Commands has the programs in the order of the line. It is empty when the shell itself
 	// would not understand the line.
 	Commands []Command
+	// inner has the programs that run inside another command of the line, as in `$(...)` or after
+	// `xargs`. They say nothing about the result of the line, so only SharesWork looks at them.
+	inner []Command
 }
 
 // Parse reads a line.
@@ -79,12 +84,13 @@ func Parse(line string) *Line {
 	if len(line) <= maxLine {
 		p.script(line, place{decides: true}, false)
 	}
-	return &Line{Commands: p.commands}
+	return &Line{Commands: p.commands, inner: p.inner}
 }
 
 type parser struct {
 	printer   *syntax.Printer
 	commands  []Command
+	inner     []Command
 	pipelines int
 	depth     int
 	// codes has the pipelines whose result is in a variable.
@@ -115,6 +121,53 @@ func (p *parser) script(text string, at place, pipefail bool) {
 		return
 	}
 	p.statements(file.Stmts, at, &options{pipefail: pipefail})
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch node := node.(type) {
+		case *syntax.CmdSubst:
+			p.inside(func(p *parser) { p.statements(node.Stmts, place{}, &options{}) })
+		case *syntax.ProcSubst:
+			p.inside(func(p *parser) { p.statements(node.Stmts, place{}, &options{}) })
+		}
+		return true
+	})
+}
+
+// inside reads commands that run inside another one.
+func (p *parser) inside(read func(p *parser)) {
+	inner := parser{printer: p.printer, depth: p.depth, codes: map[string]int{}}
+	read(&inner)
+	p.inner = slices.Concat(p.inner, inner.commands, inner.inner)
+}
+
+// started reads the command that this program gets as its arguments and runs.
+func (p *parser) started(program string, args []string) {
+	if p.depth >= maxDepth {
+		return
+	}
+	p.depth++
+	defer func() { p.depth-- }()
+	switch program {
+	case "eval":
+		p.inside(func(p *parser) { p.script(strings.Join(args, " "), place{}, false) })
+	case "xargs":
+		args = args[optionsEnd(args, []string{"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"}):]
+		p.runOpen(args)
+	case "find":
+		if i := slices.IndexFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "-exec") || strings.HasPrefix(arg, "-ok") }); i >= 0 {
+			p.runOpen(args[i+1:])
+		}
+	}
+}
+
+// runOpen reads the command that `xargs` or `find` starts, without the places for its arguments.
+func (p *parser) runOpen(words []string) {
+	words = slices.DeleteFunc(slices.Clone(words), func(word string) bool { return slices.Contains([]string{"{}", "+", ";"}, word) })
+	p.inside(func(p *parser) {
+		p.run(words, place{}, &options{})
+		for i := range p.commands {
+			p.commands[i].open = true
+		}
+	})
 }
 
 // statements reads a list, whose last statement decides the result.
@@ -290,6 +343,11 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 	for _, word := range call.Args {
 		words = append(words, p.word(word))
 	}
+	p.run(words, at, set)
+}
+
+// run reads a program and its arguments.
+func (p *parser) run(words []string, at place, set *options) {
 	words = unwrap(words)
 	if len(words) == 0 {
 		return
@@ -322,6 +380,7 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 		readsFrom:   at.readsFrom,
 		inline:      inlineScript(program, args, at.input),
 	})
+	p.started(program, args)
 }
 
 // nested reads the script of `bash -c`, whose commands stand where the shell stood.
@@ -467,6 +526,64 @@ func (l *Line) Main() *Command {
 	return nil
 }
 
+// SharesWork reports whether the line has a command that does the work of the other line, alone,
+// beside other commands or inside one. The work of a line is each command that changes something,
+// or for a line that changes nothing, what it reads.
+func (l *Line) SharesWork(other *Line) bool {
+	mine, others := slices.Concat(l.Commands, l.inner), slices.Concat(other.Commands, other.inner)
+	reads := (&Line{Commands: others}).ReadsOnly()
+	return slices.ContainsFunc(others, func(work Command) bool {
+		if work.prepares() || work.shortens() || !reads && work.readsOnly() {
+			return false
+		}
+		return slices.ContainsFunc(mine, func(c Command) bool { return c.sameWork(&work) })
+	})
+}
+
+// sameWork reports whether two commands are the same but for paths and numbers, or for the options
+// of the same subcommand or script. Two files are not the same thing to read.
+func (c *Command) sameWork(other *Command) bool {
+	if script := c.scriptFile(); script != "" && script == other.scriptFile() {
+		return true
+	}
+	if c.interpreter() != other.interpreter() {
+		return false
+	}
+	if c.readsOnly() {
+		return slices.Equal(c.Args, other.Args)
+	}
+	if c.Subcommand != "" && c.Subcommand == other.Subcommand {
+		return true
+	}
+	mine, others := *c, *other
+	mine.Program, others.Program = "", ""
+	a, b := mine.normalized(), others.normalized()
+	return a == b || c.open && strings.HasPrefix(b, a+" ") || other.open && strings.HasPrefix(a, b+" ")
+}
+
+// interpreter is the program, with one name for all versions of Python.
+func (c *Command) interpreter() string {
+	if strings.HasPrefix(c.Program, "python") {
+		return "python"
+	}
+	return c.Program
+}
+
+// scriptFile is the name of the script that the command runs, by itself or through an interpreter
+// or a shell: `./deploy.sh`, `bash deploy.sh` and `source deploy.sh` are the same work. It is "" for
+// another program.
+func (c *Command) scriptFile() string {
+	switch {
+	case slices.Contains(interpreters, c.Program):
+		return c.Subcommand
+	case (c.Program == "." || c.Program == "source") && len(c.Args) > 0:
+		return path.Base(c.Args[0])
+	case path.Ext(c.Program) != "":
+		return c.Program
+	}
+	return ""
+}
+
 // Reading returns the commands whose whole pipeline changes nothing.
 func (l *Line) Reading() []Command {
 	changes := map[int]bool{}
@@ -484,31 +601,6 @@ func (l *Line) Changes(file string) bool {
 	return slices.ContainsFunc(l.Commands, func(c Command) bool {
 		return c.writesTo == file || !c.prepares() && !c.readsOnly() && slices.Contains(c.Args, file)
 	})
-}
-
-// SharesWork reports whether the line has a command that does the work of the other line, alone or
-// beside other commands. The work of a line is each command that changes something, or for a line
-// that changes nothing, what it reads.
-func (l *Line) SharesWork(other *Line) bool {
-	reads := other.ReadsOnly()
-	return slices.ContainsFunc(other.Commands, func(work Command) bool {
-		if work.prepares() || work.shortens() || !reads && work.readsOnly() {
-			return false
-		}
-		return slices.ContainsFunc(l.Commands, func(c Command) bool { return c.sameWork(&work) })
-	})
-}
-
-// sameWork reports whether two commands are the same but for paths and numbers, or for the options
-// of the same subcommand. Two files are not the same thing to read.
-func (c *Command) sameWork(other *Command) bool {
-	if c.Program != other.Program {
-		return false
-	}
-	if c.readsOnly() {
-		return slices.Equal(c.Args, other.Args)
-	}
-	return c.Subcommand != "" && c.Subcommand == other.Subcommand || c.normalized() == other.normalized()
 }
 
 // ReadsOnly is true when no command of the line changes anything.

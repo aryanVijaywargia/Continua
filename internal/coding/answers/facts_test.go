@@ -62,6 +62,7 @@ func TestFacts(t *testing.T) {
 		assert.Equal(t, fact.StillTrue, string(claim.StillTrue), claim.Says)
 		assert.Equal(t, fact.Setup, claim.Setup, claim.Says)
 		assert.NotEmpty(t, claim.Next, claim.Says)
+		assert.Contains(t, claim.Says, strings.TrimSuffix(claim.About(), "…"))
 		require.Len(t, claim.Proof, maxProof, claim.Says)
 		for _, proof := range claim.Proof {
 			assertProof(t, db, &claim, proof, fact.Proof)

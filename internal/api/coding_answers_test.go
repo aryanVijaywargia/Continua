@@ -8,6 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding/answers"
 )
 
 func TestCodingAnswers(t *testing.T) {
@@ -60,11 +63,24 @@ func TestCodingAnswers(t *testing.T) {
 	assert.Equal(t, "go test ./...", *detail.Cases[0].Command)
 	assert.Equal(t, "--- FAIL: TestCart", *detail.Cases[0].Evidence)
 
+	assert.Equal(t, list, getCoding[CodingClaimList](t, router, "/api/coding/claims?grouped=true"), "nothing to group")
 	assert.Empty(t, getCoding[CodingClaimList](t, router, "/api/coding/claims?kind=repeated&kind=large_output").Claims)
 	later := url.Values{"from": {at.Add(time.Hour).Format(time.RFC3339)}}.Encode()
 	assert.Empty(t, getCoding[CodingClaimList](t, router, "/api/coding/claims?"+later).Claims)
 	empty := getCoding[CodingOverview](t, router, "/api/coding/overview?"+later)
 	assert.Zero(t, empty.Done.Total)
 	assert.Equal(t, 3, empty.Previous.Sessions)
+	assert.False(t, empty.Previous.To.After(at.Add(time.Hour)))
 	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, "/api/coding/claims/claim_gone", "").Code)
+}
+
+func TestCodingClaim_SameChange(t *testing.T) {
+	claim := answers.Claim{ID: "a", SameChange: []answers.Claim{
+		{ID: "b", FindingID: "f", Extension: &answers.Extension{Kind: agentlog.Skill, Name: "docs:write"}},
+	}}
+	mapped := codingClaim(&claim)
+	require.NotNil(t, mapped.SameChange)
+	assert.Nil(t, mapped.Extension)
+	other := (*mapped.SameChange)[0]
+	assert.Equal(t, []string{"b", "f", "skill", "docs:write"}, []string{other.Id, *other.FindingId, string(other.Extension.Kind), other.Extension.Name})
 }
