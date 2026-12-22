@@ -154,7 +154,16 @@ func TestClaims_Decided(t *testing.T) {
 		require.Len(t, done, 1)
 		assert.Equal(t, large[0].ID, done[0].ID)
 		assert.Equal(t, state, done[0].Decision.State)
+		found, err := FindClaim(ctx, db, done[0].ID)
+		require.NoError(t, err)
+		assert.Equal(t, done[0], *found)
 		decide(&done[0], coding.Decision{State: coding.DecisionOpen})
+		again, err := Claims(ctx, db, &coding.Filter{}, kind)
+		require.NoError(t, err)
+		require.Len(t, again, len(large))
+		for i := range again {
+			assert.Zero(t, again[i].Decision, "as if nobody had decided, so it is in its group again")
+		}
 	}
 }
 

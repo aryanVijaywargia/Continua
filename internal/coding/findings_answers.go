@@ -104,6 +104,8 @@ func (db *DB) Decide(ctx context.Context, ids []string, decision *Decision) erro
 		made = Decision{State: decision.State, Reason: cleanReason(decision.Reason), Skill: decision.Skill, At: timeOf(now)}
 		row.Reason, row.Skill, row.DecidedAt = orNull(made.Reason), orNull(made.Skill), &now
 	}
+	db.found.deciding.Lock()
+	defer db.found.deciding.Unlock()
 	err = db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
 		q := db.writeQ.WithTx(tx)
 		for _, id := range ids {

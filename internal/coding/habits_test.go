@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -91,6 +92,86 @@ func TestHabits_AFindingSaysMore(t *testing.T) {
 		failThen(7, missingScript, agentlog.Failed, "pnpm --filter web check"))...)
 	theFinding(t, db, FindingWorkedInstead)
 	assert.Empty(t, habitsOf(t, db, HabitFailing))
+}
+
+func theHabit(t *testing.T, db *DB, kind HabitKind) *Habit {
+	t.Helper()
+	found := habitsOf(t, db, kind)
+	require.Len(t, found, 1)
+	return &found[0]
+}
+
+func rejected(t *testing.T, db *DB, id string) {
+	t.Helper()
+	require.NoError(t, db.Decide(context.Background(), []string{id}, &Decision{State: DecisionRejected, Reason: "I need it"}))
+}
+
+// What the user said about a skill that nobody uses stays when another project has it too.
+func TestHabits_AnUnusedSkillOfASecondProject(t *testing.T) {
+	db := openTestDB(t)
+	with := func(folder string, daysAgo int) *history {
+		h := newHistory(folder, time.Now().AddDate(0, 0, -daysAgo)).prompt("x").answer(1)
+		h.Listed = []agentlog.Extension{{Kind: agentlog.Skill, Name: "deploy"}}
+		return h
+	}
+	histories := make([]*history, 0, unusedSessions+1)
+	for i := range unusedSessions + 1 {
+		histories = append(histories, with("/home/dev/shop", 2*i+1))
+	}
+	storeAll(t, db, histories...)
+	before := theHabit(t, db, HabitUnused)
+	assert.NotEmpty(t, before.Repository.ID)
+	rejected(t, db, before.ID)
+	store(t, db, mainFile("other"), &with("/home/dev/blog", 0).Batch)
+	after := theHabit(t, db, HabitUnused)
+	assert.Empty(t, after.Repository.ID)
+	assert.True(t, after.Decided())
+}
+
+// What the user said about a habit stays when its folder becomes a part of a project.
+func TestHabits_OfAFolderThatGetsAProject(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	writeTree(t, root, map[string]string{"shop/web/": ""})
+	for i := range 3 {
+		h := day(9-i, "x").sh("make preview", "make: *** No rule to make target 'preview'.  Stop.", agentlog.Failed)
+		h.Folder = filepath.Join(root, "shop/web")
+		store(t, db, mainFile(fmt.Sprintf("s%d", i)), &h.Batch)
+	}
+	before := theHabit(t, db, HabitFailing)
+	rejected(t, db, before.ID)
+	writeTree(t, root, map[string]string{"shop/.git/": ""})
+	db.folders = folders{}
+	require.NoError(t, db.FindProjects(ctx))
+	after := theHabit(t, db, HabitFailing)
+	assert.NotEqual(t, before.ID, after.ID)
+	assert.True(t, after.Decided())
+
+	require.NoError(t, db.Decide(ctx, []string{after.ID}, &Decision{State: DecisionOpen}))
+	answers, err := db.q.ListAnswers(ctx)
+	require.NoError(t, err)
+	require.Len(t, answers, 1, "it moved to the new id")
+	assert.Equal(t, after.ID, answers[0].Finding)
+}
+
+// A session that goes on after the change has not filled its context again.
+func TestHabits_CompactionsAfterAChange(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	full := func(daysAgo int) *history {
+		return day(daysAgo, "x").step(agentlog.Compaction, "auto", time.Second, nil).step(agentlog.Compaction, "auto", time.Second, nil)
+	}
+	last := full(1)
+	storeAll(t, db, full(3), full(2), last)
+	h := theHabit(t, db, HabitCompactions)
+	assert.Equal(t, last.at.Add(-time.Second), h.LastSeen)
+	require.NoError(t, db.Decide(ctx, []string{h.ID}, &Decision{State: DecisionApplied}))
+
+	last.at = time.Now().Add(time.Minute)
+	last.prompt("Go on").answer(1)
+	store(t, db, mainFile("s2"), &last.Batch)
+	assert.True(t, theHabit(t, db, HabitCompactions).Decided())
+	last.step(agentlog.Compaction, "auto", time.Second, nil)
+	store(t, db, mainFile("s2"), &last.Batch)
+	assert.False(t, theHabit(t, db, HabitCompactions).Decided())
 }
 
 // What is left out of the answer about one project is not what is left out of another one.

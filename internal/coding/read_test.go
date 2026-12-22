@@ -294,6 +294,8 @@ func TestSessions_Cost(t *testing.T) {
 	db, err = Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	_, err = db.ReadOnce(ctx)
+	require.NoError(t, err)
 	check()
 }
 

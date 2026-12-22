@@ -24,8 +24,17 @@ func (u *Update) setProblems(session int64, row *codingsqlite.SetTotalsParams) e
 	if err != nil && !isNoRows(err) {
 		return err
 	}
-	if deref(check.CheckVerdict) == "failed" && check.WithoutResult == 0 {
-		row.FailedCheckSource, row.FailedCheckSeq = &check.Source, &check.Seq
+	if deref(check.CheckVerdict) == "failed" {
+		unknown, err := u.q.RanWithoutResult(u.ctx, codingsqlite.RanWithoutResultParams{
+			Session: session, Since: check.StartedAt, Program: deref(check.Program), Subcommand: deref(check.Subcommand),
+		})
+		if err != nil {
+			return err
+		}
+		// Without the text of the commands, what was known before is the best answer.
+		if unknown == 0 || check.Program == nil && check.WasKnown == 1 {
+			row.FailedCheckSource, row.FailedCheckSeq = &check.Source, &check.Seq
+		}
 	}
 
 	commands, err := u.q.ListFailedOften(u.ctx, codingsqlite.ListFailedOftenParams{Session: session, Times: failedTimes})

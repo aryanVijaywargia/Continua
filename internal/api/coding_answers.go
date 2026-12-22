@@ -136,7 +136,7 @@ func codingClaim(claim *answers.Claim) CodingClaim {
 		})
 		mapped.SameChange = &same
 	}
-	if state := claim.Decision.State; state != "" && state != coding.DecisionOpen {
+	if claim.Decision.State != "" {
 		decision := codingDecision(&claim.Decision)
 		mapped.Decision = &decision
 	}

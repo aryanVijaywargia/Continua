@@ -185,6 +185,7 @@ func (f *Finding) repeatedLesson() lesson {
 var (
 	nameWord = regexp.MustCompile(`[a-z]+`)
 	backtick = regexp.MustCompile("`+")
+	tag      = regexp.MustCompile(`</?\w[^<>]*>`)
 )
 
 // nameOf makes a short name for a file from the words of a command.
@@ -218,7 +219,8 @@ func (l *lesson) skill() string {
 	var description bytes.Buffer // JSON is also YAML, whatever the text has in it.
 	encoder := json.NewEncoder(&description)
 	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(l.use) // A string always encodes.
+	// A description of a skill cannot have a tag, and `cat <path>` looks like one.
+	_ = encoder.Encode(tag.ReplaceAllString(l.use, "…")) // A string always encodes.
 	var steps strings.Builder
 	for i, step := range l.steps {
 		fmt.Fprintf(&steps, "%d. %s\n", i+1, step)

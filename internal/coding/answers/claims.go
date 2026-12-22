@@ -43,9 +43,10 @@ type Claim struct {
 	Next string
 	// Change is what makes it better for good, or "". Where names the file for it, or is "".
 	Change, Where string
-	// FindingID is "" for a claim without a finding. Then Decision is what the user did with it.
+	// FindingID is "" for a claim without a finding.
 	FindingID string
-	Decision  coding.Decision
+	// Decision is what the user did about it, and zero while it is open or came back.
+	Decision coding.Decision
 	// Extension is the skill or the MCP server that it is about, or nil.
 	Extension *Extension
 	// SameChange has the other claims that the same change answers. Only Grouped fills it.
@@ -182,12 +183,17 @@ func (c *Claim) About() string {
 	}
 }
 
-// FindClaim finds one claim again.
+// FindClaim finds one claim again, also one that the user is done with.
 func FindClaim(ctx context.Context, db *coding.DB, id string) (*Claim, error) {
 	claims, err := Claims(ctx, db, &coding.Filter{})
 	if err != nil {
 		return nil, err
 	}
+	decided, err := Decided(ctx, db, &coding.Filter{})
+	if err != nil {
+		return nil, err
+	}
+	claims = append(claims, decided...)
 	i := slices.IndexFunc(claims, func(c Claim) bool { return c.ID == id })
 	if i < 0 {
 		return nil, coding.ErrNotFound
@@ -258,6 +264,9 @@ func ofFinding(f *coding.Finding) Claim {
 	if f.Change != "" {
 		c.Change, c.Where = f.Change, InstructionFile(f.Agent)
 	}
+	if f.Decision.State != coding.DecisionOpen {
+		c.Decision = f.Decision
+	}
 	if f.Decision.State == coding.DecisionApplied && !f.LastSeen.After(f.Decision.At) && c.StillTrue == coding.StillTrue {
 		c.StillTrue = coding.NotKnown // The user changed something, and it did not come back so far.
 	}
@@ -300,7 +309,10 @@ func ofHabit(h *coding.Habit) Claim {
 	c := Claim{
 		ID: idPrefix + h.ID, Kind: string(h.Kind), Agent: h.Agent, Setup: h.Repository.ID == "", Repository: h.Repository,
 		Times: h.Times, Sessions: h.Sessions, OfSessions: h.OfSessions, FirstSeen: h.FirstSeen, LastSeen: h.LastSeen,
-		StillTrue: h.StillTrue, Proof: h.Proof(maxProof), Decision: h.Decision, habit: h,
+		StillTrue: h.StillTrue, Proof: h.Proof(maxProof), habit: h,
+	}
+	if h.Decided() {
+		c.Decision = h.Decision
 	}
 	if h.Extension != "" {
 		c.Extension = &Extension{Kind: h.Extension, Name: h.Name}

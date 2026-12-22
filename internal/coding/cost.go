@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
@@ -13,13 +14,16 @@ import (
 const (
 	// pricedAtOnce is how many answers updateTotals has in memory.
 	pricedAtOnce = 5000
+	// countedAtOnce is how many sessions updateTotals writes in one transaction.
+	countedAtOnce = 50
 	// totalsVersion goes up when Update.totals finds something else in the same steps.
 	totalsVersion = 1
 )
 
 // updateTotals gives every stored answer its cost from the current price list and computes the
 // totals of all sessions, when they are from another price list or from older code. It needs no
-// history file, because the agent may have deleted it.
+// history file, because the agent may have deleted it. A long history takes a while, so it
+// writes in parts, and nobody waits for it. One that was interrupted begins again.
 func (db *DB) updateTotals(ctx context.Context) error {
 	settings, err := db.q.GetSettings(ctx)
 	if err != nil {
@@ -28,54 +32,62 @@ func (db *DB) updateTotals(ctx context.Context) error {
 	if settings.PriceVersion == price.Version && settings.TotalsVersion == totalsVersion {
 		return nil
 	}
-	err = db.write(ctx, func(q *codingsqlite.Queries) error {
-		if settings.PriceVersion != price.Version {
-			if err := priceAnswers(ctx, q); err != nil {
-				return err
-			}
+	if settings.PriceVersion != price.Version {
+		if err := db.priceAnswers(ctx); err != nil {
+			return fmt.Errorf("price the answers again: %w", err)
 		}
-		sessions, err := q.ListSessionIDs(ctx)
+	}
+	sessions, err := db.q.ListSessionIDs(ctx)
+	if err != nil {
+		return fmt.Errorf("read the sessions: %w", err)
+	}
+	for part := range slices.Chunk(sessions, countedAtOnce) {
+		err := db.write(ctx, func(q *codingsqlite.Queries) error {
+			update := &Update{ctx: ctx, q: q}
+			for _, session := range part {
+				if err := update.totals(session); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 		if err != nil {
-			return err
+			return fmt.Errorf("update the totals: %w", err)
 		}
-		update := &Update{ctx: ctx, q: q}
-		for _, session := range sessions {
-			if err := update.totals(session); err != nil {
-				return err
-			}
-		}
+	}
+	return db.write(ctx, func(q *codingsqlite.Queries) error {
 		return errors.Join(q.SetPriceVersion(ctx, price.Version), q.SetTotalsVersion(ctx, totalsVersion))
 	})
-	if err != nil {
-		return fmt.Errorf("update the totals: %w", err)
-	}
-	return nil
 }
 
-func priceAnswers(ctx context.Context, q *codingsqlite.Queries) error {
+func (db *DB) priceAnswers(ctx context.Context) error {
 	after := codingsqlite.AnswersToPriceParams{MaxRows: pricedAtOnce}
 	for {
-		answers, err := q.AnswersToPrice(ctx, after)
+		answers, err := db.q.AnswersToPrice(ctx, after)
 		if err != nil {
 			return err
 		}
-		for i := range answers {
-			answer := &answers[i]
-			cost := price.Of(&agentlog.Step{
-				Name: answer.Name,
-				Tokens: agentlog.Tokens{
-					Input: answer.InputTokens, CacheWrite: answer.CacheWriteTokens,
-					CacheRead: answer.CacheReadTokens, Output: answer.OutputTokens,
-				},
-				CacheWriteLong: answer.CacheWriteLongTokens, Fast: answer.Fast == 1,
-			})
-			if err := q.SetCost(ctx, codingsqlite.SetCostParams{CostNanos: cost, Source: answer.Source, Seq: answer.Seq}); err != nil {
-				return err
+		err = db.write(ctx, func(q *codingsqlite.Queries) error {
+			for i := range answers {
+				answer := &answers[i]
+				cost := price.Of(&agentlog.Step{
+					Name: answer.Name,
+					Tokens: agentlog.Tokens{
+						Input: answer.InputTokens, CacheWrite: answer.CacheWriteTokens,
+						CacheRead: answer.CacheReadTokens, Output: answer.OutputTokens,
+					},
+					CacheWriteLong: answer.CacheWriteLongTokens, Fast: answer.Fast == 1,
+				})
+				if err := q.SetCost(ctx, codingsqlite.SetCostParams{CostNanos: cost, Source: answer.Source, Seq: answer.Seq}); err != nil {
+					return err
+				}
 			}
-			after.Source, after.Seq = answer.Source, answer.Seq
-		}
-		if len(answers) < pricedAtOnce {
 			return nil
+		})
+		if err != nil || len(answers) < pricedAtOnce {
+			return err
 		}
+		last := &answers[len(answers)-1]
+		after.Source, after.Seq = last.Source, last.Seq
 	}
 }

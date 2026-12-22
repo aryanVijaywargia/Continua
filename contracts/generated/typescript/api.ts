@@ -6391,7 +6391,7 @@ export interface components {
             where?: string;
             /** @description The finding to draft from. Absent when there is none. */
             finding_id?: string;
-            /** @description What the user did with a claim that has no finding. Only with `decided`. */
+            /** @description What the user did about it. Absent while it is open, or when it came back. */
             decision?: components["schemas"]["CodingDecision"];
             extension?: components["schemas"]["CodingClaimExtension"];
             /** @description The other claims that the same change answers. Only there when the claims are

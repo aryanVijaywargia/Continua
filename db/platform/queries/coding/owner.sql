@@ -107,26 +107,29 @@ JOIN messages ON messages.id = steps.message
 WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_verdict = 'failed' AND steps.mark = 'ok';
 
 -- name: LastCheck :one
--- without_result is 1 when a later run of the same command has no known result, so that nobody
--- knows how the last check ended.
-SELECT steps.source, steps.seq, commands.check_verdict,
-       CAST(EXISTS (
-           SELECT 1
-           FROM sources AS files
-           JOIN steps AS later ON later.source = files.id
-           JOIN commands AS again ON again.source = later.source AND again.seq = later.seq
-           WHERE files.session = sources.session AND later.mark IN ('no_result', 'interrupted')
-             AND later.started_at >= steps.started_at
-             AND (again.program IS NULL OR commands.program IS NULL
-                  OR again.program = commands.program AND coalesce(again.subcommand, '') = coalesce(commands.subcommand, ''))
-       ) AS INTEGER) AS without_result
+-- was_known is 1 when the session has this check as its failed one already.
+SELECT steps.source, steps.seq, steps.started_at, commands.check_verdict, commands.program, commands.subcommand,
+       CAST(coalesce(sessions.failed_check_source = steps.source AND sessions.failed_check_seq = steps.seq, 0) AS INTEGER) AS was_known
 FROM sources
+JOIN sessions ON sessions.id = sources.session
 JOIN commands ON commands.source = sources.id
 JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
 WHERE sources.session = ? AND messages.counted_in IS NULL AND commands.check_tool IS NOT NULL
 ORDER BY steps.started_at DESC, steps.source DESC, steps.seq DESC
 LIMIT 1;
+
+-- name: RanWithoutResult :one
+-- Whether the command ran since then with no known result, so that nobody knows how it ended.
+-- One without its text can be any command.
+SELECT CAST(EXISTS (
+    SELECT 1 FROM sources
+    JOIN steps ON steps.source = sources.id
+    JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+    WHERE sources.session = sqlc.arg(session) AND steps.mark IN ('no_result', 'interrupted') AND steps.started_at >= sqlc.arg(since)
+      AND (commands.program IS NULL OR CAST(sqlc.arg(program) AS TEXT) = ''
+           OR commands.program = CAST(sqlc.arg(program) AS TEXT) AND coalesce(commands.subcommand, '') = CAST(sqlc.arg(subcommand) AS TEXT))
+) AS INTEGER) AS found;
 
 -- name: ListFailedOften :many
 -- The commands that failed at least this often in one request.
@@ -250,3 +253,13 @@ SET started_at = coalesce(sqlc.narg(started_at), (SELECT min(at) FROM messages W
     continued_from = sqlc.narg(continued_from),
     inherited_steps = sqlc.arg(inherited_steps)
 WHERE sessions.id = sqlc.arg(id);
+
+-- name: ListLastCompactions :many
+-- When the sessions with at least so many compactions filled their context the last time.
+SELECT sources.session, CAST(max(steps.started_at) AS INTEGER) AS at
+FROM sessions
+JOIN sources ON sources.session = sessions.id
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+WHERE sessions.compactions >= CAST(sqlc.arg(times) AS INTEGER) AND steps.kind = 'COMPACTION' AND messages.counted_in IS NULL
+GROUP BY sources.session;

@@ -258,6 +258,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listLargeOutputsStmt, err = db.PrepareContext(ctx, listLargeOutputs); err != nil {
 		return nil, fmt.Errorf("error preparing query ListLargeOutputs: %w", err)
 	}
+	if q.listLastCompactionsStmt, err = db.PrepareContext(ctx, listLastCompactions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListLastCompactions: %w", err)
+	}
 	if q.listListedStmt, err = db.PrepareContext(ctx, listListed); err != nil {
 		return nil, fmt.Errorf("error preparing query ListListed: %w", err)
 	}
@@ -338,6 +341,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.publicIDTakenStmt, err = db.PrepareContext(ctx, publicIDTaken); err != nil {
 		return nil, fmt.Errorf("error preparing query PublicIDTaken: %w", err)
+	}
+	if q.ranWithoutResultStmt, err = db.PrepareContext(ctx, ranWithoutResult); err != nil {
+		return nil, fmt.Errorf("error preparing query RanWithoutResult: %w", err)
 	}
 	if q.readAllAgainStmt, err = db.PrepareContext(ctx, readAllAgain); err != nil {
 		return nil, fmt.Errorf("error preparing query ReadAllAgain: %w", err)
@@ -854,6 +860,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listLargeOutputsStmt: %w", cerr)
 		}
 	}
+	if q.listLastCompactionsStmt != nil {
+		if cerr := q.listLastCompactionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listLastCompactionsStmt: %w", cerr)
+		}
+	}
 	if q.listListedStmt != nil {
 		if cerr := q.listListedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listListedStmt: %w", cerr)
@@ -987,6 +998,11 @@ func (q *Queries) Close() error {
 	if q.publicIDTakenStmt != nil {
 		if cerr := q.publicIDTakenStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing publicIDTakenStmt: %w", cerr)
+		}
+	}
+	if q.ranWithoutResultStmt != nil {
+		if cerr := q.ranWithoutResultStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing ranWithoutResultStmt: %w", cerr)
 		}
 	}
 	if q.readAllAgainStmt != nil {
@@ -1306,6 +1322,7 @@ type Queries struct {
 	listFormerFoldersStmt        *sql.Stmt
 	listInvokedSkillsStmt        *sql.Stmt
 	listLargeOutputsStmt         *sql.Stmt
+	listLastCompactionsStmt      *sql.Stmt
 	listListedStmt               *sql.Stmt
 	listModelsStmt               *sql.Stmt
 	listNotableStepsStmt         *sql.Stmt
@@ -1333,6 +1350,7 @@ type Queries struct {
 	nameSkillOfPluginStmt        *sql.Stmt
 	projectOfStmt                *sql.Stmt
 	publicIDTakenStmt            *sql.Stmt
+	ranWithoutResultStmt         *sql.Stmt
 	readAllAgainStmt             *sql.Stmt
 	rememberDeletedStmt          *sql.Stmt
 	rememberDeletedFileStmt      *sql.Stmt
@@ -1457,6 +1475,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listFormerFoldersStmt:        q.listFormerFoldersStmt,
 		listInvokedSkillsStmt:        q.listInvokedSkillsStmt,
 		listLargeOutputsStmt:         q.listLargeOutputsStmt,
+		listLastCompactionsStmt:      q.listLastCompactionsStmt,
 		listListedStmt:               q.listListedStmt,
 		listModelsStmt:               q.listModelsStmt,
 		listNotableStepsStmt:         q.listNotableStepsStmt,
@@ -1484,6 +1503,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		nameSkillOfPluginStmt:        q.nameSkillOfPluginStmt,
 		projectOfStmt:                q.projectOfStmt,
 		publicIDTakenStmt:            q.publicIDTakenStmt,
+		ranWithoutResultStmt:         q.ranWithoutResultStmt,
 		readAllAgainStmt:             q.readAllAgainStmt,
 		rememberDeletedStmt:          q.rememberDeletedStmt,
 		rememberDeletedFileStmt:      q.rememberDeletedFileStmt,

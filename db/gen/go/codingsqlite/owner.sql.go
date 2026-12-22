@@ -158,18 +158,10 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 }
 
 const lastCheck = `-- name: LastCheck :one
-SELECT steps.source, steps.seq, commands.check_verdict,
-       CAST(EXISTS (
-           SELECT 1
-           FROM sources AS files
-           JOIN steps AS later ON later.source = files.id
-           JOIN commands AS again ON again.source = later.source AND again.seq = later.seq
-           WHERE files.session = sources.session AND later.mark IN ('no_result', 'interrupted')
-             AND later.started_at >= steps.started_at
-             AND (again.program IS NULL OR commands.program IS NULL
-                  OR again.program = commands.program AND coalesce(again.subcommand, '') = coalesce(commands.subcommand, ''))
-       ) AS INTEGER) AS without_result
+SELECT steps.source, steps.seq, steps.started_at, commands.check_verdict, commands.program, commands.subcommand,
+       CAST(coalesce(sessions.failed_check_source = steps.source AND sessions.failed_check_seq = steps.seq, 0) AS INTEGER) AS was_known
 FROM sources
+JOIN sessions ON sessions.id = sources.session
 JOIN commands ON commands.source = sources.id
 JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq
 JOIN messages ON messages.id = steps.message
@@ -179,22 +171,27 @@ LIMIT 1
 `
 
 type LastCheckRow struct {
-	Source        int64
-	Seq           int64
-	CheckVerdict  *string
-	WithoutResult int64
+	Source       int64
+	Seq          int64
+	StartedAt    int64
+	CheckVerdict *string
+	Program      *string
+	Subcommand   *string
+	WasKnown     int64
 }
 
-// without_result is 1 when a later run of the same command has no known result, so that nobody
-// knows how the last check ended.
+// was_known is 1 when the session has this check as its failed one already.
 func (q *Queries) LastCheck(ctx context.Context, session int64) (LastCheckRow, error) {
 	row := q.queryRow(ctx, q.lastCheckStmt, lastCheck, session)
 	var i LastCheckRow
 	err := row.Scan(
 		&i.Source,
 		&i.Seq,
+		&i.StartedAt,
 		&i.CheckVerdict,
-		&i.WithoutResult,
+		&i.Program,
+		&i.Subcommand,
+		&i.WasKnown,
 	)
 	return i, err
 }
@@ -279,6 +276,45 @@ func (q *Queries) ListFailedOften(ctx context.Context, arg ListFailedOftenParams
 	for rows.Next() {
 		var i ListFailedOftenRow
 		if err := rows.Scan(&i.Source, &i.Request, &i.Command); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLastCompactions = `-- name: ListLastCompactions :many
+SELECT sources.session, CAST(max(steps.started_at) AS INTEGER) AS at
+FROM sessions
+JOIN sources ON sources.session = sessions.id
+JOIN steps ON steps.source = sources.id
+JOIN messages ON messages.id = steps.message
+WHERE sessions.compactions >= CAST(?1 AS INTEGER) AND steps.kind = 'COMPACTION' AND messages.counted_in IS NULL
+GROUP BY sources.session
+`
+
+type ListLastCompactionsRow struct {
+	Session int64
+	At      int64
+}
+
+// When the sessions with at least so many compactions filled their context the last time.
+func (q *Queries) ListLastCompactions(ctx context.Context, times int64) ([]ListLastCompactionsRow, error) {
+	rows, err := q.query(ctx, q.listLastCompactionsStmt, listLastCompactions, times)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLastCompactionsRow{}
+	for rows.Next() {
+		var i ListLastCompactionsRow
+		if err := rows.Scan(&i.Session, &i.At); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -510,6 +546,38 @@ func (q *Queries) LongestCommand(ctx context.Context, session int64) (int64, err
 	var length_us int64
 	err := row.Scan(&length_us)
 	return length_us, err
+}
+
+const ranWithoutResult = `-- name: RanWithoutResult :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM sources
+    JOIN steps ON steps.source = sources.id
+    JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+    WHERE sources.session = ?1 AND steps.mark IN ('no_result', 'interrupted') AND steps.started_at >= ?2
+      AND (commands.program IS NULL OR CAST(?3 AS TEXT) = ''
+           OR commands.program = CAST(?3 AS TEXT) AND coalesce(commands.subcommand, '') = CAST(?4 AS TEXT))
+) AS INTEGER) AS found
+`
+
+type RanWithoutResultParams struct {
+	Session    int64
+	Since      int64
+	Program    string
+	Subcommand string
+}
+
+// Whether the command ran since then with no known result, so that nobody knows how it ended.
+// One without its text can be any command.
+func (q *Queries) RanWithoutResult(ctx context.Context, arg RanWithoutResultParams) (int64, error) {
+	row := q.queryRow(ctx, q.ranWithoutResultStmt, ranWithoutResult,
+		arg.Session,
+		arg.Since,
+		arg.Program,
+		arg.Subcommand,
+	)
+	var found int64
+	err := row.Scan(&found)
+	return found, err
 }
 
 const requestTotals = `-- name: RequestTotals :one

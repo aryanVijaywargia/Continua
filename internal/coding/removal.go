@@ -50,6 +50,7 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("delete the session %s: %w", id, err)
 	}
+	db.found.forget()
 	return db.finishRemoval(ctx)
 }
 

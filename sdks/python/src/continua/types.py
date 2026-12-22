@@ -4413,7 +4413,7 @@ class CodingClaim(BaseModel):
     )
     decision: CodingDecision | None = Field(
         None,
-        description="What the user did with a claim that has no finding. Only with `decided`.",
+        description="What the user did about it. Absent while it is open, or when it came back.",
     )
     extension: CodingClaimExtension | None = None
     same_change: list[CodingSameChange] | None = Field(

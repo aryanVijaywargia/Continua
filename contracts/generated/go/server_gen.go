@@ -1770,7 +1770,7 @@ type CodingClaim struct {
 	// Change What makes it better for good. Absent when the histories do not show it.
 	Change *string `json:"change,omitempty"`
 
-	// Decision What the user did with a claim that has no finding. Only with `decided`.
+	// Decision What the user did about it. Absent while it is open, or when it came back.
 	Decision *CodingDecision `json:"decision,omitempty"`
 
 	// Extension The skill or the MCP server that the claim is about. Absent when it is about none.

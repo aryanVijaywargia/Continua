@@ -97,6 +97,8 @@ func shorten(text string) string {
 func Readable(normalized string) string {
 	words := strings.Split(normalized, " ")
 	for i, word := range words {
+		// A semicolon comes right after the last word of a command.
+		word, isLast := strings.CutSuffix(word, ";")
 		name, value, found := strings.Cut(word, "=")
 		if !found {
 			name, value = "", word
@@ -106,6 +108,9 @@ func Readable(normalized string) string {
 		switch value {
 		case "PATH", "TEXT", "HASH", "N":
 			words[i] = name + "<" + placeholders[value] + ">"
+			if isLast {
+				words[i] += ";"
+			}
 		}
 	}
 	return strings.Join(words, " ")

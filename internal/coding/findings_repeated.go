@@ -126,7 +126,7 @@ func (g *group) repeatedChains(lanes [][]*run) (findings []Finding, inChains map
 	}
 	// A chain that the user has answered stays the name of its finding.
 	answered := func(c candidate) int {
-		_, ok := g.answers[c.finding.ID]
+		_, ok := g.answers.byID[c.finding.ID]
 		return int(flag(ok))
 	}
 	slices.SortStableFunc(candidates, func(a, b candidate) int {

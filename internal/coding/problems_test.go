@@ -139,14 +139,15 @@ func TestSession_FailedAgainWithCopies(t *testing.T) {
 	assert.Equal(t, int64(6), again.Step.Seq, "the first of its own")
 }
 
-// A file from before this version gets both problems when it is opened, and keeps them when
+// A file from before this version gets both problems with the first look, and keeps them when
 // the text of the commands is gone and the totals are computed again.
-func TestOpen_ComputesTheTotalsAgain(t *testing.T) {
+func TestReadOnce_ComputesTheTotalsAgain(t *testing.T) {
 	ctx, path := context.Background(), filepath.Join(t.TempDir(), "coding.db")
 	db, err := Open(ctx, path)
 	require.NoError(t, err)
 	keepText(t, db)
-	h := newHistory("/home/dev/shop", start).prompt("Start it").answer(1).fails("npm start").fails("npm start").fails("npm start").check("failed")
+	h := newHistory("/home/dev/shop", start).prompt("Start it").answer(1).fails("npm start").fails("npm start").fails("npm start").check("failed").
+		command(&agentlog.Command{Text: "sleep 100"}, agentlog.Interrupted, time.Second)
 	store(t, db, mainFile("a"), &h.Batch)
 
 	reopen := func(change string) {
@@ -157,6 +158,8 @@ func TestOpen_ComputesTheTotalsAgain(t *testing.T) {
 		}))
 		require.NoError(t, db.Close())
 		db, err = Open(ctx, path)
+		require.NoError(t, err)
+		_, err = db.ReadOnce(ctx)
 		require.NoError(t, err)
 	}
 	check := func() {
@@ -169,7 +172,7 @@ func TestOpen_ComputesTheTotalsAgain(t *testing.T) {
 	reopen(`UPDATE settings SET totals_version = 0;
 		UPDATE sessions SET failed_check_source = NULL, failed_check_seq = NULL, failed_again = 0, failed_again_source = NULL, failed_again_seq = NULL;`)
 	check()
-	reopen(`UPDATE settings SET totals_version = 0; UPDATE commands SET command = NULL;`)
+	reopen(`UPDATE settings SET totals_version = 0; UPDATE commands SET command = NULL, program = NULL, subcommand = NULL, normalized = NULL;`)
 	check()
 	require.NoError(t, db.Close())
 }

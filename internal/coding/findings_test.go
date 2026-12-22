@@ -744,6 +744,24 @@ func TestDraft(t *testing.T) {
 }
 
 // The numbers of a check need no text, but a draft does.
+// A skill cannot have a tag in its description, and a placeholder looks like one.
+func TestLesson_ADescriptionWithoutTags(t *testing.T) {
+	l := lesson{name: "check", use: "Use when you need `pnpm check <path> --max=<number>` with a < b."}
+	assert.Contains(t, l.skill(), "description: \"Use when you need `pnpm check … --max=…` with a < b.\"\n")
+}
+
+// Nobody can decide about what is gone, also while the last search still has it.
+func TestDecide_AfterTheSessionsAreGone(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	storeAll(t, db, doing(9, "a", "make migrate", "make seed", "make serve"), doing(8, "a", "make migrate", "make seed", "make serve"),
+		doing(7, "a", "make migrate", "make seed", "make serve"))
+	id := theFinding(t, db, FindingRepeated).ID
+	for i := range 3 {
+		require.NoError(t, db.DeleteSession(ctx, fmt.Sprintf("s%d", i)))
+	}
+	require.ErrorIs(t, db.Decide(ctx, []string{id}, &Decision{State: DecisionApplied}), ErrNotFound)
+}
+
 func TestDraft_NeedsText(t *testing.T) {
 	ctx := context.Background()
 	db := openTestDB(t)

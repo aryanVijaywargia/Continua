@@ -87,6 +87,8 @@ type Habit struct {
 
 	// cases has the newest first.
 	cases []*run
+	// answeredAs is the id that finding_answers has for it.
+	answeredAs string
 }
 
 // Decided reports whether the user is done with it: it is of no use to them, or they changed
@@ -137,11 +139,15 @@ func (h *Habit) setCases(cases []*run) {
 	h.FirstSeen, h.LastSeen = h.cases[len(cases)-1].at, h.cases[0].at
 }
 
+// setAnswer sets the id and what the user said about it.
+func (h *Habit) setAnswer(all *answers, repository string, key ...string) {
+	id, answeredAs, said := all.find(repository, append([]string{string(h.Agent), string(h.Kind)}, key...)...)
+	h.ID, h.answeredAs, h.Decision = id, answeredAs, said.decision
+}
+
 func (g *group) habit(kind HabitKind, key string, cases []*run) Habit {
-	h := Habit{
-		ID: idOf(g.repository.ID, string(g.agent), string(kind), key), Kind: kind, Agent: g.agent, Repository: g.repository,
-		OfSessions: len(g.sessions),
-	}
+	h := Habit{Kind: kind, Agent: g.agent, Repository: g.repository, OfSessions: len(g.sessions)}
+	h.setAnswer(g.answers, g.repository.ID, key)
 	h.setCases(cases)
 	return h
 }
@@ -230,6 +236,20 @@ func (db *DB) addOutputs(ctx context.Context, sessions map[int64]*Session, group
 	return nil
 }
 
+// addCompactions reads when the sessions that filled their context again and again did it last.
+func (db *DB) addCompactions(ctx context.Context, sessions map[int64]*Session, groups map[int64]*group) error {
+	rows, err := db.q.ListLastCompactions(ctx, manyCompactions)
+	if err != nil {
+		return fmt.Errorf("read the compactions: %w", err)
+	}
+	for _, row := range rows {
+		if g := groups[row.Session]; g != nil {
+			g.compacted[sessions[row.Session]] = timeOf(row.At)
+		}
+	}
+	return nil
+}
+
 // habits finds what came back in one project with one agent. failures has the findings about
 // commands that failed, which say more than a habit.
 func (g *group) habits(failures []Finding) []Habit {
@@ -249,8 +269,8 @@ func (g *group) habits(failures []Finding) []Habit {
 	}
 	var full []*run
 	for _, s := range g.sessions {
-		if s.row.Compactions >= manyCompactions {
-			full = append(full, &run{session: s, at: s.LastActivity, ref: StepRef{SessionID: s.ID}})
+		if at, ok := g.compacted[s]; ok {
+			full = append(full, &run{session: s, at: at, ref: StepRef{SessionID: s.ID}})
 		}
 	}
 	if len(full) >= findingSessions {
@@ -330,7 +350,7 @@ type extensionOf struct {
 }
 
 // extensionHabits finds the skills and the MCP servers that nobody uses, or that fail.
-func (db *DB) extensionHabits(ctx context.Context, all []Session) ([]Habit, error) {
+func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers) ([]Habit, error) {
 	byRow := make(map[int64]*Session, len(all))
 	byAgent := map[agentlog.Agent][]*Session{}
 	for i := range all {
@@ -338,7 +358,7 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session) ([]Habit, erro
 		byRow[s.row.ID] = s
 		byAgent[s.Agent] = append(byAgent[s.Agent], s)
 	}
-	used, failing, err := db.extensionUses(ctx, byRow)
+	used, failing, err := db.extensionUses(ctx, byRow, said)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +387,8 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session) ([]Habit, erro
 		if slices.ContainsFunc(cases, func(r *run) bool { return r.session.Repository.ID != h.Repository.ID }) {
 			h.Repository = Repository{}
 		}
-		h.ID = idOf(cmp.Or(h.Repository.ID, "setup"), string(key.agent), string(h.Kind), string(key.kind), key.name)
+		// Without the project, because the next session with it can be in another one.
+		h.setAnswer(said, "setup", string(key.kind), key.name)
 		h.OfSessions, h.StillTrue = h.Sessions, lately(byAgent[key.agent], cases)
 		habits = append(habits, h)
 	}
@@ -375,7 +396,7 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session) ([]Habit, erro
 }
 
 // extensionUses says which extensions each agent used, and which of them fail in a project.
-func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session) (used map[extensionOf]bool, failing []Habit, err error) {
+func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session, said *answers) (used map[extensionOf]bool, failing []Habit, err error) {
 	uses, err := db.q.ListExtensionUses(ctx, codingsqlite.ListExtensionUsesParams{Since: math.MinInt64, Before: math.MaxInt64})
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the uses of extensions: %w", err)
@@ -428,9 +449,9 @@ func (db *DB) extensionUses(ctx context.Context, sessions map[int64]*Session) (u
 	}
 	for at, runs := range cases {
 		h := Habit{
-			ID:   idOf(at.repository, string(at.agent), string(HabitFailingExtension), string(at.kind), at.name),
 			Kind: HabitFailingExtension, Agent: at.agent, Repository: runs[0].session.Repository, Name: at.name, Extension: at.kind,
 		}
+		h.setAnswer(said, at.repository, string(at.kind), at.name)
 		h.setCases(runs)
 		h.OfTimes, h.OfSessions = times[at], len(sessionsOf(calls[at]))
 		if at.repository == "" || h.Times < failingCalls || h.Sessions < failingSessions || h.Times*failingShare < h.OfTimes {
