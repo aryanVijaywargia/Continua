@@ -492,6 +492,8 @@ func TestNormalizeMapsExporterFixtures(t *testing.T) {
 	type mapped struct {
 		Name, Type, Model, Provider string
 		Tokens                      []int64 // input, output, total
+		Cost                        float64
+		Status, Level               string // Status is empty for completed
 		Input, Output               payload
 		AgentName, Tool, ToolCallID any
 	}
@@ -577,6 +579,54 @@ func TestNormalizeMapsExporterFixtures(t *testing.T) {
 				"f3d88678208c88cf": "gen_ai.tool.definitions",
 			},
 		},
+		{
+			file:    "langfuse_sdk.json",
+			session: "chat-1",
+			spans: map[string]mapped{
+				"15029b176806886b": {
+					Name: "answer", Type: "agent",
+					Input: payload{attrLangfuseInput, true}, Output: payload{attr: attrLangfuseOutput},
+				},
+				"3a2d9f78e7da0c8b": {
+					Name: "call model", Type: "llm", Model: "gpt-4o-mini", Tokens: []int64{12, 5, 17}, Cost: 0.003,
+					Input: payload{attrLangfuseInput, true}, Output: payload{attrLangfuseOutput, true},
+				},
+				"b22cd4b764c4abd5": {
+					Name: "lookup", Type: "retrieval", Status: statusFailed, Level: "error",
+					Input: payload{attr: attrLangfuseInput},
+				},
+			},
+			unmapped: map[string]string{
+				"15029b176806886b": "langfuse.internal.is_app_root",
+				"3a2d9f78e7da0c8b": attrLangfuseUsage,
+				"b22cd4b764c4abd5": attrLangfuseStatusMessage,
+			},
+		},
+		{
+			// The SDK sends "embeddings" as the GenAI operation of a retriever, and the tokens of
+			// a model call also on the chain that returns its answer.
+			file:    "langsmith_sdk.json",
+			session: "chat-1",
+			spans: map[string]mapped{
+				"19183f878ccc40c8": {
+					Name: "answer", Type: "chain", Provider: "langchain",
+					Input: payload{attrGenAIPrompt, true}, Output: payload{attrGenAICompletion, true},
+				},
+				"80346fa086f534ac": {
+					Name: "lookup", Type: "retrieval", Provider: "langchain",
+					Input: payload{attrGenAIPrompt, true}, Output: payload{attrGenAICompletion, true},
+				},
+				"93749db43901102c": {
+					Name: "call model", Type: "llm", Model: "gpt-4o-mini", Provider: "openai", Tokens: []int64{12, 5, 17},
+					Input: payload{attrGenAIPrompt, true}, Output: payload{attrGenAICompletion, true},
+				},
+			},
+			unmapped: map[string]string{
+				"19183f878ccc40c8": "langsmith.trace.session_name",
+				"80346fa086f534ac": attrLangSmithKind,
+				"93749db43901102c": "gen_ai.usage.total_tokens",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.file, func(t *testing.T) {
@@ -619,6 +669,10 @@ func TestNormalizeMapsExporterFixtures(t *testing.T) {
 					Name: span.Name, Type: deref(span.Type), Model: deref(span.Model), Provider: deref(span.Provider),
 					AgentName: span.Metadata[metaAgentNameKey], Tool: span.Metadata[metaToolNameKey],
 					ToolCallID: span.Metadata[metaToolCallIDKey],
+					Cost:       deref(span.TotalCost), Level: deref(span.Level),
+				}
+				if status := deref(span.Status); status != statusCompleted {
+					got.Status = status
 				}
 				if span.TotalTokens != nil {
 					got.Tokens = []int64{deref(span.PromptTokens), deref(span.CompletionTokens), *span.TotalTokens}

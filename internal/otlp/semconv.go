@@ -82,11 +82,13 @@ var spanTypeByGenAIOperation = map[string]string{
 }
 
 // payloadSource lists where a span's input or output comes from, in precedence order:
-// the GenAI attributes, then the v1.26.0 content event, then the OpenInference value.
+// the GenAI attributes, then the v1.26.0 content event, then the OpenInference value, then the
+// attribute of a vendor. LangSmith puts the names of the content event on the span itself.
 type payloadSource struct {
 	genAI            []string
 	event, eventAttr string
 	value, mimeType  string
+	vendor           []string
 }
 
 var (
@@ -94,11 +96,13 @@ var (
 		genAI: []string{attrGenAIInputMessages, attrGenAIToolCallArgs},
 		event: eventGenAIPrompt, eventAttr: attrGenAIPrompt,
 		value: attrOIInputValue, mimeType: attrOIInputMimeType,
+		vendor: []string{attrLangfuseInput, attrGenAIPrompt},
 	}
 	outputSource = payloadSource{
 		genAI: []string{attrGenAIOutputMessages, attrGenAIToolCallResult},
 		event: eventGenAICompletion, eventAttr: attrGenAICompletion,
 		value: attrOIOutputValue, mimeType: attrOIOutputMimeType,
+		vendor: []string{attrLangfuseOutput, attrGenAICompletion},
 	}
 )
 
@@ -129,6 +133,14 @@ func (s *payloadSource) take(attrs map[string]any, events []ingest.EventInput) a
 		if payload == nil {
 			payload = value
 			if stringAttr(attrs, s.mimeType) == mimeTypeJSON {
+				payload = decodeJSONText(value)
+			}
+		}
+	}
+	for _, key := range s.vendor {
+		if value := attrs[key]; isPayload(value) {
+			delete(attrs, key)
+			if payload == nil {
 				payload = decodeJSONText(value)
 			}
 		}
@@ -164,16 +176,26 @@ func decodeJSONText(value any) any {
 }
 
 // tokenUsage returns a span's input, output, and total token counts, all from one family:
-// GenAI when it sends either count, else OpenInference. llm.token_count.total counts the
+// GenAI when it sends either count, else OpenInference, else Langfuse. llm.token_count.total counts the
 // OpenInference tokens only, so GenAI counts are totalled by adding them. Native ingest
-// rejects a total without either count, so a span with neither gets no total.
+// rejects a total without either count, so a span with neither gets no total. A LangSmith run
+// that returns the answer of a model call also sends the tokens of that call, which has a span
+// of its own.
 func tokenUsage(attrs map[string]any) (input, output, total *int64) {
+	switch strings.ToLower(stringAttr(attrs, attrLangSmithKind)) {
+	case "", "llm", "embedding":
+	default:
+		return nil, nil, nil
+	}
 	input = tokenCount(attrs, attrGenAIInputTokens, attrGenAIPromptTokens)
 	output = tokenCount(attrs, attrGenAIOutputTokens, attrGenAICompletionTokens)
 	if input == nil && output == nil {
 		input = tokenCount(attrs, attrOIPromptTokens)
 		output = tokenCount(attrs, attrOICompletionTokens)
 		total = tokenCount(attrs, attrOITotalTokens)
+	}
+	if input == nil && output == nil {
+		input, output, total = langfuseUsage(attrs)
 	}
 	if input == nil && output == nil {
 		return nil, nil, nil

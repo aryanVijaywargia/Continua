@@ -94,18 +94,21 @@ An export maps onto Continua like this:
   it: the trace takes the root's end time, and `failed` for an `ERROR` status or
   `completed` otherwise. Spans exported later never reopen it, and a trace whose root
   never reaches Continua stays running.
-- The trace name is `gen_ai.workflow.name`, else the root span's name. Until one of those
+- The trace name is `gen_ai.workflow.name`, else `langfuse.trace.name`, else the root span's name. Until one of those
   arrives, the trace takes the name of its earliest span. This holds across exports: a
   root span exported later does not replace a workflow name an earlier export set.
 - `session.id`, a string or an integer on the span or its resource, files the trace under
   a session. `continua.session.id` beats it, and `gen_ai.conversation.id` is used only when
   neither is sent. A `session.id` or `continua.session.id` over 512 bytes rejects the
   trace, but a `gen_ai.conversation.id` over 512 bytes only leaves the trace without a
-  session. A span attribute beats a resource attribute, and the first session a trace is
+  session. After those come the [Langfuse and LangSmith attributes](#langfuse-and-langsmith-attributes).
+  A span attribute beats a resource attribute, and the first session a trace is
   filed under keeps it.
 - Span events become timeline events. An `exception` event, which `record_exception`
   writes, becomes an error-level `exception` event that keeps `exception.stacktrace` in its
-  payload. Span kind and links are kept in the span's `metadata.otel`.
+  payload. The attribute `continua.event.type` gives an event another type: `decision`,
+  `effect`, `wait`, `state_change`, `metric`, `message`, `error`, `custom` or
+  `snapshot_marker`. Without it, an event is a `log`, whatever its name is. Span kind and links are kept in the span's `metadata.otel`.
 
 A `401` is the exception: it never reaches the handler. The shared auth middleware
 answers it ahead of the handler, so it keeps the platform's JSON `Error` body. Making that
@@ -137,6 +140,7 @@ either of them, else the OpenInference counts.
 | Output tokens | `gen_ai.usage.output_tokens`, `gen_ai.usage.completion_tokens` (deprecated) | `llm.token_count.completion` |
 | Input | `gen_ai.input.messages`, `gen_ai.tool.call.arguments`, the `gen_ai.prompt` attribute of a `gen_ai.content.prompt` event | `input.value` |
 | Output | `gen_ai.output.messages`, `gen_ai.tool.call.result`, the `gen_ai.completion` attribute of a `gen_ai.content.completion` event | `output.value` |
+| Cost in US dollars | `gen_ai.usage.cost` | `llm.cost.total` |
 | `metadata.agent_name` | `gen_ai.agent.name` | |
 | `metadata.tool_name` | `gen_ai.tool.name` | `tool.name` |
 | `metadata.tool_call_id` | `gen_ai.tool.call.id` | |
@@ -169,6 +173,31 @@ either of them, else the OpenInference counts.
   there.
 - The agent name, tool name and tool call ID have no span column, so they are stored in
   the span's metadata.
+
+### Langfuse and LangSmith attributes
+
+The SDKs of Langfuse and LangSmith export OpenTelemetry spans. Continua reads their own
+attributes when the GenAI and OpenInference attributes leave a field open.
+
+| Field | Langfuse | LangSmith |
+| --- | --- | --- |
+| Session | `langfuse.session.id` | `langsmith.metadata.session_id`, `thread_id`, `conversation_id` |
+| User | `langfuse.user.id` | `langsmith.metadata.user_id` |
+| Trace tags, environment, release | `langfuse.trace.tags`, `langfuse.environment`, `langfuse.release` | |
+| Type | `langfuse.observation.type` | `langsmith.span.kind` |
+| Model | `langfuse.observation.model.name` | |
+| Tokens and cost | `langfuse.observation.usage_details`, `cost_details` | |
+| Input and output | `langfuse.observation.input`, `output` | `gen_ai.prompt`, `gen_ai.completion` |
+| Level and status message | `langfuse.observation.level`, `status_message` | |
+
+- `langsmith.span.kind` beats `gen_ai.operation.name`: the LangSmith SDK sends the operation
+  `embeddings` for a retriever.
+- Only the `llm` and `embedding` runs of LangSmith count tokens. Its SDK repeats the tokens of a
+  model call on each run that returns the answer.
+- `langsmith.trace.session_id` and `session_name` name the tracing project of LangSmith, not a
+  conversation, so they stay in `metadata.otel.attributes`.
+- A Langfuse level of `ERROR` makes the span `failed` when its OpenTelemetry status is unset.
+- `cost_details` without a `total` counts as the sum of its parts.
 
 ## Response codes
 

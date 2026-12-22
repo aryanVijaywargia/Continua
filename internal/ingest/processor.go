@@ -269,6 +269,9 @@ var (
 	}
 )
 
+// IsEventType reports whether name is an accepted type of a span event.
+func IsEventType(name string) bool { return slices.Contains(ingestEventTypes, name) }
+
 // An ingest timestamp must fall in this window. Earlier values come from an unset
 // client clock. Later ones can pass year 9999 once read back in the server's zone,
 // and time.Time cannot encode that as JSON, so every read of the record would fail.
@@ -277,8 +280,8 @@ var (
 	maxIngestTime = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
-// maxSpanCost is the largest cost of one span, in US dollars. More is a client's mistake.
-const maxSpanCost = 999999.999999
+// MaxSpanCost is the largest cost of one span, in US dollars. More is a client's mistake.
+const MaxSpanCost = 999999.999999
 
 // MaxTokenCount caps one span's token count. The trace rollup sums its spans' counts
 // into a bigint, and two counts near MaxInt64 overflowed it (#503).
@@ -347,8 +350,8 @@ func validateSpan(label string, span *SpanInput) []string {
 			errs = append(errs, fmt.Sprintf("%s %s out of range: %d is not between 0 and %d", label, count.field, *count.value, MaxTokenCount))
 		}
 	}
-	if span.TotalCost != nil && (*span.TotalCost < 0 || *span.TotalCost > maxSpanCost) {
-		errs = append(errs, fmt.Sprintf("%s total_cost out of range: %v is not between 0 and %v", label, *span.TotalCost, maxSpanCost))
+	if span.TotalCost != nil && (*span.TotalCost < 0 || *span.TotalCost > MaxSpanCost) {
+		errs = append(errs, fmt.Sprintf("%s total_cost out of range: %v is not between 0 and %v", label, *span.TotalCost, MaxSpanCost))
 	}
 	return appendNULError(errs, label, span)
 }

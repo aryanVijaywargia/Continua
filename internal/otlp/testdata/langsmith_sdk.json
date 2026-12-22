@@ -1,0 +1,441 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "langsmith"
+            }
+          },
+          {
+            "key": "langsmith.internal_provider",
+            "value": {
+              "boolValue": true
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "langsmith"
+          },
+          "spans": [
+            {
+              "traceId": "ea922e8c709c47ef20af413eb48992ec",
+              "spanId": "19183f878ccc40c8",
+              "name": "answer",
+              "kind": "SPAN_KIND_INTERNAL",
+              "startTimeUnixNano": "1797970360532212992",
+              "endTimeUnixNano": "1797970360546925056",
+              "attributes": [
+                {
+                  "key": "langsmith.span.kind",
+                  "value": {
+                    "stringValue": "chain"
+                  }
+                },
+                {
+                  "key": "langsmith.trace.name",
+                  "value": {
+                    "stringValue": "answer"
+                  }
+                },
+                {
+                  "key": "langsmith.trace.session_name",
+                  "value": {
+                    "stringValue": "my-project"
+                  }
+                },
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "chain"
+                  }
+                },
+                {
+                  "key": "gen_ai.system",
+                  "value": {
+                    "stringValue": "langchain"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.thread_id",
+                  "value": {
+                    "stringValue": "chat-1"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.user_id",
+                  "value": {
+                    "stringValue": "ann"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.ls_method",
+                  "value": {
+                    "stringValue": "traceable"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.usage_metadata",
+                  "value": {
+                    "stringValue": "{\"input_tokens\":12,\"output_tokens\":5,\"total_tokens\":17}"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_TRACING",
+                  "value": {
+                    "stringValue": "true"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_OTEL_ENABLED",
+                  "value": {
+                    "stringValue": "true"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_OTEL_ONLY",
+                  "value": {
+                    "stringValue": "true"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_PROJECT",
+                  "value": {
+                    "stringValue": "my-project"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_ENDPOINT",
+                  "value": {
+                    "stringValue": "http://127.0.0.1:9"
+                  }
+                },
+                {
+                  "key": "gen_ai.prompt",
+                  "value": {
+                    "stringValue": "{\"q\":\"weather?\"}"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.input_tokens",
+                  "value": {
+                    "intValue": "12"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.output_tokens",
+                  "value": {
+                    "intValue": "5"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.total_tokens",
+                  "value": {
+                    "intValue": "17"
+                  }
+                },
+                {
+                  "key": "gen_ai.response.finish_reasons",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "stop"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "gen_ai.completion",
+                  "value": {
+                    "stringValue": "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"sunny\"},\"finish_reason\":\"stop\"}],\"usage_metadata\":{\"input_tokens\":12,\"output_tokens\":5,\"total_tokens\":17}}"
+                  }
+                }
+              ],
+              "status": {
+                "code": "STATUS_CODE_OK"
+              },
+              "flags": 256
+            },
+            {
+              "traceId": "ea922e8c709c47ef20af413eb48992ec",
+              "spanId": "80346fa086f534ac",
+              "parentSpanId": "19183f878ccc40c8",
+              "name": "lookup",
+              "kind": "SPAN_KIND_INTERNAL",
+              "startTimeUnixNano": "1797970360546287104",
+              "endTimeUnixNano": "1797970360546610176",
+              "attributes": [
+                {
+                  "key": "langsmith.span.kind",
+                  "value": {
+                    "stringValue": "retriever"
+                  }
+                },
+                {
+                  "key": "langsmith.trace.name",
+                  "value": {
+                    "stringValue": "lookup"
+                  }
+                },
+                {
+                  "key": "langsmith.trace.session_name",
+                  "value": {
+                    "stringValue": "my-project"
+                  }
+                },
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "embeddings"
+                  }
+                },
+                {
+                  "key": "gen_ai.system",
+                  "value": {
+                    "stringValue": "langchain"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.thread_id",
+                  "value": {
+                    "stringValue": "chat-1"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.user_id",
+                  "value": {
+                    "stringValue": "ann"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.ls_method",
+                  "value": {
+                    "stringValue": "traceable"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_TRACING",
+                  "value": {
+                    "stringValue": "true"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_OTEL_ENABLED",
+                  "value": {
+                    "stringValue": "true"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_OTEL_ONLY",
+                  "value": {
+                    "stringValue": "true"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_PROJECT",
+                  "value": {
+                    "stringValue": "my-project"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_ENDPOINT",
+                  "value": {
+                    "stringValue": "http://127.0.0.1:9"
+                  }
+                },
+                {
+                  "key": "gen_ai.prompt",
+                  "value": {
+                    "stringValue": "{\"q\":\"weather?\"}"
+                  }
+                },
+                {
+                  "key": "gen_ai.completion",
+                  "value": {
+                    "stringValue": "{\"output\":[{\"page_content\":\"Oslo is sunny\",\"type\":\"Document\",\"metadata\":{}}]}"
+                  }
+                }
+              ],
+              "status": {
+                "code": "STATUS_CODE_OK"
+              },
+              "flags": 256
+            },
+            {
+              "traceId": "ea922e8c709c47ef20af413eb48992ec",
+              "spanId": "93749db43901102c",
+              "parentSpanId": "19183f878ccc40c8",
+              "name": "call model",
+              "kind": "SPAN_KIND_INTERNAL",
+              "startTimeUnixNano": "1797970360546749184",
+              "endTimeUnixNano": "1797970360546875904",
+              "attributes": [
+                {
+                  "key": "langsmith.span.kind",
+                  "value": {
+                    "stringValue": "llm"
+                  }
+                },
+                {
+                  "key": "langsmith.trace.name",
+                  "value": {
+                    "stringValue": "call model"
+                  }
+                },
+                {
+                  "key": "langsmith.trace.session_name",
+                  "value": {
+                    "stringValue": "my-project"
+                  }
+                },
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "chat"
+                  }
+                },
+                {
+                  "key": "gen_ai.system",
+                  "value": {
+                    "stringValue": "openai"
+                  }
+                },
+                {
+                  "key": "gen_ai.request.model",
+                  "value": {
+                    "stringValue": "gpt-4o-mini"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.thread_id",
+                  "value": {
+                    "stringValue": "chat-1"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.user_id",
+                  "value": {
+                    "stringValue": "ann"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.ls_method",
+                  "value": {
+                    "stringValue": "traceable"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.ls_model_name",
+                  "value": {
+                    "stringValue": "gpt-4o-mini"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.ls_provider",
+                  "value": {
+                    "stringValue": "openai"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.usage_metadata",
+                  "value": {
+                    "stringValue": "{\"input_tokens\":12,\"output_tokens\":5,\"total_tokens\":17}"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_TRACING",
+                  "value": {
+                    "stringValue": "true"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_OTEL_ENABLED",
+                  "value": {
+                    "stringValue": "true"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_OTEL_ONLY",
+                  "value": {
+                    "stringValue": "true"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_PROJECT",
+                  "value": {
+                    "stringValue": "my-project"
+                  }
+                },
+                {
+                  "key": "langsmith.metadata.LANGSMITH_ENDPOINT",
+                  "value": {
+                    "stringValue": "http://127.0.0.1:9"
+                  }
+                },
+                {
+                  "key": "gen_ai.serialized.name",
+                  "value": {
+                    "stringValue": "call model"
+                  }
+                },
+                {
+                  "key": "gen_ai.prompt",
+                  "value": {
+                    "stringValue": "{\"messages\":[{\"role\":\"user\",\"content\":\"weather?\"}]}"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.input_tokens",
+                  "value": {
+                    "intValue": "12"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.output_tokens",
+                  "value": {
+                    "intValue": "5"
+                  }
+                },
+                {
+                  "key": "gen_ai.usage.total_tokens",
+                  "value": {
+                    "intValue": "17"
+                  }
+                },
+                {
+                  "key": "gen_ai.response.finish_reasons",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "stop"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "gen_ai.completion",
+                  "value": {
+                    "stringValue": "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"sunny\"},\"finish_reason\":\"stop\"}],\"usage_metadata\":{\"input_tokens\":12,\"output_tokens\":5,\"total_tokens\":17}}"
+                  }
+                }
+              ],
+              "status": {
+                "code": "STATUS_CODE_OK"
+              },
+              "flags": 256
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
