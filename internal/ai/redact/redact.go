@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -85,6 +86,9 @@ type patterns struct {
 // redacts never compiles them.
 var compiled = sync.OnceValue(func() *patterns {
 	const name = `[A-Za-z_]\w*`
+	// arguments matches a character of a command, also over a line that ends in a backslash. It
+	// stops at the next command.
+	const arguments = `(?:[^\n\f|;&]|&[^\n\f&]|\\[\n\f])`
 	return &patterns{
 		names: compileKeyNames(),
 		forms: compileForms(),
@@ -120,8 +124,8 @@ var compiled = sync.OnceValue(func() *patterns {
 			{kind: secret, words: []string{"://"}, re: regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s/:@"\\]+:([^\s/@"\\]+?)(?:@|\.\.\.\[truncated\])`), group: 1},
 			{kind: secret, words: []string{"bearer"}, re: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9\-._~+/]{16,}=*)`), group: 1},
 			// The user and password of curl, and the password of mysql, which has no space before it.
-			{kind: secret, words: []string{"curl"}, re: regexp.MustCompile(`\bcurl\b[^\n\f|;]*?\s(?:-u|--user|--proxy-user)[ =]?\\*["']?[^\s:"'\\]+:([^\s"'\\]+)`), group: 1, valid: notCode},
-			{kind: secret, words: []string{"mysql", "mariadb"}, re: regexp.MustCompile(`\b(?:mysql|mariadb)[a-z\-]*\s(?:[^\n\f|;]*?\s)?-p\\*["']?([^\s"'\\]+)`), group: 1,
+			{kind: secret, words: []string{"curl"}, re: regexp.MustCompile(`\bcurl\b` + arguments + `*?\s(?:-u|--user|--proxy-user)[ =]?\\*["']?[^\s:"'\\]+:([^\s"'\\]+)`), group: 1, valid: notCode},
+			{kind: secret, words: []string{"mysql", "mariadb"}, re: regexp.MustCompile(`\b(?:mysql|mariadb)[a-z\-]*\s(?:` + arguments + `*?\s)??-p\\*["']?([^\s"'\\]+)`), group: 1,
 				valid: func(p *patterns, before, value string) bool {
 					return strings.Trim(value, digits+":") != "" && notCode(p, before, value) // docker run -p3306:3306
 				}},
@@ -361,12 +365,8 @@ func (r *Redactor) redactJSON(doc string) string {
 				continue
 			}
 			replacement = r.jsonString(p, &at, v, doc[end:])
-			switch {
-			case top == nil:
-			case !at.object:
-				top.last = v
-			case p.forms.nameOf.MatchString(at.key):
-				top.named = p.classOf(v)
+			if at.object && p.forms.nameOf.MatchString(at.key) {
+				top.named = p.classOfName(v)
 			}
 		case json.Number:
 			replacement = r.jsonNumber(p, &at, v.String())
@@ -377,8 +377,10 @@ func (r *Redactor) redactJSON(doc string) string {
 			last = end
 		}
 		if len(stack) > 0 {
-			stack[len(stack)-1].wantKey = stack[len(stack)-1].object
-			stack[len(stack)-1].items++
+			parent := &stack[len(stack)-1]
+			parent.wantKey = parent.object
+			parent.items++
+			parent.last, _ = token.(string)
 		}
 	}
 	out.WriteString(doc[last:])
@@ -389,7 +391,7 @@ func (r *Redactor) redactJSON(doc string) string {
 // keep it. rest is the document after the value.
 func (r *Redactor) jsonString(p *patterns, at *frame, value, rest string) string {
 	isArgument := !at.object && p.forms.flagAlone.MatchString(at.last) && p.isFlagSecret(at.last, value)
-	isPair := !at.object && at.items == 1 && at.last != "" && p.isPairSecret(at.last, value) &&
+	isPair := !at.object && at.items == 1 && !slices.Contains(listKeys, at.key) && p.isPairSecret(at.last, value) &&
 		strings.HasPrefix(strings.TrimLeft(rest, " \t\r\n"), "]")
 	if p.isSecret(at.next, value) || isArgument || isPair {
 		return quote(r.placeholder(secret, value))

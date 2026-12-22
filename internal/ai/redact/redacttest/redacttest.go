@@ -105,6 +105,13 @@ var Corpus = []Case{
 	{"attribute of OpenTelemetry", `{"key":"api_key","value":{"stringValue":"hunter2"}}`, `{"key":"api_key","value":{"stringValue":"[SECRET_1]"}}`},
 	{"headers as pairs", `[["Cookie","sid=8f2a"],["Accept","text/html"]]`, `[["Cookie","[SECRET_1]"],["Accept","text/html"]]`},
 	{"headers as pairs in Python", `[(b'x-api-key', b'hunter2'), ('accept', '*/*')]`, `[(b'x-api-key', b'[SECRET_1]'), ('accept', '*/*')]`},
+	{"keys in a block", "tokens: |\n  api_key: hunter2abc\n  password: hunter3", "tokens: |\n  api_key: [SECRET_1]\n  password: [SECRET_2]"},
+	{"cookie in a block", "secrets: |\n  Cookie: sid=8f2a9c3b\n  password: hunter2", "secrets: |\n  Cookie: [SECRET_1]\n  password: [SECRET_2]"},
+	{"YAML block at the end of a string in cut JSON", `{"yaml":"secret: |\n  hunter2 \"a\"","other":"cu`, `{"yaml":"secret: |\n  [SECRET_1]","other":"cu`},
+	{"percent before a key", "disk 100%password=hunter2 LIKE '%access_token=ab12%'", "disk 100%password=[SECRET_1] LIKE '%access_token=[SECRET_2]'"},
+	{"two mysql commands", "mysql -phunter2 a < x && mysql -h db -phunter3 b", "mysql -p[SECRET_1] a < x && mysql -h db -p[SECRET_2] b"},
+	{"curl over two lines", "curl https://a.dev \\\n  -u ann:hunter2", "curl https://a.dev \\\n  -u ann:[SECRET_1]"},
+	{"Authorization in YAML", "- name: Authorization\n  value: Bearer hunter2xyz", "- name: Authorization\n  value: Bearer [SECRET_1]"},
 	{"cut GitHub token", "ghp_Ab3dEf6hIj9kLm2nOp...[truncated]", "[SECRET_1]...[truncated]"},
 }
 

@@ -31,7 +31,10 @@ func findPairs(p *patterns, text string) [][2]int {
 		}
 		key, sign := text[at+match[2]:at+match[3]], text[at+match[4]:at+match[5]]
 		if start := at + match[2]; start > 0 && text[start-1] == '%' {
-			key = key[min(len(key), 2):] // The end of %26, before a key in an encoded query.
+			// The end of %26, before a key in an encoded query.
+			if rest := key[min(len(key), 2):]; p.classOf(rest) >= p.classOf(key) {
+				key = rest
+			}
 		}
 		at += match[1]
 		c := p.classOf(key)
@@ -39,10 +42,11 @@ func findPairs(p *patterns, text string) [][2]int {
 			continue
 		}
 		if start, end, ok := s.block(at); ok {
+			// A block that is no secret can hold keys, such as the file under config-secret: |
 			if p.isSecret(c, text[start:end]) {
 				s.found = append(s.found, [2]int{start, end})
+				at = end
 			}
-			at = end
 			continue
 		}
 		if sign != "=>" && s.opensList(at) {

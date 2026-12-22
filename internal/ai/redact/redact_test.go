@@ -83,6 +83,17 @@ var negatives = []struct {
 	{"flags in a sentence", "Error: --password is required. Use --token or --api-key to sign in, --password-file /run/pw to read it"},
 	{"flags with variables", `run --password "$PASSWORD" --token $TOKEN --secret-name prod-db --api-key <your-key>`},
 	{"help of a command", "  --password string   password of the user"},
+	{"help of psql", "  -W, --password           force password prompt\n  -w, --no-password        never prompt for password"},
+	{"names of the values of flags", "app --api-key KEY --password TEXT --token (optional) --secret [VALUE]"},
+	{"flag in a sentence", "Pass --password when you run it, see --password options"},
+	{"flags in Python", `p.add_argument("--password", required=True, help="x"); @click.option("--api-key", prompt=True)`},
+	{"flags in Go", `exec.Command("app", "--password", pw), {name: "secret", value: applicationSecret}`},
+	{"flags for the place of a secret", "gpg --passphrase-fd 0; docker build --secret id=npmrc,src=.npmrc; ssh --private-key ~/.ssh/id_rsa"},
+	{"required fields, two", `{"required":["password","passwordConfirmation"],"enum":["api_key","oauth2"],"columns":["access_token","s3_bucket"]}`},
+	{"required fields in text", `schema {"required":["password","password2"]}, columns ["access_token","s3_bucket"]`},
+	{"flag before a number in JSON", `["--password",3,"build"]`},
+	{"file of a password", "- name: DB_PASSWORD_FILE\n  value: /run/secrets/db\n- name: DB_PASSWORD\n  value: \"$(PW)\""},
+	{"user and group of a container", "curl -s https://a.dev && docker run -u 1000:1000 app"},
 	{"flags in JSON without a value", `["--password","--port","80"]`},
 	{"port of a container", "docker run --name mysql -p3306:3306 mysql -p"},
 	{"curl without a user", "curl -s https://a.dev:8080/x -H 'Accept: a:b'"},
@@ -201,8 +212,8 @@ func TestRedactTakesLinearTime(t *testing.T) {
 		{"token:~~~~~~~~~~~~~~~~~~~~~~~~"}, {"password "}, {`token:"token:\"token:\\\"`}, {`"secret":{"a":`}, {`token:["a",`}, {"secret:[[["},
 		{"cookie:"}, {"cookie:a="}, {"-----BEGIN A-----\n"}, {"eyJaaaaaaaa."}, {"http://a:"}, {"a@a.a."}, {"4111 "}, {"id=4111111111111111 "},
 		{"+1 2 3 "}, {"0.12345678"}, {`\n`}, {`\`}, {"token=a", "\v"}, {"token=a", "\u00a0"}, {`token="`, "\v"},
-		{"--password "}, {`--token "`, "\v"}, {"password: |\n  "}, {"password: |\n  a"}, {"password: |\n  ", " "}, {"token%3D"}, {"%22token%22%3A"},
-		{`["token","`}, {`name: token value: `}, {"curl "}, {"curl -u a:"}, {"mysql "}, {"mysql -p"}, {"mysql -", "\v"},
+		{"--password "}, {`--token "`, "\v"}, {"password: |\n  "}, {"password: |\n  a"}, {"password: |\n  ", " "}, {"token%3D"}, {"%22token%22%3A"}, {"%token="}, {"token: |\\n  a"}, {"token: |\n  a b\n"}, {"--token a"},
+		{`["token","`}, {`name: token value: `}, {"curl "}, {"curl -u a:"}, {"curl & \\\n"}, {"mysql "}, {"mysql -p"}, {"mysql -", "\v"},
 	} {
 		part := shape[0] + shape[1]
 		var ratio float64
