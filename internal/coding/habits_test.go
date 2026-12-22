@@ -134,6 +134,8 @@ func TestHabits_NoUsedServerIsUnused(t *testing.T) {
 	for call, want := range map[string][]string{
 		"mcp__codex_apps__boards__list_cards":         {mail, "music_studio"},
 		"mcp__codex_apps__boards_list_cards":          {mail, "music_studio"},
+		"mcp__codex_apps__boards.list_cards":          {mail, "music_studio"},
+		"mcp__codex_apps__other.look":                 {"music_studio"},
 		"mcp__codex_apps__search":                     {"music_studio"}, // Of one of the apps.
 		"mcp__music-studio__play":                     {"codex_apps", boards, mail},
 		"mcp__codex_apps__boards_enterprise__look_up": {mail, "music_studio"},

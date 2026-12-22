@@ -444,7 +444,11 @@ func TestExtensions_AppsOfCodex(t *testing.T) {
 		"mcp__codex_apps__boards_list_tags":       "codex_apps__boards list_tags",
 		"mcp__codex_apps__boards_team__add_card":  "codex_apps__boards_team add_card",
 		"mcp__codex_apps__boards-team__drop-card": "codex_apps__boards_team drop-card",
+		"mcp__codex_apps__boards.list_cards":      "codex_apps__boards list_cards",
+		"mcp__codex_apps__boards.team_list":       "codex_apps__boards team_list",
+		"mcp__codex_apps__boards-team.add.card":   "codex_apps__boards_team add.card",
 		"mcp__codex_apps__other__look":            "codex_apps other__look",
+		"mcp__codex_apps__other.look":             "codex_apps other.look",
 		"mcp__music-studio__play":                 "music_studio play",
 		"mcp__drafts__save":                       "drafts_ save",
 		"mcp__notes_old__add":                     "notes_old add",
@@ -461,7 +465,7 @@ func TestExtensions_AppsOfCodex(t *testing.T) {
 
 	one.call("mcp__codex_apps__boards__list_cards", agentlog.OK)
 	// It lists nothing, so the other sessions of the agent say it.
-	two := day(1, "b").call("mcp__codex_apps__boards__list_cards", agentlog.OK)
+	two := day(1, "b").call("mcp__codex_apps__boards.list_cards", agentlog.OK)
 	one.Listed = []agentlog.Extension{{Kind: agentlog.MCPServer, Name: "codex_apps__boards"}}
 	store(t, db, codexFile("one"), &one.Batch)
 	store(t, db, codexFile("two"), &two.Batch)

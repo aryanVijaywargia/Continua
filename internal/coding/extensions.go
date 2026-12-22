@@ -149,8 +149,13 @@ func (l listedServers) listedServer(name string) (server, tool string) {
 	listed := l[agentlog.Codex]
 	server, tool = longest(name, listed, splitTool)
 	if !isApp(server) {
-		if app, toolOfApp := longest(name, listed, splitAppTool); app != "" {
-			return app, toolOfApp
+		for _, separator := range []string{".", "_"} { // The dot says better where the name ends.
+			app, toolOfApp := longest(name, listed, func(name, server string) (string, bool) {
+				return splitAppTool(name, server, separator)
+			})
+			if app != "" {
+				return app, toolOfApp
+			}
 		}
 	}
 	return server, tool
@@ -167,8 +172,9 @@ func (l listedServers) maybeUsed(name string) (servers []string) {
 	named := false
 	for _, server := range l[agentlog.Codex] {
 		_, isTool := splitTool(name, server)
-		_, isAppTool := splitAppTool(name, server)
-		if isTool || isAppTool {
+		_, afterDot := splitAppTool(name, server, ".")
+		_, afterLine := splitAppTool(name, server, "_")
+		if isTool || afterDot || afterLine {
 			servers = append(servers, server)
 			named = named || isApp(server)
 		}
@@ -203,11 +209,12 @@ func splitTool(name, server string) (tool string, ok bool) {
 	return strings.TrimLeft(rest, "_"), ok && (rest == "" || strings.HasPrefix(rest, "__"))
 }
 
-// splitAppTool is the same for the other way in which Codex writes the call of an app: with
-// codex_apps__boards_list_cards for the tool list_cards of codex_apps__boards.
-func splitAppTool(name, server string) (tool string, ok bool) {
+// splitAppTool is the same for the other ways in which Codex writes the call of an app: with
+// codex_apps__boards_list_cards or codex_apps__boards.list_cards for the tool list_cards of
+// codex_apps__boards.
+func splitAppTool(name, server, separator string) (tool string, ok bool) {
 	rest, ok := afterServer(name, server)
-	return strings.TrimLeft(rest, "_"), ok && isApp(server) && strings.HasPrefix(rest, "_")
+	return strings.TrimLeft(rest, separator), ok && isApp(server) && strings.HasPrefix(rest, separator)
 }
 
 func afterServer(name, server string) (rest string, ok bool) {
