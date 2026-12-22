@@ -33,6 +33,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countGatesStmt, err = db.PrepareContext(ctx, countGates); err != nil {
 		return nil, fmt.Errorf("error preparing query CountGates: %w", err)
 	}
+	if q.countReplayedWritesStmt, err = db.PrepareContext(ctx, countReplayedWrites); err != nil {
+		return nil, fmt.Errorf("error preparing query CountReplayedWrites: %w", err)
+	}
 	if q.countRunStepsStmt, err = db.PrepareContext(ctx, countRunSteps); err != nil {
 		return nil, fmt.Errorf("error preparing query CountRunSteps: %w", err)
 	}
@@ -195,6 +198,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listRunningExecutorsStmt, err = db.PrepareContext(ctx, listRunningExecutors); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRunningExecutors: %w", err)
 	}
+	if q.listRunningExecutorsOfRunStmt, err = db.PrepareContext(ctx, listRunningExecutorsOfRun); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRunningExecutorsOfRun: %w", err)
+	}
+	if q.listRunningReadsStmt, err = db.PrepareContext(ctx, listRunningReads); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRunningReads: %w", err)
+	}
 	if q.listRunsStmt, err = db.PrepareContext(ctx, listRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRuns: %w", err)
 	}
@@ -285,6 +294,11 @@ func (q *Queries) Close() error {
 	if q.countGatesStmt != nil {
 		if cerr := q.countGatesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countGatesStmt: %w", cerr)
+		}
+	}
+	if q.countReplayedWritesStmt != nil {
+		if cerr := q.countReplayedWritesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countReplayedWritesStmt: %w", cerr)
 		}
 	}
 	if q.countRunStepsStmt != nil {
@@ -557,6 +571,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listRunningExecutorsStmt: %w", cerr)
 		}
 	}
+	if q.listRunningExecutorsOfRunStmt != nil {
+		if cerr := q.listRunningExecutorsOfRunStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRunningExecutorsOfRunStmt: %w", cerr)
+		}
+	}
+	if q.listRunningReadsStmt != nil {
+		if cerr := q.listRunningReadsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRunningReadsStmt: %w", cerr)
+		}
+	}
 	if q.listRunsStmt != nil {
 		if cerr := q.listRunsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listRunsStmt: %w", cerr)
@@ -719,6 +743,7 @@ type Queries struct {
 	cancelRunGatesStmt             *sql.Stmt
 	countCallsWithIDStmt           *sql.Stmt
 	countGatesStmt                 *sql.Stmt
+	countReplayedWritesStmt        *sql.Stmt
 	countRunStepsStmt              *sql.Stmt
 	countRunsStmt                  *sql.Stmt
 	countStepsInKeyRangeStmt       *sql.Stmt
@@ -773,6 +798,8 @@ type Queries struct {
 	listRunGatesStmt               *sql.Stmt
 	listRunStepsStmt               *sql.Stmt
 	listRunningExecutorsStmt       *sql.Stmt
+	listRunningExecutorsOfRunStmt  *sql.Stmt
+	listRunningReadsStmt           *sql.Stmt
 	listRunsStmt                   *sql.Stmt
 	listStepsByOccurrenceStmt      *sql.Stmt
 	listStepsDeniedStmt            *sql.Stmt
@@ -806,6 +833,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		cancelRunGatesStmt:             q.cancelRunGatesStmt,
 		countCallsWithIDStmt:           q.countCallsWithIDStmt,
 		countGatesStmt:                 q.countGatesStmt,
+		countReplayedWritesStmt:        q.countReplayedWritesStmt,
 		countRunStepsStmt:              q.countRunStepsStmt,
 		countRunsStmt:                  q.countRunsStmt,
 		countStepsInKeyRangeStmt:       q.countStepsInKeyRangeStmt,
@@ -860,6 +888,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listRunGatesStmt:               q.listRunGatesStmt,
 		listRunStepsStmt:               q.listRunStepsStmt,
 		listRunningExecutorsStmt:       q.listRunningExecutorsStmt,
+		listRunningExecutorsOfRunStmt:  q.listRunningExecutorsOfRunStmt,
+		listRunningReadsStmt:           q.listRunningReadsStmt,
 		listRunsStmt:                   q.listRunsStmt,
 		listStepsByOccurrenceStmt:      q.listStepsByOccurrenceStmt,
 		listStepsDeniedStmt:            q.listStepsDeniedStmt,

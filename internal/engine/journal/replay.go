@@ -60,6 +60,19 @@ func (r reader) ReplayHit(ctx context.Context, set *ReplaySet, c *PassCall) (Ste
 	return stepFromRow(&row)
 }
 
+// Repeats reports whether the write c is equal to one of the set that ran, may have run or can still
+// run, and that no step of the replay run consumed.
+func (r reader) Repeats(ctx context.Context, set *ReplaySet, c *PassCall) (bool, error) {
+	n, err := r.q.CountReplayedWrites(ctx, enginesqlite.CountReplayedWritesParams{
+		SourceRunID: set.SourceRunID, ThroughSeq: set.ThroughSeq, Server: c.Server, Tool: c.Tool,
+		ArgsHash: &c.ArgsHash, StepName: c.StepName, Kind: string(c.Kind), RunID: set.RunID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("find the write %q in run %s: %w", c.Key, set.SourceRunID, err)
+	}
+	return n > 0, nil
+}
+
 // ReplayCandidates returns the seqs of the first steps of the set, at most limit, that the
 // call can use in place of its own result: of the same tool or step name, with any
 // arguments, and not consumed.

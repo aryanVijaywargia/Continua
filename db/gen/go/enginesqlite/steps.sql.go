@@ -33,6 +33,47 @@ func (q *Queries) CountCallsWithID(ctx context.Context, arg CountCallsWithIDPara
 	return column_1, err
 }
 
+const countReplayedWrites = `-- name: CountReplayedWrites :one
+SELECT count(*) FROM engine_steps
+WHERE engine_steps.run_id = ?1 AND +engine_steps.seq <= ?2
+  AND engine_steps.status IN ('completed', 'replayed', 'failed', 'running', 'in_doubt', 'awaiting_gate', 'pending')
+  AND engine_steps.effect = 'write' AND engine_steps.kind = ?3
+  AND engine_steps.server IS ?4 AND engine_steps.tool IS ?5
+  AND engine_steps.args_hash = ?6 AND engine_steps.step_name IS ?7
+  AND (SELECT count(*) FROM engine_steps AS consumer
+       WHERE consumer.run_id = ?8 AND consumer.source_seq = engine_steps.seq) = 0
+`
+
+type CountReplayedWritesParams struct {
+	SourceRunID uuid.UUID
+	ThroughSeq  interface{}
+	Kind        string
+	Server      *string
+	Tool        *string
+	ArgsHash    *string
+	StepName    *string
+	RunID       uuid.UUID
+}
+
+// The writes of the replay set that are equal to the call, that ran, may have run or can still run,
+// and that no step of the replay run consumed. The + keeps SQLite on idx_engine_steps_match: by
+// the primary key it reads the whole run.
+func (q *Queries) CountReplayedWrites(ctx context.Context, arg CountReplayedWritesParams) (int64, error) {
+	row := q.queryRow(ctx, q.countReplayedWritesStmt, countReplayedWrites,
+		arg.SourceRunID,
+		arg.ThroughSeq,
+		arg.Kind,
+		arg.Server,
+		arg.Tool,
+		arg.ArgsHash,
+		arg.StepName,
+		arg.RunID,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRunSteps = `-- name: CountRunSteps :many
 SELECT run_id, count(*) AS total,
     count(*) FILTER (WHERE status = 'failed' OR is_error = 1) AS failed,
@@ -1308,10 +1349,10 @@ func (q *Queries) ListRunSteps(ctx context.Context, runID uuid.UUID) ([]EngineSt
 
 const listRunningExecutors = `-- name: ListRunningExecutors :many
 SELECT DISTINCT CAST(executor_id AS TEXT) AS executor_id FROM engine_steps
-WHERE status = 'running' AND effect = 'write' AND executor_id IS NOT NULL
+WHERE status = 'running' AND executor_id IS NOT NULL
 `
 
-// The executors that have a running write step.
+// The executors that have a running step.
 func (q *Queries) ListRunningExecutors(ctx context.Context) ([]string, error) {
 	rows, err := q.query(ctx, q.listRunningExecutorsStmt, listRunningExecutors)
 	if err != nil {
@@ -1325,6 +1366,103 @@ func (q *Queries) ListRunningExecutors(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, executor_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunningExecutorsOfRun = `-- name: ListRunningExecutorsOfRun :many
+SELECT DISTINCT CAST(executor_id AS TEXT) AS executor_id FROM engine_steps
+WHERE status = 'running' AND effect = 'read' AND executor_id IS NOT NULL AND +run_id = ?1
+`
+
+// The executors that have a running read in the run.
+func (q *Queries) ListRunningExecutorsOfRun(ctx context.Context, runID interface{}) ([]string, error) {
+	rows, err := q.query(ctx, q.listRunningExecutorsOfRunStmt, listRunningExecutorsOfRun, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var executor_id string
+		if err := rows.Scan(&executor_id); err != nil {
+			return nil, err
+		}
+		items = append(items, executor_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunningReads = `-- name: ListRunningReads :many
+SELECT engine_steps.run_id, engine_steps.seq, engine_steps.step_key, engine_steps.pass_id, engine_steps.occurrence, engine_steps.kind, engine_steps.server, engine_steps.tool, engine_steps.step_name, engine_steps.args_hash, engine_steps.effect, engine_steps.status, engine_steps.input_ref, engine_steps.effective_input_ref, engine_steps.output_ref, engine_steps.is_error, engine_steps.error, engine_steps.attempt, engine_steps.client_call_id, engine_steps.jsonrpc_id, engine_steps.executor_id, engine_steps.source_run_id, engine_steps.source_seq, engine_steps.resumed, engine_steps.diverged, engine_steps.gate_id, engine_steps.compensates_seq, engine_steps.completion_order, engine_steps.undo_state, engine_steps.undo_spec, engine_steps.policy_version, engine_steps.policy_rule, engine_steps.span_id, engine_steps.started_at, engine_steps.ended_at FROM engine_steps
+CROSS JOIN engine_runs ON engine_runs.id = engine_steps.run_id
+WHERE engine_steps.status = 'running' AND engine_steps.effect = 'read'
+  AND engine_steps.executor_id = ?1 AND engine_runs.ended_at IS NOT NULL
+ORDER BY engine_steps.run_id, engine_steps.seq
+`
+
+// The running reads of an executor in runs that ended.
+func (q *Queries) ListRunningReads(ctx context.Context, executorID *string) ([]EngineStep, error) {
+	rows, err := q.query(ctx, q.listRunningReadsStmt, listRunningReads, executorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineStep{}
+	for rows.Next() {
+		var i EngineStep
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Seq,
+			&i.StepKey,
+			&i.PassID,
+			&i.Occurrence,
+			&i.Kind,
+			&i.Server,
+			&i.Tool,
+			&i.StepName,
+			&i.ArgsHash,
+			&i.Effect,
+			&i.Status,
+			&i.InputRef,
+			&i.EffectiveInputRef,
+			&i.OutputRef,
+			&i.IsError,
+			&i.Error,
+			&i.Attempt,
+			&i.ClientCallID,
+			&i.JsonrpcID,
+			&i.ExecutorID,
+			&i.SourceRunID,
+			&i.SourceSeq,
+			&i.Resumed,
+			&i.Diverged,
+			&i.GateID,
+			&i.CompensatesSeq,
+			&i.CompletionOrder,
+			&i.UndoState,
+			&i.UndoSpec,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.SpanID,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

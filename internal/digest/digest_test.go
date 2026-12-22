@@ -2,6 +2,7 @@ package digest
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,20 +148,22 @@ func TestBuild_FailedSpansInAParentCycle(t *testing.T) {
 	assert.Equal(t, []string{"early"}, spanIDs(d.RootCauseCandidates))
 }
 
-// The span of an abandoned call shows as failed, but the call did not go upstream: in the
-// trace of an engine run the digest counts it apart, and only there.
+// The call of an abandoned step did not go upstream: in the trace of an engine run the digest
+// counts its span apart, and only there. Older data files have such a span as failed.
 func TestBuild_AbandonedCalls(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name          string
 		engineRun     bool
+		status        string
 		message       string
 		wantFailed    []string
 		wantAbandoned int
 	}{
-		{"in an engine run", true, abandonedCallMessage, []string{"failed"}, 1},
-		{"in an ingested trace", false, abandonedCallMessage, []string{"abandoned", "failed"}, 0},
-		{"with another message", true, abandonedCallMessage + " Retry it.", []string{"abandoned", "failed"}, 0},
+		{"in an engine run", true, "COMPLETED", abandonedCallMessage, []string{"failed"}, 1},
+		{"in an older engine run", true, "FAILED", abandonedCallMessage, []string{"failed"}, 1},
+		{"in an ingested trace", false, "FAILED", abandonedCallMessage, []string{"abandoned", "failed"}, 0},
+		{"with another message", true, "FAILED", abandonedCallMessage + " Retry it.", []string{"abandoned", "failed"}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -170,14 +173,14 @@ func TestBuild_AbandonedCalls(t *testing.T) {
 				EngineRun:   tt.engineRun,
 				Now:         *at(60),
 				Spans: []Span{
-					{SpanID: "abandoned", Name: "github/merge", Kind: "TOOL", Status: "FAILED", StartedAt: at(0), EndedAt: at(1), ErrorMessage: tt.message},
+					{SpanID: "abandoned", Name: "github/merge", Kind: "TOOL", Status: tt.status, StartedAt: at(0), EndedAt: at(1), ErrorMessage: tt.message},
 					{SpanID: "failed", Name: "github/merge", Kind: "TOOL", Status: "FAILED", StartedAt: at(2), EndedAt: at(3), ErrorMessage: "boom"},
 				},
 				Events: []Event{
 					{ID: "write", SpanID: "abandoned", EventType: "effect", Timestamp: *at(0), Source: "explicit", Payload: map[string]any{
 						"effect_kind": "merge", "has_external_side_effect": true, "idempotent": false,
 					}},
-					{ID: "end-abandoned", SpanID: "abandoned", EventType: "span_failed", Timestamp: *at(1), Source: "synthetic"},
+					{ID: "end-abandoned", SpanID: "abandoned", EventType: "span_" + strings.ToLower(tt.status), Timestamp: *at(1), Source: "synthetic"},
 					{ID: "end-failed", SpanID: "failed", EventType: "span_failed", Timestamp: *at(3), Source: "synthetic"},
 				},
 			})

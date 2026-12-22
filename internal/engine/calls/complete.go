@@ -36,7 +36,8 @@ type Completion struct {
 // completion that the caller sends again changes nothing. A late one also settles a step
 // in doubt: the result shows that the call ran, and the pending in_doubt gate of the step is
 // cancelled (settleGate). The executor needs no attachment, and the run can have ended: the
-// call went upstream, so what came back belongs in the journal.
+// call went upstream, so what came back belongs in the journal. Only a read that ended as lost,
+// because its agent and its run ended, stays failed.
 //
 // A result over journal.MaxPayloadBytes completes the step too. The journal keeps the
 // start of it, and no caller runs the call again.
@@ -194,7 +195,8 @@ func Abandon(
 	return st, err
 }
 
-// abandon makes a running or in_doubt step abandoned, and closes its span. A write that an
+// abandon makes a running or in_doubt step abandoned, and closes its span as completed: the call
+// did not run, and nothing failed (#710). The digest knows the span by its message. A write that an
 // earlier attempt may have run stays in doubt, and its pass is owed the outcome.
 func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step) (journal.Step, error) {
 	if st.Effect == journal.StepEffectWrite && st.Attempt > 1 {
@@ -218,11 +220,14 @@ func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.
 	if err := settleGate(ctx, tx, &updated); err != nil {
 		return journal.Step{}, err
 	}
-	message := "The call did not go upstream."
+	message := NotUpstream
 	return updated, tx.UpdateStepSpan(ctx, run.TraceID, updated.SpanID, &journal.SpanState{
-		Status: spanFailed, StatusMessage: &message, StartTime: *updated.StartedAt, EndTime: &now,
+		Status: spanCompleted, StatusMessage: &message, StartTime: *updated.StartedAt, EndTime: &now,
 	})
 }
+
+// NotUpstream is the status message of the span of an abandoned step.
+const NotUpstream = "The call did not go upstream."
 
 // settleGate cancels the in_doubt gate of a step that is no longer in doubt: its outcome
 // arrived, or it did not go upstream. Nobody has to check the target system any more. Only a

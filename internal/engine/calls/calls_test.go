@@ -1044,7 +1044,8 @@ func TestAbandon(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, journal.StepStatusAbandoned, step.Status)
 	assert.NotNil(t, step.EndedAt)
-	assert.Equal(t, "failed", f.spans(t)[2].Status)
+	assert.Equal(t, "completed", f.spans(t)[2].Status, "nothing failed")
+	assert.Zero(t, *f.trace(t).ErrorCount)
 	again, err := abandon(&began, c.ClientCallID)
 	require.NoError(t, err)
 	assert.Equal(t, step, again)
@@ -1621,6 +1622,39 @@ func TestANamedReadRunsAgainWithItsNewArguments(t *testing.T) {
 	assert.Equal(t, calls.ActionWait, f.begin(t, f.attach(t, "sdk-3").stepCall("fetch", `{"at":2}`)).Action)
 }
 
+// A read of an SDK step that ended gives its result only to an equal read: one with other arguments
+// runs, and the journal gets its result (#803). A write with a name gets the recorded result.
+func TestANamedReadWithOtherArgumentsRuns(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	var up upstream
+	read := journal.StepEffectRead
+	fetch := func(pass *agent, args string) calls.Answer {
+		c := pass.stepCall("fetch", args)
+		c.EffectHint = &read
+		return up.run(t, f, c)
+	}
+	first := f.attach(t, "sdk-1")
+	fetch(first, `{"at":1}`)
+	fetch(first, `{"at":2}`)
+	first.die()
+
+	second := f.attach(t, "sdk-2")
+	other := fetch(second, `{"at":3}`)
+	assert.Equal(t, calls.ActionExecute, other.Action)
+	assert.Equal(t, int64(3), other.Step.Seq, "a step of its own")
+	assert.Equal(t, calls.ActionReplay, fetch(second, `{"at":2}`).Action)
+	assert.Equal(t, calls.ActionReplay, fetch(second, `{"at":1}`).Action)
+	second.die()
+
+	third := f.attach(t, "sdk-3")
+	again := fetch(third, `{"at":3}`)
+	assert.Equal(t, calls.ActionReplay, again.Action)
+	assert.JSONEq(t, `{"call":3}`, string(again.Value))
+	assert.False(t, again.Step.Diverged)
+	assert.Equal(t, 3, up.calls)
+}
+
 // The step that a live pass ran again with its own arguments is its own: an equal call of
 // another pass runs too.
 func TestALivePassKeepsAStepThatItRanAgain(t *testing.T) {
@@ -1966,6 +2000,117 @@ func TestComplete(t *testing.T) {
 	again, err := complete(&calls.Completion{ClientCallID: c.ClientCallID, Error: &lost})
 	require.NoError(t, err)
 	assert.Equal(t, done, again, "the first end of a call stays")
+}
+
+// A read whose agent is gone when its run ends, or goes later, ends too: no pass runs it again.
+// While the run is open, or the agent lives, it stays open.
+func TestTheEndOfARunEndsItsLostReads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, tt := range []struct {
+		name string
+		// The order of the end of the agent, of the run, and of a restart of the server.
+		agentFirst, restart bool
+	}{{name: "the agent first", agentFirst: true}, {name: "the run first"}, {name: "the server restarts", restart: true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			agent, other := f.attach(t, "agent"), f.attach(t, "other")
+			f.begin(t, agent.readCall(`{}`))
+			c := other.readCall(`{"other":1}`)
+			live := f.begin(t, c)
+			end := func() {
+				_, err := calls.EndRun(ctx, f.engine, f.project, f.run.ID, &calls.RunEnd{Status: journal.RunStatusCompleted})
+				require.NoError(t, err)
+			}
+			if tt.agentFirst {
+				agent.die()
+				assert.Equal(t, journal.StepStatusRunning, f.detail(t).Steps[0].Status, "a new pass can run it")
+				end()
+			} else {
+				end()
+				assert.Equal(t, journal.StepStatusRunning, f.detail(t).Steps[0].Status, "its result can come")
+				if tt.restart {
+					f.engine.Close()
+					f.engine = supervisor.New(f.db, shortGrace)
+					t.Cleanup(f.engine.Close)
+					detach, err := f.engine.Attach(ctx, "other")
+					require.NoError(t, err)
+					t.Cleanup(detach)
+				} else {
+					agent.die()
+				}
+			}
+			require.Eventually(t, func() bool { return f.detail(t).Steps[0].Status == journal.StepStatusFailed }, 5*time.Second, 5*time.Millisecond)
+			step := f.detail(t).Steps[0]
+			assert.Equal(t, "The agent ended before it had the answer of this call.", *step.Error)
+			assert.NotNil(t, step.EndedAt)
+			span := f.spans(t)[0]
+			assert.Equal(t, "failed", span.Status)
+			assert.NotNil(t, span.EndTime)
+			assert.Equal(t, journal.StepStatusCompleted, f.complete(t, &live, c.ClientCallID, `{}`).Status, "the read of the live agent")
+			assert.Equal(t, "completed", f.trace(t).Status)
+		})
+	}
+}
+
+// The run ends while the end of the agent waits for the write connection, or right after it: then
+// the marking of the agent's steps still sees an open run.
+func TestTheEndOfARunAtTheEndOfItsAgent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, shortGrace)
+	agent := f.attach(t, "agent")
+	f.begin(t, agent.readCall(`{}`))
+
+	held, release := make(chan struct{}), make(chan struct{})
+	var writes sync.WaitGroup
+	writes.Go(func() {
+		assert.NoError(t, f.engine.WithTx(ctx, func(context.Context, *journal.Tx) error {
+			close(held)
+			<-release
+			return nil
+		}))
+	})
+	<-held
+	writes.Go(agent.die)
+	require.Eventually(t, func() bool { return f.engine.Liveness("agent") != supervisor.LivenessLive }, 5*time.Second, time.Millisecond)
+	time.Sleep(20 * time.Millisecond) // the marking waits for the connection now
+	writes.Go(func() {
+		_, err := calls.EndRun(ctx, f.engine, f.project, f.run.ID, &calls.RunEnd{Status: journal.RunStatusFailed})
+		assert.NoError(t, err)
+	})
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	writes.Wait()
+	assert.Equal(t, journal.StepStatusFailed, f.detail(t).Steps[0].Status)
+}
+
+// The delete of a project removes the spans of a run before the run, and can stop in between.
+// A read without its span does not keep the writes of the gone agents from being marked.
+func TestALostReadWithoutItsSpan(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	agent := f.attach(t, "agent")
+	read := f.begin(t, agent.readCall(`{}`))
+	_, err := calls.EndRun(context.Background(), f.engine, f.project, f.run.ID, &calls.RunEnd{Status: journal.RunStatusFailed})
+	require.NoError(t, err)
+	f.exec(t, fmt.Sprintf(`DELETE FROM spans WHERE span_id = '%s'`, read.Step.SpanID))
+	ended := f.run
+	f.run, err = calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
+	require.NoError(t, err)
+	f.begin(t, agent.mergeCall(`{}`))
+
+	died := make(chan struct{})
+	go func() { agent.die(); close(died) }()
+	select {
+	case <-died:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the engine does not mark the steps of the agent")
+	}
+	assert.Equal(t, journal.StepStatusInDoubt, f.detail(t).Steps[0].Status)
+	f.run = ended
+	assert.Equal(t, journal.StepStatusFailed, f.detail(t).Steps[0].Status)
 }
 
 func TestEndRun(t *testing.T) {

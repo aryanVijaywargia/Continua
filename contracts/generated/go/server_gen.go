@@ -3981,7 +3981,7 @@ type TraceDigestSpanStatus string
 
 // TraceDigestTotals defines model for TraceDigestTotals.
 type TraceDigestTotals struct {
-	// AbandonedCallCount Spans of engine-run steps whose call was abandoned before it went upstream. Such a span shows as failed with the message "The call did not go upstream.", but nothing failed, so the digest does not count it as a failure or a root cause.
+	// AbandonedCallCount Spans of engine-run steps whose call was abandoned before it went upstream. Such a span shows as completed with the message "The call did not go upstream.", and in data from older versions as failed. Nothing failed, so the digest does not count it as a failure or a root cause.
 	AbandonedCallCount int      `json:"abandoned_call_count"`
 	CostUsd            *float32 `json:"cost_usd,omitempty"`
 

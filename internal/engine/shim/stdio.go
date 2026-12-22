@@ -1,10 +1,14 @@
 package shim
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -21,6 +25,10 @@ type child struct {
 	// exited is closed when the process is gone, and outputEnded when its output is. A
 	// launcher can exit while the server that it started goes on with its output.
 	exited, outputEnded chan struct{}
+	// logEnded is closed when the shim has passed on the standard error of the process, and
+	// logging is true while a part of it waits for the agent.
+	logEnded chan struct{}
+	logging  atomic.Bool
 	// terminated is true when the shim ended the process.
 	terminated bool
 }
@@ -30,6 +38,11 @@ const groupPoll = 10 * time.Millisecond
 
 // startChild starts the upstream with the environment of the shim. It calls handle for
 // each line of the output, and end after the last one.
+//
+// The standard error of the upstream goes to stderr through a pipe of the shim. With stderr itself,
+// an upstream that outlives a killed shim would keep the pipe of the agent open: Claude Code waits
+// for its end before it sees that the connection is gone (#750). A process that the upstream leaves
+// behind has no standard error after the end of the shim.
 func startChild(argv []string, stderr *os.File, handle func([]byte), end func()) (*child, error) {
 	// Not exec's own pipes: cmd.Wait would close the output before it was read to the end.
 	inRead, inWrite, err := os.Pipe()
@@ -41,11 +54,16 @@ func startChild(argv []string, stderr *os.File, handle func([]byte), end func())
 		_, _ = inRead.Close(), inWrite.Close()
 		return nil, err
 	}
+	errRead, errWrite, err := os.Pipe()
+	if err != nil {
+		_, _, _, _ = inRead.Close(), inWrite.Close(), outRead.Close(), outWrite.Close()
+		return nil, err
+	}
 	c := &child{
 		cmd: exec.Command(argv[0], argv[1:]...), stdin: inWrite,
-		exited: make(chan struct{}), outputEnded: make(chan struct{}),
+		exited: make(chan struct{}), outputEnded: make(chan struct{}), logEnded: make(chan struct{}),
 	}
-	c.cmd.Stdin, c.cmd.Stdout, c.cmd.Stderr = inRead, outWrite, stderr
+	c.cmd.Stdin, c.cmd.Stdout, c.cmd.Stderr = inRead, outWrite, errWrite
 	prepareProcess(c.cmd)
 	started := make(chan error)
 	go func() {
@@ -60,11 +78,12 @@ func startChild(argv []string, stderr *os.File, handle func([]byte), end func())
 		}
 	}()
 	err = <-started
-	_, _ = inRead.Close(), outWrite.Close()
+	_, _, _ = inRead.Close(), outWrite.Close(), errWrite.Close()
 	if err != nil {
-		_, _ = inWrite.Close(), outRead.Close()
+		_, _, _ = inWrite.Close(), outRead.Close(), errRead.Close()
 		return nil, err
 	}
+	go c.passLog(errRead, stderr)
 	go func() {
 		readLines(outRead, handle)
 		_ = outRead.Close()
@@ -72,6 +91,51 @@ func startChild(argv []string, stderr *os.File, handle func([]byte), end func())
 		end()
 	}()
 	return c, nil
+}
+
+// passLog copies the standard error of the process to the one of the shim. When the agent has closed
+// its end, the process gets the error of that itself. After any other error, such as a full disk,
+// only a part of the log is lost.
+func (c *child) passLog(from, to *os.File) {
+	defer close(c.logEnded)
+	defer func() { _ = from.Close() }()
+	part := make([]byte, 32<<10)
+	for {
+		n, err := from.Read(part)
+		if n > 0 {
+			c.logging.Store(true)
+			_, failed := to.Write(part[:n])
+			c.logging.Store(false)
+			if errors.Is(failed, syscall.EPIPE) || errors.Is(failed, syscall.ECONNRESET) {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// awaitLog waits until the agent has the log of the process that ended, until ctx ends. Another
+// process can hold the log open: then the wait ends when nothing comes.
+func (c *child) awaitLog(ctx context.Context) {
+	const silence, last = 200 * time.Millisecond, 50 * time.Millisecond
+	for quiet := time.Now(); time.Since(quiet) < silence; {
+		select {
+		case <-c.logEnded:
+			return
+		case <-ctx.Done():
+			select {
+			case <-c.logEnded:
+			case <-time.After(last):
+			}
+			return
+		case <-time.After(groupPoll):
+		}
+		if c.logging.Load() {
+			quiet = time.Now()
+		}
+	}
 }
 
 func (c *child) ended() <-chan struct{} {
@@ -124,6 +188,7 @@ func (c *child) close(e *ending) int {
 	case <-c.outputEnded:
 	case <-read.Done():
 	}
+	c.awaitLog(read)
 	code := c.cmd.ProcessState.ExitCode()
 	switch {
 	case code >= 0:

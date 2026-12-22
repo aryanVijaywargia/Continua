@@ -13,9 +13,8 @@ const (
 	staleRuntimeThreshold    = 15 * time.Minute
 	staleInactivityThreshold = 5 * time.Minute
 	// abandonedCallMessage is the status message of the span of an engine step whose
-	// call was abandoned before it went upstream (internal/engine/calls). The span
-	// shows as failed, but nothing failed. Until #710 gives such a span its own status
-	// or the attribute engine.call.abandoned=true, this exact text is the only mark.
+	// call was abandoned before it went upstream (calls.NotUpstream). The span shows as
+	// completed. Before #710 it showed as failed, and data files keep such spans.
 	abandonedCallMessage = "The call did not go upstream."
 )
 
@@ -64,7 +63,7 @@ func eventsBySpan(events []Event) map[string][]*Event {
 // abandoned reports whether span is the span of an engine step whose call was
 // abandoned.
 func (in *Input) abandoned(span *Span) bool {
-	return in.EngineRun && span.Status == statusFailed && span.ErrorMessage == abandonedCallMessage
+	return in.EngineRun && span.Status != statusRunning && span.ErrorMessage == abandonedCallMessage
 }
 
 // failed reports whether span failed. An abandoned call did not.

@@ -119,6 +119,8 @@ type modelPass struct {
 	had map[int64]bool
 	// met are the arguments of the first call of it that met each step in doubt.
 	met map[int64]string
+	// read is the last run of each read that it made itself.
+	read map[string]int
 	// unsure is true after it lost an answer.
 	unsure bool
 	// told counts the calls whose caller knows that they did not run: they were denied, or
@@ -132,7 +134,7 @@ type modelPass struct {
 func (m *model) attach(id string, life int) *modelPass {
 	return &modelPass{
 		agent: m.f.attach(m.t, id), life: life, denied: map[int64]bool{}, got: map[int64]bool{}, had: map[int64]bool{}, met: map[int64]string{},
-		told: map[string]int{}, wanted: map[string]int{}, done: map[string]int{},
+		read: map[string]int{}, told: map[string]int{}, wanted: map[string]int{}, done: map[string]int{},
 	}
 }
 
@@ -166,7 +168,8 @@ func (m *model) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
 // TestRandomProgramsRunEachWriteOnce checks the promise of the call protocol from the side
 // of the upstream (#455): however the passes of a program die, and whatever arrives late or
 // twice, no write runs more often than the program makes it, and none is missing unless its
-// caller was told. A pass that finds nothing in doubt is not denied.
+// caller was told. A pass that finds nothing in doubt is not denied. After a pass ran a read, it
+// gets no older result of that read (#710).
 //
 // Each mode runs 20 programs. CONTINUA_MODEL_SEEDS sets another number, for a long run after
 // a change of the rules:
@@ -552,6 +555,14 @@ func (m *model) receive(c *modelCall, value string) {
 		diverged := c.claimed || m.f.detail(m.t).Steps[c.seq-1].Diverged
 		m.require(diverged && (m.mode.shuffle || m.mode.beside || m.skipped), "%s got the result %s", c.item.id, value)
 		m.pass.told[c.item.id]++
+	}
+	if c.item.read {
+		var run int
+		_, err := fmt.Sscanf(value, fmt.Sprintf(`"%s, run %%d"`, c.item.id), &run)
+		m.require(err == nil && run >= m.pass.read[c.item.id], "%s got the result %s after its own run %d", c.item.id, value, m.pass.read[c.item.id])
+		if c.action == calls.ActionExecute {
+			m.pass.read[c.item.id] = run
+		}
 	}
 	m.require(!m.pass.got[c.seq], "the pass got step %d twice", c.seq)
 	m.pass.got[c.seq] = true

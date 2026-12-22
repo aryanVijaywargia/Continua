@@ -193,6 +193,27 @@ def test_a_script_killed_in_a_read_runs_the_read_again(
     assert agent.done() == [1, 2, 3, 3, 4, 5]
 
 
+def test_a_read_with_other_arguments_runs_on_a_resume(server: str, key: str) -> None:
+    done: list[int] = []
+
+    @continua.tool(effect="read")
+    def look(page: int) -> str:
+        done.append(page)
+        return f"page {page}, read {len(done)}"
+
+    with pytest.raises(RuntimeError), continua.run("reader", key=key):
+        assert [look(1), look(2)] == ["page 1, read 1", "page 2, read 2"]
+        raise RuntimeError("the program breaks off")
+    with pytest.raises(RuntimeError), continua.run("reader", key=key):
+        assert [look(3), look(2)] == ["page 3, read 3", "page 2, read 2"]
+        raise RuntimeError("the program breaks off")
+    with continua.run("reader", key=key):
+        assert look(3) == "page 3, read 3", "the journal has the new result"
+    assert done == [1, 2, 3]
+    steps = run_of(server, "reader", key)["steps"]
+    assert [step["output"]["value"] for step in steps][-1] == "page 3, read 3"
+
+
 def test_the_sdk_attaches_as_an_executor(server: str, key: str) -> None:
     with continua.run("attached", key=key) as run:
         executor = get(server, f"/v1/executors/{run.executor_id}")

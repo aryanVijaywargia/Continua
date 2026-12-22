@@ -903,7 +903,7 @@ class TraceDigestTotals(BaseModel):
     )
     abandoned_call_count: int = Field(
         ...,
-        description='Spans of engine-run steps whose call was abandoned before it went upstream. Such a span shows as failed with the message "The call did not go upstream.", but nothing failed, so the digest does not count it as a failure or a root cause.',
+        description='Spans of engine-run steps whose call was abandoned before it went upstream. Such a span shows as completed with the message "The call did not go upstream.", and in data from older versions as failed. Nothing failed, so the digest does not count it as a failure or a root cause.',
     )
     tokens_in: int
     tokens_out: int
