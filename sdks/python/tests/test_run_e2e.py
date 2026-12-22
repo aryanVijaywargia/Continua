@@ -518,7 +518,7 @@ def test_a_restart_does_not_let_two_processes_work_on_a_run(
     ended = [process.returncode == 0 for process in (first, second)]
     assert ended.count(True) == 1, errors
     # The later one waits for some seconds, and the other can finish the run in them.
-    assert re.search("RunBusyError|ended as completed", errors[ended.index(False)]), errors
+    assert re.search("RunBusyError|RunEndedError", errors[ended.index(False)]), errors
     assert numbers == [str(number) for number in range(6)]
 
 

@@ -358,12 +358,14 @@ class Pass:
         return executor
 
     def _ended(self, status: str) -> RunEndedError:
-        message = f"The run {self.run_id} ({self.name!r}, key {self.key!r}) ended as {status}"
+        message = f"The run {self.run_id} ({self.name!r}, key {self.key!r}) ended"
+        if status in _ENDED:  # a refusal of the server does not say how the run ended
+            message += f" as {status}"
         if self._launched:
             message += ". `continua run` starts a new run each time: start the program again."
         else:
             message += ", and a run that ended does not open again. Use a new key for new work."
-        if status != "completed":
+        if status in ("failed", "cancelled"):
             message += (
                 " To go on from the recorded steps, fork the run: "
                 f"continua run --fork {self.run_id} -- COMMAND"
