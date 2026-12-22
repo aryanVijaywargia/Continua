@@ -54,7 +54,7 @@ func (r *reader) call(p *payload, at time.Time) {
 		s.Line = args.line()
 	}
 	s.Command = s.Line != ""
-	skills := skillsOf(s.Line)
+	skills := r.skillsOf(s.Line, args.Workdir)
 	if len(skills) > 0 {
 		s.Skill = skills[0]
 	}
@@ -92,36 +92,53 @@ func (r *reader) waitFor(call string, other waitingFor) {
 	}
 }
 
-var (
-	// skillFile is a skill in a folder of skills. A repository can have such a file elsewhere.
-	skillFile = regexp.MustCompile(`/skills/(?:\.system/)?([\w.-]+)/SKILL\.md$`)
-	patchFile = regexp.MustCompile(`(?m)^\*{3} (?:Add|Update|Delete) File: (.+)$`)
-)
+var patchFile = regexp.MustCompile(`(?m)^\*{3} (?:Add|Update|Delete) File: (.+)$`)
 
-// printers are the programs that print a file.
-var printers = setOf("cat", "sed", "head", "tail", "nl", "bat")
-
-// skillsOf returns the skills whose files a line prints: that is how the model starts one. A
-// line that also changes the file is work on the skill.
-func skillsOf(line string) []string {
-	if !strings.Contains(line, "SKILL.md") {
-		return nil
-	}
-	var skills []string
-	parsed := shell.Parse(line)
-	commands := parsed.Reading()
-	for i := range commands {
-		c := &commands[i]
-		if !printers[c.Program] || c.Program == "sed" && !slices.Contains(c.Args, "-n") {
-			continue
-		}
-		for _, arg := range c.Args {
-			if name := skillFile.FindStringSubmatch(arg); len(name) > 0 && !slices.Contains(skills, name[1]) && !parsed.Changes(arg) {
-				skills = append(skills, name[1])
+// skillsOf returns the skills whose files a line prints: that is how the model starts one.
+func (r *reader) skillsOf(line, folder string) (skills []string) {
+	for _, file := range build.SkillFiles(line, folder) {
+		for _, skill := range r.skillsIn(file) {
+			if !slices.Contains(skills, skill) {
+				skills = append(skills, skill)
 			}
 		}
 	}
 	return skills
+}
+
+// skillsIn returns the skill that has this file. The folder can have another name than the skill,
+// and says nothing of its plugin. When it can be from several skills, it returns them all, because
+// nobody should take one of them for unused.
+func (r *reader) skillsIn(file string) []string {
+	parts := strings.Split(file, "/")
+	if len(parts) < 2 {
+		return nil
+	}
+	named := r.state.Named[parts[len(parts)-2]]
+	if len(named) == 0 {
+		if skill := build.SkillOf(file); skill != "" {
+			return []string{skill}
+		}
+		return nil
+	}
+	if len(named) == 1 {
+		return named
+	}
+	var ofPlugin, own []string
+	for _, name := range named {
+		if plugin, _, ok := strings.Cut(name, ":"); !ok {
+			own = append(own, name)
+		} else if slices.Contains(parts, plugin) {
+			ofPlugin = append(ofPlugin, name)
+		}
+	}
+	switch {
+	case len(ofPlugin) == 1 && (len(own) == 0 || slices.Contains(parts, "plugins")):
+		return ofPlugin
+	case len(ofPlugin) == 0 && len(own) == 1 && len(own) < len(named):
+		return own
+	}
+	return named
 }
 
 // alsoUsed notes the skills of a command after the first one, which is that of its step.
@@ -503,7 +520,8 @@ func (r *reader) item(p *payload, at time.Time) {
 		case "unified_exec_interaction": // Another call that waits for the command.
 			return
 		}
-		done.name, done.line, done.output, done.code = "exec_command", shellLine(i.Command), i.Output, i.ExitCode
+		done.name, done.line, done.folder = "exec_command", shellLine(i.Command), i.Cwd
+		done.output, done.code = i.Output, i.ExitCode
 		switch {
 		case i.Status == "declined":
 			done.mark, done.code = agentlog.Denied, nil
@@ -562,6 +580,8 @@ type itemStep struct {
 	id, name, input, title string
 	// line is that of a shell command.
 	line string
+	// folder is where it ran.
+	folder string
 	// started is false when start is only the end, or less.
 	started bool
 	start   time.Time
@@ -624,7 +644,7 @@ func (r *reader) done(i *itemStep) {
 	}
 	if s.Line != "" {
 		s.Command = true
-		if skills := skillsOf(s.Line); s.Skill == "" && len(skills) > 0 {
+		if skills := r.skillsOf(s.Line, i.folder); s.Skill == "" && len(skills) > 0 {
 			s.Skill = skills[0]
 			r.alsoUsed(skills, s.Start)
 		}

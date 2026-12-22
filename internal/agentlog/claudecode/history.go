@@ -21,7 +21,7 @@ import (
 
 // readerVersion is the version of the Reader. A change of what it finds in the same file
 // needs a new one, and then every file is read again. So does a new shell.CheckVersion.
-const readerVersion = 8
+const readerVersion = 9
 
 // History is a history folder of Claude Code. It has a folder per working folder, with a file
 // <session>.jsonl per session, and next to it the files of the session's subagents,

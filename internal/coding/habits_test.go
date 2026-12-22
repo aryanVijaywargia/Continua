@@ -164,6 +164,50 @@ func TestHabits_NoUsedServerIsUnused(t *testing.T) {
 	}
 }
 
+// A history can have only a part of the name of a skill that a plugin has.
+func TestHabits_NoUsedSkillOfAPluginIsUnused(t *testing.T) {
+	for used, want := range map[string]struct{ unused, counted []string }{
+		"tidy":       {[]string{"mine:notes", "shop:notes"}, []string{"tidy"}},
+		"shop:tidy":  {[]string{"mine:notes", "shop:notes"}, []string{"shop:tidy"}},
+		"notes":      {[]string{"shop:tidy"}, []string{"notes"}}, // Of one of the plugins.
+		"mine:notes": {[]string{"shop:notes", "shop:tidy"}, []string{"mine:notes"}},
+		"y":          {[]string{"mine:notes", "shop:notes", "shop:tidy"}, []string{"y"}},
+	} {
+		for _, invoked := range []bool{false, true} {
+			db := openTestDB(t)
+			histories := make([]*history, 0, unusedSessions+1)
+			for i := range unusedSessions + 1 {
+				h := day(2*i+1, "x").answer(1)
+				for _, name := range []string{"shop:tidy", "shop:notes", "mine:notes"} {
+					h.Listed = append(h.Listed, agentlog.Extension{Kind: agentlog.Skill, Name: name})
+				}
+				histories = append(histories, h)
+			}
+			if last := histories[0]; invoked {
+				last.Invoked = []agentlog.Invoked{{Skill: used, At: last.at}}
+			} else {
+				last.Steps[len(last.Steps)-1].Skill = used
+			}
+			storeAll(t, db, histories...)
+			habits := habitsOf(t, db, HabitUnused)
+			unused := make([]string, 0, len(habits))
+			for i := range habits {
+				unused = append(unused, habits[i].Name)
+			}
+			assert.ElementsMatch(t, want.unused, unused, used)
+			extensions, _, err := db.Extensions(context.Background(), &Filter{})
+			require.NoError(t, err)
+			var counted []string
+			for i := range extensions {
+				if extensions[i].Uses > 0 {
+					counted = append(counted, extensions[i].Name)
+				}
+			}
+			assert.Equal(t, want.counted, counted, used)
+		}
+	}
+}
+
 // What the user said about a habit stays when its folder becomes a part of a project.
 func TestHabits_OfAFolderThatGetsAProject(t *testing.T) {
 	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
@@ -269,4 +313,57 @@ func TestHabits_RefusedNamesWhatItDoes(t *testing.T) {
 	assert.Equal(t, []string{"fly deploy", "fly deploy --app shop-prod --now"}, []string{h.Name, h.Last})
 	store(t, db, mainFile("more"), &day(6, "x").sh("fly secrets set A=1", "", agentlog.Denied).Batch)
 	assert.Equal(t, "fly", theHabit(t, db, HabitRefused).Name)
+}
+
+// A hook that says the same again and again has a rule that agents can know before.
+func TestHabits_WhatTheHookSays(t *testing.T) {
+	const guard = "PreToolUse:Bash hook error: [./hooks/guard.sh]: "
+	push := func(daysAgo int, output string, mark agentlog.Mark) *history {
+		return day(daysAgo, "x").sh("git push --force", output, mark)
+	}
+	for name, test := range map[string]struct {
+		cases  []*history
+		says   string
+		byHook bool
+	}{
+		"a rule": {
+			[]*history{push(9, guard+"force push is off\nAsk first.", agentlog.HookBlocked), push(8, guard+"not on Friday", agentlog.HookBlocked), push(7, guard+"force push is off", agentlog.HookBlocked)},
+			"force push is off", true,
+		},
+		"a rule that changed": {
+			[]*history{
+				push(9, guard+"ask first", agentlog.HookBlocked), push(8, guard+"ask first", agentlog.HookBlocked), push(7, guard+"ask first", agentlog.HookBlocked),
+				push(6, guard+"force push is off", agentlog.HookBlocked), push(5, guard+"force push is off", agentlog.HookBlocked),
+			},
+			"force push is off", true,
+		},
+		"another sentence each time": {
+			[]*history{push(9, guard+"no 1", agentlog.HookBlocked), push(8, guard+"no 2", agentlog.HookBlocked), push(7, guard+"no 3", agentlog.HookBlocked)}, "", true,
+		},
+		"the user too": {
+			[]*history{push(9, guard+"force push is off", agentlog.HookBlocked), push(8, "The user doesn't want to proceed", agentlog.Denied), push(7, guard+"force push is off", agentlog.HookBlocked)},
+			"force push is off", false,
+		},
+		"only the user": {
+			[]*history{push(9, "no", agentlog.Denied), push(8, "no", agentlog.Denied), push(7, "no", agentlog.Denied)}, "", false,
+		},
+	} {
+		db := openTestDB(t)
+		storeAll(t, db, test.cases...)
+		h := theHabit(t, db, HabitRefused)
+		assert.Equal(t, test.says, h.HookSays, name)
+		assert.Equal(t, test.byHook, h.ByHook, name)
+	}
+}
+
+func TestHookSays(t *testing.T) {
+	for output, want := range map[string]string{
+		"PreToolUse:Bash hook error: [guard.sh]: use rg, not grep":                   "use rg, not grep",
+		"PreToolUse:Bash hook error: use rg, not grep":                               "use rg, not grep",
+		"Command blocked by PreToolUse hook: use rg, not grep. Command: grep -r x .": "use rg, not grep",
+		"use rg, not grep\nIt is faster.":                                            "use rg, not grep",
+		"":                                                                           "",
+	} {
+		assert.Equal(t, want, hookSays(output), output)
+	}
 }

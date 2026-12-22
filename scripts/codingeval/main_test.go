@@ -139,7 +139,9 @@ func TestTextOf_ContinuaID(t *testing.T) {
 	require.NoError(t, s.build(ctx, "/bin/continua", time.Now()))
 	db, err := coding.Open(ctx, s.codingFile())
 	require.NoError(t, err)
-	found, _, err := db.SearchWords(ctx, &coding.Filter{}, []string{"tools/protos.sh", "--pinned"}, 1, 1)
+	words, err := db.SearchWords(ctx, &coding.WordQuery{Filter: &coding.Filter{}, Words: []string{"tools/protos.sh", "--pinned"}, Limit: 1, Matches: 1})
+	require.NoError(t, err)
+	found := words.Sessions
 	require.NoError(t, err)
 	require.NotEmpty(t, found)
 	require.NotEmpty(t, found[0].Best)

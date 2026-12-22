@@ -577,6 +577,71 @@ func TestImporter_ASkillOfAPlugin(t *testing.T) {
 	}
 }
 
+// The count is the same when the file is there at once and when it grows line by line.
+func TestImporter_SkillsLineByLine(t *testing.T) {
+	t.Parallel()
+	at := func(n int) string { return start.Add(time.Duration(n) * time.Minute).Format(time.RFC3339) }
+	says := func(n int, content string) string {
+		return fmt.Sprintf(`{"type":"assistant","uuid":"a%d","timestamp":%q,"message":{"id":"m%d","role":"assistant","model":"m","content":[%s],"usage":{"output_tokens":1}}}`, n, at(n), n, content)
+	}
+	calls := func(n int, tool, input string) string {
+		return says(n, fmt.Sprintf(`{"type":"tool_use","id":"t%d","name":%q,"input":%s}`, n, tool, input))
+	}
+	user := func(n int, text, more string) string {
+		return fmt.Sprintf(`{"type":"user","uuid":"u%d","timestamp":%q,%s"cwd":"/home/dev/shop","version":"2.1.0","message":{"role":"user","content":%q}}`, n, at(n), more, text)
+	}
+	result := func(n int) string {
+		return fmt.Sprintf(`{"type":"user","uuid":"r%d","timestamp":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t%d","content":"Text."}]}}`, n, at(n), n)
+	}
+	text := func(n int, folder string) string {
+		return user(n, "Base directory for this skill: "+folder+"\n\nText.", `"isMeta":true,`)
+	}
+	listing := fmt.Sprintf(`{"type":"attachment","uuid":"l","timestamp":%q,"attachment":{"type":"skill_listing","content":"- shop:tidy: Tidy up\n- notes: Notes\n- forms: Fill in"}}`, at(0))
+	const plugin = `{"file_path":"/home/dev/.claude/plugins/cache/m/shop/1.0/skills/tidy/SKILL.md"}`
+	const own = `{"file_path":"/home/dev/shop/.claude/skills/notes/SKILL.md"}`
+	for name, test := range map[string]struct {
+		lines []string
+		want  map[string]int64
+	}{
+		"two typed": {
+			[]string{listing, user(1, "<command-name>/notes</command-name>", ""), text(2, "/home/dev/.claude/skills/notes"), user(3, "<command-name>/forms</command-name>", ""), text(4, "/home/dev/.claude/skills/forms"), says(5, `{"type":"text","text":"Done."}`)},
+			map[string]int64{"notes": 1, "forms": 1},
+		},
+		"read":        {[]string{listing, user(1, "x", ""), calls(2, "Read", plugin), result(2), calls(3, "Read", plugin), result(3), calls(4, "Bash", `{"command":"cat .claude/skills/notes/SKILL.md"}`), result(4)}, map[string]int64{"shop:tidy": 1, "notes": 1}},
+		"changed":     {[]string{listing, user(1, "x", ""), calls(2, "Read", own), result(2), calls(3, "Edit", own), result(3), calls(4, "Read", own), result(4)}, map[string]int64{}},
+		"listed late": {[]string{user(1, "x", ""), calls(2, "Read", plugin), result(2), listing, calls(3, "Skill", `{"skill":"notes"}`)}, map[string]int64{"tidy": 1, "notes": 1}},
+		"an own one": {
+			[]string{listing, user(1, "<command-name>/tidy</command-name>", ""), text(2, "/home/dev/.claude/skills/tidy"), says(3, `{"type":"text","text":"Done."}`)},
+			map[string]int64{"tidy": 1},
+		},
+	} {
+		for _, byLine := range []bool{false, true} {
+			folder := t.TempDir()
+			first := test.lines
+			if byLine {
+				first = first[:1]
+			}
+			path := historyFile(t, folder, append(slices.Clone(first), "")...)
+			db := openTestDB(t)
+			im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
+			importOnce(t, im)
+			for _, line := range test.lines[len(first):] {
+				appendTo(t, path, line+"\n")
+				importOnce(t, im)
+			}
+			extensions, _, err := db.Extensions(context.Background(), &Filter{})
+			require.NoError(t, err)
+			used := map[string]int64{}
+			for i := range extensions {
+				if extensions[i].Uses > 0 {
+					used[extensions[i].Name] = extensions[i].Uses
+				}
+			}
+			assert.Equal(t, test.want, used, "%s, line by line: %t", name, byLine)
+		}
+	}
+}
+
 func sessionIn(t *testing.T, history, name, folder string) {
 	t.Helper()
 	path := filepath.Join(history, strings.ReplaceAll(folder, "/", "-"), name+".jsonl")
