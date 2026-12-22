@@ -11137,6 +11137,10 @@ components:
           $ref: '#/components/schemas/CodingMark'
         check:
           $ref: '#/components/schemas/CodingCheck'
+        problem:
+          description: Why the step is worth a look. Absent for a quiet step.
+          allOf:
+            - $ref: '#/components/schemas/CodingProblemKind'
         model:
           type: string
         tokens:

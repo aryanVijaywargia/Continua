@@ -5,6 +5,7 @@ import type {
   CodingCheckCount,
   CodingFact,
   CodingProblem,
+  CodingProblemKind,
   CodingRequest,
   CodingSession,
   CodingStep,
@@ -15,11 +16,11 @@ import type {
   CodingTokens,
 } from '../../../api/coding';
 import { REPOSITORIES, type CheckPlan, type SessionPlan, type SubagentPlan } from './plans';
-import { LONG_WAIT_MS, problemOf } from '../words';
 import { Random } from './random';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
+const LONG_WAIT_MS = 5 * MINUTE;
 const BLOCKED_CALLS_SHOWN_FROM = 3;
 
 interface ToolNames {
@@ -102,7 +103,13 @@ const ANSWERS = [
   'That is in. The old messages are the same as before.',
 ] as const;
 
-const SEARCHES = ['TODO', 'func Parse', 'export function', 'import .*total', 'raise ValueError'] as const;
+const SEARCHES = [
+  'TODO',
+  'func Parse',
+  'export function',
+  'import .*total',
+  'raise ValueError',
+] as const;
 
 const BLOCKED: ReadonlyArray<readonly [command: string, hook: boolean]> = [
   ['rm -rf build old-flags', false],
@@ -167,8 +174,14 @@ export function stepRef(step: CodingStep): CodingStepRef {
   };
 }
 
-const isLongWait = (step: CodingStep) =>
-  step.kind === 'TOOL' && !step.started_subagent_id && (step.latency_ms ?? 0) >= LONG_WAIT_MS;
+type ProblemSource = Pick<CodingStep, 'check' | 'latency_ms' | 'mark' | 'name'>;
+
+function problemOf(step: ProblemSource, shell: string): CodingProblemKind | undefined {
+  if (step.check?.unmarked) return 'unmarked_failure';
+  if (step.mark === 'denied' || step.mark === 'hook_blocked') return 'blocked';
+  if (step.mark === 'error') return 'error';
+  return step.name === shell && (step.latency_ms ?? 0) >= LONG_WAIT_MS ? 'long_wait' : undefined;
+}
 
 function longest(steps: readonly CodingStep[]): CodingStep | undefined {
   return steps.reduce<CodingStep | undefined>(
@@ -184,7 +197,7 @@ function factsOf(steps: readonly CodingStep[]): CodingFact[] {
   if (unmarked.length > 0) {
     facts.push({ kind: 'unmarked_failures', count: unmarked.length, step: stepRef(unmarked[0]) });
   }
-  const wait = longest(steps.filter(isLongWait));
+  const wait = longest(steps.filter((step) => step.problem === 'long_wait'));
   if (wait) {
     facts.push({
       kind: 'long_wait',
@@ -193,7 +206,7 @@ function factsOf(steps: readonly CodingStep[]): CodingFact[] {
       step: stepRef(wait),
     });
   }
-  const blocked = steps.filter((step) => problemOf(step) === 'blocked');
+  const blocked = steps.filter((step) => step.problem === 'blocked');
   if (blocked.length >= BLOCKED_CALLS_SHOWN_FROM) {
     facts.push({ kind: 'blocked_calls', count: blocked.length, step: stepRef(blocked[0]) });
   }
@@ -276,7 +289,9 @@ class SessionBuilder {
 
   build(now: number, source?: BuiltSession): BuiltSession {
     this.writeRequests();
-    const last = Math.max(...this.steps.map((step) => Date.parse(step.ended_at ?? step.started_at)));
+    const last = Math.max(
+      ...this.steps.map((step) => Date.parse(step.ended_at ?? step.started_at))
+    );
     const end = now - Math.max(this.plan.ago * 60 * MINUTE, 20 * SECOND);
     this.shiftTimes(end - last);
     const own = [...this.steps];
@@ -297,7 +312,9 @@ class SessionBuilder {
     source: BuiltSession | undefined
   ): BuiltSession {
     const requests = this.requests.filter((request) => ownRequests.includes(request.id));
-    const commands = own.filter((step) => step.kind === 'TOOL' && step.name === this.agent.tools.shell);
+    const commands = own.filter(
+      (step) => step.kind === 'TOOL' && step.name === this.agent.tools.shell
+    );
     const ordered = [...own].sort((a, b) => a.started_at.localeCompare(b.started_at));
     const session: CodingSession = {
       id: this.id,
@@ -334,10 +351,8 @@ class SessionBuilder {
         : {}),
     };
     const problems = ordered.flatMap((step): CodingProblem[] => {
-      const kind = problemOf(step);
-      return kind
-        ? [{ kind, step: stepRef(step), at: step.started_at, title: step.title }]
-        : [];
+      const { problem, started_at, title } = step;
+      return problem ? [{ kind: problem, step: stepRef(step), at: started_at, title }] : [];
     });
     return {
       session,
@@ -486,19 +501,17 @@ class SessionBuilder {
   }
 
   private tool(lane: Lane, call: ToolCall): CodingStep {
+    const mark = call.mark ?? 'ok';
+    const { check, latency, name } = call;
+    const problem = problemOf({ check, latency_ms: latency, mark, name }, this.agent.tools.shell);
     const step = this.add(lane, {
       kind: 'TOOL',
-      name: call.name,
+      name,
       title: call.title,
       started_at: iso(lane.clock),
-      ...(call.running
-        ? {}
-        : {
-            ended_at: iso(lane.clock + call.latency),
-            latency_ms: call.latency,
-            mark: call.mark ?? 'ok',
-          }),
-      ...(call.check ? { check: call.check } : {}),
+      ...(call.running ? {} : { ended_at: iso(lane.clock + latency), latency_ms: latency, mark }),
+      ...(check ? { check } : {}),
+      ...(problem ? { problem } : {}),
       has_input: true,
       has_output: call.output !== '',
     });
@@ -562,9 +575,15 @@ class SessionBuilder {
     const which = this.failures % failed.length;
     const shorten = this.changed ? 'set -o pipefail; ' : '';
     const feedsPipe = plan === 'u' && this.random.next() < 0.85;
-    const unmarkedCommand = feedsPipe ? `${command} 2>&1 | tail -20` : `${command}; git status --short`;
+    const unmarkedCommand = feedsPipe
+      ? `${command} 2>&1 | tail -20`
+      : `${command}; git status --short`;
     const line =
-      plan === 'u' ? unmarkedCommand : plan === '?' ? `${command} > check.log` : `${shorten}${command}${shorten ? ' 2>&1 | tail -20' : ''}`;
+      plan === 'u'
+        ? unmarkedCommand
+        : plan === '?'
+          ? `${command} > check.log`
+          : `${shorten}${command}${shorten ? ' 2>&1 | tail -20' : ''}`;
     const isFailure = plan === 'u' || plan === 'm';
     this.failures += Number(isFailure);
     this.tool(lane, {
@@ -700,7 +719,10 @@ class SessionBuilder {
       .filter((step) => !step.subagent_id)
       .map((step): CodingStep => {
         const id = `${this.short}-c${step.seq}`;
-        this.texts.set(id, source.texts.get(step.id) ?? { input: { state: 'none' }, output: { state: 'none' } });
+        this.texts.set(
+          id,
+          source.texts.get(step.id) ?? { input: { state: 'none' }, output: { state: 'none' } }
+        );
         return {
           ...step,
           id,
@@ -733,7 +755,9 @@ class SessionBuilder {
     const main = steps.filter((step) => !step.subagent_id);
     const end = Math.max(...main.map((step) => Date.parse(step.ended_at ?? step.started_at)));
     Object.assign(request, {
-      ...(main.some((step) => step.kind === 'TOOL' && !step.ended_at) ? {} : { ended_at: iso(end) }),
+      ...(main.some((step) => step.kind === 'TOOL' && !step.ended_at)
+        ? {}
+        : { ended_at: iso(end) }),
       length_ms: end - Date.parse(request.started_at),
       tokens: sumTokens(steps.map((step) => step.tokens)),
       step_count: main.length,

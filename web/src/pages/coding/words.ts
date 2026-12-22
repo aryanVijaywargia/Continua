@@ -7,6 +7,7 @@ import type {
   CodingFactKind,
   CodingFinding,
   CodingProblemKind,
+  CodingSession,
   CodingStep,
   CodingStepRef,
 } from '../../api/coding';
@@ -19,6 +20,11 @@ export const AGENT_NAMES: Record<CodingAgentId, string> = {
 };
 
 export const UNTITLED_SESSION = 'Untitled session';
+
+export function uncheckedText({ agent, agent_version }: CodingSession): string {
+  const version = agent_version ? `version ${agent_version}` : 'this version';
+  return `Continua was not checked with ${version} of ${AGENT_NAMES[agent]}, so the numbers of this session can be wrong.`;
+}
 
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
@@ -69,19 +75,6 @@ export function markText(step: CodingStep): string {
   return step.mark ? MARK_NAMES[step.mark] : 'still running';
 }
 
-/** A shell command is a long wait from this time on. */
-export const LONG_WAIT_MS = 5 * 60_000;
-
-/** Why a step is worth a look, or null for a quiet one. */
-export function problemOf(step: CodingStep): CodingProblemKind | null {
-  if (step.check?.unmarked) return 'unmarked_failure';
-  if (step.mark === 'denied' || step.mark === 'hook_blocked') return 'blocked';
-  if (step.mark === 'error') return 'error';
-  const waited =
-    step.kind === 'TOOL' && !step.started_subagent_id && (step.latency_ms ?? 0) >= LONG_WAIT_MS;
-  return waited ? 'long_wait' : null;
-}
-
 /** The finding in one sentence. After the change it tells how things were before. */
 export function findingTitle({ check, comparison, ...now }: CodingFinding): string {
   const { failed, unmarked } = comparison?.before ?? now;
@@ -97,16 +90,9 @@ export function comparisonText({ after, result }: CodingComparison): string {
     case 'not_seen':
       return `Not seen in ${after.failed} failed checks since the change.`;
     case 'cannot_compare':
-      return 'Cannot compare: Continua understood a different part of the checks before and after.';
+      return 'Cannot compare the checks before and after.';
   }
 }
-
-export const COMPARISON_NAMES: Record<CodingComparison['result'], string> = {
-  still_measuring: 'still measuring',
-  seen_again: 'seen again',
-  not_seen: 'not seen',
-  cannot_compare: 'cannot compare',
-};
 
 /** The page of a session, open at one step. */
 export function stepPath(ref: CodingStepRef): string {

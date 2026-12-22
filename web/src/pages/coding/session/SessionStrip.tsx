@@ -32,11 +32,12 @@ export function SessionStrip({
     <div
       role="group"
       aria-label={`Requests of ${detail.session.title ?? UNTITLED_SESSION}, as wide as they were long`}
-      className="flex h-8 gap-[3px]"
+      className="flex h-8 gap-[3px] overflow-x-auto"
     >
       {requests.map((request, index) => {
         const start = Date.parse(request.started_at);
-        const end = index + 1 < requests.length ? Date.parse(requests[index + 1].started_at) : Infinity;
+        const end =
+          index + 1 < requests.length ? Date.parse(requests[index + 1].started_at) : Infinity;
         const selected = request.id === selectedRequestId;
         const problems = detail.problems.filter(({ at }) => {
           const time = Date.parse(at);
@@ -57,13 +58,14 @@ export function SessionStrip({
               className={`absolute inset-0 overflow-hidden rounded-[2px] pl-1.5 text-left font-mono text-[11px] ${
                 selected
                   ? 'bg-sel text-fg shadow-[inset_0_0_0_1px_var(--fg-3)]'
-                  : 'bg-line text-fg-3 hover:bg-line-strong hover:text-fg'
+                  : 'bg-line text-fg-2 hover:bg-line-strong hover:text-fg'
               }`}
             >
               {request.number}
             </button>
             {problems.map((problem) => {
-              const left = (100 * (Date.parse(problem.at) - start)) / Math.max(1, request.length_ms);
+              const left =
+                (100 * (Date.parse(problem.at) - start)) / Math.max(1, request.length_ms);
               const current = isSameStep(problem.step, step);
               return (
                 <button

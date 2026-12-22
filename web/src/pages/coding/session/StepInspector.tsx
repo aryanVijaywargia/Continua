@@ -13,6 +13,7 @@ import type { StepSelection } from './selection';
 export interface ProblemPosition {
   /** From 1; undefined when the open step is no problem. */
   current?: number;
+  /** All of them, also those that the page did not get. */
   total: number;
   onMove: (by: 1 | -1) => void;
 }
@@ -27,18 +28,19 @@ export function StepInspector({
 }: {
   onClose: () => void;
   problems: ProblemPosition;
-  requestId: string;
+  requestId?: string;
   selection: StepSelection;
   session: CodingSession;
 }) {
   const stepsQuery = useCodingSteps(
     session.id,
-    selection.subagentId ? { subagent_id: selection.subagentId } : { request_id: requestId }
+    selection.subagentId ? { subagent_id: selection.subagentId } : { request_id: requestId ?? '' }
   );
   const step = stepsQuery.data?.pages
     .flatMap((page) => page.steps)
     .find((candidate) => candidate.seq === selection.seq);
-  const loading = stepsQuery.isPending || stepsQuery.hasNextPage;
+  const loading =
+    stepsQuery.isPending || (stepsQuery.hasNextPage && !stepsQuery.isFetchNextPageError);
 
   return (
     <section aria-label="Open step">
@@ -101,7 +103,7 @@ function StepBody({ session, step }: { session: CodingSession; step: CodingStep 
   const tokens = step.tokens;
   const facts: Array<readonly [string, ReactNode]> = [
     ['Started', <DateTime key="started" value={step.started_at} />],
-    ['Took', step.latency_ms == null ? 'no end yet' : formatDuration(step.latency_ms)],
+    ['Took', formatDuration(step.latency_ms)],
     ...(step.kind === 'TOOL' ? [['The log says', markText(step)] as const] : []),
     ...(step.model ? [['Model', step.model] as const] : []),
     ...(tokens && !step.counted_in
@@ -140,7 +142,10 @@ function StepBody({ session, step }: { session: CodingSession; step: CodingStep 
       ) : textQuery.data ? (
         <>
           {step.has_input ? (
-            <TextBlock label={step.title && isCommand(textQuery.data.input) ? 'Command' : 'Input'} text={commandOf(textQuery.data.input)} />
+            <TextBlock
+              label={step.title && isCommand(textQuery.data.input) ? 'Command' : 'Input'}
+              text={commandOf(textQuery.data.input)}
+            />
           ) : null}
           {step.kind === 'COMPACTION' ? null : (
             <TextBlock
@@ -166,7 +171,8 @@ function CheckExplained({
   if (!check.unmarked) {
     return (
       <p className="m-0 mb-3 text-[13px]">
-        <span className="font-mono text-xs text-fg-2">{check.tool}</span> <CheckResult check={check} />
+        <span className="font-mono text-xs text-fg-2">{check.tool}</span>{' '}
+        <CheckResult check={check} />
       </p>
     );
   }

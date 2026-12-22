@@ -1,14 +1,22 @@
+import { useEffect, useRef } from 'react';
 import { Outlet } from 'react-router-dom';
 import type { CodingStatus } from '../../api/coding';
 import { LoadErrorState } from '../../components/ui/PageState';
 import { ConsentPage } from './ConsentPage';
-import { useCodingStatus } from './queries';
+import { useCodingStatus, useRefreshCoding } from './queries';
 import { plural } from './words';
 
 /** The frame of every coding agents page: nothing is read or shown before the consent. */
 export function CodingLayout() {
   const statusQuery = useCodingStatus();
   const status = statusQuery.data;
+  const refresh = useRefreshCoding();
+  const importing = status?.state === 'importing';
+  const wasImporting = useRef(importing);
+  useEffect(() => {
+    if (wasImporting.current && !importing) refresh();
+    wasImporting.current = importing;
+  }, [importing, refresh]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -43,7 +51,9 @@ function Section({ status }: { status: CodingStatus }) {
   }
   return (
     <>
-      {status.state === 'importing' && status.import ? <ImportStrip progress={status.import} /> : null}
+      {status.state === 'importing' && status.import ? (
+        <ImportStrip progress={status.import} />
+      ) : null}
       <Outlet context={status} />
     </>
   );

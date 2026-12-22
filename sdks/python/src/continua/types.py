@@ -3927,6 +3927,9 @@ class CodingStep(BaseModel):
     )
     mark: CodingMark | None = None
     check: CodingCheck | None = None
+    problem: CodingProblemKind | None = Field(
+        None, description="Why the step is worth a look. Absent for a quiet step."
+    )
     model: str | None = None
     tokens: CodingTokens | None = None
     started_subagent_id: str | None = Field(

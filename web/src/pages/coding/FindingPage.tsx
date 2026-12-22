@@ -1,8 +1,9 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type {
   CodingCheckCount,
   CodingComparison,
+  CodingDecisionRequest,
   CodingFinding,
   CodingFindingCase,
   CodingFindingDetail,
@@ -34,7 +35,6 @@ export function FindingPage() {
   const detail = findingQuery.data;
   useDocumentTitle(detail ? findingTitle(detail.finding) : 'Finding');
 
-  if (detail) return <FindingContent key={id} detail={detail} />;
   if (findingQuery.error instanceof ApiError && findingQuery.error.status === 404) {
     return (
       <NotFoundState
@@ -45,6 +45,7 @@ export function FindingPage() {
       />
     );
   }
+  if (detail) return <FindingContent key={id} detail={detail} />;
   return findingQuery.isError ? (
     <LoadErrorState onRetry={() => void findingQuery.refetch()}>
       Could not load the finding: {findingQuery.error.message}
@@ -58,7 +59,10 @@ function FindingContent({ detail }: { detail: CodingFindingDetail }) {
   return (
     <>
       <PageHeader
-        breadcrumbs={[{ label: 'Findings', to: '/agents/findings' }, { label: finding.repository.name }]}
+        breadcrumbs={[
+          { label: 'Findings', to: '/agents/findings' },
+          { label: finding.repository.name },
+        ]}
         title={findingTitle(finding)}
         description={
           <>
@@ -80,9 +84,13 @@ function FindingContent({ detail }: { detail: CodingFindingDetail }) {
               {finding.feeds_pipe > 0 ? (
                 <>
                   {' '}
-                  In {finding.feeds_pipe} of the {finding.unmarked}, the check writes into a pipe.
-                  The shell then returns the result of the last command in the pipe, not the result
-                  of <span className="font-mono text-[13px]">{finding.check}</span>.
+                  In{' '}
+                  {finding.feeds_pipe === finding.unmarked
+                    ? 'all of them'
+                    : `${finding.feeds_pipe} of the ${finding.unmarked}`}
+                  , the check writes into a pipe. The shell then returns the result of the last
+                  command in the pipe, not the result of{' '}
+                  <span className="font-mono text-[13px]">{finding.check}</span>.
                 </>
               ) : null}
             </p>
@@ -103,23 +111,15 @@ function FindingContent({ detail }: { detail: CodingFindingDetail }) {
 }
 
 function Example({ entry }: { entry: CodingFindingCase }) {
-  const command = entry.command ?? '';
-  const pipeAt = entry.feeds_pipe ? command.indexOf('|') : -1;
-  const check = pipeAt === -1 ? command : command.slice(0, pipeAt);
   return (
     <figure className="m-0 mt-5 rounded-[3px] bg-code px-3.5 py-3 font-mono text-xs leading-[19px]">
       <div className="break-words text-fg">
         <span className="select-none text-fg-3">$ </span>
-        {check}
-        {pipeAt === -1 ? null : (
-          <span className="border-b-2 border-warn">{command.slice(pipeAt)}</span>
-        )}
+        {entry.command}
       </div>
       <div className="break-words text-err">{entry.evidence}</div>
       <figcaption className="mt-2 font-sans text-xs text-fg-2">
-        {pipeAt === -1
-          ? 'From one of your sessions.'
-          : 'From one of your sessions. The shell returns the result of the underlined part.'}
+        From one of your sessions.
       </figcaption>
     </figure>
   );
@@ -129,6 +129,15 @@ function Change({ finding }: { finding: CodingFinding }) {
   const { change, decision } = finding;
   const decide = useDecideCodingFinding(finding.id);
   const [rejecting, setRejecting] = useState(false);
+  const decisionRef = useRef<HTMLDivElement>(null);
+  const save = (body: CodingDecisionRequest) =>
+    decide.mutate(body, {
+      onSuccess: () => {
+        setRejecting(false);
+        // The button that had the focus is gone.
+        decisionRef.current?.focus();
+      },
+    });
 
   return (
     <section
@@ -159,18 +168,13 @@ function Change({ finding }: { finding: CodingFinding }) {
       />
       <p className="m-0 mt-2 text-xs text-fg-3">Continua does not change your files.</p>
 
-      <div className="mt-5 border-t border-line pt-4">
+      <div ref={decisionRef} tabIndex={-1} className="mt-5 border-t border-line pt-4 focus-visible:!outline-none">
         {decision.state === 'open' ? (
           rejecting ? (
             <RejectForm
               busy={decide.isPending}
               onCancel={() => setRejecting(false)}
-              onReject={(reason) =>
-                decide.mutate(
-                  { state: 'rejected', reason },
-                  { onSuccess: () => setRejecting(false) }
-                )
-              }
+              onReject={(reason) => save({ state: 'rejected', reason })}
             />
           ) : (
             <>
@@ -182,7 +186,7 @@ function Change({ finding }: { finding: CodingFinding }) {
                 <Btn
                   kind="secondary"
                   busy={decide.isPending}
-                  onClick={() => decide.mutate({ state: 'applied' })}
+                  onClick={() => save({ state: 'applied' })}
                 >
                   I applied this
                 </Btn>
@@ -202,7 +206,7 @@ function Change({ finding }: { finding: CodingFinding }) {
             <button
               type="button"
               className="text-accent hover:underline"
-              onClick={() => decide.mutate({ state: 'open' })}
+              onClick={() => save({ state: 'open' })}
             >
               Take this back
             </button>

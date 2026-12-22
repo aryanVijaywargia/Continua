@@ -10,7 +10,7 @@ import { SessionsTable } from './SessionsTable';
 import { readSessionsSearch, SORT_NAMES } from './sessionsSearch';
 import { AGENT_NAMES, FACT_FILTERS, findingPath, plural } from './words';
 
-const PAGE_SIZE = 50;
+const MAX_SEARCH = 200;
 const SEARCH_DELAY_MS = 200;
 const FINDINGS_SHOWN = 3;
 
@@ -19,13 +19,13 @@ export function CodingSessionsPage() {
   const status = useOutletContext<CodingStatus>();
   const [search, setSearch] = useSearchParams();
   const query = readSessionsSearch(search);
-  const [limit, setLimit] = useState(PAGE_SIZE);
-  const sessionsQuery = useCodingSessions({ ...query, limit }, status.import?.sessions);
-  const { facets, sessions = [], total = 0 } = sessionsQuery.data ?? {};
+  const sessionsQuery = useCodingSessions(query, status.import?.sessions);
+  const pages = sessionsQuery.data?.pages ?? [];
+  const sessions = pages.flatMap((page) => page.sessions);
+  const { facets, total = 0 } = pages.at(-1) ?? {};
   const filtered = Boolean(query.agent || query.repository || query.fact || query.q);
 
   const setFilter = (key: string, value: string | undefined) => {
-    setLimit(PAGE_SIZE);
     setSearch(
       (current) => {
         const next = new URLSearchParams(current);
@@ -96,7 +96,10 @@ export function CodingSessionsPage() {
             aria-label="Order"
             value={query.sort ?? 'last_activity'}
             onChange={(event) =>
-              setFilter('sort', event.target.value === 'last_activity' ? undefined : event.target.value)
+              setFilter(
+                'sort',
+                event.target.value === 'last_activity' ? undefined : event.target.value
+              )
             }
             className="h-7 rounded-[3px] border border-line-strong bg-panel px-1.5 text-xs text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
@@ -109,7 +112,7 @@ export function CodingSessionsPage() {
         </div>
       </div>
 
-      {sessionsQuery.isError ? (
+      {sessionsQuery.isError && sessions.length === 0 ? (
         <LoadErrorState onRetry={() => void sessionsQuery.refetch()}>
           Could not load the sessions: {sessionsQuery.error.message}
         </LoadErrorState>
@@ -129,11 +132,21 @@ export function CodingSessionsPage() {
       ) : (
         <SessionsTable sessions={sessions} sort={query.sort ?? 'last_activity'} />
       )}
-      {total > sessions.length && sessions.length > 0 ? (
-        <div className="px-5 py-4">
-          <Btn kind="secondary" size="sm" onClick={() => setLimit((current) => current + PAGE_SIZE)}>
+      {sessionsQuery.hasNextPage ? (
+        <div className="flex items-center gap-3 px-5 py-4 text-[13px]">
+          <Btn
+            busy={sessionsQuery.isFetchingNextPage}
+            kind="secondary"
+            size="sm"
+            onClick={() => void sessionsQuery.fetchNextPage()}
+          >
             Show more
           </Btn>
+          {sessionsQuery.isFetchNextPageError ? (
+            <span role="alert" className="text-err">
+              {sessionsQuery.error.message}
+            </span>
+          ) : null}
         </div>
       ) : null}
     </>
@@ -163,14 +176,17 @@ function FactFilter({
       }`}
     >
       {label}
-      {count == null ? null : <span className="ml-1.5 font-mono text-[11px] font-normal">{count}</span>}
+      {count == null ? null : (
+        <span className="ml-1.5 font-mono text-[11px] font-normal">{count}</span>
+      )}
     </button>
   );
 }
 
 function SessionSearch({ onChange, value }: { onChange: (value: string) => void; value: string }) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  // The value has no space at its end, so writing it back while the person types would eat one.
+  useEffect(() => setDraft((current) => (current.trim() === value ? current : value)), [value]);
   useEffect(() => {
     const text = draft.trim();
     if (text === value) return;
@@ -181,6 +197,7 @@ function SessionSearch({ onChange, value }: { onChange: (value: string) => void;
   return (
     <SearchInput
       aria-label="Search sessions"
+      maxLength={MAX_SEARCH}
       placeholder="Task, repository, branch"
       value={draft}
       onChange={(event) => setDraft(event.target.value)}
@@ -209,7 +226,10 @@ function FoundInSessions() {
         ))}
       </ul>
       {open.length > FINDINGS_SHOWN ? (
-        <Link to="/agents/findings" className="mt-2 inline-block text-xs text-accent hover:underline">
+        <Link
+          to="/agents/findings"
+          className="mt-2 inline-block text-xs text-accent hover:underline"
+        >
           All {open.length} findings
         </Link>
       ) : null}

@@ -5,10 +5,11 @@ import { DateTime } from '../../components/ui/DateTime';
 import { formatDuration, formatTokens } from '../../utils/format';
 import { isTypingTarget } from '../traces/keyboard';
 import { AgentName, FactLine } from './parts';
-import { sessionPath, UNTITLED_SESSION } from './words';
+import { sessionPath, uncheckedText, UNTITLED_SESSION } from './words';
 
 const ROW_STEPS: Record<string, number> = { j: 1, k: -1 };
-const TH = 'whitespace-nowrap border-b border-line px-2.5 py-[7px] text-[11px] font-medium text-fg-3 first:pl-5 last:pr-5';
+const TH =
+  'whitespace-nowrap border-b border-line px-2.5 py-[7px] text-[11px] font-medium text-fg-3 first:pl-5 last:pr-5';
 const TD = 'overflow-hidden border-b border-line px-2.5 py-[7px] align-middle first:pl-5 last:pr-5';
 const NUMBER = 'text-right font-mono text-xs tabular-nums';
 /** On a phone the row keeps the task, the fact and the time; the numbers are on the session's page. */
@@ -77,13 +78,27 @@ export function SessionsTable({
       </colgroup>
       <thead>
         <tr>
-          <th scope="col" className={`${TH} text-left`}>Task</th>
-          <th scope="col" className={`${TH} ${FROM_TABLET} text-left`}>Worth a look</th>
-          <th scope="col" className={`${TH} text-right`}>{byWait ? 'Longest wait' : 'Length'}</th>
-          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>New input</th>
-          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>Cache read</th>
-          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>Output</th>
-          <th scope="col" className={`${TH} ${FROM_LARGE_PHONE} text-right`}>Last activity</th>
+          <th scope="col" className={`${TH} text-left`}>
+            Task
+          </th>
+          <th scope="col" className={`${TH} ${FROM_TABLET} text-left`}>
+            Worth a look
+          </th>
+          <th scope="col" className={`${TH} text-right`}>
+            {byWait ? 'Longest wait' : 'Length'}
+          </th>
+          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>
+            New input
+          </th>
+          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>
+            Cache read
+          </th>
+          <th scope="col" className={`${TH} ${WIDE_ONLY} text-right`}>
+            Output
+          </th>
+          <th scope="col" className={`${TH} ${FROM_LARGE_PHONE} text-right`}>
+            Last activity
+          </th>
         </tr>
       </thead>
       <tbody ref={bodyRef}>
@@ -150,7 +165,10 @@ function SessionRow({
         scope="row"
         className={`${TD} text-left font-normal group-focus-visible:shadow-[inset_3px_0_0_var(--mark)]`}
       >
-        <Link to={path} className="block truncate text-[13.5px] font-medium text-fg group-hover:text-accent">
+        <Link
+          to={path}
+          className="block truncate text-[13.5px] font-medium text-fg group-hover:text-accent"
+        >
           {session.title ?? UNTITLED_SESSION}
         </Link>
         <div className="mt-px flex min-w-0 items-center gap-x-2 text-xs text-fg-3">
@@ -161,10 +179,7 @@ function SessionRow({
             <span className="truncate font-mono text-[11px]">{session.branch}</span>
           ) : null}
           {session.numbers_checked ? null : (
-            <span
-              className="shrink-0 text-warn"
-              title={`Continua was not checked with version ${session.agent_version}, so these numbers can be wrong.`}
-            >
+            <span className="shrink-0 text-warn" title={uncheckedText(session)}>
               not checked
             </span>
           )}

@@ -5,7 +5,7 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { LoadErrorState } from '../../components/ui/PageState';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { FilterSelect, SectionTitle } from './parts';
-import { useCodingExtensions, useCodingSessions } from './queries';
+import { useCodingExtensions, useCodingFacets } from './queries';
 import { readSessionsSearch } from './sessionsSearch';
 import { AGENT_NAMES, plural } from './words';
 
@@ -19,8 +19,7 @@ export function ExtensionsPage() {
   const [search, setSearch] = useSearchParams();
   const { agent, repository } = readSessionsSearch(search);
   const extensionsQuery = useCodingExtensions({ agent, repository });
-  // The list of sessions knows every agent and repository; one row of it is enough here.
-  const facets = useCodingSessions({ limit: 1 }).data?.facets;
+  const facets = useCodingFacets().data;
   const { extensions = [], session_count = 0 } = extensionsQuery.data ?? {};
   const setFilter = (key: string, value: string | undefined) => {
     const next = new URLSearchParams(search);
@@ -65,9 +64,7 @@ export function ExtensionsPage() {
         <div className="px-5 pb-16 pt-1">
           {KINDS.map(({ kind, title }) => {
             const rows = extensions.filter((extension) => extension.kind === kind);
-            return rows.length > 0 ? (
-              <ExtensionTable key={kind} rows={rows} title={title} />
-            ) : null;
+            return rows.length > 0 ? <ExtensionTable key={kind} rows={rows} title={title} /> : null;
           })}
           {extensionsQuery.isSuccess && extensions.length === 0 ? (
             <p className="mt-8 text-[13px] text-fg-2">
@@ -101,10 +98,18 @@ function ExtensionTable({ rows, title }: { rows: CodingExtension[]; title: strin
         </colgroup>
         <thead>
           <tr>
-            <th scope="col" className={TH}>Name</th>
-            <th scope="col" className={TH}>Used in</th>
-            <th scope="col" className={`${TH} hidden sm:table-cell`}>Last use</th>
-            <th scope="col" className={`${TH} hidden lg:table-cell`}>By</th>
+            <th scope="col" className={TH}>
+              Name
+            </th>
+            <th scope="col" className={TH}>
+              Used in
+            </th>
+            <th scope="col" className={`${TH} hidden sm:table-cell`}>
+              Last use
+            </th>
+            <th scope="col" className={`${TH} hidden lg:table-cell`}>
+              By
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -127,8 +132,8 @@ function ExtensionTable({ rows, title }: { rows: CodingExtension[]; title: strin
               <td className={`${TD} hidden text-xs leading-[18px] text-fg-2 lg:table-cell`}>
                 {row.used_by.map((use) => (
                   <span key={`${use.agent}-${use.model}`} className="block">
-                    {AGENT_NAMES[use.agent]} <span className="font-mono text-[11px]">{use.model}</span>{' '}
-                    ×{use.uses}
+                    {AGENT_NAMES[use.agent]}{' '}
+                    <span className="font-mono text-[11px]">{use.model}</span> ×{use.uses}
                   </span>
                 ))}
               </td>
@@ -147,6 +152,10 @@ function UseShare({ row }: { row: CodingExtension }) {
         No use seen <span className="text-xs">in {plural(row.listed_sessions, 'session')}</span>
       </span>
     );
+  }
+  // A tool can be used without a record that listed it.
+  if (row.listed_sessions < row.used_sessions) {
+    return <span className="text-fg">{plural(row.used_sessions, 'session')}</span>;
   }
   return (
     <span className="block max-w-[190px]">

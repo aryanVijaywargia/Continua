@@ -9,9 +9,15 @@ export interface StepSelection {
 export interface SessionView {
   request?: CodingRequest;
   step?: StepSelection;
-  /** The subagents around the open step, which have to be unfolded to show it. */
-  unfolded: ReadonlySet<string>;
+  /**
+   * The step to reach in each list on the way to the open one: the step that started a
+   * subagent, and in the last list the open step itself. The main agent's list is under
+   * MAIN_AGENT, and a subagent's under its id.
+   */
+  path: ReadonlyMap<string, number>;
 }
+
+export const MAIN_AGENT = '';
 
 const wholeNumber = (value: string | null) =>
   value !== null && /^\d{1,9}$/.test(value) ? Number(value) : undefined;
@@ -26,28 +32,29 @@ export function readSessionView(
 ): SessionView {
   const seq = wholeNumber(search.get('step'));
   const subagentId = search.get('subagent') ?? undefined;
-  const unfolded = new Set<string>();
-  let mainSeq = subagentId ? undefined : seq;
-  let subagent = subagents.find((candidate) => candidate.id === subagentId);
-  while (subagent && !unfolded.has(subagent.id)) {
-    unfolded.add(subagent.id);
-    const { parent_step, parent_subagent_id } = subagent;
-    if (!parent_subagent_id) mainSeq = parent_step?.seq;
-    subagent = subagents.find((candidate) => candidate.id === parent_subagent_id);
-  }
-  if (seq !== undefined && mainSeq !== undefined) {
-    const at = mainSeq;
-    const request = requests.filter((candidate) => (candidate.first_seq ?? Infinity) <= at).at(-1);
-    return { request, step: { seq, subagentId }, unfolded };
-  }
   const number = wholeNumber(search.get('request'));
-  return {
-    request:
-      requests.find((request) => request.number === number) ??
-      requests.find((request) => !request.inherited) ??
-      requests[0],
-    unfolded,
-  };
+  const chosen =
+    requests.find((request) => request.number === number) ??
+    requests.find((request) => !request.inherited) ??
+    requests[0];
+  const path = new Map<string, number>();
+  if (seq === undefined) return { request: chosen, path };
+
+  path.set(subagentId ?? MAIN_AGENT, seq);
+  let subagent = subagents.find((candidate) => candidate.id === subagentId);
+  while (subagent?.parent_step) {
+    const parent = subagent.parent_subagent_id ?? MAIN_AGENT;
+    if (path.has(parent)) break;
+    path.set(parent, subagent.parent_step.seq);
+    subagent = subagents.find((candidate) => candidate.id === parent);
+  }
+  const mainSeq = path.get(MAIN_AGENT);
+  const request =
+    mainSeq === undefined
+      ? // The step belongs to a subagent whose start is not in the history.
+        chosen
+      : requests.filter((candidate) => (candidate.first_seq ?? Infinity) <= mainSeq).at(-1);
+  return { request, step: { seq, subagentId }, path };
 }
 
 export const isSameStep = (ref: CodingStepRef, step: StepSelection | undefined) =>

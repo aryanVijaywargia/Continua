@@ -34,6 +34,7 @@ export function ReaderPage() {
   const status = useOutletContext<CodingStatus>();
   const healthQuery = useCodingHealth();
   const consent = useGiveConsent();
+  const read = status.agents.filter((source) => source.consented).map((source) => source.agent);
   const unread = status.agents.filter((source) => source.found && !source.consented);
 
   return (
@@ -53,7 +54,9 @@ export function ReaderPage() {
             Could not load the state of the reader: {healthQuery.error.message}
           </LoadErrorState>
         ) : (
-          healthQuery.data?.agents.map((health) => <AgentHealth key={health.agent} health={health} />)
+          healthQuery.data?.agents.map((health) => (
+            <AgentHealth key={health.agent} health={health} />
+          ))
         )}
         {unread.map((source) => (
           <div
@@ -66,7 +69,7 @@ export function ReaderPage() {
               kind="secondary"
               size="sm"
               busy={consent.isPending}
-              onClick={() => consent.mutate({ agents: [source.agent] })}
+              onClick={() => consent.mutate({ agents: [...read, source.agent] })}
             >
               Read these too
             </Btn>
@@ -106,7 +109,9 @@ function AgentHealth({ health }: { health: CodingAgentHealth }) {
         <dd className="m-0 text-fg">
           {health.files_read} read
           {health.files_failed > 0 ? `, ${health.files_failed} could not be read` : ''}
-          {health.skipped_lines > 0 ? `, ${plural(health.skipped_lines, 'broken line')} left out` : ''}
+          {health.skipped_lines > 0
+            ? `, ${plural(health.skipped_lines, 'broken line')} left out`
+            : ''}
         </dd>
         <dt className="text-fg-3">Versions</dt>
         <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1 text-fg">
@@ -151,13 +156,25 @@ const KEEP_CHOICES = [
   ['90', '90 days'],
   ['0', 'For ever'],
 ] as const;
+type KeepDays = CodingStatus['settings']['keep_text_days'];
 
 function StoredText({ status }: { status: CodingStatus }) {
   const { hide_text, keep_text_days } = status.settings;
   const update = useUpdateCodingSettings();
   const deletion = useDeleteCodingData();
-  const [asking, setAsking] = useState<'hide' | 'delete' | null>(null);
+  const [asking, setAsking] = useState<'hide' | 'shorten' | 'delete' | null>(null);
+  const [nextDays, setNextDays] = useState<KeepDays>(keep_text_days);
   const close = () => setAsking(null);
+  const keepFor = (days: KeepDays) => {
+    // 0 keeps the text for ever, so every other choice is shorter.
+    const shorter = days !== 0 && (keep_text_days === 0 || days < keep_text_days);
+    if (!shorter) {
+      update.mutate({ keep_text_days: days });
+      return;
+    }
+    setNextDays(days);
+    setAsking('shorten');
+  };
 
   return (
     <section aria-labelledby="stored" className="pt-7">
@@ -174,7 +191,7 @@ function StoredText({ status }: { status: CodingStatus }) {
           label="Keep text for"
           options={KEEP_CHOICES}
           value={String(keep_text_days) as (typeof KEEP_CHOICES)[number][0]}
-          onChange={(value) => update.mutate({ keep_text_days: Number(value) as 0 | 30 | 90 })}
+          onChange={(value) => keepFor(Number(value) as KeepDays)}
         />
       </Setting>
       <Setting
@@ -221,6 +238,19 @@ function StoredText({ status }: { status: CodingStatus }) {
           and times stay. This cannot be undone.
         </ConfirmDialog>
       ) : null}
+      {asking === 'shorten' ? (
+        <ConfirmDialog
+          title={`Keep text for ${nextDays} days only?`}
+          action="Delete the older text"
+          busy={update.isPending}
+          error={update.error}
+          onClose={close}
+          onConfirm={() => update.mutate({ keep_text_days: nextDays }, { onSuccess: close })}
+        >
+          Prompts, commands and results that are older go away now. Numbers and times stay. This
+          cannot be undone.
+        </ConfirmDialog>
+      ) : null}
       {asking === 'delete' ? (
         <ConfirmDialog
           title="Delete all sessions from Continua?"
@@ -239,15 +269,7 @@ function StoredText({ status }: { status: CodingStatus }) {
   );
 }
 
-function Setting({
-  children,
-  help,
-  title,
-}: {
-  children: ReactNode;
-  help: string;
-  title: string;
-}) {
+function Setting({ children, help, title }: { children: ReactNode; help: string; title: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-line py-3.5">
       <div className="min-w-0">

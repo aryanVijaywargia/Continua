@@ -74,8 +74,11 @@ export interface CodingApi {
   getStepText(id: string): Promise<CodingStepText>;
   getRequestText(id: string): Promise<CodingText>;
   listFindings(): Promise<CodingFindingList>;
-  getFinding(id: string): Promise<CodingFindingDetail>;
+  getFinding(id: string, query?: { limit?: number }): Promise<CodingFindingDetail>;
   decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding>;
-  listExtensions(query: { agent?: CodingAgentId; repository?: string }): Promise<CodingExtensionList>;
+  listExtensions(query: {
+    agent?: CodingAgentId;
+    repository?: string;
+  }): Promise<CodingExtensionList>;
   getHealth(): Promise<CodingHealth>;
 }

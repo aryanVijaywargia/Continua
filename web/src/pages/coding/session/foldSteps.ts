@@ -1,5 +1,4 @@
 import type { CodingStep } from '../../../api/coding';
-import { problemOf } from '../words';
 
 export type StepGroup =
   | { kind: 'step'; step: CodingStep }
@@ -10,8 +9,8 @@ const isQuiet = (step: CodingStep) =>
   step.kind === 'TOOL' &&
   step.mark === 'ok' &&
   !step.check &&
-  !step.started_subagent_id &&
-  problemOf(step) === null;
+  !step.problem &&
+  !step.started_subagent_id;
 
 /** Puts two or more quiet tool calls in a row into one line, such as "Read ×5, Edit ×2". */
 export function foldSteps(steps: readonly CodingStep[]): StepGroup[] {

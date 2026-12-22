@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import type { CodingRequest, CodingSessionDetail, CodingStepRef } from '../../../api/coding';
+import type {
+  CodingRequest,
+  CodingSessionDetail,
+  CodingStep,
+  CodingStepRef,
+} from '../../../api/coding';
 import { ApiError } from '../../../api/client';
 import { Btn } from '../../../components/DebuggerKit';
 import { PageHeader, PageHeaderStats } from '../../../components/ui/PageHeader';
@@ -12,13 +17,13 @@ import { isTypingTarget } from '../../traces/keyboard';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { useCodingRequestText, useCodingSession, useDeleteCodingSession } from '../queries';
 import { LiveMark } from '../SessionsTable';
-import { AGENT_NAMES, plural, UNTITLED_SESSION } from '../words';
+import { AGENT_NAMES, plural, uncheckedText, UNTITLED_SESSION } from '../words';
 import { ProblemList } from './ProblemList';
 import { RequestList } from './RequestList';
 import { isSameStep, readSessionView, type SessionView } from './selection';
 import { SessionStrip } from './SessionStrip';
 import { StepInspector } from './StepInspector';
-import { StepLane } from './StepLane';
+import { StepLane, SubagentSteps } from './StepLane';
 
 const WIDE = '(min-width: 1024px)';
 
@@ -28,7 +33,7 @@ export function CodingSessionPage() {
   const detail = sessionQuery.data;
   useDocumentTitle(detail?.session.title ?? 'Session');
 
-  if (detail) return <SessionContent key={id} detail={detail} />;
+  // Before the detail, because the browser can still hold a session that is deleted.
   if (sessionQuery.error instanceof ApiError && sessionQuery.error.status === 404) {
     return (
       <NotFoundState
@@ -39,6 +44,7 @@ export function CodingSessionPage() {
       />
     );
   }
+  if (detail) return <SessionContent key={id} detail={detail} />;
   return sessionQuery.isError ? (
     <LoadErrorState onRetry={() => void sessionQuery.refetch()}>
       Could not load the session: {sessionQuery.error.message}
@@ -82,12 +88,16 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
   const stepsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const moveStep = (by: 1 | -1) => {
+      // A folded line stands for its first step on the way down, and its last on the way up.
       const rows = Array.from(
         stepsRef.current?.querySelectorAll<HTMLElement>('[data-step-row]') ?? []
       );
       const current = rows.findIndex((row) => row.getAttribute('aria-current') === 'true');
-      const next = current === -1 ? (by === 1 ? 0 : -1) : current + by;
-      rows[next]?.click();
+      const next = current === -1 && by === 1 ? 0 : current + by;
+      const row = next < 0 ? undefined : rows[next];
+      if (!row) return;
+      const { first, last, subagent } = row.dataset;
+      openStep({ seq: Number(by === 1 ? first : last), subagent_id: subagent }, true);
     };
     const actions: Record<string, () => void> = {
       j: () => moveStep(1),
@@ -99,7 +109,14 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
     const handleKey = (event: KeyboardEvent) => {
       const action = actions[event.key];
       const inDialog = document.querySelector('[role="dialog"]') !== null;
-      if (!action || inDialog || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) {
+      if (
+        !action ||
+        inDialog ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        isTypingTarget(event.target)
+      ) {
         return;
       }
       event.preventDefault();
@@ -107,23 +124,26 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [closeStep, moveProblem]);
+  }, [closeStep, moveProblem, openStep]);
 
-  const inspector =
-    step && request ? (
-      <StepInspector
-        onClose={closeStep}
-        problems={{
-          current: problemIndex === -1 ? undefined : problemIndex + 1,
-          total: problems.length,
-          onMove: moveProblem,
-        }}
-        requestId={request.id}
-        selection={step}
-        session={session}
-      />
-    ) : null;
-  const problemList = <ProblemList detail={detail} onSelect={(problem) => openStep(problem.step)} />;
+  const inspector = step ? (
+    <StepInspector
+      onClose={closeStep}
+      problems={{
+        current: problemIndex === -1 ? undefined : problemIndex + 1,
+        total: detail.problem_total,
+        onMove: moveProblem,
+      }}
+      requestId={request?.id}
+      selection={step}
+      session={session}
+    />
+  ) : null;
+  const selectStep = (selected: CodingStep) => openStep(selected);
+  const orphans = detail.subagents.filter((subagent) => !subagent.parent_step);
+  const problemList = (
+    <ProblemList detail={detail} onSelect={(problem) => openStep(problem.step)} />
+  );
 
   return (
     <>
@@ -153,11 +173,7 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
           </div>
         ) : (
           <div className="border-b border-line">
-            <RequestSelect
-              requests={requests}
-              selected={request}
-              onSelect={openRequest}
-            />
+            <RequestSelect requests={requests} selected={request} onSelect={openRequest} />
             {problems.length > 0 ? (
               <details>
                 <summary className="cursor-pointer px-4 py-2.5 text-[13px] font-medium text-fg">
@@ -175,24 +191,64 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
               request={request}
               showAll={showAll}
               view={view}
-              onSelect={openStep}
+              onSelect={selectStep}
               onToggleAll={() => setShowAll((all) => !all)}
             />
           ) : (
             <p className="px-5 py-6 text-[13px] text-fg-2">This session has no requests.</p>
           )}
+          {orphans.length > 0 ? (
+            <section aria-label="Subagents without a start" className="border-t border-line pt-4">
+              <p className="m-0 px-5 pb-2 text-[13px] text-fg-2">
+                The history does not say which step started{' '}
+                {orphans.length === 1 ? 'this subagent' : 'these subagents'}.
+              </p>
+              {orphans.map((subagent) => (
+                <SubagentSteps
+                  key={subagent.id}
+                  sessionId={session.id}
+                  showAll={showAll}
+                  subagent={subagent}
+                  subagents={detail.subagents}
+                  view={view}
+                  onSelect={selectStep}
+                />
+              ))}
+            </section>
+          ) : null}
         </div>
         {isWide ? (
           <div className="border-l border-line bg-panel">
-            <div className="sticky top-0 max-h-screen overflow-y-auto">{inspector ?? problemList}</div>
+            <div className="sticky top-0 max-h-screen overflow-y-auto">
+              {inspector ?? problemList}
+            </div>
           </div>
         ) : inspector ? (
-          <div className="app-sheet-enter fixed inset-x-0 bottom-0 z-50 max-h-[68vh] overflow-y-auto border-t border-line-strong bg-panel shadow-[0_-12px_32px_-18px_rgba(0,0,0,0.4)]">
-            {inspector}
-          </div>
+          <Sheet>{inspector}</Sheet>
         ) : null}
       </div>
     </>
+  );
+}
+
+/** The open step on a phone, over the lower part of the page. */
+function Sheet({ children }: { children: ReactNode }) {
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement;
+    sheetRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <div
+      ref={sheetRef}
+      tabIndex={-1}
+      className="app-sheet-enter fixed inset-x-0 bottom-0 z-50 max-h-[68vh] overflow-y-auto border-t border-line-strong bg-panel shadow-[0_-12px_32px_-18px_rgba(0,0,0,0.4)] focus-visible:!outline-none"
+    >
+      {children}
+    </div>
   );
 }
 
@@ -220,22 +276,22 @@ function SessionHeader({ detail: { session } }: { detail: CodingSessionDetail })
       }
     >
       {session.numbers_checked ? null : (
-        <p className="m-0 max-w-prose text-[13px] text-warn">
-          Continua was not checked with version {session.agent_version}, so the numbers of this
-          session can be wrong.
-        </p>
+        <p className="m-0 max-w-prose text-[13px] text-warn">{uncheckedText(session)}</p>
       )}
       {session.source_missing ? (
         <p className="m-0 max-w-prose text-[13px] text-fg-2">
-          {AGENT_NAMES[session.agent]} has deleted its own file of this session. This is
-          Continua’s copy.
+          {AGENT_NAMES[session.agent]} has deleted its own file of this session. This is Continua’s
+          copy.
         </p>
       ) : null}
       <PageHeaderStats
         items={[
           { label: 'Length', value: formatDuration(session.length_ms) },
           { label: 'Longest wait', value: formatDuration(session.longest_wait_ms) },
-          { label: 'New input', value: formatTokens(session.tokens.input + session.tokens.cache_write) },
+          {
+            label: 'New input',
+            value: formatTokens(session.tokens.input + session.tokens.cache_write),
+          },
           { label: 'Cache read', value: formatTokens(session.tokens.cache_read) },
           { label: 'Output', value: formatTokens(session.tokens.output) },
           { label: 'Steps', value: session.step_count },
@@ -299,7 +355,7 @@ function RequestSteps({
   view,
 }: {
   detail: CodingSessionDetail;
-  onSelect: (ref: Pick<CodingStepRef, 'seq' | 'subagent_id'>) => void;
+  onSelect: (step: CodingStep) => void;
   onToggleAll: () => void;
   request: CodingRequest;
   showAll: boolean;
@@ -307,6 +363,9 @@ function RequestSteps({
 }) {
   const fullPrompt = useCodingRequestText(request.id, Boolean(request.prompt_cut));
   const prompt = fullPrompt.data?.text ?? request.prompt;
+  const isCut = Boolean(
+    request.prompt_cut && !fullPrompt.isPending && (!fullPrompt.data?.text || fullPrompt.data.cut)
+  );
   return (
     <section aria-label={`Request ${request.number}`}>
       <div className="border-b border-line px-5 py-4">
@@ -314,6 +373,9 @@ function RequestSteps({
           <p className="m-0 max-w-[72ch] whitespace-pre-wrap text-[15px] leading-[23px] text-fg">
             {prompt}
           </p>
+        ) : null}
+        {isCut ? (
+          <p className="m-0 mt-1 text-xs text-fg-3">Only this part of the prompt is here.</p>
         ) : null}
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-fg-3">
           <span>{formatDuration(request.length_ms)}</span>
@@ -336,10 +398,9 @@ function RequestSteps({
           lane={{ request_id: request.id }}
           startedAt={request.started_at}
           lengthMs={request.length_ms}
-          selected={view.step}
           showAll={showAll}
           subagents={detail.subagents}
-          unfolded={view.unfolded}
+          view={view}
           onSelect={onSelect}
         />
       </div>

@@ -23,7 +23,6 @@ import type {
 } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
 import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from './plans';
-import { problemOf } from '../words';
 import { AGENTS, buildSession, countChecks, stepRef, type BuiltSession } from './sessionBuilder';
 
 const HOUR = 3_600_000;
@@ -32,6 +31,8 @@ const FINDING_CASES = 3;
 const FINDING_SESSIONS = 2;
 /** So many failed checks make a comparison of before and after worth something. */
 const COMPARISON_CHECKS = 20;
+/** The largest page that the contract allows. */
+const MAX_LIMIT = 200;
 
 export const CHANGE_TEXT =
   'For tests, builds and lint: start the command with `set -o pipefail`, put no other command after it, and shorten the output only with `tail`.';
@@ -98,9 +99,31 @@ class SampleApi implements CodingApi {
     this.status = {
       state: 'consent_needed',
       agents: [
-        { agent: 'claude_code', found: true, consented: false, folder: '~/.claude/projects', files: 61, bytes: 48_300_000, deletes_after_days: 30 },
-        { agent: 'codex', found: true, consented: false, folder: '~/.codex/sessions', files: 12, bytes: 9_700_000 },
-        { agent: 'gemini_cli', found: true, consented: false, folder: '~/.gemini/tmp', files: 7, bytes: 3_100_000 },
+        {
+          agent: 'claude_code',
+          found: true,
+          consented: false,
+          folder: '~/.claude/projects',
+          files: 61,
+          bytes: 48_300_000,
+          deletes_after_days: 30,
+        },
+        {
+          agent: 'codex',
+          found: true,
+          consented: false,
+          folder: '~/.codex/sessions',
+          files: 12,
+          bytes: 9_700_000,
+        },
+        {
+          agent: 'gemini_cli',
+          found: true,
+          consented: false,
+          folder: '~/.gemini/tmp',
+          files: 7,
+          bytes: 3_100_000,
+        },
       ],
       settings: { hide_text: false, keep_text_days: 90 },
     };
@@ -117,13 +140,20 @@ class SampleApi implements CodingApi {
   async getStatus(): Promise<CodingStatus> {
     if (this.status.state === 'importing' && this.status.import) {
       const { files_total } = this.status.import;
-      const done = Math.min(files_total, Math.floor((Date.now() - this.importStartedAt) / this.importTickMs));
+      const done = Math.min(
+        files_total,
+        Math.floor((Date.now() - this.importStartedAt) / this.importTickMs)
+      );
       if (done >= files_total) {
         this.finishImport(this.consented());
       } else {
         this.status = {
           ...this.status,
-          import: { ...this.status.import, files_done: done, sessions: Math.round((done / files_total) * this.visible().length) },
+          import: {
+            ...this.status.import,
+            files_done: done,
+            sessions: Math.round((done / files_total) * this.visible().length),
+          },
         };
       }
     }
@@ -133,7 +163,7 @@ class SampleApi implements CodingApi {
   async giveConsent(body: Parameters<CodingApi['giveConsent']>[0]): Promise<CodingStatus> {
     const agents = this.status.agents.map((source) => ({
       ...source,
-      consented: source.consented || body.agents.includes(source.agent),
+      consented: body.agents.includes(source.agent),
     }));
     this.importStartedAt = Date.now();
     this.status = {
@@ -146,7 +176,10 @@ class SampleApi implements CodingApi {
       },
       import: {
         files_done: 0,
-        files_total: agents.reduce((total, source) => total + (source.consented ? source.files : 0), 0),
+        files_total: agents.reduce(
+          (total, source) => total + (source.consented ? source.files : 0),
+          0
+        ),
         sessions: 0,
         started_at: new Date().toISOString(),
       },
@@ -172,6 +205,9 @@ class SampleApi implements CodingApi {
 
   async listSessions(query: CodingSessionsQuery) {
     this.requireConsent();
+    if ((query.limit ?? 0) > MAX_LIMIT) {
+      throw new ApiError(400, 'invalid_request', `limit is at most ${MAX_LIMIT}.`);
+    }
     const matching = (left?: keyof CodingSessionsQuery) =>
       this.visible()
         .map((built) => this.shown(built.session))
@@ -185,7 +221,10 @@ class SampleApi implements CodingApi {
       facets: {
         agents: count(matching('agent').map((session) => ({ value: session.agent }))),
         repositories: count(
-          matching('repository').map(({ repository }) => ({ value: repository.id, label: repository.name }))
+          matching('repository').map(({ repository }) => ({
+            value: repository.id,
+            label: repository.name,
+          }))
         ),
         facts: FACT_KINDS.flatMap((kind): CodingFacetValue[] => {
           const total = matching('fact').filter((session) => hasFact(session, kind)).length;
@@ -200,7 +239,13 @@ class SampleApi implements CodingApi {
     const hide = this.status.settings.hide_text;
     return {
       session: this.shown(session),
-      requests: hide ? requests.map((request) => ({ ...request, prompt: undefined, facts: withoutLabels(request.facts) })) : requests,
+      requests: hide
+        ? requests.map((request) => ({
+            ...request,
+            prompt: undefined,
+            facts: withoutLabels(request.facts),
+          }))
+        : requests,
       subagents: hide ? subagents.map((subagent) => ({ ...subagent, task: undefined })) : subagents,
       problems: hide ? problems.map((problem) => ({ ...problem, title: undefined })) : problems,
       problem_total: problems.length,
@@ -217,7 +262,7 @@ class SampleApi implements CodingApi {
       (step) =>
         step.subagent_id === query.subagent_id &&
         (!query.request_id || step.request_id === query.request_id) &&
-        (!query.only || problemOf(step) === query.only)
+        (!query.only || step.problem === query.only)
     );
     const rest = steps.filter((step) => step.seq > (query.after ?? 0));
     const page = rest.slice(0, query.limit ?? 200);
@@ -238,7 +283,13 @@ class SampleApi implements CodingApi {
   async getRequestText(id: string): Promise<CodingText> {
     const prompt = this.built.map((built) => built.prompts.get(id)).find(Boolean);
     if (!prompt) throw notFound();
-    return this.shownText({ state: 'stored', text: prompt, original_bytes: prompt.length, cut: false, masked: 0 });
+    return this.shownText({
+      state: 'stored',
+      text: prompt,
+      original_bytes: prompt.length,
+      cut: false,
+      masked: 0,
+    });
   }
 
   async listFindings() {
@@ -253,7 +304,10 @@ class SampleApi implements CodingApi {
     return { findings };
   }
 
-  async getFinding(id: string): Promise<CodingFindingDetail> {
+  async getFinding(
+    id: string,
+    { limit = 50 }: { limit?: number } = {}
+  ): Promise<CodingFindingDetail> {
     const group = this.group(id);
     const { decision } = this.finding(group);
     const hide = this.status.settings.hide_text;
@@ -267,9 +321,13 @@ class SampleApi implements CodingApi {
         after_change: isAfter(step, decision),
         ...(hide
           ? {}
-          : { session_title: built.session.title, command: step.title, evidence: step.check?.evidence }),
+          : {
+              session_title: built.session.title,
+              command: step.title,
+              evidence: step.check?.evidence,
+            }),
       }));
-    return { finding: this.finding(group), cases, case_total: cases.length };
+    return { finding: this.finding(group), cases: cases.slice(0, limit), case_total: cases.length };
   }
 
   async decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding> {
@@ -300,7 +358,9 @@ class SampleApi implements CodingApi {
   async getHealth() {
     this.requireConsent();
     return {
-      agents: this.status.agents.filter((source) => source.consented).map((source) => this.agentHealth(source)),
+      agents: this.status.agents
+        .filter((source) => source.consented)
+        .map((source) => this.agentHealth(source)),
       last_read_at: new Date(Date.now() - 2000).toISOString(),
     };
   }
@@ -345,8 +405,14 @@ class SampleApi implements CodingApi {
   }
 
   private finishImport(agents: readonly CodingAgentId[]) {
-    const sources = this.status.agents.map((source) => ({ ...source, consented: agents.includes(source.agent) }));
-    const files = sources.reduce((total, source) => total + (source.consented ? source.files : 0), 0);
+    const sources = this.status.agents.map((source) => ({
+      ...source,
+      consented: agents.includes(source.agent),
+    }));
+    const files = sources.reduce(
+      (total, source) => total + (source.consented ? source.files : 0),
+      0
+    );
     const finished = new Date().toISOString();
     this.status = {
       ...this.status,
@@ -393,7 +459,10 @@ class SampleApi implements CodingApi {
   }
 
   private groups(): FindingGroup[] {
-    const groups = new Map<string, { group: FindingGroup; entries: { built: BuiltSession; step: CodingStep }[] }>();
+    const groups = new Map<
+      string,
+      { group: FindingGroup; entries: { built: BuiltSession; step: CodingStep }[] }
+    >();
     for (const built of this.visible()) {
       for (const step of built.steps) {
         if (!step.check || step.inherited) continue;
@@ -477,7 +546,10 @@ const notFound = () => new ApiError(404, 'not_found', 'Resource not found');
 const isAfter = (step: CodingStep, decision: CodingFinding['decision']) =>
   decision.state === 'applied' && step.started_at > (decision.decided_at ?? '');
 
-function compare(steps: readonly CodingStep[], decision: CodingFinding['decision']): CodingComparison {
+function compare(
+  steps: readonly CodingStep[],
+  decision: CodingFinding['decision']
+): CodingComparison {
   const before = countChecks(steps.filter((step) => !isAfter(step, decision)));
   const after = countChecks(steps.filter((step) => isAfter(step, decision)));
   if (after.failed < COMPARISON_CHECKS) return { result: 'still_measuring', before, after };
@@ -488,7 +560,9 @@ const hasFact = (session: CodingSession, kind: CodingFactKind) =>
   session.facts.some((fact) => fact.kind === kind);
 
 function matches(session: CodingSession, query: CodingSessionsQuery): boolean {
-  const text = [session.title, session.repository.name, session.branch, session.id].join('\n').toLowerCase();
+  const text = [session.title, session.repository.name, session.branch, session.id]
+    .join('\n')
+    .toLowerCase();
   return (
     (!query.agent || session.agent === query.agent) &&
     (!query.repository || session.repository.id === query.repository) &&
@@ -520,7 +594,10 @@ function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExt
   const [group, name] = key.split(':');
   const isSkill = group === 'Skill';
   const isUse = (step: CodingStep) =>
-    !step.inherited && (isSkill ? step.name === 'Skill' && step.title === name : step.name.startsWith(`mcp__${name}__`));
+    !step.inherited &&
+    (isSkill
+      ? step.name === 'Skill' && step.title === name
+      : step.name.startsWith(`mcp__${name}__`));
   const listed = sessions.filter(({ session }) => LISTED_EXTENSIONS[session.agent].includes(key));
   const uses = listed.flatMap((built) =>
     built.steps.filter(isUse).map((step) => ({ built, step }))
@@ -534,7 +611,14 @@ function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExt
     listed_sessions: listed.length,
     used_sessions: new Set(uses.map(({ built }) => built)).size,
     uses: uses.length,
-    ...(uses.length > 0 ? { last_used_at: uses.map(({ step }) => step.started_at).sort().at(-1) } : {}),
+    ...(uses.length > 0
+      ? {
+          last_used_at: uses
+            .map(({ step }) => step.started_at)
+            .sort()
+            .at(-1),
+        }
+      : {}),
     used_by: models.map(({ value, count: total }) => {
       const [agent, model] = value.split('|');
       return { agent: agent as CodingAgentId, model, uses: total };

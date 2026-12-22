@@ -2178,8 +2178,11 @@ type CodingStep struct {
 	Model *string     `json:"model,omitempty"`
 
 	// Name The tool, such as `Bash` or `mcp__tracker__get_issue`; for an answer, the model
-	Name      string  `json:"name"`
-	RequestId *string `json:"request_id,omitempty"`
+	Name string `json:"name"`
+
+	// Problem Why the step is worth a look. Absent for a quiet step.
+	Problem   *CodingProblemKind `json:"problem,omitempty"`
+	RequestId *string            `json:"request_id,omitempty"`
 
 	// Seq The place of the step among the steps of its agent, from 1
 	Seq       int64     `json:"seq"`
