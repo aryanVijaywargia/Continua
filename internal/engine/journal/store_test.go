@@ -504,6 +504,10 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		}},
 		{"GetPassCall :one", []string{"SEARCH engine_pass_calls USING COVERING INDEX idx_engine_pass_calls_pass (pass_id=? AND called=? AND args_hash=? AND run_id=? AND began=?)"}},
 		{"ListOtherRunsOfCall :many", []string{"idx_engine_pass_calls_pass (pass_id=? AND called=? AND args_hash=?)"}},
+		// Few recorded results are on their way to an agent, and a project can have many runs.
+		{"ListUnreadStepsOfOtherRuns :many", []string{
+			"SCAN engine_unread_answers\n" + steps + "sqlite_autoindex_engine_steps_3 (run_id=? AND client_call_id=?)",
+		}},
 		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
 		{"ListStepsOfCall :many", []string{steps + "idx_engine_steps_call (client_call_id=? AND executor_id=?)"}},
 	} {
@@ -527,7 +531,7 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 			for _, want := range tt.want {
 				assert.Contains(t, strings.Join(plan, "\n"), want)
 			}
-			assert.NotContains(t, strings.Join(plan, "\n"), "SCAN")
+			assert.NotContains(t, strings.ReplaceAll(strings.Join(plan, "\n"), "SCAN engine_unread_answers", ""), "SCAN")
 			if strings.HasPrefix(tt.query, "GetOldestOutcome") || strings.HasPrefix(tt.query, "ListLastOutcomes") {
 				assert.NotContains(t, strings.Join(plan, "\n"), "TEMP B-TREE", "the index has the order")
 			}

@@ -667,6 +667,37 @@ func TestALostAnswerInAnotherRun(t *testing.T) {
 	}
 }
 
+// A session cancels its write, and the agent makes it again in a session with another run. The many
+// equal writes of a newer run do not hide the first one.
+func TestACancelledWriteAndManyInAnotherRun(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		time.Sleep(time.Second)
+		agent := f.agentLife("agent")
+		agent.unfixed = true
+		one, two, three := agent.connect(t), agent.connect(t), agent.connect(t)
+		for i, c := range []*connection{one, two, three} {
+			c.call(`{"other":1}`, traced(i+1))
+		}
+		for range 25 {
+			two.write(t)
+		}
+		time.Sleep(2 * time.Second)
+		call, answer := one.call(`{}`, nil)
+		require.Equal(t, calls.ActionExecute, answer.Action)
+		yes := true
+		time.AfterFunc(50*time.Millisecond, func() { one.end(call, &answer, calls.Completion{Undelivered: &yes}) })
+		time.AfterFunc(400*time.Millisecond, func() {
+			one.end(call, &answer, calls.Completion{Result: json.RawMessage(`"once"`), Undelivered: &yes})
+		})
+		_, again := three.call(`{}`, nil)
+		require.Equal(t, calls.ActionReplay, again.Action)
+		assert.Equal(t, answer.Step.RunID, again.Step.RunID)
+		time.Sleep(time.Second)
+	})
+}
+
 // The connection of a session moves to the run of a trace while its write runs in the first run.
 // The agent cancels that write, and makes it again in another session before continua knows.
 func TestACancelledWriteInARunThatItsSessionLeft(t *testing.T) {

@@ -597,12 +597,17 @@ func (b *beginning) inOtherRuns(ctx context.Context) error {
 	if b.call.named {
 		return nil // the caller says which run the call belongs to
 	}
-	unread, err := b.tx.UnreadStepsOfOtherRuns(ctx, b.run.ProjectID, b.run.ID, b.call.PassID)
+	unread, err := b.tx.UnreadStepsOfOtherRuns(ctx, b.run.ID, b.call.PassID)
 	if err != nil {
 		return err
 	}
 	for i := range unread {
 		st := &unread[i]
+		if _, err := projectRun(ctx, b.tx, b.run.ProjectID, st.RunID); errors.Is(err, journal.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return err
+		}
 		if waits, lost, err := b.unreadStep(st); err != nil {
 			return err
 		} else if waits {

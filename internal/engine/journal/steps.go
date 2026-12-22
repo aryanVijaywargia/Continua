@@ -674,10 +674,10 @@ func (r reader) UnreadSteps(ctx context.Context, runID uuid.UUID, passID string)
 	return stepsFromRows(rows)
 }
 
-// UnreadStepsOfOtherRuns is UnreadSteps for the other runs of the project.
-func (r reader) UnreadStepsOfOtherRuns(ctx context.Context, projectID, runID uuid.UUID, passID string) ([]Step, error) {
+// UnreadStepsOfOtherRuns is UnreadSteps for the other runs, those of other projects too.
+func (r reader) UnreadStepsOfOtherRuns(ctx context.Context, runID uuid.UUID, passID string) ([]Step, error) {
 	rows, err := r.q.ListUnreadStepsOfOtherRuns(ctx, enginesqlite.ListUnreadStepsOfOtherRunsParams{
-		ProjectID: projectID, RunID: runID, PassID: &passID,
+		RunID: runID, PassID: &passID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list the unread answers of pass %q outside of run %s: %w", passID, runID, err)

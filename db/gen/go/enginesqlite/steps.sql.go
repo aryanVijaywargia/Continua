@@ -1142,7 +1142,7 @@ func (q *Queries) ListOpenWrites(ctx context.Context, arg ListOpenWritesParams) 
 }
 
 const listOtherRunsOfCall = `-- name: ListOtherRunsOfCall :many
-SELECT engine_pass_calls.run_id FROM engine_pass_calls
+SELECT DISTINCT engine_pass_calls.run_id FROM engine_pass_calls
 WHERE engine_pass_calls.pass_id = ?1 AND engine_pass_calls.called = ?2
   AND engine_pass_calls.args_hash = ?3 AND engine_pass_calls.began = 1
   AND engine_pass_calls.run_id <> ?4
@@ -1157,7 +1157,7 @@ type ListOtherRunsOfCallParams struct {
 	RunID    uuid.UUID
 }
 
-// The newest other runs in which the pass began an equal call.
+// The newest other runs in which the pass began an equal call. A run has a row for each step.
 func (q *Queries) ListOtherRunsOfCall(ctx context.Context, arg ListOtherRunsOfCallParams) ([]uuid.UUID, error) {
 	rows, err := q.query(ctx, q.listOtherRunsOfCallStmt, listOtherRunsOfCall,
 		arg.PassID,
@@ -1744,24 +1744,22 @@ func (q *Queries) ListUnreadSteps(ctx context.Context, arg ListUnreadStepsParams
 
 const listUnreadStepsOfOtherRuns = `-- name: ListUnreadStepsOfOtherRuns :many
 SELECT engine_steps.run_id, engine_steps.seq, engine_steps.step_key, engine_steps.pass_id, engine_steps.occurrence, engine_steps.kind, engine_steps.server, engine_steps.tool, engine_steps.step_name, engine_steps.args_hash, engine_steps.effect, engine_steps.status, engine_steps.input_ref, engine_steps.effective_input_ref, engine_steps.output_ref, engine_steps.is_error, engine_steps.error, engine_steps.attempt, engine_steps.client_call_id, engine_steps.jsonrpc_id, engine_steps.executor_id, engine_steps.source_run_id, engine_steps.source_seq, engine_steps.resumed, engine_steps.diverged, engine_steps.gate_id, engine_steps.compensates_seq, engine_steps.completion_order, engine_steps.undo_state, engine_steps.undo_spec, engine_steps.policy_version, engine_steps.policy_rule, engine_steps.span_id, engine_steps.started_at, engine_steps.ended_at FROM engine_unread_answers
-JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
-JOIN engine_runs ON engine_runs.id = engine_unread_answers.run_id
-WHERE engine_runs.project_id = ?1 AND engine_runs.id <> ?2
-  AND engine_steps.pass_id = ?3
+CROSS JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+WHERE engine_unread_answers.run_id <> ?1
+  AND engine_steps.pass_id = ?2
   AND engine_steps.client_call_id = engine_unread_answers.client_call_id
 ORDER BY engine_steps.run_id, engine_steps.seq
 `
 
 type ListUnreadStepsOfOtherRunsParams struct {
-	ProjectID uuid.UUID
-	RunID     uuid.UUID
-	PassID    *string
+	RunID  uuid.UUID
+	PassID *string
 }
 
-// ListUnreadSteps in the other runs of the project. The table has few rows: one for each recorded
-// result that is on its way to an agent.
+// ListUnreadSteps in the other runs. The table has few rows: one for each recorded
+// result that is on its way to an agent. The CROSS JOIN makes SQLite start with it.
 func (q *Queries) ListUnreadStepsOfOtherRuns(ctx context.Context, arg ListUnreadStepsOfOtherRunsParams) ([]EngineStep, error) {
-	rows, err := q.query(ctx, q.listUnreadStepsOfOtherRunsStmt, listUnreadStepsOfOtherRuns, arg.ProjectID, arg.RunID, arg.PassID)
+	rows, err := q.query(ctx, q.listUnreadStepsOfOtherRunsStmt, listUnreadStepsOfOtherRuns, arg.RunID, arg.PassID)
 	if err != nil {
 		return nil, err
 	}
