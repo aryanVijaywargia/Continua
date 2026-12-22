@@ -3356,7 +3356,7 @@ type EnginePendingWorkResponse struct {
 	Activities []EnginePendingActivityItem `json:"activities"`
 
 	// CurrentWait Current synthesized wait state from the run row when present.
-	CurrentWait          *EngineWaitState           `json:"current_wait"`
+	CurrentWait          *EngineWaitState          `json:"current_wait"`
 	PendingActivityTasks int64                     `json:"pending_activity_tasks"`
 	PendingInboxItems    int64                     `json:"pending_inbox_items"`
 	RunId                openapi_types.UUID        `json:"run_id"`
@@ -4999,8 +4999,8 @@ type SearchMode string
 
 // SemanticDiffGroup defines model for SemanticDiffGroup.
 type SemanticDiffGroup struct {
-	BaselineEvent  *CompareSemanticSummary   `json:"baseline_event"`
-	CandidateEvent *CompareSemanticSummary   `json:"candidate_event"`
+	BaselineEvent  *CompareSemanticSummary  `json:"baseline_event"`
+	CandidateEvent *CompareSemanticSummary  `json:"candidate_event"`
 	ChangedFields  []string                 `json:"changed_fields"`
 	DiffStatus     CompareDiffStatus        `json:"diff_status"`
 	EventType      CompareSemanticEventType `json:"event_type"`
@@ -5179,8 +5179,8 @@ type SpanStatus string
 
 // SpanDiffRow defines model for SpanDiffRow.
 type SpanDiffRow struct {
-	BaselineSpan   *CompareSpanSummary  `json:"baseline_span"`
-	CandidateSpan  *CompareSpanSummary  `json:"candidate_span"`
+	BaselineSpan   *CompareSpanSummary `json:"baseline_span"`
+	CandidateSpan  *CompareSpanSummary `json:"candidate_span"`
 	ChangedFields  []string            `json:"changed_fields"`
 	Depth          int                 `json:"depth"`
 	DiffStatus     CompareDiffStatus   `json:"diff_status"`

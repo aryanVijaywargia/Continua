@@ -488,17 +488,34 @@ func TestCoding_RefusedInTheInstructions(t *testing.T) {
 		sessions []*past
 		want     bool
 	}{
-		"twice":                    {[]*past{refused("a", 5, post, no), refused("b", 4, "./dev check && "+post, no)}, true},
-		"less of it ran":           {[]*past{refused("a", 5, post, no), refused("b", 4, post, no), pastSession("c", shop, 3, "Post").run("./dev post north", "", agentlog.OK)}, true},
-		"once":                     {[]*past{refused("a", 5, post, no), refused("b", 4, "git push", no)}, false},
-		"by a rule":                {[]*past{refused("a", 5, post, no), refused("b", 4, post, "Permission to use Bash has been denied.")}, false},
-		"allowed later":            {[]*past{refused("a", 5, post, no), refused("b", 4, post, no), pastSession("c", shop, 3, "Post").run(post, "", agentlog.OK)}, false},
-		"the texts are not stored": {[]*past{refused("a", 5, post, ""), refused("b", 4, post, "")}, false},
+		"twice":                     {[]*past{refused("a", 5, post, no), refused("b", 4, "./dev check && "+post, no)}, true},
+		"less of it ran":            {[]*past{refused("a", 5, post, no), refused("b", 4, post, no), pastSession("c", shop, 3, "Post").run("./dev post north", "", agentlog.OK)}, true},
+		"with its output in a file": {[]*past{refused("a", 5, post+" > a.log 2>&1", no), refused("b", 4, post+" > b.log 2>&1", no)}, true},
+		"tried without doing it":    {[]*past{refused("a", 5, post, no), refused("b", 4, post, no), pastSession("c", shop, 3, "Post").run(post+" --dry-run", "", agentlog.OK)}, true},
+		"once":                      {[]*past{refused("a", 5, post, no), refused("b", 4, "git push", no)}, false},
+		"by a rule":                 {[]*past{refused("a", 5, post, no), refused("b", 4, post, "Permission to use Bash has been denied.")}, false},
+		"allowed later":             {[]*past{refused("a", 5, post, no), refused("b", 4, post, no), pastSession("c", shop, 3, "Post").run(post, "", agentlog.OK)}, false},
+		"the texts are not stored":  {[]*past{refused("a", 5, post, ""), refused("b", 4, post, "")}, false},
 	} {
 		instructions := newCodingClient(t, pastFile(t, test.sessions...), shop).InitializeResult().Instructions
 		first, _, _ := strings.Cut(instructions, "\n")
-		assert.Equal(t, test.want, strings.Contains(first, "The user refused 1 command here in several sessions"), name)
+		assert.Equal(t, test.want, strings.Contains(first, "The user refused commands here in several sessions"), name)
 		assert.LessOrEqual(t, len(first), 512, "some clients cut the rest")
 		assert.NotContains(t, instructions, "dev post", "a command is not in the instructions, because anybody could have written it")
 	}
+}
+
+// What a hook says again and again is a rule that the agent can know before.
+func TestCoding_SuggestsTheRuleOfAHook(t *testing.T) {
+	sessions := make([]*past, 0, 3)
+	for i, id := range []string{"a", "b", "c"} {
+		sessions = append(sessions, pastSession(id, shop, 9-i, "Push it").run("git push --force", "PreToolUse:Bash hook error: [guard.sh]: force push is off", agentlog.HookBlocked))
+	}
+	c := newCodingClient(t, pastFile(t, sessions...), shop)
+	suggestions := list(c.ask(t, "coding_suggestions", map[string]any{"kind": "refused_command"}), "suggestions")
+	require.Len(t, suggestions, 1)
+	one := suggestions[0]
+	assert.Equal(t, "A hook blocked `git push` in 3 of the 3 sessions that tried it. The last one was `git push --force`. The hook said `force push is off`.", one["says"])
+	assert.Equal(t, "A hook blocks some commands with `git push` here and says `force push is off`. Follow that from the start, and do not look for a way around it.", one["change"])
+	assert.Equal(t, "CLAUDE.md", one["where"])
 }

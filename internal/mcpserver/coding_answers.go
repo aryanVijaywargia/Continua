@@ -655,7 +655,7 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 	}
 	kinds := []string{
 		string(coding.FindingWorkedInstead), string(coding.HabitSaidPassed), string(coding.FindingUnmarked), string(coding.HabitLongSessions),
-		string(coding.HabitLargeOutput), string(coding.FindingRepeated), string(coding.HabitUnused),
+		string(coding.HabitLargeOutput), string(coding.FindingRepeated), string(coding.HabitUnused), string(coding.HabitRefused),
 	}
 	if in.Kind != "" {
 		if err := oneOf("kind", &in.Kind, kinds...); err != nil {
@@ -967,7 +967,7 @@ func search(ctx context.Context, q *question, args json.RawMessage) (answer, err
 	}
 	again := ""
 	if in.Days != nil || in.Agent != "" {
-		again = " This search had only a part of the sessions: before you say so, search without days and agent."
+		again = " This search had only a part of the sessions: before you say that something is not known, search without days and agent."
 	}
 	const notShown = "say that the past sessions do not show it."
 	result.whenMore = "Open a session or a step with coding_open. There are more sessions than this answer has: if none of these answers the question, search again with the words that tell the most." + again

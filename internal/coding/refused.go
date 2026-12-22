@@ -400,58 +400,101 @@ func (db *DB) passes(ctx context.Context, sessions map[int64]*Session, line *she
 // of it without asking.
 const refusedAgainSessions = 2
 
-// RefusedAgain counts the commands of a project that a person refused in at least two sessions, and
-// that did not run since.
-func (db *DB) RefusedAgain(ctx context.Context, project string) (int, error) {
+// RefusedAgain reports whether a person refused a command in at least two sessions of a project, and
+// it did not run since.
+func (db *DB) RefusedAgain(ctx context.Context, project string) (bool, error) {
 	in, err := db.sessionsOfProject(ctx, project)
 	if err != nil {
-		return 0, err
+		return false, err
 	}
 	ids := slices.Sorted(maps.Keys(in))
 	rows, err := inParts(ctx, "refused commands", ids, db.q.ListRefusedCommands)
 	if err != nil {
-		return 0, err
+		return false, err
 	}
-	slices.SortFunc(rows, func(a, b codingsqlite.ListRefusedCommandsRow) int { return cmp.Compare(a.StartedAt, b.StartedAt) })
-	p := newReplay(&stops{rule: stopRules[0]})
+	slices.SortFunc(rows, func(a, b codingsqlite.ListRefusedCommandsRow) int { return cmp.Compare(b.StartedAt, a.StartedAt) })
+	var refused []*refusal
 	for i := range rows {
 		row := &rows[i]
 		if row.Shown == nil || row.Copied != 0 {
 			continue
 		}
 		r := refusedRun(in[row.Session], row)
-		r.source, r.ref.Seq = row.Source, row.Seq
+		r.source = row.Source
 		by, err := db.refusedBy(ctx, r)
 		if err != nil {
-			return 0, err
+			return false, err
 		}
 		if by == byPerson {
-			p.refuse(r)
+			refused = append(refused, r.refusal())
 		}
 	}
-	n, ran := 0, map[string][]codingsqlite.ListRunsWithRow{}
-	for _, one := range p.refused {
-		main := one.line.Main()
-		if len(one.in) < refusedAgainSessions || main == nil {
+	runs := laterRuns{db: db, sessions: ids, with: map[string][]codingsqlite.ListRunsWithRow{}, lines: map[string]*shell.Line{}}
+	for _, one := range refused {
+		var last time.Time
+		sessions := map[int64]bool{}
+		for _, r := range refused {
+			if r.line.Covers(one.line) {
+				sessions[r.session] = true
+				last = later(last, r.at)
+			}
+		}
+		if len(sessions) < refusedAgainSessions {
 			continue
 		}
-		runs, known := ran[main.Program]
-		if !known {
-			runs, err = inParts(ctx, "runs of a refused command", ids, func(ctx context.Context, part []int64) ([]codingsqlite.ListRunsWithRow, error) {
-				return db.q.ListRunsWith(ctx, codingsqlite.ListRunsWithParams{Word: main.Program, Sessions: part})
-			})
-			if err != nil {
-				return 0, err
-			}
-			ran[main.Program] = runs
-		}
-		if !slices.ContainsFunc(runs, func(run codingsqlite.ListRunsWithRow) bool {
-			return timeOf(run.StartedAt).After(one.at) && shell.Parse(run.Command).Covers(one.line, true)
-		}) {
-			n++
+		if ran, err := runs.cover(ctx, one.line, last); err != nil || !ran {
+			return err == nil, err
 		}
 	}
-	return n, nil
+	return false, nil
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// laterRuns are the commands that ran in some sessions. It reads those of a program once.
+type laterRuns struct {
+	db       *DB
+	sessions []int64
+	with     map[string][]codingsqlite.ListRunsWithRow
+	lines    map[string]*shell.Line
+}
+
+// cover reports whether a command ran after this time that does all of the line.
+func (l *laterRuns) cover(ctx context.Context, line *shell.Line, after time.Time) (bool, error) {
+	word := line.ProgramOrScript()
+	rows, known := l.with[word]
+	if !known {
+		var err error
+		rows, err = inParts(ctx, "runs of a refused command", l.sessions, func(ctx context.Context, part []int64) ([]codingsqlite.ListRunsWithRow, error) {
+			return l.db.q.ListRunsWith(ctx, codingsqlite.ListRunsWithParams{Word: word, Sessions: part})
+		})
+		if err != nil {
+			return false, err
+		}
+		l.with[word] = rows
+	}
+	for i := range rows {
+		if !timeOf(rows[i].StartedAt).After(after) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		ran := l.lines[rows[i].Command]
+		if ran == nil {
+			ran = shell.Parse(rows[i].Command)
+			l.lines[rows[i].Command] = ran
+		}
+		if ran.Covers(line) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (db *DB) sessionsOfProject(ctx context.Context, project string) (map[int64]*Session, error) {

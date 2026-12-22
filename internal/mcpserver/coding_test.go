@@ -298,7 +298,7 @@ func TestCoding_WrongArguments(t *testing.T) {
 		{"coding_overview", `{"focus":"speed"}`, "focus must be one of all, problems, cost, skills"},
 		{"coding_overview", `{"days":0}`, "days must be from 1 to 365"},
 		{"coding_overview", `{"folder":"/"}`, `unknown field "folder"`},
-		{"coding_suggestions", `{"kind":"refused_command"}`, "kind must be one of worked_instead"},
+		{"coding_suggestions", `{"kind":"failing_command"}`, "kind must be one of worked_instead"},
 		{"coding_extensions", `{"name":"heliotrope"}`, "no session of this project had"},
 		{"coding_extensions", `{"kind":"agent"}`, "kind must be one of skill, mcp_server"},
 		{"coding_search", `{}`, "query needs one to 6 words"},

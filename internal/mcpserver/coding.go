@@ -71,7 +71,7 @@ var codingTools = []codingTool{
 	{
 		name: "coding_suggestions", limit: 6144, run: suggestions,
 		description: "Changes that would make this project's setup better, such as a line for CLAUDE.md or AGENTS.md, a skill, or a server to switch off, each with its proof. Show them to the user, and apply one only after they agree. One with applied_on is made already, and the problem came back after that day.",
-		schema: `{"kind":{"enum":["worked_instead","said_passed","unmarked_failures","long_sessions","large_output","repeated","unused_extension"]},
+		schema: `{"kind":{"enum":["worked_instead","said_passed","unmarked_failures","long_sessions","large_output","repeated","unused_extension","refused_command"]},
 			"limit":{"type":"integer","minimum":1,"maximum":20,"default":5},
 			"offset":{"type":"integer","minimum":0,"default":0,"description":"next_offset of the last answer"}}`,
 	},

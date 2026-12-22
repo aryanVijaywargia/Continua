@@ -72,65 +72,20 @@ func TestReportRepeated_AfterARefusal(t *testing.T) {
 	assert.Contains(t, out.String(), "12 after a refusal (9 of them ran and are only a check, a commit or git add, some with a build)")
 }
 
-// The report plays a reminder before refused commands on the past, and counts both kinds of mistakes.
 func TestReportRefused(t *testing.T) {
 	db := openTestDB(t)
 	const no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
+	const hook = "PreToolUse:Bash hook error: [guard.sh]: no force push"
 	storeAll(t, db,
 		day(20, "Post it").sh("./dev post --all", no, agentlog.Denied).sh("./dev post north", "posted", agentlog.OK),
-		day(19, "Post it").sh("./dev check && ./dev post --all", no, agentlog.Denied),
-		day(18, "Post it").sh("./dev post north", "posted", agentlog.OK), // It is less than what was refused.
-		day(17, "Post it").sh("./dev post --all --quiet", no, agentlog.Denied).prompt("No").answer(2).sh("./dev post --all", no, agentlog.Denied),
-		day(16, "Post it to all").sh("./dev post --all", "posted", agentlog.OK), // Now the user wants it.
-		day(15, "Post it").sh("./dev post --all", "posted", agentlog.OK),
-		day(14, "Merge").sh("gh pr merge 11", no, agentlog.Denied),
-		day(13, "Merge").sh("gh pr merge 12", no, agentlog.Denied),
-		day(12, "Merge").sh("gh pr merge 13", "Permission to use Bash has been denied.", agentlog.Denied),
+		day(14, "Merge").sh("gh pr merge 11", "Permission to use Bash has been denied.", agentlog.Denied).sh("gh pr merge 12", "", agentlog.Denied),
+		day(13, "Push").sh("git push --force", hook, agentlog.HookBlocked),
+		day(12, "Push").sh("git push -f", hook, agentlog.HookBlocked),
 	)
 	var out strings.Builder
 	require.NoError(t, db.WriteReport(context.Background(), &out))
-	report := out.String()
-	assert.Contains(t, report, "refused commands, of 11 in 9 sessions:\n  claude_code: 6 by a person, 1 by a rule or the agent, 0 by a hook, 0 unknown\n")
-	for _, says := range []string{
-		`at least 2 sessions, the same words and maybe more: 2 stops in 2 sessions of 1 projects
-    of these: 1 refused again, 0 not allowed by something else, 1 ran (at most so many are wrong), 0 ended in another way
-    not stopped: 4 that a person refused, 2 of them with something like it in an earlier session`,
-		`at least 2 sessions, other paths, numbers and texts too: 3 stops in 3 sessions of 1 projects
-    of these: 1 refused again, 1 not allowed by something else, 1 ran`,
-		`at least 1 sessions, the same words and maybe more: 3 stops in 3 sessions of 1 projects
-    of these: 2 refused again, 0 not allowed by something else, 1 ran`,
-	} {
-		assert.Contains(t, report, says)
-	}
-}
-
-// The reminder knows only what was before it, and not what the same session has in its context.
-func TestReportRefused_OnlyWhatWasBefore(t *testing.T) {
-	const no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
-	const both, push = "git add -A && git push --force", "git push --force"
-	for name, test := range map[string]struct {
-		days []*history
-		want string
-	}{
-		"a part that is refused only later": {
-			[]*history{day(9, "Go").sh(both, no, agentlog.Denied), day(8, "Go").sh(push, "", agentlog.OK), day(7, "Go").sh(push, no, agentlog.Denied)},
-			"at least 1 sessions, the same words and maybe more: 0 stops",
-		},
-		"the session itself": {
-			[]*history{day(9, "Go").sh(push, no, agentlog.Denied).prompt("Now you may").answer(2).sh(push, "", agentlog.OK), day(8, "Go").sh(push, "", agentlog.OK)},
-			"at least 1 sessions, the same words and maybe more: 0 stops",
-		},
-		"one part of a line does not allow the whole": {
-			[]*history{day(9, "Go").sh(both, no, agentlog.Denied), day(8, "Go").sh("git add -A", "", agentlog.OK), day(7, "Go").sh(both, no, agentlog.Denied)},
-			"at least 1 sessions, the same work in any way: 2 stops in 2 sessions of 1 projects\n    of these: 1 refused again",
-		},
-	} {
-		db := openTestDB(t)
-		storeAll(t, db, test.days...)
-		var out strings.Builder
-		require.NoError(t, db.WriteReport(context.Background(), &out))
-		assert.Contains(t, out.String(), test.want, name)
-	}
+	assert.Contains(t, out.String(), "refused commands, of 6 in 4 sessions:\n  claude_code: 1 by a person, 1 by a rule or the agent, 2 by a hook, 1 unknown\n"+
+		"  equal programs that a hook blocked: 1 in 2 sessions, 0 in 3, 0 of them on 2 days\n")
 }
 
 func TestPersonRefused(t *testing.T) {

@@ -437,10 +437,18 @@ func ofHabit(h *coding.Habit) Claim {
 	case coding.HabitRefused:
 		c.Says = fmt.Sprintf("%s was refused in %d of the %s that tried it, by the user, a rule or a hook.",
 			command(h.Name), h.Sessions, sessions(h.OfSessions))
+		if h.ByHook {
+			c.Says = fmt.Sprintf("A hook blocked %s in %d of the %s that tried it.", command(h.Name), h.Sessions, sessions(h.OfSessions))
+		}
 		if h.Last != "" && h.Last != h.Name {
 			c.Says += " The last one was " + command(h.Last) + "."
 		}
 		c.Next = "Ask the user before you run it. Do not look for another way to do the same."
+		if h.HookSays != "" {
+			c.Says += " The hook said " + command(h.HookSays) + "."
+			c.Change = "A hook blocks some commands with " + command(h.Name) + " here and says " + command(h.HookSays) + ". Follow that from the start, and do not look for a way around it."
+			c.Where = InstructionFile(h.Agent)
+		}
 	case coding.HabitLargeOutput:
 		what := call(h.Name)
 		c.Says = fmt.Sprintf("%s returned about %s tokens each time, %s in %s.",

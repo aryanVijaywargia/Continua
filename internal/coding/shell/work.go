@@ -60,22 +60,6 @@ func (l *Line) SharesWork(other *Line) bool {
 	return false
 }
 
-// SharesAllWork is SharesWork for each part of the other line, and not only for one.
-func (l *Line) SharesAllWork(other *Line) bool {
-	mine, others := l.compared(), other.compared()
-	found := false
-	for i := range others.all {
-		if others.skips(i) {
-			continue
-		}
-		found = true
-		if !slices.ContainsFunc(mine.all, func(w work) bool { return w.same(&others.all[i]) }) {
-			return false
-		}
-	}
-	return found
-}
-
 // skips reports whether a command is not the work of the line.
 func (w *works) skips(i int) bool { return w.all[i].helps || !w.reads && w.all[i].readsOnly }
 

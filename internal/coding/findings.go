@@ -487,7 +487,13 @@ func (db *DB) find(ctx context.Context, settings Settings) (foundAll, error) {
 		failures := g.failures()
 		findings = append(findings, failures...)
 		findings = append(findings, g.repeated()...)
-		habits = append(habits, g.habits(failures)...)
+		found := g.habits(failures)
+		for i := range found {
+			if err := db.setHook(ctx, &found[i]); err != nil {
+				return foundAll{}, err
+			}
+		}
+		habits = append(habits, found...)
 		// The findings keep their cases, and without this each case keeps all commands after it.
 		for _, lane := range g.lanes {
 			for _, r := range lane {
