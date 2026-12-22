@@ -69,6 +69,8 @@ type Habit struct {
 	Name string
 	// Extension is "" for a habit without one.
 	Extension agentlog.ExtensionKind
+	// Last is the newest line that was refused, for HabitRefused, or "" when its text is gone.
+	Last string
 	// Class is why a command failed.
 	Class shell.ErrorClass
 	// Refused is true for a failing command when the same work, or what worked instead, was
@@ -336,11 +338,25 @@ func (g *group) refusedCommands() (habits []Habit) {
 			continue
 		}
 		h := g.habit(HabitRefused, what, cases)
-		h.Name, h.OfTimes, h.OfSessions = what, len(tried[what]), len(sessionsOf(tried[what]))
+		h.Name, h.OfTimes, h.OfSessions = g.does(cases), len(tried[what]), len(sessionsOf(tried[what]))
+		if last := slices.IndexFunc(h.cases, func(r *run) bool { return r.text != "" }); last >= 0 {
+			h.Last = oneLine(h.cases[last].text)
+		}
 		h.StillTrue = g.truth(cases, tried[what])
 		habits = append(habits, h)
 	}
 	return habits
+}
+
+// does is what() of these commands, with more words when all of them had the same ones.
+func (g *group) does(cases []*run) string {
+	name := g.project.parse(cases[0].text).Does()
+	for _, r := range cases {
+		if r.text == "" || g.project.parse(r.text).Does() != name {
+			return cases[0].what()
+		}
+	}
+	return name
 }
 
 // extensionOf is a skill or an MCP server that one agent has.
@@ -379,6 +395,9 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 	}
 	habits := failing
 	for key, cases := range unused {
+		if key.isBuiltIn() {
+			continue
+		}
 		h := Habit{Kind: HabitUnused, Agent: key.agent, Name: key.name, Extension: key.kind, Repository: cases[0].session.Repository}
 		h.setCases(cases)
 		if h.Sessions < unusedSessions || h.LastSeen.Sub(h.FirstSeen) < unusedFor {

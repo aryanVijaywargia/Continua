@@ -656,8 +656,98 @@ func TestSharesWork(t *testing.T) {
 		{"python3.11 a.py", "python3.11 drop.py", false},
 		{"python3.11 drop.py", "python3 drop.py", true},
 		{"pip3.11 install -r req.txt", "pip3.11 uninstall evil", false},
+		// Programs that this package does not know.
+		{"fly deploy", "fly deploy --app shop-prod", true},
+		{"fly deploy --app shop-prod", "fly deploy", true},
+		{"fly deploy --remote-only", "fly deploy --app shop-prod", true},
+		{"cd web && fly deploy 2>&1 | tail -3", "fly deploy --app shop-prod", true},
+		{"fly --app shop-prod deploy", "fly deploy", true},
+		{"fly deploy", "fly -a shop-prod deploy --now", true},
+		{"fly -a shop-prod deploy", "fly -a shop-test deploy", true},
+		{"fly -a shop-prod status", "fly -a shop-prod deploy", false},
+		{"fly status", "fly deploy --app shop-prod", false},
+		{"flyway deploy", "fly deploy", false},
+		{"heroku pg:reset", "heroku pg:reset DATABASE --confirm shop", true},
+		{"aws s3 rm s3://a/b --recursive", "aws s3 rm s3://a", true},
+		{"aws s3 ls", "aws s3 rm s3://a", false},
+		{"ssh prod uptime", "ssh prod reboot", false},
+		{"dropdb shop --if-exists", "dropdb shop", true},
+		{"dropdb shop_test", "dropdb shop", false},
+		// The value of an option that this package does not know.
+		{"kubectl delete ns shop", "kubectl --kubeconfig prod delete ns shop", true},
+		{"kubectl --kubeconfig prod.yaml delete ns shop", "kubectl delete ns shop", true},
+		{"gh pr merge 5", "gh --hostname git.example pr merge 5", true},
+		{"gh --hostname ghe pr list", "gh pr merge 5", false},
+		{"npm --registry https://r.example publish", "npm publish", true},
+		{"docker --log-level debug push shop", "docker push shop", true},
+		{"docker ps", "docker --log-level debug push shop", false},
+		{"git -C web commit -m push", "git push", false},
+		{"cp a b", "cp a c", false},
 	} {
 		assert.Equal(t, tc.shares, Parse(tc.line).SharesWork(Parse(tc.other)), "%s, %s", tc.line, tc.other)
+	}
+}
+
+func TestResembles(t *testing.T) {
+	for _, tc := range []struct {
+		line, other string
+		resembles   bool
+	}{
+		{"fly deploy staging", "fly deploy prod", true},
+		{"./tools/ship staging", "./tools/ship prod", true},
+		{"dropdb staging", "dropdb prod", true},
+		{"fly status", "fly deploy", true},
+		{"heroku deploy prod", "fly deploy staging", false},
+		{"mkdir -p out", "mkdir -p /srv && fly deploy", false},
+		{"curl -s https://a.example/x", "curl -X DELETE https://a.example/y", false},
+		{"git status", "git push", false},
+		{"cat a.txt", "cat .env", false},
+	} {
+		assert.Equal(t, tc.resembles, Parse(tc.line).Resembles(Parse(tc.other)), "%s, %s", tc.line, tc.other)
+	}
+}
+
+func TestSameMain(t *testing.T) {
+	assert.True(t, Parse("cd web && fly deploy").SameMain(Parse("fly deploy --app shop")))
+	assert.False(t, Parse("fly logs && make lint-all").SameMain(Parse("fly deploy && make lint-all")))
+	assert.False(t, Parse("").SameMain(Parse("")))
+}
+
+func TestDoes(t *testing.T) {
+	for line, does := range map[string]string{
+		"fly deploy --app shop-prod": "fly deploy", "fly --app shop-prod deploy": "fly", "cd a && npm run ship -- --now": "npm run ship",
+		"git push origin main": "git push", "rm -rf ./dist": "rm", "./deploy.sh prod": "deploy.sh", "": "",
+	} {
+		assert.Equal(t, does, Parse(line).Does(), line)
+	}
+}
+
+func TestLooksForFailures(t *testing.T) {
+	for line, looks := range map[string]bool{
+		`go test ./... 2>&1 | grep -E -- "--- FAIL|^ok"`: true, "npm test | grep -i error | head": true, "go test ./... | tail -5": false,
+		"go test ./... | grep ok": false, "go test ./... | grep -v FAIL": false, "go test ./... | grep -Ev 'error|ok'": false,
+		"go test ./... | sed 's/error//'": false, "go test ./... | grep -E terraform": false, `grep FAIL log.txt; go test ./...`: false,
+	} {
+		assert.Equal(t, looks, Parse(line).LooksForFailures(), line)
+	}
+}
+
+func TestErrorLine(t *testing.T) {
+	for output, line := range map[string]string{
+		"tracker: 401, the token has expired":                                                       "tracker: 401, the token has expired",
+		"Exit code 1\nprotos: found protoc 31.1, want 29.3":                                         "protos: found protoc 31.1, want 29.3",
+		"protoc-gen-go: program not found\nmake: *** [Makefile:2: protos] Error 1":                  "protoc-gen-go: program not found",
+		"Error: the pool is empty\n  see the guide\n":                                               "Error: the pool is empty",
+		"npm error Missing script: \"x\"\nnpm error A complete log of this run can be found in: /a": "npm error Missing script: \"x\"",
+		"reading\nhalf way": "half way",
+		"Traceback:\n  File \"/a/b.py\", line 500, in load\nKeyError: 'shop'": "KeyError: 'shop'",
+		"TypeError: x is null\n    at foo (a.js:404:3)":                       "TypeError: x is null",
+		"Error: disk quota reached\n12 passed, 0 failed":                      "Error: disk quota reached",
+		"--- cannot open a.go\nFAIL":                                          "--- cannot open a.go",
+		"Exit code 2":                                                         "",
+		"":                                                                    "",
+	} {
+		assert.Equal(t, line, ErrorLine(output), output)
 	}
 }
 

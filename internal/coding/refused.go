@@ -42,6 +42,7 @@ func (r *run) refusedLine() refusedLine {
 func refusedRun(s *Session, row *codingsqlite.ListRefusedCommandsRow) *run {
 	return &run{
 		session: s, at: timeOf(row.StartedAt), text: row.Command, mark: agentlog.Mark(row.Mark), class: shell.ErrorClass(deref(row.ErrorClass)),
+		ref: StepRef{ID: publicID(row.Source, row.Seq), SessionID: s.ID, SubagentID: row.SubagentID, Seq: row.Seq},
 	}
 }
 
@@ -119,6 +120,8 @@ type project struct {
 	refused map[refusedLine]*refusal
 	// was and stays have the answers of wasRefused and staysRefused by the command.
 	was, stays map[string]bool
+	// similar has those of mayBeRefused that wasRefused does not have.
+	similar map[string]bool
 	// lines has each command as shell.Parse read it.
 	lines map[string]*shell.Line
 	// passed has the runs that passed, once it was needed.
@@ -126,7 +129,7 @@ type project struct {
 }
 
 func newProject() *project {
-	return &project{refused: map[refusedLine]*refusal{}, was: map[string]bool{}, stays: map[string]bool{}, lines: map[string]*shell.Line{}}
+	return &project{refused: map[refusedLine]*refusal{}, was: map[string]bool{}, stays: map[string]bool{}, similar: map[string]bool{}, lines: map[string]*shell.Line{}}
 }
 
 func (p *project) parse(command string) *shell.Line {
@@ -183,6 +186,19 @@ func (p *project) wasRefused(command string) bool {
 	return p.remember(p.was, command, func(line *shell.Line) bool {
 		for _, r := range p.refused {
 			if line.SharesWork(r.line) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// mayBeRefused is wasRefused also for a command that only resembles a refused one. It is for a
+// command that would take the place of another.
+func (p *project) mayBeRefused(command string) bool {
+	return p.wasRefused(command) || p.remember(p.similar, command, func(line *shell.Line) bool {
+		for _, r := range p.refused {
+			if line.Resembles(r.line) {
 				return true
 			}
 		}
@@ -263,13 +279,40 @@ func (p *project) withoutWaysAround(lane []*run) [][]*run {
 	return append(lanes, others)
 }
 
-// WasRefused reports whether a command of the line was refused in any session of the project, also
-// in one that still runs. Everyday work that a hook refused is free again after it passed in several
-// later sessions.
-func (db *DB) WasRefused(ctx context.Context, project string, line *shell.Line) (bool, error) {
+// Refused is what an agent was not allowed to run in a project.
+type Refused struct {
+	// Same is false when nothing shows that the command does the same work: only its program is the
+	// same, and this package does not know what that one does.
+	Same  bool
+	Times int
+	// Last is the newest one, and Command its text, or "" when no answer may have it.
+	Last    Proof
+	Command string
+}
+
+// add counts a refusal one time, also when copies of it are in other sessions.
+func (f *Refused) add(r *run, row *codingsqlite.ListRefusedCommandsRow) {
+	if row.Copied == 0 {
+		f.Times++
+	}
+	if f.Last.At.IsZero() || r.at.After(f.Last.At) {
+		f.Last, f.Command = Proof{Step: r.ref, At: r.at, Project: r.session.Repository.ID}, oneLine(deref(row.Shown))
+	}
+}
+
+func (f *Refused) found() bool {
+	f.Times = max(1, f.Times) // The session that has the first one can be deleted.
+	return !f.Last.At.IsZero()
+}
+
+// WasRefused returns what was refused in any session of the project that does the same work as a
+// command of the line, also in one that still runs, or else what can be similar. It is nil when
+// there is none. Everyday work that a hook refused is free again after it passed in several later
+// sessions.
+func (db *DB) WasRefused(ctx context.Context, project string, line *shell.Line) (*Refused, error) {
 	all, err := db.allSessions(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	in := map[int64]*Session{}
 	for i := range all {
@@ -279,28 +322,54 @@ func (db *DB) WasRefused(ctx context.Context, project string, line *shell.Line) 
 	}
 	rows, err := inParts(ctx, "refused commands", slices.Sorted(maps.Keys(in)), db.q.ListRefusedCommands)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	var refused []*refusal
-	for _, row := range rows {
+	same, similar := Refused{Same: true}, Refused{}
+	type everyday struct {
+		run     *run
+		row     *codingsqlite.ListRefusedCommandsRow
+		refusal *refusal
+	}
+	var free []everyday
+	for i := range rows {
+		row := &rows[i]
 		s := in[row.Session]
 		if s == nil {
 			continue
 		}
-		r := refusedRun(s, &row).refusal()
+		run := refusedRun(s, row)
+		r := run.refusal()
 		if !line.SharesWork(r.line) {
+			if line.Resembles(r.line) {
+				similar.add(run, row)
+			}
 			continue
 		}
-		if _, everyday := line.Everyday(r.line); !everyday || !r.byHook {
-			return true, nil
+		if _, ok := line.Everyday(r.line); ok && r.byHook {
+			free = append(free, everyday{run, row, r})
+			continue
 		}
-		refused = append(refused, r)
+		same.add(run, row)
 	}
-	if len(refused) == 0 {
-		return false, nil
+	if len(free) > 0 {
+		passed, err := db.passes(ctx, in, line)
+		if err != nil {
+			return nil, err
+		}
+		for _, one := range free {
+			if !passed.allow(line, one.refusal) {
+				same.add(one.run, one.row)
+			}
+		}
 	}
-	passed, err := db.passes(ctx, in, line)
-	return slices.ContainsFunc(refused, func(r *refusal) bool { return !passed.allow(line, r) }), err
+	switch {
+	case same.found():
+		return &same, nil
+	case similar.found():
+		return &similar, nil
+	default:
+		return nil, nil
+	}
 }
 
 // passes returns when the everyday work of a line passed in these sessions.

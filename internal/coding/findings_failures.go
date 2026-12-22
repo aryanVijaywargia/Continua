@@ -134,7 +134,7 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 		more := sessions*places >= moreCommon*usual[command]*failedSessions &&
 			sessions*others >= moreCommon*elsewhere[command]*failedSessions
 		if more && sessions > bestSessions {
-			if g.wasRefused(worked[command]) {
+			if slices.ContainsFunc(worked[command], func(r *run) bool { return g.project.mayBeRefused(r.text) }) {
 				g.leftOut[key] = true
 				continue
 			}

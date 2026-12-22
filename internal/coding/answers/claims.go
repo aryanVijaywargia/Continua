@@ -189,7 +189,11 @@ func largeResults(group *Claim) string {
 	if more := len(group.SameChange) + 1 - len(names); more > 0 {
 		rest = fmt.Sprintf(" and %d more", more)
 	}
-	return "These return large results: " + strings.Join(names, ", ") + rest + ". Do not read all of one. Search it, or read the lines that you need."
+	how := less(group.habit.Name)
+	if slices.ContainsFunc(others, func(c Claim) bool { return isTool(c.habit.Name) != isTool(group.habit.Name) }) {
+		how = "Search a file, or read the lines that you need, and ask a tool for less with its arguments."
+	}
+	return "These return large results: " + strings.Join(names, ", ") + rest + ". Do not read all of one. " + how
 }
 
 // About names in a few words what the claim is about.
@@ -330,8 +334,8 @@ func ofFinding(f *coding.Finding) Claim {
 	case coding.FindingUnmarked:
 		u := f.Unmarked
 		c.Times = u.Unmarked
-		c.Says = fmt.Sprintf("%s failed %s, and the shell reported no error for %d of them%s.",
-			command(u.Check), times(u.Failed), u.Unmarked, behindPipe(u))
+		c.Says = fmt.Sprintf("%s failed %s, and the shell reported no error for %d of them%s, in %d of the %s that ran it.",
+			command(u.Check), times(u.Failed), u.Unmarked, behindPipe(u), f.Sessions, sessions(f.OfSessions))
 		c.Next = "Run it so that a failure ends the command with an error, and read the last lines of the output before you say it passed."
 	case coding.FindingWorkedInstead:
 		w := f.WorkedInstead
@@ -418,21 +422,28 @@ func ofHabit(h *coding.Habit) Claim {
 	case coding.HabitRefused:
 		c.Says = fmt.Sprintf("%s was refused in %d of the %s that tried it, by the user, a rule or a hook.",
 			command(h.Name), h.Sessions, sessions(h.OfSessions))
+		if h.Last != "" && h.Last != h.Name {
+			c.Says += " The last one was " + command(h.Last) + "."
+		}
 		c.Next = "Ask the user before you run it. Do not look for another way to do the same."
 	case coding.HabitLargeOutput:
 		what := call(h.Name)
 		c.Says = fmt.Sprintf("%s returned about %s tokens each time, %s in %s.",
 			upperFirst(what), tokens(h.Bytes), times(h.Times), sessions(h.Sessions))
-		c.Next = "Do not read all of it. Search it, or read the lines that you need."
-		c.Change = "Do not read all that " + what + " returns. Search it, or read the lines that you need."
+		c.Next = "Do not read all of it. " + less(h.Name)
+		c.Change = "Do not read all that " + what + " returns. " + less(h.Name)
 		c.Where = InstructionFile(h.Agent)
 	case coding.HabitCompactions:
 		c.Says = fmt.Sprintf("%d of %s filled the context at least two times, so the agent had to go on from a summary.",
 			h.Sessions, sessions(h.OfSessions))
 		c.Next = "Keep large results out of the conversation, and suggest a new session for a new task."
 	case coding.HabitUnused:
-		c.Says = fmt.Sprintf("%s was there in %s over %d days, and no session used it.",
-			upperFirst(extension(h)), sessions(h.Sessions), int(h.LastSeen.Sub(h.FirstSeen).Hours()/24))
+		where := ""
+		if c.Setup {
+			where = " in all your projects"
+		}
+		c.Says = fmt.Sprintf("%s was there in %s%s over %d days, and no session used it.",
+			upperFirst(extension(h)), sessions(h.Sessions), where, int(h.LastSeen.Sub(h.FirstSeen).Hours()/24))
 		c.Next = "Ask the user whether they still need it."
 		c.Change = "Switch off " + extension(h) + ", unless you still need it."
 	case coding.HabitFailingExtension:
@@ -442,6 +453,17 @@ func ofHabit(h *coding.Habit) Claim {
 	}
 	return c
 }
+
+// less says how to get less of a large result. An agent cannot search what a tool of a server
+// returns: all of it comes at once.
+func less(name string) string {
+	if isTool(name) {
+		return "Ask for less with its arguments, such as a filter or a smaller page, or let a subagent call it."
+	}
+	return "Search it, or read the lines that you need."
+}
+
+func isTool(name string) bool { return strings.HasPrefix(name, "mcp__") }
 
 func extension(h *coding.Habit) string {
 	if h.Extension == agentlog.MCPServer {
