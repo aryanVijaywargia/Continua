@@ -274,24 +274,21 @@ func TestFindProjects_BringsNoOldPathBack(t *testing.T) {
 	assert.Equal(t, map[string]string{"web": ""}, projectsOf(t, db))
 }
 
-// A Mac finds "Shop" also as "shop", and an accent in two forms.
-func TestSpelled(t *testing.T) {
+// A Mac finds "Shop" also as "shop".
+func TestFolders_TwoNames(t *testing.T) {
 	root := realTempDir(t)
-	composed, apart := "Caf\u00e9", "Cafe\u0301"
-	writeTree(t, root, map[string]string{"Code/" + composed + "/Web/": "", "Code/notes/": ""})
-	form := func(name string) string { return strings.ToLower(strings.ReplaceAll(name, apart, composed)) }
-	list := func(folder string) ([]os.DirEntry, error) {
-		if folder == filepath.Dir(root) {
-			return nil, os.ErrPermission
-		}
-		return os.ReadDir(folder)
+	writeTree(t, root, map[string]string{"Shop/web/": "", "shop/web/": "", "notes/": ""})
+	var f folders
+	f.learnNames([]string{root + "/shop", root + "/Shop", root + "/notes", root + "/shop"}, strings.EqualFold)
+	for folder, want := range map[string]string{"shop": "Shop", "Shop": "Shop", "notes": "notes"} {
+		project, there := f.projectOf(filepath.Join(root, folder))
+		assert.True(t, there)
+		assert.Equal(t, filepath.Join(root, want), project)
 	}
-	same := func(a, b string) bool { return form(a) == form(b) }
-	want := filepath.Join(root, "Code", composed, "Web")
-	for _, folder := range []string{"Code/" + composed + "/Web", "code/" + composed + "/web", "Code/" + apart + "/WEB"} {
-		assert.Equal(t, want, spelled(filepath.Join(root, folder), list, same))
-	}
-	assert.Equal(t, root+"/Code/gone", spelled(root+"/code/gone", list, same))
+	assert.True(t, f.left(root+"/shop", repositoryID(root+"/shop")))
+	assert.True(t, sameFolder(root+"/shop", root+"/notes/../shop"))
+	assert.False(t, sameFolder(root+"/shop", root+"/notes"))
+	assert.False(t, sameFolder(root+"/gone", root+"/gone"))
 }
 
 // What the user said about a finding stays when its folder becomes a part of a project.
