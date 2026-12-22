@@ -177,5 +177,11 @@ func (u *Update) totals(session int64) error {
 	if err := u.setSaid(session, &row); err != nil {
 		return err
 	}
-	return u.q.SetTotals(u.ctx, row)
+	if err := u.setSpending(session, &row); err != nil {
+		return err
+	}
+	if err := u.q.SetTotals(u.ctx, row); err != nil {
+		return err
+	}
+	return u.setActivity(session)
 }

@@ -50,14 +50,16 @@ func codingFilter(projects *CodingProjects, agents *CodingAgents, machines *Codi
 	return filter
 }
 
-// refusesProblem answers a request that asks for the sessions with a problem where only the list of
-// sessions can pick them: without it, the numbers would be those of all sessions.
-func refusesProblem(w http.ResponseWriter, r *http.Request) bool {
-	if !r.URL.Query().Has("problem") {
-		return false
+// refusesListFilter answers a request that asks for the sessions with a problem, or of a model, where
+// only the list of sessions can pick them: without it, the numbers would be those of all sessions.
+func refusesListFilter(w http.ResponseWriter, r *http.Request) bool {
+	for _, name := range []string{"problem", "model"} {
+		if r.URL.Query().Has(name) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "Only GET /api/coding/sessions takes "+name+".")
+			return true
+		}
 	}
-	writeError(w, http.StatusBadRequest, "invalid_request", "Only GET /api/coding/sessions takes problem.")
-	return true
+	return false
 }
 
 func codingRepository(repository coding.Repository) CodingRepository {
@@ -127,7 +129,7 @@ func codingMatch(match *coding.Match) CodingMatch {
 		mapped.Step = codingStepRef(match.Step)
 	}
 	if match.Kind == agentlog.Answer && match.Role == agentlog.Output {
-		mapped.In = Answer
+		mapped.In = CodingMatchInAnswer
 	}
 	return mapped
 }

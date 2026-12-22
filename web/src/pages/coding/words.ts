@@ -10,6 +10,7 @@ import type {
   CodingFinding,
   CodingFindingKind,
   CodingMatch,
+  CodingOverview,
   CodingProblemCount,
   CodingProblemKind,
   CodingProof,
@@ -369,6 +370,28 @@ export function modelName(model: string | undefined): string {
 export const NO_COST = 'no known price';
 
 /** A cost from list prices. Without a known price it says so, and never 0. */
+/** What tokens were for: the name of a part, and why it costs something. */
+export const PURPOSE_WORDS: Record<
+  CodingOverview['spent']['by_purpose'][number]['purpose'],
+  { name: string; why: string }
+> = {
+  history: {
+    name: 'Reading the conversation again',
+    why: 'Each answer reads all that was said before. The longer a session gets, the more each answer costs.',
+  },
+  setup: {
+    name: 'The start of each session',
+    why: 'What is there beside your prompt, such as instructions, skills and the lists of tools.',
+  },
+  lost_cache: {
+    name: 'Paying again for old text',
+    why: 'The cache can lose a conversation, for example in a long pause. Then it costs as much as new text.',
+  },
+  new_text: { name: 'New text', why: 'Your prompts, files and results, read for the first time.' },
+  output: { name: 'What the agents wrote', why: 'Answers, code and tool calls.' },
+  subagents: { name: 'Subagents', why: 'All that the helpers of your agents read and wrote.' },
+};
+
 export function costText(cost: CodingCost | null | undefined): string {
   if (!cost) return NO_COST;
   const { partial, usd } = cost;

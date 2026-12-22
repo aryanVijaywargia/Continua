@@ -346,6 +346,7 @@ func TestOwner_RandomCopies(t *testing.T) {
 		require.NoError(t, whole.file.ReadDB().QueryRow("SELECT sum(request_count) FROM sessions").Scan(&counted))
 		require.NoError(t, whole.file.ReadDB().QueryRow("SELECT count(DISTINCT record_id) FROM requests").Scan(&messages))
 		require.Equal(t, messages, counted, "each prompt counts once, seed %d", seed)
+		assertActivity(t, parts)
 	}
 }
 

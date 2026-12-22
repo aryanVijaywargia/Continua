@@ -39,6 +39,17 @@ func TestCodingAnswers(t *testing.T) {
 		{Kind: CodingFactKindEndedFailing, Sessions: 3, Times: 3}, {Kind: CodingFactKindUnmarkedFailures, Sessions: 3, Times: 3},
 	}, overview.Wrong.Kinds)
 	assert.Equal(t, total.Tokens, overview.Spent.Tokens)
+	require.Len(t, overview.Spent.ByPurpose, 6)
+	for _, part := range overview.Spent.ByPurpose {
+		require.NotNil(t, part.Spent.Usd)
+		if part.Purpose == CodingPurposePartPurposeOutput {
+			assert.EqualValues(t, 21, part.Spent.Tokens)
+			assert.InDelta(t, total.EstimatedCost.Usd, *part.Spent.Usd, 1e-9)
+		} else {
+			assert.Zero(t, part.Spent.Tokens, part.Purpose)
+		}
+	}
+	assert.Zero(t, overview.Spent.LongConversations.Tokens)
 	assert.Nil(t, overview.Previous)
 	assert.Len(t, overview.Weeks, 4)
 	assert.Empty(t, overview.NotCovered)

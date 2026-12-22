@@ -105,55 +105,6 @@ func (q *Queries) ListFailedExtensionCalls(ctx context.Context) ([]ListFailedExt
 	return items, nil
 }
 
-const listFirstModelUses = `-- name: ListFirstModelUses :many
-SELECT sources.session, steps.name, CAST(min(steps.started_at) AS INTEGER) AS first_at
-FROM steps
-JOIN messages ON messages.id = steps.message
-JOIN sources ON sources.id = steps.source
-WHERE messages.counted_in IS NULL AND steps.kind = 'LLM' AND sources.session IN (/*SLICE:sessions*/?)
-GROUP BY sources.session, steps.name
-`
-
-type ListFirstModelUsesRow struct {
-	Session int64
-	Name    string
-	FirstAt int64
-}
-
-// When each of these sessions first got an answer of each model.
-func (q *Queries) ListFirstModelUses(ctx context.Context, sessions []int64) ([]ListFirstModelUsesRow, error) {
-	query := listFirstModelUses
-	var queryParams []interface{}
-	if len(sessions) > 0 {
-		for _, v := range sessions {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
-	}
-	rows, err := q.query(ctx, nil, query, queryParams...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListFirstModelUsesRow{}
-	for rows.Next() {
-		var i ListFirstModelUsesRow
-		if err := rows.Scan(&i.Session, &i.Name, &i.FirstAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listLargeOutputs = `-- name: ListLargeOutputs :many
 SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.request, steps.name, steps.started_at,
        texts.original_bytes, commands.command, commands.normalized, title.text AS title
@@ -787,12 +738,28 @@ SELECT sources.session,
        CAST(sum(steps.output_tokens) AS INTEGER) AS output_tokens,
        CAST(coalesce(sum(steps.cost_nanos), 0) AS INTEGER) AS cost_nanos,
        CAST(coalesce(sum(steps.cost_nanos IS NULL AND steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens
-           + steps.output_tokens > 0), 0) AS INTEGER) AS unpriced_answers
+           + steps.output_tokens > 0), 0) AS INTEGER) AS unpriced_answers,
+       -- What the tokens of the main agent were for, and all of the subagents.
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.setup_tokens END), 0) AS INTEGER) AS setup_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.history_tokens END), 0) AS INTEGER) AS history_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.lost_tokens END), 0) AS INTEGER) AS lost_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.setup_nanos END), 0) AS INTEGER) AS setup_nanos,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.history_nanos END), 0) AS INTEGER) AS history_nanos,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.lost_nanos END), 0) AS INTEGER) AS lost_nanos,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' THEN steps.output_nanos END), 0) AS INTEGER) AS output_nanos,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id <> '' THEN steps.output_tokens END), 0) AS INTEGER) AS subagent_output_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id <> ''
+           THEN steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens + steps.output_tokens END), 0) AS INTEGER) AS subagent_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id <> '' THEN steps.cost_nanos END), 0) AS INTEGER) AS subagent_nanos,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' AND steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens > CAST(?4 AS INTEGER)
+           THEN steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens + steps.output_tokens END), 0) AS INTEGER) AS long_tokens,
+       CAST(coalesce(sum(CASE WHEN sources.subagent_id = '' AND steps.input_tokens + steps.cache_write_tokens + steps.cache_read_tokens > CAST(?4 AS INTEGER)
+           THEN steps.cost_nanos END), 0) AS INTEGER) AS long_nanos
 FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
 WHERE messages.counted_in IS NULL
-  AND steps.started_at >= CAST(?4 AS INTEGER) AND steps.started_at < CAST(?5 AS INTEGER)
+  AND steps.started_at >= CAST(?5 AS INTEGER) AND steps.started_at < CAST(?6 AS INTEGER)
   -- The list comes last: sqlc gives the parameters after one wrong numbers.
   AND sources.session IN (/*SLICE:sessions*/?)
 GROUP BY sources.session, steps.started_at / 60000000, in_period, model
@@ -800,26 +767,39 @@ ORDER BY sources.session, started_at
 `
 
 type SumActivityParams struct {
-	PeriodFrom int64
-	PeriodTo   int64
-	LongestUs  int64
-	Since      int64
-	Before     int64
-	Sessions   []int64
+	PeriodFrom  int64
+	PeriodTo    int64
+	LongestUs   int64
+	LongContext int64
+	Since       int64
+	Before      int64
+	Sessions    []int64
 }
 
 type SumActivityRow struct {
-	Session          int64
-	InPeriod         int64
-	Model            string
-	StartedAt        int64
-	EndedAt          int64
-	InputTokens      int64
-	CacheWriteTokens int64
-	CacheReadTokens  int64
-	OutputTokens     int64
-	CostNanos        int64
-	UnpricedAnswers  int64
+	Session              int64
+	InPeriod             int64
+	Model                string
+	StartedAt            int64
+	EndedAt              int64
+	InputTokens          int64
+	CacheWriteTokens     int64
+	CacheReadTokens      int64
+	OutputTokens         int64
+	CostNanos            int64
+	UnpricedAnswers      int64
+	SetupTokens          int64
+	HistoryTokens        int64
+	LostTokens           int64
+	SetupNanos           int64
+	HistoryNanos         int64
+	LostNanos            int64
+	OutputNanos          int64
+	SubagentOutputTokens int64
+	SubagentTokens       int64
+	SubagentNanos        int64
+	LongTokens           int64
+	LongNanos            int64
 }
 
 // What each of these sessions and its subagents did in each minute, by the model. The model is ” for what is
@@ -832,6 +812,7 @@ func (q *Queries) SumActivity(ctx context.Context, arg SumActivityParams) ([]Sum
 	queryParams = append(queryParams, arg.PeriodFrom)
 	queryParams = append(queryParams, arg.PeriodTo)
 	queryParams = append(queryParams, arg.LongestUs)
+	queryParams = append(queryParams, arg.LongContext)
 	queryParams = append(queryParams, arg.Since)
 	queryParams = append(queryParams, arg.Before)
 	if len(arg.Sessions) > 0 {
@@ -862,6 +843,18 @@ func (q *Queries) SumActivity(ctx context.Context, arg SumActivityParams) ([]Sum
 			&i.OutputTokens,
 			&i.CostNanos,
 			&i.UnpricedAnswers,
+			&i.SetupTokens,
+			&i.HistoryTokens,
+			&i.LostTokens,
+			&i.SetupNanos,
+			&i.HistoryNanos,
+			&i.LostNanos,
+			&i.OutputNanos,
+			&i.SubagentOutputTokens,
+			&i.SubagentTokens,
+			&i.SubagentNanos,
+			&i.LongTokens,
+			&i.LongNanos,
 		); err != nil {
 			return nil, err
 		}

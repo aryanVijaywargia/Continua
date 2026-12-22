@@ -16,7 +16,7 @@ const (
 
 // GetCodingOverview handles GET /api/coding/overview.
 func (s *Server) GetCodingOverview(w http.ResponseWriter, r *http.Request, params GetCodingOverviewParams) {
-	if refusesProblem(w, r) {
+	if refusesListFilter(w, r) {
 		return
 	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
@@ -42,7 +42,7 @@ func (s *Server) GetCodingOverview(w http.ResponseWriter, r *http.Request, param
 //
 //nolint:gocritic // hugeParam: ServerInterface takes the parameters by value.
 func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params ListCodingClaimsParams) {
-	if refusesProblem(w, r) {
+	if refusesListFilter(w, r) {
 		return
 	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
@@ -103,9 +103,7 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 		Weeks: mapAll(overview.Weeks, func(week *answers.Week) CodingWeek {
 			return CodingWeek{
 				From: week.From, To: week.To, Sessions: week.Sessions, WithProblems: week.WithProblems,
-				NewModels: mapAll(week.NewModels, func(use *answers.ModelUse) CodingModelUse {
-					return CodingModelUse{Model: use.Model, FirstSeenAt: use.FirstAt}
-				}),
+				NewModels: mapAll(week.NewModels, codingModelUse),
 			}
 		}),
 		NotCovered: append([]string{}, overview.NotCovered...), ReadUpTo: present(overview.ReadUpTo),
@@ -115,6 +113,18 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 		return CodingProblemCount{Kind: CodingFactKind(problem.Kind), Sessions: problem.Sessions, Times: problem.Times}
 	})
 	mapped.Spent.Tokens, mapped.Spent.SessionsWithoutTokens = codingTokens(overview.Total.Tokens), overview.WithoutTokens
+	spentOn := func(spent coding.SpentOn) CodingSpentOn {
+		part := CodingSpentOn{Tokens: spent.Tokens}
+		if spent.Nanos != 0 || spent.Tokens == 0 && overview.Total.Spent.Nanos != 0 {
+			usd := float64(spent.Nanos) / 1e9
+			part.Usd = &usd
+		}
+		return part
+	}
+	mapped.Spent.ByPurpose = mapAll(answers.Purposes(&overview.For), func(purpose *answers.Purpose) CodingPurposePart {
+		return CodingPurposePart{Purpose: CodingPurposePartPurpose(purpose.Name), Spent: spentOn(purpose.SpentOn)}
+	})
+	mapped.Spent.LongConversations = spentOn(overview.For.Long)
 	if overview.Previous != nil {
 		past := overview.Previous
 		previous := codingTotals(&past.Totals)
