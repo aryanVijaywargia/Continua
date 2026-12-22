@@ -63,27 +63,29 @@ func (g *group) repeated() []Finding {
 // another session still counts for: a draft must not tell the agent to run it.
 func (g *group) workLanes() [][]*run {
 	lanes := make([][]*run, 0, len(g.lanes))
+	var work []*run
+	end := func() {
+		lanes = append(lanes, g.project.withoutWaysAround(work)...)
+		work = nil
+	}
 	for _, lane := range g.lanes {
-		var work []*run
 		for _, r := range lane {
 			if r.afterBlock {
-				lanes = append(lanes, work)
-				work = nil
+				end()
 				continue
 			}
 			if r.readsOnly || r.normalized == "" || r.mark == agentlog.Failed && r.tool == "" {
 				continue
 			}
-			if g.project.endsWork(r) {
-				lanes = append(lanes, work)
-				work = nil
+			if g.project.staysRefused(r.text) {
+				end()
 				continue
 			}
 			if len(work) == 0 || work[len(work)-1].normalized != r.normalized {
 				work = append(work, r)
 			}
 		}
-		lanes = append(lanes, work)
+		end()
 	}
 	return lanes
 }

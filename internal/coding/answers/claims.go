@@ -176,9 +176,9 @@ func Grouped(claims []Claim) []Claim {
 func largeResults(group *Claim) string {
 	const most = 8 // An agent reads the instruction in each session.
 	others := group.SameChange[:min(most-1, len(group.SameChange))]
-	names := append(make([]string, 0, most), command(group.habit.Name))
+	names := append(make([]string, 0, most), call(group.habit.Name))
 	for i := range others {
-		names = append(names, command(others[i].habit.Name))
+		names = append(names, call(others[i].habit.Name))
 	}
 	rest := ""
 	if more := len(group.SameChange) + 1 - len(names); more > 0 {

@@ -61,7 +61,7 @@ type pass struct {
 // around it, and of a line that failed only a check says that it ran.
 func (p passes) add(r *run, line *shell.Line) {
 	failed := r.mark == agentlog.Failed
-	if r.nearBlock || r.blocked() || r.mark != agentlog.OK && !failed || shell.NamesHooks(r.text) {
+	if r.nearBlock || r.blocked() || r.mark != agentlog.OK && !failed {
 		return
 	}
 	id := r.session.row.ID
@@ -190,10 +190,33 @@ func (p *project) passes() passes {
 	return p.passed
 }
 
-// endsWork reports whether a draft must not have this run: its work was refused, or it can switch
-// off the hooks that refused something.
-func (p *project) endsWork(r *run) bool {
-	return p.staysRefused(r.text) || len(p.refused) > 0 && shell.NamesHooks(r.text)
+// withoutWaysAround cuts a lane where a command beside everyday work that a hook refused before does
+// anything else: it can switch off the hook. The other parts stay as they are.
+func (p *project) withoutWaysAround(lane []*run) [][]*run {
+	free := func(r *run) bool { return p.wasRefused(r.text) }
+	if !slices.ContainsFunc(lane, free) {
+		return [][]*run{lane}
+	}
+	var lanes [][]*run
+	var others []*run
+	for len(lane) > 0 {
+		end := slices.IndexFunc(lane, func(r *run) bool { return !shell.Parse(r.text).IsHarmless() })
+		if end < 0 {
+			end = len(lane)
+		}
+		if part := lane[:end]; slices.ContainsFunc(part, free) {
+			lanes = append(lanes, others, part)
+			others = nil
+		} else {
+			others = append(others, part...)
+		}
+		if end < len(lane) {
+			others = append(others, lane[end])
+			end++
+		}
+		lane = lane[end:]
+	}
+	return append(lanes, others)
 }
 
 // WasRefused reports whether a command of the line was refused in any session of the project, also

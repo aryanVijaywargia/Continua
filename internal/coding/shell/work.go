@@ -12,9 +12,12 @@ type works struct {
 	all []work
 	// reads is true when the line changes nothing.
 	reads bool
-	// everyday has the kind of everyday work and the exact one for each of Line.Commands, once it
-	// was asked.
-	everyday [][2]string
+	// everyday has a job for each of Line.Commands, or is nil when the line does other work too.
+	// It is what jobs returns, once it was asked.
+	everyday []job
+	asked    bool
+	// said is what refusedWords returns, once it was asked.
+	said *said
 }
 
 type work struct {

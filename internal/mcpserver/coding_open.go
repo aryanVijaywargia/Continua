@@ -103,6 +103,8 @@ type claimAnswer struct {
 	// Elsewhere is how many cases of this page are in other projects.
 	Elsewhere int `json:"in_other_projects,omitempty"`
 	offset    int
+	// sameIDs is SameIDs for the case that same_change gets shorter.
+	sameIDs []string
 }
 
 // maxSameIDs bounds the list of ids, which nothing shortens.
@@ -121,6 +123,7 @@ type caseSeen struct {
 
 func (a *claimAnswer) shorten() bool {
 	if len(a.Claim.SameChange) > 1 { // The cases are what the call asked for.
+		a.SameIDs = a.sameIDs
 		return drop(&a.Claim.SameChange)
 	}
 	if len(a.Cases) == 0 {
@@ -155,9 +158,12 @@ func (q *question) openClaim(ctx context.Context, in *opening) (answer, error) {
 	}
 	result := &claimAnswer{opened: q.open(in.ID, ""), Claim: q.claim(c), Cases: []caseSeen{}, Total: total, offset: in.Offset}
 	result.Claim.Change, result.Claim.Where = c.Change, c.Where
-	if in.full() && len(c.SameChange) > maxSameChange {
+	if in.full() {
 		for i := range c.SameChange[:min(maxSameIDs, len(c.SameChange))] {
-			result.SameIDs = append(result.SameIDs, c.SameChange[i].ID)
+			result.sameIDs = append(result.sameIDs, c.SameChange[i].ID)
+		}
+		if len(c.SameChange) > maxSameChange {
+			result.SameIDs = result.sameIDs
 		}
 	}
 	if c.FindingID != "" {

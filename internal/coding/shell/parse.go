@@ -63,9 +63,6 @@ type Command struct {
 	inline string
 	// open is true when another command adds arguments to it, as `xargs` does.
 	open bool
-	// plain is true when the command is called by its own name, which is not quoted, and with words
-	// that the line says.
-	plain bool
 }
 
 // condition is that the commands from first up to last, without last itself, have failed, or
@@ -86,9 +83,7 @@ type Line struct {
 	inner []Command
 	// works is what SharesWork compares, or nil before the first time.
 	works *works
-	// unclear is true when nothing says for certain what a command of the line does: something
-	// before it can change that, such as a variable, or the line names hooks.
-	unclear bool
+	text  string
 }
 
 // Parse reads a line.
@@ -97,14 +92,13 @@ func Parse(line string) *Line {
 	if len(line) <= maxLine {
 		p.script(line, place{decides: true}, false)
 	}
-	return &Line{Commands: p.commands, inner: p.inner, unclear: p.setsUp || hookWord.MatchString(line)}
+	return &Line{Commands: p.commands, inner: p.inner, text: line}
 }
 
 type parser struct {
 	printer   *syntax.Printer
 	commands  []Command
 	inner     []Command
-	setsUp    bool
 	pipelines int
 	depth     int
 	// last is the pipeline whose result $? has, and codes the commands whose result is in a
@@ -166,7 +160,6 @@ func (p *parser) script(text string, at place, pipefail bool) {
 	if err != nil {
 		return
 	}
-	p.setsUp = p.setsUp || setsUp(file)
 	p.statements(file.Stmts, at, &options{pipefail: pipefail})
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch node := node.(type) {
@@ -470,17 +463,10 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 		p.assign(call.Assigns)
 	}
 	words := make([]string, 0, len(call.Args))
-	static := true
 	for _, word := range call.Args {
 		words = append(words, p.word(word))
-		static = static && isStatic(word.Parts, false)
 	}
-	first := len(p.commands)
 	p.run(words, at, set)
-	if static && len(p.commands) == first+1 && p.commands[first].Program == words[0] {
-		p.commands[first].plain = isBare(call.Args[0]) && (p.commands[first].Subcommand == "" || isBare(call.Args[1]))
-	}
-	p.setsUp = p.setsUp || len(words) > 0 && slices.Contains(setters, words[0]) && !activates(words)
 }
 
 // run reads a program and its arguments.
@@ -529,7 +515,6 @@ func (p *parser) nested(script string, pipefail bool, at place) {
 	p.script(script, place{decides: at.decides, after: at.after, repeats: at.repeats}, pipefail)
 	for i := first; i < len(p.commands); i++ {
 		command := &p.commands[i]
-		command.plain = false
 		command.background = command.background || at.background
 		if command.writesTo == "" {
 			command.writesTo = at.writesTo

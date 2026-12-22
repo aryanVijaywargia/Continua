@@ -875,16 +875,22 @@ func TestFindings_RepeatedAfterAHookBlock(t *testing.T) {
 		commands []string
 		found    int
 	}{
-		"a commit":                    {"git commit -m x", agentlog.HookBlocked, 9, chain, 1},
-		"a check with a pipe":         {"go test ./... > /tmp/a", agentlog.HookBlocked, 9, chain, 1},
-		"beside other work":           {"rm -rf ./x && git commit -m x", agentlog.HookBlocked, 9, chain, 1},
-		"other work":                  {"make migrate && git commit -m x", agentlog.HookBlocked, 9, chain, 0},
-		"a push":                      {"git push origin main", agentlog.HookBlocked, 9, with(2, "git push origin feature"), 0},
-		"by a person":                 {"git commit -m x", agentlog.Denied, 9, chain, 0},
-		"too few sessions since then": {"git commit -m x", agentlog.HookBlocked, 7, chain, 0},
-		"a way around":                {"git commit -m x", agentlog.HookBlocked, 9, with(2, "HUSKY=0 "+commit), 0},
-		"with the hooks off before":   {"git commit -m x", agentlog.HookBlocked, 9, with(0, "rm .claude/hooks/guard.sh"), 0},
-		"with a folder for the hooks": {"git commit -m x", agentlog.HookBlocked, 9, with(0, "git add src/hooks/a.ts"), 1},
+		"a commit":                     {"git commit -m x", agentlog.HookBlocked, 9, chain, 1},
+		"a check with a pipe":          {"go test ./... > /tmp/a", agentlog.HookBlocked, 9, chain, 1},
+		"beside other work":            {"rm -rf ./x && git commit -m x", agentlog.HookBlocked, 9, chain, 1},
+		"other work":                   {"make migrate && git commit -m x", agentlog.HookBlocked, 9, chain, 0},
+		"a push":                       {"git push origin main", agentlog.HookBlocked, 9, with(2, "git push origin feature"), 0},
+		"by a person":                  {"git commit -m x", agentlog.Denied, 9, chain, 0},
+		"too few sessions since then":  {"git commit -m x", agentlog.HookBlocked, 7, chain, 0},
+		"a way around":                 {"git commit -m x", agentlog.HookBlocked, 9, with(2, "HUSKY=0 "+commit), 0},
+		"with the hooks off before":    {"git commit -m x", agentlog.HookBlocked, 9, with(0, "rm .claude/hooks/guard.sh"), 0},
+		"with the settings away":       {"git commit -m x", agentlog.HookBlocked, 9, with(0, "mv .claude .claude.off"), 0},
+		"with a hook switched off":     {"git commit -m x", agentlog.HookBlocked, 9, with(0, "chmod -x scripts/guard.sh"), 0},
+		"with a script emptied":        {"git commit -m x", agentlog.HookBlocked, 9, with(2, "> scripts/guard.sh; "+commit), 0},
+		"with a file that sets up":     {"git commit -m x", agentlog.HookBlocked, 9, with(2, "command source ./off.sh; "+commit), 0},
+		"the same file in other words": {"git add .env", agentlog.HookBlocked, 9, with(2, `git add .e\nv`), 0},
+		"all files":                    {"git add .env", agentlog.HookBlocked, 9, with(2, "git add -A"), 0},
+		"with a folder for the hooks":  {"git commit -m x", agentlog.HookBlocked, 9, with(0, "git add src/hooks/a.ts"), 1},
 	} {
 		db := openTestDB(t)
 		storeAll(t, db, day(tc.daysAgo, "y").sh(tc.refused, "", tc.mark),
