@@ -440,3 +440,24 @@ func TestCoding_NoRepeatedWork(t *testing.T) {
 	assert.Empty(t, answer["suggestions"])
 	assert.Contains(t, answer["next"], "Nothing that is still open")
 }
+
+// A question without an answer needs few searches: one has several words, and says when it is enough.
+func TestCoding_SearchForAnyWord(t *testing.T) {
+	path := pastFile(t, pastSession("a", shop, 5, "The horn is silent"), pastSession("b", shop, 4, "The horn again"))
+	c := newCodingClient(t, path, shop)
+	answer := c.ask(t, "coding_search", map[string]any{"query": "horn phone"})
+	assert.Empty(t, answer["sessions"])
+	assert.Equal(t, map[string]any{"horn": 2.0, "phone": 0.0}, answer["sessions_with_word"])
+	assert.Contains(t, answer["next"], `match "any"`)
+
+	answer = c.ask(t, "coding_search", map[string]any{"query": "horn silent phone", "match": "any"})
+	found := list(answer, "sessions")
+	require.Len(t, found, 2)
+	assert.Equal(t, "session_a", found[0]["id"], "it has the rarest word")
+	assert.Equal(t, map[string]any{"horn": 2.0, "silent": 1.0, "phone": 0.0}, answer["sessions_with_word"])
+
+	answer = c.ask(t, "coding_search", map[string]any{"query": "phone contact call", "match": "any"})
+	assert.Empty(t, answer["sessions"])
+	assert.Contains(t, answer["next"], "do not go on with other words")
+	assert.NotContains(t, c.ask(t, "coding_search", map[string]any{"query": "horn"}), "sessions_with_word")
+}

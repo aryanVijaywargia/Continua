@@ -859,6 +859,9 @@ func extensions(ctx context.Context, q *question, args json.RawMessage) (answer,
 type searchAnswer struct {
 	Sessions []foundSession `json:"sessions"`
 	Total    int            `json:"total"`
+	// WithWord says for each word how many sessions have it, when one search for several words could
+	// save the next ones.
+	WithWord map[string]int `json:"sessions_with_word,omitempty"`
 	Next     string         `json:"next"`
 	More     bool           `json:"more,omitempty"`
 	Trust    string         `json:"content_trust"`
@@ -897,13 +900,16 @@ const (
 
 func search(ctx context.Context, q *question, args json.RawMessage) (answer, error) {
 	var in struct {
-		Query, Agent string
-		Days         *int
+		Query, Agent, Match string
+		Days                *int
 	}
 	if err := decodeCoding(args, &in); err != nil {
 		return nil, err
 	}
 	if err := oneOf("agent", &in.Agent, "", string(agentlog.ClaudeCode), string(agentlog.Codex)); err != nil {
+		return nil, err
+	}
+	if err := oneOf("match", &in.Match, "all", "any"); err != nil {
 		return nil, err
 	}
 	filter := &coding.Filter{Projects: []string{q.project.ID}}
@@ -925,25 +931,42 @@ func search(ctx context.Context, q *question, args json.RawMessage) (answer, err
 	if len(words) == 0 || len(words) > coding.MaxWords || len(in.Query) > 200 {
 		return nil, fmt.Errorf("%w: query needs one to %d words", tools.ErrInvalidArguments, coding.MaxWords)
 	}
-	found, total, err := q.db.SearchWords(ctx, filter, words, maxFoundSessions, maxFoundMatches)
+	anyWord := in.Match == "any"
+	page, err := q.db.SearchWords(ctx, &coding.WordQuery{
+		Filter: filter, Words: words, Any: anyWord, Limit: maxFoundSessions, Matches: maxFoundMatches,
+	})
 	if err != nil {
 		return nil, err
 	}
-	result := &searchAnswer{Sessions: []foundSession{}, Total: total, More: total > len(found), Trust: trust}
-	for i := range found {
-		s := &found[i].Session
+	result := &searchAnswer{Sessions: []foundSession{}, Total: page.Total, More: page.Total > len(page.Sessions), Trust: trust}
+	for i := range page.Sessions {
+		found := &page.Sessions[i]
+		s := &found.Session
 		session := foundSession{
 			ID: "session_" + s.ID, Title: cut(s.Title, 120), Agent: string(s.Agent), Date: date(s.LastActivity),
-			Places: found[i].Total, Matches: []foundMatch{},
+			Places: found.Total, Matches: []foundMatch{},
 		}
-		for j := range found[i].Best {
-			session.Matches = append(session.Matches, matchOf(&found[i].Best[j]))
+		for j := range found.Best {
+			session.Matches = append(session.Matches, matchOf(&found.Best[j]))
 		}
 		result.Sessions = append(result.Sessions, session)
 	}
-	result.Next = "Open a session or a step with coding_open."
-	if total == 0 {
-		result.Next = "Try fewer or other words. A text that is hidden, or older than the user keeps it, is not found."
+	if len(words) > 1 && (page.Total == 0 || anyWord) {
+		result.WithWord = make(map[string]int, len(words))
+		for i, word := range words {
+			result.WithWord[word] = page.Each[i]
+		}
+	}
+	const notFound = " Text that is hidden, or older than the user keeps it, is not found."
+	switch {
+	case page.Total > 0 && anyWord:
+		result.Next = "The rarest words come first. Open a session or a step with coding_open. If no place answers the question, say that the past sessions do not show it."
+	case page.Total > 0:
+		result.Next = "Open a session or a step with coding_open."
+	case anyWord:
+		result.Next = "No past session has one of these words. Say that the past sessions do not show it, and do not go on with other words." + notFound
+	default:
+		result.Next = `No past session has all of this. Search one more time with match "any" and up to six words for the same thing. If that does not answer the question, say that the past sessions do not show it.` + notFound
 	}
 	return result, nil
 }

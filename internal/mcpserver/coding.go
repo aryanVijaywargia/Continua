@@ -85,8 +85,9 @@ var codingTools = []codingTool{
 	},
 	{
 		name: "coding_search", limit: 5120, run: search,
-		description: "Finds past sessions of this project by words in their prompts, answers, commands and outputs. Each session has all the words, in any order.",
+		description: "Finds past sessions of this project by words in their prompts, answers, commands and outputs. Each session has all the words, in any order. To look for one thing under several names, put them in one search with match any.",
 		schema: `{"query":{"type":"string","description":"One to six words, such as an error or a file name"},
+			"match":{"enum":["all","any"],"default":"all"},
 			"days":{"type":"integer","minimum":1,"maximum":365,"description":"Only the last days"},
 			"agent":{"enum":["claude_code","codex"]}},"required":["query"]`,
 	},
