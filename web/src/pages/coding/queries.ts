@@ -11,6 +11,8 @@ import type {
   CodingAgentId,
   CodingApi,
   CodingDecisionRequest,
+  CodingDraftKind,
+  CodingReview,
   CodingSessionsQuery,
 } from '../../api/coding';
 import { useCodingApi } from './CodingApiContext';
@@ -112,6 +114,16 @@ export function useCodingFinding(id: string) {
   });
 }
 
+/** The draft is written once, so that it does not change under the hands of the user. */
+export function useCodingDraft(findingId: string, kind: CodingDraftKind) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'draft', findingId, kind],
+    queryFn: () => api.getDraft(findingId, kind),
+    staleTime: Infinity,
+  });
+}
+
 export function useCodingExtensions(query: { agent?: CodingAgentId; repository?: string }) {
   const api = useCodingApi();
   return useQuery({
@@ -182,3 +194,6 @@ export const useDeleteCodingSession = () =>
 
 export const useDecideCodingFinding = (id: string) =>
   useCodingMutation((api, body: CodingDecisionRequest) => api.decideFinding(id, body));
+
+export const useReviewCodingFinding = (id: string) =>
+  useCodingMutation((api, body: CodingReview) => api.reviewFinding(id, body));

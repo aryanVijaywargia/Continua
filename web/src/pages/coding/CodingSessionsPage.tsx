@@ -4,11 +4,12 @@ import type { CodingFinding, CodingStatus } from '../../api/coding';
 import { Btn, SearchInput } from '../../components/DebuggerKit';
 import { LoadErrorState } from '../../components/ui/PageState';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { FailedRuns, FilterSelect } from './parts';
+import { FindingPicture } from './findings/FindingPicture';
+import { FilterSelect } from './parts';
 import { useCodingFindings, useCodingSessions } from './queries';
 import { SessionsTable } from './SessionsTable';
 import { readSessionsSearch, SORT_NAMES } from './sessionsSearch';
-import { AGENT_NAMES, FACT_FILTERS, findingPath, plural } from './words';
+import { AGENT_NAMES, FACT_FILTERS, FINDING_KINDS, findingPath, plural } from './words';
 
 const MAX_SEARCH = 200;
 const SEARCH_DELAY_MS = 200;
@@ -207,10 +208,11 @@ function SessionSearch({ onChange, value }: { onChange: (value: string) => void;
   );
 }
 
-/** The open findings above the list. Without one, there is nothing here. */
+/** The open findings that ask for something, above the list. Without one, there is nothing here. */
 function FoundInSessions() {
-  const open = (useCodingFindings().data?.findings ?? []).filter(
-    (finding) => finding.decision.state === 'open'
+  const findings = useCodingFindings().data?.findings ?? [];
+  const open = FINDING_KINDS.filter(({ kind }) => kind !== 'not_seen_again').flatMap(({ kind }) =>
+    findings.filter((finding) => finding.kind === kind && finding.decision.state === 'open')
   );
   if (open.length === 0) return null;
   return (
@@ -237,20 +239,47 @@ function FoundInSessions() {
   );
 }
 
+function FindingSentence({ finding }: { finding: CodingFinding }) {
+  const { repeated, repository, unmarked_failures, worked_instead } = finding;
+  const command = (text: string) => (
+    <span className="font-mono text-[13px] font-medium">{text}</span>
+  );
+  return (
+    <span className="min-w-0 text-[14px] leading-5 text-fg">
+      {unmarked_failures ? (
+        <>
+          {command(unmarked_failures.check)} failed {plural(unmarked_failures.failed, 'time')} in{' '}
+          {repository.name}.{' '}
+          <span className="text-err">
+            {plural(unmarked_failures.unmarked, 'time')} the log has no error mark.
+          </span>
+        </>
+      ) : worked_instead ? (
+        <>
+          {command(worked_instead.failed_command)} failed in{' '}
+          {plural(worked_instead.failed_sessions, 'session')} of {repository.name}. In{' '}
+          {worked_instead.worked_sessions}, another command worked soon after it.
+        </>
+      ) : repeated ? (
+        <>
+          The same {repeated.commands ? 'commands' : 'request'} in{' '}
+          {plural(finding.session_count, 'session')} of {repository.name}.
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 function FindingRow({ finding }: { finding: CodingFinding }) {
   return (
     <Link
       to={findingPath(finding.id)}
       className="group grid items-center gap-x-6 gap-y-2 border-b border-line py-2.5 hover:bg-hover md:grid-cols-[minmax(0,1fr)_minmax(0,320px)_auto]"
     >
-      <span className="min-w-0 text-[14px] leading-5 text-fg">
-        <span className="font-mono text-[13px] font-medium">{finding.check}</span> failed{' '}
-        {finding.failed} times in {finding.repository.name}.{' '}
-        <span className="text-err">{finding.unmarked} times the log has no error mark.</span>
-      </span>
-      <FailedRuns count={finding} />
+      <FindingSentence finding={finding} />
+      <FindingPicture finding={finding} />
       <span className="whitespace-nowrap text-xs font-medium text-accent group-hover:underline">
-        See what to change
+        {finding.change ? 'See what to change' : 'Make a skill'}
       </span>
     </Link>
   );

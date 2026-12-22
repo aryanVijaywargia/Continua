@@ -4724,6 +4724,72 @@ paths:
           $ref: '#/components/responses/CodingNoConsent'
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/findings/{id}/review:
+    put:
+      operationId: reviewCodingFinding
+      summary: Say whether a finding is right
+      description: |
+        A kind of finding stays only when at least 70% of its reviewed findings are right. Under
+        10 reviews it is on trial.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingFindingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodingReview'
+      responses:
+        '200':
+          description: The finding after the review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingFinding'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/findings/{id}/drafts/{kind}:
+    get:
+      operationId: getCodingDraft
+      summary: Write a skill or an eval from a finding
+      description: |
+        Fills a fixed template from the finding, with the masked text. The user can change it and
+        copy it. `CodingFinding.drafts` has the kinds that a finding can give. No model writes a
+        draft, and Continua writes no file and runs no eval.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingFindingId'
+        - name: kind
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CodingDraftKind'
+      responses:
+        '200':
+          description: The draft
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingDraft'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
   /api/coding/extensions:
     get:
       operationId: listCodingExtensions
@@ -11265,40 +11331,92 @@ components:
           $ref: '#/components/schemas/CodingText'
         output:
           $ref: '#/components/schemas/CodingText'
+    CodingFindingKind:
+      type: string
+      enum:
+        - unmarked_failures
+        - worked_instead
+        - repeated
+        - not_seen_again
+      description: |
+        `unmarked_failures`: a check failed and the log has no error mark.
+        `worked_instead`: a command failed in several sessions, and the same other command then
+        worked soon after it. A blocked or denied call never counts as such a failure.
+        `repeated`: the same commands or the same request in several sessions.
+        `not_seen_again`: a command failed in several sessions and not in many later ones that
+        used it. It gives no advice.
     CodingFinding:
       type: object
       description: |
-        One problem that came back in the same repository, with the same agent and the same
-        check, and one change that can stop it.
+        Something that came back in the same repository with the same agent. The object with the
+        name of the `kind` has its numbers, and the other three are missing.
       required:
         - id
         - kind
         - trial
         - agent
         - repository
-        - check
-        - failed
-        - unmarked
-        - feeds_pipe
         - session_count
         - first_seen_at
         - last_seen_at
-        - change
+        - drafts
         - decision
       properties:
         id:
           type: string
         kind:
-          type: string
-          enum:
-            - unmarked_failures
+          $ref: '#/components/schemas/CodingFindingKind'
         trial:
           type: boolean
-          description: True while it is not proven that the change helps
+          description: True until enough findings of this kind were reviewed as right
         agent:
           $ref: '#/components/schemas/CodingAgentId'
         repository:
           $ref: '#/components/schemas/CodingRepository'
+        session_count:
+          type: integer
+          description: How many sessions have a case
+        first_seen_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        unmarked_failures:
+          $ref: '#/components/schemas/CodingUnmarkedFailures'
+        worked_instead:
+          $ref: '#/components/schemas/CodingWorkedInstead'
+        repeated:
+          $ref: '#/components/schemas/CodingRepeated'
+        not_seen_again:
+          $ref: '#/components/schemas/CodingNotSeenAgain'
+        drafts:
+          type: array
+          description: What the user can make from this finding
+          items:
+            $ref: '#/components/schemas/CodingDraftKind'
+        drafts_off:
+          type: string
+          enum:
+            - text_hidden
+            - text_deleted
+          description: Why the drafts cannot be written now
+        review:
+          $ref: '#/components/schemas/CodingReview'
+        change:
+          $ref: '#/components/schemas/CodingChange'
+        decision:
+          $ref: '#/components/schemas/CodingDecision'
+        comparison:
+          $ref: '#/components/schemas/CodingComparison'
+    CodingUnmarkedFailures:
+      type: object
+      required:
+        - check
+        - failed
+        - unmarked
+        - feeds_pipe
+      properties:
         check:
           type: string
           description: The check, as in `CodingCheck.tool`
@@ -11311,20 +11429,131 @@ components:
         feeds_pipe:
           type: integer
           description: How many of the unmarked ones write into a pipe
-        session_count:
+    CodingWorkedInstead:
+      type: object
+      required:
+        - failed_command
+        - failed_sessions
+        - worked_command
+        - worked_sessions
+        - within
+      properties:
+        failed_command:
+          type: string
+          description: Private text
+        failed_sessions:
           type: integer
-        first_seen_at:
+          description: In how many sessions it failed
+        worked_command:
           type: string
-          format: date-time
-        last_seen_at:
+          description: Private text
+        worked_sessions:
+          type: integer
+          description: In how many of them the other command worked soon after it
+        within:
+          type: integer
+          description: How many commands after the failure count as soon
+    CodingRepeated:
+      type: object
+      required:
+        - times
+      description: Has either `commands` or `request`
+      properties:
+        commands:
+          type: array
+          description: The commands in their order, or one long command. Private text.
+          items:
+            type: string
+        request:
           type: string
-          format: date-time
-        change:
-          $ref: '#/components/schemas/CodingChange'
-        decision:
-          $ref: '#/components/schemas/CodingDecision'
-        comparison:
-          $ref: '#/components/schemas/CodingComparison'
+          description: What the user typed. Private text.
+        times:
+          type: integer
+    CodingNotSeenAgain:
+      type: object
+      required:
+        - command
+        - failed
+        - sessions
+        - sessions_since
+      properties:
+        command:
+          type: string
+          description: Private text
+        failed:
+          type: integer
+          description: How many times it failed
+        sessions:
+          type: array
+          description: The newest sessions that used the command, the oldest first
+          items:
+            type: object
+            required:
+              - session_id
+              - at
+              - failed
+            properties:
+              session_id:
+                type: string
+              at:
+                type: string
+                format: date-time
+              failed:
+                type: integer
+        sessions_since:
+          type: integer
+          description: How many sessions used the command after the last failure
+    CodingReview:
+      type: object
+      required:
+        - verdict
+      properties:
+        verdict:
+          type: string
+          enum:
+            - none
+            - right
+            - wrong
+          description: '`none` takes the last review back'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Needed for `wrong`
+    CodingDraftKind:
+      type: string
+      enum:
+        - skill
+        - eval
+    CodingDraft:
+      type: object
+      required:
+        - kind
+        - folder
+        - files
+      properties:
+        kind:
+          $ref: '#/components/schemas/CodingDraftKind'
+        folder:
+          type: string
+          description: Where the files belong in the repository
+        files:
+          type: array
+          description: |
+            A skill is one `SKILL.md`. An eval is a task folder of Harbor. What the history does
+            not say has the words `FILL IN`.
+          items:
+            type: object
+            required:
+              - path
+              - text
+            properties:
+              path:
+                type: string
+                description: The path in the folder
+              text:
+                type: string
+                description: Private text
     CodingChange:
       type: object
       required:
@@ -11374,7 +11603,7 @@ components:
       type: object
       description: |
         The check before and after the user applied the change, for the same repository, agent,
-        check and detector version
+        check and detector version. Only `unmarked_failures` has it.
       required:
         - result
         - before
@@ -11445,7 +11674,6 @@ components:
       required:
         - step
         - at
-        - feeds_pipe
         - after_change
       properties:
         step:
@@ -11464,6 +11692,7 @@ components:
           description: The line of the output that shows the failure. Private text.
         feeds_pipe:
           type: boolean
+          description: Only for `unmarked_failures`
         after_change:
           type: boolean
           description: True when it ran after the user applied the change

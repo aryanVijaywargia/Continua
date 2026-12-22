@@ -3001,8 +3001,121 @@ class CodingStepText(BaseModel):
     output: CodingText
 
 
-class Kind6(Enum):
+class CodingFindingKind(Enum):
+    """
+    `unmarked_failures`: a check failed and the log has no error mark.
+    `worked_instead`: a command failed in several sessions, and the same other command then
+    worked soon after it. A blocked or denied call never counts as such a failure.
+    `repeated`: the same commands or the same request in several sessions.
+    `not_seen_again`: a command failed in several sessions and not in many later ones that
+    used it. It gives no advice.
+
+    """
+
     unmarked_failures = "unmarked_failures"
+    worked_instead = "worked_instead"
+    repeated = "repeated"
+    not_seen_again = "not_seen_again"
+
+
+class DraftsOff(Enum):
+    """
+    Why the drafts cannot be written now
+    """
+
+    text_hidden = "text_hidden"
+    text_deleted = "text_deleted"
+
+
+class CodingUnmarkedFailures(BaseModel):
+    check: str = Field(..., description="The check, as in `CodingCheck.tool`")
+    failed: int = Field(
+        ..., description="How many runs of the check failed, by their output"
+    )
+    unmarked: int = Field(
+        ..., description="How many of them have no error mark in the log"
+    )
+    feeds_pipe: int = Field(
+        ..., description="How many of the unmarked ones write into a pipe"
+    )
+
+
+class CodingWorkedInstead(BaseModel):
+    failed_command: str = Field(..., description="Private text")
+    failed_sessions: int = Field(..., description="In how many sessions it failed")
+    worked_command: str = Field(..., description="Private text")
+    worked_sessions: int = Field(
+        ..., description="In how many of them the other command worked soon after it"
+    )
+    within: int = Field(
+        ..., description="How many commands after the failure count as soon"
+    )
+
+
+class CodingRepeated(BaseModel):
+    """
+    Has either `commands` or `request`
+    """
+
+    commands: list[str] | None = Field(
+        None,
+        description="The commands in their order, or one long command. Private text.",
+    )
+    request: str | None = Field(None, description="What the user typed. Private text.")
+    times: int
+
+
+class Session1(BaseModel):
+    session_id: str
+    at: AwareDatetime
+    failed: int
+
+
+class CodingNotSeenAgain(BaseModel):
+    command: str = Field(..., description="Private text")
+    failed: int = Field(..., description="How many times it failed")
+    sessions: list[Session1] = Field(
+        ..., description="The newest sessions that used the command, the oldest first"
+    )
+    sessions_since: int = Field(
+        ..., description="How many sessions used the command after the last failure"
+    )
+
+
+class Verdict1(Enum):
+    """
+    `none` takes the last review back
+    """
+
+    none = "none"
+    right = "right"
+    wrong = "wrong"
+
+
+class CodingReview(BaseModel):
+    verdict: Verdict1 = Field(..., description="`none` takes the last review back")
+    reason: str | None = Field(
+        None, description="Needed for `wrong`", max_length=500, min_length=1
+    )
+
+
+class CodingDraftKind(Enum):
+    skill = "skill"
+    eval = "eval"
+
+
+class File(BaseModel):
+    path: str = Field(..., description="The path in the folder")
+    text: str = Field(..., description="Private text")
+
+
+class CodingDraft(BaseModel):
+    kind: CodingDraftKind
+    folder: str = Field(..., description="Where the files belong in the repository")
+    files: list[File] = Field(
+        ...,
+        description="A skill is one `SKILL.md`. An eval is a task folder of Harbor. What the history does\nnot say has the words `FILL IN`.\n",
+    )
 
 
 class CodingChange(BaseModel):
@@ -3066,13 +3179,13 @@ class CodingFindingCase(BaseModel):
     evidence: str | None = Field(
         None, description="The line of the output that shows the failure. Private text."
     )
-    feeds_pipe: bool
+    feeds_pipe: bool | None = Field(None, description="Only for `unmarked_failures`")
     after_change: bool = Field(
         ..., description="True when it ran after the user applied the change"
     )
 
 
-class Kind7(Enum):
+class Kind6(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
 
@@ -3960,7 +4073,7 @@ class CodingStepList(BaseModel):
 class CodingComparison(BaseModel):
     """
     The check before and after the user applied the change, for the same repository, agent,
-    check and detector version
+    check and detector version. Only `unmarked_failures` has it.
 
     """
 
@@ -3973,7 +4086,7 @@ class CodingComparison(BaseModel):
 
 
 class CodingExtension(BaseModel):
-    kind: Kind7
+    kind: Kind6
     name: str
     listed_sessions: int = Field(
         ..., description="In how many sessions the agent could use it"
@@ -4167,32 +4280,34 @@ class CodingSessionDetail(BaseModel):
 
 class CodingFinding(BaseModel):
     """
-    One problem that came back in the same repository, with the same agent and the same
-    check, and one change that can stop it.
+    Something that came back in the same repository with the same agent. The object with the
+    name of the `kind` has its numbers, and the other three are missing.
 
     """
 
     id: str
-    kind: Kind6
+    kind: CodingFindingKind
     trial: bool = Field(
-        ..., description="True while it is not proven that the change helps"
+        ...,
+        description="True until enough findings of this kind were reviewed as right",
     )
     agent: CodingAgentId
     repository: CodingRepository
-    check: str = Field(..., description="The check, as in `CodingCheck.tool`")
-    failed: int = Field(
-        ..., description="How many runs of the check failed, by their output"
-    )
-    unmarked: int = Field(
-        ..., description="How many of them have no error mark in the log"
-    )
-    feeds_pipe: int = Field(
-        ..., description="How many of the unmarked ones write into a pipe"
-    )
-    session_count: int
+    session_count: int = Field(..., description="How many sessions have a case")
     first_seen_at: AwareDatetime
     last_seen_at: AwareDatetime
-    change: CodingChange
+    unmarked_failures: CodingUnmarkedFailures | None = None
+    worked_instead: CodingWorkedInstead | None = None
+    repeated: CodingRepeated | None = None
+    not_seen_again: CodingNotSeenAgain | None = None
+    drafts: list[CodingDraftKind] = Field(
+        ..., description="What the user can make from this finding"
+    )
+    drafts_off: DraftsOff | None = Field(
+        None, description="Why the drafts cannot be written now"
+    )
+    review: CodingReview | None = None
+    change: CodingChange | None = None
     decision: CodingDecision
     comparison: CodingComparison | None = None
 

@@ -7,13 +7,15 @@ import type {
   CodingAgentHealth,
   CodingAgentId,
   CodingApi,
-  CodingComparison,
   CodingDecisionRequest,
+  CodingDraft,
+  CodingDraftKind,
   CodingExtension,
   CodingFacetValue,
   CodingFactKind,
   CodingFinding,
   CodingFindingDetail,
+  CodingReview,
   CodingSession,
   CodingSessionsQuery,
   CodingSessionSort,
@@ -23,25 +25,13 @@ import type {
 } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
 import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from './plans';
-import { AGENTS, buildSession, countChecks, stepRef, type BuiltSession } from './sessionBuilder';
+import { writeDraft } from './drafts';
+import { findFindings, findingId, isAfter, type Found } from './findings';
+import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
 
 const HOUR = 3_600_000;
-/** A problem is a finding when it came back this often, in at least two sessions. */
-const FINDING_CASES = 3;
-const FINDING_SESSIONS = 2;
-/** So many failed checks make a comparison of before and after worth something. */
-const COMPARISON_CHECKS = 20;
 /** The largest page that the contract allows. */
 const MAX_LIMIT = 200;
-
-export const CHANGE_TEXT =
-  'For tests, builds and lint: start the command with `set -o pipefail`, put no other command after it, and shorten the output only with `tail`.';
-
-const INSTRUCTION_FILES: Record<CodingAgentId, string> = {
-  claude_code: 'CLAUDE.md',
-  codex: 'AGENTS.md',
-  gemini_cli: 'GEMINI.md',
-};
 
 const SORT_VALUES: Record<CodingSessionSort, (session: CodingSession) => number> = {
   last_activity: (session) => Date.parse(session.last_activity_at),
@@ -58,12 +48,12 @@ const FACT_KINDS: readonly CodingFactKind[] = [
   'compacted',
 ];
 
-interface FindingGroup {
-  id: string;
-  agent: CodingAgentId;
-  check: string;
-  entries: ReadonlyArray<{ built: BuiltSession; step: CodingStep }>;
-}
+/** These findings are made of commands, which are private text. */
+const NEEDS_TEXT: ReadonlyArray<CodingFinding['kind']> = [
+  'worked_instead',
+  'repeated',
+  'not_seen_again',
+];
 
 export interface SampleApiOptions {
   now?: number;
@@ -85,6 +75,7 @@ class SampleApi implements CodingApi {
   private status: CodingStatus;
   private importStartedAt = 0;
   private readonly decisions = new Map<string, CodingFinding['decision']>();
+  private readonly reviews = new Map<string, CodingReview>();
 
   constructor({ now = Date.now(), firstVisit = false, importTickMs = 90 }: SampleApiOptions) {
     this.now = now;
@@ -195,6 +186,7 @@ class SampleApi implements CodingApi {
   async deleteData(): Promise<void> {
     const { agents } = this.status;
     this.decisions.clear();
+    this.reviews.clear();
     this.sessions = undefined;
     this.status = {
       state: 'consent_needed',
@@ -294,8 +286,8 @@ class SampleApi implements CodingApi {
 
   async listFindings() {
     this.requireConsent();
-    const findings = this.groups()
-      .map((group) => this.finding(group))
+    const findings = this.found()
+      .map(({ finding }) => finding)
       .sort(
         (a, b) =>
           Number(b.decision.state === 'open') - Number(a.decision.state === 'open') ||
@@ -308,30 +300,24 @@ class SampleApi implements CodingApi {
     id: string,
     { limit = 50 }: { limit?: number } = {}
   ): Promise<CodingFindingDetail> {
-    const group = this.group(id);
-    const { decision } = this.finding(group);
+    const { cases, finding } = this.findingWith(id);
+    const { decision } = finding;
     const hide = this.status.settings.hide_text;
-    const cases = group.entries
-      .filter(({ step }) => step.check?.unmarked)
+    const rows = [...cases]
       .sort((a, b) => b.step.started_at.localeCompare(a.step.started_at))
-      .map(({ built, step }) => ({
+      .slice(0, limit)
+      .map(({ built, evidence, step }) => ({
         step: stepRef(step),
         at: step.started_at,
-        feeds_pipe: Boolean(step.check?.feeds_pipe),
         after_change: isAfter(step, decision),
-        ...(hide
-          ? {}
-          : {
-              session_title: built.session.title,
-              command: step.title,
-              evidence: step.check?.evidence,
-            }),
+        ...(step.check ? { feeds_pipe: step.check.feeds_pipe } : {}),
+        ...(hide ? {} : { session_title: built.session.title, command: step.title, evidence }),
       }));
-    return { finding: this.finding(group), cases: cases.slice(0, limit), case_total: cases.length };
+    return { finding, cases: rows, case_total: cases.length };
   }
 
   async decideFinding(id: string, body: CodingDecisionRequest): Promise<CodingFinding> {
-    const group = this.group(id);
+    this.findingWith(id);
     const reason = body.reason?.trim();
     if (body.state === 'rejected' && !reason) {
       throw new ApiError(400, 'invalid_request', 'A rejected finding needs a reason.');
@@ -342,7 +328,24 @@ class SampleApi implements CodingApi {
         ? { state: 'open' }
         : { state: body.state, decided_at: new Date().toISOString(), ...(reason ? { reason } : {}) }
     );
-    return this.finding(group);
+    return this.findingWith(id).finding;
+  }
+
+  async reviewFinding(id: string, body: CodingReview): Promise<CodingFinding> {
+    this.findingWith(id);
+    const reason = body.reason?.trim();
+    if (body.verdict === 'wrong' && !reason) {
+      throw new ApiError(400, 'invalid_request', 'A wrong finding needs a reason.');
+    }
+    if (body.verdict === 'none') this.reviews.delete(id);
+    else this.reviews.set(id, { verdict: body.verdict, ...(reason ? { reason } : {}) });
+    return this.findingWith(id).finding;
+  }
+
+  async getDraft(id: string, kind: CodingDraftKind): Promise<CodingDraft> {
+    const found = this.findingWith(id);
+    if (found.finding.drafts_off || !found.finding.drafts.includes(kind)) throw notFound();
+    return writeDraft(found, kind);
   }
 
   async listExtensions(query: { agent?: CodingAgentId; repository?: string }) {
@@ -458,65 +461,28 @@ class SampleApi implements CodingApi {
     return this.status.settings.hide_text && text.state === 'stored' ? { state: 'hidden' } : text;
   }
 
-  private groups(): FindingGroup[] {
-    const groups = new Map<
-      string,
-      { group: FindingGroup; entries: { built: BuiltSession; step: CodingStep }[] }
-    >();
-    for (const built of this.visible()) {
-      for (const step of built.steps) {
-        if (!step.check || step.inherited) continue;
-        const { agent, repository } = built.session;
-        const id = findingId(repository.id, agent, step.check.tool);
-        const known = groups.get(id);
-        if (known) {
-          known.entries.push({ built, step });
-        } else {
-          const entries = [{ built, step }];
-          groups.set(id, { group: { id, agent, check: step.check.tool, entries }, entries });
-        }
-      }
-    }
-    return [...groups.values()]
-      .map(({ group }) => group)
-      .filter(({ entries }) => {
-        const cases = entries.filter(({ step }) => step.check?.unmarked);
-        return (
-          cases.length >= FINDING_CASES &&
-          new Set(cases.map(({ built }) => built)).size >= FINDING_SESSIONS
-        );
-      });
-  }
-
-  private group(id: string): FindingGroup {
-    const group = this.groups().find((candidate) => candidate.id === id);
-    if (!group) throw notFound();
-    return group;
-  }
-
-  private finding({ agent, check, entries, id }: FindingGroup): CodingFinding {
-    const decision = this.decisions.get(id) ?? { state: 'open' as const };
-    const steps = entries.map(({ step }) => step);
-    const cases = entries.filter(({ step }) => step.check?.unmarked);
-    const times = cases.map(({ step }) => step.started_at).sort();
-    const { failed, unmarked } = countChecks(steps);
-    return {
-      id,
-      kind: 'unmarked_failures',
-      trial: true,
-      agent,
-      repository: this.shown(entries[0].built.session).repository,
-      check,
-      failed,
-      unmarked,
-      feeds_pipe: cases.filter(({ step }) => step.check?.feeds_pipe).length,
-      session_count: new Set(cases.map(({ built }) => built)).size,
-      first_seen_at: times[0],
-      last_seen_at: times.at(-1)!,
-      change: { text: CHANGE_TEXT, put_in: INSTRUCTION_FILES[agent] },
-      decision,
-      ...(decision.state === 'applied' ? { comparison: compare(steps, decision) } : {}),
+  private found(): Found[] {
+    const hide = this.status.settings.hide_text;
+    const answers = {
+      decision: (id: string) => this.decisions.get(id) ?? { state: 'open' as const },
+      review: (id: string) => this.reviews.get(id),
     };
+    return findFindings(this.visible(), this.now, answers)
+      .filter(({ finding }) => !hide || !NEEDS_TEXT.includes(finding.kind))
+      .map(({ cases, finding }) => ({
+        cases,
+        finding: {
+          ...finding,
+          repository: this.shown(cases[0].built.session).repository,
+          ...(hide ? { drafts_off: 'text_hidden' as const } : {}),
+        },
+      }));
+  }
+
+  private findingWith(id: string): Found {
+    const found = this.found().find(({ finding }) => finding.id === id);
+    if (!found) throw notFound();
+    return found;
   }
 }
 
@@ -538,23 +504,7 @@ function buildAll(now: number): BuiltSession[] {
   return built;
 }
 
-const findingId = (repository: string, agent: string, check: string) =>
-  `${repository}-${agent}-${check}`.replace(/[^a-z0-9]+/g, '-');
-
 const notFound = () => new ApiError(404, 'not_found', 'Resource not found');
-
-const isAfter = (step: CodingStep, decision: CodingFinding['decision']) =>
-  decision.state === 'applied' && step.started_at > (decision.decided_at ?? '');
-
-function compare(
-  steps: readonly CodingStep[],
-  decision: CodingFinding['decision']
-): CodingComparison {
-  const before = countChecks(steps.filter((step) => !isAfter(step, decision)));
-  const after = countChecks(steps.filter((step) => isAfter(step, decision)));
-  if (after.failed < COMPARISON_CHECKS) return { result: 'still_measuring', before, after };
-  return { result: after.unmarked > 0 ? 'seen_again' : 'not_seen', before, after };
-}
 
 const hasFact = (session: CodingSession, kind: CodingFactKind) =>
   session.facts.some((fact) => fact.kind === kind);

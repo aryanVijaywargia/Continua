@@ -5,7 +5,9 @@ import type {
   CodingComparison,
   CodingFact,
   CodingFactKind,
+  CodingDraftKind,
   CodingFinding,
+  CodingFindingKind,
   CodingProblemKind,
   CodingSession,
   CodingStep,
@@ -75,10 +77,35 @@ export function markText(step: CodingStep): string {
   return step.mark ? MARK_NAMES[step.mark] : 'still running';
 }
 
+/** The kinds of findings in the order of the pages. */
+export const FINDING_KINDS: ReadonlyArray<{ kind: CodingFindingKind; title: string }> = [
+  { kind: 'unmarked_failures', title: 'Failed, but the log does not show it' },
+  { kind: 'worked_instead', title: 'Failed, and another command worked soon after' },
+  { kind: 'repeated', title: 'You repeat this' },
+  { kind: 'not_seen_again', title: 'Not seen again' },
+];
+
 /** The finding in one sentence. After the change it tells how things were before. */
-export function findingTitle({ check, comparison, ...now }: CodingFinding): string {
-  const { failed, unmarked } = comparison?.before ?? now;
-  return `${unmarked} of ${plural(failed, 'failed run')} of ${check} ${comparison ? 'had' : 'have'} no error mark`;
+export function findingTitle(finding: CodingFinding): string {
+  const { comparison, not_seen_again, repeated, session_count, unmarked_failures, worked_instead } =
+    finding;
+  if (unmarked_failures) {
+    const { failed, unmarked } = comparison?.before ?? unmarked_failures;
+    return `${unmarked} of ${plural(failed, 'failed run')} of ${unmarked_failures.check} ${comparison ? 'had' : 'have'} no error mark`;
+  }
+  if (worked_instead) {
+    const { failed_command, failed_sessions } = worked_instead;
+    return `${failed_command} failed in ${plural(failed_sessions, 'session')}`;
+  }
+  if (repeated) {
+    const count = repeated.commands?.length ?? 0;
+    const what = count === 0 ? 'request' : count === 1 ? 'long command' : `${count} commands`;
+    return `The same ${what} in ${plural(session_count, 'session')}`;
+  }
+  if (not_seen_again) {
+    return `${not_seen_again.command} failed in ${plural(session_count, 'session')}, but not in the last ${not_seen_again.sessions_since}`;
+  }
+  return 'Finding';
 }
 
 export function comparisonText({ after, result }: CodingComparison): string {
@@ -102,3 +129,4 @@ export function stepPath(ref: CodingStepRef): string {
 
 export const sessionPath = (id: string) => `/agents/sessions/${encodeURIComponent(id)}`;
 export const findingPath = (id: string) => `/agents/findings/${encodeURIComponent(id)}`;
+export const draftPath = (id: string, kind: CodingDraftKind) => `${findingPath(id)}/${kind}`;

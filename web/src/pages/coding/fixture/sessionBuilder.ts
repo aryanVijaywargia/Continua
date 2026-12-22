@@ -401,6 +401,7 @@ class SessionBuilder {
     this.think(lane);
     this.explore(lane, 1 + Math.round(2 * this.size));
     if (index === 0) {
+      this.startUp(lane);
       this.plan.uses?.forEach((name) => this.useExtension(lane, name));
       this.plan.subagents?.forEach((plan) => this.runSubagent(lane, plan));
     }
@@ -617,6 +618,31 @@ class SessionBuilder {
           : 'The user did not allow this call.',
         mark: hook ? 'hook_blocked' : 'denied',
       });
+    }
+  }
+
+  /** The steps behind the findings that are not about checks. They use no random number. */
+  private startUp(lane: Lane) {
+    const { shell } = this.agent.tools;
+    const { fallback, recovered, routine = [] } = this.repository;
+    const run = (
+      command: string,
+      output: string,
+      latency: number,
+      mark: CodingStep['mark'] = 'ok'
+    ) =>
+      this.tool(lane, { name: shell, title: command, latency, input: { command }, output, mark });
+    if (this.plan.routine) {
+      routine.forEach(([command, output], place) => run(command, output, 900 + 700 * place));
+    }
+    if (this.plan.fallback && fallback) {
+      run(fallback.failed, fallback.evidence, 420, 'error');
+      if (this.plan.fallback === 'works') run(fallback.worked, fallback.output, 3100);
+    }
+    if (this.plan.recovered && recovered) {
+      const { command, evidence, output } = recovered;
+      if (this.plan.recovered === 'works') run(command, output, 640);
+      else run(command, evidence, 180, 'error');
     }
   }
 

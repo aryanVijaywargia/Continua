@@ -180,7 +180,7 @@ function CheckExplained({
     (candidate) =>
       candidate.agent === session.agent &&
       candidate.repository.id === session.repository.id &&
-      candidate.check === check.tool
+      candidate.unmarked_failures?.check === check.tool
   );
   return (
     <div className="mb-4 border-l-[3px] border-err bg-err-bg px-3 py-2.5 text-[13px] leading-5 text-fg">
@@ -195,7 +195,7 @@ function CheckExplained({
           to={findingPath(finding.id)}
           className="mt-1.5 inline-block text-xs font-medium text-accent hover:underline"
         >
-          {plural(finding.unmarked, 'time')} in {finding.repository.name}: see what to change
+          {plural(finding.unmarked_failures?.unmarked ?? 0, 'time')} in {finding.repository.name}: see what to change
         </Link>
       ) : null}
     </div>
