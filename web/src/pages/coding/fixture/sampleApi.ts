@@ -27,7 +27,7 @@ import type {
 } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
 import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from './plans';
-import { findPlace } from '../session/findPlace';
+import { findInInput, findPlace } from '../session/findPlace';
 import { writeDraft } from './drafts';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
@@ -270,7 +270,7 @@ class SampleApi implements CodingApi {
     const { prompts, requests, steps, texts } = built;
     const inLine = (text: string) => text.replace(/\s+/g, ' ');
     const place = (text = '', isInput = false) => {
-      const match = findPlace(text, q);
+      const match = isInput ? findInInput(text, q) : findPlace(text, q);
       if (!match) return [];
       const end = match.index + match[0].length;
       const start = Math.max(0, match.index - 60);

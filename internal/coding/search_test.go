@@ -156,3 +156,18 @@ func FuzzNeedle(f *testing.F) {
 		}
 	})
 }
+
+// The text can go between the look for the places and the look at them.
+func TestSearch_TextThatIsGone(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	keepText(t, db)
+	shop := newHistory("/home/dev/shop", start).prompt("A zebra").answer(1).say(agentlog.Output, "The zebra.")
+	store(t, db, mainFile("shop"), &shop.Batch)
+	found, err := db.searchSessions(ctx, "zebra")
+	require.NoError(t, err)
+	sessions := search(t, db, "zebra")
+	require.NoError(t, db.ChangeSettings(ctx, SettingsChange{HideText: ptr(true)}))
+	sessions[0].Found = nil
+	require.NoError(t, db.addFound(ctx, sessions, "zebra", found))
+	assert.Nil(t, sessions[0].Found)
+}

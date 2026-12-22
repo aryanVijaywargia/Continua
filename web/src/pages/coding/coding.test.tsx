@@ -375,11 +375,17 @@ describe('a session', () => {
   it('does not come back from memory once it is deleted', async () => {
     const api = createSampleApi();
     const id = await idOf(api, 'nested tables');
-    const { router, user } = open(`/agents/sessions/${id}`, api);
+    const { client, router, user } = open(`/agents/sessions/${id}`, api);
     await user.click(await screen.findByRole('button', { name: /^2.*Two levels work now/s }));
+    await user.type(screen.getByLabelText('Search in this session'), 'levels');
+    await within(await screen.findByRole('region', { name: 'Places with the text' })).findAllByText(
+      'levels'
+    );
     await user.click(screen.getByRole('button', { name: 'Delete from Continua' }));
     await user.click(screen.getByRole('button', { name: 'Delete session' }));
     await screen.findByText('43 sessions');
+    const inMemory = client.getQueryCache().getAll();
+    expect(JSON.stringify(inMemory.map(({ state }) => state.data ?? null))).not.toContain('levels');
     await router.navigate(-1);
     expect(await screen.findByRole('heading', { name: 'Session not found' })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('Accept nested tables');

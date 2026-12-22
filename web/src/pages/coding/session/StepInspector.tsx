@@ -8,7 +8,7 @@ import { formatBytes, formatDuration, formatTokens } from '../../../utils/format
 import { CheckResult } from '../parts';
 import { useCodingFindings, useCodingSteps, useCodingStepText } from '../queries';
 import { findingPath, markText, plural, sessionPath } from '../words';
-import { findPlace } from './findPlace';
+import { findInInput, findPlace } from './findPlace';
 import { FoundText } from './FoundText';
 import type { StepSelection } from './selection';
 
@@ -169,6 +169,7 @@ function StepBody({
           {step.has_input && input ? (
             <TextBlock
               found={found}
+              isRawInput={!input.isCommand}
               label={step.title && input.isCommand ? 'Command' : 'Input'}
               text={input.text}
             />
@@ -246,7 +247,7 @@ function readCommand(text: CodingText): string | null {
  */
 function shownInput(input: CodingText, found: string): { isCommand: boolean; text: CodingText } {
   const command = readCommand(input);
-  if (command === null || (!findPlace(command, found) && findPlace(input.text ?? '', found))) {
+  if (command === null || (!findPlace(command, found) && findInInput(input.text ?? '', found))) {
     return { isCommand: false, text: input };
   }
   return { isCommand: true, text: { ...input, text: command } };
@@ -261,16 +262,19 @@ const NO_TEXT: Record<Exclude<CodingText['state'], 'stored'>, string> = {
 function TextBlock({
   evidence,
   found,
+  isRawInput = false,
   label,
   text,
 }: {
   evidence?: string;
   found: string;
+  /** True for an input as the history has it, which is mostly JSON. */
+  isRawInput?: boolean;
   label: string;
   text: CodingText;
 }) {
   const content = text.text ?? '';
-  const place = findPlace(content, found);
+  const place = isRawInput ? findInInput(content, found) : findPlace(content, found);
   return (
     <div className="mt-4">
       <div className="mb-1 flex items-center gap-2 text-xs text-fg-3">

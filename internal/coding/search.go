@@ -100,6 +100,9 @@ func (db *DB) addFound(ctx context.Context, sessions []Session, text string, fou
 		if err != nil {
 			return err
 		}
+		if best.Text == "" {
+			continue // It was removed or changed since the search.
+		}
 		sessions[i].Found = &Found{Total: int(row.Total), Best: best}
 	}
 	return nil
@@ -117,13 +120,23 @@ func (db *DB) Matches(ctx context.Context, id, text string, limit int) ([]Match,
 	if err != nil {
 		return nil, 0, fmt.Errorf("search the texts of a session: %w", err)
 	}
-	matches := make([]Match, min(limit, len(rows)))
-	for i := range matches {
-		if matches[i], err = db.match(ctx, id, n, &rows[i]); err != nil {
+	total := len(rows)
+	matches := make([]Match, 0, min(limit, total))
+	for i := range rows {
+		if len(matches) == limit {
+			break
+		}
+		match, err := db.match(ctx, id, n, &rows[i])
+		if err != nil {
 			return nil, 0, err
 		}
+		if match.Text == "" {
+			total-- // It was removed or changed since the search.
+			continue
+		}
+		matches = append(matches, match)
 	}
-	return matches, len(rows), nil
+	return matches, total, nil
 }
 
 func (db *DB) match(ctx context.Context, session string, n needle, row *codingsqlite.SearchSessionRow) (Match, error) {

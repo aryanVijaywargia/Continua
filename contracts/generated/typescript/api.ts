@@ -2352,7 +2352,8 @@ export interface paths {
          * @description Returns the prompts of the session, and the answers, inputs and outputs of it and its
          *     subagents, that contain the text exactly, also its spaces and line ends. The prompt of a
          *     subagent is found as the input of the step that started it. What the session inherited
-         *     is found in the session that owns it.
+         *     is found in the session that owns it. An input is searched as the history has it, mostly
+         *     JSON: a quote and a line end are found there, and a letter written as `\u00e9` is not.
          *
          */
         get: operations["listCodingMatches"];

@@ -264,7 +264,12 @@ export const useDeleteCodingSession = () =>
     (api, id: string) => api.deleteSession(id),
     (client, id) => {
       const withText = ['step-text', 'request-text', 'findings', 'finding', 'draft', 'draft-edit'];
-      for (const key of [['session', id], ['steps', id], ...withText.map((name) => [name])]) {
+      for (const key of [
+        ['session', id],
+        ['steps', id],
+        ['matches', id],
+        ...withText.map((name) => [name]),
+      ]) {
         client.removeQueries({ queryKey: [...CODING_KEY, ...key] });
       }
       // The list shows at once what it has, until the server answers again.
