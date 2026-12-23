@@ -912,6 +912,19 @@ const withoutText = (step: CodingStep): CodingStep => ({
   ...(step.check ? { check: { ...step.check, evidence: undefined } } : {}),
 });
 
+/** How often something was used in each quarter of an hour, the first one first. */
+function overTime(steps: readonly CodingStep[]): CodingExtension['uses_over_time'] {
+  const quarter = 15 * 60_000;
+  const uses = new Map<number, number>();
+  for (const step of steps) {
+    const at = Math.floor(Date.parse(step.started_at) / quarter) * quarter;
+    uses.set(at, (uses.get(at) ?? 0) + 1);
+  }
+  return [...uses]
+    .sort(([a], [b]) => a - b)
+    .map(([at, count]) => ({ at: new Date(at).toISOString(), uses: count }));
+}
+
 function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExtension {
   const extension = extensionOf(key);
   const listed = sessions.filter(({ session }) => LISTED_EXTENSIONS[session.agent].includes(key));
@@ -930,6 +943,8 @@ function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExt
     listed_sessions: listed.length,
     used_sessions: new Set(uses.map(({ built }) => built)).size,
     uses: uses.length,
+    failed: uses.filter(({ step }) => step.mark === 'error').length,
+    uses_over_time: overTime(uses.map(({ step }) => step)),
     ...(uses.length > 0
       ? {
           last_used_at: uses

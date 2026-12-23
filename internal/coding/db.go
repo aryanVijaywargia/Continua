@@ -6,8 +6,8 @@
 // the user lets Continua read the histories: Service.Consent creates it and Service.DeleteAll
 // deletes it, and the consent with it.
 //
-// Private text is masked and cut before it is stored (text.go), and is in three tables only,
-// texts, commands and repositories. With the setting hide_text on, none is stored.
+// Private text is masked and cut before it is stored (text.go), and is in four tables only,
+// texts, commands, command_uses (names of programs) and repositories. With the setting hide_text on, none is stored.
 //
 // A session that continues another one starts with a copy of its messages. Each message
 // counts in one session (owner.go), and the totals of a session are computed from its steps

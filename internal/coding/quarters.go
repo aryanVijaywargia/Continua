@@ -23,9 +23,12 @@ type Quarter struct {
 	Spent   Spent
 }
 
-// setActivity writes the rows of a session again.
+// setActivity writes the rows of a session again, in the tables with a row for each quarter.
 func (u *Update) setActivity(session int64) error {
-	for _, write := range []func(context.Context, int64) error{u.q.DeleteActivity, u.q.AddActivity, u.q.AddStart} {
+	for _, write := range []func(context.Context, int64) error{
+		u.q.DeleteActivity, u.q.AddActivity, u.q.AddStart,
+		u.q.DeleteToolUses, u.q.AddToolUses, u.q.DeleteCommandUses, u.q.AddCommandUses,
+	} {
 		if err := write(u.ctx, session); err != nil {
 			return err
 		}

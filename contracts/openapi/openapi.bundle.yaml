@@ -4542,6 +4542,23 @@ paths:
           schema:
             type: string
             maxLength: 200
+        - name: extension
+          in: query
+          description: |
+            Only the sessions that used the skill or MCP server with this name in the period, as
+            `used_sessions` of `/api/coding/extensions` counts them. Needs `extension_kind`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 500
+        - name: extension_kind
+          in: query
+          description: What `extension` is. Needs `extension`.
+          schema:
+            type: string
+            enum:
+              - skill
+              - mcp_server
         - name: q
           in: query
           description: |
@@ -5375,6 +5392,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CodingExtensionList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/tools:
+    get:
+      operationId: listCodingTools
+      summary: List the agents' own tools, and the commands that fail most
+      description: |
+        Counts the calls of the sessions that match every given filter. The times of the filters
+        count in quarters of an hour, and an inherited step does not count.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
+      responses:
+        '200':
+          description: The tools and the commands
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingToolList'
         '400':
           $ref: '#/components/responses/InvalidRequest'
         '401':
@@ -13620,6 +13667,92 @@ components:
         session_count:
           type: integer
           description: How many sessions the filters match, so a count has a whole
+    CodingToolList:
+      type: object
+      required:
+        - built_in
+        - commands
+      properties:
+        built_in:
+          type: array
+          description: |
+            The tools that are no MCP server and no skill, the most called first. An agent that reads the
+            file of a skill calls such a tool too, so that call counts here and for the skill.
+          items:
+            $ref: '#/components/schemas/CodingTool'
+        commands:
+          type: array
+          maxItems: 20
+          description: |
+            The shell commands that failed, the one that failed most first. A command whose text is
+            hidden or expired is not here, but a test, build, lint or type check stays.
+          items:
+            $ref: '#/components/schemas/CodingFailingCommand'
+    CodingTool:
+      type: object
+      required:
+        - name
+        - agents
+        - calls
+        - failed
+      properties:
+        name:
+          type: string
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingAgentId'
+        calls:
+          type: integer
+        failed:
+          type: integer
+          description: How many of the calls the history marks as an error
+        median_duration_ms:
+          type: integer
+          format: int64
+          description: How long a call took that came to an end. Absent when none did.
+    CodingFailingCommand:
+      type: object
+      required:
+        - name
+        - runs
+        - failed
+        - last_failed_at
+        - proof
+      properties:
+        name:
+          type: string
+          description: The program with its subcommand, or the tool of a test, build, lint or type check
+        runs:
+          type: integer
+          description: |
+            How often it ran to an end. A call that somebody or something refused or stopped is no run.
+        failed:
+          type: integer
+          description: |
+            How many runs failed. A test, build, lint or type check failed when its output or its mark
+            shows it, also when a pipe hid the failure, and not when another command of the line failed.
+            Another command failed when the line has an error mark, and counts for its main command. A
+            search that found nothing and a comparison that found a difference did not fail.
+        last_failed_at:
+          type: string
+          format: date-time
+        proof:
+          allOf:
+            - $ref: '#/components/schemas/CodingProof'
+          description: The last failed run
+    CodingUsesAt:
+      type: object
+      required:
+        - at
+        - uses
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: When a quarter of an hour starts
+        uses:
+          type: integer
     CodingExtension:
       type: object
       required:
@@ -13628,6 +13761,8 @@ components:
         - listed_sessions
         - used_sessions
         - uses
+        - failed
+        - uses_over_time
         - used_by
       properties:
         kind:
@@ -13645,6 +13780,16 @@ components:
         uses:
           type: integer
           description: How many calls
+        failed:
+          type: integer
+          description: How many of the calls the history marks as an error
+        uses_over_time:
+          type: array
+          description: |
+            A row for each quarter of an hour with a use, the first one first. They add up to `uses`. A
+            skill that a history only says to be in use counts at its last time.
+          items:
+            $ref: '#/components/schemas/CodingUsesAt'
         last_used_at:
           type: string
           format: date-time

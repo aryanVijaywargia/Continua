@@ -73,6 +73,8 @@ func (db *DB) hiding(ctx context.Context, now time.Time) ([]string, error) {
 				AND `+isOld("s.started_at")+`) AS old, EXISTS (SELECT 1 FROM main.steps AS s WHERE s.source = c.source AND s.seq = c.seq
 				AND `+isShared("s.message")+`) AS shared FROM main.commands AS c)`,
 		none("command", "program", "subcommand", "normalized", "evidence"))
+	view("command_uses", "main.command_uses WHERE (is_check = 1 OR NOT "+isOld("quarter * 900000000")+")"+
+		" AND session NOT IN (SELECT session FROM main.sources WHERE "+strings.Replace(inShared, "source IN", "id IN", 1)+")", nil)
 	if isOld("at") != "0" {
 		view("checkups", "main.checkups", map[string]string{"summary": "iif(" + isOld("at") + ", NULL, summary)"})
 	}

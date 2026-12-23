@@ -3809,6 +3809,41 @@ class CodingClaimCase(BaseModel):
     )
 
 
+class CodingTool(BaseModel):
+    name: str
+    agents: list[CodingAgentId]
+    calls: int
+    failed: int = Field(
+        ..., description="How many of the calls the history marks as an error"
+    )
+    median_duration_ms: int | None = Field(
+        None,
+        description="How long a call took that came to an end. Absent when none did.",
+    )
+
+
+class CodingFailingCommand(BaseModel):
+    name: str = Field(
+        ...,
+        description="The program with its subcommand, or the tool of a test, build, lint or type check",
+    )
+    runs: int = Field(
+        ...,
+        description="How often it ran to an end. A call that somebody or something refused or stopped is no run.\n",
+    )
+    failed: int = Field(
+        ...,
+        description="How many runs failed. A test, build, lint or type check failed when its output or its mark\nshows it, also when a pipe hid the failure, and not when another command of the line failed.\nAnother command failed when the line has an error mark, and counts for its main command. A\nsearch that found nothing and a comparison that found a difference did not fail.\n",
+    )
+    last_failed_at: AwareDatetime
+    proof: CodingProof = Field(..., description="The last failed run")
+
+
+class CodingUsesAt(BaseModel):
+    at: AwareDatetime = Field(..., description="When a quarter of an hour starts")
+    uses: int
+
+
 class CodingExtensionUse(BaseModel):
     agent: CodingAgentId
     model: str | None = None
@@ -4879,6 +4914,18 @@ class CodingClaimDetail(BaseModel):
     case_total: int
 
 
+class CodingToolList(BaseModel):
+    built_in: list[CodingTool] = Field(
+        ...,
+        description="The tools that are no MCP server and no skill, the most called first. An agent that reads the\nfile of a skill calls such a tool too, so that call counts here and for the skill.\n",
+    )
+    commands: list[CodingFailingCommand] = Field(
+        ...,
+        description="The shell commands that failed, the one that failed most first. A command whose text is\nhidden or expired is not here, but a test, build, lint or type check stays.\n",
+        max_length=20,
+    )
+
+
 class CodingExtension(BaseModel):
     kind: Kind9
     name: str
@@ -4887,6 +4934,13 @@ class CodingExtension(BaseModel):
     )
     used_sessions: int
     uses: int = Field(..., description="How many calls")
+    failed: int = Field(
+        ..., description="How many of the calls the history marks as an error"
+    )
+    uses_over_time: list[CodingUsesAt] = Field(
+        ...,
+        description="A row for each quarter of an hour with a use, the first one first. They add up to `uses`. A\nskill that a history only says to be in use counts at its last time.\n",
+    )
     last_used_at: AwareDatetime | None = Field(
         None, description="Absent when no use was seen"
     )
