@@ -270,3 +270,20 @@ WHERE sources.session = sqlc.arg(session)
   AND (texts.role <> 'prompt' OR sources.subagent_id = '')
   AND messages.counted_in IS NULL
 ORDER BY texts.at, texts.source, texts.n, texts.role;
+
+-- name: ListTypedCommands :many
+-- The first word of each prompt that starts like a command. The history says only there that the user
+-- typed one that is no skill. CROSS JOIN keeps the order, so that only the prompts are read.
+SELECT DISTINCT CAST(substr(texts.text, 2, instr(texts.text || ' ', ' ') - 2) AS TEXT) AS command
+FROM sources CROSS JOIN texts ON texts.source = sources.id AND texts.role = 'prompt'
+WHERE texts.text LIKE '/%';
+
+-- name: HasHiddenPrompt :one
+SELECT EXISTS (
+    SELECT 1 FROM sources CROSS JOIN texts ON texts.source = sources.id AND texts.role = 'prompt'
+    WHERE texts.text IS NULL AND texts.at >= sqlc.arg(since));
+
+-- name: ListSubagentNames :many
+SELECT DISTINCT CAST(sources.subagent_name AS TEXT) AS name FROM sources
+JOIN sessions ON sessions.id = sources.session
+WHERE sources.subagent_name IS NOT NULL AND sessions.agent = sqlc.arg(agent);

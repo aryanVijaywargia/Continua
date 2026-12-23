@@ -27,13 +27,17 @@ const (
 	SetupBack SetupState = "back"
 )
 
-// KindRule is the kind of a rule in an instruction file. The other kinds are those of extensions.
-const KindRule = "rule"
+// KindRule is the kind of a rule in an instruction file, and KindPlugin that of a plugin of Claude
+// Code. The other kinds are those of extensions.
+const (
+	KindRule   = "rule"
+	KindPlugin = "plugin"
+)
 
 // SetupChange is a skill, an MCP server or a rule that the user switched off here, or keeps.
 type SetupChange struct {
 	id int64
-	// Item is the id of what changed, and Kind an ExtensionKind or KindRule.
+	// Item is the id of what changed, and Kind an ExtensionKind, KindRule or KindPlugin.
 	Item  string
 	Agent agentlog.Agent
 	Kind  string

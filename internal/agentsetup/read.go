@@ -95,8 +95,9 @@ func toolName(server string) string { return notInToolNames.ReplaceAllString(ser
 
 // Setup is all that Read found.
 type Setup struct {
-	Items []Item
-	Rules []Rule
+	Items   []Item
+	Rules   []Rule
+	Plugins []Plugin
 
 	// offSomewhere has the names of the servers that Claude Code does not load in some project.
 	offSomewhere map[string]bool
@@ -154,6 +155,8 @@ type claudeSettings struct {
 	// A server of .mcp.json starts only after the user allowed it.
 	EnabledMcpjsonServers      []string
 	EnableAllProjectMcpServers bool
+	// A plugin has true or false here, and can have a list of versions.
+	EnabledPlugins map[string]any
 }
 
 func (s *claudeSettings) denies(server string) bool {
@@ -270,6 +273,7 @@ func (r *reader) claude(projects []string) {
 		item.Off = &Edit{Form: AddElement, File: userFile, Path: []string{"deniedMcpServers"}, Value: map[string]any{"serverName": name}}
 	}
 	r.claudeSkills(filepath.Join(r.places.ClaudeFolder, "skills"), "", userFile, &user)
+	r.plugins(userFile, &user, projects)
 	for i, project := range projects {
 		localFile := filepath.Join(project, ".claude", "settings.local.json")
 		local, shared := settingsAt(localFile), settingsAt(filepath.Join(project, ".claude", "settings.json"))

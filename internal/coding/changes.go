@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentsetup"
 )
 
 const (
@@ -48,7 +49,8 @@ const (
 	ChangeInstructions ChangeKind = "instructions"
 )
 
-// Changed is a thing that a change was about. Kind is an ExtensionKind, KindRule, "model" or "file".
+// Changed is a thing that a change was about. Kind is an ExtensionKind, KindRule, KindPlugin,
+// "model" or "file".
 type Changed struct{ Kind, Name string }
 
 // Answered is a suggestion that the user took, with how many of the sessions that could have its
@@ -534,6 +536,9 @@ func (f *changeFinder) hadHere(c *Change) bool {
 		return true
 	}
 	c.Names = slices.DeleteFunc(c.Names, func(name Changed) bool {
+		if name.Kind == KindPlugin {
+			return !f.hadPlugin(c.Agent, name.Name)
+		}
 		if name.Kind != string(agentlog.Skill) && name.Kind != string(agentlog.MCPServer) {
 			return false
 		}
@@ -545,6 +550,21 @@ func (f *changeFinder) hadHere(c *Change) bool {
 		return true
 	})
 	return len(c.Names) > 0
+}
+
+// hadPlugin reports whether a project of the filter had a skill or a server of the plugin.
+func (f *changeFinder) hadPlugin(agent agentlog.Agent, plugin string) bool {
+	for key, sessions := range f.listed {
+		if key.agent != agent || !agentsetup.IsOfPlugin(plugin, key.kind, key.name) {
+			continue
+		}
+		for s := range sessions {
+			if f.filter.hasProject(s) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // switchedOff adds what the user switched off with Continua.
@@ -694,7 +714,8 @@ func (f *changeFinder) switchedHere(key *extensionOf, from, to time.Time, back b
 		if back {
 			at = c.UndoneAt
 		}
-		return c.Agent == key.agent && c.Kind == string(key.kind) && c.Name == key.name && at.After(from) && at.Before(to)
+		isIt := c.Kind == string(key.kind) && c.Name == key.name || c.Kind == KindPlugin && agentsetup.IsOfPlugin(c.Name, key.kind, key.name)
+		return c.Agent == key.agent && isIt && at.After(from) && at.Before(to)
 	})
 }
 

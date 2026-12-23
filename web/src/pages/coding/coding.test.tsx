@@ -214,33 +214,39 @@ describe('Clean up', () => {
 
   it('switches off what is ticked with one click, and brings it back', async () => {
     const { api, user } = open(PATHS.cleanUp);
-    expect(await screen.findByRole('button', { name: 'Switch off 5' })).toBeEnabled();
-    // A rule that can be corrected is not ticked, and what a plugin brings has no tick.
+    expect(await screen.findByRole('button', { name: 'Switch off 6' })).toBeEnabled();
+    // A rule that can be corrected is not ticked, and what is in no file has no tick.
     expect(ticks()).toEqual([
       'whiteboard',
       'Run the linter before each commit and fix what it finds.',
       'calendar',
       'pdf-forms',
       'brand-colors',
+      'design-kit',
     ]);
     const byHand = screen.getByRole('region', {
       name: 'Only you can switch these off',
     });
-    expect(byHand).toHaveTextContent('/plugin');
-    expect(byHand).toHaveTextContent('design-kit:icons, design-kit:palette, design-kit:poster');
+    expect(byHand).toHaveTextContent('/mcp');
 
     await user.click(screen.getByRole('checkbox', { name: 'pdf-forms' }));
     const change = vi.spyOn(api, 'changeSetup');
-    await user.click(screen.getByRole('button', { name: 'Switch off 4' }));
+    await user.click(screen.getByRole('button', { name: 'Switch off 5' }));
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Switched off 4. New sessions start without them.'
+      'Switched off 5. New sessions start without them.'
     );
     expect(change).toHaveBeenCalledWith({
       action: 'switch_off',
-      ids: ['setup-whiteboard', 'setup-rule-tabs', 'setup-calendar', 'setup-brand-colors'],
+      ids: [
+        'setup-whiteboard',
+        'setup-rule-tabs',
+        'setup-calendar',
+        'setup-brand-colors',
+        'setup-design-kit',
+      ],
     });
     const off = await screen.findByRole('region', { name: 'Switched off' });
-    expect(within(off).getAllByRole('listitem')).toHaveLength(4);
+    expect(within(off).getAllByRole('listitem')).toHaveLength(5);
     await user.click(within(off).getByRole('button', { name: 'Bring back: calendar' }));
     expect(await screen.findByRole('checkbox', { name: 'calendar' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('It is back');
@@ -248,10 +254,10 @@ describe('Clean up', () => {
 
   it('takes the whole change back', async () => {
     const { api, user } = open(PATHS.cleanUp);
-    await user.click(await screen.findByRole('button', { name: 'Switch off 5' }));
+    await user.click(await screen.findByRole('button', { name: 'Switch off 6' }));
     const change = vi.spyOn(api, 'changeSetup');
     await user.click(await screen.findByRole('button', { name: 'Undo' }));
-    expect(await screen.findByRole('button', { name: 'Switch off 5' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Switch off 6' })).toBeInTheDocument();
     expect(change.mock.calls[0][0].ids[0]).toBe('change-setup-whiteboard');
     expect(screen.queryByRole('region', { name: 'Switched off' })).not.toBeInTheDocument();
   });
@@ -283,7 +289,7 @@ describe('Clean up', () => {
       throw new Error('The server is gone.');
     };
     const looks = look.mock.calls.length;
-    await user.click(screen.getByRole('button', { name: 'Switch off 4' }));
+    await user.click(screen.getByRole('button', { name: 'Switch off 5' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The server is gone.');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     await waitFor(() => expect(look.mock.calls.length).toBeGreaterThan(looks));
@@ -300,7 +306,7 @@ describe('Clean up', () => {
       })),
     });
     const { user } = open(PATHS.cleanUp, api);
-    await user.click(await screen.findByRole('button', { name: 'Switch off 5' }));
+    await user.click(await screen.findByRole('button', { name: 'Switch off 6' }));
     const status = await screen.findByRole('status');
     expect(status).toHaveTextContent('Nothing is changed.');
     expect(status).toHaveTextContent('calendar: The file has other text there now');
@@ -310,7 +316,7 @@ describe('Clean up', () => {
   it('shows only the setup of the chosen project and the whole one', async () => {
     keepView({ projects: ['r-91c2aa'] });
     open(PATHS.cleanUp);
-    expect(await screen.findByRole('button', { name: 'Switch off 4' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Switch off 5' })).toBeEnabled();
     expect(screen.getByRole('checkbox', { name: /db:seed/ })).not.toBeChecked();
     expect(screen.queryByRole('checkbox', { name: /linter/ })).not.toBeInTheDocument();
   });
@@ -1817,14 +1823,14 @@ describe('the suggestions', () => {
     const api = createSampleApi();
     const decide = vi.spyOn(api, 'decide');
     const { user } = open(PATHS.suggestions, api);
-    const title = 'Switch off 5 skills and 1 MCP server that no session used';
+    const title = 'Switch off 2 skills and 1 MCP server that no session used';
     await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
     const item = within(screen.getByRole('article', { name: title }));
     await user.click(item.getByRole('button', { name: 'I applied this' }));
     const done = await screen.findByRole('region', { name: 'You made the change' });
     expect(await within(done).findByText(title)).toBeInTheDocument();
     expect(screen.queryByRole('article', { name: title })).not.toBeInTheDocument();
-    expect(decide.mock.calls[0][0].ids).toHaveLength(6);
+    expect(decide.mock.calls[0][0].ids).toHaveLength(3);
 
     await user.click(within(done).getByRole('button', { name: `Take this back: ${title}` }));
     expect(await screen.findByRole('article', { name: title })).toBeInTheDocument();
@@ -1898,22 +1904,17 @@ describe('the suggestions', () => {
     expect(await toDecide()).toHaveLength(8);
   });
 
-  it('puts all that no session used in one place, by plugin', async () => {
+  it('puts all that no session used in one place', async () => {
     const { user } = open(PATHS.suggestions);
-    const title = 'Switch off 5 skills and 1 MCP server that no session used';
+    const title = 'Switch off 2 skills and 1 MCP server that no session used';
     await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
     const item = within(screen.getByRole('article', { name: title }));
     const rows = item.getAllByRole('listitem').map((row) => row.textContent);
-    expect(rows).toEqual([
-      'Plugin design-kit3 skillsicons, palette, poster',
-      'Skills that are not from a plugin2 skillsbrand-colors, pdf-forms',
-      'MCP servers1 servercalendar',
-    ]);
-    expect(item.getByRole('link', { name: 'icons' })).toHaveAttribute(
+    expect(rows).toEqual(['Skills2 skillsbrand-colors, pdf-forms', 'MCP servers1 servercalendar']);
+    expect(item.getByRole('link', { name: 'pdf-forms' })).toHaveAttribute(
       'href',
-      '/agents/skills/design-kit%3Aicons'
+      '/agents/skills/pdf-forms'
     );
-    expect(item.getByText(/A plugin goes off as a whole/)).toBeInTheDocument();
     expect(item.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
   });
 

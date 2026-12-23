@@ -6649,13 +6649,13 @@ export interface components {
              *      */
             done: components["schemas"]["CodingSetupItem"][];
         };
-        /** @description A skill, an MCP server or a rule of an instruction file. An item of `items` has a `change`
+        /** @description A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
          *     when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
          *      */
         CodingSetupItem: {
             id: string;
             /** @enum {string} */
-            kind: "skill" | "mcp_server" | "rule";
+            kind: "skill" | "mcp_server" | "plugin" | "rule";
             /**
              * @description - `unused`: no session used it
              *     - `double`: the same server or the same rule is there two times

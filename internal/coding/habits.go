@@ -423,12 +423,19 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 		return nil, err
 	}
 	unused := map[extensionOf][]*run{}
+	listing := map[agentlog.Agent]map[*Session][]agentlog.ExtensionKind{} // The kinds that a session lists.
 	for _, row := range listed {
 		s := byRow[row.Session]
 		if s == nil {
 			continue // It is newer than the list of sessions.
 		}
 		key := extensionOf{s.Agent, extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}}
+		if listing[s.Agent] == nil {
+			listing[s.Agent] = map[*Session][]agentlog.ExtensionKind{}
+		}
+		if !slices.Contains(listing[s.Agent][s], key.kind) {
+			listing[s.Agent][s] = append(listing[s.Agent][s], key.kind)
+		}
 		if !used[key] {
 			unused[key] = append(unused[key], &run{session: s, at: s.StartedAt, ref: StepRef{SessionID: s.ID}})
 		}
@@ -448,10 +455,29 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 		}
 		// Without the project, because the next session with it can be in another one.
 		h.setAnswer(said, "setup", string(key.kind), key.name)
+		if h.Decision.State != DecisionApplied && !isStillListed(listing[key.agent], &h) {
+			continue
+		}
 		h.OfSessions, h.StillTrue = h.Sessions, lately(byAgent[key.agent], cases)
 		habits = append(habits, h)
 	}
 	return habits, nil
+}
+
+// isStillListed reports whether one of the last sessions that could list it still had it. Those of a
+// project that never had it say nothing. A session that lists only skills has no server: when the last
+// server is gone, no session lists one.
+func isStillListed(listing map[*Session][]agentlog.ExtensionKind, h *Habit) bool {
+	where := map[string]bool{}
+	for _, r := range h.cases {
+		where[r.session.Repository.ID] = true
+	}
+	newer := 0
+	for s, kinds := range listing {
+		could := h.Extension == agentlog.MCPServer || slices.Contains(kinds, h.Extension)
+		newer += int(flag(could && where[s.Repository.ID] && s.StartedAt.After(h.LastSeen)))
+	}
+	return newer < quietUses
 }
 
 // extensionUses says which extensions each agent used, and which of them fail in a project.

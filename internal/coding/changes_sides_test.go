@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -284,11 +285,12 @@ func TestChanges_StillByHand(t *testing.T) {
 			row(h, release...)
 		}
 	}
-	for name, tt := range map[string]struct {
+	type sides struct {
 		before, after func(h *history)
 		want          Trend
 		unnamed       bool
-	}{
+	}
+	cases := map[string]sides{
 		"after a refusal": {asBefore, func(h *history) {
 			h.sh("terraform apply", "", agentlog.Denied)
 			row(h, release...)
@@ -332,7 +334,16 @@ func TestChanges_StillByHand(t *testing.T) {
 			h.sh("terraform apply", "", agentlog.Denied)
 			row(h, "make build-docs", "make sign", "make upload")
 		}, TrendLower, false},
-	} {
+	}
+	// What only shows something is no part of the work.
+	for _, more := range []string{" | jq .status", " | column -t", " && ls -la dist", " && date", " > log; grep -i error log", " | tee out.txt"} {
+		cases["without"+more] = sides{func(h *history) {
+			row(h, "make build --channel stable --region eu-west-1"+more+" && make sign --all && make upload")
+		}, func(h *history) {
+			row(h, "make build --channel stable --region eu-west-1", "make sign --all", "make upload")
+		}, TrendUnknown, false}
+	}
+	for name, tt := range cases {
 		t.Run(name, func(t *testing.T) {
 			db := openTestDB(t)
 			storeAll(t, db, daily(65, 60, func(i int, h *history) {
@@ -496,19 +507,21 @@ func TestChanges_EndAtModels(t *testing.T) {
 // What the user said that they removed is not gone a second time.
 func TestChanges_RemovedByHand(t *testing.T) {
 	db := openTestDB(t)
-	storeAll(t, db, daily(65, 60, func(i int, h *history) {
+	histories := daily(65, 60, func(i int, h *history) {
 		if h.answer(1).lists(agentlog.Skill, "tides"); i < 32 {
 			h.lists(agentlog.Skill, "forms")
 		}
-	})...)
-	var id string
-	for _, habit := range habitsOf(t, db, HabitUnused) {
-		if habit.Name == "forms" {
-			id = habit.ID
+	})
+	for i, h := range histories {
+		store(t, db, mainFile(fmt.Sprint(i)), &h.Batch)
+		if i == 31 {
+			habits := habitsOf(t, db, HabitUnused)
+			at := slices.IndexFunc(habits, func(h Habit) bool { return h.Name == "forms" })
+			require.GreaterOrEqual(t, at, 0)
+			require.NoError(t, db.Decide(context.Background(), []string{habits[at].ID}, &Decision{State: DecisionApplied}))
+			decidedAt(t, db, time.Now().AddDate(0, 0, -34))
 		}
 	}
-	require.NoError(t, db.Decide(context.Background(), []string{id}, &Decision{State: DecisionApplied}))
-	decidedAt(t, db, time.Now().AddDate(0, 0, -34))
 	changes := changesOf(t, db, &Filter{})
 	require.Len(t, changes, 1)
 	assert.Equal(t, ChangeSwitchedOff, changes[0].Kind)
