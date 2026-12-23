@@ -291,6 +291,7 @@ const (
 
 // Defines values for CodingExtensionOrigin.
 const (
+	CodingExtensionOriginOtherApp CodingExtensionOrigin = "other_app"
 	CodingExtensionOriginPlugin   CodingExtensionOrigin = "plugin"
 	CodingExtensionOriginProject  CodingExtensionOrigin = "project"
 	CodingExtensionOriginProvider CodingExtensionOrigin = "provider"
@@ -2506,6 +2507,9 @@ type CodingExtension struct {
 	ListedSessions int    `json:"listed_sessions"`
 	Name           string `json:"name"`
 
+	// OnlyTemporary True when only sessions in temporary folders had it, and absent for the others
+	OnlyTemporary *bool `json:"only_temporary,omitempty"`
+
 	// Origin Who added an MCP server. Absent for a skill, and when neither the name nor the setup says it, such as
 	// for a server that the user removed.
 	//
@@ -2513,6 +2517,7 @@ type CodingExtension struct {
 	// - `project`: it is in the setup of a project
 	// - `plugin`: it came with a plugin
 	// - `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings
+	// - `other_app`: another app, such as T3 Code, gives it to the agents that it starts
 	Origin *CodingExtensionOrigin `json:"origin,omitempty"`
 
 	// Tools For an MCP server, the tools that were called, the most used first
@@ -2538,6 +2543,7 @@ type CodingExtensionKind string
 // - `project`: it is in the setup of a project
 // - `plugin`: it came with a plugin
 // - `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings
+// - `other_app`: another app, such as T3 Code, gives it to the agents that it starts
 type CodingExtensionOrigin string
 
 // CodingExtensionList defines model for CodingExtensionList.

@@ -13,7 +13,7 @@ import type {
   CodingTokens,
   CodingTotals,
 } from '../../../api/coding';
-import { allTokens, isOpen, plural, problemOf, PROBLEM_FACTS } from '../words';
+import { AGENT_NAMES, allTokens, isOpen, plural, problemOf, PROBLEM_FACTS } from '../words';
 import type { FoundCase } from './findings';
 import { LISTED_EXTENSIONS } from './plans';
 import { stepRef, type BuiltSession } from './sessionBuilder';
@@ -297,7 +297,7 @@ function unusedExtensions(sessions: readonly BuiltSession[]): CodingClaim[] {
           return {
             id: `${CLAIM_PREFIX}unused-${agent}-${kind}-${name}`,
             kind: 'unused_extension',
-            says: `The ${what} was there in ${plural(group.length, 'session')}, and no session used it.`,
+            says: `The ${what} was there in ${plural(group.length, 'session')}, and no ${AGENT_NAMES[agent]} session used it.`,
             agent,
             scope: 'setup',
             extension,

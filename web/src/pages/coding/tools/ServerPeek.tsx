@@ -2,14 +2,22 @@ import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { RankedBars } from '../charts/RankedBars';
 import { useModelColor } from '../home/useHomeChart';
-import { Card, Label, SECOND_ACTION, Sentence, TEXT_LINK } from '../kit';
+import { Card, Label, SECOND_ACTION } from '../kit';
 import { SessionsWith } from '../sessions/SessionsWith';
 import { Spark } from '../skills/UseList';
 import { CopyForAgent } from '../simple';
 import { barsOfUsers, slotsOf, usesIn } from '../skills/uses';
-import { fullName } from '../projectLook';
-import { ageText, PATHS, plural, proofPath, serverName } from '../words';
-import { ORIGIN_TEXT, repairPrompt, usedText, type Server } from './serverWords';
+import { ageText, PATHS, plural, serverName } from '../words';
+import { Failures } from './Failures';
+import {
+  failsText,
+  idleText,
+  isOwn,
+  ORIGIN_TEXT,
+  repairPrompt,
+  usedText,
+  type Server,
+} from './serverWords';
 
 const COLOR = 'var(--series-1)';
 
@@ -24,7 +32,8 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
     title.current?.focus({ preventScroll: true });
   }, [isBeside]);
   const modelColor = useModelColor();
-  const { claim, isIdle, row } = server;
+  const { claims, idleFor, row } = server;
+  const fails = claims.length > 0;
   const {
     last_used_at,
     listed_sessions,
@@ -48,35 +57,30 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
         {serverName(name)}
       </Title>
       <p className="m-0 mt-1.5 text-[21px] font-semibold leading-[1.3] tracking-[-0.015em]">
-        {claim ? 'It fails often' : isIdle ? 'It was never used' : usedText(server)}
+        {fails ? failsText(server) : usedText(server)}
       </p>
       <div className="mt-1.5 max-w-[70ch] space-y-1 leading-[1.5] text-fg-2">
-        {claim ? (
-          <p className="m-0">
-            {claim.repository ? `In ${fullName(claim.repository)}: ` : ''}
-            <Sentence>{claim.says}</Sentence>{' '}
-            {claim.proof[0] ? (
-              <Link to={proofPath(claim.proof[0])} className={TEXT_LINK}>
-                Show the proof
-              </Link>
-            ) : null}
-          </p>
-        ) : null}
-        {isIdle ? (
-          <p className="m-0">{`Your agent loaded it in ${plural(idle, 'session')} for nothing.`}</p>
-        ) : idle > 0 && used_sessions > 0 ? (
+        {fails ? <Failures server={server} /> : null}
+        {idle > 0 && used_sessions > 0 ? (
           <p className="m-0">{`In the other ${plural(idle, 'session')}, your agent loaded it and did not need it.`}</p>
+        ) : null}
+        {idleFor.length > 0 ? (
+          <p className="m-0">{`${idleText(server)}, and it is loaded all the same.`}</p>
         ) : null}
         <p className="m-0">
           {origin ? ORIGIN_TEXT[origin] : 'Continua did not find who added it.'}
           {last_used_at ? ` Last used ${ageText(last_used_at, new Date())}.` : ''}
         </p>
       </div>
-      {claim ? (
+      {fails ? (
         <div className="mt-3.5">
-          <CopyForAgent main label="Copy repair prompt" text={repairPrompt(server)} />
+          <CopyForAgent
+            main
+            label={isOwn(server) ? 'Copy repair prompt' : 'Copy prompt'}
+            text={repairPrompt(server)}
+          />
         </div>
-      ) : isIdle ? (
+      ) : idleFor.length > 0 ? (
         <Link to={PATHS.switchOff} className={`mt-3.5 ${SECOND_ACTION}`}>
           See what you can switch off
         </Link>

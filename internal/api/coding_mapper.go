@@ -210,6 +210,7 @@ func codingExtension(extension *coding.Extension) CodingExtension {
 	mapped := CodingExtension{
 		Kind: CodingExtensionKind(extension.Kind), Name: extension.Name, ListedSessions: extension.ListedSessions,
 		UsedSessions: extension.UsedSessions, Uses: int(extension.Uses), Failed: int(extension.Failed), LastUsedAt: present(extension.LastUsed),
+		OnlyTemporary: present(extension.OnlyTemporary),
 		UsesOverTime: mapAll(extension.OverTime, func(uses *coding.UsesAt) CodingUsesAt {
 			return CodingUsesAt{At: uses.At, Uses: int(uses.Uses)}
 		}),

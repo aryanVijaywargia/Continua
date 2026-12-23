@@ -2,19 +2,19 @@ import { useState } from 'react';
 import type { CodingSetupItem } from '../../../api/coding';
 import { Action, Label, LoadError, QUIET_ACTION, Sentence, TEXT_LINK } from '../kit';
 import { Fold } from '../simple';
-import { plural } from '../words';
+import { AGENT_NAMES, plural } from '../words';
 import { setupName, setupPlace, type SetupChange } from './useSetupChange';
 
 type Reason = NonNullable<CodingSetupItem['reason']>;
 
 /** What broke or is there twice first, and last the rules, which can be better to correct. */
-const REASONS: ReadonlyArray<{ reason: Reason; why: string }> = [
-  { reason: 'missing', why: 'It cannot start any more.' },
-  { reason: 'double', why: 'It is there two times.' },
-  { reason: 'unused', why: 'No session used it.' },
+const REASONS: ReadonlyArray<{ reason: Reason; why: (item: CodingSetupItem) => string }> = [
+  { reason: 'missing', why: () => 'It cannot start any more.' },
+  { reason: 'double', why: () => 'It is there two times.' },
+  { reason: 'unused', why: ({ agent }) => `No ${AGENT_NAMES[agent]} session used it.` },
   {
     reason: 'old_rule',
-    why: 'It names something that is gone. It can be better to correct it.',
+    why: () => 'It names something that is gone. It can be better to correct it.',
   },
 ];
 
@@ -55,7 +55,9 @@ export function SwitchOff({
     ) : null;
   }
   const canGo = REASONS.flatMap(({ reason, why }) =>
-    items.filter((item) => item.change && item.reason === reason).map((item) => ({ item, why }))
+    items
+      .filter((item) => item.change && item.reason === reason)
+      .map((item) => ({ item, why: why(item) }))
   );
   /** What no file of Continua's reach has, together with the way to switch it off. */
   const ways = new Map<string, CodingSetupItem[]>();

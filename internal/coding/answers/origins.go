@@ -1,6 +1,8 @@
 package answers
 
 import (
+	"cmp"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -16,13 +18,20 @@ const (
 	FromProject  Origin = "project"
 	FromPlugin   Origin = "plugin"
 	FromProvider Origin = "provider"
+	FromOtherApp Origin = "other_app"
 )
 
-// appServers are the servers that the Claude apps and Claude Code bring themselves.
-var appServers = []string{
-	"Claude_Browser", "Claude_Preview", "Claude_in_Chrome", "ccd_session", "claude-code-remote", "claude-in-chrome", "computer-use", "ide", "mcp-registry",
-	"scheduled-tasks",
-}
+var (
+	// appServers are the servers that the Claude apps, Claude Code and Codex bring themselves.
+	appServers = []string{
+		"Claude_Browser", "Claude_Code_iOS_Simulator", "Claude_Preview", "Claude_in_Chrome", "claude-artifacts", "claude-code-remote", "claude-in-chrome",
+		"codex_app", "codex_tui", "computer-use", "cua_repl", "hearthbot", "ide", "mcp-registry", "scheduled-tasks", "terminal", "visualize",
+	}
+	// inProviderApp is a program in an app of a provider. The app writes such a server into the setup itself.
+	inProviderApp = regexp.MustCompile(`/(ChatGPT|Claude|Codex|Codex Computer Use)\.app/`)
+	// ofOtherApp are the names of the servers of T3 Code, which hands them to the agents that it starts.
+	ofOtherApp = regexp.MustCompile(`^t3[-_]code([-_]|$)`)
+)
 
 // ServerOrigins reads the servers in the setup of the user and of these projects one time, and returns what
 // says who added a server of a history.
@@ -43,15 +52,22 @@ func ServerOrigins(scope *SetupScope) func(name string) Origin {
 		for i := range servers {
 			switch server := &servers[i]; {
 			case !server.IsNamed(name):
+			case inProviderApp.MatchString(server.Program):
+				origin = cmp.Or(origin, FromProvider) // Another entry with the name says more.
 			case server.InProject:
 				origin = FromProject
 			default:
 				return FromUser
 			}
 		}
-		if origin == "" && slices.Contains(appServers, name) {
+		switch {
+		case origin != "":
+			return origin
+		case slices.Contains(appServers, name), strings.HasPrefix(name, "ccd_"):
 			return FromProvider
+		case ofOtherApp.MatchString(name):
+			return FromOtherApp
 		}
-		return origin
+		return ""
 	}
 }

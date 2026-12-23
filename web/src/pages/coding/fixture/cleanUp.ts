@@ -13,7 +13,7 @@ type Planned = Omit<CodingSetupItem, 'id'> & { id: string; claim?: string };
 const inUserSettings =
   'Continua switches it off in ~/.claude/settings.json. The files of the skill stay, and new sessions start without it.';
 const unusedSays = (what: string, sessions: number) =>
-  `The ${what} was there in ${sessions} sessions in all your projects over 27 days, and no session used it.`;
+  `The ${what} was there in ${sessions} sessions in all your projects over 27 days, and no Claude Code session used it.`;
 const { quill, tidepool } = REPOSITORIES;
 
 const ruleOut =

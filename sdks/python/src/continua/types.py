@@ -4174,6 +4174,7 @@ class Origin(Enum):
     - `project`: it is in the setup of a project
     - `plugin`: it came with a plugin
     - `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings
+    - `other_app`: another app, such as T3 Code, gives it to the agents that it starts
 
     """
 
@@ -4181,6 +4182,7 @@ class Origin(Enum):
     project = "project"
     plugin = "plugin"
     provider = "provider"
+    other_app = "other_app"
 
 
 class CodingExtensionUse(BaseModel):
@@ -5409,7 +5411,11 @@ class CodingExtension(BaseModel):
     )
     origin: Origin | None = Field(
         None,
-        description="Who added an MCP server. Absent for a skill, and when neither the name nor the setup says it, such as\nfor a server that the user removed.\n\n- `user`: it is in the user's own setup, for all projects\n- `project`: it is in the setup of a project\n- `plugin`: it came with a plugin\n- `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings\n",
+        description="Who added an MCP server. Absent for a skill, and when neither the name nor the setup says it, such as\nfor a server that the user removed.\n\n- `user`: it is in the user's own setup, for all projects\n- `project`: it is in the setup of a project\n- `plugin`: it came with a plugin\n- `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings\n- `other_app`: another app, such as T3 Code, gives it to the agents that it starts\n",
+    )
+    only_temporary: bool | None = Field(
+        None,
+        description="True when only sessions in temporary folders had it, and absent for the others",
     )
 
 

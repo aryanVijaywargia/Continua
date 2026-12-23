@@ -638,3 +638,35 @@ func TestHabits_OneForEachRuleOfAHook(t *testing.T) {
 	user := found[""]
 	assert.Equal(t, []any{"cat notes.txt", 3, false}, []any{user.Name, user.Times, user.ByHook})
 }
+
+// A server that failed and is not there any more is nothing to repair.
+func TestHabits_AFailingServerThatIsGone(t *testing.T) {
+	for name, tt := range map[string]struct {
+		folder  string
+		lists   agentlog.ExtensionKind
+		without int
+		isThere bool
+		want    Truth
+	}{
+		"two sessions without it":             {"/home/dev/shop", agentlog.MCPServer, 2, true, StillTrue},
+		"three sessions without it":           {"/home/dev/shop", agentlog.MCPServer, 3, true, NoLonger},
+		"three sessions of another project":   {"/home/dev/blog", agentlog.MCPServer, 3, true, StillTrue},
+		"three sessions that list no server":  {"/home/dev/shop", agentlog.Skill, 3, true, StillTrue},
+		"a server that no session ever lists": {"/home/dev/shop", agentlog.MCPServer, 3, false, StillTrue},
+	} {
+		db := openTestDB(t)
+		storeAll(t, db, daily(10, 5, func(_ int, h *history) {
+			if tt.isThere {
+				h.lists(agentlog.MCPServer, "tracker")
+			}
+			h.answer(1).call("mcp__tracker__get_issue", agentlog.Failed)
+		})...)
+		for i := range tt.without {
+			h := day(3-i, "x").answer(1)
+			h.Folder = tt.folder
+			h.lists(tt.lists, "tides")
+			store(t, db, mainFile(fmt.Sprint("newer", i)), &h.Batch)
+		}
+		assert.Equal(t, tt.want, theHabit(t, db, HabitFailingExtension).StillTrue, name)
+	}
+}

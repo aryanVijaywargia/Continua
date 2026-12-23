@@ -30,6 +30,8 @@ type UsesAt struct {
 type Extension struct {
 	Kind agentlog.ExtensionKind
 	Name string
+	// OnlyTemporary is true when only sessions in temporary folders had it, of all sessions.
+	OnlyTemporary bool
 	// ListedSessions could use it, and UsedSessions did.
 	ListedSessions, UsedSessions int
 	Uses                         int64
@@ -144,15 +146,26 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 		}
 		return rows[key]
 	}
+	temporary := make(map[int64]bool, len(all))
+	for i := range all {
+		temporary[all[i].row.ID] = all[i].Repository.Temporary
+	}
+	lasting := map[extensionKey]bool{}
 	for _, row := range listed {
+		key := extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}
+		if isTemporary, isKnown := temporary[row.Session]; isKnown && !isTemporary {
+			lasting[key] = true
+		}
 		if picked[row.Session] != nil {
-			rowOf(extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}).listed[row.Session] = true
+			rowOf(key).listed[row.Session] = true
 		}
 	}
 	for i := range uses {
+		lasting[uses[i].key] = lasting[uses[i].key] || !uses[i].session.Repository.Temporary
 		rowOf(uses[i].key).addUse(&uses[i])
 	}
-	for _, row := range rows {
+	for key, row := range rows {
+		row.OnlyTemporary = !lasting[key]
 		extensions = append(extensions, row.finish())
 	}
 	slices.SortFunc(extensions, func(a, b Extension) int {

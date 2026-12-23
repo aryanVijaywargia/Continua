@@ -84,7 +84,15 @@ const SERVERS: Array<{ of: Sample; loaded: number; tools: Array<[string, number]
     ],
   },
 ];
-const IDLE_SERVERS = ['plugin_studio_design-files', 'claude_ai_Mail', 'cloud-costs'];
+const IDLE_SERVERS = [
+  'plugin_studio_design-files',
+  'claude_ai_Mail',
+  'cloud-costs',
+  't3-code',
+  '3f0c2a91-5b7d-4e18-9a46-d2c8e1b07f35',
+  '8d41e6b2-0c9f-4a73-b5d8-61f2a7c3e904',
+];
+const TEMPORARY_SERVERS = ['fake-server', 'try-out'];
 
 /** Who added each made-up server. Nobody knows it of the others. */
 export const SERVER_ORIGINS: Record<string, CodingExtension['origin']> = {
@@ -95,6 +103,9 @@ export const SERVER_ORIGINS: Record<string, CodingExtension['origin']> = {
   'plugin_studio_design-files': 'plugin',
   tracker: 'project',
   'web-search': 'user',
+  't3-code': 'other_app',
+  '3f0c2a91-5b7d-4e18-9a46-d2c8e1b07f35': 'provider',
+  '8d41e6b2-0c9f-4a73-b5d8-61f2a7c3e904': 'provider',
 };
 
 const sum = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
@@ -111,6 +122,10 @@ export function moreServers(from?: string): CodingExtension[] {
       };
     }),
     ...IDLE_SERVERS.map((name) => unusedOne('mcp_server', name)),
+    ...TEMPORARY_SERVERS.map((name) => ({
+      ...unusedOne('mcp_server', name),
+      only_temporary: true,
+    })),
   ];
 }
 

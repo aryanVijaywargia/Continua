@@ -52,8 +52,10 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
         ))}
         {unused.length > 0 ? (
           <li>
-            <Row to={PATHS.switchOff} title="Some skills or MCP servers are never used">
-              <span className="block text-xs text-fg-3">You could switch them off</span>
+            <Row to={PATHS.switchOff} title="You could switch off some skills or MCP servers">
+              <span className="block text-xs text-fg-3">
+                An agent loads them and never used them
+              </span>
             </Row>
           </li>
         ) : null}

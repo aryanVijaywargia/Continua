@@ -1,8 +1,9 @@
 import type { CodingClaim, CodingFinding, CodingSameChange } from '../../../api/coding';
 import { fullName } from '../projectLook';
 import { useCodingClaims, useCodingFindings } from '../queries';
+import { failsNow } from '../tools/serverWords';
 import { useAllTime } from '../view';
-import { findingTitle, isOpen, plural } from '../words';
+import { AGENT_NAMES, findingTitle, isOpen, plural } from '../words';
 
 /** One thing that a change is good for. */
 export interface Reason extends CodingSameChange {
@@ -53,7 +54,7 @@ function titleOf(claim: CodingClaim, reasons: Suggestion['reasons']): string {
   const [{ about, finding, id }] = reasons;
   if (reasons.length > 1) {
     if (claim.kind === 'unused_extension') {
-      return `Switch off ${extensionCounts(reasons)} that no session used`;
+      return `Switch off ${extensionCounts(reasons)} that no ${AGENT_NAMES[claim.agent]} session used`;
     }
     if (claim.kind === 'unmarked_failures') {
       return `${reasons.length} checks can fail without an error for the agent`;
@@ -122,7 +123,12 @@ export function useSuggestions() {
     outdated: Boolean(findingsQuery.data?.outdated || claimsQuery.data?.outdated),
     /** What came back, and has no change that Continua can name. */
     noted: claims.filter(
-      ({ change, finding_id, still_true }) => !change && !finding_id && still_true !== 'no'
+      (claim) =>
+        !claim.change &&
+        !claim.finding_id &&
+        (claim.kind === 'failing_extension'
+          ? failsNow(claim, scope.project)
+          : claim.still_true !== 'no')
     ),
   };
 }
