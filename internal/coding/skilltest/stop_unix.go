@@ -40,3 +40,9 @@ func lockFile(file *os.File) error {
 	}
 	return err
 }
+
+// unlockFile gives a file free and closes it. Closing alone is not enough: a program that starts in another part of
+// this process has the file for a moment too, and the lock with it.
+func unlockFile(file *os.File) error {
+	return errors.Join(syscall.Flock(int(file.Fd()), syscall.LOCK_UN), file.Close()) //nolint:gosec // G115: as above.
+}

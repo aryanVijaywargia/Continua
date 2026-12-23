@@ -29,7 +29,7 @@ func (p *Plan) Openings(ctx context.Context, kinds map[string]verdict.RequestKin
 	if err := g.open(); err != nil {
 		return nil, err
 	}
-	defer func() { _ = g.log.Close() }()
+	defer func() { _ = unlockFile(g.log) }()
 	for number := 1; number <= 2; number++ {
 		specs := make([]Spec, 0, len(p.Tasks))
 		for _, task := range p.Tasks {

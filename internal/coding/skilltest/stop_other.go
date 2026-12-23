@@ -13,3 +13,5 @@ func stopWithChildren(*exec.Cmd) {}
 func stopRest(*exec.Cmd) {}
 
 func lockFile(*os.File) error { return nil }
+
+func unlockFile(file *os.File) error { return file.Close() }

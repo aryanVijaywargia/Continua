@@ -96,7 +96,7 @@ func (p *Plan) Play(ctx context.Context, do func(context.Context, Spec) (*Result
 	if err := g.open(); err != nil {
 		return nil, err
 	}
-	defer func() { _ = g.log.Close() }()
+	defer func() { _ = unlockFile(g.log) }()
 	for number := 1; number <= mostRuns; number++ {
 		specs := make([]Spec, 0, 2*len(p.Tasks))
 		for _, task := range p.Tasks {
@@ -132,7 +132,7 @@ func Hold(name string) (release func() error, err error) {
 	if err := lockFile(file); err != nil {
 		return nil, errors.Join(fmt.Errorf("lock %s: %w", name, err), file.Close())
 	}
-	return file.Close, nil
+	return func() error { return unlockFile(file) }, nil
 }
 
 type game struct {
