@@ -19,6 +19,9 @@ import type {
   CodingFactKind,
   CodingFilter,
   CodingFinding,
+  CodingHelper,
+  CodingRepairChange,
+  CodingRepairRequest,
   CodingFindingDetail,
   CodingMatch,
   CodingMissedList,
@@ -31,6 +34,7 @@ import type {
   CodingSessionSort,
   CodingSetupItem,
   CodingSetupRequest,
+  CodingSkillAdvice,
   CodingSkillList,
   CodingSkillTestList,
   CodingStatus,
@@ -51,6 +55,7 @@ import { problemOf } from '../words';
 import { countHours, drawActivity } from './activity';
 import { writeDraft } from './drafts';
 import { SampleSetup } from './cleanUp';
+import { SampleRepairs } from './repairs';
 import { sampleEffects } from './effects';
 import { fullClaims, fullExtensions, fullSkills } from './fullSetup';
 import { moreServers, moreSkills } from './moreSkills';
@@ -90,6 +95,19 @@ const NEEDS_TEXT: ReadonlyArray<CodingFinding['kind']> = [
   'not_seen_again',
 ];
 
+/** Starts the id of a line in an instruction file, before the id of its claim. */
+const ADVICE_CHANGE = 'advice-';
+
+const FAULTS: ReadonlyArray<CodingSkillAdvice['facts'][number]['kind']> = [
+  'gone',
+  'command_fails',
+  'no_description',
+];
+const JUST_REPAIRED = {
+  kind: 'too_early',
+  says: 'It was repaired just now, so no session had it as it is.',
+} as const;
+
 export interface SampleApiOptions {
   now?: number;
   /** The first visit, before the person lets Continua read the sessions. */
@@ -102,6 +120,10 @@ export interface SampleApiOptions {
   manySkills?: boolean;
   /** With `manySkills`: as many faults and problems as a setup has after a year. */
   fullSetup?: boolean;
+  /** Whether the agent of the person can repair skills here. Without it, there is none. */
+  helper?: CodingHelper['state'];
+  /** How long a repair takes. */
+  repairMs?: number;
   /** How long each answer of the import takes. */
   importTickMs?: number;
 }
@@ -127,6 +149,7 @@ class SampleApi implements CodingApi {
   private readonly decisions = new Map<string, CodingFinding['decision']>();
   private readonly reviews = new Map<string, CodingReview>();
   private readonly setup = new SampleSetup();
+  private readonly repairs: SampleRepairs;
 
   constructor({
     now = Date.now(),
@@ -136,7 +159,10 @@ class SampleApi implements CodingApi {
     withCopy = false,
     manySkills = false,
     fullSetup = false,
+    helper,
+    repairMs = 6000,
   }: SampleApiOptions) {
+    this.repairs = new SampleRepairs(helper, repairMs);
     this.now = now;
     this.importTickMs = importTickMs;
     this.withCopy = withCopy;
@@ -709,6 +735,20 @@ class SampleApi implements CodingApi {
   }
 
   async changeSetup(body: CodingSetupRequest) {
+    if (body.action === 'add_advice') {
+      await this.decide({ ids: body.ids, state: 'applied' });
+      return {
+        results: body.ids.map((id) => ({ id, done: true, change: `${ADVICE_CHANGE}${id}` })),
+      };
+    }
+    const advice = body.ids.filter((id) => id.startsWith(ADVICE_CHANGE));
+    if (advice.length > 0) {
+      await this.decide({
+        ids: advice.map((id) => id.slice(ADVICE_CHANGE.length)),
+        state: 'open',
+      });
+      return { results: advice.map((id) => ({ id, done: true })) };
+    }
     const { claims, results } = this.setup.change(body);
     if (claims.length > 0) {
       await this.decide({
@@ -717,6 +757,35 @@ class SampleApi implements CodingApi {
       });
     }
     return { results };
+  }
+
+  async listHelpers() {
+    return this.repairs.helpers();
+  }
+
+  async setHelperKey(_agent: CodingAgentId, key: string) {
+    return this.repairs.setKey(key);
+  }
+
+  async listRepairs() {
+    this.requireConsent();
+    return { repairs: this.repairs.list() };
+  }
+
+  async getRepair(id: string) {
+    return this.repairs.get(id);
+  }
+
+  async startRepair(body: CodingRepairRequest) {
+    const { skills } = await this.listSkills({});
+    return this.repairs.start(
+      body,
+      skills.filter(({ name }) => body.skills.includes(name))
+    );
+  }
+
+  async changeRepair(id: string, body: CodingRepairChange) {
+    return this.repairs.change(id, body);
   }
 
   async listExtensions(query: CodingFilter) {
@@ -750,9 +819,20 @@ class SampleApi implements CodingApi {
     );
     list.skills.unshift(...own);
     const { tests } = await this.listSkillTests();
+    const off = this.setup.skillsOff();
+    const repaired = this.repairs.repaired();
+    const there = list.skills
+      .filter(({ name }) => !off.has(name))
+      .map((skill): CodingSkillAdvice => {
+        if (!repaired.has(skill.name) || skill.group !== 'fix') return skill;
+        const facts = skill.facts.filter(({ kind }) => !FAULTS.includes(kind));
+        return facts.length > 0
+          ? { ...skill, facts, group: facts[0].kind === 'not_tested' ? 'worth_a_test' : 'fine' }
+          : { ...skill, facts: [{ ...skill.facts[0], ...JUST_REPAIRED }], group: 'fine' };
+      });
     return {
       ...list,
-      skills: list.skills.map((skill) => {
+      skills: there.map((skill) => {
         const own = tests.filter((test) => test.skill === skill.name).map(({ name }) => name);
         const tested = factsOfTests(tests, skill.name);
         if (tested.length === 0) return { ...skill, tests: own };

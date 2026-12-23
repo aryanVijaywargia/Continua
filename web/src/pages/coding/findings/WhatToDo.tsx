@@ -17,6 +17,7 @@ import { useDecideCoding } from '../queries';
 import { CopyChange } from '../suggestions/CopyChange';
 import { Change } from '../suggestions/parts';
 import { draftPath } from '../words';
+import { SetupButton } from '../work/SetupButton';
 import { BESIDE, ROOMY } from './look';
 import { ReasonForm } from './ReasonForm';
 import { SkillNameForm } from './SkillNameForm';
@@ -78,8 +79,16 @@ export function WhatToDo({ finding }: { finding: CodingFinding }) {
           <p className="m-0 text-fg-2">Put this line into {fullName(finding.repository)}:</p>
           <Change file={change.put_in} text={change.text} />
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <CopyChange change={change.text} />
-            <span className="text-xs text-fg-3">Continua does not change your files.</span>
+            {finding.decision.state === 'open' ? (
+              <SetupButton
+                main
+                action="add_advice"
+                done={`Added to ${change.put_in}.`}
+                ids={[finding.id]}
+                label={`Add it to ${change.put_in}`}
+              />
+            ) : null}
+            <CopyChange change={change.text} main={false} />
           </div>
         </>
       ) : null}

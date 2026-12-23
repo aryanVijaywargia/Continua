@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingExtension, CodingSkillAdvice } from '../../../api/coding';
 import {
@@ -9,6 +9,7 @@ import {
   LoadError,
   MAIN_ACTION,
   PAGE,
+  QUIET_ACTION,
   Sentence,
   STACK,
   TEXT_LINK,
@@ -34,6 +35,10 @@ import {
   type TestAnswer,
   type TestsOfSkill,
 } from './testWords';
+import { ConnectLink } from '../work/ConnectHelper';
+import { priceOf, useHelper } from '../work/helper';
+import { canRepair, RepairButton, RepairPanel, useRepairOf } from '../work/Repair';
+import { SetupButton } from '../work/SetupButton';
 import { slotsOf, usesIn } from './uses';
 import { useEver } from './useEver';
 import { Spark } from './UseList';
@@ -138,15 +143,96 @@ function Says({ children, title, why }: { children?: ReactNode; title: string; w
   );
 }
 
-/** What the person says to their agent, in view before they copy it. */
-const Prompt = ({ text }: { text: string }) => (
-  <div className="mt-4 max-w-[640px]">
-    <Label as="h3">Paste this to your agent</Label>
-    <p className="m-0 mb-3 mt-1.5 whitespace-pre-line rounded-[8px] border border-line bg-soft px-3 py-2.5 text-xs leading-[1.5] text-fg-2 [overflow-wrap:anywhere]">
-      {text}
-    </p>
-    <CopyForAgent main text={text} />
-  </div>
+const PromptText = ({ text }: { text: string }) => (
+  <p className="m-0 mt-1.5 whitespace-pre-line rounded-[8px] border border-line bg-soft px-3 py-2.5 text-xs leading-[1.5] text-fg-2 [overflow-wrap:anywhere]">
+    {text}
+  </p>
+);
+
+/** What Continua can do itself, and the prompt for the person who wants another agent to do it. */
+function Do({ children, note, text }: { children: ReactNode; note: ReactNode; text: string }) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <div className="mt-4 max-w-[640px]">
+      <div className="flex flex-wrap items-center gap-2">
+        {children}
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          className={QUIET_ACTION}
+          onClick={() => setIsOpen(!isOpen)}
+        >
+          Use another agent
+        </button>
+      </div>
+      <p className="m-0 mt-2 text-xs leading-[1.5] text-fg-3">{note}</p>
+      {isOpen ? (
+        <div className="mt-3">
+          <Label as="h3">Paste this to your agent</Label>
+          <PromptText text={text} />
+          <div className="mt-2.5">
+            <CopyForAgent text={text} />
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Lets the agent of the person repair the skill here, or gives them the words for it. */
+function RepairIt({ kind, name, text }: { kind: string; name: string; text: string }) {
+  const { helper, isReady, name: helperName } = useHelper();
+  const repair = useRepairOf([name]);
+  if (repair) {
+    return (
+      <RepairPanel repair={repair}>
+        <CopyForAgent quiet text={text} />
+      </RepairPanel>
+    );
+  }
+  if (helper && isReady && canRepair(kind)) {
+    return (
+      <Do
+        note={`${helperName} does the work and shows you the change before it is saved. ${priceOf(helper)}`}
+        text={text}
+      >
+        <RepairButton main kind={kind} label="Repair it" skills={[name]} />
+      </Do>
+    );
+  }
+  return (
+    <div className="mt-4 max-w-[640px]">
+      <Label as="h3">Paste this to your agent</Label>
+      <PromptText text={text} />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <CopyForAgent main text={text} />
+        {helper && !isReady && canRepair(kind) ? <ConnectLink helper={helper} /> : null}
+      </div>
+    </div>
+  );
+}
+
+const SwitchOff = ({
+  main = false,
+  name,
+  text,
+}: {
+  main?: boolean;
+  name: string;
+  text: string;
+}) => (
+  <Do
+    note="It stays in its folder, new sessions start without it, and you can bring it back."
+    text={text}
+  >
+    <SetupButton
+      action="switch_off_skills"
+      done={`${name} is switched off.`}
+      ids={[name]}
+      label="Switch it off"
+      main={main}
+    />
+  </Do>
 );
 
 const Actions = ({ children }: { children: ReactNode }) => (
@@ -187,14 +273,14 @@ function Verdict({
             </p>
           ))}
         >
-          <Prompt text={requestFor(fact.kind, [advice])} />
+          <RepairIt kind={fact.kind} name={name} text={requestFor(fact.kind, [advice])} />
         </Says>
         {removal ? (
           <div className="mt-6 border-t border-line pt-4">
             <p className="m-0 max-w-[70ch] leading-[1.5]">
-              Or remove it. {WHYS[answer!.from.verdict.word]}
+              Or do without it. {WHYS[answer!.from.verdict.word]}
             </p>
-            <Prompt text={requestFor(removal, [advice])} />
+            <SwitchOff name={name} text={requestFor(removal, [advice])} />
           </div>
         ) : null}
         {waitsFor ? (
@@ -299,7 +385,7 @@ function Verdict({
 
 const TITLES: Record<NonNullable<SkillResult['verdict']>['word'], string> = {
   helps: 'Keep this skill.',
-  hurts: 'Remove this skill.',
+  hurts: 'Switch this skill off.',
   not_needed: 'You may not need this skill.',
   cant_tell: 'The test gave no clear answer.',
   not_tested: 'The test gave no clear answer.',
@@ -349,7 +435,9 @@ function Tested({
         </Label>
         <ResultPicture verdict={verdict} />
       </div>
-      {removal && advice ? <Prompt text={requestFor(removal, [advice])} /> : null}
+      {removal && advice ? (
+        <SwitchOff main name={advice.name} text={requestFor(removal, [advice])} />
+      ) : null}
     </Says>
   );
 }

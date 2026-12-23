@@ -26,6 +26,9 @@ import { WHOLE_SETUP } from '../suggestions/useSuggestions';
 import { useAllTime } from '../view';
 import { AGENT_NAMES, plural, serverName } from '../words';
 
+/** The other actions are for the pages of skills and suggestions. */
+type CleanUpAction = Extract<CodingSetupRequest['action'], 'switch_off' | 'keep' | 'bring_back'>;
+
 type Reason = NonNullable<CodingSetupItem['reason']>;
 
 const GROUPS: ReadonlyArray<{ reason: Reason; title: string; lead: string }> = [
@@ -70,7 +73,7 @@ export function CleanUpPage() {
   /** What the person ticked or not. The others are ticked when their reason is a clear one. */
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [done, setDone] = useState<{
-    action: CodingSetupRequest['action'];
+    action: CleanUpAction;
     results: CodingSetupResult[];
   }>();
   const { data } = cleanUp;
@@ -78,7 +81,7 @@ export function CleanUpPage() {
   const canGo = items.filter((item) => item.change);
   const isTicked = ({ id, reason }: CodingSetupItem) => ticks[id] ?? reason !== 'old_rule';
   const ticked = canGo.filter(isTicked).map(({ id }) => id);
-  const save = (action: CodingSetupRequest['action'], ids: string[]) => {
+  const save = (action: CleanUpAction, ids: string[]) => {
     setDone(undefined);
     change.mutate(
       { action, ids },
@@ -488,7 +491,7 @@ function DoneList({
   ) : null;
 }
 
-const RESULTS: Record<CodingSetupRequest['action'], (count: number) => ReactNode> = {
+const RESULTS: Record<CleanUpAction, (count: number) => ReactNode> = {
   switch_off: (count) =>
     `Switched off ${count}. New sessions start without ${count === 1 ? 'it' : 'them'}.`,
   keep: () => 'Saved. It is below now, under “You keep these”.',
@@ -503,7 +506,7 @@ function Result({
   onUndo,
   results,
 }: {
-  action: CodingSetupRequest['action'];
+  action: CleanUpAction;
   busy: boolean;
   onClose: () => void;
   onUndo: (ids: string[]) => void;

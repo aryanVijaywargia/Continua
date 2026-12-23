@@ -3672,17 +3672,153 @@ class CodingSetupItem(BaseModel):
     at: AwareDatetime | None = Field(None, description="When the user decided")
 
 
+class State6(Enum):
+    """
+    - `ready`: it is signed in, or has an API key
+    - `signed_out`: it is installed and has neither
+    - `missing`: Continua does not find its program
+
+    """
+
+    ready = "ready"
+    signed_out = "signed_out"
+    missing = "missing"
+
+
+class Pays(Enum):
+    """
+    What a run uses, for a `ready` one: the limit of a plan, the money of an API key, or
+    `other` when the agent does not say it
+
+    """
+
+    plan = "plan"
+    api_key = "api_key"
+    other = "other"
+
+
+class KeySource(Enum):
+    """
+    Who has the API key. Only with `api_key`.
+    """
+
+    continua = "continua"
+    agent = "agent"
+
+
+class CodingHelper(BaseModel):
+    """
+    A coding agent on this machine that can do work for the user
+    """
+
+    agent: CodingAgentId
+    state: State6 = Field(
+        ...,
+        description="- `ready`: it is signed in, or has an API key\n- `signed_out`: it is installed and has neither\n- `missing`: Continua does not find its program\n",
+    )
+    pays: Pays | None = Field(
+        None,
+        description="What a run uses, for a `ready` one: the limit of a plan, the money of an API key, or\n`other` when the agent does not say it\n",
+    )
+    key_source: KeySource | None = Field(
+        None, description="Who has the API key. Only with `api_key`."
+    )
+    key_last4: str | None = Field(
+        None, description="The end of the key that Continua has stored"
+    )
+
+
+class CodingHelperKey(BaseModel):
+    api_key: str = Field(
+        ...,
+        description="The key, or an empty text to delete the stored one",
+        max_length=500,
+    )
+
+
+class Kind10(Enum):
+    """
+    The fault that the user saw. The agent repairs the other faults of the skills too.
+    """
+
+    gone = "gone"
+    command_fails = "command_fails"
+    no_description = "no_description"
+
+
+class CodingRepairRequest(BaseModel):
+    kind: Kind10 = Field(
+        ...,
+        description="The fault that the user saw. The agent repairs the other faults of the skills too.",
+    )
+    skills: list[str] = Field(..., max_length=50, min_length=1)
+
+
 class Action(Enum):
+    save = "save"
+    discard = "discard"
+    stop = "stop"
+    undo = "undo"
+
+
+class CodingRepairChange(BaseModel):
+    action: Action
+    skills: list[str] | None = Field(
+        None,
+        description="With `save`, only the files of these skills. Absent for all of them.",
+        min_length=1,
+    )
+
+
+class Kind11(Enum):
+    gone = "gone"
+    command_fails = "command_fails"
+    no_description = "no_description"
+
+
+class State7(Enum):
+    """
+    - `working`: the agent works on it
+    - `ready`: it waits for the user, and nothing is changed so far
+    - `saved`: the files are changed
+    - `undone`: the files are as they were before
+    - `discarded`, `stopped`: the user did not want it
+    - `failed`: there is no change to save, and `says` or `problem` has the reason
+
+    """
+
+    working = "working"
+    ready = "ready"
+    saved = "saved"
+    undone = "undone"
+    discarded = "discarded"
+    stopped = "stopped"
+    failed = "failed"
+
+
+class CodingRepairFile(BaseModel):
+    skill: str
+    path: str = Field(
+        ..., description="Where the file is, from the home folder with `~`"
+    )
+    before: str | None = Field(None, description="Absent for a new file")
+    after: str
+    saved: bool = Field(..., description="False also for a file that the user left out")
+
+
+class Action1(Enum):
     switch_off = "switch_off"
     keep = "keep"
     bring_back = "bring_back"
+    switch_off_skills = "switch_off_skills"
+    add_advice = "add_advice"
 
 
 class CodingSetupRequest(BaseModel):
-    action: Action
+    action: Action1
     ids: list[str] = Field(
         ...,
-        description="Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`\n",
+        description="Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The\nnames of skills for `switch_off_skills`, and the ids of claims or findings for\n`add_advice`.\n",
         max_length=1000,
         min_length=1,
     )
@@ -3931,7 +4067,7 @@ class StillTrue(Enum):
     unknown = "unknown"
 
 
-class Kind10(Enum):
+class Kind12(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
 
@@ -3941,7 +4077,7 @@ class CodingClaimExtension(BaseModel):
     The skill or the MCP server that the claim is about. Absent when it is about none.
     """
 
-    kind: Kind10
+    kind: Kind12
     name: str = Field(
         ...,
         description="The name of a skill of a plugin starts with that of the plugin and a colon",
@@ -5067,6 +5203,29 @@ class CodingCleanUp(BaseModel):
     )
 
 
+class CodingHelperList(BaseModel):
+    helpers: list[CodingHelper]
+
+
+class CodingRepair(BaseModel):
+    id: str
+    kind: Kind11
+    skills: list[str]
+    agent: CodingAgentId
+    state: State7 = Field(
+        ...,
+        description="- `working`: the agent works on it\n- `ready`: it waits for the user, and nothing is changed so far\n- `saved`: the files are changed\n- `undone`: the files are as they were before\n- `discarded`, `stopped`: the user did not want it\n- `failed`: there is no change to save, and `says` or `problem` has the reason\n",
+    )
+    says: str | None = Field(None, description="What the agent says about its work")
+    problem: str | None = Field(None, description="Why it failed")
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None = Field(None, description="When the agent was done")
+    decided_at: AwareDatetime | None = Field(
+        None, description="When the user saved, discarded, stopped or undid it"
+    )
+    files: list[CodingRepairFile]
+
+
 class CodingSetupResults(BaseModel):
     results: list[CodingSetupResult]
 
@@ -5201,7 +5360,7 @@ class CodingToolList(BaseModel):
 
 
 class CodingExtension(BaseModel):
-    kind: Kind10
+    kind: Kind12
     name: str
     listed_sessions: int = Field(
         ..., description="In how many sessions the agent could use it"
@@ -5635,6 +5794,10 @@ class CodingSkillTestResult(BaseModel):
     notes: list[str] = Field(..., description="Sentences about the runs")
     verdict: CodingSkillVerdict | None = None
     opening: CodingSkillOpening | None = None
+
+
+class CodingRepairList(BaseModel):
+    repairs: list[CodingRepair]
 
 
 class CodingExtensionList(BaseModel):

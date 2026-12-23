@@ -19,6 +19,11 @@ import { useCodingSkills } from '../queries';
 import { Answer, Block, CopyForAgent, Fold, Item } from '../simple';
 import { useAllTime, useCodingView } from '../view';
 import { PATHS, plural, skillPath } from '../words';
+import { ConnectLink } from '../work/ConnectHelper';
+import { priceOf, useHelper } from '../work/helper';
+import { canRepair, RepairButton, RepairPanel, useRepairOf } from '../work/Repair';
+import { Repaired } from '../work/Repaired';
+import { SetupButton } from '../work/SetupButton';
 import { SkillCharts } from './SkillCharts';
 import { SkillPage } from './SkillPage';
 import { countOf, sessionsOf, stateOf, tasksOf, usedText, type SkillTask } from './skillWords';
@@ -44,6 +49,7 @@ export function SkillsPage() {
 function AllSkills({ picked }: { picked?: string }) {
   const { advanced } = useCodingView();
   const list = useCodingSkills(useAllTime());
+  const { helper, isReady, name: helperName } = useHelper();
   const { data } = list;
   if (!data) {
     return (
@@ -97,7 +103,19 @@ function AllSkills({ picked }: { picked?: string }) {
         </p>
       ) : null}
       {repairs.length > 0 ? (
-        <Block title="Repair" note="Copy a prompt and paste it to your agent. It does the rest.">
+        <Block
+          title="Repair"
+          note={
+            helper && isReady ? (
+              `${helperName} does the work and shows you each change before it is saved. ${priceOf(helper)}`
+            ) : (
+              <>
+                Copy a prompt and paste it to your agent. It does the rest.{' '}
+                {helper ? <ConnectLink helper={helper} /> : null}
+              </>
+            )
+          }
+        >
           {repairs.map((task) => (
             <Task key={task.kind} task={task} />
           ))}
@@ -118,13 +136,14 @@ function AllSkills({ picked }: { picked?: string }) {
       {canGo.length > 0 ? (
         <Block
           title="Consider removing"
-          note="With the prompt, your agent moves a skill aside, so you can get it back."
+          note="Switched off, a skill stays in its folder, and you can bring it back."
         >
           {canGo.map((task) => (
             <Task key={task.kind} task={task} />
           ))}
         </Block>
       ) : null}
+      <Repaired />
       <ToTest skills={toTest} />
       {skills.length > 0 ? (
         <Fold title={`All ${skills.length} skills`} note="Search, and see how each one is used">
@@ -168,8 +187,19 @@ function headlineOf(repairs: number, canGo: number, notes: number): string {
   return canGo > 0 ? `${needs}, and you could remove ${canGo}` : needs;
 }
 
-function Task({ task: { cleanUp, mark, part, request, skills, title, why } }: { task: SkillTask }) {
+function Task({
+  task: { cleanUp, kind, mark, part, request, skills, title, why },
+}: {
+  task: SkillTask;
+}) {
   const [isOpen, setIsOpen] = useState(false);
+  const { isReady } = useHelper();
+  const names = skills.map((skill) => skill.name);
+  const running = useRepairOf(names);
+  const repair = part === 'repair' ? running : undefined;
+  const prompt = (quiet: boolean) => (
+    <CopyForAgent quiet={quiet} text={request} what={title ?? skills[0].name} />
+  );
   const [{ name }] = skills;
   const isOne = title === undefined;
   return (
@@ -208,15 +238,39 @@ function Task({ task: { cleanUp, mark, part, request, skills, title, why } }: { 
           <Link to={PATHS.cleanUp} className={SECOND_ACTION}>
             Choose in Clean up
           </Link>
+        ) : part === 'can_go' ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <SetupButton
+              action="switch_off_skills"
+              done={isOne ? `${name} is switched off.` : `${names.length} skills are switched off.`}
+              ids={names}
+              label={isOne ? 'Switch it off' : 'Switch them off'}
+              what={title ?? name}
+            />
+            {prompt(true)}
+          </div>
+        ) : repair ? null : isReady && canRepair(kind) ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <RepairButton
+              kind={kind}
+              label={
+                isOne
+                  ? 'Repair it'
+                  : names.length === 2
+                    ? 'Repair both'
+                    : `Repair all ${names.length}`
+              }
+              skills={names}
+              what={title ?? name}
+            />
+            {prompt(true)}
+          </div>
         ) : (
-          <CopyForAgent
-            label={part === 'repair' ? 'Copy repair prompt' : 'Copy removal prompt'}
-            text={request}
-            what={title ?? name}
-          />
+          prompt(false)
         )
       }
     >
+      {repair ? <RepairPanel repair={repair}>{prompt(true)}</RepairPanel> : null}
       {isOpen ? (
         <ul className="m-0 mt-2 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-x-5 gap-y-1 p-0">
           {skills.map((skill) => (

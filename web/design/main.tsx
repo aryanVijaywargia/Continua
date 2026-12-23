@@ -20,6 +20,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         withCopy: true,
         manySkills: true,
         fullSetup: true,
+        helper: 'ready',
       })}
     >
       <ThemeProvider>

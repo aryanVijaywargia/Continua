@@ -2711,8 +2711,13 @@ export interface paths {
          *     deleted. `keep` changes no file and takes it out of the suggestions. `bring_back` undoes
          *     both. One that does not work stops no other one, and its result says why.
          *
-         *     The ids come from `GET /api/coding/clean-up`. The server looks for them again in the files,
-         *     so a request can't name a file.
+         *     `switch_off_skills` is `switch_off` for skills by their names, also for those that sessions
+         *     use, such as after a test. `add_advice` writes the `change` of a claim or of a finding at
+         *     the end of the instruction file of its project, and records it as applied. `bring_back`
+         *     undoes these two as well.
+         *
+         *     The ids come from `GET /api/coding/clean-up` and the lists of skills, claims and findings.
+         *     The server looks for them again, so a request can't name a file or a text.
          *
          */
         put: operations["changeCodingSetup"];
@@ -2846,6 +2851,109 @@ export interface paths {
          */
         get: operations["listCodingMissedSkill"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/helpers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the coding agents that can do work for the user
+         * @description Asks each supported agent on this machine if it is signed in, with a command of its own.
+         *     Continua does not open the files that hold a sign-in. The answer is kept for a minute.
+         *
+         */
+        get: operations["listCodingHelpers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/helpers/{agent}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store or delete the API key for an agent
+         * @description The key goes to the OS keychain, or to a file that only the user can read where there is no
+         *     keychain. An agent gets it only when it is not signed in itself. Without
+         *     `CONTINUA_AUTH_TOKEN`, only this machine can change it.
+         *
+         */
+        put: operations["setCodingHelperKey"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/repairs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the repairs of skills
+         * @description Those that run, wait for the user or were saved, and the others of the last day. The last
+         *     one comes first. `files` is empty here.
+         *
+         */
+        get: operations["listCodingRepairs"];
+        put?: never;
+        /**
+         * Let an agent repair skills
+         * @description Starts the user's own coding agent once, in the background. It works in copies of the
+         *     skills and can read the projects that they belong to. It gets no shell, no network and no
+         *     MCP server, and it can't change the skills themselves: that needs `save` in
+         *     `PUT /api/coding/repairs/{id}`. The run uses a part of the limit of the user's plan, or
+         *     costs money with an API key.
+         *
+         */
+        post: operations["startCodingRepair"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/repairs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Show a repair with the changed files */
+        get: operations["getCodingRepair"];
+        /**
+         * Save, discard, stop or undo a repair
+         * @description `save` writes the changed files of a repair that is `ready`, and keeps the text that was
+         *     there before. It changes nothing when one of the files is another one now. `undo` puts that
+         *     text back, unless somebody changed a file after that. `discard` is for a repair that is
+         *     `ready`, and `stop` for one that is `working`.
+         *
+         */
+        put: operations["changeCodingRepair"];
         post?: never;
         delete?: never;
         options?: never;
@@ -7056,10 +7164,107 @@ export interface components {
              */
             at?: string;
         };
+        CodingHelperList: {
+            helpers: components["schemas"]["CodingHelper"][];
+        };
+        /** @description A coding agent on this machine that can do work for the user */
+        CodingHelper: {
+            agent: components["schemas"]["CodingAgentId"];
+            /**
+             * @description - `ready`: it is signed in, or has an API key
+             *     - `signed_out`: it is installed and has neither
+             *     - `missing`: Continua does not find its program
+             *
+             * @enum {string}
+             */
+            state: "ready" | "signed_out" | "missing";
+            /**
+             * @description What a run uses, for a `ready` one: the limit of a plan, the money of an API key, or
+             *     `other` when the agent does not say it
+             *
+             * @enum {string}
+             */
+            pays?: "plan" | "api_key" | "other";
+            /**
+             * @description Who has the API key. Only with `api_key`.
+             * @enum {string}
+             */
+            key_source?: "continua" | "agent";
+            /** @description The end of the key that Continua has stored */
+            key_last4?: string;
+        };
+        CodingHelperKey: {
+            /** @description The key, or an empty text to delete the stored one */
+            api_key: string;
+        };
+        CodingRepairRequest: {
+            /**
+             * @description The fault that the user saw. The agent repairs the other faults of the skills too.
+             * @enum {string}
+             */
+            kind: "gone" | "command_fails" | "no_description";
+            skills: string[];
+        };
+        CodingRepairChange: {
+            /** @enum {string} */
+            action: "save" | "discard" | "stop" | "undo";
+            /** @description With `save`, only the files of these skills. Absent for all of them. */
+            skills?: string[];
+        };
+        CodingRepairList: {
+            repairs: components["schemas"]["CodingRepair"][];
+        };
+        CodingRepair: {
+            id: string;
+            /** @enum {string} */
+            kind: "gone" | "command_fails" | "no_description";
+            skills: string[];
+            agent: components["schemas"]["CodingAgentId"];
+            /**
+             * @description - `working`: the agent works on it
+             *     - `ready`: it waits for the user, and nothing is changed so far
+             *     - `saved`: the files are changed
+             *     - `undone`: the files are as they were before
+             *     - `discarded`, `stopped`: the user did not want it
+             *     - `failed`: there is no change to save, and `says` or `problem` has the reason
+             *
+             * @enum {string}
+             */
+            state: "working" | "ready" | "saved" | "undone" | "discarded" | "stopped" | "failed";
+            /** @description What the agent says about its work */
+            says?: string;
+            /** @description Why it failed */
+            problem?: string;
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description When the agent was done
+             */
+            ended_at?: string;
+            /**
+             * Format: date-time
+             * @description When the user saved, discarded, stopped or undid it
+             */
+            decided_at?: string;
+            files: components["schemas"]["CodingRepairFile"][];
+        };
+        CodingRepairFile: {
+            skill: string;
+            /** @description Where the file is, from the home folder with `~` */
+            path: string;
+            /** @description Absent for a new file */
+            before?: string;
+            after: string;
+            /** @description False also for a file that the user left out */
+            saved: boolean;
+        };
         CodingSetupRequest: {
             /** @enum {string} */
-            action: "switch_off" | "keep" | "bring_back";
-            /** @description Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`
+            action: "switch_off" | "keep" | "bring_back" | "switch_off_skills" | "add_advice";
+            /** @description Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The
+             *     names of skills for `switch_off_skills`, and the ids of claims or findings for
+             *     `add_advice`.
              *      */
             ids: string[];
         };
@@ -7657,6 +7862,17 @@ export interface components {
          *     each of its endpoints answers `501` with code `not_implemented` until it is built.
          *      */
         NotImplemented: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Only this machine can start an agent or change its files, or a client with
+         *     `CONTINUA_AUTH_TOKEN`. Code `remote_change`.
+         *      */
+        CodingRemoteChange: {
             headers: {
                 [name: string]: unknown;
             };
@@ -12751,6 +12967,193 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingHelpers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agents, also those that are not ready */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingHelperList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    setCodingHelperKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: components["schemas"]["CodingAgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingHelperKey"];
+            };
+        };
+        responses: {
+            /** @description The agents after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingHelperList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CodingRemoteChange"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingRepairs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repairs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingRepairList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    startCodingRepair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingRepairRequest"];
+            };
+        };
+        responses: {
+            /** @description The repair, which has started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingRepair"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CodingRemoteChange"];
+            /** @description One of the skills is in a repair already (code `coding_repair_running`), no agent is
+             *     ready (code `coding_no_helper`), there is nothing to repair (code
+             *     `coding_nothing_to_repair`), or the user has not allowed to read sessions (code
+             *     `coding_consent_needed`)
+             *      */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingRepair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repair */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingRepair"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    changeCodingRepair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingRepairChange"];
+            };
+        };
+        responses: {
+            /** @description The repair after it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingRepair"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CodingRemoteChange"];
+            404: components["responses"]["CodingNotFound"];
+            /** @description The repair is in another state (code `coding_repair_state`), a file was changed since
+             *     (code `coding_file_changed`), or the user has not allowed to read sessions (code
+             *     `coding_consent_needed`)
+             *      */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             501: components["responses"]["CodingNotImplemented"];
         };
     };

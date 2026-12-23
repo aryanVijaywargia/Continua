@@ -3,6 +3,7 @@ import type { CodingDecisionRequest } from '../../../api/coding';
 import { ReasonForm } from '../findings/ReasonForm';
 import { Action, QUIET_ACTION } from '../kit';
 import { useDecideCoding } from '../queries';
+import { SetupButton } from '../work/SetupButton';
 import { CopyChange } from './CopyChange';
 import { useOnSaved } from './saved';
 import type { Reason } from './useSuggestions';
@@ -12,12 +13,15 @@ export function Decide({
   canApply = true,
   change,
   children,
+  file,
   reasons,
 }: {
   /** False for a skill to make, because its page asks for the name. */
   canApply?: boolean;
   /** The text to copy, for a change that is one. */
   change?: string;
+  /** The file of the project that the change belongs in. Continua can write it there. */
+  file?: string;
   /** What else the person can do with it, before the decisions. */
   children?: ReactNode;
   reasons: readonly Reason[];
@@ -41,7 +45,16 @@ export function Decide({
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          {change ? <CopyChange change={change} /> : null}
+          {change && file ? (
+            <SetupButton
+              main
+              action="add_advice"
+              done={`Added to ${file}.`}
+              ids={ids}
+              label={`Add it to ${file}`}
+            />
+          ) : null}
+          {change ? <CopyChange change={change} main={!file} /> : null}
           {children}
           {canApply ? (
             <Action busy={decide.isPending} onClick={() => save({ state: 'applied' })}>

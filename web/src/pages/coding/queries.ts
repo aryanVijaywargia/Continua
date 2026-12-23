@@ -10,6 +10,7 @@ import {
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 import type {
+  CodingAgentId,
   CodingApi,
   CodingClaimList,
   CodingDecisionRequest,
@@ -17,6 +18,10 @@ import type {
   CodingDraftKind,
   CodingFinding,
   CodingFindingList,
+  CodingRepair,
+  CodingRepairChange,
+  CodingRepairList,
+  CodingRepairRequest,
   CodingReviewRequest,
   CodingProjectList,
   CodingSameProject,
@@ -34,6 +39,8 @@ import { useCodingApi } from './CodingApiContext';
 import { untitledText } from './words';
 
 const IMPORT_POLL_MS = 1000;
+/** While an agent repairs a skill in the background. */
+const REPAIR_POLL_MS = 1500;
 /** How often an open page asks whether anything changed. */
 export const CHANGE_POLL_MS = 15_000;
 /** The least time between two loads of all numbers of a page, while an agent works all the time. */
@@ -569,6 +576,78 @@ export function useCodingCleanUp(filter: CodingFilter, enabled = true) {
 
 export const useChangeCodingSetup = () =>
   useCodingMutation((api, body: CodingSetupRequest) => api.changeSetup(body));
+
+const HELPERS_KEY = [...CODING_KEY, 'helpers'];
+const REPAIRS_KEY = [...CODING_KEY, 'repairs'];
+const repairKey = (id: string) => [...CODING_KEY, 'repair', id];
+
+/** Which agents can do work here. The person can sign in or out in a terminal at any time. */
+export function useCodingHelpers() {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: HELPERS_KEY,
+    queryFn: ({ signal }) => api.listHelpers(signal),
+    staleTime: FRESH_MS,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useSetHelperKey() {
+  const client = useQueryClient();
+  const api = useCodingApi();
+  return useMutation({
+    mutationFn: ({ agent, key }: { agent: CodingAgentId; key: string }) =>
+      api.setHelperKey(agent, key),
+    onSuccess: (helpers) => client.setQueryData(HELPERS_KEY, helpers),
+  });
+}
+
+export function useCodingRepairs() {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: REPAIRS_KEY,
+    queryFn: ({ signal }) => api.listRepairs(signal),
+    staleTime: FRESH_MS,
+    refetchInterval: ({ state }) =>
+      state.data?.repairs.some((repair) => repair.state === 'working') ? REPAIR_POLL_MS : false,
+  });
+}
+
+/** One repair with its files, which the list leaves out. */
+export function useCodingRepair(id: string, enabled: boolean) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: repairKey(id),
+    queryFn: ({ signal }) => api.getRepair(id, signal),
+    enabled,
+  });
+}
+
+/** Puts the new state of a repair on the page before the list comes again. */
+function showRepair(client: QueryClient, repair: CodingRepair) {
+  client.setQueryData(repairKey(repair.id), repair);
+  client.setQueryData<CodingRepairList>(REPAIRS_KEY, (list) => ({
+    repairs: [repair, ...(list?.repairs ?? []).filter(({ id }) => id !== repair.id)],
+  }));
+}
+
+export function useStartRepair() {
+  const client = useQueryClient();
+  const api = useCodingApi();
+  return useMutation({
+    mutationFn: (body: CodingRepairRequest) => api.startRepair(body),
+    onSuccess: (repair) => showRepair(client, repair),
+  });
+}
+
+export function useChangeRepair(id: string) {
+  const client = useQueryClient();
+  return useCodingMutation(async (api, body: CodingRepairChange) => {
+    const repair = await api.changeRepair(id, body);
+    showRepair(client, repair);
+    return repair;
+  });
+}
 
 export const useReviewCodingFinding = (id: string) =>
   useCodingMutation((api, body: CodingReviewRequest) => api.reviewFinding(id, body));

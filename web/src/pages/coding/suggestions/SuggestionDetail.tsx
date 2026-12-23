@@ -65,7 +65,12 @@ function FindingBody({
       ) : null}
       {change ? <Change file={change.put_in} text={change.text} /> : null}
       {/* The page of the finding asks for the name of a skill that the person made. */}
-      <Decide reasons={reasons} canApply={kind !== 'repeated'} change={change?.text}>
+      <Decide
+        reasons={reasons}
+        canApply={kind !== 'repeated'}
+        change={change?.text}
+        file={change?.put_in}
+      >
         {change || drafts_off
           ? null
           : drafts.map((draft, index) => (
@@ -135,7 +140,7 @@ function ClaimBody({
         {where ? 'Tell your agent this:' : <Sentence>{change}</Sentence>}
       </Part>
       {where ? <Change file={where} text={change} /> : null}
-      <Decide reasons={reasons} change={where ? change : undefined}>
+      <Decide reasons={reasons} change={where ? change : undefined} file={where}>
         {kind === 'unused_extension' ? <ToCleanUp /> : null}
       </Decide>
     </>

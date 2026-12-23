@@ -95,6 +95,8 @@ const PLANNED: readonly Planned[] = [
 
 /** Starts the id of a change, which is another one than that of the item. */
 const BACK = 'change-';
+/** Starts the id of the change of a skill that went by its name. */
+const BY_NAME = 'skill-';
 
 /** The made-up setup, with what the person switched off or keeps. */
 export class SampleSetup {
@@ -131,10 +133,26 @@ export class SampleSetup {
     return { reading: false, items, done: done.reverse() };
   }
 
+  /** The skills that the person switched off by their names, such as after a test. */
+  private readonly named = new Set<string>();
+
+  skillsOff(): ReadonlySet<string> {
+    return this.named;
+  }
+
   /** Returns what became of each, and the claims that the change answers or not any more. */
   change({ action, ids }: CodingSetupRequest): CodingSetupResults & { claims: string[] } {
     const claims: string[] = [];
     const results = ids.map((id) => {
+      const name = id.startsWith(BY_NAME) ? id.slice(BY_NAME.length) : id;
+      if (action === 'switch_off_skills') {
+        this.named.add(id);
+        return { id, name, done: true, change: BY_NAME + id };
+      }
+      if (id.startsWith(BY_NAME)) {
+        this.named.delete(name);
+        return { id, name, done: true };
+      }
       const item = PLANNED.find(
         (planned) => (action === 'bring_back' ? BACK : '') + planned.id === id
       );
