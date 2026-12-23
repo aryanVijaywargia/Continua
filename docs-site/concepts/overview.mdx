@@ -154,14 +154,18 @@ Know these limits:
   dies before it reports the result, or when it reports that the answer is lost, the step is
   `in_doubt`. The first equal call of the run opens a gate of kind `in_doubt` on the step, and
   that call and each later equal call wait on this gate: check the system that the tool writes
-  to. The agent gets an error that says that the earlier call may have run, that it must not
-  make it another way, and that it must ask you, because no caller can hold a call until the
-  decision yet. When the gate expires, each equal call is denied with the same warning. The process can still report the result late. That
+  to, and decide. The shim holds the call of the agent for 50 seconds, or the
+  [`hold_for`](/guides/agents/policy#how-long-a-call-waits) of the policy. After that the agent
+  gets an error that says that the earlier call may have run, that it must not make it another
+  way, and that it can repeat the call after the decision. When the gate expires, each equal call is denied with the same warning. The process can still report the result late. That
   cancels the gate, and an agent that then makes the call again gets this result, and the call
-  does not run. A decision on the gate does not settle the step yet: when no result arrives,
-  the call stays held in this run, also when you start the agent again. For an SDK step, this
+  does not run. Without a decision and without a result, the call stays held in this run, also
+  when you start the agent again. For an SDK step, this
   is so for each write with the same step name. A read that may have run runs again, with no
   gate. So does a tool that the [policy](/guides/agents/policy) marks `idempotent: true`.
+- **One approval runs one call.** A call that waits for an approval did not run. When its agent
+  stops waiting or ends, the approval stays in the inbox, and the next equal call takes it over,
+  also in another run or project. Two equal calls that wait at the same time need two approvals.
 - **One agent process is one pass.** An agent can open an MCP session for each call. All
   sessions of one agent process are one pass: a result that one of them got is used up for all
   of them, and each further equal write runs. When a session ends, or the agent cancels a call,
@@ -335,7 +339,7 @@ Continua finds the run of each call. The first of these rules that applies decid
 2. When the agent does not know the outcome of an equal write yet, the run of that write. So a
    new run never hides a call that may have run. This rule has no time limit: an equal write
    in another conversation of the same agent process, for example days later in a desktop
-   client, goes to that run and is denied until the outcome is known.
+   client, goes to that run and waits there until the outcome is known or you decide.
 3. The run of the trace in the `traceparent` of its `_meta`.
 4. The run of `continua run`. `CONTINUA_RUN_ID` has it. Many clients do not give this variable
    to an MCP server, so `continua mcp wrap` also sends the process IDs and the start times of the

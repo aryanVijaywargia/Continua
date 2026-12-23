@@ -298,6 +298,7 @@ func TestAClaimWaits(t *testing.T) {
 	answer := <-claimed
 	require.Equal(t, calls.ActionReplay, answer.Action)
 	assert.JSONEq(t, `"late"`, string(answer.Value))
+	assert.Contains(t, answer.Reason, "recorded result of an earlier equal call", "the agent can have wanted another one")
 }
 
 func TestClaimsThatAreRefused(t *testing.T) {

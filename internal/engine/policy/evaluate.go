@@ -27,6 +27,10 @@ type Decision struct {
 	// another verdict, which waits for nobody.
 	GateTimeout time.Duration
 	OnTimeout   journal.GateTimeoutAction
+	// HoldFor is how long the agent's call waits for a decision on its gate, of any kind, before
+	// the agent hears that it has to make the call again. It is zero when the document does not
+	// say it.
+	HoldFor time.Duration
 	// Rule is the rule that decided, or nil when a default did.
 	Rule *Rule
 }
@@ -88,7 +92,7 @@ func decide(rule *Rule, defaults settings, effect journal.StepEffect) Decision {
 			effect = rule.effect
 		}
 	}
-	decision := Decision{Verdict: defaults.verdict, Effect: effect, Rule: rule}
+	decision := Decision{Verdict: defaults.verdict, Effect: effect, HoldFor: defaults.holdFor, Rule: rule}
 	if decision.Verdict == VerdictRequireApproval {
 		decision.GateTimeout, decision.OnTimeout = defaults.gateTimeout, defaults.onTimeout
 	}
@@ -105,7 +109,8 @@ var strictness = map[Verdict]int{VerdictAllow: 0, VerdictRequireApproval: 1, Ver
 // The wait combines the decisions that wait, all of them together. When some of them deny after
 // their wait, the result does too, after the shortest wait of these: the others do not stop an
 // approval that comes later. When all of them allow, the call would run after the wait without
-// an approval, so the longest wait is the strictest.
+// an approval, so the longest wait is the strictest. How long an agent waits allows nothing, so
+// HoldFor is the one of certain.
 func strictest(certain Decision, possible []Decision) Decision {
 	result := certain
 	for i := range possible {

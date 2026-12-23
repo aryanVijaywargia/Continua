@@ -221,6 +221,7 @@ func TestMCPFrontCancelledWrite(t *testing.T) {
 	for version, server := range map[string]string{sessionVersion: "sessions-toy", sessionlessVersion: "toy"} {
 		t.Run(version, func(t *testing.T) {
 			f := newFrontFixture(t)
+			require.Equal(t, http.StatusOK, call(f.router, http.MethodPut, "/v1/policy", `{"base_version":0,"doc":{"defaults":{"hold_for":"1s"}}}`).Code)
 			session := f.connect(t, "/mcp/"+server, version)
 			ctx, cancel := context.WithCancel(t.Context())
 			called := make(chan error, 1)
@@ -241,18 +242,62 @@ func TestMCPFrontCancelledWrite(t *testing.T) {
 
 			// Before 2026-07-28 the result can come after the cancel, and continua keeps it for
 			// the next equal call. Without it the outcome is unknown, and the call waits on an
-			// in_doubt gate, which the front cannot hold yet (#589): the model hears that the
-			// write may have run, and must not make it again.
+			// in_doubt gate. After the hold (#589) the model hears that the write may have run, and
+			// must not make it another way.
 			text, isError := callText(t, session, "hold", "x")
 			assert.EqualValues(t, 1, f.writes.Load(), "the write runs once")
 			if !isError {
 				assert.Contains(t, text, "held x", "the recorded result")
 			} else {
 				assert.Contains(t, text, "may have run")
-				assert.Contains(t, text, "Do not call the tool again")
+				assert.Contains(t, text, "do not do it another way")
 			}
 		})
 	}
+}
+
+// The client leaves while its write waits for an approval. The gate stays, and after the approval
+// the next equal call of the client takes it over and runs once (#589).
+func TestMCPFrontClientLeavesTheHold(t *testing.T) {
+	f := newFrontFixture(t)
+	recorder := &rawClient{t: t, url: f.url + "/mcp/toy"}
+	recorder.initialize()
+	resp, err := recorder.post(t.Context(), appendCall(2))
+	require.NoError(t, err)
+	require.Contains(t, recorder.answer(resp), "appended x")
+	// The armed replay holds the writes of the next client.
+	decodeOK[ForkRunResponse](t, call(f.router, http.MethodPost, "/v1/runs/"+f.runs(t)[0].Id.String()+"/fork", `{}`))
+
+	c := &rawClient{t: t, url: f.url + "/mcp/toy"}
+	c.initialize()
+	ctx, cancel := context.WithCancel(t.Context())
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		if resp, err := c.post(ctx, appendCall(2)); err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+	}()
+	gates := func(status string) []Gate {
+		return decodeOK[GateList](t, call(f.router, http.MethodGet, "/v1/gates?status="+status, "")).Gates
+	}
+	require.Eventually(t, func() bool { return len(gates("pending")) == 1 }, frontTimeout, 10*time.Millisecond)
+	cancel()
+	<-left
+	f.requireStep(t, StepStatusAbandoned)
+	require.Len(t, gates("pending"), 1, "the gate stays")
+	assert.EqualValues(t, 1, f.writes.Load())
+
+	gate := gates("pending")[0]
+	decodeOK[Gate](t, call(f.router, http.MethodPost, "/v1/gates/"+gate.Id+"/decision", `{"decision_id":"1","verdict":"approve"}`))
+	resp, err = c.post(t.Context(), appendCall(3))
+	require.NoError(t, err)
+	assert.Contains(t, c.answer(resp), "appended x")
+	assert.EqualValues(t, 2, f.writes.Load(), "the write runs once")
+	consumed := gates("consumed")
+	require.Len(t, consumed, 1)
+	assert.Equal(t, gate.Id, consumed[0].Id)
 }
 
 // A client that leaves in the middle of a call, without a cancel, gets the recorded result in

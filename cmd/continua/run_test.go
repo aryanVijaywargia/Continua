@@ -594,6 +594,7 @@ func TestRunAForkOfNoRun(t *testing.T) {
 func TestAnArmedForkHoldsAnUnboundShim(t *testing.T) {
 	t.Parallel()
 	_, server := startServerProcess(t, serverEnv(t)...)
+	holdFor(t, server, "1s")
 	run := createRun(t, server)
 	path := filepath.Join(t.TempDir(), "counter")
 	recorder := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
@@ -606,7 +607,7 @@ func TestAnArmedForkHoldsAnUnboundShim(t *testing.T) {
 	unbound := startWrapped(t, server, "", wrapArgs(t)...)
 	unbound.call(1, "append_line", appendArgs(path, "two"))
 	held := unbound.nextResult(1, true)
-	assert.Contains(t, held, "waits for a decision in Continua")
+	assert.Contains(t, held, "Paused for human approval in Continua. Nothing ran.")
 	assert.Contains(t, held, armed.Run.Id.String(), "the text names the run to release")
 	assert.Equal(t, []string{"one"}, linesOf(path), "the call did not go upstream")
 	var pending api.GateList
@@ -619,6 +620,8 @@ func TestAnArmedForkHoldsAnUnboundShim(t *testing.T) {
 	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPost, server+"/v1/runs/"+armed.Run.Id.String()+"/cancel", "", &cancelled))
 	unbound.call(2, "append_line", appendArgs(path, "three"))
 	assert.Equal(t, "appended three", unbound.nextResult(2, false))
-	assert.Equal(t, []string{"one", "three"}, linesOf(path))
+	unbound.call(3, "append_line", appendArgs(path, "two"))
+	assert.Equal(t, "appended two", unbound.nextResult(3, false), "the gate that nobody decided does not hold the call again")
+	assert.Equal(t, []string{"one", "three", "two"}, linesOf(path))
 	assert.Zero(t, unbound.exit())
 }

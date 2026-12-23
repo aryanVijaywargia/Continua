@@ -36,7 +36,8 @@
 // resume as those of any run.
 //
 // A caller that does not send a call upstream abandons it (Abandon). Then the call did not
-// run, and the next equal one is answered as if it was never made.
+// run, and the next equal one is answered as if it was never made. A decision that the call
+// waited for, or claimed, is then for the next equal one (adoptedOf).
 package calls
 
 import (
@@ -61,7 +62,8 @@ var (
 	ErrOtherProject = errors.New("the run of this process is in another project")
 	// ErrNotAttached reports a call by an executor that holds no attachment.
 	ErrNotAttached = errors.New("the executor holds no attachment")
-	// ErrWithdrawn reports the begin of a call that its executor withdrew before (Withdraw).
+	// ErrWithdrawn reports the begin or the claim of a call that its executor withdrew before
+	// (Withdraw).
 	ErrWithdrawn = errors.New("the caller withdrew this call")
 	// ErrAnswerUnread reports a write while another session of its agent has an equal one, and did
 	// not say yet how it ended for the agent: it has the recorded outcome on its way to the agent,
@@ -169,6 +171,9 @@ type Answer struct {
 	Action Action
 	Value  json.RawMessage
 	Gate   *journal.Gate
+	// HoldFor is, with ActionWait, how long the caller holds the agent's call. After that it tells
+	// the agent to make the call again. A claim does not say it.
+	HoldFor time.Duration
 	// Reason is why the call is denied. With ActionReplay it is empty, or what the agent must
 	// know about the result.
 	Reason string
@@ -352,10 +357,8 @@ func begin(
 			if engine.Liveness(c.ExecutorID) != supervisor.LivenessLive {
 				return notAttached(ctx, tx, c.ExecutorID)
 			}
-			if withdrawn, err := tx.Withdrawn(ctx, c.ExecutorID, c.ClientCallID); err != nil {
+			if err := notWithdrawn(ctx, tx, c.ExecutorID, c.ClientCallID); err != nil {
 				return err
-			} else if withdrawn {
-				return fmt.Errorf("call %q: %w", c.ClientCallID, ErrWithdrawn)
 			}
 			run, err := findRun(ctx, tx, prepared)
 			if err != nil {
@@ -393,6 +396,11 @@ func begin(
 			// find the result handed over, and a write would run again.
 			if answer.Value, err = value(ctx, tx, &answer, prepared.input); err != nil {
 				return err
+			}
+			if answer.Action == ActionWait {
+				if answer.HoldFor, err = holdFor(ctx, tx, &run, keyed); err != nil {
+					return err
+				}
 			}
 			// A begin that comes again, maybe late, tells nothing new about what the agent has.
 			if b.again || !b.tellsRead(&answer) {
@@ -440,6 +448,15 @@ func begin(
 		}
 		return answer, nil
 	}
+}
+
+// notWithdrawn fails for a call that its executor withdrew before.
+func notWithdrawn(ctx context.Context, tx *journal.Tx, executorID, clientCallID string) error {
+	withdrawn, err := tx.Withdrawn(ctx, executorID, clientCallID)
+	if err == nil && withdrawn {
+		err = fmt.Errorf("call %q: %w", clientCallID, ErrWithdrawn)
+	}
+	return err
 }
 
 // value returns the value that the caller needs: the arguments to send, or the recorded

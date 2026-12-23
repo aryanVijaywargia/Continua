@@ -163,6 +163,10 @@ func Complete(
 // earlier pass left for it. A repeated request changes nothing. The executor needs no
 // attachment, and the run can have ended.
 //
+// The caller of a step that waits on a gate gives up the wait, not the gate: a user can still
+// decide, and the next equal call takes the gate over (adoptedOf). A decision that the caller
+// claimed is there for the next equal call again (giveGateBack).
+//
 // A write that would have run again is not abandoned but in doubt again: this attempt did not
 // run, and an earlier one may have. Its next call waits for a decision, also when the abandoned
 // one had an approval, because a claim uses that up.
@@ -179,7 +183,7 @@ func Abandon(
 		}
 		st = held
 		switch st.Status {
-		case journal.StepStatusRunning, journal.StepStatusInDoubt:
+		case journal.StepStatusRunning, journal.StepStatusInDoubt, journal.StepStatusAwaitingGate:
 		case journal.StepStatusAbandoned:
 			return nil
 		default:
@@ -195,9 +199,9 @@ func Abandon(
 	return st, err
 }
 
-// abandon makes a running or in_doubt step abandoned, and closes its span as completed: the call
-// did not run, and nothing failed (#710). The digest knows the span by its message. A write that an
-// earlier attempt may have run stays in doubt, and its pass is owed the outcome.
+// abandon makes a running, waiting or in_doubt step abandoned, and closes its span as completed:
+// the call did not run, and nothing failed (#710). The digest knows the span by its message. A write
+// that an earlier attempt may have run stays in doubt, and its pass is owed the outcome.
 func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step) (journal.Step, error) {
 	if st.Effect == journal.StepEffectWrite && st.Attempt > 1 {
 		st.Status = journal.StepStatusInDoubt
@@ -220,13 +224,16 @@ func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.
 	if err := settleGate(ctx, tx, &updated); err != nil {
 		return journal.Step{}, err
 	}
+	if err := giveGateBack(ctx, tx, &updated); err != nil {
+		return journal.Step{}, err
+	}
 	message := NotUpstream
 	return updated, tx.UpdateStepSpan(ctx, run.TraceID, updated.SpanID, &journal.SpanState{
 		Status: spanCompleted, StatusMessage: &message, StartTime: *updated.StartedAt, EndTime: &now,
 	})
 }
 
-// NotUpstream is the status message of the span of an abandoned step.
+// NotUpstream is the status message of the span of an abandoned or superseded step.
 const NotUpstream = "The call did not go upstream."
 
 // settleGate cancels the in_doubt gate of a step that is no longer in doubt: its outcome
@@ -246,16 +253,41 @@ func settleGate(ctx context.Context, tx *journal.Tx, st *journal.Step) error {
 	return err
 }
 
+// giveGateBack undoes the claim of the abandoned step on its gate: the call did not run, so the
+// approval is still for one call. A gate that allowed the call on timeout has no decision and is
+// expired again. An SDK program gives a call up when it cannot take the arguments that the user
+// edited: that decision stays used up, so that its next call asks again.
+func giveGateBack(ctx context.Context, tx *journal.Tx, st *journal.Step) error {
+	if st.GateID == nil {
+		return nil
+	}
+	gate, err := tx.Gate(ctx, *st.GateID)
+	if err != nil || gate.Status != journal.GateStatusConsumed || gate.Kind == journal.GateKindInDoubt {
+		return err
+	}
+	if gate.Decision != nil && gate.Decision.EditedInput != nil && st.Kind != journal.StepKindMCP {
+		return nil
+	}
+	_, err = tx.UpdateGate(ctx, gate.ID, journal.GateStatusConsumed, func(g *journal.Gate) {
+		g.Status, g.ConsumedRunID, g.ConsumedSeq = journal.GateStatusApproved, nil, nil
+		if g.Decision == nil {
+			g.Status = journal.GateStatusExpired
+		}
+	})
+	return err
+}
+
 // Withdraw records that the agent does not get the answer to the begin of the call with this
 // id, whatever that answer is, and that the call does not go upstream. The executor lost that
-// answer, or its MCP session ended first. A step that the call holds without an outcome is
-// abandoned, or stays in doubt (Abandon). A recorded result that the call got goes back to its
-// pass, which counts as denied for it, as after an undelivered end: the next equal call of the
-// pass gets it. A denial already makes the pass owed. A call without a step, or one that another
-// pass took over, leaves nothing to do. A repeated request changes nothing.
+// answer, its MCP session ended first, or the agent does not wait for the decision on a gate any
+// longer. A step that the call holds without an outcome is abandoned, or stays in doubt (Abandon).
+// A recorded result that the call got goes back to its pass, which counts as denied for it, as
+// after an undelivered end: the next equal call of the pass gets it. A denial already makes the
+// pass owed. A call without a step, or one that another pass took over, leaves nothing to do. A
+// repeated request changes nothing.
 //
-// The begin can still be on its way, also while the executor holds its attachment. It gets
-// ErrWithdrawn then, so it cannot take what the withdrawal gave back.
+// The begin or a claim can still be on its way, also while the executor holds its attachment. It
+// gets ErrWithdrawn then, so it cannot take what the withdrawal gave back.
 //
 // The executor can end right after the request, so the end of ctx does not stop the withdrawal.
 func Withdraw(ctx context.Context, engine *supervisor.Supervisor, projectID uuid.UUID, executorID, clientCallID string) error {
@@ -288,7 +320,8 @@ func withdraw(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, st *jour
 	switch {
 	case hasOutcome(st):
 		return tx.DenyCall(ctx, st, clientCallID, *st.PassID)
-	case (st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt) && st.Error == nil:
+	case st.Status == journal.StepStatusAwaitingGate,
+		(st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt) && st.Error == nil:
 		_, err := abandon(ctx, tx, &run, st)
 		return err
 	}

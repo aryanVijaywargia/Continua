@@ -51,10 +51,11 @@ WHERE project_id = sqlc.arg(project_id)
   AND (run_id = CAST(sqlc.narg(run_id) AS TEXT) OR sqlc.narg(run_id) IS NULL);
 
 -- name: UpdateGate :one
--- Writes the columns that change after a gate opens: its status, its holder, its
--- decision and the step that consumed it.
+-- Writes the columns that change after a gate opens: its status, its holder with the
+-- holder's project, its decision and the step that consumed it.
 UPDATE engine_gates
 SET status = sqlc.arg(status),
+    project_id = sqlc.arg(project_id),
     run_id = sqlc.arg(run_id),
     seq = sqlc.arg(seq),
     decision_id = sqlc.narg(decision_id),
@@ -70,6 +71,23 @@ SET status = sqlc.arg(status),
     consumed_seq = sqlc.narg(consumed_seq)
 WHERE id = sqlc.arg(id)
 RETURNING *;
+
+-- name: ListAdoptableGates :many
+-- The gates of an equal call that can still get an answer from them: nobody claimed the
+-- decision, and their time has not passed. The step that holds the gate waits, or its caller
+-- gave it up. A NULL in_run matches the gates of every run. Decided gates come first, then the
+-- oldest. A user who cancelled a run wants nothing of it to run, also with an approval.
+SELECT engine_gates.* FROM engine_gates
+JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq
+JOIN engine_runs ON engine_runs.id = engine_gates.run_id
+WHERE engine_gates.server IS sqlc.narg(server) AND engine_gates.tool IS sqlc.narg(tool)
+  AND engine_gates.args_hash = sqlc.arg(args_hash)
+  AND engine_gates.status IN ('pending', 'approved', 'rejected')
+  AND engine_gates.kind = sqlc.arg(gate_kind) AND engine_gates.expires_at > sqlc.arg(now)
+  AND (engine_gates.run_id = CAST(sqlc.narg(in_run) AS TEXT) OR sqlc.narg(in_run) IS NULL)
+  AND engine_steps.kind = sqlc.arg(kind) AND engine_steps.step_name IS sqlc.narg(step_name)
+  AND engine_steps.status IN ('awaiting_gate', 'abandoned') AND engine_runs.status <> 'cancelled'
+ORDER BY engine_gates.status = 'pending', engine_gates.requested_at, engine_gates.id;
 
 -- name: CancelRunGates :exec
 -- Cancels the run's pending gates whose time has not passed. A gate that expired stays

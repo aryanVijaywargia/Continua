@@ -5,10 +5,11 @@
 // tools. The rules of SDK tools and steps are under the server "sdk". For a call, the first rule
 // of its server whose match names the tool and whose when holds wins. What the rule does not say
 // comes from the default of the server, then from defaults, then from the built-in default:
-// allow, write, 24h, deny.
+// allow, write, 24h, deny. hold_for has no built-in default here: the server then chooses by the
+// client of the agent (internal/engine/calls).
 //
-// Three parts of a document work today: ignore_args of the rules of the server sdk, idempotent
-// (internal/engine/calls), and undo, which is filled and stored when a write completes (Undo).
+// Four parts of a document work today: ignore_args of the rules of the server sdk, idempotent and
+// hold_for (internal/engine/calls), and undo, which is filled and stored when a write completes (Undo).
 // Nothing enforces a verdict, an effect or a timeout yet (#595), and nothing runs an undo (#602).
 //
 // # What cannot be evaluated
@@ -94,6 +95,7 @@ type settings struct {
 	verdict     Verdict
 	gateTimeout time.Duration
 	onTimeout   journal.GateTimeoutAction
+	holdFor     time.Duration
 }
 
 // over returns s with what it does not say from below.
@@ -106,6 +108,9 @@ func (s settings) over(below settings) settings {
 	}
 	if s.onTimeout == "" {
 		s.onTimeout = below.onTimeout
+	}
+	if s.holdFor == 0 {
+		s.holdFor = below.holdFor
 	}
 	return s
 }

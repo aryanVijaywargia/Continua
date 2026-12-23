@@ -217,7 +217,8 @@ SELECT count(*) AS steps,
         AND status IN ('completed', 'replayed', 'failed') THEN occurrence END) AS numbers
 FROM engine_steps
 WHERE run_id = sqlc.arg(run_id) AND kind = sqlc.arg(kind) AND step_name = sqlc.arg(step_name)
-  AND step_key >= sqlc.arg(from_key) AND step_key < sqlc.arg(to_key) AND status <> 'abandoned';
+  AND step_key >= sqlc.arg(from_key) AND step_key < sqlc.arg(to_key)
+  AND status NOT IN ('abandoned', 'superseded');
 
 -- name: GetOldestOutcome :one
 -- The oldest step with an outcome for a call that the pass from_pass_id left, and that the

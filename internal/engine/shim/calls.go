@@ -48,6 +48,8 @@ type call struct {
 
 	mu              sync.Mutex
 	sent, cancelled bool
+	// held is true while the call waits for the decision on a gate (awaitGate).
+	held bool
 	// delivered is true once an outcome that continua has goes to the agent.
 	delivered bool
 	// step is nil for a call that the journal does not have. given records again that the call has
@@ -94,6 +96,13 @@ func (c *call) deliver(attached context.Context, given func(ctx context.Context)
 	defer c.mu.Unlock()
 	c.delivered, c.given = !c.cancelled && attached.Err() == nil, given
 	return c.delivered
+}
+
+// holds records whether the call waits for the decision on a gate.
+func (c *call) holds(held bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.held = held
 }
 
 // takenBack returns how to record that the agent did not get the outcome that went to it, or nil
@@ -179,10 +188,13 @@ func (s *shim) queue(c *call) *call {
 	turn, next := s.turn, make(chan struct{})
 	s.turn = next
 	go func() {
-		defer close(next)
+		defer c.stop()
 		<-turn
-		s.decide(c)
-		c.stop()
+		wait := s.decide(c)
+		close(next)
+		if wait != nil {
+			s.awaitGate(c, wait)
+		}
 	}()
 	return nil
 }
@@ -246,6 +258,10 @@ func (c *call) denyEqual(failOpen bool) string {
 	default:
 	}
 	c.repeated = true
+	if c.held {
+		return why + "The first call waits for a decision in Continua. After the decision, make the same call again: you " +
+			"get the result of the first call, or the call runs then."
+	}
 	const running = why + "The first call has not ended, and can still take effect. Do not make it another way. "
 	switch {
 	case c.step != nil || !c.sent && !failOpen:
@@ -364,45 +380,46 @@ func (s *shim) finish(c *call) {
 	time.AfterFunc(calls.CrossingWait, forget)
 }
 
-// decide asks continua what to do with the call, and does it.
-func (s *shim) decide(c *call) {
+// decide asks continua what to do with the call, and does it. It returns the answer for a call
+// that has to wait for the decision on a gate, which is all that is left to do (awaitGate), else nil.
+func (s *shim) decide(c *call) (wait *beginAnswer) {
 	s.link.identify(c.meta.ClientInfo)
 	if !s.awaitRecords(c) {
-		return
+		return nil
 	}
 	c.begun = s.passes.begin(c.named, c.key)
 	if c.begun.back != nil && !s.awaitGiveBack(c) {
-		return
+		return nil
 	}
 	c.request.ClientCallId = c.begun.id
 
 	answer, away, err := s.begin(c)
 	if err != nil {
 		s.notBegun(c, away, err)
-		return
+		return nil
 	}
 	s.passes.count(c.begun, answer.RunId)
 	s.publishCatalog(answer.RunId)
 	if answer.givesOutcome() {
 		s.replay(c, answer)
-		return
+		return nil
 	}
 	if _, cancelled := c.state(); cancelled && answer.Action == contract.CallActionDeny {
 		// The agent does not get this answer. When it makes the call again, it does.
 		s.passes.leave(c.begun, false)
 		s.drop(c)
-		return
+		return nil
 	}
 	switch answer.Action {
 	case contract.CallActionExecute:
-		// The arguments of the answer are those of the call: only a gate (#588) has others.
+		// The arguments of the answer are those of the call: only a claim can have others.
 		s.send(c, &step{run: answer.RunId, seq: answer.Seq})
 	case contract.CallActionDeny:
 		s.refuse(c, denyReason(answer))
 	default:
-		// A gate. The claim of a decision comes with #589; until then the shim cannot wait.
-		s.refuse(c, waitReason(answer.Gate))
+		return answer
 	}
+	return nil
 }
 
 // denyReason tells the agent why its call is denied.
@@ -413,24 +430,6 @@ func denyReason(answer *beginAnswer) string {
 		reason += " " + calls.AskTheUser
 	}
 	return reason
-}
-
-// waitReason tells the agent why its call waits on the gate. An in_doubt gate holds an equal
-// write that may have run (#591): the agent must not make it another way.
-func waitReason(gate *contract.Gate) string {
-	switch {
-	case gate != nil && gate.Kind == contract.GateKindInDoubt:
-		return calls.WaitsInDoubt + " " + calls.AskTheUser
-	case gate != nil && gate.Kind == contract.GateKindDivergence:
-		return "This call did not run: it differs from the recorded run, and waits for a decision in Continua. " +
-			"This version of the shim cannot wait for one."
-	case gate != nil && gate.OriginRunId != gate.RunId:
-		// An armed replay holds the writes of a shim without a run of its own (#592).
-		return fmt.Sprintf("This call did not run: replay run %s is armed, and holds the writes of shims that no run "+
-			"names. It waits for a decision in Continua, and this version of the shim cannot wait for one. Bind, "+
-			"release or cancel that run, or start this agent with `continua run`.", gate.OriginRunId)
-	}
-	return "This call did not run. It waits for a decision in Continua, and this version of the shim cannot wait for one."
 }
 
 // maxRecounts is how often one call can move to another run before it fails. Continua finds
@@ -977,11 +976,12 @@ func (s *shim) notRun(c *call) string {
 // settleBegin leaves the begin of a call that got no answer to the next identical call, and
 // asks continua for the answer in the background. When no call has taken the begin over, the
 // call did not run: the step of an answer execute is abandoned, as it would be in doubt when
-// the shim ends, and a recorded result goes back to continua at once (giveBack).
+// the shim ends. The gate of an answer wait is left to the next equal call of any session. A
+// recorded result goes back to continua at once (giveBack).
 //
 // After the end of the session the shim withdraws the call: continua gives back or abandons
-// what it answered, and answers the begin no more. So a recorded result that the agent did not get is not used up, also when
-// the answer is lost, comes late, or continua restarts.
+// what it answered, and answers the begin no more. So a recorded result that the agent did not
+// get is not used up, also when the answer is lost, comes late, or continua restarts.
 func (s *shim) settleBegin(c *call) {
 	had := c.begun.unsure // continua can have an earlier request of the begin
 	if ask := s.passes.leave(c.begun, true); !ask {
@@ -1006,8 +1006,8 @@ func (s *shim) settleBegin(c *call) {
 var errNoBegin = errors.New("continua does not have the begin")
 
 // settlement learns the answer to the begin of the call, and returns what continua has to
-// know about it: nothing, the abandon of its step, or after the end of the session the
-// withdrawal of the call. A recorded result goes back at once. Without the answer it returns
+// know about it: nothing, the abandon of its step, or for a call that waits on a gate, and after
+// the end of the session, the withdrawal of the call. A recorded result goes back at once. Without the answer it returns
 // the error, which a later attempt can get past.
 func (s *shim) settlement(
 	ctx context.Context, c *call, unread <-chan sentBegin, had bool,
@@ -1036,9 +1036,15 @@ func (s *shim) settlement(
 	if !s.passes.settle(c.begun, action, st) {
 		return nil, nil
 	}
-	if action == contract.CallActionReplay {
+	switch action {
+	case contract.CallActionReplay:
 		s.giveBack(c.begun, st)
 		return nil, nil
+	case contract.CallActionWait:
+		// The next equal call takes the gate over, also one of another session.
+		return func(ctx context.Context) error {
+			return s.client.withdraw(ctx, s.executorID, c.request.ClientCallId)
+		}, nil
 	}
 	return func(ctx context.Context) error { return s.client.abandon(ctx, st, c.request.ClientCallId) }, nil
 }
@@ -1249,8 +1255,8 @@ func (p *passes) leave(b *begun, settle bool) (ask bool) {
 }
 
 // settle ends the search for the answer of a begin. It returns whether the step of the
-// answer is left without a call: a step that would run, and then no call gets the begin, or
-// one with a recorded outcome, which goes back to continua. The outcome can go back already: a
+// answer is left without a call: a step that would run or waits on a gate, and then no call gets
+// the begin, or one with a recorded outcome, which goes back to continua. The outcome can go back already: a
 // later call took the begin over and got the result, and the agent cancelled that call too.
 func (p *passes) settle(b *begun, action contract.CallAction, st *step) bool {
 	p.mu.Lock()
@@ -1260,7 +1266,7 @@ func (p *passes) settle(b *begun, action contract.CallAction, st *step) bool {
 		return false
 	}
 	switch action {
-	case contract.CallActionExecute:
+	case contract.CallActionExecute, contract.CallActionWait:
 		delete(p.left, callInRun{b.named, b.key})
 		return true
 	case contract.CallActionReplay:

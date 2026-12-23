@@ -1453,8 +1453,8 @@ type CallBeginResponse struct {
 	EffectiveArgs interface{} `json:"effective_args,omitempty"`
 	Gate          *Gate       `json:"gate,omitempty"`
 
-	// HoldForMs For `wait`. How long to hold the agent's call before it returns the error
-	// that tells the agent to retry.
+	// HoldForMs For `wait`. How long to hold the agent's call, from its arrival, before it returns the
+	// error that tells the agent to retry: the `hold_for` of the policy of the run, or 50 s.
 	HoldForMs *int64 `json:"hold_for_ms,omitempty"`
 
 	// IdempotencyKey For `execute`. The caller sends it upstream in `_meta`.
@@ -2659,8 +2659,8 @@ type Policy struct {
 	//
 	// - `version`: the version of the format, 1.
 	// - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
-	//   `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
-	//   `write`). Without them: `allow`, `24h`, `deny`, `write`.
+	//   `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`), `hold_for` (from `1s` to
+	//   `24h`) and `effect` (only `write`). Without them: `allow`, `24h`, `deny`, `50s`, `write`.
 	// - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
 	//   A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
 	//   (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
@@ -2670,7 +2670,10 @@ type Policy struct {
 	// - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
 	//   match, with the same case.
 	// - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
-	// - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
+	// - `verdict`, `gate_timeout`, `on_timeout`, `hold_for`: they win over the default of the
+	//   server. `hold_for` is how long the agent's call waits for a decision before the agent
+	//   gets an error that tells it to repeat the call. Make it shorter than the time that the
+	//   agent waits for a tool. It has no effect for the server `sdk`.
 	// - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
 	//   write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
@@ -2724,8 +2727,8 @@ type Policy struct {
 //
 //   - `version`: the version of the format, 1.
 //   - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
-//     `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
-//     `write`). Without them: `allow`, `24h`, `deny`, `write`.
+//     `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`), `hold_for` (from `1s` to
+//     `24h`) and `effect` (only `write`). Without them: `allow`, `24h`, `deny`, `50s`, `write`.
 //   - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
 //     A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
 //     (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
@@ -2735,7 +2738,10 @@ type Policy struct {
 //   - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
 //     match, with the same case.
 //   - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
-//   - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
+//   - `verdict`, `gate_timeout`, `on_timeout`, `hold_for`: they win over the default of the
+//     server. `hold_for` is how long the agent's call waits for a decision before the agent
+//     gets an error that tells it to repeat the call. Make it shorter than the time that the
+//     agent waits for a tool. It has no effect for the server `sdk`.
 //   - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
 //     write.
 //   - `idempotent`: true for a tool that is safe to send again. See beginCall.
@@ -2879,8 +2885,8 @@ type PutPolicyRequest struct {
 	//
 	// - `version`: the version of the format, 1.
 	// - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
-	//   `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
-	//   `write`). Without them: `allow`, `24h`, `deny`, `write`.
+	//   `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`), `hold_for` (from `1s` to
+	//   `24h`) and `effect` (only `write`). Without them: `allow`, `24h`, `deny`, `50s`, `write`.
 	// - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
 	//   A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
 	//   (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
@@ -2890,7 +2896,10 @@ type PutPolicyRequest struct {
 	// - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
 	//   match, with the same case.
 	// - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
-	// - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
+	// - `verdict`, `gate_timeout`, `on_timeout`, `hold_for`: they win over the default of the
+	//   server. `hold_for` is how long the agent's call waits for a decision before the agent
+	//   gets an error that tells it to repeat the call. Make it shorter than the time that the
+	//   agent waits for a tool. It has no effect for the server `sdk`.
 	// - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
 	//   write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
@@ -5180,7 +5189,7 @@ type ServerInterface interface {
 	// Resolve the run of a call, then begin it
 	// (POST /v1/calls:resolve)
 	ResolveCall(w http.ResponseWriter, r *http.Request)
-	// Withdraw a call whose begin got no answer
+	// Withdraw a call that the executor does not wait for any more
 	// (POST /v1/calls:withdraw)
 	WithdrawCall(w http.ResponseWriter, r *http.Request)
 	// Claim remote engine activity tasks
@@ -5591,7 +5600,7 @@ func (_ Unimplemented) ResolveCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Withdraw a call whose begin got no answer
+// Withdraw a call that the executor does not wait for any more
 // (POST /v1/calls:withdraw)
 func (_ Unimplemented) WithdrawCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)

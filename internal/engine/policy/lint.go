@@ -48,6 +48,7 @@ func Warnings(raw json.RawMessage) []Warning {
 		})
 	}
 	list = append(list, notEnforced("defaults", d.defaults.verdict)...)
+	list = append(list, d.lintHoldFor()...)
 	comparisons := maxShadowComparisons
 	for _, s := range d.servers {
 		list = append(list, notEnforced(inside(s.place, "default"), s.defaults.verdict)...)
@@ -61,6 +62,28 @@ func Warnings(raw json.RawMessage) []Warning {
 			}
 			list = append(list, s.lintUndo(rule, d.defaults.over(builtIn))...)
 		}
+	}
+	return list
+}
+
+// lintHoldFor returns the warnings about each hold_for for SDK programs.
+func (d *Document) lintHoldFor() []Warning {
+	s := d.server(SDKServer)
+	if s == nil {
+		return nil
+	}
+	var list []Warning
+	warn := func(place string, says settings) {
+		if says.holdFor != 0 {
+			list = append(list, Warning{
+				WarningNoEffect, "hold_for does nothing for an SDK program: its call waits until somebody decides.",
+				inside(place, "hold_for"),
+			})
+		}
+	}
+	warn(inside(s.place, "default"), s.defaults)
+	for _, rule := range s.rules {
+		warn(rule.Place, rule.settings)
 	}
 	return list
 }

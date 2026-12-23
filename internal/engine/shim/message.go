@@ -165,6 +165,8 @@ type requestMeta struct {
 	Traceparent     string               `json:"traceparent"`
 	Tracestate      *string              `json:"tracestate"`
 	Baggage         *string              `json:"baggage"`
+	// ProgressToken is a string or a number, or nil when the client wants no progress.
+	ProgressToken json.RawMessage `json:"progressToken"`
 }
 
 func (m *message) meta() requestMeta {

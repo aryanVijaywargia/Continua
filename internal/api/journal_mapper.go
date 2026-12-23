@@ -247,7 +247,8 @@ func answerToAPI(a *calls.Answer) CallBeginResponse {
 		}
 	case calls.ActionWait:
 		gate := gateToAPI(a.Gate)
-		out.Gate = &gate
+		holdFor := a.HoldFor.Milliseconds()
+		out.Gate, out.HoldForMs = &gate, &holdFor
 	case calls.ActionDeny:
 		out.Reason = &a.Reason
 		if a.Recorded {

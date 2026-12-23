@@ -154,7 +154,8 @@ SELECT count(*) AS steps,
         AND status IN ('completed', 'replayed', 'failed') THEN occurrence END) AS numbers
 FROM engine_steps
 WHERE run_id = ?3 AND kind = ?4 AND step_name = ?5
-  AND step_key >= ?6 AND step_key < ?7 AND status <> 'abandoned'
+  AND step_key >= ?6 AND step_key < ?7
+  AND status NOT IN ('abandoned', 'superseded')
 `
 
 type CountStepsOfNameParams struct {

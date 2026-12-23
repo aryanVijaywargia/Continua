@@ -587,4 +587,26 @@ describe('the gate dialog', () => {
 
     expect(router.state.location.search).toBe(`?run=${ARMED_ID}`);
   });
+
+  it('links the run whose call left an approval of the policy', async () => {
+    const adopted = gate({
+      kind: 'approval',
+      run_id: SHIM_RUN_ID,
+      origin_run_id: ARMED_ID,
+      policy_version: 1,
+      candidates: undefined,
+    });
+    serve({
+      runs: [
+        SOURCE,
+        { ...RUN, id: SHIM_RUN_ID, status: 'waiting_gate', ended_at: undefined, steps: [], gates: [adopted] },
+      ],
+    });
+
+    renderTraceRoutes([`/engine/runs?run=${SHIM_RUN_ID}`]);
+    const gates = within(await (await findPanel()).findByRole('region', { name: 'Gates' }));
+    expect(gates.getByText(/Opened by run/)).toBeInTheDocument();
+    expect(gates.queryByText(/holds this write/)).not.toBeInTheDocument();
+    expect(gates.getByRole('link', { name: ARMED_ID })).toBeInTheDocument();
+  });
 });

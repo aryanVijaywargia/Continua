@@ -95,7 +95,7 @@ type Gate struct {
 	Kind      GateKind
 	Status    GateStatus
 	// RunID and Seq name the step that holds the gate. A retried call that adopts the
-	// gate becomes its holder.
+	// gate becomes its holder, and ProjectID its project.
 	RunID uuid.UUID
 	Seq   int64
 	// OriginRunID is the run that opened the gate.
@@ -198,8 +198,8 @@ func (t *Tx) InsertGate(ctx context.Context, g *Gate) (Gate, error) {
 }
 
 // UpdateGate reads the gate with this id in this Tx, lets change edit it, and writes the
-// fields that change after a gate opens: Status, its holder (RunID and Seq), Decision,
-// ConsumedRunID and ConsumedSeq. It writes only when the stored gate is in status from,
+// fields that change after a gate opens: Status, its holder (ProjectID, RunID and Seq),
+// Decision, ConsumedRunID and ConsumedSeq. It writes only when the stored gate is in status from,
 // and fails with ErrGateConflict otherwise: of two decisions, or two claims, the first
 // wins. The read and the write are in one Tx, so an update never writes back a copy of
 // the gate that is older than an adoption or another decision.
@@ -220,6 +220,7 @@ func (t *Tx) UpdateGate(ctx context.Context, id uuid.UUID, from GateStatus, chan
 	row, err := t.q.UpdateGate(ctx, enginesqlite.UpdateGateParams{
 		ID:                id,
 		Status:            string(g.Status),
+		ProjectID:         g.ProjectID,
 		RunID:             g.RunID,
 		Seq:               g.Seq,
 		DecisionID:        d.id,
@@ -255,6 +256,25 @@ func (r reader) Gate(ctx context.Context, id uuid.UUID) (Gate, error) {
 		return Gate{}, rowErr(err, "gate "+id.String())
 	}
 	return gateFromRow(&row)
+}
+
+// AdoptableGates returns the gates of this kind that an equal call of c can take over, the
+// decided ones first and then the oldest: nobody claimed the decision yet, and their time has not
+// passed. Whether their holders are gone is not known here. With inRun they are gates of the run
+// of c, else of any run in the workspace.
+func (t *Tx) AdoptableGates(ctx context.Context, c *PassCall, kind GateKind, inRun bool) ([]Gate, error) {
+	var run *uuid.UUID
+	if inRun {
+		run = &c.RunID
+	}
+	rows, err := t.q.ListAdoptableGates(ctx, enginesqlite.ListAdoptableGatesParams{
+		Server: c.Server, Tool: c.Tool, ArgsHash: &c.ArgsHash, GateKind: string(kind), Now: t.now.UnixMicro(),
+		InRun: uuidText(run), Kind: string(c.Kind), StepName: c.StepName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the gates of the equal calls of run %s: %w", c.RunID, err)
+	}
+	return gatesFromRows(rows, t.now)
 }
 
 // GetGate returns the project's gate with this id, expired when its time passed.

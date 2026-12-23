@@ -259,6 +259,96 @@ func (q *Queries) InsertGate(ctx context.Context, arg InsertGateParams) (EngineG
 	return i, err
 }
 
+const listAdoptableGates = `-- name: ListAdoptableGates :many
+SELECT engine_gates.id, engine_gates.project_id, engine_gates.kind, engine_gates.status, engine_gates.run_id, engine_gates.seq, engine_gates.origin_run_id, engine_gates.server, engine_gates.tool, engine_gates.args_hash, engine_gates.input_ref, engine_gates.candidates, engine_gates.policy_version, engine_gates.policy_rule, engine_gates.on_timeout, engine_gates.requested_at, engine_gates.expires_at, engine_gates.decision_id, engine_gates.verdict, engine_gates.scope, engine_gates.edited_input_ref, engine_gates.supplied_output_ref, engine_gates.candidate_seq, engine_gates.comment, engine_gates.decided_by, engine_gates.decided_at, engine_gates.consumed_run_id, engine_gates.consumed_seq FROM engine_gates
+JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq
+JOIN engine_runs ON engine_runs.id = engine_gates.run_id
+WHERE engine_gates.server IS ?1 AND engine_gates.tool IS ?2
+  AND engine_gates.args_hash = ?3
+  AND engine_gates.status IN ('pending', 'approved', 'rejected')
+  AND engine_gates.kind = ?4 AND engine_gates.expires_at > ?5
+  AND (engine_gates.run_id = CAST(?6 AS TEXT) OR ?6 IS NULL)
+  AND engine_steps.kind = ?7 AND engine_steps.step_name IS ?8
+  AND engine_steps.status IN ('awaiting_gate', 'abandoned') AND engine_runs.status <> 'cancelled'
+ORDER BY engine_gates.status = 'pending', engine_gates.requested_at, engine_gates.id
+`
+
+type ListAdoptableGatesParams struct {
+	Server   *string
+	Tool     *string
+	ArgsHash *string
+	GateKind string
+	Now      int64
+	InRun    *string
+	Kind     string
+	StepName *string
+}
+
+// The gates of an equal call that can still get an answer from them: nobody claimed the
+// decision, and their time has not passed. The step that holds the gate waits, or its caller
+// gave it up. A NULL in_run matches the gates of every run. Decided gates come first, then the
+// oldest. A user who cancelled a run wants nothing of it to run, also with an approval.
+func (q *Queries) ListAdoptableGates(ctx context.Context, arg ListAdoptableGatesParams) ([]EngineGate, error) {
+	rows, err := q.query(ctx, q.listAdoptableGatesStmt, listAdoptableGates,
+		arg.Server,
+		arg.Tool,
+		arg.ArgsHash,
+		arg.GateKind,
+		arg.Now,
+		arg.InRun,
+		arg.Kind,
+		arg.StepName,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineGate{}
+	for rows.Next() {
+		var i EngineGate
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Kind,
+			&i.Status,
+			&i.RunID,
+			&i.Seq,
+			&i.OriginRunID,
+			&i.Server,
+			&i.Tool,
+			&i.ArgsHash,
+			&i.InputRef,
+			&i.Candidates,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.OnTimeout,
+			&i.RequestedAt,
+			&i.ExpiresAt,
+			&i.DecisionID,
+			&i.Verdict,
+			&i.Scope,
+			&i.EditedInputRef,
+			&i.SuppliedOutputRef,
+			&i.CandidateSeq,
+			&i.Comment,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.ConsumedRunID,
+			&i.ConsumedSeq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGates = `-- name: ListGates :many
 SELECT id, project_id, kind, status, run_id, seq, origin_run_id, server, tool, args_hash, input_ref, candidates, policy_version, policy_rule, on_timeout, requested_at, expires_at, decision_id, verdict, scope, edited_input_ref, supplied_output_ref, candidate_seq, comment, decided_by, decided_at, consumed_run_id, consumed_seq FROM engine_gates
 WHERE project_id = ?1
@@ -406,25 +496,27 @@ func (q *Queries) ListRunGates(ctx context.Context, runID uuid.UUID) ([]EngineGa
 const updateGate = `-- name: UpdateGate :one
 UPDATE engine_gates
 SET status = ?1,
-    run_id = ?2,
-    seq = ?3,
-    decision_id = ?4,
-    verdict = ?5,
-    scope = ?6,
-    edited_input_ref = ?7,
-    supplied_output_ref = ?8,
-    candidate_seq = ?9,
-    comment = ?10,
-    decided_by = ?11,
-    decided_at = ?12,
-    consumed_run_id = ?13,
-    consumed_seq = ?14
-WHERE id = ?15
+    project_id = ?2,
+    run_id = ?3,
+    seq = ?4,
+    decision_id = ?5,
+    verdict = ?6,
+    scope = ?7,
+    edited_input_ref = ?8,
+    supplied_output_ref = ?9,
+    candidate_seq = ?10,
+    comment = ?11,
+    decided_by = ?12,
+    decided_at = ?13,
+    consumed_run_id = ?14,
+    consumed_seq = ?15
+WHERE id = ?16
 RETURNING id, project_id, kind, status, run_id, seq, origin_run_id, server, tool, args_hash, input_ref, candidates, policy_version, policy_rule, on_timeout, requested_at, expires_at, decision_id, verdict, scope, edited_input_ref, supplied_output_ref, candidate_seq, comment, decided_by, decided_at, consumed_run_id, consumed_seq
 `
 
 type UpdateGateParams struct {
 	Status            string
+	ProjectID         uuid.UUID
 	RunID             uuid.UUID
 	Seq               int64
 	DecisionID        *string
@@ -441,11 +533,12 @@ type UpdateGateParams struct {
 	ID                uuid.UUID
 }
 
-// Writes the columns that change after a gate opens: its status, its holder, its
-// decision and the step that consumed it.
+// Writes the columns that change after a gate opens: its status, its holder with the
+// holder's project, its decision and the step that consumed it.
 func (q *Queries) UpdateGate(ctx context.Context, arg UpdateGateParams) (EngineGate, error) {
 	row := q.queryRow(ctx, q.updateGateStmt, updateGate,
 		arg.Status,
+		arg.ProjectID,
 		arg.RunID,
 		arg.Seq,
 		arg.DecisionID,

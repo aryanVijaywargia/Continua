@@ -171,6 +171,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.insertWithdrawnCallStmt, err = db.PrepareContext(ctx, insertWithdrawnCall); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertWithdrawnCall: %w", err)
 	}
+	if q.listAdoptableGatesStmt, err = db.PrepareContext(ctx, listAdoptableGates); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAdoptableGates: %w", err)
+	}
 	if q.listArmedReplaysOfServerStmt, err = db.PrepareContext(ctx, listArmedReplaysOfServer); err != nil {
 		return nil, fmt.Errorf("error preparing query ListArmedReplaysOfServer: %w", err)
 	}
@@ -526,6 +529,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing insertWithdrawnCallStmt: %w", cerr)
 		}
 	}
+	if q.listAdoptableGatesStmt != nil {
+		if cerr := q.listAdoptableGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAdoptableGatesStmt: %w", cerr)
+		}
+	}
 	if q.listArmedReplaysOfServerStmt != nil {
 		if cerr := q.listArmedReplaysOfServerStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listArmedReplaysOfServerStmt: %w", cerr)
@@ -789,6 +797,7 @@ type Queries struct {
 	insertStepStmt                 *sql.Stmt
 	insertTakenCallStmt            *sql.Stmt
 	insertWithdrawnCallStmt        *sql.Stmt
+	listAdoptableGatesStmt         *sql.Stmt
 	listArmedReplaysOfServerStmt   *sql.Stmt
 	listGatesStmt                  *sql.Stmt
 	listLastOutcomesStmt           *sql.Stmt
@@ -879,6 +888,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertStepStmt:                 q.insertStepStmt,
 		insertTakenCallStmt:            q.insertTakenCallStmt,
 		insertWithdrawnCallStmt:        q.insertWithdrawnCallStmt,
+		listAdoptableGatesStmt:         q.listAdoptableGatesStmt,
 		listArmedReplaysOfServerStmt:   q.listArmedReplaysOfServerStmt,
 		listGatesStmt:                  q.listGatesStmt,
 		listLastOutcomesStmt:           q.listLastOutcomesStmt,

@@ -35,8 +35,13 @@ What a recorded call gives you today:
 - **No second write after a restart in the same run.** When a later agent process makes an
   equal call, a call that finished gets its recorded result. Inside one agent process, an
   equal write runs again after the first one has its answer. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
-  waits on a gate of kind `in_doubt`. The model gets an error that says that the call may have
-  run, not to make it another way, and to ask the user.
+  waits on a gate of kind `in_doubt` for your decision.
+- **A call that needs a decision waits for it.** The shim and the front hold the call for
+  [50 seconds, or the time of your policy](/guides/agents/policy#how-long-a-call-waits). Other
+  calls go on. Then the model gets an error that says that nothing ran, and to repeat the exact
+  call after the decision. For a call that is `in_doubt`, it says that the call may have run, and
+  not to make it another way. The repeated call finds the decision, also after a restart of the
+  agent, and runs once.
 - **No second write when the agent stops waiting.** Some MCP clients stop waiting for a slow call
   and do not say so, and the model makes the same call again. While an equal call of the MCP
   session has no answer, Continua does not send the second one. It waits up to 5 seconds for the
@@ -54,8 +59,9 @@ What a recorded call gives you today:
   ([MCP 2026-07-28 has none of its own](/guides/agents/cursor#which-run-a-call-goes-to)), so a call
   of one agent can be denied for an equal call of the other one.
 - **A restart of Continua during a call** does not lose the call through the shim: the shim
-  waits and records the result when Continua is back. Through the front it does: the front
-  runs in the Continua server.
+  waits and records the result when Continua is back. It also goes on to wait for a decision.
+  Through the front it does: the front runs in the Continua server. A call that waited for a
+  decision there did not run, and the agent can repeat it.
 - **A replay never repeats a recorded write without a decision.** A fork serves the results
   of the run that it replays to equal calls, through the step that you chose, or a result
   that you put in place of one (`POST /v1/runs/{id}/fork`). A write that the recording does
@@ -73,8 +79,7 @@ What a recorded call gives you today:
   that would repeat a recorded one, until you release or cancel it.
 - **Not yet built:** undo: its endpoint answers `501 not_implemented`. A completed write
   already stores [how to undo it](/guides/agents/policy#undo), also one in doubt whose result
-  you supply. An SDK run waits for your decision and takes it. The shim and the front do not
-  wait yet: they refuse the call. You can store a [policy](/guides/agents/policy),
+  you supply. You can store a [policy](/guides/agents/policy),
   but Continua does not enforce its verdicts yet: it opens no approval gate, denies no call and
   trusts no read-only tool.
 
@@ -83,8 +88,9 @@ What a recorded call gives you today:
 We ran the prototype probes of the engine design (P1 to P5 and P7) on Claude Code 2.1.350,
 headless (`claude -p --model haiku`), on macOS, on 2026-12-19. The MCP server was a toy
 server whose `append_line` tool appends one line to a file: the number of lines counts the
-writes that reached the server. Approval gates are not built, so P2 and P3 test a held call
-and a restart without an approval.
+writes that reached the server. There were no approval gates then, so P2 and P3 test a held call
+and a restart without an approval. We did not measure yet how long Claude Code waits for a call
+that needs a decision.
 
 | Probe | What we did | Shim (stdio) | Front (HTTP) |
 | --- | --- | --- | --- |

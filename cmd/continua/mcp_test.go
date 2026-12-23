@@ -137,12 +137,21 @@ func (a *testAgent) exit() int {
 	return a.cmd.ProcessState.ExitCode()
 }
 
-// assertInDoubt checks what the shim tells the agent of a call that waits on the in_doubt gate
-// of an equal write (#591): that write may have run, so the agent must not make it again, also
-// not another way. The shim cannot hold the call until the decision yet (#589).
+// holdFor stores a policy that ends the hold of a call without a decision after that time. A run
+// takes the policy that is active when it is made.
+func holdFor(t *testing.T, server, hold string) {
+	t.Helper()
+	var stored api.Policy
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPut, server+"/v1/policy",
+		fmt.Sprintf(`{"base_version":0,"doc":{"version":1,"defaults":{"hold_for":%q}}}`, hold), &stored))
+}
+
+// assertInDoubt checks what the shim tells the agent of a call that waited on the in_doubt gate
+// of an equal write until the end of the hold (#591, #589): that write may have run, so the agent
+// must not make it another way.
 func assertInDoubt(t *testing.T, text string) {
 	t.Helper()
-	for _, want := range []string{"may have run", "do not do it another way", "waits for a decision", "Do not call the tool again. Ask the user"} {
+	for _, want := range []string{"may have run", "do not do it another way", "waits for a decision", "After the decision, repeat this exact call"} {
 		assert.Contains(t, text, want)
 	}
 }
@@ -567,6 +576,7 @@ func TestWrapRecordsAfterTheAgentEnded(t *testing.T) {
 func TestWrapTheNextAgentDoesNotRepeatAWrite(t *testing.T) {
 	t.Parallel()
 	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+	holdFor(t, server, "1s")
 	run := createRun(t, server)
 	path := filepath.Join(t.TempDir(), "counter")
 	write, release := heldArgs(t, path)
@@ -693,6 +703,7 @@ func TestWrapWhenTheServerDies(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+			holdFor(t, server, "1s")
 			run := createRun(t, server)
 			path := filepath.Join(t.TempDir(), "counter")
 			die := fmt.Sprintf(`{"path":%q,"line":"one",%s}`, path, how)
@@ -717,6 +728,7 @@ func TestWrapWhenTheServerDies(t *testing.T) {
 func TestWrapAnAnswerThatIsNotJSON(t *testing.T) {
 	t.Parallel()
 	_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+	holdFor(t, server, "1s")
 	run := createRun(t, server)
 	path := filepath.Join(t.TempDir(), "counter")
 	write := fmt.Sprintf(`{"path":%q,"line":"one","nan":true}`, path)
@@ -1047,9 +1059,7 @@ func TestWrapTheSessionsOfAnAgent(t *testing.T) {
 		session := func() *testAgent { return startWrapped(t, server, run.String(), wrapArgs(t)...) }
 		end(t, write(session(), slow(path)), path)
 		requireSteps(t, server, run, "in_doubt")
-		assertInDoubt(t, write(session(), slow(path)).nextResult(1, true))
-		requireSteps(t, server, run, "completed")
-		assert.Equal(t, "appended one", write(session(), slow(path)).nextRecorded(1))
+		assert.Equal(t, "appended one", write(session(), slow(path)).nextRecorded(1), "the call waits for the result")
 		assert.Len(t, linesOf(path), 1)
 		assert.Equal(t, "appended one", write(session(), slow(path)).nextResult(1, false))
 		assert.Len(t, linesOf(path), 2)
@@ -1344,6 +1354,7 @@ func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
 	sessions := func(t *testing.T) (proxy *continuaProxy, one, two *testAgent, args, path string, release func()) {
 		t.Helper()
 		_, server := startServerProcess(t, serverEnv(t, noStartGrace)...)
+		holdFor(t, server, "5s")
 		run := createRun(t, server).Id.String()
 		path = filepath.Join(t.TempDir(), "counter")
 		two = startWrapped(t, server, run, wrapArgs(t)...)
@@ -1719,6 +1730,7 @@ func TestWrapCrashBoundaries(t *testing.T) {
 				env = append(env, noStartGrace)
 			}
 			process, server := startServerProcess(t, env...)
+			holdFor(t, server, "1s")
 			run := createRun(t, server)
 			proxy := newContinuaProxy(t, server)
 			proxy.stop, proxy.after = tt.stop, tt.after

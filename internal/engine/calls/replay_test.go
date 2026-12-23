@@ -659,7 +659,7 @@ func TestAReplayRunsNoWriteWithoutADecision(t *testing.T) {
 	f.exec(t, "PRAGMA synchronous = OFF") // no power cuts here
 	f.usePolicy(t, `{"servers": {"sdk": {"tools": [{"match": "charge", "ignore_args": ["$.request_id"]}]}}}`)
 	kinds := []string{"merge", "close", "read", "refund", "charge"}
-	var guardedWrites, frontierWrites, hits, gates, deniedHits, chains int64
+	var guardedWrites, frontierWrites, hits, gates, adoptions, deniedHits, chains int64
 	for seed := range uint64(replayCases) {
 		random := rand.New(rand.NewPCG(seed, 590))
 		item := func() replayItem { return replayItem{kinds[random.IntN(len(kinds))], random.IntN(3)} }
@@ -816,6 +816,15 @@ func TestAReplayRunsNoWriteWithoutADecision(t *testing.T) {
 		for q, steps := range consumers {
 			assert.Len(t, steps, 1, "seed %d: recorded step %d is served once", seed, q)
 		}
+		// The step for which each gate opened, and its call. A later step with the gate took it over.
+		opened := map[uuid.UUID]replayed{}
+		for _, r := range answers {
+			if g := r.answer.Gate; g != nil {
+				if first, ok := opened[g.ID]; !ok || r.answer.Step.Seq < first.answer.Step.Seq {
+					opened[g.ID] = r
+				}
+			}
+		}
 		for _, r := range answers {
 			a, seq := r.answer, r.answer.Step.Seq
 			guarded := guardedAt(seq)
@@ -853,7 +862,12 @@ func TestAReplayRunsNoWriteWithoutADecision(t *testing.T) {
 			case hit != nil:
 				require.Failf(t, "a miss", "seed %d: step %d did not get recorded step %d", seed, seq, hit.seq)
 			case a.Action == calls.ActionWait:
-				require.True(t, guarded, "seed %d: step %d waits after the set is used up", seed, seq)
+				first := opened[a.Gate.ID]
+				require.Equal(t, first.item, r.item, "seed %d: step %d took over the gate of another call", seed, seq)
+				require.True(t, guardedAt(first.answer.Step.Seq), "seed %d: step %d waits after the set is used up", seed, seq)
+				if first.answer.Step.Seq != seq {
+					adoptions++
+				}
 				require.True(t, r.item.write(), "seed %d: a read waits", seed)
 				require.Equal(t, journal.GateKindDivergence, a.Gate.Kind, "seed %d", seed)
 				gates++
@@ -883,9 +897,9 @@ func TestAReplayRunsNoWriteWithoutADecision(t *testing.T) {
 	}
 	assert.Zero(t, guardedWrites, "writes that reached the upstream with no decision while the replay set had steps")
 	// The cases cover every branch.
-	t.Logf("hits %d (denied %d), gates %d, writes at the fork frontier %d, replays of replays %d",
-		hits, deniedHits, gates, frontierWrites, chains)
-	for _, n := range []int64{hits, deniedHits, gates, frontierWrites, chains} {
+	t.Logf("hits %d (denied %d), gates %d (taken over %d), writes at the fork frontier %d, replays of replays %d",
+		hits, deniedHits, gates, adoptions, frontierWrites, chains)
+	for _, n := range []int64{hits, deniedHits, gates, adoptions, frontierWrites, chains} {
 		assert.Positive(t, n)
 	}
 }

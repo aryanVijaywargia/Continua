@@ -9,8 +9,8 @@ whole Continua home, and each change makes a new version.
 <Warning>
   Continua does not enforce verdicts yet. It stores `deny` and `require_approval`, and it can
   tell you which verdict a call gets, but the call still runs, without an approval. `effect`,
-  `trust_annotations`, `gate_timeout` and `on_timeout` do nothing yet either. Three fields work
-  today: `idempotent`, `ignore_args` for SDK tools, and `undo`, which Continua fills and stores
+  `trust_annotations`, `gate_timeout` and `on_timeout` do nothing yet either. Four fields work
+  today: `hold_for`, `idempotent`, `ignore_args` for SDK tools, and `undo`, which Continua fills and stores
   but does not run.
 </Warning>
 
@@ -76,6 +76,9 @@ each call is allowed and recorded. The rules of SDK tools are under the server `
 - **`match`** is the whole name of the tool. `*` is any text, and `|` separates names.
 - **`effect`**: each tool is a write, unless a rule says `read`, or the server has
   `trust_annotations: true` and its tool has the MCP hint `readOnlyHint`.
+- **`hold_for`** is how long a call of the agent waits for your decision, from `1s` to `24h`, such
+  as `5m`. It can also be in `defaults` and in the `default` of a server. Without it, a call
+  waits 50 seconds. See [How long a call waits](#how-long-a-call-waits).
 - **`idempotent: true`** is for a tool that is safe to send again: a call that may have run then
   runs again with no gate, so a write can happen twice. This works as soon as you store the
   policy, so name only such tools: a pattern with `*` gives a warning. It counts only in the
@@ -84,6 +87,27 @@ each call is allowed and recorded. The rules of SDK tools are under the server `
   recorded result of an SDK call. It comes from the first rule that names the tool, also when
   its `when` does not hold.
 - **`undo`** says how to undo the write. See [Undo](#undo).
+
+## How long a call waits
+
+When a call needs a decision, `continua mcp wrap` and the `/mcp/` front hold it: the agent waits
+for the result of the tool as usual. When you approve in time, the call runs and the agent gets
+its result. After `hold_for` the agent gets this error instead:
+
+```text
+Paused for human approval in Continua. Nothing ran. After the decision, repeat this exact
+call, with the same arguments.
+```
+
+The request stays in the inbox, and you can still decide. When the agent then makes the same call
+again, the call takes your decision over and runs once. This also works after a restart of the
+agent, in another run and in another project, until the request expires. A call with other
+arguments is a new call and asks again.
+
+Set `hold_for` to less than the time that your agent waits for a tool. A client that asks for
+progress gets a message each 20 seconds, and some clients wait longer then. Continua has no
+measured values for single agents, so each one gets the 50 seconds. SDK programs wait until you
+decide, and `hold_for` does nothing for them.
 
 ## Undo
 

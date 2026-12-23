@@ -834,6 +834,19 @@ export interface paths {
          *     run keeps the version of its source run. An MCP call hashes all its arguments, because
          *     the shim counts its calls by their key before it begins one.
          *
+         *     Before a new gate opens for the call, the call adopts the gate of an equal call whose
+         *     caller is gone: its step becomes the holder of the gate, and the call gets `wait` on it.
+         *     The gate is `pending`, `approved` or `rejected`, and did not expire. A call that needs no
+         *     gate adopts only one with a decision, before rule 7. The caller is gone when it abandoned or withdrew the call, or when its executor holds no
+         *     attachment after the start grace; the begin waits during that grace. A gate whose
+         *     caller still waits stays with it, so two equal calls get two gates. A gate of kind
+         *     `approval` for an MCP tool can come from any run of any project, and goes to the project
+         *     of the new holder. One of an SDK tool or step, and one of kind `divergence`, comes only
+         *     from the run of the call. The earlier step becomes `superseded` when it still waited.
+         *
+         *     A caller holds its agent's call for `hold_for_ms` and polls claimCall. When the hold ends
+         *     without a decision, it withdraws the call (withdrawCall) and tells the agent to repeat it.
+         *
          *     The server can see the end of an executor a little late. So a write that another
          *     pass made too, and whose executor still holds its attachment, waits up to 250 ms
          *     for the end of that attachment before rule 7. If the server does not see the end
@@ -885,7 +898,8 @@ export interface paths {
          *     denied.
          *
          *     A repeated claim by the same caller gets the same answer. The executor needs its
-         *     attachment, as for beginCall.
+         *     attachment, as for beginCall. A claim of a call that its executor withdrew gets `409`
+         *     with code `call_withdrawn`, and claims nothing.
          *
          */
         post: operations["claimCall"];
@@ -962,10 +976,13 @@ export interface paths {
          *     the caller whose `client_call_id` got `execute` for the step from beginCall or
          *     claimCall. The step must be `running`, or `in_doubt` because the caller lost its
          *     attachment. It becomes `abandoned`, which a retry treats as not run: the same call
-         *     gets a new step, or what an earlier pass left for it. A pending `in_doubt` gate of
-         *     the step becomes `cancelled`. A write with an `attempt` over 1 becomes `in_doubt`
-         *     instead: this attempt did not run, but an earlier one may have. An approval is used
-         *     up then, and the next equal call waits on a new gate. A repeated request changes
+         *     gets a new step, or what an earlier pass left for it. The approval that the call
+         *     claimed is for one call that runs, so its gate becomes `approved` again, and the next
+         *     equal call adopts it (beginCall). A step that is still `awaiting_gate` can be abandoned
+         *     too: that ends the wait, and not the gate. A pending `in_doubt` gate of the step becomes
+         *     `cancelled`. A write with an `attempt` over 1 becomes `in_doubt` instead: this attempt
+         *     did not run, but an earlier one may have. The decision on its `in_doubt` gate is used up
+         *     then, and the next equal call waits on a new gate. A repeated request changes
          *     nothing and returns the step. A step that the caller completed with
          *     `outcome_unknown` went upstream, so it stays `in_doubt` and the request gets
          *     `409 call_not_held`.
@@ -1046,22 +1063,24 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Withdraw a call whose begin got no answer
+         * Withdraw a call that the executor does not wait for any more
          * @description For an executor that sent a begin and did not get the answer, because the MCP session
-         *     of the call ended or the answer is late. The agent does not get the answer, whatever
-         *     it is, and the call does not go upstream. The call is named by `executor_id` and
+         *     of the call ended or the answer is late, and for one whose call waited on a gate until
+         *     the end of its hold. The agent does not get the answer, whatever it is, and the call
+         *     does not go upstream. The call is named by `executor_id` and
          *     `client_call_id`, in any run of the project: the executor does not know the run that
          *     the server chose.
          *
          *     A step that the call holds without an outcome becomes `abandoned`, as with
-         *     abandonCall. A recorded result or error that the call got goes back to its pass,
+         *     abandonCall, also a step that waits on a gate. A recorded result or error that the
+         *     call got goes back to its pass,
          *     which counts as denied for it, as after a completion with `undelivered`: the next
          *     equal call of the pass gets it. A call that was denied, that got no step, or whose
          *     step a later pass took over leaves nothing to do. A repeated request changes
          *     nothing.
          *
-         *     The begin can still be on its way, also while the executor holds its attachment. It
-         *     gets `409` with code `call_withdrawn` then, and uses nothing up. The withdrawal also
+         *     The begin or a claim can still be on its way, also while the executor holds its
+         *     attachment. It gets `409` with code `call_withdrawn` then, and uses nothing up. The withdrawal also
          *     counts when the client goes before the answer.
          *
          */
@@ -4734,8 +4753,8 @@ export interface components {
             gate?: components["schemas"]["Gate"];
             /**
              * Format: int64
-             * @description For `wait`. How long to hold the agent's call before it returns the error
-             *     that tells the agent to retry.
+             * @description For `wait`. How long to hold the agent's call, from its arrival, before it returns the
+             *     error that tells the agent to retry: the `hold_for` of the policy of the run, or 50 s.
              *
              */
             hold_for_ms?: number;
@@ -5043,8 +5062,8 @@ export interface components {
          *
          *     - `version`: the version of the format, 1.
          *     - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
-         *       `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
-         *       `write`). Without them: `allow`, `24h`, `deny`, `write`.
+         *       `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`), `hold_for` (from `1s` to
+         *       `24h`) and `effect` (only `write`). Without them: `allow`, `24h`, `deny`, `50s`, `write`.
          *     - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
          *       A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
          *       (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
@@ -5054,7 +5073,10 @@ export interface components {
          *     - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
          *       match, with the same case.
          *     - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
-         *     - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
+         *     - `verdict`, `gate_timeout`, `on_timeout`, `hold_for`: they win over the default of the
+         *       server. `hold_for` is how long the agent's call waits for a decision before the agent
+         *       gets an error that tells it to repeat the call. Make it shorter than the time that the
+         *       agent waits for a tool. It has no effect for the server `sdk`.
          *     - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
          *       write.
          *     - `idempotent`: true for a tool that is safe to send again. See beginCall.

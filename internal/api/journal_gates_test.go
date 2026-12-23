@@ -199,6 +199,7 @@ func TestClaimCall(t *testing.T) {
 	postOK[RunStep](t, f, calls+"/1:complete", `{"client_call_id":"c1","error":"connection reset","outcome_unknown":true}`)
 	waiting := postOK[CallBeginResponse](t, f, calls+":begin", beginBody("c2", `{"pr":1}`))
 	require.Equal(t, CallActionWait, waiting.Action)
+	assert.Equal(t, int64(50_000), *waiting.HoldForMs)
 
 	claim := calls + "/1:claim"
 	body := `{"client_call_id":"c2","executor_id":"shim-1","wait_ms":0}`
@@ -208,6 +209,12 @@ func TestClaimCall(t *testing.T) {
 	refused = call(f.router, http.MethodPost, claim, `{"client_call_id":"c9","executor_id":"shim-1","wait_ms":0}`)
 	assert.Equal(t, http.StatusConflict, refused.Code)
 	assert.Equal(t, "call_not_held", decodeJSONBody[Error](t, refused).Code)
+	assert.Equal(t, CallActionWait, postOK[CallBeginResponse](t, f, calls+":begin", beginBody("c3", `{"pr":1}`)).Action)
+	withdrawn := call(f.router, http.MethodPost, "/v1/calls:withdraw", `{"executor_id":"shim-1","client_call_id":"c3"}`)
+	require.Equal(t, http.StatusNoContent, withdrawn.Code)
+	refused = call(f.router, http.MethodPost, claim, `{"client_call_id":"c3","executor_id":"shim-1","wait_ms":0}`)
+	assert.Equal(t, http.StatusConflict, refused.Code)
+	assert.Equal(t, "call_withdrawn", decodeJSONBody[Error](t, refused).Code)
 
 	postOK[Gate](t, f, "/v1/gates/"+waiting.Gate.Id+"/decision", `{"decision_id":"d1","verdict":"reject","comment":"no"}`)
 	denied := postOK[CallBeginResponse](t, f, claim, body)

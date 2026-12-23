@@ -276,7 +276,7 @@ func (c *client) do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if out == nil {
+	if out == nil || resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
@@ -288,8 +288,9 @@ func (c *client) do(ctx context.Context, method, path string, body, out any) err
 // beginAnswer is the contract's CallBeginResponse.
 type beginAnswer struct {
 	contract.CallBeginResponse
-	// Result keeps the digits of large numbers, which the generated field loses.
-	Result json.RawMessage `json:"result"`
+	// Result and EffectiveArgs keep the digits of large numbers, which the generated fields lose.
+	Result        json.RawMessage `json:"result"`
+	EffectiveArgs json.RawMessage `json:"effective_args"`
 }
 
 // givesOutcome reports whether the answer is the recorded outcome of the call: a result, or the
@@ -312,6 +313,16 @@ func (c *client) begin(ctx context.Context, call *contract.CallBeginRequest) (*b
 type step struct {
 	run uuid.UUID
 	seq int64
+}
+
+// claim waits up to wait for the decision on the gate of the step, and claims it for the call. It
+// returns nil when there is none yet.
+func (c *client) claim(ctx context.Context, st *step, executorID, clientCallID string, wait time.Duration) (*beginAnswer, error) {
+	waitMs := int(wait.Milliseconds())
+	var answer *beginAnswer
+	err := c.do(ctx, http.MethodPost, fmt.Sprintf("/v1/runs/%s/calls/%d:claim", st.run, st.seq),
+		&contract.CallClaimRequest{ClientCallId: clientCallID, ExecutorId: executorID, WaitMs: &waitMs}, &answer)
+	return answer, err
 }
 
 func (c *client) complete(ctx context.Context, st *step, end *contract.CallCompleteRequest) error {
@@ -343,8 +354,9 @@ func (c *client) tellRead(ctx context.Context, st *step, clientCallID string) er
 }
 
 // withdraw says that the agent did not get the answer to the begin of a call, which the shim
-// does not know, and that the call did not go upstream. Continua gives back or abandons what
-// it answered, and gives no answer to a begin of the call that comes later.
+// does not know, or waits no longer for the decision on its gate, and that the call did not go
+// upstream. Continua gives back or abandons what it answered, and gives no answer to a begin of
+// the call that comes later.
 func (c *client) withdraw(ctx context.Context, executorID, clientCallID string) error {
 	return c.do(ctx, http.MethodPost, "/v1/calls:withdraw",
 		&contract.CallWithdrawRequest{ExecutorId: executorID, ClientCallId: clientCallID}, nil)

@@ -44,7 +44,8 @@ const (
 // The step of a rejected write in doubt stays in doubt, because it may have run: no equal call
 // of the run gets past the rejected gate.
 //
-// A retried call does not take over the gate of a caller that is gone (#589).
+// A caller that is gone, or that withdrew the call (Withdraw), claims nothing any more: a later
+// equal call takes its gate over (adoptedOf).
 func Claim(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, c Claimant, wait time.Duration,
 ) (Answer, error) {
@@ -65,6 +66,9 @@ func Claim(
 			// In the transaction, as in begin: the claim can make a step run.
 			if engine.Liveness(c.ExecutorID) != supervisor.LivenessLive {
 				return notAttached(ctx, tx, c.ExecutorID)
+			}
+			if err := notWithdrawn(ctx, tx, c.ExecutorID, c.ClientCallID); err != nil {
+				return err
 			}
 			run, err := projectRun(ctx, tx, projectID, runID)
 			if err != nil {
@@ -93,6 +97,9 @@ func Claim(
 			return answer, nil
 		}
 		gate, err := gates.Wait(ctx, engine, projectID, answer.Gate.ID, time.Until(until))
+		if errors.Is(err, journal.ErrNotFound) {
+			continue // a call of another project took the gate over, and the step tells it
+		}
 		if err != nil || gate.Status == journal.GateStatusPending {
 			return answer, err
 		}
@@ -138,7 +145,8 @@ func claim(
 	default:
 		a, err = b.settled(ctx, &st)
 	}
-	if err == nil && a.Action == ActionDeny && st.GateID != nil {
+	// The gate of a superseded step is of another call.
+	if err == nil && a.Action == ActionDeny && st.GateID != nil && st.Status != journal.StepStatusSuperseded {
 		gate, err := tx.Gate(ctx, *st.GateID)
 		if err != nil {
 			return Answer{}, err
@@ -164,7 +172,9 @@ func (b *beginning) settled(ctx context.Context, st *journal.Step) (Answer, erro
 		return Answer{}, err
 	}
 	st.Resumed = true
-	return b.take(ctx, st)
+	a, err := b.take(ctx, st)
+	b.repeats(&a)
+	return a, err
 }
 
 // decided claims the decision on the gate of the step, or answers that there is none yet.

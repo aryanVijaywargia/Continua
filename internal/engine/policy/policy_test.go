@@ -333,6 +333,31 @@ func TestARuleThatMayApplyNeverWeakensTheDecision(t *testing.T) {
 
 // Every tool is a write unless a rule says read, or its server is trusted and its hint says so
 // (D5).
+// The first of the rule, the default of the server and the defaults that says hold_for wins.
+func TestHoldFor(t *testing.T) {
+	t.Parallel()
+	d := parse(t, `{"defaults": {"hold_for": "40s"}, "servers": {
+		"own": {"default": {"hold_for": "2m"}, "tools": [
+			{"match": "rule", "hold_for": "5m"},
+			{"match": "other", "when": {"path": "$.n", "op": ">", "value": 1}, "hold_for": "1h"}]},
+		"plain": {"tools": [{"match": "x", "verdict": "deny"}]}}}`)
+	for _, tt := range []struct {
+		server, tool, args string
+		want               time.Duration
+	}{
+		{"own", "rule", `{}`, 5 * time.Minute},
+		{"own", "x", `{}`, 2 * time.Minute},
+		{"own", "other", `{"n": 2}`, time.Hour},
+		{"own", "other", `{}`, 2 * time.Minute}, // the rule may apply, and that changes no wait
+		{"plain", "x", `{}`, 40 * time.Second},
+		{"unknown", "x", `{}`, 40 * time.Second},
+	} {
+		got := evaluate(t, d, &policy.Call{Server: tt.server, Tool: tt.tool, Args: json.RawMessage(tt.args)})
+		assert.Equal(t, tt.want, got.HoldFor, "%+v", tt)
+	}
+	assert.Zero(t, evaluate(t, parse(t, `{}`), &policy.Call{Server: "s", Tool: "x", Args: json.RawMessage(`{}`)}).HoldFor)
+}
+
 func TestEffect(t *testing.T) {
 	t.Parallel()
 	d := parse(t, `{"servers": {
@@ -396,6 +421,9 @@ func TestParseNamesThePlaceOfEachProblem(t *testing.T) {
 		{rule(`"gate_timeout": 30`), at + "gate_timeout", "a duration such as"},
 		{rule(`"gate_timeout": "0s"`), at + "gate_timeout", "from 1s to 720h"},
 		{rule(`"gate_timeout": "721h"`), at + "gate_timeout", "from 1s to 720h"},
+		{rule(`"hold_for": 50`), at + "hold_for", "a duration such as"},
+		{rule(`"hold_for": "500ms"`), at + "hold_for", "from 1s to 24h"},
+		{rule(`"hold_for": "25h"`), at + "hold_for", "from 1s to 24h"},
 		{rule(`"ignore_args": ["$.a", "b"]`), at + "ignore_args[1]", "is not an argument path"},
 		{rule(`"ignore_args": []`), at + "ignore_args", "must not be empty"},
 		{rule(`"ignore_args": "$.a"`), at + "ignore_args", "must be a list"},
@@ -565,6 +593,11 @@ func TestWarnings(t *testing.T) {
 		{`{"servers": {"sdk": {"tools": [{"match": "x", "effect": "read", "ignore_args": ["$.a"], "idempotent": true}]}}}`, nil},
 		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "x"}, {"match": "y", "effect": "write"}]}}}`, []string{noUndo + " servers.s.tools[1]"}},
 		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "x", "verdict": "allow", "undo": "irreversible"}]}}}`, []string{irreversible + " servers.s.tools[0]"}},
+		{
+			`{"servers": {"sdk": {"default": {"hold_for": "2m"}, "tools": [{"match": "x", "effect": "read", "hold_for": "1m"}]}}}`,
+			[]string{noEffect + " servers.sdk.default.hold_for", noEffect + " servers.sdk.tools[0].hold_for"},
+		},
+		{rule(`"effect": "read", "hold_for": "2m"`), nil},
 		// idempotent works at once.
 		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "get|a*", "idempotent": true}]}}}`, []string{pattern + " servers.s.tools[0].idempotent"}},
 		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "get|set", "idempotent": true}]}}}`, nil},
