@@ -255,9 +255,12 @@ func (s *Service) run(ctx context.Context, folder string, copies []skillCopy) *c
 		err = helper.Problem(fmt.Sprintf("The agent changed %d files, which is too much for a repair, so Continua took nothing of it.", len(end.Files)))
 	}
 	var problem helper.Problem
+	var quoted *helper.Quoted
 	switch {
 	case ctx.Err() != nil:
 		return &coding.Repair{State: coding.RepairStopped}
+	case errors.As(err, &quoted):
+		return &coding.Repair{State: coding.RepairFailed, Problem: string(quoted.Problem), Quote: quoted.Words}
 	case errors.As(err, &problem):
 		return &coding.Repair{State: coding.RepairFailed, Problem: string(problem)}
 	case errors.Is(err, helper.ErrNotReady):

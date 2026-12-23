@@ -67,6 +67,7 @@ type Repair struct {
 	State     string
 	Says      *string
 	Problem   *string
+	Quote     *string
 	StartedAt int64
 	AliveAt   int64
 	EndedAt   *int64

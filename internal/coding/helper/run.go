@@ -61,6 +61,23 @@ type Problem string
 
 func (p Problem) Error() string { return string(p) }
 
+// Quoted is a Problem with the words of the program, which can have anything in them.
+type Quoted struct {
+	Problem Problem
+	Words   string
+}
+
+func (q *Quoted) Error() string { return string(q.Problem) + " It says: " + q.Words }
+
+func (q *Quoted) Unwrap() error { return q.Problem }
+
+func quote(problem Problem, words string) error {
+	if words == "" {
+		return problem
+	}
+	return &Quoted{problem, words}
+}
+
 // ErrNotReady reports that there is no agent that can work.
 var ErrNotReady = errors.New("the agent is not ready")
 
@@ -121,11 +138,11 @@ func (c *Claude) Run(ctx context.Context, task *Task) (says string, err error) {
 	case ctx.Err() != nil:
 		return "", ctx.Err()
 	case read.problem != "":
-		return "", read.problem
+		return "", quote(read.problem, read.words)
 	case limited.Err() != nil:
 		return "", Problem(fmt.Sprintf("The agent was not done after %d minutes, so Continua stopped it.", int(maxTime.Minutes())))
 	case !read.hasResult:
-		return "", Problem(strings.TrimSpace("Claude Code stopped without a result. " + lastLine(said.String(), runErr)))
+		return "", quote("Claude Code stopped without a result.", lastLine(said.String(), runErr))
 	}
 	return read.says, nil
 }
@@ -143,9 +160,10 @@ func (c *Claude) rules(task *Task, person *settings) (string, error) {
 	for _, folder := range task.Read {
 		allow = append(allow, "Read(/"+folder+"/**)")
 		deny = append(deny, "Edit(/"+folder+"/**)")
-		for _, name := range secret {
-			deny = append(deny, "Read(/"+folder+"/**/"+name+")")
-		}
+	}
+	// Once for all folders: with a list for each, many projects are too long for the start of a program.
+	for _, name := range secret {
+		deny = append(deny, "Read(//**/"+name+")")
 	}
 	for _, path := range skilltest.Private(c.home(), c.places.ClaudeFolder) {
 		closed := []string{path}
@@ -200,6 +218,8 @@ type reading struct {
 	hasResult bool
 	says      string
 	problem   Problem
+	// words are what the program says about the problem.
+	words string
 }
 
 const maxLine = 32 << 20
@@ -258,7 +278,8 @@ func (r *reading) add(line []byte) {
 		case e.Subtype == "error_max_budget_usd":
 			r.fail("The agent used $" + maxDollars + ", so Continua stopped it. Try it with fewer skills at once.")
 		case e.Subtype != "success" || e.IsError: // An error of the API comes as "success" with is_error.
-			r.fail(Problem("Claude Code says: " + short(orElse(r.says, e.Subtype))))
+			r.words = short(orElse(r.says, e.Subtype))
+			r.fail("Claude Code stopped with an error.")
 		}
 	}
 }

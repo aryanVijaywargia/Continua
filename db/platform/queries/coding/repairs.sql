@@ -10,7 +10,7 @@ UPDATE repairs SET state = 'stopped', ended_at = sqlc.arg(now), decided_at = sql
 WHERE state = 'working' AND alive_at <= sqlc.arg(before);
 
 -- name: HideRepairs :exec
-UPDATE repairs SET says = NULL, problem = NULL;
+UPDATE repairs SET says = NULL, quote = NULL;
 
 -- name: ForgetWordsOfRepair :exec
 UPDATE repairs SET says = NULL WHERE id = ?;
@@ -36,7 +36,7 @@ DELETE FROM repair_files WHERE repair = ?;
 UPDATE repair_files SET saved = sqlc.arg(saved) WHERE repair = sqlc.arg(repair) AND place = sqlc.arg(place);
 
 -- name: EndRepair :execrows
-UPDATE repairs SET state = sqlc.arg(state), says = sqlc.arg(says), problem = sqlc.arg(problem), ended_at = sqlc.arg(now)
+UPDATE repairs SET state = sqlc.arg(state), says = sqlc.arg(says), problem = sqlc.arg(problem), quote = sqlc.arg(quote), ended_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id) AND state = 'working';
 
 -- name: DecideRepair :exec

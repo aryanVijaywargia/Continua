@@ -47,9 +47,11 @@ type Repair struct {
 	State  RepairState
 	// Says is what the agent said at the end, and Problem why it failed.
 	Says, Problem string
-	StartedAt     time.Time
-	EndedAt       time.Time
-	DecidedAt     time.Time
+	// Quote is what the program of the agent said about the Problem.
+	Quote     string
+	StartedAt time.Time
+	EndedAt   time.Time
+	DecidedAt time.Time
 	// Files are the changed ones. Repairs leaves them out.
 	Files []RepairFile
 }
@@ -78,7 +80,7 @@ func repairRow(id string) (int64, error) {
 
 func repairOf(row *codingsqlite.Repair) (*Repair, error) {
 	r := &Repair{
-		id: row.ID, Kind: row.Kind, Agent: agentlog.Agent(row.Agent), State: RepairState(row.State), Says: deref(row.Says), Problem: deref(row.Problem),
+		id: row.ID, Kind: row.Kind, Agent: agentlog.Agent(row.Agent), State: RepairState(row.State), Says: deref(row.Says), Problem: deref(row.Problem), Quote: deref(row.Quote),
 		StartedAt: timeOf(row.StartedAt),
 	}
 	if row.EndedAt != nil {
@@ -206,7 +208,7 @@ func (db *DB) EndRepair(ctx context.Context, id string, end *Repair) error {
 			}
 			return orNull(cleanAnswer(text).text)
 		}
-		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(end.State), Says: words(end.Says), Problem: words(end.Problem), Now: &now, ID: number})
+		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(end.State), Says: words(end.Says), Problem: orNull(end.Problem), Quote: words(end.Quote), Now: &now, ID: number})
 		if err != nil || n == 0 {
 			return err
 		}
@@ -241,6 +243,11 @@ func (db *DB) SaveRepair(ctx context.Context, id string, skills []string) error 
 		return err
 	}
 	err := db.decideRepair(ctx, id, RepairReady, RepairSaved, func(_ *codingsqlite.Queries, r *Repair) error {
+		for i := range r.Files {
+			if file := &r.Files[i]; file.Saved != isChosen(file) && !file.IsDone() {
+				return fmt.Errorf("%w: another save began", ErrRepairState)
+			}
+		}
 		return agentsetup.ReplaceAll(r.saved())
 	})
 	if err != nil && !errors.Is(err, ErrRepairState) {
@@ -268,7 +275,9 @@ func (db *DB) markRepair(ctx context.Context, id string, isChosen func(*RepairFi
 			return err
 		}
 		for i := range r.Files {
-			if err := q.SetRepairFileSaved(ctx, codingsqlite.SetRepairFileSavedParams{Saved: flag(isChosen(&r.Files[i])), Repair: r.id, Place: int64(i)}); err != nil {
+			// What has the new text already is the work of the user, and no undo takes it away.
+			isOurs := isChosen(&r.Files[i]) && !r.Files[i].IsDone()
+			if err := q.SetRepairFileSaved(ctx, codingsqlite.SetRepairFileSavedParams{Saved: flag(isOurs), Repair: r.id, Place: int64(i)}); err != nil {
 				return err
 			}
 		}

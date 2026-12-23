@@ -37,7 +37,8 @@ func TestRepairTargets(t *testing.T) {
 	for _, target := range []string{".aws/credentials", "other/SKILL.md", "harbor/.env"} {
 		s.write(t, target, "Private.\n")
 		require.NoError(t, os.Symlink(filepath.Join(s.root, target), bare))
-		assert.Empty(t, targetsOf("bare"), target)
+		_, err := RepairTargets(t.Context(), db, scope, []string{"bare"}, time.Now())
+		require.ErrorIs(t, err, ErrLinked, target)
 		require.NoError(t, os.Remove(bare))
 	}
 

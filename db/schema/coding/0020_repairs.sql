@@ -8,9 +8,10 @@ CREATE TABLE repairs (
     skills     TEXT    NOT NULL,
     agent      TEXT    NOT NULL,
     state      TEXT    NOT NULL CHECK (state IN ('working', 'ready', 'saved', 'undone', 'discarded', 'stopped', 'failed')),
-    -- What the agent said at the end, and why it failed.
+    -- What the agent said at the end, why it failed in the words of Continua, and what its program said about that.
     says       TEXT,
     problem    TEXT,
+    quote      TEXT,
     started_at INTEGER NOT NULL,
     -- When the server with the agent last said that it works. Another server must not take it for a dead one.
     alive_at   INTEGER NOT NULL,

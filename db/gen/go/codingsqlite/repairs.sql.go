@@ -86,14 +86,15 @@ func (q *Queries) DeleteRepairFiles(ctx context.Context, repair int64) error {
 }
 
 const endRepair = `-- name: EndRepair :execrows
-UPDATE repairs SET state = ?1, says = ?2, problem = ?3, ended_at = ?4
-WHERE id = ?5 AND state = 'working'
+UPDATE repairs SET state = ?1, says = ?2, problem = ?3, quote = ?4, ended_at = ?5
+WHERE id = ?6 AND state = 'working'
 `
 
 type EndRepairParams struct {
 	State   string
 	Says    *string
 	Problem *string
+	Quote   *string
 	Now     *int64
 	ID      int64
 }
@@ -103,6 +104,7 @@ func (q *Queries) EndRepair(ctx context.Context, arg EndRepairParams) (int64, er
 		arg.State,
 		arg.Says,
 		arg.Problem,
+		arg.Quote,
 		arg.Now,
 		arg.ID,
 	)
@@ -122,7 +124,7 @@ func (q *Queries) ForgetWordsOfRepair(ctx context.Context, id int64) error {
 }
 
 const getRepair = `-- name: GetRepair :one
-SELECT id, kind, skills, agent, state, says, problem, started_at, alive_at, ended_at, decided_at FROM repairs WHERE id = ?
+SELECT id, kind, skills, agent, state, says, problem, quote, started_at, alive_at, ended_at, decided_at FROM repairs WHERE id = ?
 `
 
 func (q *Queries) GetRepair(ctx context.Context, id int64) (Repair, error) {
@@ -136,6 +138,7 @@ func (q *Queries) GetRepair(ctx context.Context, id int64) (Repair, error) {
 		&i.State,
 		&i.Says,
 		&i.Problem,
+		&i.Quote,
 		&i.StartedAt,
 		&i.AliveAt,
 		&i.EndedAt,
@@ -145,7 +148,7 @@ func (q *Queries) GetRepair(ctx context.Context, id int64) (Repair, error) {
 }
 
 const hideRepairs = `-- name: HideRepairs :exec
-UPDATE repairs SET says = NULL, problem = NULL
+UPDATE repairs SET says = NULL, quote = NULL
 `
 
 func (q *Queries) HideRepairs(ctx context.Context) error {
@@ -190,7 +193,7 @@ func (q *Queries) ListRepairFiles(ctx context.Context, repair int64) ([]RepairFi
 }
 
 const listRepairs = `-- name: ListRepairs :many
-SELECT id, kind, skills, agent, state, says, problem, started_at, alive_at, ended_at, decided_at FROM repairs
+SELECT id, kind, skills, agent, state, says, problem, quote, started_at, alive_at, ended_at, decided_at FROM repairs
 WHERE state IN ('working', 'ready', 'saved') OR started_at >= ?1
 ORDER BY id DESC LIMIT 200
 `
@@ -212,6 +215,7 @@ func (q *Queries) ListRepairs(ctx context.Context, since int64) ([]Repair, error
 			&i.State,
 			&i.Says,
 			&i.Problem,
+			&i.Quote,
 			&i.StartedAt,
 			&i.AliveAt,
 			&i.EndedAt,

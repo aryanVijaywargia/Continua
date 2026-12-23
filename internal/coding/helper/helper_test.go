@@ -79,7 +79,7 @@ func TestRun(t *testing.T) {
 	const done = `{"type":"result","subtype":"success","is_error":false,"result":"I did it. "}`
 	for name, tt := range map[string]struct{ script, says, problem string }{
 		"done":            {"cat > got; echo '" + started + "'; echo '" + done + "'", "I did it.", ""},
-		"at a limit":      {"echo '" + started + `'; echo '{"type":"result","subtype":"success","is_error":true,"result":"You hit your weekly limit"}'; exit 1`, "", "Claude Code says: You hit your weekly limit"},
+		"at a limit":      {"echo '" + started + `'; echo '{"type":"result","subtype":"success","is_error":true,"result":"You hit your weekly limit"}'; exit 1`, "", "It says: You hit your weekly limit"},
 		"extra usage":     {"echo '" + started + `'; echo '{"type":"rate_limit_event","rate_limit_info":{"isUsingOverage":true}}'; sleep 30`, "", "The limit of your plan is used up"},
 		"too many steps":  {"echo '" + started + `'; echo '{"type":"result","subtype":"error_max_turns"}'`, "", "too many steps"},
 		"other rights":    {`echo '{"type":"system","subtype":"init","permissionMode":"dontAsk","tools":["Bash"]}'; sleep 30`, "", "more rights"},
@@ -104,7 +104,7 @@ func TestRun(t *testing.T) {
 			}
 			var problem Problem
 			require.ErrorAs(t, err, &problem)
-			assert.Contains(t, string(problem), tt.problem)
+			assert.Contains(t, err.Error(), tt.problem)
 		})
 	}
 

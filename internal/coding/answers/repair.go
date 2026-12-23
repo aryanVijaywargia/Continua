@@ -2,6 +2,7 @@ package answers
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"time"
@@ -30,6 +31,9 @@ type RepairTarget struct {
 	Faults []string
 }
 
+// ErrLinked reports that the files of all these skills are links to something that no repair may change.
+var ErrLinked = errors.New("the skill is a link out of its project")
+
 // RepairTargets finds the files behind the faults of these skills. A skill without a fault has none.
 func RepairTargets(ctx context.Context, db *coding.DB, scope *SetupScope, names []string, now time.Time) ([]RepairTarget, error) {
 	list, files, err := skillsWithFiles(ctx, db, scope, &coding.Filter{}, now)
@@ -37,6 +41,7 @@ func RepairTargets(ctx context.Context, db *coding.DB, scope *SetupScope, names 
 		return nil, err
 	}
 	var targets []RepairTarget
+	isLinked := false
 	for i := range list.Skills {
 		advice := &list.Skills[i]
 		if !slices.Contains(names, advice.Name) {
@@ -64,9 +69,12 @@ func RepairTargets(ctx context.Context, db *coding.DB, scope *SetupScope, names 
 				isFaulty := has[SkillGone] && len(item.Skill.Gone) > 0 || has[SkillCommandFails] && len(item.Skill.Commands) > 0 ||
 					has[SkillNoDescription] && item.Skill.Description == ""
 				file, err := filepath.EvalSymlinks(item.File)
+				if item.IsOff || !isFaulty || err != nil || slices.ContainsFunc(targets, func(t RepairTarget) bool { return t.File == file }) {
+					continue
+				}
 				// A project can come from anybody, and a link in it must not lead the agent to a file of the user.
-				isOther := filepath.Ext(file) != ".md" || item.Project != "" && !agentsetup.IsInside(item.Project, file)
-				if item.IsOff || !isFaulty || err != nil || isOther || slices.ContainsFunc(targets, func(t RepairTarget) bool { return t.File == file }) {
+				if filepath.Ext(file) != ".md" || item.Project != "" && !agentsetup.IsInside(item.Project, file) {
+					isLinked = true
 					continue
 				}
 				target := RepairTarget{Skill: advice.Name, File: file, Shown: shownFile("", item.File), Project: item.Project, Faults: faults}
@@ -78,6 +86,9 @@ func RepairTargets(ctx context.Context, db *coding.DB, scope *SetupScope, names 
 				targets = append(targets, target)
 			}
 		}
+	}
+	if isLinked && len(targets) == 0 {
+		return nil, ErrLinked
 	}
 	return targets, nil
 }

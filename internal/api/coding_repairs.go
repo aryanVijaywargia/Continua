@@ -261,6 +261,8 @@ func writeRepairError(w http.ResponseWriter, err error) {
 		conflict("coding_repair_running", "Three repairs are running already. Wait until one of them is done.")
 	case errors.Is(err, repair.ErrNothing):
 		conflict("coding_nothing_to_repair", "There is nothing to repair any more. Load the page again.")
+	case errors.Is(err, answers.ErrLinked):
+		conflict("coding_nothing_to_repair", "The file of this skill is a link to a place outside its project, so Continua does not change it. Copy the prompt for your agent.")
 	case errors.Is(err, helper.ErrNotReady):
 		conflict("coding_no_helper", "No agent on this computer is ready. Sign in to Claude Code, or give it an API key.")
 	case errors.Is(err, coding.ErrRepairState):
@@ -277,9 +279,13 @@ func writeRepairError(w http.ResponseWriter, err error) {
 }
 
 func codingRepair(r *coding.Repair) CodingRepair {
+	problem := r.Problem
+	if r.Quote != "" {
+		problem += " It says: " + r.Quote
+	}
 	mapped := CodingRepair{
 		Id: r.ID(), Kind: CodingRepairKind(r.Kind), Skills: slices.Clone(r.Skills), Agent: CodingAgentId(r.Agent), State: CodingRepairState(r.State),
-		Says: present(r.Says), Problem: present(r.Problem), StartedAt: r.StartedAt, EndedAt: present(r.EndedAt), DecidedAt: present(r.DecidedAt),
+		Says: present(r.Says), Problem: present(problem), StartedAt: r.StartedAt, EndedAt: present(r.EndedAt), DecidedAt: present(r.DecidedAt),
 		Files: []CodingRepairFile{},
 	}
 	for i := range r.Files {

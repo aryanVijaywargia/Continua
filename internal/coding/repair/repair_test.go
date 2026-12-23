@@ -214,6 +214,16 @@ func TestRepair_HalfSaved(t *testing.T) {
 	assert.Equal(t, "Run `docs/old.sh`.\n", read(t, tides))
 	assert.Equal(t, "New.\n", read(t, ropes))
 
+	// What the user wrote by hand is theirs: a save that fails does not take it away.
+	put(t, filepath.Dir(ropes), "SKILL.md", "Old.\n")
+	id = p.start(t)
+	_ = p.ended(t, id)
+	put(t, filepath.Dir(tides), "SKILL.md", "New.\n")
+	put(t, filepath.Dir(ropes), "SKILL.md", "Mine.\n")
+	require.ErrorIs(t, p.change(t, func(db *coding.DB) error { return db.SaveRepair(t.Context(), id, nil) }), agentsetup.ErrChanged)
+	assert.Equal(t, "New.\n", read(t, tides))
+	assert.Equal(t, "Mine.\n", read(t, ropes))
+
 	hide := true
 	require.NoError(t, p.section.ChangeSettings(t.Context(), coding.SettingsChange{HideText: &hide}))
 	r := p.ended(t, id)
@@ -264,7 +274,10 @@ func TestRepair_Fails(t *testing.T) {
 		"no change":     {func(context.Context, *helper.Task) (string, error) { return "I found no replacement.", nil }, ""},
 		"a problem":     {func(context.Context, *helper.Task) (string, error) { return "", helper.Problem("At a limit.") }, "At a limit."},
 		"another error": {func(context.Context, *helper.Task) (string, error) { return "", errors.New("secret detail") }, "Continua had an error"},
-		"signed out":    {func(context.Context, *helper.Task) (string, error) { return "", helper.ErrNotReady }, "not signed in"},
+		"with its words": {func(context.Context, *helper.Task) (string, error) {
+			return "", &helper.Quoted{Problem: "It stopped.", Words: "At a limit."}
+		}, "It stopped."},
+		"signed out": {func(context.Context, *helper.Task) (string, error) { return "", helper.ErrNotReady }, "not signed in"},
 		"a large file": {func(_ context.Context, task *helper.Task) (string, error) {
 			return "", os.WriteFile(filepath.Join(task.Folder, "1-tides/SKILL.md"), []byte(strings.Repeat("a", maxFile+1)), 0o600)
 		}, "very large file"},
