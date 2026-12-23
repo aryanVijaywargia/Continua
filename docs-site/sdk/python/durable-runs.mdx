@@ -71,6 +71,27 @@ for example with a crash or Ctrl+C in the middle:
 
 In a fork, a call that differs from the recorded run also waits for your decision.
 
+### Approvals
+
+A rule in the [policy](/guides/agents/policy#approvals) can ask for your approval before a tool
+runs. The rules for the tools of your program are under the server `sdk`:
+
+```yaml
+servers:
+  sdk:
+    tools:
+      - match: refund
+        when: { path: $.amount, op: ">", value: 100 }
+        verdict: require_approval
+```
+
+The call then waits, and the program waits with it. The SDK prints where to decide. An approval
+runs the function, a rejection raises `GateRejectedError`, and a rule with `verdict: deny` raises
+`CallDeniedError` at once.
+
+You can stop the program while it waits, or lose it in a crash, and decide later. The next pass with
+the same key takes your decision. When you did not decide yet, it waits for the same one.
+
 ### Calls that you cancel
 
 A call can finish although your code does not get its result, for example when
