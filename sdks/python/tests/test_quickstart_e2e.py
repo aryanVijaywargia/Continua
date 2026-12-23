@@ -12,6 +12,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -47,10 +48,13 @@ def test_the_quickstart(server: str, tmp_path: Path) -> None:
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=unbuffered
     ) as agent:
         assert agent.stdout is not None and agent.stderr is not None
+        limit = threading.Timer(60, agent.kill)
+        limit.start()
         for line in agent.stdout:
             printed += line
             if line == "receipt for order-2\n":
                 agent.send_signal(signal.SIGINT)
+        limit.cancel()
         assert agent.stderr.read().rstrip().endswith("KeyboardInterrupt")
     assert printed + "^C\n" == first
 

@@ -114,8 +114,8 @@ All refunds are paid.
 The first two receipts are there, but there is no `paying 20 for order-1`: these calls did not
 run again. They got their recorded results.
 
-Open [http://127.0.0.1:8080/engine/runs](http://127.0.0.1:8080/engine/runs) to see the run and
-its steps.
+Open [http://127.0.0.1:8080/engine/runs](http://127.0.0.1:8080/engine/runs), or the same page on
+the port that Continua printed, to see the run and its steps.
 
 The run is completed now, so a third start raises `RunEndedError`. New work gets a new key, such
 as `ticket-18`.
@@ -146,8 +146,8 @@ export ANTHROPIC_API_KEY=...
 python sdks/python/examples/support_agent.py ticket-17
 ```
 
-Stop it after the refund and start it again. Claude is asked only for what is left, and the
-customer gets one refund.
+Stop it when it says `paying 20 for the order 4411`, and start it again. Claude is asked only for
+what is left, and the customer gets one refund.
 
 ## Next steps
 

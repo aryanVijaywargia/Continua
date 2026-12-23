@@ -5,8 +5,11 @@ It needs a running server (`continua`), `pip install anthropic` and an ANTHROPIC
 
     python examples/support_agent.py ticket-17
 
-Stop it with Ctrl+C after the refund, and run it again with the same ticket. It asks Claude again
-only from the point where it stopped, and the customer gets one refund and one mail.
+Stop it with Ctrl+C when it says "paying 20 for the order 4411", and run it again with the same
+ticket. It asks Claude only for what is left, and the customer gets one refund and one mail. When
+it stopped inside a tool that writes, it waits for you to say what happened.
+
+A ticket that is done raises RunEndedError. Use another one then.
 """
 
 from __future__ import annotations
@@ -80,6 +83,8 @@ def main(ticket: str, client: anthropic.Anthropic) -> str:
             if answer.stop_reason == "end_turn":
                 return "".join(block.text for block in answer.content if block.type == "text")
             if answer.stop_reason != "tool_use":
+                # This answer is recorded, so the same ticket gets it again. To ask Claude again,
+                # fork the run before it: `continua run --fork RUN_ID --through STEP -- ...`.
                 raise RuntimeError(f"Claude stopped early: {answer.stop_reason}")
             messages.append({"role": "assistant", "content": answer.content})
             results: list[anthropic.types.ToolResultBlockParam] = []
