@@ -25,3 +25,9 @@ export function ServerOff({
     />
   );
 }
+
+/** For which projects the button is, before the click. */
+export const OffFor = ({ off }: Pick<Server, 'off'>) =>
+  off ? (
+    <span className="mt-1 block text-xs text-fg-3">{`“Switch it off” is for ${off.where}.`}</span>
+  ) : null;

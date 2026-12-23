@@ -3563,6 +3563,19 @@ describe('the other pages', () => {
     ).toBeVisible();
   });
 
+  it('says for which projects the switch of the only unused server is', async () => {
+    const api = createSampleApi();
+    const { getCleanUp } = api;
+    api.getCleanUp = async (query) => {
+      const list = await getCleanUp.call(api, query);
+      return { ...list, items: list.items.filter(({ name }) => name === 'calendar') };
+    };
+    open(PATHS.tools, api);
+    const todo = within(await screen.findByRole('region', { name: 'What you can do' }));
+    expect(todo.getByRole('button', { name: /^Switch it off ?: calendar/ })).toBeVisible();
+    expect(todo.getByText('“Switch it off” is for all projects of Claude Code.')).toBeVisible();
+  });
+
   it('switches off a server that nobody used, and brings it back', async () => {
     const { user } = open(`${PATHS.tools}?server=calendar`);
     const server = await screen.findByRole('region', { name: 'The server calendar' });
@@ -3805,7 +3818,11 @@ describe('the buttons that do it here', () => {
   it('says why an agent changed nothing, and can stop one', async () => {
     const api = createSampleApi({ helper: 'ready' });
     const { user } = open('/agents/skills/release-notes', api);
-    const card = within(await screen.findByRole('region', { name: 'The skill release-notes' }));
+    const region = await screen.findByRole('region', { name: 'The skill release-notes' });
+    const card = within(region);
+    await waitFor(() =>
+      expect(region).toHaveTextContent('Git does not have the present text of the file. Only Undo')
+    );
     await user.click(await card.findByRole('button', { name: 'Repair it' }));
     await user.click(await card.findByRole('button', { name: 'Stop' }));
     expect(await card.findByRole('button', { name: 'Repair it' })).toBeVisible();
