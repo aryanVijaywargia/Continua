@@ -313,6 +313,7 @@ func TestChanges_GoneTogether(t *testing.T) {
 			require.Equal(t, [][]Changed{{{"skill", "maps"}}}, names(inShop), "this project never had the other skill")
 			last := changes[len(changes)-1]
 			assert.Equal(t, []int{last.Before, last.After}, []int{inShop[0].Before, inShop[0].After}, "the same answer in each view")
+			assert.Equal(t, len(last.Names)-1, inShop[0].Elsewhere, "what went only from the other project is a number")
 		})
 	}
 }

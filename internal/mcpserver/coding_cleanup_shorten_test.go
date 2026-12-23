@@ -31,3 +31,12 @@ func TestCleanupDone_Long(t *testing.T) {
 	assert.Len(t, done.Failed, 19)
 	assert.False(t, (&cleanupResult{}).shorten())
 }
+
+// An answer that has to be short says that it does not name all of them.
+func TestChangesAnswer_ShortenParts(t *testing.T) {
+	a := &changesAnswer{Changes: []setupEffect{{Title: "3 things changed", Parts: []string{"a", "b", "c"}, Numbers: []string{"1"}}}}
+	for range 3 {
+		assert.True(t, a.shorten())
+	}
+	assert.Equal(t, setupEffect{Title: "3 things changed", Parts: []string{"a"}, PartsLeftOut: 2, Numbers: []string{}}, a.Changes[0])
+}

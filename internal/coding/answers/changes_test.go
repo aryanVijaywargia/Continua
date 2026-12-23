@@ -238,7 +238,23 @@ func TestEffect_Several(t *testing.T) {
 	assert.Equal(t, VerdictSame, effectOf(c).Verdict)
 
 	c.At = at(7)
-	assert.Equal(t, "4 things changed within 3 days", titleOf(c))
+	assert.Equal(t, "3 things changed within 3 days", titleOf(c))
+
+	again := &coding.Change{Kind: coding.ChangeInstructions, Names: []coding.Changed{{Kind: "file", Name: "CLAUDE.md"}}}
+	e = effectOf(several(again, again))
+	assert.Equal(t, "1 thing changed more than once at about the same time", e.Title)
+	assert.Equal(t, []string{"An agent changed CLAUDE.md"}, e.Parts)
+
+	off := &coding.Change{Kind: coding.ChangeSwitchedOff, Names: gone.Names, Until: at(20), Before: 20, After: 20}
+	assert.Equal(t, []string{"You switched off the skill `old`, and you took that back on 2026-05-20 (also judged alone)", "The skill `old` is gone"},
+		effectOf(several(off, gone)).Parts)
+
+	// Another project lost a skill at the same moment.
+	c = several()
+	c.Kind, c.Names, c.Elsewhere = coding.ChangeRemoved, gone.Names, 1
+	e = effectOf(c)
+	assert.Equal(t, "The skill `old` and 1 more in other projects are gone", e.Title)
+	assert.Contains(t, e.Says, "Nobody can say which of these changes did it.")
 
 	c = several(gone)
 	c.At, c.Elsewhere, c.TooLong, c.Problems.Trend, c.Setup.Trend = at(20), 2, true, coding.TrendUnknown, coding.TrendUnknown
@@ -253,4 +269,9 @@ func TestAdvice(t *testing.T) {
 	assert.Empty(t, Advice([]Effect{crowded, better}))
 	assert.Contains(t, Advice([]Effect{early}), "It takes 10 sessions or more before a change and after it")
 	assert.Contains(t, Advice([]Effect{early, crowded}), "change one thing and then nothing else for 20 sessions or more")
+	isNew := Effect{Change: &coding.Change{Open: true, Before: 30, After: 4, Together: []*coding.Change{{}, {}}}, Verdict: VerdictUnknown}
+	assert.Contains(t, Advice([]Effect{isNew, crowded}), "Change nothing else until 20 sessions or more came after it.")
+	assert.Contains(t, Advice([]Effect{crowded, isNew}), "To find out, change one thing", "another one came after it")
+	unseen := Effect{Change: &coding.Change{Crowded: true, Unseen: true}, Verdict: VerdictUnknown}
+	assert.Contains(t, Advice([]Effect{early, unseen}), "hidden or deleted")
 }

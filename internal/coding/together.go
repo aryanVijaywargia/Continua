@@ -10,9 +10,9 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
-// standsAlone reports whether enough sessions show the change without any other one. A suggestion is judged by
+// StandsAlone reports whether enough sessions show the change without any other one. A suggestion is judged by
 // its own problem, whatever came beside it.
-func (c *Change) standsAlone() bool {
+func (c *Change) StandsAlone() bool {
 	return len(c.Answered) > 0 || !c.Crowded && min(c.Before, c.After) >= comparedSessions
 }
 
@@ -79,11 +79,12 @@ func asOne(group []*Change) *Change {
 			maps.Copy(c.projects, part.projects)
 		}
 		if part.outside {
-			c.Elsewhere++
+			c.elsewhere = append(c.elsewhere, part)
 		} else {
 			c.Together = append(c.Together, part)
 		}
 	}
+	c.Elsewhere = len(c.elsewhere)
 	switch {
 	case c.projects == nil:
 		c.Scope = ScopeAllProjects
@@ -96,9 +97,15 @@ func asOne(group []*Change) *Change {
 	return c
 }
 
+// Is reports whether the change, or one of several, is of one of the kinds. The filter plays no part, or the
+// same change would get another answer in another view.
+func (c *Change) Is(kinds ...ChangeKind) bool {
+	return slices.Contains(kinds, c.Kind) || slices.ContainsFunc(slices.Concat(c.Together, c.elsewhere), func(part *Change) bool { return part.Is(kinds...) })
+}
+
 // takenBack is when the user took the change back, or the first of several, or zero.
 func (c *Change) takenBack() (at time.Time) {
-	for _, part := range c.Together {
+	for _, part := range slices.Concat(c.Together, c.elsewhere) {
 		if part.Until.After(c.At) && (at.IsZero() || part.Until.Before(at)) {
 			at = part.Until
 		}

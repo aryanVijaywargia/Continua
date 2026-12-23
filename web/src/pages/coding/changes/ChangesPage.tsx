@@ -106,12 +106,15 @@ function Numbers({ changes }: { changes: readonly CodingEffect[] }) {
   const worse = count('worse', 'mixed');
   const same = count('same');
   const open = count('unknown');
+  const hasGroup = changes.some(({ parts }) => parts?.length);
   return (
     <NumberCards label="Your changes in numbers">
       <NumberCard
         name="Changes that Continua saw"
         value={`${changes.length}`}
-        note="over all the time that it knows"
+        note={
+          hasGroup ? 'those that came close together are one' : 'over all the time that it knows'
+        }
       >
         <PartsBar
           colors={['var(--ok)', 'var(--alarm)', 'var(--fg-3)', 'var(--bar)']}
@@ -204,7 +207,19 @@ function Changes({
 }
 
 function Change({ change }: { change: CodingEffect }) {
-  const { agent, at, beside, numbers, parts = [], repository, says, scope, title, until, verdict } = change;
+  const {
+    agent,
+    at,
+    beside,
+    numbers,
+    parts = [],
+    repository,
+    says,
+    scope,
+    title,
+    until,
+    verdict,
+  } = change;
   return (
     <li className="grid gap-x-8 gap-y-3 border-t border-line py-3.5 first:border-t-0 first:pt-1 min-[1181px]:grid-cols-2">
       <div className="min-w-0">

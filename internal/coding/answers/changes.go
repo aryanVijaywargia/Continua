@@ -94,31 +94,49 @@ func Effects(ctx context.Context, db *coding.DB, filter *coding.Filter) ([]Effec
 }
 
 // Advice says why no change has an answer and what the user can do about it. It is "" when one has an answer,
-// or when there is no change.
+// or when there is no change. The effects have the last change first.
 func Advice(effects []Effect) string {
-	isTogether := false
+	isTogether, isUnseen := false, false
 	for i := range effects {
 		e := &effects[i]
 		if e.Verdict != VerdictUnknown {
 			return ""
 		}
-		isTogether = isTogether || e.Crowded || len(e.Together) > 0
+		isUnseen = isUnseen || e.Unseen
+		isTogether = isTogether || e.Crowded && !e.Unseen || len(e.Together) > 0
 	}
+	const only = " Even then only a big difference shows."
 	switch {
 	case len(effects) == 0:
 		return ""
+	case effects[0].isEarly() && effects[0].Before >= fewSessions:
+		return fmt.Sprintf("No change has a clear answer yet, and the last one is too new for one. Change nothing else until %d sessions or more came after it.", quietSessions) + only
 	case isTogether:
-		return fmt.Sprintf("No change has a clear answer. Several things changed at about the same time, so nobody can say what each one did. "+
-			"To find out, change one thing and then nothing else for %d sessions or more. Even then only a big difference shows. For a skill, a test can say more.", quietSessions)
+		return fmt.Sprintf("No change has a clear answer. Many came with fewer than %d sessions between them, so nobody can say what each one did. "+
+			"To find out, change one thing and then nothing else for %d sessions or more.", fewSessions, quietSessions) + only + " For a skill, a test can say more."
+	case isUnseen:
+		return "No change has a clear answer. The text of some sessions is hidden or deleted, so Continua can't see if the instructions changed too. It can say more about a change when it has the text of the sessions around it."
 	default:
 		return fmt.Sprintf("No change has a clear answer yet. It takes %d sessions or more before a change and after it, and a small difference takes many more.", fewSessions)
 	}
 }
 
+// isEarly reports whether too few sessions came after the change, and more can come.
+func (e *Effect) isEarly() bool { return e.Open && !e.TooLong && e.After < fewSessions }
+
 func effectOf(c *coding.Change) Effect {
 	e := Effect{Change: c, Title: titleOf(c)}
 	for _, part := range c.Together {
-		e.Parts = append(e.Parts, titleOf(part))
+		says := titleOf(part)
+		if !part.Until.IsZero() {
+			says += ", and you took that back on " + day(part.Until)
+		}
+		if part.StandsAlone() {
+			says += " (also judged alone)"
+		}
+		if !slices.Contains(e.Parts, says) { // An agent can change the same file on two days.
+			e.Parts = append(e.Parts, says)
+		}
 	}
 	if c.Elsewhere > 0 {
 		e.Parts = append(e.Parts, counted(c.Elsewhere, "change")+" in other projects")
@@ -133,7 +151,7 @@ func effectOf(c *coding.Change) Effect {
 	}
 	e.add(NumberProblems, &c.Problems, shares(wrong, "", &c.Problems))
 	e.add(NumberCost, &c.Cost, fmt.Sprintf("One request cost about %s before and %s since.", dollars(c.Cost.Before), dollars(c.Cost.After)))
-	if !hasKind(c, coding.ChangeModel) { // Each model counts its own tokens.
+	if !c.Is(coding.ChangeModel) { // Each model counts its own tokens.
 		e.add(NumberSetup, &c.Setup, fmt.Sprintf("The agent read about %s tokens before it began to work, and %s since.", thousands(c.Setup.Before), thousands(c.Setup.After)))
 	}
 	e.judge()
@@ -167,16 +185,11 @@ func (e *Effect) decides(n *Number) bool {
 	case NumberProblems:
 		return len(e.Answered) == 0
 	case NumberSetup:
-		isOut := !hasKind(e.Change, coding.ChangeSuggestion, coding.ChangeModel, coding.ChangeAdded, coding.ChangeInstructions) && e.Elsewhere == 0
+		isOut := !e.Is(coding.ChangeSuggestion, coding.ChangeModel, coding.ChangeAdded, coding.ChangeInstructions)
 		return isOut && n.Trend == coding.TrendLower && e.Problems.After-e.Problems.Before < manyMore
 	default:
 		return false
 	}
-}
-
-// hasKind reports whether the change, or one of several, is of one of the kinds.
-func hasKind(c *coding.Change, kinds ...coding.ChangeKind) bool {
-	return slices.Contains(kinds, c.Kind) || slices.ContainsFunc(c.Together, func(part *coding.Change) bool { return slices.Contains(kinds, part.Kind) })
 }
 
 // judge sets the verdict.
@@ -249,7 +262,7 @@ func (e *Effect) judge() {
 	default:
 		e.Says = fmt.Sprintf("There is no clear difference in the %s since then. A small one takes more sessions to see.", sessions(after))
 	}
-	if e.Kind == coding.ChangeSeveral && e.Verdict != VerdictUnknown && e.Verdict != VerdictSame {
+	if (e.Kind == coding.ChangeSeveral || e.Elsewhere > 0) && e.Verdict != VerdictUnknown && e.Verdict != VerdictSame {
 		e.Says += " Nobody can say which of these changes did it."
 	}
 }
@@ -302,18 +315,19 @@ func titleOf(c *coding.Change) string {
 	}
 	switch c.Kind {
 	case coding.ChangeSeveral:
-		things := 0
-		for _, part := range c.Together {
-			things += thingsIn(part)
-		}
+		things := thingsIn(c.Together)
 		within := "at about the same time"
 		if days := daysOf(c); days > 1 {
 			within = fmt.Sprintf("within %d days", days)
 		}
-		if things == 1 {
+		switch {
+		case things == 1 && c.Elsewhere == 0:
+			return "1 thing changed more than once " + within
+		case things == 1:
 			return "1 thing changed here, and " + counted(c.Elsewhere, "change") + " came in other projects " + within
+		default:
+			return fmt.Sprintf("%d things changed %s", things, within)
 		}
-		return fmt.Sprintf("%d things changed %s", things, within)
 	case coding.ChangeSuggestion:
 		title := "You made a change because " + problemOf(&c.Answered[0])
 		if more := len(c.Answered) - 1; more > 0 {
@@ -321,34 +335,49 @@ func titleOf(c *coding.Change) string {
 		}
 		return title
 	case coding.ChangeSwitchedOff:
-		return "You switched off " + named(c.Names) + everywhere
+		return "You switched off " + namesOf(c) + everywhere
 	case coding.ChangeModel:
 		return fmt.Sprintf("%s became the main model, after %s", command(c.Names[0].Name), command(c.Names[1].Name))
 	case coding.ChangeAdded:
-		return fmt.Sprintf("%s %s new", upperFirst(named(c.Names)), isOrAre(c.Names))
+		return fmt.Sprintf("%s %s new", upperFirst(namesOf(c)), isOrAre(c))
 	case coding.ChangeRemoved:
-		return fmt.Sprintf("%s %s gone", upperFirst(named(c.Names)), isOrAre(c.Names))
+		return fmt.Sprintf("%s %s gone", upperFirst(namesOf(c)), isOrAre(c))
 	default:
-		return "An agent changed " + named(c.Names) + everywhere
+		return "An agent changed " + namesOf(c) + everywhere
 	}
 }
 
 // daysOf is about how many days a change took.
 func daysOf(c *coding.Change) int { return int(math.Round(c.At.Sub(c.From).Hours() / 24)) }
 
-// thingsIn is how many things a change was about.
-func thingsIn(c *coding.Change) int {
-	if c.Kind == coding.ChangeSuggestion || c.Kind == coding.ChangeModel {
-		return 1
+// thingsIn is how many things the changes were about. One that came and then changed is one.
+func thingsIn(changes []*coding.Change) int {
+	of, others := map[coding.Changed]bool{}, 0
+	for _, c := range changes {
+		if c.Kind == coding.ChangeSuggestion || c.Kind == coding.ChangeModel {
+			others++
+			continue
+		}
+		for _, name := range c.Names {
+			of[name] = true
+		}
 	}
-	return len(c.Names)
+	return len(of) + others
 }
 
-func isOrAre(names []coding.Changed) string {
-	if len(names) == 1 {
+func isOrAre(c *coding.Change) string {
+	if len(c.Names)+c.Elsewhere == 1 {
 		return "is"
 	}
 	return "are"
+}
+
+// namesOf lists what changed. What no project of the filter had is only a number.
+func namesOf(c *coding.Change) string {
+	if c.Elsewhere == 0 {
+		return named(c.Names)
+	}
+	return listed([]string{named(c.Names), fmt.Sprintf("%d more in other projects", c.Elsewhere)})
 }
 
 // named lists what changed: the skills, the servers and the files with their names, and the rules as

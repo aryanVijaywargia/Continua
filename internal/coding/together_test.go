@@ -86,6 +86,78 @@ func TestChanges_Together(t *testing.T) {
 	}
 }
 
+// The user took back what only another project had. A view of the first project ends there too.
+func TestAsOne_TakenBackElsewhere(t *testing.T) {
+	sessions := oneADay(100, "shop", "other")
+	for _, isOutside := range []bool{false, true} {
+		forms, mail := changeOn(40, 40), changeOn(41, 41)
+		mail.Until, mail.outside = spring(70), isOutside
+		c := asOne([]*Change{forms, mail})
+		c.compare(sessions, nil, nil, func(*Session) bool { return true }, spring(200))
+		assert.Equal(t, spring(70), c.takenBack())
+		assert.Equal(t, []int{80, 58}, []int{c.Before, c.After}, "outside: %v", isOutside)
+	}
+}
+
+// The text of a session between the two is gone, so nobody knows if a third thing changed.
+func TestBetween_UnseenDuringChange(t *testing.T) {
+	sessions := oneADay(80, "shop")
+	c := asOne([]*Change{changeOn(38, 38, "shop"), changeOn(42, 42, "shop")})
+	edits := map[agentIn][]window{{agentlog.ClaudeCode, "shop"}: {{spring(40), spring(40)}}}
+	c.compare(sessions, nil, edits, func(*Session) bool { return true }, spring(200))
+	assert.Equal(t, []bool{true, true}, []bool{c.Crowded, c.Unseen})
+	assert.Equal(t, TrendUnknown, c.Problems.Trend)
+}
+
+func TestAsOne_KindsInEachView(t *testing.T) {
+	gone, added := changeOn(10, 10, "shop"), changeOn(11, 11, "shop", "other")
+	gone.Kind, added.Kind, added.outside = ChangeRemoved, ChangeAdded, true
+	c := asOne([]*Change{gone, added})
+	assert.Equal(t, 1, c.Elsewhere)
+	assert.Len(t, c.Together, 1)
+	assert.True(t, c.Is(ChangeAdded), "the filter does not change what it is")
+	assert.False(t, c.Is(ChangeModel))
+}
+
+func TestChanges_PeriodInGroup(t *testing.T) {
+	db := openTestDB(t)
+	histories := daily(75, 70, func(i int, h *history) {
+		h.answer(1).lists(agentlog.Skill, "tides")
+		if i >= 34 {
+			h.lists(agentlog.Skill, "forms")
+		}
+		if i >= 37 {
+			h.lists(agentlog.Skill, "boats")
+		}
+	})
+	storeAll(t, db, histories...)
+	until := func(day int) *Filter { return &Filter{To: histories[0].at.AddDate(0, 0, day)} }
+	assert.Len(t, changesOf(t, db, until(36)), 1, "the first came in this time")
+	assert.Empty(t, changesOf(t, db, until(33)))
+}
+
+// More and more goes wrong for 40 days, and in the middle of it changes come for six and a half. What grew
+// meanwhile must not look like a jump.
+func TestTogether_GrowthDuringChange(t *testing.T) {
+	random := rand.New(rand.NewPCG(3, 5)) //nolint:gosec // G404: the same numbers each time are the point.
+	const runs, perDay = 300, 25
+	wrong := 0
+	for range runs {
+		sessions, had := make([]*Session, 0, 120*perDay), map[string]bool{}
+		for i := range 120 * perDay {
+			day := float64(i) / perDay
+			s := &Session{ID: fmt.Sprint(i), StartedAt: spring(day)}
+			s.LastActivity = s.StartedAt.Add(time.Minute)
+			sessions, had[s.ID] = append(sessions, s), random.Float64() < 0.1+0.6*min(1, max(0, (day-40)/40))
+		}
+		c := changeOn(57, 63.5)
+		c.since, c.until = c.From.Add(-comparedFor), c.At.Add(comparedFor)
+		problems := sharesIn(c.count(sessions, c.whole), func(*Session) bool { return true }, func(s *Session) bool { return had[s.ID] }, ofOther)
+		wrong += int(flag(problems.Trend == TrendLower || problems.Trend == TrendHigher))
+	}
+	assert.LessOrEqual(t, wrong, runs/25)
+}
+
 // In these histories nothing helped or harmed: the problems come by chance, grow, or go up and down by
 // themselves. A group of changes must not be a new way to a wrong answer.
 func TestTogether_NoFalseAnswers(t *testing.T) {

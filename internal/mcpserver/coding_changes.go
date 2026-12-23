@@ -15,7 +15,9 @@ type setupEffect struct {
 	Title string `json:"title"`
 	// Parts are what several changes were.
 	Parts []string `json:"parts,omitempty"`
-	On    string   `json:"on"`
+	// PartsLeftOut is how many more there were.
+	PartsLeftOut int    `json:"parts_left_out,omitempty"`
+	On           string `json:"on"`
 	// Undone is the day on which the user took it back.
 	Undone string `json:"undone,omitempty"`
 	Agent  string `json:"agent"`
@@ -42,7 +44,14 @@ type changesAnswer struct {
 func (a *changesAnswer) shorten() bool {
 	if len(a.Changes) == 1 { // The next page starts after it, so it stays.
 		c := &a.Changes[0]
-		return drop(&c.Numbers) || drop(&c.Parts) || cutLongest(&c.Title, &c.Beside)
+		if drop(&c.Numbers) {
+			return true
+		}
+		if drop(&c.Parts) {
+			c.PartsLeftOut++
+			return true
+		}
+		return cutLongest(&c.Title, &c.Beside)
 	}
 	dropped := drop(&a.Changes)
 	a.page(len(a.Changes), a.Total)

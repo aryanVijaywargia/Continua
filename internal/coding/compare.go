@@ -69,6 +69,8 @@ type sample struct {
 	at      time.Time
 	value   float64
 	after   bool
+	// skipped is how many sessions before it are on neither side.
+	skipped int
 }
 
 // counts is in how many of the sessions of one project something was.
@@ -168,13 +170,14 @@ func (c *Compared) setEnds(samples []sample) {
 // jumpIn returns how much higher the values are from one session to the next at the change, when a steady
 // growth is taken out, and how likely chance alone makes such a jump. It is a linear regression in which each
 // project has a level of its own. The sessions of one day are often the same work, so they count as one
-// case of chance (cluster-robust errors).
+// case of chance (cluster-robust errors). What grew while the change went on is not a jump, so the sessions on
+// neither side have a place in the order too.
 func jumpIn(samples []sample) (jump, chance float64) {
 	n := len(samples)
 	order, side, value := make([]float64, n), make([]float64, n), make([]float64, n)
 	projects := map[int]bool{}
 	for i, s := range samples {
-		order[i], side[i], value[i] = float64(i), float64(flag(s.after)), s.value
+		order[i], side[i], value[i] = float64(i+s.skipped), float64(flag(s.after)), s.value
 		projects[s.project] = true
 	}
 	for _, column := range [][]float64{order, side, value} {
