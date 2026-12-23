@@ -15,7 +15,8 @@ type Call struct {
 	Tool   string
 	Args   json.RawMessage
 	// ReadOnlyHint is the MCP annotation of the tool. It counts only for a server with
-	// trust_annotations.
+	// trust_annotations. For the server sdk it says that the program declared the tool as a read,
+	// and always counts: that is the user's own code.
 	ReadOnlyHint bool
 }
 
@@ -41,19 +42,20 @@ func (d *Document) Evaluate(c *Call) (Decision, error) {
 	}
 	defaults := d.defaults.over(builtIn)
 	s := d.server(c.Server)
+	effect := journal.StepEffectWrite
+	if c.ReadOnlyHint && (c.Server == SDKServer || s != nil && s.trusted) {
+		effect = journal.StepEffectRead
+	}
 	if s == nil {
-		return decide(nil, defaults, journal.StepEffectWrite), nil
+		return decide(nil, defaults, effect), nil
 	}
 	if s.err != nil {
 		return Decision{}, s.err
 	}
 	defaults = s.defaults.over(defaults)
-	effect := journal.StepEffectWrite
-	if s.trusted && c.ReadOnlyHint {
-		effect = journal.StepEffectRead
-	}
-
 	certain := decide(nil, defaults, effect)
+	// The tool can read another value of a repeated key than the policy (decodeOnce).
+	repeatsKey := countKeys(args) != countColons(c.Args)
 	var possible []Decision
 rules:
 	for _, rule := range s.rules {
@@ -65,7 +67,11 @@ rules:
 			continue
 		}
 		applies := yes
-		if rule.when != nil {
+		switch {
+		case rule.when == nil:
+		case repeatsKey:
+			applies = unknown
+		default:
 			applies = rule.when.holds(args)
 		}
 		switch applies {

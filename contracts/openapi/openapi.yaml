@@ -1631,12 +1631,22 @@ paths:
            read does: `execute` with the same `idempotency_key` and the next `attempt`.
            The call gets `deny` when another call of the pass got the outcome of this one
            by rule 5, and after the pass was denied for the same `step_name`.
-        7. The call gets `execute`, as a new step.
+        7. The policy of the run decides about the new step (`policy_version`). `allow` gives
+           `execute`. `deny` gives `deny` with a `failed` step. `require_approval` gives `wait`
+           on a new gate of kind `approval`, with the timeouts of the policy.
 
         Two passes whose executors have the same `capture_group`, or one that is `unknown`,
         can be one agent. It can have got the outcome of rules 3 to 5 before, and would lose
         a call that it wants. So the call gets `deny`, and the next equal call of the pass
         gets the outcome by rule 1.
+
+        So a verdict is only for a call that would run as a new step. A recorded outcome needs
+        no approval. Rule 6 comes first: the `in_doubt` gate is the only one for its call. A read
+        and an `idempotent` write that run again with the same arguments keep the approval of
+        their step; with other arguments, a verdict that is not `allow` gives the call a step of
+        its own, or keeps it on the `in_doubt` gate. A run without a `policy_version` allows each
+        call. No policy is for a call of kind `model`. When the policy of the run cannot be read
+        for a call, that call gets `409` with code `invalid_policy`, and does not run.
 
         A tool is `idempotent` when the first rule of the run's policy whose `match` names
         it says `idempotent: true` and has no `when`: the rules of the MCP server for an MCP
@@ -1652,8 +1662,8 @@ paths:
         so no rule gives it to a call.
 
         A call whose gate expired and has `on_timeout: deny` gets `deny`, also when its
-        begin is repeated: for an `in_doubt` gate with the same warning that the earlier call
-        may have run.
+        begin is repeated, and its step becomes `failed`. For an `in_doubt` gate the step stays
+        `in_doubt`, and the reason has the same warning that the earlier call may have run.
 
         A denied call stays denied when it is repeated. A write without an outcome stays
         `in_doubt` in each later pass too, so a new pass does not help before the outcome
@@ -1673,13 +1683,15 @@ paths:
           and a call of kind `model` run, as `diverged` steps. A write of the source without
           an outcome stays in the set for good: one that is `running` or `in_doubt` may have
           run, and one that is `awaiting_gate` or `pending` can run once somebody decides.
+          A write that the policy denies gets `deny` and no gate. One that needs an approval
+          waits on the `divergence` gate alone, whose `policy_rule` says so.
         - Extra call: every step of the set is consumed. The call runs by rule 7: this is the
           fork frontier.
 
         A replay run whose source run was deleted does not know its set: each write waits on
-        a divergence gate. A replay run with `replay_released` matches nothing. Every MCP
-        tool counts as a write in a replay too (see `effect_hint`), so only an SDK tool with
-        `effect_hint: read` runs on a miss.
+        a divergence gate. A replay run with `replay_released` matches nothing. A shim sends no
+        `effect_hint` while it answers tools/list with the recorded tools, so an MCP tool runs on
+        a miss only when a rule of the policy says `effect: read`.
 
         For an SDK tool or step, the `ignore_args` of the run's policy leave paths out of
         `args_hash`, and so out of the call key of a tool: those of the first rule of the
@@ -2021,8 +2033,10 @@ paths:
   /v1/runs/{id}/undo:
     get:
       operationId: getUndoPlan
-      summary: Get the current undo plan of a run (not implemented yet)
-      description: The plan of the undo in progress or the last one. `items` is empty when the run has no undo.
+      summary: Get the current undo plan of a run
+      description: |
+        The plan of the undo in progress or the last one. `items` is empty when nobody undid a
+        step of the run.
       tags: [Undo]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -2042,13 +2056,29 @@ paths:
           $ref: '#/components/responses/NotImplemented'
     post:
       operationId: undoRun
-      summary: Plan or start the undo of a run's steps (not implemented yet)
+      summary: Plan or start the undo of a run's steps
       description: |
-        Plans the compensations of the chosen completed write steps in reverse
-        completion order, and with `dry_run: false` queues them. Executors run them one
-        at a time and the plan stops at the first failure. A plan with `cannot_undo`
-        items queues nothing until the request acknowledges them. A second undo of the
-        same steps plans nothing new.
+        Plans the compensations of the chosen write steps in reverse completion order, and
+        without `dry_run` queues them. The run can go on or have ended. Continua starts no undo
+        by itself.
+
+        A plan has the completed writes and the writes that may have run. A read, a failed or
+        abandoned call and a replayed step have nothing to undo: `from_seq` leaves them out, and
+        `seqs` with one is a `400`.
+
+        Compensations run one at a time, in the order of `items`. The plan waits at the first
+        item with `blocks_plan`, until markUndoDone settles it. A step has
+        one compensation, which runs at least once, with the idempotency key
+        `undo:{run_id}:{seq}`.
+
+        A plan with new `cannot_undo` items queues nothing until the request acknowledges them:
+        the answer then has `dry_run: true`. So has one for steps that all cannot be undone.
+
+        A request while a plan is in progress adds its steps to that plan, and the answer has all
+        of the plan. A step that is in the plan or that was undone before stays as it is, so the
+        same request again plans nothing. When the plan has ended, a new request plans the
+        skipped steps again. A step that ran again after the user marked it as `done` is
+        planned again too.
       tags: [Undo]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -2079,11 +2109,16 @@ paths:
   /v1/runs/{id}/undo/{seq}:done:
     post:
       operationId: markUndoDone
-      summary: Tick, skip or retry one item of an undo plan (not implemented yet)
+      summary: Tick, skip or retry one item of an undo plan
       description: |
         Records that the user did a compensation by hand, skips the item, or runs a
         failed compensation again, so the rest of the plan can go on. `seq` is the
-        original step.
+        original step. The same request again changes nothing.
+
+        A compensation that runs now answers `409` with code `undo_running`, and so does `done`
+        for a step that itself runs. An item that the
+        outcome is not for, or that has another outcome, answers `409` with code
+        `undo_item_conflict`, and so does a step that is not in the plan.
       tags: [Undo]
       parameters:
         - $ref: '#/components/parameters/RunId'
@@ -2571,11 +2606,11 @@ paths:
 
         A document with an unknown field, operator or value, or with a pattern, a path or a
         duration that is not valid, gets `400 invalid_policy`. The message names each place, and
-        `detail.problems` has them as a list. A document over 1 MiB gets `400 invalid_policy` too.
+        `detail.problems` has them as a list. A document over 1 MiB, or with
+        more than 1000 levels of lists and objects, gets `400 invalid_policy` too.
 
-        **Continua does not enforce verdicts yet.** It stores `deny` and `require_approval`,
-        and these calls still run, without an approval. Each such verdict has a
-        `verdict_not_enforced` warning.
+        A new version is for the runs that begin after it. Each run keeps the version that was
+        active when it was made, and a fork keeps that of its source run.
       tags: [Policy]
       requestBody:
         required: true
@@ -2611,7 +2646,7 @@ paths:
       summary: Evaluate the active policy for one call
       description: |
         Returns the verdict, the effect and the rule that the active policy gives the call. It
-        journals nothing. `calls:begin` does not enforce the verdict yet.
+        journals nothing. A begin of the same call in a new run gets the same (beginCall).
       tags: [Policy]
       requestBody:
         required: true
@@ -4752,7 +4787,8 @@ components:
         and `run_not_armed` for bindRun. Code `invalid_policy` means that the
         stored policy has a rule that the server cannot apply to the call, such as an
         `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin. Code
-        `policy_changed` is for putPolicy.
+        `policy_changed` is for putPolicy. Codes `undo_running` and `undo_item_conflict` are for
+        markUndoDone.
 
         Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
         this home: only that process writes, and every process reads. Do not delete its
@@ -8927,7 +8963,8 @@ components:
         `none`: the step has no undo, because it is no completed write or the policy has no
         `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
         user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
-        `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
+        `queued`: undoRun put it in a plan. `failed`: its compensation failed. `done`: the
+        compensation completed, or a user undid the step by hand.
 
     UndoSpec:
       type: object
@@ -9055,8 +9092,10 @@ components:
         policy_version:
           type: integer
           format: int64
+          description: The policy version that gave the call its verdict and effect. Absent when no policy was asked.
         policy_rule:
           type: string
+          description: The place of the rule that decided, such as `servers.github.tools[0]`. Absent when a default did.
         span_id:
           type: string
           description: The external id of the step's span
@@ -9158,7 +9197,9 @@ components:
           description: |
             The effect that the caller knows, from the tool's `readOnlyHint` or the SDK
             decorator. A policy rule wins over it. Without it the call counts as a write.
-            So does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.
+            So does a call of kind `mcp` whose server the policy of the run does not trust for
+            `readOnlyHint` (`trust_annotations`). Send `read` for an MCP tool only from a tool
+            list that is current: a write that counts as a read can run twice.
         trace_context:
           $ref: '#/components/schemas/TraceContext'
         confirms_errors:
@@ -9176,7 +9217,7 @@ components:
 
     CallBeginResponse:
       type: object
-      required: [run_id, seq, step_key, action, span_id]
+      required: [run_id, seq, step_key, action, effect, span_id]
       properties:
         run_id:
           type: string
@@ -9188,6 +9229,11 @@ components:
           type: string
         action:
           $ref: '#/components/schemas/CallAction'
+        effect:
+          $ref: '#/components/schemas/StepEffect'
+          description: |
+            The effect of the step. A policy rule can say another one than `effect_hint`. A caller
+            of a `write` that broke off reports `outcome_unknown`, and does not abandon it.
         span_id:
           type: string
           description: The external id of the step's span
@@ -9443,8 +9489,10 @@ components:
         policy_version:
           type: integer
           format: int64
+          description: The policy version that asks for an approval of the call, also on a `divergence` gate
         policy_rule:
           type: string
+          description: The place of its rule. Absent when a default asks for it.
         on_timeout:
           $ref: '#/components/schemas/GateTimeoutAction'
         requested_at:
@@ -9709,8 +9757,8 @@ components:
           match, with the same case.
         - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
         - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
-        - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-          write.
+        - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+          tool. Without either, a tool is a write.
         - `idempotent`: true for a tool that is safe to send again. See beginCall.
         - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
         - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -9725,8 +9773,9 @@ components:
         more becomes the value with its type. In a longer text, the value must be a text, a
         number, true or false, and it goes in without escaping. The step gets the `undo_state`
         `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-        the arguments or the result that a template reads have a key twice in one object, or when
-        the tool reported an error.
+        the arguments or the result that a template reads, or any MCP result, have a key twice in
+        one object, when the tool reported an error, or when the `isError` of an MCP result is
+        not true, false or null.
 
         The first rule of the server whose `match` names the tool and whose `when` holds wins.
 
@@ -9742,7 +9791,8 @@ components:
         - `exists`: `value` is true (the default) or false. An argument that is null exists.
 
         A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
-        have the path (`exists` can), or have a value of another type than `value` there. When a
+        have the path (`exists` can), or have a value of another type than `value` there. No
+        comparison can be evaluated when the arguments have a key twice in one object. When a
         `when` depends on such a comparison, the call gets the strictest of the results with and
         without the rule: `deny` before `require_approval` before `allow`, and `write` before
         `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
@@ -9764,9 +9814,8 @@ components:
         warnings:
           type: array
           description: |
-            The linter's warnings on the document, such as a verdict that is not enforced yet,
-            a write tool with no undo and no approval, or an irreversible tool that the policy
-            allows
+            The linter's warnings on the document, such as a write tool with no undo and no
+            approval, or an irreversible tool that the policy allows
           items:
             $ref: '#/components/schemas/PolicyWarning'
 
@@ -9777,7 +9826,7 @@ components:
         code:
           type: string
           description: |
-            `verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,
+            `no_effect`, `idempotent_pattern`, `write_without_undo`,
             `irreversible_allowed` or `invalid_policy`
         message:
           type: string
@@ -9849,7 +9898,7 @@ components:
           description: The call's arguments (any valid JSON)
         read_only_hint:
           type: boolean
-          description: The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it.
+          description: The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it. For the server `sdk`, whether the SDK tool is a read.
 
     PolicyTestResponse:
       type: object
@@ -9889,13 +9938,14 @@ components:
         seqs:
           type: array
           description: Undo these steps
+          maxItems: 10000
           items:
             type: integer
             format: int64
         dry_run:
           type: boolean
           default: false
-          description: Return the plan and queue nothing
+          description: Return the plan of these steps and queue nothing
         acknowledge_cannot_undo:
           type: boolean
           default: false
@@ -9908,9 +9958,12 @@ components:
       enum: [planned, queued, running, done, failed, manual, cannot_undo, in_doubt, skipped]
       x-enum-varnames: [UndoItemStatePlanned, UndoItemStateQueued, UndoItemStateRunning, UndoItemStateDone, UndoItemStateFailed, UndoItemStateManual, UndoItemStateCannotUndo, UndoItemStateInDoubt, UndoItemStateSkipped]
       description: |
-        `manual`: the user must do it by hand and tick it. `cannot_undo`: no
-        compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
-        first; the plan waits.
+        `planned`: only in a dry run. `queued`: it waits for its turn or for an executor.
+        `manual`: the user must do it by hand and tick it. `cannot_undo`: no compensator, or the
+        tool is irreversible. `in_doubt`: nobody knows whether the step, or its compensation,
+        ran. The plan waits for its result, which can also be the one of a decision on its gate
+        once the agent has it, or for markUndoDone. `skipped`: the user skipped it, or the step did not run after
+        all.
 
     UndoPlanItem:
       type: object
@@ -9922,30 +9975,58 @@ components:
           description: The original step
         server:
           type: string
+          description: The server of the original step
         tool:
           type: string
+          description: The tool of the original step
+        step_name:
+          type: string
+          description: The name of the original step, for a step of an SDK program
         completion_order:
           type: integer
           format: int64
+          description: Absent for a step that did not complete
         state:
           $ref: '#/components/schemas/UndoItemState'
+        undo_spec:
+          $ref: '#/components/schemas/UndoSpec'
+          description: The compensator and its arguments, or the text for the user
+        blocks_plan:
+          type: boolean
+          description: |
+            True when the items after this one wait until markUndoDone settles it, or until the
+            outcome of its call arrives: for `failed`, `manual` and `in_doubt`, and for a
+            `cannot_undo` that was `in_doubt` when the plan started, so nobody acknowledged it.
         compensation_seq:
           type: integer
           format: int64
           description: The `undo` step, once it is queued
+        attempt:
+          type: integer
+          format: int32
+          description: How many times the compensation began, since it was queued or retried
+        gate_id:
+          type: string
+          description: For an `in_doubt` item, the gate that decides it, if it has one
         executor_id:
           type: string
-          description: The executor of the original step
+          description: The executor that ran the original step
         executor_live:
           type: boolean
           description: |
-            True when a live executor has the same `upstream_sha256` and `cwd` as the
-            original step's executor. When false, `cli_command` runs the compensation.
+            For a compensation that did not complete. True when a live executor has the
+            `upstream_sha256` and the `cwd` that the run used for the server of the
+            compensator, or for `sdk` is the program of the run. When false, `cli_command`
+            runs the compensation, but not one of `sdk`.
         instruction:
           type: string
           description: For a `manual` item, what the user must do
         reason:
           type: string
+          description: Why the item is in this state, such as the error of a `failed` compensation
+        note:
+          type: string
+          description: What the user wrote when they ticked or skipped the item
 
     UndoPlan:
       type: object
@@ -9956,12 +10037,17 @@ components:
           format: uuid
         dry_run:
           type: boolean
+          description: True when the plan is only a preview and the request queued nothing
         cli_command:
           type: string
-          description: '`continua engine undo --run <id>`. Present when an item has no live executor.'
+          description: |
+            `continua engine undo --run <id>`. Present when a compensation that it can run has no
+            live executor.
         items:
           type: array
-          description: In the order the compensations run, reverse completion order
+          description: |
+            In the order in which the compensations run: the reverse of the order in which the
+            steps completed, after the steps that may have run
           items:
             $ref: '#/components/schemas/UndoPlanItem'
 
@@ -9981,3 +10067,5 @@ components:
           $ref: '#/components/schemas/UndoDoneOutcome'
         note:
           type: string
+          maxLength: 4096
+          description: Stored with `done` and `skipped`

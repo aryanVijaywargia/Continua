@@ -24,7 +24,6 @@ import { PolicyEditor } from './policy/PolicyEditor';
 import { showLine } from './policy/showLine';
 import { TestCallPanel } from './policy/TestCallPanel';
 import { usePolicyDraft } from './policy/usePolicyDraft';
-import { VerdictsNotEnforcedNotice } from './policy/VerdictsNotEnforcedNotice';
 import { queryErrorMessage } from './traceDetail/queryError';
 
 const POLICY_GUIDE_URL = 'https://www.continua.in/docs/guides/agents/policy';
@@ -197,7 +196,6 @@ function PolicyWorkspace({ active }: { active: ActivePolicy }) {
 
   return (
     <div className="flex flex-col gap-4 px-5 pb-10 pt-4">
-      <VerdictsNotEnforcedNotice />
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="grid min-w-0 gap-3">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

@@ -123,6 +123,11 @@ def post(server: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
     return answer
 
 
+def put_policy(server: str, base: int, doc: dict[str, Any]) -> None:
+    body = {"base_version": base, "doc": doc}
+    httpx.put(server + "/v1/policy", json=body, timeout=5.0).raise_for_status()
+
+
 def run_of(server: str, name: str, key: str) -> dict[str, Any]:
     runs = get(server, "/v1/runs?limit=100")["runs"]
     found = next(run for run in runs if run["name"] == name and run.get("run_key") == key)
@@ -337,6 +342,40 @@ def test_a_rejected_write_in_doubt_never_runs(server: str, key: str) -> None:
             act(1)
         assert rejected.value.comment == "it went through"
     assert done == [1]
+
+
+def test_the_verdicts_of_a_policy(server: str, key: str) -> None:
+    done: list[tuple[str, int]] = []
+
+    @continua.tool
+    def pay(amount: int) -> str:
+        done.append(("pay", amount))
+        return f"paid {amount}"
+
+    @continua.tool
+    def wipe(number: int) -> None:
+        done.append(("wipe", number))
+
+    rules = [
+        {"match": "wipe", "verdict": "deny"},
+        {"match": "pay", "verdict": "require_approval"},
+    ]
+    base = get(server, "/v1/policy")["version"]
+    doc = {"servers": {"sdk": {"tools": rules}}}
+    put_policy(server, base, doc)
+    try:
+        with continua.run("policy", key=key) as run:
+            with pytest.raises(continua.CallDeniedError, match="the policy in Continua denies it"):
+                wipe(1)
+            decider = Decider(server, run.run_id, verdict="approve")
+            assert pay(5) == "paid 5"
+            assert decider.gate["kind"] == "approval"
+            Decider(server, run.run_id, verdict="reject", comment="too much")
+            with pytest.raises(continua.GateRejectedError, match="too much"):
+                pay(500)
+    finally:
+        put_policy(server, base + 1, {})
+    assert done == [("pay", 5)]
 
 
 @pytest.mark.parametrize(

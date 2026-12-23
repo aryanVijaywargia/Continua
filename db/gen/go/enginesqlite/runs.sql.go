@@ -487,7 +487,7 @@ SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, repla
 WHERE engine_runs.project_id = ?1 AND engine_runs.status = 'armed'
   AND engine_runs.mode = 'replay' AND engine_runs.replay_released = 0
   AND EXISTS (SELECT 1 FROM engine_steps AS call
-    WHERE call.run_id = engine_runs.source_run_id AND call.server = ?2
+    WHERE call.run_id = engine_runs.source_run_id AND call.server = ?2 AND call.kind <> 'undo'
       AND (engine_runs.replay_through_seq IS NULL OR call.seq <= engine_runs.replay_through_seq))
 ORDER BY engine_runs.id
 `
@@ -498,7 +498,7 @@ type ListArmedReplaysOfServerParams struct {
 }
 
 // The armed runs of the project that replay a call of the server, the oldest first (#592): their
-// replay set has a call of the server. A run whose source run was deleted does not know its set,
+// replay set has a call of the server. A compensation is no call of the agent. A run whose source run was deleted does not know its set,
 // and a run that went live (replay_released) replays nothing.
 func (q *Queries) ListArmedReplaysOfServer(ctx context.Context, arg ListArmedReplaysOfServerParams) ([]EngineRun, error) {
 	rows, err := q.query(ctx, q.listArmedReplaysOfServerStmt, listArmedReplaysOfServer, arg.ProjectID, arg.Server)

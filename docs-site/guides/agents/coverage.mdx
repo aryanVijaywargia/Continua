@@ -14,6 +14,9 @@ each server, in one of two ways:
 Each `tools/call` that passes becomes a step of a run, with a span in the trace of the run,
 before it goes to the server. Nothing else of the agent is recorded as a step.
 
+An agent that you write in Python needs neither: [`continua.mcp.wrap`](/sdk/python/durable-runs#mcp-tools)
+records the same steps from inside the program.
+
 Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents/cursor),
 [Hermes](/guides/agents/hermes), [OpenClaw](/guides/agents/openclaw).
 
@@ -25,7 +28,7 @@ Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents
 | `initialize`, `tools/list`, `ping`, resources, prompts, notifications | No step | They pass through unchanged and make no step. The last full `tools/list` result of a server is kept as the tool catalog of the run (`GET /v1/runs/{id}/tool-catalogs/{server}`). In a replay run, the shim answers `tools/list` with the catalog of the recorded run |
 | A `tools/call` to an MCP server that the agent reaches directly | No | Continua does not see it |
 | Built-in tools of the agent: file read and edit, shell, web fetch, search, subagents | No | For example the Bash, Edit, Write, Read and WebFetch tools of Claude Code, and the edits and terminal commands of Cursor. They do not use MCP |
-| Model calls: prompts, completions, tokens, cost | No | The gateway sees no model call. To record them, send traces with the [Python SDK](/sdk/python/overview) or [OpenTelemetry](/guides/opentelemetry) |
+| Model calls: prompts, completions, tokens, cost | No | The gateway sees no model call. To record them, send traces with the [Python SDK](/sdk/python/overview) or [OpenTelemetry](/guides/opentelemetry), or wrap the client of your own agent with [`continua.wrap`](/sdk/python/durable-runs#answers-of-a-model) |
 | Hooks, skills, slash commands, rules files of the agent | No | |
 | A changed call (other arguments) in a run that is started again | Yes, as a new step | It runs. In a replay run a changed write waits on a divergence gate instead (see below) |
 | A read tool in a run that is started again | Yes | It gets the recorded result, like a write, because Continua does not trust `readOnlyHint` yet. The result can be old |
@@ -71,19 +74,23 @@ What a recorded call gives you today:
   is killed. A fork whose recording was deleted holds no write. A fork that you arm in the
   console and do not start holds each such write for an hour. After that it holds only the writes
   that would repeat a recorded one, until you release or cancel it.
-- **Not yet built:** undo: its endpoint answers `501 not_implemented`. A completed write
-  already stores [how to undo it](/guides/agents/policy#undo), also one in doubt whose result
-  you supply. An SDK run waits for your decision and takes it. The shim and the front do not
-  wait yet: they refuse the call. You can store a [policy](/guides/agents/policy),
-  but Continua does not enforce its verdicts yet: it opens no approval gate, denies no call and
-  trusts no read-only tool.
+- **The policy decides before a call goes to the MCP server.** A call that your
+  [policy](/guides/agents/policy) denies does not go there, and the model gets the reason. A call
+  that needs an approval opens a gate and does not go there either. A tool counts as a write, unless
+  a rule says that it reads, or you trust the `readOnlyHint` of its server.
+- **Undo:** a completed write stores [how to undo it](/guides/agents/policy#undo), also one in
+  doubt whose result you supply. `POST /v1/runs/{id}/undo` lists what an undo of the run would
+  do, with `dry_run`, or queues it.
+- **Not yet built:** what runs a queued undo: `POST /v1/executors/poll` answers
+  `501 not_implemented`. An SDK run waits for your decision and takes it. The shim and the
+  front do not wait yet: they refuse the call.
 
 ## Test results with Claude Code
 
 We ran the prototype probes of the engine design (P1 to P5 and P7) on Claude Code 2.1.350,
 headless (`claude -p --model haiku`), on macOS, on 2026-12-19. The MCP server was a toy
 server whose `append_line` tool appends one line to a file: the number of lines counts the
-writes that reached the server. Approval gates are not built, so P2 and P3 test a held call
+writes that reached the server. Approval gates were not built then, so P2 and P3 test a held call
 and a restart without an approval.
 
 | Probe | What we did | Shim (stdio) | Front (HTTP) |

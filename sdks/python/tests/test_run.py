@@ -86,12 +86,16 @@ class FakeJournal:
 
     def begin(self, call: dict[str, Any]) -> dict[str, Any]:
         assert call["executor_id"] in self.attached
-        key = f"{call['step_name']}#{call['occurrence']}"
+        name = call.get("step_name")
+        if name is None:
+            name = f"{call['server']}/{call['tool']}:{json.dumps(call['args'], sort_keys=True)}"
+        call = {**call, "name": name}
+        key = f"{name}#{call['occurrence']}"
         for step in self.steps:
             mine = step["pass_id"] == call["pass_id"]
             if step["client_call_id"] == call["client_call_id"]:
                 return self.action(step)
-            if step.get("owed") and mine and step["step_name"] == call["step_name"]:
+            if step.get("owed") and mine and step["name"] == name:
                 step.update(owed=False, client_call_id=call["client_call_id"])
                 return {**self.action(step), "reason": "The result of an earlier equal call."}
             if step["step_key"] == key and not mine:
@@ -100,9 +104,11 @@ class FakeJournal:
                     # The step belongs to the later call from now on.
                     step.update({name: call[name] for name in ("client_call_id", "pass_id")})
                     return self.action(step)
-                if step["status"] == "in_doubt":
+                if step["status"] == "in_doubt" or (
+                    step["status"] == "failed" and step["effect_hint"] == "write"
+                ):
                     return self.action(step)
-        step = {**call, "kind": "tool", "step_key": key, "status": "running"}
+        step = {**call, "step_key": key, "status": "running"}
         step["seq"] = len(self.steps) + 1
         self.steps.append(step)
         return self.action(step)
@@ -112,6 +118,8 @@ class FakeJournal:
         if step["status"] == "completed":
             result = {"result": step["result"], "is_error": step["is_error"]}
             return {**answer, "action": "replay", **result}
+        if step["status"] == "failed":
+            return {**answer, "action": "deny", "reason": step["error"], "recorded": True}
         if step["status"] == "in_doubt":
             return {**answer, "action": "deny", "reason": "it may have run"}
         return {**answer, "action": "execute", "effective_args": step["args"]}
@@ -384,6 +392,20 @@ def test_an_interrupt_leaves_a_write_in_doubt(
     assert journal.steps[0]["status"] == "in_doubt"
     with pytest.raises(continua.CallDeniedError, match="may have run"), continua.run("a", key="k"):
         act()
+
+
+def test_the_effect_of_the_policy_counts_for_an_interrupt(journal: FakeJournal) -> None:
+    """The tool says that it reads, but the policy says that it writes: it does not run twice."""
+    begin = journal.begin
+    journal.begin = lambda call: {**begin(call), "effect": "write"}  # type: ignore[method-assign]
+
+    @continua.tool(effect="read")
+    def act() -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt), continua.run("agent", key="k"):
+        act()
+    assert journal.steps[0]["status"] == "in_doubt"
 
 
 async def test_a_cancelled_write_is_in_doubt_before_the_next_call(journal: FakeJournal) -> None:

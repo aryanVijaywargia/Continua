@@ -45,3 +45,16 @@ WHERE engine_executors.pass_id = sqlc.arg(pass_id) AND engine_runs.project_id = 
   AND engine_executors.run_binding IN ('context', 'connection')
 ORDER BY engine_executors.updated_at DESC
 LIMIT 1;
+
+-- name: ListExecutors :many
+SELECT * FROM engine_executors WHERE executor_id IN (sqlc.slice(executor_ids));
+
+-- name: ListRunExecutors :many
+-- The executors that the run is bound to, or that ran a step of it.
+SELECT * FROM engine_executors
+WHERE engine_executors.run_id = sqlc.arg(run_id)
+   OR engine_executors.executor_id IN (
+       SELECT engine_steps.executor_id FROM engine_steps WHERE engine_steps.run_id = sqlc.arg(run_id)
+       UNION
+       SELECT engine_steps.ran_executor_id FROM engine_steps WHERE engine_steps.run_id = sqlc.arg(run_id))
+ORDER BY engine_executors.registered_at;

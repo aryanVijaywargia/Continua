@@ -7,9 +7,9 @@
 // comes from the default of the server, then from defaults, then from the built-in default:
 // allow, write, 24h, deny.
 //
-// Three parts of a document work today: ignore_args of the rules of the server sdk, idempotent
-// (internal/engine/calls), and undo, which is filled and stored when a write completes (Undo).
-// Nothing enforces a verdict, an effect or a timeout yet (#595), and nothing runs an undo (#602).
+// internal/engine/calls applies the document: a begin gets the verdict, the effect and the timeouts
+// of its call (#595), and the rules of the server sdk have ignore_args. An undo is filled and stored
+// when a write completes (Undo), and nothing runs it yet (#602).
 //
 // # What cannot be evaluated
 //
@@ -19,6 +19,9 @@
 // call never escapes a rule that asks for an approval, and never gets a rule that allows more,
 // because an argument is missing or has another type. In all, a false comparison decides, and
 // in any, a true one: a missing value beside it changes nothing.
+//
+// No when can be evaluated for arguments that have a key twice in one object: programs do not agree
+// on which of the two values counts, so the tool can read another one than the policy.
 //
 // # Strict and stored documents
 //
