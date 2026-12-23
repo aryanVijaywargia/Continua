@@ -4,7 +4,7 @@ import type { CodingExtension } from '../../../api/coding';
 import { useModelColor } from '../home/useHomeChart';
 import { Bar, Dot, NUMBER, TD, TH } from '../kit';
 import { modelName } from '../words';
-import { hasTimes, usesIn, type UseSlots } from './uses';
+import { usesIn, type UseSlots } from './uses';
 import { lastUseText } from './verdict';
 
 const WIDE = 'max-md:hidden';
@@ -47,7 +47,6 @@ export function UseList({
   const modelColor = useModelColor();
   const most = Math.max(1, ...extensions.map(({ uses }) => uses));
   const widest = beside ? WIDEST.beside : WIDEST.alone;
-  const showsTimes = hasTimes(extensions);
   return (
     <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0">
       <thead className="max-md:sr-only">
@@ -55,11 +54,9 @@ export function UseList({
           <th scope="col" className={`${TH} !pl-2`}>
             {nameTitle}
           </th>
-          {showsTimes ? (
-            <th scope="col" className={`${TH} ${WIDE} w-[150px]`}>
-              Use over time
-            </th>
-          ) : null}
+          <th scope="col" className={`${TH} ${WIDE} w-[150px]`}>
+            Use over time
+          </th>
           <th scope="col" className={`${TH} ${NUMBER} w-[84px]`}>
             {usesTitle}
           </th>
@@ -101,11 +98,9 @@ export function UseList({
                   ) : null}
                 </span>
               </th>
-              {showsTimes ? (
-                <td className={`${CELL} ${WIDE}`}>
-                  <Spark color={colorOf(name)} values={usesIn(extension, slots)} />
-                </td>
-              ) : null}
+              <td className={`${CELL} ${WIDE}`}>
+                <Spark color={colorOf(name)} values={usesIn(extension, slots)} />
+              </td>
               <td className={`${CELL} ${NUMBER}`}>
                 <span className="font-medium">{uses.toLocaleString('en-US')}</span>
                 <span className="ml-auto mt-1 block w-14">

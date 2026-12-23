@@ -2406,23 +2406,35 @@ describe('the other pages', () => {
     expect(await screen.findByRole('table', { name: 'Skills in use' })).toBeInTheDocument();
   });
 
-  it('has no charts over time from a server that does not count the times', async () => {
+  it('leads from a skill to the sessions that used it', async () => {
+    const { router, user } = open(PATHS.skills);
+    const card = await screen.findByRole('region', { name: /^The skill / });
+    const last = within(card).getByRole('region', { name: 'Last sessions with it' });
+    await user.click(await within(last).findByRole('link', { name: /^All \d+$/ }));
+    expect(router.state.location.pathname).toBe(PATHS.sessions);
+    const total = Number(/^All (\d+)/.exec(last.textContent!.replace(/.*?(All)/, '$1'))![1]);
+    await screen.findByText(`${total} ${total === 1 ? 'session' : 'sessions'} found`);
+    await user.click(screen.getByRole('button', { name: /^Leave out the filter Skill / }));
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('shows the commands that fail most and the built-in tools', async () => {
     const api = createSampleApi();
-    const listExtensions = api.listExtensions.bind(api);
-    api.listExtensions = async (query) => {
-      const { extensions, ...rest } = await listExtensions(query);
-      return {
-        ...rest,
-        extensions: extensions.map((each) => ({ ...each, uses_over_time: undefined })),
-      };
-    };
-    const { router } = open(PATHS.skills, api);
-    expect(await screen.findByRole('table', { name: 'Skills in use' })).toBeInTheDocument();
-    expect(screen.queryByText(/over time/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/ per (day|week)/)).not.toBeInTheDocument();
-    await act(() => router.navigate(PATHS.tools));
+    const listTools = api.listTools.bind(api);
+    const fail = vi.spyOn(api, 'listTools').mockRejectedValueOnce(new Error('Broken'));
+    const { router, user } = open(PATHS.tools, api);
     expect(await screen.findByRole('table', { name: 'MCP servers' })).toBeInTheDocument();
-    expect(screen.queryByText(/over time/)).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /again/i }));
+    expect(fail).toHaveBeenCalledTimes(2);
+    const { built_in, commands } = await listTools({});
+    const tools = await screen.findByRole('table', { name: 'Built-in tools' });
+    expect(within(tools).getAllByRole('rowheader')[0]).toHaveTextContent(built_in[0].name);
+    const list = within(screen.getByRole('region', { name: 'Commands that fail most' }));
+    const [first] = list.getAllByRole('link');
+    expect(first).toHaveTextContent(`${commands[0].name}${commands[0].failed} of`);
+    await user.click(first);
+    expect(router.state.location.pathname).toContain(PATHS.sessions);
+    expect(router.state.location.search).toContain('step=');
   });
 
   it('tells a skill that nobody ever opened from one that was opened before', async () => {

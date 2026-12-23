@@ -1,14 +1,14 @@
-import { Link } from 'react-router-dom';
 import type { CodingExtension } from '../../../api/coding';
 import { RankedBars } from '../charts/RankedBars';
 import { useModelColor } from '../home/useHomeChart';
-import { Card, Dot, Label, PlannedAction, SECOND_ACTION } from '../kit';
+import { Card, Dot, Label, PlannedAction } from '../kit';
 import { Stats } from '../sessions/SessionPeek';
+import { SessionsWith } from '../sessions/SessionsWith';
 import { periodTitle, useCodingView } from '../view';
-import { PATHS, shortAge } from '../words';
+import { shortAge } from '../words';
 import { SkillFacts } from './SkillFacts';
 import { Spark } from './UseList';
-import { barsOfUsers, hasTimes, usesIn, type UseSlots } from './uses';
+import { barsOfUsers, usesIn, type UseSlots } from './uses';
 import { verdictOf } from './verdict';
 
 /** All that Continua knows about one skill, beside the list. */
@@ -59,7 +59,7 @@ export function SkillPeek({
 
       {skill.uses > 0 ? (
         <>
-          {isAllTime || !hasTimes([skill]) ? null : (
+          {isAllTime ? null : (
             <section aria-label="Use over time" className="mt-5">
               <Label as="h3">Use over time</Label>
               <div className="mt-2">
@@ -79,12 +79,7 @@ export function SkillPeek({
               write={(uses) => uses.toLocaleString('en-US')}
             />
           </section>
-          <Link
-            to={`${PATHS.sessions}?q=${encodeURIComponent(skill.name)}`}
-            className={`mt-4 ${SECOND_ACTION}`}
-          >
-            Find the sessions that name it
-          </Link>
+          <SessionsWith extension={skill} isAllTime={isAllTime} />
         </>
       ) : (
         <p className="m-0 mt-4 rounded-[8px] bg-soft px-3 py-2.5 text-fg-2">

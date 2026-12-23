@@ -321,6 +321,15 @@ export function useCodingExtensions(query: CodingFilter) {
   });
 }
 
+export function useCodingTools(query: CodingFilter) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'tools', query],
+    queryFn: ({ signal }) => api.listTools(query, signal),
+    staleTime: FRESH_MS,
+  });
+}
+
 export function useCodingHealth() {
   const api = useCodingApi();
   return useQuery({

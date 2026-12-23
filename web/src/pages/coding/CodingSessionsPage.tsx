@@ -22,9 +22,9 @@ import { SearchBox } from './SearchBox';
 import { DayStrip } from './sessions/DayStrip';
 import { SessionList } from './sessions/SessionList';
 import { SessionPeek } from './sessions/SessionPeek';
-import { readSessionsSearch, SORT_NAMES, timeText } from './sessionsSearch';
+import { EXTENSION_NAMES, readSessionsSearch, SORT_NAMES, timeText } from './sessionsSearch';
 import { useCodingView } from './view';
-import { FACT_FILTERS, modelName, plural } from './words';
+import { FACT_FILTERS, modelName, plural, serverName } from './words';
 
 /** From here, a session fits beside the list. */
 const TWO_COLUMNS = '(min-width: 1500px)';
@@ -54,7 +54,7 @@ export function CodingSessionsPage() {
     own.fact && !facts.some(({ value }) => value === own.fact)
       ? [...facts, { value: own.fact, count: 0 }]
       : facts;
-  const filtered = Boolean(own.fact || own.problem || own.q || own.model || time);
+  const filtered = Boolean(own.fact || own.problem || own.q || own.model || own.extension || time);
 
   const change = (values: Record<string, string | undefined>) =>
     setSearch(
@@ -138,7 +138,7 @@ export function CodingSessionsPage() {
           </Pill>
         ))}
       </div>
-      {time || own.model ? (
+      {time || own.model || own.extension ? (
         <div className="-mt-1 flex flex-wrap gap-2">
           {time ? (
             <FilterChip onRemove={() => change({ from: undefined, to: undefined })}>
@@ -148,6 +148,15 @@ export function CodingSessionsPage() {
           {own.model ? (
             <FilterChip onRemove={() => change({ model: undefined })}>
               {modelName(own.model)}
+            </FilterChip>
+          ) : null}
+          {own.extension && own.extension_kind ? (
+            <FilterChip
+              onRemove={() => change({ extension: undefined, extension_kind: undefined })}
+            >
+              {`${EXTENSION_NAMES[own.extension_kind]} ${
+                own.extension_kind === 'skill' ? own.extension : serverName(own.extension)
+              }`}
             </FilterChip>
           ) : null}
         </div>
@@ -188,6 +197,8 @@ export function CodingSessionsPage() {
                   from: undefined,
                   to: undefined,
                   model: undefined,
+                  extension: undefined,
+                  extension_kind: undefined,
                 });
                 focusPage();
               }}
