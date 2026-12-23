@@ -129,10 +129,10 @@ function Numbers({ changes }: { changes: readonly CodingEffect[] }) {
       <NumberCard
         name="Worse, or worse in part"
         value={`${worse}`}
-        note="have a look at these first"
+        note={worse > 0 ? 'have a look at these first' : 'no change looks worse'}
       />
       <NumberCard
-        name="No difference that shows"
+        name="No difference, or not clear"
         value={`${same + open}`}
         note={`${same} the same, ${open} too early or not clear`}
       />
@@ -256,7 +256,7 @@ function Change({ change }: { change: CodingEffect }) {
       {numbers.length > 0 ? (
         <ul className="m-0 list-none space-y-2 rounded-[8px] border border-line bg-raised px-3.5 py-3 min-[1181px]:self-start">
           {numbers.map((number) => (
-            <NumberRow key={number.says} number={number} />
+            <NumberRow key={number.says} isClear={verdict !== 'unknown'} number={number} />
           ))}
         </ul>
       ) : null}
@@ -296,8 +296,16 @@ function Parts({ parts }: { parts: readonly string[] }) {
 }
 
 /** Two bars, before over since, with the sentence that has the numbers. */
-function NumberRow({ number: { after, before, says, trend } }: { number: CodingEffectNumber }) {
-  const { bar, word } = TRENDS[trend];
+function NumberRow({
+  isClear,
+  number: { after, before, says, trend },
+}: {
+  /** Without a verdict on the change, a green or red bar would look like one. */
+  isClear: boolean;
+  number: CodingEffectNumber;
+}) {
+  const { word } = TRENDS[trend];
+  const { bar } = TRENDS[isClear ? trend : 'unknown'];
   const most = Math.max(before, after) || 1;
   return (
     <li className="flex items-start gap-3">
