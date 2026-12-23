@@ -324,7 +324,7 @@ function Requests({
                   {number}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="line-clamp-3 block max-w-[90ch] leading-[1.55]">
+                  <span className="line-clamp-3 block max-w-[76ch] leading-[1.55]">
                     {prompt ?? `Request ${number}`}
                   </span>
                   {wrong ? (
@@ -414,7 +414,7 @@ function WhatWentWrong({
       <h2 className="m-0 flex items-center gap-2 text-[13px] font-semibold">
         <Dot /> {factText(fact)}
       </h2>
-      <p className="m-0 mt-1 max-w-[80ch] text-fg-2">{PROBLEM_WORDS[kind].why}</p>
+      <p className="m-0 mt-1 max-w-[76ch] text-fg-2">{PROBLEM_WORDS[kind].why}</p>
       {proofs.length > 0 ? (
         <ol
           aria-label="The proof, from the session log"
@@ -502,9 +502,10 @@ function Tokens({ session }: { session: CodingSession }) {
 }
 
 function Details({ session }: { session: CodingSession }) {
-  const { agent, branch, repository } = session;
+  const { agent, branch, folder, repository } = session;
+  const path = (folder ?? repository).path;
   const rows: Array<readonly [string, ReactNode]> = [
-    ...(repository.path ? [['Folder', <Path key="folder">{repository.path}</Path>] as const] : []),
+    ...(path ? [['Folder', <Path key="folder">{path}</Path>] as const] : []),
     ...(branch ? [['Branch', <Path key="branch">{branch}</Path>] as const] : []),
     ['Agent', AGENT_NAMES[agent]],
     ['Started', whenText(session.started_at)],

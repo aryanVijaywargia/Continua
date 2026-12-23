@@ -52,7 +52,7 @@ export function Cost({
   return (
     <>
       <Card label={priced ? 'About this estimate' : 'What the tokens are'}>
-        <p className="m-0 max-w-[110ch] text-fg-2">
+        <p className="m-0 max-w-[76ch] text-fg-2">
           {priced
             ? 'From the token counts in the logs and public list prices. If you pay for a plan, your bill is another one.'
             : estimated_cost

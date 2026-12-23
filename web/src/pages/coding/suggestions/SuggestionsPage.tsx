@@ -13,11 +13,12 @@ import {
   LoadError,
   PAGE,
   PageTitle,
+  PICKED_CARD,
   Sentence,
   STACK,
   Waiting,
 } from '../kit';
-import { BESIDE, ROOMY } from '../findings/look';
+import { ROOMY } from '../findings/look';
 import { useDecideCoding } from '../queries';
 import { Stats } from '../sessions/SessionPeek';
 import { plainSentence, plural, shortAge } from '../words';
@@ -43,6 +44,14 @@ export function SuggestionsPage() {
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const note = outdated ? <Updating /> : null;
   const [saved, setSaved] = useState<CodingDecisionRequest>();
+  const isPending = findingsQuery.isPending || claimsQuery.isPending;
+  const isListed = !failed && !isPending && open.length > 0;
+  const before = (
+    <>
+      <Decided findings={findings} />
+      <Noted claims={noted} />
+    </>
+  );
 
   return (
     <SavedContext.Provider value={setSaved}>
@@ -57,7 +66,7 @@ export function SuggestionsPage() {
             error={failed.error}
             onRetry={() => void failed.refetch()}
           />
-        ) : findingsQuery.isPending || claimsQuery.isPending ? (
+        ) : isPending ? (
           <>
             <Waiting className="h-[104px]" />
             <div className={LIST_AND_ONE}>
@@ -74,14 +83,11 @@ export function SuggestionsPage() {
             </p>
           </Card>
         ) : (
-          <ToDecide note={note} suggestions={open} />
+          <ToDecide note={note} suggestions={open}>
+            {before}
+          </ToDecide>
         )}
-        <div
-          className={`grid items-start gap-3 ${noted.length > 0 ? 'min-[1500px]:grid-cols-2' : ''}`}
-        >
-          <Decided findings={findings} />
-          <Noted claims={noted} />
-        </div>
+        {isListed ? null : before}
         {saved ? (
           <Saved
             key={saved.ids.join() + saved.state}
@@ -168,11 +174,38 @@ function Numbers({
 
 const TYPE_ORDER: readonly SuggestionType[] = ['problem', 'cost', 'repeated', 'clean_up', 'other'];
 
+/** Scrolls only the list, which can be longer than its card. */
+function showInList(row: HTMLElement | null) {
+  const card = row?.closest('section');
+  if (!row || !card) return;
+  const { bottom, top } = card.getBoundingClientRect();
+  const place = row.getBoundingClientRect();
+  if (place.top < top || place.bottom > bottom) {
+    card.scrollTop += place.top - top - (card.clientHeight - place.height) / 2;
+  }
+}
+
+/** Goes back up to the start of what is open, when that is out of view or behind the bar. */
+function showStart(article: HTMLElement | null) {
+  if (!article) return;
+  const bar = parseFloat(getComputedStyle(article).scrollMarginTop) || 0;
+  if (article.getBoundingClientRect().top < bar) article.scrollIntoView();
+}
+
 /** Closes the open one, where it opens below its title. */
 const NONE = '';
 
 /** The list, and the open one: beside it, or below its title when there is no room. */
-function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonly Suggestion[] }) {
+function ToDecide({
+  children,
+  note,
+  suggestions,
+}: {
+  /** Stands below the open one, or below the list when there is no room beside it. */
+  children: ReactNode;
+  note: ReactNode;
+  suggestions: readonly Suggestion[];
+}) {
   const isWide = useMediaQuery(WIDE);
   const [chosen, setType] = useState<SuggestionType>();
   const types = TYPE_ORDER.filter((one) => suggestions.some((each) => typeOf(each) === one));
@@ -186,16 +219,25 @@ function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonl
   const picked = (state as { picked?: string } | null)?.picked ?? linked;
   const shown =
     picked === NONE && !isWide ? undefined : (listed.find(({ id }) => id === picked) ?? listed[0]);
-  const clicked = useRef<HTMLElement>();
-  const pick = (id: string, row: HTMLElement) => {
-    clicked.current = row;
+  const hasClicked = useRef(false);
+  const article = useRef<HTMLElement>(null);
+  const row = useRef<HTMLButtonElement>(null);
+  const pick = (id: string) => {
+    hasClicked.current = true;
     navigate({ hash, search }, { replace: true, state: { picked: id } });
   };
-  // The one that closes above it can take the clicked title out of view.
+  const showOnly = (one?: SuggestionType) => {
+    hasClicked.current = true;
+    setType(one);
+  };
   useEffect(() => {
-    clicked.current?.scrollIntoView({ block: 'nearest' });
-    clicked.current = undefined;
-  }, [shown?.id]);
+    if (isWide) showInList(row.current);
+    if (!hasClicked.current) return;
+    hasClicked.current = false;
+    if (isWide) showStart(article.current);
+    // The one that closes above it can take the clicked title out of view.
+    else row.current?.scrollIntoView({ block: 'nearest' });
+  }, [isWide, shown?.id]);
   // The browser looks for the place of a link before the suggestions are here.
   useEffect(() => {
     const place = linked ? document.getElementById(linked) : null;
@@ -207,10 +249,11 @@ function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonl
   const detail = shown ? (
     <article
       key={shown.id}
+      ref={article}
       id={shown.id}
       tabIndex={-1}
       aria-label={plainSentence(shown.title)}
-      className={isWide ? `min-w-0 rounded-[10px] ${BESIDE} ${BELOW_BAR}` : 'px-2 pb-5'}
+      className={isWide ? `min-w-0 rounded-[10px] ${BELOW_BAR}` : 'px-2 pb-5'}
     >
       {isWide ? (
         <Card className={ROOMY}>
@@ -234,17 +277,17 @@ function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonl
 
   return (
     <div className={LIST_AND_ONE}>
-      <Card labelledBy="to-decide">
+      <Card labelledBy="to-decide" className={PICKED_CARD}>
         <CardHead id="to-decide" title="To decide" note={note}>
           <span className="text-xs text-fg-3 max-md:hidden">sessions with it</span>
         </CardHead>
         {types.length > 1 ? (
           <div role="group" aria-label="What to show" className="mb-1.5 flex flex-wrap gap-1.5">
-            <Pick isOn={!type} onClick={() => setType(undefined)}>
+            <Pick isOn={!type} onClick={() => showOnly(undefined)}>
               All <span className="text-fg-3">{suggestions.length}</span>
             </Pick>
             {types.map((one) => (
-              <Pick key={one} isOn={type === one} onClick={() => setType(one)}>
+              <Pick key={one} isOn={type === one} onClick={() => showOnly(one)}>
                 <Dot color={TYPES[one].color} />
                 {TYPES[one].name}{' '}
                 <span className="text-fg-3">
@@ -261,11 +304,12 @@ function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonl
             return (
               <li key={id} className={`border-t border-line first:border-t-0 ${BELOW_BAR}`}>
                 <button
+                  ref={isShown ? row : undefined}
                   type="button"
                   aria-controls={isShown ? id : undefined}
                   aria-current={isWide ? isShown : undefined}
                   aria-expanded={isWide ? undefined : isShown}
-                  onClick={(event) => pick(isShown && !isWide ? NONE : id, event.currentTarget)}
+                  onClick={() => pick(isShown && !isWide ? NONE : id)}
                   className={`flex w-full items-center gap-3 rounded-[6px] px-2 py-2.5 text-left ${BELOW_BAR} ${
                     isShown ? 'bg-sel' : 'hover:bg-hover'
                   }`}
@@ -292,7 +336,10 @@ function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonl
           })}
         </ul>
       </Card>
-      {isWide ? detail : null}
+      <div className={STACK}>
+        {isWide ? detail : null}
+        {children}
+      </div>
     </div>
   );
 }
