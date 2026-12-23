@@ -442,6 +442,39 @@ func (q *Queries) ListNotableSteps(ctx context.Context, sessions []int64) ([]Lis
 	return items, nil
 }
 
+const listReadServers = `-- name: ListReadServers :many
+SELECT DISTINCT
+    CAST(coalesce(iif(json_valid(texts.text), json_extract(texts.text, '$.server'), ''), '') AS TEXT) AS server
+FROM steps
+LEFT JOIN texts ON texts.source = steps.source AND texts.role = 'input' AND texts.n = steps.seq
+WHERE steps.name = 'ReadMcpResourceTool'
+`
+
+// The servers of which a session read a resource. The name of that tool does not have the server, only
+// its input. It is empty when the input is gone.
+func (q *Queries) ListReadServers(ctx context.Context) ([]string, error) {
+	rows, err := q.query(ctx, q.listReadServersStmt, listReadServers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var server string
+		if err := rows.Scan(&server); err != nil {
+			return nil, err
+		}
+		items = append(items, server)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRequests = `-- name: ListRequests :many
 SELECT requests.number, requests.started_at, requests.ended_at, requests.first_seq, messages.counted_in,
        texts.text AS prompt, texts.original_bytes AS prompt_bytes
@@ -704,35 +737,6 @@ func (q *Queries) ListSteps(ctx context.Context, arg ListStepsParams) ([]ListSte
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSubagentNames = `-- name: ListSubagentNames :many
-SELECT DISTINCT CAST(sources.subagent_name AS TEXT) AS name FROM sources
-JOIN sessions ON sessions.id = sources.session
-WHERE sources.subagent_name IS NOT NULL AND sessions.agent = ?1
-`
-
-func (q *Queries) ListSubagentNames(ctx context.Context, agent string) ([]string, error) {
-	rows, err := q.query(ctx, q.listSubagentNamesStmt, listSubagentNames, agent)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		items = append(items, name)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

@@ -14,6 +14,7 @@ func TestCodingFindings(t *testing.T) {
 	for _, id := range []string{"s1", "s2", "s3"} {
 		storeCodingSession(t, section, id)
 	}
+	searchCoding(t, section)
 	findings := getCoding[CodingFindingList](t, router, "/api/coding/findings").Findings
 	require.Len(t, findings, 1)
 	finding := findings[0]

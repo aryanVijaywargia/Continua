@@ -54,7 +54,7 @@ func TestCleanUp_Plugins(t *testing.T) {
 	require.NoError(t, service.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, coding.SettingsChange{}))
 	require.NoError(t, service.Close())
 
-	installed, enabled := "", ""
+	installed, enabled, offers := "", "", ""
 	for _, key := range []string{"kit@shop", "hooked@shop", "partly@shop", "typed@shop", "gone@shop", "twice@shop", "twice@other", "elsewhere@shop"} {
 		installed += fmt.Sprintf(`,%q: [{"scope": "user", "installPath": %q}]`, key, filepath.Join(s.root, "cache", key))
 		if key != "elsewhere@shop" {
@@ -62,6 +62,10 @@ func TestCleanUp_Plugins(t *testing.T) {
 		}
 		name, _, _ := strings.Cut(key, "@")
 		s.write(t, "cache/"+key+"/.claude-plugin/plugin.json", fmt.Sprintf(`{"name": %q}`, name))
+		offers += fmt.Sprintf(`,{"name": %q, "source": {"source": "github", "repo": "x/y"}}`, name)
+	}
+	for _, market := range []string{"shop", "other"} {
+		s.write(t, ".claude/plugins/marketplaces/"+market+"/.claude-plugin/marketplace.json", `{"plugins": [`+offers[1:]+`]}`)
 	}
 	s.write(t, "cache/hooked@shop/hooks/hooks.json", `{"hooks": {}}`)
 	s.write(t, "cache/typed@shop/commands/go.md", "Go.")
@@ -110,7 +114,7 @@ func TestCleanUp_Plugins(t *testing.T) {
 	require.NoError(t, err)
 	shown, _ = look()
 	assert.Len(t, shown, 3, "Claude Code lists all that these have")
-	s.write(t, "cache/kit@shop/commands/secret.md", "x")
+	s.write(t, "cache/kit@shop/commands/old/secret.md", "x")
 	shown, _ = look()
 	assert.Len(t, shown, 2)
 }

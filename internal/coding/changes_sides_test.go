@@ -606,3 +606,22 @@ func TestChanges_HomeFolder(t *testing.T) {
 	require.Len(t, changes, 1)
 	assert.Equal(t, ScopeNoProject, changes[0].Scope)
 }
+
+// A program that only reads does work when the line sends its output to a file.
+func TestGroup_WorkIn(t *testing.T) {
+	for text, want := range map[string][]string{
+		"cat a.txt && go test ./...":                {"go test ./..."},
+		"cat a.txt > b.txt && go test ./...":        {"cat a.txt", "go test ./..."},
+		"make build > log && grep x log":            {"make build"},
+		"make build 2> /dev/null | sort > list.txt": {"make build", "sort"},
+		"ls && date": {"ls", "date"},
+	} {
+		r := &run{text: text, normalized: shell.Parse(text).Normalized()}
+		got := (&group{lanes: [][]*run{{r}}}).workIn([]string{r.normalized})
+		normal := make([]string, len(want))
+		for i := range want {
+			normal[i] = shell.Parse(want[i]).Normalized()
+		}
+		assert.Equal(t, normal, got, text)
+	}
+}

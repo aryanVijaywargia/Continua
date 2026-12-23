@@ -500,6 +500,10 @@ func (db *DB) extensionUses(
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the failed calls of extensions: %w", err)
 	}
+	read, err := db.readServers(ctx, servers)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	type place struct {
 		extensionOf
@@ -524,6 +528,9 @@ func (db *DB) extensionUses(
 		for _, name := range skills[extensionOf{agent, key}] {
 			used[extensionOf{agent, extensionKey{agentlog.Skill, name}}] = true
 		}
+	}
+	for _, server := range read {
+		used[extensionOf{agentlog.ClaudeCode, extensionKey{agentlog.MCPServer, server}}] = true
 	}
 	for _, row := range all {
 		if s := sessions[row.Session]; s != nil {

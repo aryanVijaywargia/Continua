@@ -283,7 +283,11 @@ SELECT EXISTS (
     SELECT 1 FROM sources CROSS JOIN texts ON texts.source = sources.id AND texts.role = 'prompt'
     WHERE texts.text IS NULL AND texts.at >= sqlc.arg(since));
 
--- name: ListSubagentNames :many
-SELECT DISTINCT CAST(sources.subagent_name AS TEXT) AS name FROM sources
-JOIN sessions ON sessions.id = sources.session
-WHERE sources.subagent_name IS NOT NULL AND sessions.agent = sqlc.arg(agent);
+-- name: ListReadServers :many
+-- The servers of which a session read a resource. The name of that tool does not have the server, only
+-- its input. It is empty when the input is gone.
+SELECT DISTINCT
+    CAST(coalesce(iif(json_valid(texts.text), json_extract(texts.text, '$.server'), ''), '') AS TEXT) AS server
+FROM steps
+LEFT JOIN texts ON texts.source = steps.source AND texts.role = 'input' AND texts.n = steps.seq
+WHERE steps.name = 'ReadMcpResourceTool';

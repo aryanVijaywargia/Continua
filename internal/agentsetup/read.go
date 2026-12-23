@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -26,6 +27,8 @@ import (
 type Places struct {
 	// ClaudeFolder is ~/.claude, and ClaudeState the file ~/.claude.json with the MCP servers.
 	ClaudeFolder, ClaudeState string
+	// ClaudeManaged has the settings of the organization, which win against all others.
+	ClaudeManaged string
 	// CodexFolder is ~/.codex, and SharedSkills ~/.agents/skills, which Codex reads too.
 	CodexFolder, SharedSkills string
 }
@@ -40,6 +43,14 @@ func DefaultPlaces() (Places, error) {
 		ClaudeFolder: filepath.Join(home, ".claude"), ClaudeState: filepath.Join(home, ".claude.json"),
 		CodexFolder:  cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex")),
 		SharedSkills: filepath.Join(home, ".agents", "skills"),
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		places.ClaudeManaged = "/Library/Application Support/ClaudeCode/managed-settings.json"
+	case "windows":
+		places.ClaudeManaged = `C:\Program Files\ClaudeCode\managed-settings.json`
+	default:
+		places.ClaudeManaged = "/etc/claude-code/managed-settings.json"
 	}
 	if config := os.Getenv("CLAUDE_CONFIG_DIR"); config != "" {
 		places.ClaudeFolder, places.ClaudeState = config, filepath.Join(config, ".claude.json")
@@ -86,12 +97,12 @@ type Item struct {
 // Is is true for the item that a history calls so. In the names of tools, Claude Code writes an
 // underscore for each letter that they cannot have.
 func (i *Item) Is(agent agentlog.Agent, kind agentlog.ExtensionKind, name string) bool {
-	return i.Agent == agent && i.Kind == kind && (i.Name == name || kind == agentlog.MCPServer && toolName(i.Name) == toolName(name))
+	return i.Agent == agent && i.Kind == kind && (i.Name == name || kind == agentlog.MCPServer && ToolName(i.Name) == ToolName(name))
 }
 
 var notInToolNames = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
-func toolName(server string) string { return notInToolNames.ReplaceAllString(server, "_") }
+func ToolName(server string) string { return notInToolNames.ReplaceAllString(server, "_") }
 
 // Setup is all that Read found.
 type Setup struct {

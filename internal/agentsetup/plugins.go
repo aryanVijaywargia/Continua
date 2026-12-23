@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,16 +47,17 @@ func IsOfPlugin(plugin string, kind agentlog.ExtensionKind, name string) bool {
 }
 
 // serversOf is the start of the names of all servers of a plugin.
-func serversOf(plugin string) string { return "plugin_" + toolName(plugin) + "_" }
+func serversOf(plugin string) string { return "plugin_" + ToolName(plugin) + "_" }
 
 // unseen are the files and folders of a plugin with something that works without a use that a history
-// shows: a program in bin is a command like any other.
-var unseen = []string{"hooks", "bin", ".lsp.json", "output-styles", "monitors", "themes", "workflows", "settings.json"}
+// shows: a program in bin is a command like any other, and an agent can be the main one of a session, which
+// the reader does not note.
+var unseen = []string{"agents", "hooks", "bin", ".lsp.json", "output-styles", "monitors", "themes", "workflows", "settings.json"}
 
 // seenKeys are the entries of a manifest that say who made the plugin, or name parts whose use a
 // history shows. Any other one can be something that works unseen.
 var seenKeys = []string{
-	"$schema", "agents", "author", "category", "commands", "defaultEnabled", "dependencies", "description", "displayName", "homepage",
+	"$schema", "author", "category", "commands", "defaultEnabled", "dependencies", "description", "displayName", "homepage",
 	"keywords", "license", "mcpServers", "name", "repository", "skills", "source", "strict", "tags", "userConfig", "version",
 }
 
@@ -99,14 +101,18 @@ func (r *reader) plugins(userFile string, user *claudeSettings, projects []strin
 	if json.Unmarshal(textAt(filepath.Join(folder, "installed_plugins.json")), &installed) != nil {
 		return
 	}
-	var markets map[string]struct{ InstallLocation string }
-	_ = json.Unmarshal(textAt(filepath.Join(folder, "known_marketplaces.json")), &markets) // Then each is in its usual folder.
-	inProject := map[string]bool{}
+	markets := map[string]struct{ InstallLocation string }{}
+	for _, file := range []string{"known_marketplaces.json", "known_marketplaces_claudeai.json"} {
+		_ = json.Unmarshal(textAt(filepath.Join(folder, file)), &markets) // Then each is in its usual folder.
+	}
+	stronger := []string{r.places.ClaudeManaged} // The settings that win against those of the user.
 	for _, project := range projects {
-		for _, file := range []string{"settings.json", "settings.local.json"} {
-			for key, on := range settingsAt(filepath.Join(project, ".claude", file)).EnabledPlugins {
-				inProject[key] = inProject[key] || on != false
-			}
+		stronger = append(stronger, filepath.Join(project, ".claude", "settings.json"), filepath.Join(project, ".claude", "settings.local.json"))
+	}
+	isOn := map[string]bool{}
+	for _, file := range stronger {
+		for key, on := range settingsAt(file).EnabledPlugins {
+			isOn[key] = isOn[key] || on != false
 		}
 	}
 	needed := map[string]bool{}
@@ -121,16 +127,20 @@ func (r *reader) plugins(userFile string, user *claudeSettings, projects []strin
 		name, market, _ := strings.Cut(key, "@")
 		plugin := Plugin{Key: key, Name: name, parts: map[string]bool{}, WorksUnseen: len(places) == 0}
 		// The marketplace can say what a plugin has, in place of the plugin.
-		about := []pluginManifest{offerOf(name, cmp.Or(markets[market].InstallLocation, filepath.Join(folder, "marketplaces", market)))}
+		offer, source := offerOf(name, cmp.Or(markets[market].InstallLocation, filepath.Join(folder, "marketplaces", market)))
+		about := []pluginManifest{offer}
+		if offer == nil {
+			plugin.WorksUnseen = true // Nobody knows all that it has.
+		}
 		for _, at := range places {
 			about = append(about, plugin.read(at.InstallPath))
 		}
-		if !slices.ContainsFunc(about, func(m pluginManifest) bool { return m != nil }) {
-			plugin.WorksUnseen = true // Nothing says what it has.
+		if source != "" { // From a folder of the user, Claude Code reads it there and not in the copy.
+			about = append(about, plugin.read(source))
 		}
 		on, isSaid := user.EnabledPlugins[key]
-		plugin.IsOff = isSaid && on == false && !inProject[key]
-		if on == true && !inProject[key] {
+		plugin.IsOff = isSaid && on == false && !isOn[key]
+		if on == true && !isOn[key] {
 			plugin.Off = &Edit{Form: SetMember, File: userFile, Path: []string{"enabledPlugins", key}, Value: false}
 		}
 		for _, manifest := range about {
@@ -139,7 +149,7 @@ func (r *reader) plugins(userFile string, user *claudeSettings, projects []strin
 			}
 			plugin.WorksUnseen = plugin.WorksUnseen || manifest.worksUnseen()
 			for _, other := range manifest.needs() {
-				needed[other] = needed[other] || !plugin.IsOff
+				needed[other] = true // Also when that one is off: a project can switch it on.
 			}
 		}
 		r.Plugins = append(r.Plugins, plugin)
@@ -151,20 +161,31 @@ func (r *reader) plugins(userFile string, user *claudeSettings, projects []strin
 	}
 }
 
-// offerOf returns what a marketplace says about a plugin, or nil. The place can be its folder or its file.
-func offerOf(name, place string) pluginManifest {
-	var offers struct{ Plugins []pluginManifest }
+// offerOf returns what a marketplace says about a plugin, or nil, and the folder in the marketplace that
+// has the plugin, or "" when it comes from another place. The place can be its folder or its file.
+func offerOf(name, place string) (offer pluginManifest, source string) {
+	var offers struct {
+		Metadata struct{ PluginRoot string }
+		Plugins  []pluginManifest
+	}
 	text := textAt(filepath.Join(place, ".claude-plugin", "marketplace.json"))
 	if text == nil {
 		text = textAt(place)
+		place = strings.TrimSuffix(filepath.Dir(place), string(filepath.Separator)+".claude-plugin")
 	}
 	_ = json.Unmarshal(text, &offers)
-	for _, offer := range offers.Plugins {
-		if offer.name() == name {
-			return offer
-		}
+	i := slices.IndexFunc(offers.Plugins, func(m pluginManifest) bool { return m.name() == name })
+	if i < 0 {
+		return nil, ""
 	}
-	return nil
+	offer = offers.Plugins[i]
+	if json.Unmarshal(offer["source"], &source) != nil || source == "" {
+		return offer, ""
+	}
+	if !strings.HasPrefix(source, ".") {
+		source = filepath.Join(offers.Metadata.PluginRoot, source)
+	}
+	return offer, filepath.Join(place, source)
 }
 
 // read adds what is in one folder of the plugin, and returns its manifest, or nil.
@@ -183,20 +204,16 @@ func (p *Plugin) read(folder string) (manifest pluginManifest) {
 	for _, skill := range skillsIn(filepath.Join(folder, "skills")) {
 		p.parts[skill.name], p.parts[skill.folder] = true, true
 	}
-	for _, kind := range []string{"commands", "agents"} {
-		entries, err := os.ReadDir(filepath.Join(folder, kind))
-		if err != nil {
-			continue // Most plugins do not have both.
+	commands := filepath.Join(folder, "commands")
+	_ = filepath.WalkDir(commands, func(path string, _ fs.DirEntry, err error) error {
+		if name, isText := strings.CutSuffix(path, ".md"); err == nil && isText {
+			// The command in db/migrate.md is /plugin:db:migrate.
+			name = strings.ReplaceAll(strings.TrimPrefix(name, commands+string(filepath.Separator)), string(filepath.Separator), ":")
+			p.parts[name] = true
+			p.Commands = append(p.Commands, name)
 		}
-		for _, entry := range entries {
-			if name, isText := strings.CutSuffix(entry.Name(), ".md"); isText {
-				p.parts[name] = true
-				if kind == "commands" {
-					p.Commands = append(p.Commands, name)
-				}
-			}
-		}
-	}
+		return nil // Most plugins have no commands.
+	})
 	return manifest
 }
 

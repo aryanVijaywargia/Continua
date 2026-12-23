@@ -67,6 +67,16 @@ func importCodingSession(t *testing.T, section *coding.Service, id string) {
 	}))
 }
 
+// searchCoding searches in all that is stored now. The importer can have started a search before the last
+// session was there, and a page shows what that one found.
+func searchCoding(t *testing.T, section *coding.Service) {
+	t.Helper()
+	require.NoError(t, section.View(func(db *coding.DB) error {
+		_, err := db.Findings(context.Background())
+		return err
+	}))
+}
+
 func getCoding[T any](t *testing.T, router http.Handler, target string) T {
 	t.Helper()
 	rec := codingRequestTo(router, http.MethodGet, target, "")

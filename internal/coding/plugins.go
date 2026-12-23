@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentsetup"
 )
 
-// ClaudeUses returns the names of all skills, commands, subagents and MCP servers that sessions of
-// Claude Code used, by their kind. A name is in the form of the history. isKnown is false when the text
+// ClaudeUses returns the names of all skills, commands and MCP servers that sessions of Claude Code used,
+// by their kind. A name is in the form of the history. isKnown is false when the text
 // of a prompt since that time is gone, in which the user can have typed a command.
 func (db *DB) ClaudeUses(ctx context.Context, since time.Time) (used map[agentlog.ExtensionKind][]string, isKnown bool, err error) {
 	sessions, err := db.allSessions(ctx)
@@ -36,11 +37,15 @@ func (db *DB) ClaudeUses(ctx context.Context, since time.Time) (used map[agentlo
 	if err != nil {
 		return nil, false, fmt.Errorf("read the typed commands: %w", err)
 	}
-	subagents, err := db.q.ListSubagentNames(ctx, string(agentlog.ClaudeCode))
+	listed, err := db.q.ListListed(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("read the names of the subagents: %w", err)
+		return nil, false, fmt.Errorf("read the listed extensions: %w", err)
 	}
-	used = map[agentlog.ExtensionKind][]string{agentlog.Skill: append(commands, subagents...)}
+	read, err := db.readServers(ctx, serversOf(sessions, listed))
+	if err != nil {
+		return nil, false, err
+	}
+	used = map[agentlog.ExtensionKind][]string{agentlog.Skill: commands, agentlog.MCPServer: read}
 	for _, row := range extensions {
 		if agents[row.Session] == agentlog.ClaudeCode {
 			key, _ := listedServers{}.usedExtension(agentlog.ClaudeCode, row.Name, row.Skill)
@@ -53,4 +58,20 @@ func (db *DB) ClaudeUses(ctx context.Context, since time.Time) (used map[agentlo
 		}
 	}
 	return used, isHidden == 0, nil
+}
+
+// readServers returns the servers of which a session of Claude Code read a resource. When the history
+// does not say which one it was, it can have been any.
+func (db *DB) readServers(ctx context.Context, servers listedServers) (names []string, err error) {
+	rows, err := db.q.ListReadServers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the servers with resources: %w", err)
+	}
+	for _, server := range rows {
+		if server == "" {
+			return servers[agentlog.ClaudeCode], nil
+		}
+		names = append(names, agentsetup.ToolName(server))
+	}
+	return names, nil
 }

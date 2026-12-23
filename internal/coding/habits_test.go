@@ -192,14 +192,25 @@ func TestClaudeUses(t *testing.T) {
 	h := day(1, "/kit:draw a poster").answer(1).call("mcp__plugin_kit_board__list", agentlog.OK)
 	h.Invoked = []agentlog.Invoked{{Skill: "kit:icons", At: h.at}}
 	store(t, db, mainFile("a"), &h.Batch)
-	source := mainFile("a")
-	source.Key, source.Subagent = "key-sub", &agentlog.Subagent{ID: "sub", Name: "kit:painter"}
-	store(t, db, source, &day(1, "x").answer(1).Batch)
+	store(t, db, mainFile("b"), &day(1, "x").answer(1).tool("ReadMcpResourceTool", `{"server":"plugin:kit:files","uri":"x://a"}`, "x").Batch)
 	used, isKnown, err := db.ClaudeUses(ctx, time.Time{})
 	require.NoError(t, err)
 	assert.True(t, isKnown)
-	assert.ElementsMatch(t, []string{"kit:draw", "kit:painter", "kit:icons"}, used[agentlog.Skill])
-	assert.Equal(t, []string{"plugin_kit_board"}, used[agentlog.MCPServer])
+	assert.ElementsMatch(t, []string{"kit:draw", "kit:icons"}, used[agentlog.Skill])
+	assert.ElementsMatch(t, []string{"plugin_kit_board", "plugin_kit_files"}, used[agentlog.MCPServer])
+}
+
+// An agent can also only read what a server has. When the history does not say which server, it can be any.
+func TestHabits_ReadServerIsUsed(t *testing.T) {
+	for input, want := range map[string]int{`{"server":"claude.ai Calendar"}`: 1, `{"server":"other"}`: 2, `{"server":"cut`: 0} {
+		db := openTestDB(t)
+		storeAll(t, db, daily(60, 40, func(i int, h *history) {
+			if h.lists(agentlog.MCPServer, "claude_ai_Calendar", "postgres"); i == 3 {
+				h.tool("ReadMcpResourceTool", input, "x")
+			}
+		})...)
+		assert.Len(t, habitsOf(t, db, HabitUnused), want, input)
+	}
 }
 
 // An MCP server that a call can be from is no server to switch off.

@@ -136,10 +136,11 @@ var shows = []string{"column", "fold", "less", "more", "paste", "rev", "tee"}
 func (g *group) workIn(lines []string) []string {
 	var work, all []string
 	for _, line := range lines {
+		text := shell.Parse(g.textOf(line)) // The normalized line does not say what goes to a file.
 		for _, pipe := range g.pipesOf(line) {
 			for _, command := range pipe {
 				program, _, _ := strings.Cut(command, " ")
-				if !slices.Contains(shows, program) && !shell.Parse(command).ReadsOnly() {
+				if text.WritesWith(program) || !slices.Contains(shows, program) && !shell.Parse(command).ReadsOnly() {
 					work = append(work, command)
 				}
 				all = append(all, command)
@@ -154,16 +155,19 @@ func (g *group) workIn(lines []string) []string {
 
 // pipesOf splits a normalized line. What was cut off is in the text of a run.
 func (g *group) pipesOf(normalized string) [][]string {
-	if shell.IsCut(normalized) {
-		for _, lane := range g.lanes {
-			for _, r := range lane {
-				if r.normalized == normalized && r.text != "" {
-					return r.pipes()
-				}
+	return (&run{normalized: normalized, text: g.textOf(normalized)}).pipes()
+}
+
+// textOf returns the text of a run with this normalized line, or "".
+func (g *group) textOf(normalized string) string {
+	for _, lane := range g.lanes {
+		for _, r := range lane {
+			if r.normalized == normalized && r.text != "" {
+				return r.text
 			}
 		}
 	}
-	return (&run{normalized: normalized}).pipes()
+	return ""
 }
 
 // pipes returns the pipelines of a run with their commands.

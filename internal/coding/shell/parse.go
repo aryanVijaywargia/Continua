@@ -671,6 +671,13 @@ func (l *Line) Changes(file string) bool {
 	})
 }
 
+// WritesWith is true when the output of this program goes to a file.
+func (l *Line) WritesWith(program string) bool {
+	return slices.ContainsFunc(l.Commands, func(c Command) bool {
+		return c.Program == program && c.writesTo != "" && c.writesTo != "/dev/null"
+	})
+}
+
 // ReadsOnly is true when no command of the line changes anything.
 func (l *Line) ReadsOnly() bool {
 	return !slices.ContainsFunc(l.Commands, func(c Command) bool {
