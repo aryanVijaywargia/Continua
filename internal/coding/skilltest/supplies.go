@@ -1,8 +1,10 @@
 package skilltest
 
 import (
+	"archive/zip"
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -231,6 +233,13 @@ func (s *Supplies) addGo(ctx context.Context, home, copied string, has map[strin
 	if err != nil {
 		s.Missing = append(s.Missing, fmt.Sprintf("the modules of Go: %v", err))
 		return errors.Join(ctx.Err(), takeAway(to))
+	}
+	all := len(cleaned.secret)
+	cleaned.secret = slices.DeleteFunc(cleaned.secret, func(file string) bool {
+		return !slices.ContainsFunc(s.Private, func(module string) bool { return strings.HasPrefix(file, escaped(module)+"@") })
+	})
+	if n := all - len(cleaned.secret); n > 0 { // Their tests have many, and nobody misses them.
+		s.Missing = append(s.Missing, fmt.Sprintf("%d files in public modules of Go: %s", n, canHaveKey))
 	}
 	s.note("", cleaned)
 	s.Open, s.About = append(s.Open, to), append(s.About, "the modules in go.sum that Go has on this computer")
@@ -835,6 +844,12 @@ var (
 	inKey = regexp.MustCompile(`(?s)BEGIN [A-Z0-9 ]*PRIVATE KEY-{5}.*?-{5}END [A-Z0-9 ]*PRIVATE KEY`)
 	// code can have a key for its tests, and nothing works without it.
 	code = regexp.MustCompile(`\.([cm]?[jt]sx?|vue|svelte|astro|html?|s?css|pyi?|go|map|rs|c|h|cc|hh|cpp|hpp|mm?|cs|swift|java|kts?|scala|dart|exs?|rb|php|lua|sql|(ba)?sh)$`)
+	// compiled is what Python makes of its code, with each text in it. It makes it again. The code can have changed since.
+	compiled = regexp.MustCompile(`(^|/)__pycache__(/|$)|\.py[co]$`)
+	// caches are folders where tools for Node and Python keep what they made of code.
+	caches = regexp.MustCompile(`^\.(cache|parcel-cache|turbo|vite|vite-temp|vitest|mypy_cache|pytest_cache|ruff_cache)$`)
+	// packed can have no zero at its start.
+	packed = regexp.MustCompile(`\.(t?gz|zip|whl|egg|jar)$`)
 	// words are texts for a reader.
 	words = regexp.MustCompile(`(?i)\.(md|mdx|mdc|markdown|rst|txt)$`)
 	// fence is the first or the last line of a block of code in Markdown, also in a list.
@@ -859,10 +874,12 @@ var tokenStarts = [][]byte{
 // longestToken is room for the longest one, a JWT.
 const longestToken = 8 << 10
 
-// withoutTokens puts an x in the place of each common key.
-func withoutTokens(text []byte) []byte {
-	type place struct{ from, to int }
-	places := []place{}
+// place is a part of a text.
+type place struct{ from, to int }
+
+// findTokens finds the common keys in a text, or in a program, where more looks like one. In both a key directly after a
+// letter is not found: the names in programs, such as highs_getBasisSolve, have the start of a key in them.
+func findTokens(text []byte, inProgram bool) (places []place) {
 	for _, start := range tokenStarts {
 		for at := 0; ; {
 			next := bytes.Index(text[at:], start)
@@ -875,12 +892,20 @@ func withoutTokens(text []byte) []byte {
 				continue
 			}
 			found := token.FindIndex(text[from:min(len(text), from+longestToken)])
-			if len(found) == 2 && (!bytes.HasPrefix(start, []byte("sk-")) || bytes.ContainsAny(text[from:from+found[1]], "0123456789")) { // Or a name in CSS.
+			// Without a number it is a name in CSS, or words that follow each other in a program, such as the names of letters.
+			isSure := !inProgram && !bytes.HasPrefix(start, []byte("sk-"))
+			if len(found) == 2 && (isSure || bytes.ContainsAny(text[from:from+found[1]], "0123456789")) {
 				at = from + found[1]
 				places = append(places, place{from, at})
 			}
 		}
 	}
+	return places
+}
+
+// withoutTokens puts an x in the place of each common key.
+func withoutTokens(text []byte) []byte {
+	places := findTokens(text, false)
 	if len(places) == 0 {
 		return text
 	}
@@ -898,7 +923,7 @@ func withoutTokens(text []byte) []byte {
 var escape = regexp.MustCompile(`(\\[nrt]|%[0-9A-Fa-f]{2})$`)
 
 func isWordByte(b byte) bool {
-	return b == '_' || '0' <= b && b <= '9' || 'A' <= b && b <= 'Z' || 'a' <= b && b <= 'z'
+	return '0' <= b && b <= '9' || 'A' <= b && b <= 'Z' || 'a' <= b && b <= 'z'
 }
 
 // withoutKeys puts an x between the first and the last line of each private key. Code can also have these two lines
@@ -912,6 +937,35 @@ func withoutKeys(text []byte) []byte {
 		from, to := at+bytes.Index(found[at:], privateKey)+len(privateKey), bytes.LastIndex(found, []byte("-----END"))
 		return slices.Concat(found[:from], []byte("x"), found[to:])
 	})
+}
+
+// mostRead is how much of a file is read to look for keys, also when it is packed.
+const mostRead = 64 << 20
+
+// isProgram says if a file is no text.
+func isProgram(text []byte) bool { return bytes.IndexByte(text[:min(8000, len(text))], 0) >= 0 }
+
+// hasTokenInside looks for common keys in a file that is no text. Programs keep the texts of their source, and so do
+// archives. Nothing can be taken out of such a file.
+func hasTokenInside(file []byte) bool {
+	has := func(open func() (io.ReadCloser, error)) bool {
+		part, err := open()
+		if err != nil {
+			return false
+		}
+		defer func() { _ = part.Close() }()
+		text, _ := io.ReadAll(io.LimitReader(part, mostRead)) // Of a broken one, what can be read.
+		return len(findTokens(text, true)) > 0
+	}
+	if bytes.HasPrefix(file, []byte("\x1f\x8b")) {
+		return has(func() (io.ReadCloser, error) { return gzip.NewReader(bytes.NewReader(file)) })
+	}
+	if bytes.HasPrefix(file, []byte("PK\x03\x04")) {
+		if archive, err := zip.NewReader(bytes.NewReader(file), int64(len(file))); err == nil && slices.ContainsFunc(archive.File, func(part *zip.File) bool { return has(part.Open) }) {
+			return true
+		}
+	}
+	return len(findTokens(file, true)) > 0
 }
 
 // hasKey says if a file is there for a private key.
@@ -933,8 +987,11 @@ func (s *Supplies) note(folder string, cleaned *contents) {
 		cleaned.skill, cleaned.secret = in(folder, cleaned.skill), in(folder, cleaned.secret)
 	}
 	s.miss(cleaned.skill, ofSkill)
-	s.miss(cleaned.secret, "a file with such a name or text can have a password or a key")
+	s.miss(cleaned.secret, canHaveKey)
 }
+
+// canHaveKey is why such a file is missing.
+const canHaveKey = "a file with such a name or text can have a password or a key"
 
 // contents are what clean saw.
 type contents struct {
@@ -964,7 +1021,21 @@ func clean(ctx context.Context, folder, name, skill string) (*contents, error) {
 			return err
 		}
 		isSkill := isOfSkill(filepath.ToSlash(place), name)
-		if entry.Name() == ".git" || place == ".cache" || hasSignInName(entry.Name()) && !entry.IsDir() || isSkill {
+		if compiled.MatchString(entry.Name()) || entry.IsDir() && caches.MatchString(entry.Name()) {
+			if source := strings.TrimSuffix(path, filepath.Ext(path)) + ".py"; !entry.IsDir() {
+				if _, err := os.Lstat(source); err != nil { // Then it was the only one.
+					c.secret = append(c.secret, filepath.ToSlash(place))
+				}
+			}
+			if err := takeOut(path); err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if entry.Name() == ".git" || hasSignInName(entry.Name()) && !entry.IsDir() || isSkill {
 			if isSkill {
 				c.skill = append(c.skill, filepath.ToSlash(place))
 			} else if !entry.IsDir() && entry.Name() != ".git" {
@@ -989,14 +1060,18 @@ func clean(ctx context.Context, folder, name, skill string) (*contents, error) {
 			return err
 		}
 		isAbout := slices.Contains(aboutPackages, entry.Name())
-		if info.Size() > 4<<20 && !isAbout { // Not a text that a person wrote.
+		if info.Size() > mostRead {
 			return nil
 		}
 		text, err := os.ReadFile(path) //nolint:gosec // G304: in the copy.
 		if err != nil {
 			return err
 		}
-		if bytes.IndexByte(text[:min(8000, len(text))], 0) >= 0 { // A program or a picture.
+		if isProgram(text) || packed.MatchString(entry.Name()) {
+			if hasTokenInside(text) {
+				c.secret = append(c.secret, filepath.ToSlash(place))
+				return takeOut(path)
+			}
 			return nil
 		}
 		if hasKey(entry.Name(), text) || tokenFile.MatchString(entry.Name()) && inTokenFile.Match(text) {
@@ -1326,7 +1401,7 @@ func supply(ctx context.Context, from, to string) error {
 }
 
 func linkRegular(from, to string, info fs.FileInfo) error {
-	if os.Link(from, to) == nil {
+	if cloneTree(from, to) == nil || os.Link(from, to) == nil {
 		return nil
 	}
 	return copyRegular(from, to, info) // It is on another disk.

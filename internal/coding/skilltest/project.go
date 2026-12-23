@@ -206,7 +206,7 @@ func copyFile(project, folder, name, without string) (isThere, isCleaned bool, e
 	if err != nil {
 		return false, false, err
 	}
-	if hasSecretName(name) || info.IsDir() { // Git lists a folder for a repository in the repository.
+	if hasSecretName(name) || compiled.MatchString(name) || info.IsDir() { // Git lists a folder for a repository in the repository.
 		return false, false, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
@@ -227,6 +227,9 @@ func copyFile(project, folder, name, without string) (isThere, isCleaned bool, e
 	start, err := io.ReadAll(io.LimitReader(source, 1<<20)) // A key is in a small file or at the top of one.
 	if err != nil {
 		return false, false, err
+	}
+	if isProgram(start) && hasTokenInside(start) {
+		return false, false, nil
 	}
 	isCode := code.MatchString(name)
 	cleaned := withoutTokens(start)

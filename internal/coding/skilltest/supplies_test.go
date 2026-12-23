@@ -1,6 +1,8 @@
 package skilltest
 
 import (
+	"archive/zip"
+	"compress/gzip"
 	"errors"
 	"fmt"
 	"os"
@@ -607,6 +609,58 @@ func TestRealClaude_Supplies(t *testing.T) {
 	assert.False(t, strings.HasSuffix(string(text), "x\n"), "a run changed a module of the person")
 }
 
+// TestClean_compiled has keys in files that are no text.
+func TestClean_compiled(t *testing.T) {
+	folder := t.TempDir()
+	key := "ghp_" + strings.Repeat("aB3", 20)
+	zipped := func(text string) string {
+		var out strings.Builder
+		archive := zip.NewWriter(&out)
+		part, err := archive.Create("settings.py")
+		require.NoError(t, err)
+		_, err = part.Write([]byte(text))
+		require.NoError(t, errors.Join(err, archive.Close()))
+		return out.String()
+	}
+	var gzipped strings.Builder
+	pack := gzip.NewWriter(&gzipped)
+	_, err := pack.Write([]byte("a = '" + key + "'"))
+	require.NoError(t, errors.Join(err, pack.Close()))
+	files := map[string]string{
+		"corp/settings.py": "KEY = '" + key + "'\nCORP_PASSWORD = 'harbor'\n", "corp/__pycache__/old.cpython-313.pyc": "x", "corp/settings.pyc": "x", "corp/only.pyc": "x",
+		"left/.cache/babel/a.json": "x", ".vite/deps/a.js": "x", "left/cache/a.js": "x",
+		"left/tool": "\x00\x01" + key, "left/other": "\x00CHRONONIS" + "AKIA" + "ZETATOUCHINGOTHEsk-commentsPydocstyleOptionsconventionignore\x00_Z17highs_setCallbackP5HighsSt8functionIFviRKNSt7", "left/key.zip": zipped(key), "left/plain.zip": zipped("x"), "left/index.js.map.gz": gzipped.String(),
+	}
+	for name, text := range files {
+		put(t, folder, name, text)
+	}
+	python, err := exec.LookPath("python3")
+	if err == nil {
+		said, err := exec.CommandContext(t.Context(), python, "-m", "compileall", "-q", filepath.Join(folder, "corp/settings.py")).CombinedOutput() //nolint:gosec // G204: made above.
+		require.NoError(t, err, string(said))
+		made, err := filepath.Glob(filepath.Join(folder, "corp/__pycache__/settings.*.pyc"))
+		require.NoError(t, err)
+		require.Len(t, made, 1)
+		text, err := os.ReadFile(made[0])
+		require.NoError(t, err)
+		require.Contains(t, string(text), key)
+	}
+	c, err := clean(t.Context(), folder, "harbor", skillText)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"corp/only.pyc", "left/tool", "left/key.zip", "left/index.js.map.gz"}, c.secret)
+	stay := []string{}
+	require.NoError(t, filepath.WalkDir(folder, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		stay = append(stay, strings.TrimPrefix(path, folder+"/"))
+		text, err := os.ReadFile(path) //nolint:gosec // G304: made above.
+		assert.NotContains(t, string(text), key, path)
+		return err
+	}))
+	assert.ElementsMatch(t, []string{"corp/settings.py", "left/cache/a.js", "left/other", "left/plain.zip"}, stay)
+}
+
 // TestWithoutTokens has the forms of common keys, and words that only look like one.
 func TestWithoutTokens(t *testing.T) {
 	long := strings.Repeat("aB3", 20)
@@ -617,7 +671,7 @@ func TestWithoutTokens(t *testing.T) {
 	} {
 		assert.Equal(t, "a = 'x'", string(withoutTokens([]byte("a = '"+key+"'"))), key)
 	}
-	for _, before := range []string{`\n`, `\t`, "TOKEN%3D", ghp + " "} {
+	for _, before := range []string{`\n`, `\t`, "TOKEN%3D", "TOKEN_", ghp + " "} {
 		assert.Equal(t, strings.Replace(before, ghp, "x", 1)+"x", string(withoutTokens([]byte(before+ghp))))
 	}
 	for _, text := range []string{"sk-admin-dashboard-sidebar-navigation-item", "sk-fading-circle-and-more-names-of-a-class", "task-" + long, "npm_config_registry", "hf_hub_download", "npmAuthToken: ${NPM_TOKEN}", "eyJ"} {

@@ -62,6 +62,8 @@ func newProject(t *testing.T) string {
 	}
 	put(t, project, "sign.go", "package main\n\nconst key = `-----BEGIN PRIVATE KEY-----\n"+strings.Repeat("a", 64)+"\n-----END PRIVATE KEY-----`\n\nconst other = \"AKIA"+"ABCDEFGHIJKLMNOP\"\n")
 	put(t, project, ".yarnrc.yml", "npmAuthToken: a-made-up-token")
+	put(t, project, "tools/__pycache__/x.cpython-313.pyc", "x")
+	put(t, project, "tool", "\x00"+"AKIA"+"ABCDEFGHIJKLMN23")
 	put(t, project, "docs/deploy.txt", "the key is AKIA"+"ABCDEFGHIJKLMNOP")
 	put(t, project, ".claude/commands/ops/harbor.md", "Find a code")
 	put(t, project, "node_modules/a/index.js", "a")
@@ -123,7 +125,7 @@ func TestCopy(t *testing.T) {
 	assert.Equal(t, "package main\n\nconst key = `-----BEGIN PRIVATE KEY-----x-----END PRIVATE KEY-----`\n\nconst other = \"x\"\n", string(text), "code without its keys")
 	assert.Contains(t, copied.LeftOut, "out", "a link out of the project")
 	assert.Contains(t, copied.LeftOut, ".claude/settings.local.json")
-	assert.Subset(t, copied.LeftOut, append(secretFiles, "docs/deploy.txt", ".yarnrc.yml"))
+	assert.Subset(t, copied.LeftOut, append(secretFiles, "docs/deploy.txt", ".yarnrc.yml", "tools/__pycache__/x.cpython-313.pyc", "tool"))
 	assert.Empty(t, gitIn(t, folder, "status", "--porcelain"))
 	assert.Empty(t, gitIn(t, folder, "remote"))
 	assert.Equal(t, "1\n", gitIn(t, folder, "rev-list", "--count", "HEAD"))
