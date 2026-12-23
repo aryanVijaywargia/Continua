@@ -76,8 +76,9 @@ type Run struct {
 	Passed bool
 	// Opened is true when the agent opened the skill. All runs count, also those that did not.
 	Opened bool
-	// Cost is what the run cost, in any unit, or 0 when it is not known.
-	Cost float64
+	// Cost is what the run cost, in any unit and without what depends on the runs before it, or 0 when it is not
+	// known. Whole is all that it cost.
+	Cost, Whole float64
 }
 
 // Task has the runs of one task, in the order in which they ran.

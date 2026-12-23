@@ -146,7 +146,7 @@ func play(ctx context.Context, p *plant, out, who string, atOnce int, do agent) 
 		return false, err
 	}
 	first := played.Word
-	isRight = slices.Contains(p.want, first) && (!p.isDearer || played.Cost != nil && played.Cost.IsClear && played.Cost.Times > 1)
+	isRight = slices.Contains(p.want, first) && (!p.isDearer || played.Cost != nil && played.Cost.Price == verdict.Dearer)
 	if isRight && (first == verdict.Helps || first == verdict.Hurts) {
 		if played, err = round("2", func(test *verdict.Test) (*verdict.Verdict, error) { return verdict.Confirm(test, first, 1) }); err != nil {
 			return false, err
@@ -185,8 +185,9 @@ func report(p *plant, round string, played *skilltest.Played) {
 		len(played.Results), broken, refused, opened, dollars, slices.Sorted(maps.Keys(versions)))
 	fmt.Printf("  passed %.0f%% without, %.0f%% with; gain %.0f to %.0f points; by chance %.4f\n", 100*played.PassedWithout, 100*played.PassedWith,
 		100*played.Low, 100*played.High, min(played.ByChanceHelps, played.ByChanceHurts))
-	if played.Cost != nil {
-		fmt.Printf("  cost with the skill: %.2f times, clear: %v\n", played.Cost.Times, played.Cost.IsClear)
+	if c := played.Cost; c != nil {
+		fmt.Printf("  cost with the skill: %s; %+.1f cents for each run (%+.1f to %+.1f), %+.0f%% of the whole %.1f cents\n",
+			c.Price, 100*c.More, 100*c.Low, 100*c.High, 100*c.Share, 100*c.Without)
 	}
 }
 
@@ -318,8 +319,9 @@ func scripted(_ context.Context, p *plant, spec skilltest.Spec, folder, _ string
 	if err := os.WriteFile(filepath.Join(folder, t.file), []byte(answer), 0o600); err != nil {
 		return nil, err
 	}
+	work := cost * (0.9 + 0.2*random.Float64())
 	return &skilltest.Attempt{
-		End: skilltest.EndDone, Opened: spec.With && p.isOpened, Work: cost * (0.9 + 0.2*random.Float64()),
+		End: skilltest.EndDone, Opened: spec.With && p.isOpened, Work: work, Dollars: 0.05 + work,
 	}, nil
 }
 

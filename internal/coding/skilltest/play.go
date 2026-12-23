@@ -374,7 +374,7 @@ func (g *game) test(number int) *verdict.Test {
 				*lost++
 				continue
 			}
-			side[r.Number-1] = verdict.Run{Passed: r.Passed, Opened: r.Opened, Cost: r.Work}
+			side[r.Number-1] = verdict.Run{Passed: r.Passed, Opened: r.Opened, Cost: r.Work, Whole: r.Dollars}
 		}
 	}
 	return test

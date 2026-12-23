@@ -27,13 +27,14 @@ func TestPlay(t *testing.T) {
 		if spec.With {
 			cost = 1.5
 		}
-		return &Result{Passed: spec.With, Opened: spec.With, Work: cost}, nil
+		return &Result{Passed: spec.With, Opened: spec.With, Work: cost, Dollars: 5 + cost}, nil
 	}
 	got, err := plan().Play(t.Context(), helper)
 	require.NoError(t, err)
 	assert.Equal(t, verdict.Helps, got.Word)
 	assert.Len(t, got.Results, 24, "it stops at the first look")
-	assert.InDelta(t, 1.5, got.Cost.Times, 0.001)
+	assert.InDelta(t, 0.5, got.Cost.More, 0.001)
+	assert.InDelta(t, 6, got.Cost.Without, 0.001, "the whole cost")
 
 	t.Run("both sides and all tasks are mixed", func(t *testing.T) {
 		p := plan()

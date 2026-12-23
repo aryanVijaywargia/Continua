@@ -228,25 +228,71 @@ func TestRule_ErrorRates(t *testing.T) {
 	}
 }
 
-func TestCostOf(t *testing.T) {
-	random := rand.New(rand.NewPCG(3, 3)) //nolint:gosec // G404: made-up runs.
-	costs := func(factor float64) *Test {
-		test := passes(4, times(8, 2), times(8, 2))
-		for i := range test.Tasks {
-			for j := range 4 {
-				test.Tasks[i].Without[j].Cost = float64(i+1) * (1 + 0.2*random.Float64())
-				test.Tasks[i].With[j].Cost = factor * float64(i+1) * (1 + 0.2*random.Float64())
-			}
-		}
-		return test
+// costTest has the costs of runs of eight tasks. Without the skill a run takes one step more in about half of the runs,
+// as with real agents, and the whole cost has the start of the run too.
+func costTest(random *rand.Rand, runs int, more float64) *Test {
+	test := passes(runs, times(8, runs), times(8, runs))
+	run := func(more float64) Run {
+		work := 1.9 + 0.6*float64(random.IntN(2)) + 0.1*random.Float64() + more
+		return Run{Passed: true, Opened: true, Cost: work, Whole: 5 + work}
 	}
-	dear := costs(1.3)
-	more := CostOf(dear)
-	require.NotNil(t, more)
-	assert.InDelta(t, 1.3, more.Times, 0.05)
-	assert.True(t, more.IsClear)
-	assert.Equal(t, more, CostOf(dear))
-	assert.False(t, CostOf(costs(1)).IsClear)
-	dear.Tasks[2].With[1].Cost = 0
-	assert.Nil(t, CostOf(dear), "a run without a price")
+	for i := range test.Tasks {
+		for j := range runs {
+			test.Tasks[i].Without[j], test.Tasks[i].With[j] = run(0), run(more)
+		}
+	}
+	return test
+}
+
+func TestCostOf(t *testing.T) {
+	test := costTest(rand.New(rand.NewPCG(3, 3)), 4, 11) //nolint:gosec // G404: made-up runs.
+	cost := CostOf(test)
+	require.NotNil(t, cost)
+	assert.Equal(t, Dearer, cost.Price)
+	assert.InDelta(t, 11, cost.More, 0.4)
+	assert.InDelta(t, 7.2, cost.Without, 0.2)
+	assert.InDelta(t, cost.More/cost.Without, cost.Share, 1e-9)
+	assert.Less(t, cost.Low, cost.More)
+	assert.Greater(t, cost.High, cost.More)
+	assert.Equal(t, cost, CostOf(test), "the same answer each time")
+
+	for i := range test.Tasks {
+		test.Tasks[i].With, test.Tasks[i].Without = test.Tasks[i].Without, test.Tasks[i].With
+	}
+	assert.Equal(t, Cheaper, CostOf(test).Price)
+
+	test.Tasks[2].With[1].Cost = 0
+	assert.Nil(t, CostOf(test), "a run without a price")
+}
+
+// TestCostOf_Words counts the words for skills whose cost is known.
+func TestCostOf_Words(t *testing.T) {
+	const tests = 60
+	for _, tt := range []struct {
+		name  string
+		runs  int
+		more  float64
+		most  map[Price]int
+		least map[Price]int
+	}{
+		{"no difference", 4, 0, map[Price]int{Dearer: 0, Cheaper: 0}, map[Price]int{SamePrice: 50}},
+		{"one step more now and then", 4, 0.3, map[Price]int{Dearer: 0, Cheaper: 0}, nil},
+		{"just not enough to matter", 2, 0.7, map[Price]int{Dearer: 4, Cheaper: 0}, nil},
+		{"much dearer", 2, 3, nil, map[Price]int{Dearer: tests}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			random := rand.New(rand.NewPCG(7, 7)) //nolint:gosec // G404: made-up runs.
+			got := map[Price]int{}
+			for range tests {
+				got[CostOf(costTest(random, tt.runs, tt.more)).Price]++
+			}
+			t.Log(got)
+			for price, most := range tt.most {
+				assert.LessOrEqual(t, got[price], most, price)
+			}
+			for price, least := range tt.least {
+				assert.GreaterOrEqual(t, got[price], least, price)
+			}
+		})
+	}
 }
