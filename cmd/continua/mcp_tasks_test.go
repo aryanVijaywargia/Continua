@@ -154,6 +154,19 @@ func TestAnApprovalAsATask(t *testing.T) {
 			assert.Equal(t, []string{"one"}, linesOf(s.path))
 			assert.Len(t, s.gates(t), 1)
 		},
+		"cancelled here after another agent polled it": func(t *testing.T, s *approvalScene) {
+			a, task, gate := start(t, s, "one")
+			next := startNextAgent(t, s.url, createRun(t, s.url).Id.String(), wrapArgs(t)...)
+			s.decide(t, &gate, api.GateVerdictApprove, "")
+			assert.Equal(t, "appended one", next.endedTask(task).text(t))
+			a.askTask("tasks/cancel", task)
+			for _, agent := range []*testAgent{a, next} {
+				ended := agent.endedTask(task)
+				assert.Equal(t, "completed", ended.Status, "the write ran: %+v", ended)
+				assert.Equal(t, "appended one", ended.text(t))
+			}
+			assert.Equal(t, []string{"one"}, linesOf(s.path))
+		},
 		"repeated while it waits": func(t *testing.T, s *approvalScene) {
 			a, first, gate := start(t, s, "one")
 			second := a.waitingTask(2, appendArgs(s.path, "one"))

@@ -227,6 +227,31 @@ func TestTwoPollsSendOneCall(t *testing.T) {
 	}
 }
 
+// A handle that comes back with a line break is the same task: its poll does not send the call again.
+// Another text that decodes to the same call is one too.
+func TestAnotherSpellingOfAHandleIsTheSameTask(t *testing.T) {
+	t.Parallel()
+	f := newFakeContinua(t)
+	release := make(chan struct{})
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		<-release
+		answerJSON(w, m, doneResult)
+	}, nil)
+	defer close(release)
+	f.waits(func(_ int, w http.ResponseWriter) { // the same executor gets it again
+		f.says(w, `"action":"execute","effective_args":{"n":1},"gate":{"kind":"approval","status":"consumed","tool":"write"}`)
+	})
+	s := startShim(t, f, server.URL)
+	task := s.task(1)
+	parsed := parseTaskID(task)
+	require.NotNil(t, parsed)
+	later := taskID(parsed.step, uuid.MustParse(parsed.clientCallID), parsed.created.Add(time.Second))
+	for id, handle := range []string{task, task + "\n", task[:20] + "\r\n" + task[20:], later} {
+		assert.Equal(t, "working", s.ask(id+2, methodTasksGet, handle).Result.Status)
+	}
+	assert.Len(t, server.received(methodToolsCall), 1)
+}
+
 // What a poll says for each answer of continua. The texts are those of a call that is held.
 func TestTheStatesOfATask(t *testing.T) {
 	t.Parallel()
@@ -277,6 +302,7 @@ func TestTheStatesOfATask(t *testing.T) {
 				assert.Contains(t, string(polled.Result.Result), `"content"`)
 			}
 			assert.Equal(t, tt.want == "failed", polled.Result.Error != nil)
+			assert.Equal(t, tt.want == "failed", polled.Result.StatusMessage == failedTask)
 			s.end()
 			assert.Empty(t, server.received(methodToolsCall))
 		})
@@ -329,12 +355,78 @@ func TestTheEndsOfAnApprovedTask(t *testing.T) {
 	}
 }
 
+// The MCP server asks for input before it runs the approved call. That is not the result of the call,
+// so the task does not end as a call that ran.
+func TestAnApprovedTaskThatNeedsInput(t *testing.T) {
+	t.Parallel()
+	for _, recorded := range []bool{false, true} {
+		t.Run(fmt.Sprint("recorded ", recorded), func(t *testing.T) {
+			t.Parallel()
+			const asks = `{"resultType":"input_required","inputRequests":{"ok":{"method":"elicitation/create"}}}`
+			f := newFakeContinua(t)
+			server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) { answerJSON(w, m, asks) }, nil)
+			f.waits(func(_ int, w http.ResponseWriter) {
+				if recorded {
+					f.says(w, `"action":"replay","result":`+asks)
+					return
+				}
+				f.execute(w, `{"n":1}`)
+			})
+			s := startShim(t, f, server.URL)
+			polled := s.ask(2, methodTasksGet, s.task(1))
+			assert.Equal(t, "completed", polled.Result.Status)
+			assert.Contains(t, string(polled.Result.Result), `"isError":true`)
+			assert.Contains(t, string(polled.Result.Result), "asks for input")
+		})
+	}
+}
+
+// Another session polled the handle and has the call, when this one gives the task up. The state is that
+// of the call then: the agent does not hear that a write that ran did not run.
+func TestATaskThatAnotherSessionRan(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct{ claim, want string }{
+		"ran":       {recordedDone, "completed"},
+		"runs":      {"", "working"},
+		"in doubt":  {`"action":"deny","reason":"This call may have run."`, "completed"},
+		"withdrawn": {"call_withdrawn", "cancelled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, server := newFakeContinua(t), newDoneServer(t)
+			f.waits(func(_ int, w http.ResponseWriter) {
+				switch tt.claim {
+				case "":
+					apiFailure(w, http.StatusConflict, "call_running")
+				case "call_withdrawn":
+					apiFailure(w, http.StatusConflict, tt.claim)
+				default:
+					f.says(w, tt.claim)
+				}
+			})
+			s := startShim(t, f, server.URL)
+			task := s.task(1)
+			assert.Nil(t, s.ask(2, methodTasksCancel, task).Error)
+			polled := s.ask(3, methodTasksGet, task)
+			assert.Equal(t, tt.want, polled.Result.Status)
+			assert.Equal(t, tt.want == "cancelled", polled.Result.StatusMessage == cancelledTask)
+			assert.Empty(t, server.received(methodToolsCall))
+		})
+	}
+}
+
 // The agent makes the call again while the task waits: it can have lost the handle. The task ends, and
 // the new call goes to continua after that, so it takes the gate over.
 func TestARepeatedCallTakesOverTheTask(t *testing.T) {
 	t.Parallel()
 	f, server := newFakeContinua(t), newDoneServer(t)
-	f.waits(func(_ int, w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) })
+	f.waits(func(n int, w http.ResponseWriter) {
+		if n == 1 {
+			apiFailure(w, http.StatusConflict, "call_withdrawn")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	waits := f.answer
 	f.answer = func(op string, n int, w http.ResponseWriter) bool {
 		if op == "withdraw" {
@@ -357,7 +449,7 @@ func TestARepeatedCallTakesOverTheTask(t *testing.T) {
 	assert.Equal(t, "cancelled", polled.Result.Status)
 	assert.Equal(t, repeatedTask, polled.Result.StatusMessage)
 	assert.Equal(t, "working", s.ask(4, methodTasksGet, second).Result.Status)
-	assert.Len(t, f.sent("claim"), 1)
+	assert.Len(t, f.sent("claim"), 2)
 }
 
 // The agent makes the call again while the approved one runs. It gets the recorded result, and
@@ -403,7 +495,13 @@ func TestATaskIsCancelled(t *testing.T) {
 				<-release
 				answerJSON(w, m, doneResult)
 			}, nil)
-			f.waits(func(_ int, w http.ResponseWriter) { f.execute(w, `{"n":1}`) })
+			f.waits(func(_ int, w http.ResponseWriter) {
+				if len(f.sent("withdraw")) > 0 {
+					apiFailure(w, http.StatusConflict, "call_withdrawn")
+					return
+				}
+				f.execute(w, `{"n":1}`)
+			})
 			s := startShim(t, f, server.URL)
 			task := s.task(1)
 			if sent {
@@ -422,7 +520,6 @@ func TestATaskIsCancelled(t *testing.T) {
 			assert.Equal(t, begin.ClientCallId, withdrawn.ClientCallId)
 			assert.Equal(t, f.run, *withdrawn.RunId)
 			assert.Equal(t, "cancelled", s.ask(4, methodTasksGet, task).Result.Status)
-			assert.Empty(t, f.sent("claim"))
 			assert.Empty(t, server.received(methodToolsCall))
 		})
 	}

@@ -85,12 +85,13 @@ before.
 | Polls after a rejection, or after the request expired | The task is `completed`, with the same error as a call that is held |
 | Cancels (`tasks/cancel`) | The task is `cancelled`, and nothing runs. When the call went to the MCP server already, it goes on, and the task ends with its result |
 | Makes the same call again while the task waits | The new call takes the request over, and the first task is `cancelled` |
-| Never polls | Nothing runs. After 10 minutes without a poll the task is `cancelled`. The request stays, and the next equal call takes it over |
+| Never polls | Nothing runs. After 10 minutes without a poll in the session that made the call, the task is `cancelled`. The request stays, and the next equal call takes it over |
 
 An approval runs nothing by itself: the call goes to the MCP server when the client polls. A client can
 also poll after a restart of Continua, and from another session with the same MCP server and project. When
 Continua or the agent stops while the approved call runs, the write can be in doubt: then no poll runs it
-again.
+again. When the MCP server asks for input before it finishes an approved call, the task ends with an error
+that says so.
 
 Continua does not take part in the experimental tasks of MCP 2025-11-25. Those, and the tasks that an
 MCP server makes itself, pass through unchanged.

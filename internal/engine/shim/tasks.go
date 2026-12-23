@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -66,8 +67,10 @@ const (
 
 // tasks has what the shim knows of tasks. A task that it does not know is in its handle.
 type tasks struct {
-	mu   sync.Mutex
-	open map[string]*task
+	mu sync.Mutex
+	// open has the tasks by the call that they name, and not by the text of the handle: two texts can
+	// name one call, for example one with a line break, and each task sends its call once.
+	open map[taskKey]*task
 	// waiting has the tasks of this session that wait for a decision, by their call.
 	waiting map[callInRun]*task
 	// polls are the requests of the agent that the shim answers, by idKey: the MCP server does not
@@ -85,9 +88,15 @@ type tasks struct {
 
 func newTasks() *tasks {
 	return &tasks{
-		open: map[string]*task{}, waiting: map[callInRun]*task{}, polls: map[string]bool{},
+		open: map[taskKey]*task{}, waiting: map[callInRun]*task{}, polls: map[string]bool{},
 		discovers: map[string]bool{}, foreign: map[string]bool{}, renamed: map[string]string{},
 	}
+}
+
+// taskKey names the call of a task.
+type taskKey struct {
+	step
+	clientCallID string
 }
 
 // task is one call that waits as a task.
@@ -107,11 +116,17 @@ type task struct {
 	mu sync.Mutex
 	// call is the call that goes upstream for the task, once this shim claimed the approval.
 	call *call
-	// over is how the task ended, when continua does not know it.
-	over *taskState
+	// over is how the task ended, when continua does not know it. For a task that this session gave up
+	// (giveUp), recorded is closed at the end of the cancel at continua, and withdrawn is true once
+	// continua took it.
+	over      *taskState
+	recorded  <-chan struct{}
+	withdrawn atomic.Bool
 	// upstream is the task of the MCP server that is the result of the call, or "".
 	upstream string
 }
+
+func (t *task) callKey() taskKey { return taskKey{*t.step, t.clientCallID} }
 
 // taskState is what a poll tells the agent.
 type taskState struct {
@@ -174,7 +189,7 @@ func (s *shim) makeTask(c *call, wait *beginAnswer) bool {
 	}
 	t.id = taskID(t.step, id, t.created)
 	s.tasks.mu.Lock()
-	s.tasks.open[t.id], s.tasks.waiting[callInRun{c.named, c.key}] = t, t
+	s.tasks.open[t.callKey()], s.tasks.waiting[callInRun{c.named, c.key}] = t, t
 	s.tasks.mu.Unlock()
 	t.idle = time.AfterFunc(taskIdle, func() { s.lostTask(t, idleTask) })
 	lost := func(context.Context) error {
@@ -214,6 +229,7 @@ const (
 	cancelledTask    = "The call did not run: the task was cancelled. A decision in Continua is for the next equal call."
 	idleTask         = "The call did not run: nobody asked for the task for 10 minutes. Make the same call again: a decision in Continua is for it."
 	repeatedTask     = "The call did not run: an equal call came later, and took over the decision that this one waited for."
+	failedTask       = "The MCP server answered the call with an error."
 	unknownTask      = "Continua does not know this task."
 )
 
@@ -241,7 +257,7 @@ func (t *task) fields(state *taskState) map[string]any {
 		fields["result"] = state.result
 	}
 	if state.err != nil {
-		fields["error"] = state.err
+		fields["error"], fields["statusMessage"] = state.err, failedTask
 	}
 	return fields
 }
@@ -250,7 +266,7 @@ func (t *task) fields(state *taskState) map[string]any {
 func (ts *tasks) forget(t *task) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	delete(ts.open, t.id)
+	delete(ts.open, t.callKey())
 	ts.waitsNoMore(t)
 }
 
@@ -273,14 +289,16 @@ func (ts *tasks) own(id string) bool {
 
 // get returns the task of a handle, or nil when the text is none.
 func (ts *tasks) get(id string) *task {
+	t := parseTaskID(id)
+	if t == nil {
+		return nil
+	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	t := ts.open[id]
-	if t == nil {
-		if t = parseTaskID(id); t != nil {
-			ts.open[id] = t
-		}
+	if known := ts.open[t.callKey()]; known != nil {
+		return known
 	}
+	ts.open[t.callKey()] = t
 	return t
 }
 
@@ -293,9 +311,41 @@ func (s *shim) giveUp(t *task, over *taskState) (recorded <-chan struct{}) {
 	s.tasks.mu.Lock()
 	s.tasks.waitsNoMore(t)
 	s.tasks.mu.Unlock()
-	return s.endWait(t.origin, t.step, t.gate, func(ctx context.Context) error {
-		return s.client.cancelTask(ctx, t.step, s.executorID, t.clientCallID)
+	t.recorded = s.endWait(t.origin, t.step, t.gate, func(ctx context.Context) error {
+		err := s.client.cancelTask(ctx, t.step, s.executorID, t.clientCallID)
+		if err == nil {
+			t.withdrawn.Store(true)
+		}
+		return err
 	})
+	return t.recorded
+}
+
+// overState returns the state of a task that ended here. Another session can have claimed the call
+// before this one gave it up: then the cancel changed nothing at continua, and the state is that of the
+// call, so the agent does not hear that a write that ran did not run. After the cancel no claim gets the
+// call. The caller holds the mu of the task.
+func (s *shim) overState(t *task) (*taskState, *rpcError) {
+	if t.recorded == nil {
+		return t.over, nil
+	}
+	s.awaitRecord(t.recorded)
+	if !t.withdrawn.Load() {
+		return t.over, nil
+	}
+	answer, err := s.claimTask(t)
+	var answered *apiError
+	switch {
+	case errors.As(err, &answered) && answered.code == "call_running":
+	case err != nil || answer == nil || answer.Action == contract.CallActionExecute || neverRuns(answer):
+		return t.over, nil
+	}
+	return s.decidedTask(t, answer, err)
+}
+
+// neverRuns reports whether the call of the answer was given up or taken over before it ran.
+func neverRuns(answer *beginAnswer) bool {
+	return answer.Action == contract.CallActionDeny && (*answer.Reason == calls.GaveUp || *answer.Reason == calls.TakenOver)
 }
 
 // takeOver ends the task of an equal call that waits for a decision: the agent makes the call again,
@@ -451,7 +501,7 @@ func (s *shim) stateOf(t *task, meta *requestMeta) (*taskState, *rpcError) {
 	t.mu.Lock()
 	if t.over != nil {
 		defer t.mu.Unlock()
-		return t.over, nil
+		return s.overState(t)
 	}
 	if t.call == nil {
 		if t.idle != nil {
@@ -539,7 +589,7 @@ func (s *shim) decidedTask(t *task, answer *beginAnswer, err error) (*taskState,
 func recordedState(answer *beginAnswer) *taskState {
 	var state *taskState
 	switch {
-	case answer.Action == contract.CallActionDeny && (*answer.Reason == calls.GaveUp || *answer.Reason == calls.TakenOver):
+	case neverRuns(answer):
 		state = cancelled("The call did not run. " + *answer.Reason)
 	case answer.Action == contract.CallActionDeny:
 		state = refused(denyReason(answer))
@@ -548,6 +598,8 @@ func recordedState(answer *beginAnswer) *taskState {
 		}
 	case answer.Truncated != nil && *answer.Truncated:
 		state = refused("This call ran. Its result was over 8 MiB, so Continua kept only the start of it. Do not call the tool again for it.")
+	case needsInput(answer.Result):
+		state = refused(asksForInput)
 	default:
 		state = &taskState{status: "completed", updated: time.Now(), result: answer.Result}
 		if answer.Reason != nil {
@@ -638,7 +690,10 @@ func (s *shim) endedTask(t *task, c *call) *taskState {
 	line, source := c.taskAnswer()
 	m := parseMessage(line)
 	state := &taskState{status: "completed", updated: time.Now(), result: m.result}
-	if m.result == nil {
+	switch {
+	case needsInput(m.result):
+		state = refused(asksForInput)
+	case m.result == nil:
 		state.status, state.err = "failed", m.rpcError
 		if m.rpcError == nil {
 			state = refused("The MCP server answered, and the answer is not valid JSON-RPC. The call may have run. " + calls.AskTheUser)
@@ -716,6 +771,20 @@ func (s *shim) awaitRecord(recorded <-chan struct{}) {
 	case <-late.C:
 	case <-s.attached.Done():
 	}
+}
+
+// asksForInput is for a call whose MCP server answered with a question for the user (input_required of
+// 2026-07-28). That is not the end of the call, and a task that is completed with it looks like a call
+// that ran.
+const asksForInput = "The MCP server asks for input before it goes on with this call, and Continua cannot pass that on in a task. " +
+	"So the call did not finish. " + calls.AskTheUser
+
+func needsInput(result json.RawMessage) bool {
+	var kind struct {
+		ResultType string `json:"resultType"`
+	}
+	_ = json.Unmarshal(result, &kind)
+	return kind.ResultType == "input_required"
 }
 
 // resultTask returns the task that an MCP server answered a call with, or "".
