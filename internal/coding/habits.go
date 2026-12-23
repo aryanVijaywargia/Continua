@@ -266,7 +266,7 @@ func (all *rows) addOutputs(sessions map[int64]*Session, groups map[int64]*group
 			text = row.Name + " " + *row.Title
 			key = text
 		case row.Command != nil:
-			key = workOf(g.project.parse(text))
+			key = workOf(shell.Parse(text))
 		}
 		if key == "" {
 			continue
@@ -462,9 +462,9 @@ func byLine(runs []*run) map[string][]*run {
 
 // does is what() of these commands, with more words when all of them had the same ones.
 func (g *group) does(cases []*run) string {
-	name := g.project.parse(cases[0].text).Does()
+	name := shell.Parse(cases[0].text).Does()
 	for _, r := range cases {
-		if r.text == "" || g.project.parse(r.text).Does() != name {
+		if r.text == "" || shell.Parse(r.text).Does() != name {
 			return cases[0].what()
 		}
 	}
