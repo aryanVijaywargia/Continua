@@ -14,6 +14,8 @@ import (
 type session struct {
 	id, parent, directory, title, version, agent string
 
+	// created is when the session began. The messages that a fork has from before are older.
+	created int64
 	// updated is the time of the row itself. OpenCode does not change it with every part.
 	updated int64
 	// isNew is true when the tables of OpenCode 2.x have the newest message.
@@ -26,19 +28,20 @@ type session struct {
 // database is a database of OpenCode.
 type database struct{ *whole.Database }
 
-func open(name string) (*database, error) {
-	db, err := whole.OpenDatabase(name)
-	return &database{db}, err
+func withDatabase(name string, read func(*database) error) error {
+	return whole.ReadDatabase(name, func(db *whole.Database) error { return read(&database{db}) })
 }
 
 // list returns the sessions of a database. Those of before that are old and did not change are as they
 // were.
-func list(name string, before map[string]session) (map[string]session, error) {
-	d, err := open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer d.Close()
+func list(name string, before map[string]session) (found map[string]session, err error) {
+	return found, withDatabase(name, func(d *database) (err error) {
+		found, err = d.list(before)
+		return err
+	})
+}
+
+func (d *database) list(before map[string]session) (map[string]session, error) {
 	found, err := d.all("")
 	if err != nil {
 		return nil, err
@@ -88,7 +91,7 @@ func (d *database) all(id string) (map[string]session, error) {
 
 // sessions reads the rows of a table of sessions, or the one with this id.
 func (d *database) sessions(table, id string) (found []session, err error) {
-	if ok, err := d.Has(table, "id", "parent_id", "directory", "title", "version", "time_updated"); !ok || err != nil {
+	if ok, err := d.Has(table, "id", "parent_id", "directory", "title", "version", "time_created", "time_updated"); !ok || err != nil {
 		return nil, err
 	}
 	agent := "NULL"
@@ -99,11 +102,11 @@ func (d *database) sessions(table, id string) (found []session, err error) {
 	}
 	err = d.Each(func(rows *sql.Rows) error {
 		var s session
-		err := rows.Scan(&s.id, &s.parent, &s.directory, &s.title, &s.version, &s.agent, &s.updated)
+		err := rows.Scan(&s.id, &s.parent, &s.directory, &s.title, &s.version, &s.agent, &s.created, &s.updated)
 		found = append(found, s)
 		return err
 	}, `SELECT id, coalesce(parent_id, ''), coalesce(directory, ''), coalesce(title, ''),
-		coalesce(version, ''), coalesce(`+agent+`, ''), coalesce(time_updated, 0) FROM `+table+` WHERE ?1 = '' OR id = ?1`, id)
+		coalesce(version, ''), coalesce(`+agent+`, ''), coalesce(time_created, 0), coalesce(time_updated, 0) FROM `+table+` WHERE ?1 = '' OR id = ?1`, id)
 	return found, err
 }
 

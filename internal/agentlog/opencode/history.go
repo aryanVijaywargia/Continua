@@ -28,7 +28,7 @@ import (
 
 // readerVersion is the version of what this package finds in a session. A change needs a new one, and
 // then every session is read again.
-const readerVersion = 1
+const readerVersion = 2
 
 // liveFor is how long after its last change a session is looked at whenever the database changed.
 const liveFor = 24 * time.Hour
@@ -235,21 +235,18 @@ func (h *History) Where(file *agentlog.File) (string, error) {
 // Open implements folder.Opener.
 func (h *History) Open(path string) (folder.File, error) {
 	name, id, _ := strings.Cut(path, separator)
-	d, err := open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer d.Close()
-	about, err := d.session(id)
-	if err != nil {
-		return nil, fmt.Errorf("read a session of OpenCode: %w", err)
-	}
-	c := newConverter(&about, serversOf(append(slices.Clone(h.configs), configsIn(about.directory)...)))
-	if about.isNew {
-		err = d.readNew(c)
-	} else {
-		err = d.readOld(c)
-	}
+	var about session
+	var c *converter
+	err := withDatabase(name, func(d *database) (err error) {
+		if about, err = d.session(id); err != nil {
+			return err
+		}
+		c = newConverter(&about, serversOf(append(slices.Clone(h.configs), configsIn(about.directory)...)))
+		if about.isNew {
+			return d.readNew(c)
+		}
+		return d.readOld(c)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("read a session of OpenCode: %w", err)
 	}

@@ -1,6 +1,7 @@
 import type { CodingProblem, CodingProblemKind, CodingSessionDetail } from '../../../api/coding';
 import { formatDuration } from '../../../utils/format';
-import { PROBLEM_NAMES, UNTITLED_SESSION } from '../words';
+import { useTitleOf } from '../queries';
+import { PROBLEM_NAMES } from '../words';
 import { isSameStep, type StepSelection } from './selection';
 
 const PROBLEM_TONES: Record<CodingProblemKind, string> = {
@@ -30,11 +31,12 @@ export function SessionStrip({
   selectedRequestId?: string;
   step?: StepSelection;
 }) {
+  const titleOf = useTitleOf();
   const requests = detail.requests.filter((request) => !request.inherited);
   return (
     <div
       role="group"
-      aria-label={`Requests of ${detail.session.title ?? UNTITLED_SESSION}, as wide as they were long`}
+      aria-label={`Requests of ${titleOf(detail.session)}, as wide as they were long`}
       className="flex h-[60px] gap-[3px] overflow-x-auto"
     >
       {requests.map((request, index) => {

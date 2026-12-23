@@ -3,7 +3,7 @@ import type { CodingOverview } from '../../../api/coding';
 import { Card, CardHead, LoadError, MAIN_ACTION, SECOND_ACTION, TEXT_LINK, Waiting } from '../kit';
 import { findingFor } from '../problemFinding';
 import { fullName, useProjects } from '../projectLook';
-import { useSomeCodingSessions } from '../queries';
+import { useSomeCodingSessions, useTitleOf } from '../queries';
 import { sessionsPath } from '../sessionsSearch';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { useCodingView } from '../view';
@@ -16,7 +16,6 @@ import {
   problemsByCount,
   sessionPath,
   stepPath,
-  UNTITLED_SESSION,
   whenInSentence,
   whenText,
   type ProblemFact,
@@ -46,6 +45,7 @@ export function Problems({ overview: { wrong } }: { overview: CodingOverview }) 
 
 function Group({ count, kind }: { count: number; kind: ProblemFact }) {
   const { advanced, projects, query } = useCodingView();
+  const titleOf = useTitleOf();
   const { data, error, isError, isFetching, refetch } = useSomeCodingSessions({
     ...query,
     fact: kind,
@@ -115,7 +115,7 @@ function Group({ count, kind }: { count: number; kind: ProblemFact }) {
                   to={sessionPath(session.id)}
                   className="font-medium underline-offset-[3px] hover:underline max-md:py-1.5"
                 >
-                  {session.title ?? UNTITLED_SESSION}
+                  {titleOf(session)}
                 </Link>
                 <span className="text-xs text-fg-3">{fullName(session.repository)}</span>
               </li>

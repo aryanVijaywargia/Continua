@@ -4,6 +4,7 @@ import type { CodingSession } from '../../api/coding';
 import { Dot, NUMBER, TD, TH } from './kit';
 import { ProjectName } from './ProjectIcon';
 import { fullName, hintOf } from './projectLook';
+import { useTitleOf } from './queries';
 import {
   AGENT_NAMES,
   costText,
@@ -15,7 +16,6 @@ import {
   PROBLEM_WORDS,
   sessionPath,
   uncheckedText,
-  UNTITLED_SESSION,
   whenText,
   type ProblemFact,
 } from './words';
@@ -74,6 +74,7 @@ export function SessionsTable({
 }
 
 function SessionRow({ session }: { session: CodingSession }) {
+  const titleOf = useTitleOf();
   const navigate = useNavigate();
   const path = sessionPath(session.id);
   const openRow = (event: MouseEvent<HTMLTableRowElement>) => {
@@ -101,7 +102,7 @@ function SessionRow({ session }: { session: CodingSession }) {
           title={session.title}
           className="block truncate font-medium text-fg underline-offset-[3px] group-hover:underline max-md:line-clamp-2 max-md:min-h-[24px] max-md:whitespace-normal"
         >
-          {session.title ?? UNTITLED_SESSION}
+          {titleOf(session)}
         </Link>
         {session.live ? <LiveMark /> : null}
         {session.numbers_checked ? null : (

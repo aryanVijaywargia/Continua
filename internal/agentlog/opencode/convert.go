@@ -186,11 +186,24 @@ func (c *converter) blocks(parts []part) (blocks []block) {
 	return blocks
 }
 
-// copyOf is the same for a message in a session and in the copies that forks have of it: they get
-// another id, and keep the times.
-func copyOf(kind string, at int64, t *times, used *tokens, text string) string {
-	sum := sha256.Sum256([]byte(text)) // Subagents can start in the same millisecond.
-	return fmt.Sprintf("%s %d %d %d %x", kind, cmp.Or(t.Created, at), t.Completed, used.Output, sum[:8])
+// copyOf is the same for a message in a session and in the copies that forks have of it. They get another
+// id, and OpenCode 2.x also gives them another time at which they were complete. calls are the ids of the
+// calls in the message.
+func copyOf(kind string, at int64, t *times, used *tokens, text string, calls ...string) string {
+	sum := sha256.New() // Subagents can start in the same millisecond.
+	for _, part := range append(calls, text) {
+		fmt.Fprintf(sum, "%d %s", len(part), part)
+	}
+	return fmt.Sprintf("%s %d %d %x", kind, cmp.Or(t.Created, at), used.Output, sum.Sum(nil)[:8])
+}
+
+// own returns a time of a message, or 0 for one that the message got when a fork copied it. created is that
+// of the message.
+func (c *converter) own(at, created int64) int64 {
+	if created < c.about.created && at >= c.about.created {
+		return 0
+	}
+	return at
 }
 
 func milli(ms int64) time.Time {
@@ -359,35 +372,46 @@ func (c *converter) answer(m *message, a *answer, blocks []block) {
 	if failed := a.Error.text(); failed != "" {
 		texts = append(texts, failed)
 	}
-	end := cmp.Or(a.Time.Streamed, a.Time.Completed)
+	created := cmp.Or(a.Time.Created, m.at)
+	end := cmp.Or(c.own(a.Time.Streamed, created), c.own(a.Time.Completed, created))
+	var calls []string
 	for i := range blocks { // OpenCode 1.x completes an answer after its calls.
-		if t := blocks[i].State.Time.Start; a.Time.Streamed == 0 && blocks[i].Type == "tool" && t > 0 && (end == 0 || t < end) {
+		if blocks[i].Type != "tool" {
+			continue
+		}
+		calls = append(calls, cmp.Or(blocks[i].CallID, blocks[i].ID))
+		if t := blocks[i].State.Time.Start; a.Time.Streamed == 0 && t > 0 && (end == 0 || t < end) {
 			end = t
 		}
 	}
 	text := strings.Join(texts, "\n\n")
 	c.out.Add(whole.Event{Answer: &whole.Answer{
-		ID: m.id, Copy: copyOf("assistant", m.at, &a.Time, &a.Tokens, text), Model: cmp.Or(a.ModelID, a.Model.ID),
-		Start: milli(cmp.Or(a.Time.Created, m.at)), End: milli(end), Tokens: a.Tokens.counts(),
+		ID: m.id, Copy: copyOf("assistant", m.at, &a.Time, &a.Tokens, text, calls...), Model: cmp.Or(a.ModelID, a.Model.ID),
+		Start: milli(created), End: milli(end), Tokens: a.Tokens.counts(),
 		Text: text,
 	}})
 	for i := range blocks {
 		if blocks[i].Type == "tool" {
-			c.call(m, &blocks[i])
+			c.call(m, &blocks[i], created)
 		}
 	}
 }
 
-func (c *converter) call(m *message, b *block) {
+func (c *converter) call(m *message, b *block, created int64) {
 	t := &b.Time
 	if t.Created == 0 && t.Ran == 0 {
 		t = &b.State.Time
+	}
+	start := cmp.Or(c.own(cmp.Or(t.Ran, t.Start, t.Created), created), created)
+	end := cmp.Or(t.Completed, t.End)
+	if end > 0 {
+		end = cmp.Or(c.own(end, created), start)
 	}
 	state := &b.State
 	tool := cmp.Or(b.Tool, b.Name)
 	call := &whole.Call{
 		ID: cmp.Or(b.CallID, b.ID, m.id), Answer: m.id, Name: c.nameOf(tool), Input: string(state.Input), Title: whole.TitleOf(state.Input),
-		Start: milli(cmp.Or(t.Ran, t.Start, t.Created)), End: milli(cmp.Or(t.Completed, t.End)), Cut: state.Metadata.Truncated,
+		Start: milli(start), End: milli(end), Cut: state.Metadata.Truncated,
 		Subagent: cmp.Or(state.Metadata.SessionID1, state.Metadata.SessionID2),
 	}
 	c.out.Add(whole.Event{Call: call})

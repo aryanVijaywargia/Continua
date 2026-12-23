@@ -116,14 +116,17 @@ func readUsage(name string) (used usage, err error) {
 	if name == "" {
 		return used, nil
 	}
-	db, err := whole.OpenDatabase(name)
+	err = whole.ReadDatabase(name, func(db *whole.Database) (err error) {
+		used, err = usageIn(db)
+		return err
+	})
 	if errors.Is(err, os.ErrNotExist) {
-		return used, nil
+		return usage{}, nil
 	}
-	if err != nil {
-		return used, err
-	}
-	defer db.Close()
+	return used, err
+}
+
+func usageIn(db *whole.Database) (used usage, err error) {
 	for table, columns := range map[string][]string{"steps": {"idx", "step_type"}, "gen_metadata": {"idx", "data"}} {
 		if ok, err := db.Has(table, columns...); !ok || err != nil {
 			return used, err
@@ -161,8 +164,8 @@ const (
 	fieldCacheRead = 5
 )
 
-// countsOf reads a row about an answer. It has no tokens when the row does not have both counts, as after
-// a change of the format.
+// countsOf reads a row about an answer. A count that is not there is 0: the format leaves it out. A row
+// without any has no tokens, as after a change of the format.
 func countsOf(data []byte) (c counts) {
 	about, ok := inner(data, fieldAnswer)
 	if !ok {
@@ -175,12 +178,9 @@ func countsOf(data []byte) (c counts) {
 	if !ok {
 		return c
 	}
-	input, hasInput := number(message, fieldInput)
-	output, hasOutput := number(message, fieldOutput)
-	if !hasInput || !hasOutput {
-		return c
-	}
-	cached, _ := number(message, fieldCacheRead) // It is not there when it is 0.
+	input := number(message, fieldInput)
+	output := number(message, fieldOutput)
+	cached := number(message, fieldCacheRead)
 	c.tokens = agentlog.Tokens{Input: input, CacheRead: cached, Output: output}
 	return c
 }

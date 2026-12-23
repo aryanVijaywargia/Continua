@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
 import type { CodingSession } from '../../../api/coding';
+import { useTitleOf } from '../queries';
 import {
   isProblemFact,
   problemOf,
   PROBLEM_WORDS,
   sessionPath,
   shortAge,
-  UNTITLED_SESSION,
   whenText,
 } from '../words';
 
@@ -25,7 +25,7 @@ export function SessionLink({
   session: CodingSession;
 }) {
   const kind = problemOf(session)?.kind;
-  const title = session.title ?? UNTITLED_SESSION;
+  const title = useTitleOf()(session);
   const problem = kind && isProblemFact(kind) ? PROBLEM_WORDS[kind].short : undefined;
   const end = (
     <>

@@ -28,7 +28,7 @@ import (
 
 // readerVersion is the version of what this package finds in a conversation. A change needs a new one,
 // and then every conversation is read again.
-const readerVersion = 1
+const readerVersion = 2
 
 // apps are the folders of the app, of the command and of the IDE.
 var apps = []string{"antigravity", "antigravity-cli", "antigravity-ide"}
@@ -240,11 +240,10 @@ func (h *History) readLists(look *folder.Look) {
 }
 
 func readList(name string, found map[string]about) error {
-	db, err := whole.OpenDatabase(name)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
+	return whole.ReadDatabase(name, func(db *whole.Database) error { return addListed(db, found) })
+}
+
+func addListed(db *whole.Database, found map[string]about) error {
 	const table = "conversation_summaries"
 	if ok, err := db.Has(table, "conversation_id", "title", "workspace_uris"); !ok || err != nil {
 		return err

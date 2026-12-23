@@ -2961,6 +2961,28 @@ describe('the other pages', () => {
     expect(document.body).not.toHaveTextContent(/quill|tidepool/);
   });
 
+  it('says why an old session has no title', async () => {
+    const api = createSampleApi();
+    const real = api.listSessions.bind(api);
+    vi.spyOn(api, 'listSessions').mockImplementation(async (...args) => {
+      const list = await real(...args);
+      const [first, second, ...rest] = list.sessions;
+      const old = new Date(Date.now() - 91 * 86_400_000).toISOString();
+      return {
+        ...list,
+        sessions: [
+          { ...first, title: undefined, last_activity_at: old },
+          { ...second, title: undefined, last_activity_at: new Date().toISOString() },
+          ...rest,
+        ],
+      };
+    });
+    open(PATHS.sessions, api);
+    const old = await screen.findAllByRole('link', { name: /Title deleted after 90 days/ });
+    expect(old.length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('link', { name: /Untitled session/ }).length).toBeGreaterThan(0);
+  });
+
   it('asks before it deletes older text, and not before it keeps text for longer', async () => {
     const api = createSampleApi();
     const update = vi.spyOn(api, 'updateSettings');

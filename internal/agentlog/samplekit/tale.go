@@ -153,6 +153,18 @@ func tales() []tale {
 type told struct {
 	*tale
 	clock time.Time
+	// forked is when a fork began, and copies is true in the turn that it has from the other session.
+	forked time.Time
+	copies bool
+}
+
+// turn begins the turn with this index.
+func (t *told) turn(i int) {
+	t.copies = t.goesOn != "" && i == 0
+	if t.goesOn != "" && i == 1 {
+		t.clock = t.forked
+	}
+	t.wait(20 * time.Second)
 }
 
 func (t *told) wait(d time.Duration) time.Time {
@@ -183,7 +195,7 @@ func tell(options Options, lacks []action, forks bool, write func(*told) error) 
 			}
 			t.turns[i].answers = answers
 		}
-		if err := write(&told{tale: &t, clock: clock}); err != nil {
+		if err := write(&told{tale: &t, clock: clock, forked: starts[t.name]}); err != nil {
 			return fmt.Errorf("write the sample %s: %w", t.name, err)
 		}
 	}
@@ -197,11 +209,6 @@ func jsonl(records []record) []byte {
 		lines[i] = encode(r)
 	}
 	return bytes.Join(lines, nil)
-}
-
-// changed sets the time of a file, for the agents whose records have none.
-func changed(dir, name string, at time.Time) error {
-	return os.Chtimes(filepath.Join(dir, filepath.FromSlash(name)), at, at)
 }
 
 // makeDatabase makes a SQLite database in dir and calls fill with a function that runs a statement.

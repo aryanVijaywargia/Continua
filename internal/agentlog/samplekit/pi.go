@@ -36,14 +36,12 @@ type piSession struct {
 	first   time.Time
 	entries []record
 	last    any
-	// own is true after what a fork has from the session that it goes on from.
-	own bool
 }
 
 // entry adds a line. A fork starts with the same ones as the session that it goes on from.
 func (s *piSession) entry(kind string, fields record) {
 	name := s.name
-	if s.goesOn != "" && !s.own {
+	if s.copies {
 		name = s.goesOn
 	}
 	id := uuidOf(fmt.Sprintf("pi %s %d %s", name, len(s.entries), isoTime(s.clock)))[:8]
@@ -58,7 +56,10 @@ func (s *piSession) message(role string, fields record) {
 }
 
 func (s *piSession) tell() {
-	s.first = s.clock
+	s.first, s.copies = s.clock, s.goesOn != ""
+	if s.copies {
+		s.first = s.forked
+	}
 	s.entry("model_change", record{"provider": "fake", "modelId": taleModel})
 	s.message("system", record{"content": "", "sections": record{
 		"preamble": "You are a coding assistant.",
@@ -66,13 +67,12 @@ func (s *piSession) tell() {
 			skillFile(".agents") + "</location>\n  </skill>\n</available_skills>\n</skills>",
 		"codemode": "<codemode>\nNamespaces of tools scripts can call:\n- mcp__tracker (2 tools)\n</codemode>",
 	}})
-	for _, turn := range s.turns {
-		s.wait(20 * time.Second)
+	for i, turn := range s.turns {
+		s.turn(i)
 		s.message("user", record{"content": []record{{"type": "text", "text": turn.prompt}}, "timestamp": s.clock.UnixMilli()})
-		for i := range turn.answers {
-			s.answer(&turn.answers[i])
+		for j := range turn.answers {
+			s.answer(&turn.answers[j])
 		}
-		s.own = true
 	}
 	if s.name == "winter" {
 		s.entry("session_info", record{"name": s.title})
@@ -82,7 +82,7 @@ func (s *piSession) tell() {
 func (s *piSession) answer(a *taleAnswer) {
 	start := s.clock
 	s.wait(2 * time.Second)
-	content := []record{{"type": "thinking", "thinking": NeverStored}, {"type": "text", "text": a.text}}
+	content := append(make([]record, 0, 2+len(a.calls)), record{"type": "thinking", "thinking": NeverStored}, record{"type": "text", "text": a.text})
 	ids := make([]string, len(a.calls))
 	for i := range a.calls {
 		name, arguments := piTool(&a.calls[i])

@@ -50,6 +50,9 @@ export function AgentHealth({ health }: { health: CodingAgentHealth }) {
           </dd>
           <dt className="text-fg-3">Versions</dt>
           <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1">
+            {health.versions.length === 0 && health.files_read > 0 ? (
+              <span className="text-fg-2">The files do not say which version wrote them</span>
+            ) : null}
             {health.versions.map((version) => (
               <span key={version.version}>
                 <span className="font-mono text-fg">{version.version}</span>{' '}

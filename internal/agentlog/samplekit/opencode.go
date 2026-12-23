@@ -62,8 +62,12 @@ type openCode struct {
 
 func (s *openCode) tell(parent string) {
 	first := s.clock
+	if s.goesOn != "" {
+		first = s.forked
+	}
 	for i, turn := range s.turns {
-		at := s.wait(20 * time.Second)
+		s.turn(i)
+		at := s.clock
 		asked := s.message("user", at, record{"time": record{"created": at.UnixMilli()}}, turn.prompt)
 		if s.old {
 			s.part(asked, 0, record{"type": "text", "text": turn.prompt}, at)
@@ -126,6 +130,9 @@ func (s *openCode) answer(asked string, a *taleAnswer) {
 		parts = append(parts, s.call(&a.calls[i], openCodeID("call", a.text+string(rune('a'+i)))))
 	}
 	times := record{"created": from.UnixMilli(), "completed": s.clock.UnixMilli()}
+	if s.copies { // OpenCode writes when it made the copy.
+		times["completed"] = s.forked.UnixMilli()
+	}
 	data := record{"time": times, "tokens": record{
 		"input": a.tokens.Input, "output": a.tokens.Output - 5, "reasoning": 5, "cache": record{"read": a.tokens.CacheRead, "write": a.tokens.CacheWrite},
 	}}

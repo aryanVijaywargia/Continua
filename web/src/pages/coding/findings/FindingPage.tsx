@@ -27,7 +27,7 @@ import { ROOMY } from './look';
 import { NotHere } from '../NotHere';
 import { FailedRuns, FailedRunsLegend } from '../parts';
 import { fullName } from '../projectLook';
-import { useCodingFinding } from '../queries';
+import { useCodingFinding, useTitleOf } from '../queries';
 import {
   AGENT_NAMES,
   comparisonText,
@@ -36,7 +36,6 @@ import {
   plural,
   sinceChangeText,
   stepPath,
-  UNTITLED_SESSION,
 } from '../words';
 import { WhatHappens } from './WhatHappens';
 import { WhatToDo } from './WhatToDo';
@@ -177,6 +176,7 @@ function Cases({
   kind: CodingFindingKind;
   total: number;
 }) {
+  const titleOf = useTitleOf();
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? cases : cases.slice(0, CASES_SHOWN);
   return (
@@ -188,7 +188,7 @@ function Cases({
             <Link to={stepPath(entry.step)} className="block rounded-[6px] p-2 hover:bg-hover">
               <span className="flex items-baseline justify-between gap-3">
                 <span className="truncate font-medium">
-                  {entry.session_title ?? UNTITLED_SESSION}
+                  {titleOf({ last_activity_at: entry.at, title: entry.session_title })}
                 </span>
                 <span className="shrink-0 text-xs text-fg-3">
                   {entry.after_change ? 'after the change, ' : ''}

@@ -56,13 +56,16 @@ func inner(message []byte, number uint64) ([]byte, bool) {
 	return texts[len(texts)-1], true
 }
 
-// number returns the integer in a field.
-func number(message []byte, of uint64) (int64, bool) {
+// number returns the integer in a field, or 0 without one: the format leaves out a 0.
+func number(message []byte, of uint64) int64 {
 	_, numbers, ok := field(message, of)
 	if !ok || len(numbers) == 0 {
-		return 0, false
+		return 0
 	}
 	const most = 1 << 40 // No answer has so many tokens: then the field means something else.
 	last := numbers[len(numbers)-1]
-	return int64(last), last < most //nolint:gosec // It is below most when it counts.
+	if last >= most {
+		return 0
+	}
+	return int64(last)
 }

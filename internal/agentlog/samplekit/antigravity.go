@@ -80,14 +80,14 @@ func (c *antigravity) step(source, kind, status string, fields record) {
 }
 
 func (c *antigravity) tell() {
-	for _, turn := range c.turns {
-		c.wait(20 * time.Second)
+	for i, turn := range c.turns {
+		c.turn(i)
 		c.step("USER_EXPLICIT", "USER_INPUT", "DONE", record{
 			"content": "<USER_REQUEST>\n" + turn.prompt + "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: noon.\n</ADDITIONAL_METADATA>",
 		})
 		c.step("SYSTEM", "CONVERSATION_HISTORY", "DONE", record{})
-		for i := range turn.answers {
-			a := &turn.answers[i]
+		for n := range turn.answers {
+			a := &turn.answers[n]
 			c.wait(5 * time.Second)
 			calls := make([]record, len(a.calls))
 			for j := range a.calls {

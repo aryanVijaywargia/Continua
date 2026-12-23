@@ -32,7 +32,7 @@ import { FactLine } from '../parts';
 import { findingFor } from '../problemFinding';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
-import { useCodingFindings, useCodingSession, useDeleteCodingSession } from '../queries';
+import { useCodingFindings, useCodingSession, useDeleteCodingSession, useTitleOf } from '../queries';
 import { TokenBar } from '../sessions/SessionPeek';
 import { LiveMark } from '../SessionsTable';
 import { useCameFrom, useCodingView } from '../view';
@@ -52,8 +52,8 @@ import {
   PROBLEM_WORDS,
   sessionPath,
   stepPath,
-  uncheckedText,
   UNTITLED_SESSION,
+  uncheckedText,
   whenText,
   type ProblemFact,
 } from '../words';
@@ -169,12 +169,13 @@ const PART = 'border-b border-line px-4 py-3.5 last:border-b-0';
 /** What the person asked for, and where. */
 function Head({ session }: { session: CodingSession }) {
   const { agent, branch, live, models, repository } = session;
+  const titleOf = useTitleOf();
   const { tint } = useProjectLook()(repository.id);
   const colorOf = useModelColor();
   return (
     <header className="pb-1 pt-0.5">
       <h1 className="m-0 text-[22px] font-semibold leading-[1.3] tracking-[-0.015em] [overflow-wrap:anywhere]">
-        {session.title ?? UNTITLED_SESSION}
+        {titleOf(session)}
       </h1>
       <p className="m-0 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-2">
         <span className="inline-flex items-center gap-2 font-medium">
