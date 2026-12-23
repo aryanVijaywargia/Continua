@@ -182,7 +182,7 @@ func (db *DB) addParts(ctx context.Context, detail *SessionDetail) error {
 
 func subagentOf(row *codingsqlite.ListSubagentRowsRow, start *codingsqlite.ListSubagentStartsRow, all *sum, session string, tree *subagentTree) Subagent {
 	subagent := Subagent{
-		ID: row.SubagentID, Name: deref(row.SubagentName), Task: deref(row.Task), Model: modelOf(row.Model),
+		ID: row.SubagentID, Name: deref(row.SubagentName), Task: deref(row.Task), Model: row.Model,
 		StartedAt: timeOf(all.first), Length: microseconds(all.last - all.first), Tokens: all.tokens, Steps: all.steps,
 		Facts: all.facts(),
 	}

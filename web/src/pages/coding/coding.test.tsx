@@ -996,6 +996,29 @@ describe('two folders of one project', () => {
     expect(kept()).toEqual([NOW]);
   });
 
+  it('are found by a search in a long list, and the rest shows after a click', async () => {
+    const api = createSampleApi();
+    const { projects, ...list } = await api.listProjects();
+    const many = Array.from({ length: 30 }, (_, index) => ({
+      ...projects[0],
+      repository: { ...projects[0].repository, id: `many-${index}`, name: `shop-${index}` },
+    }));
+    api.listProjects = async () => ({ ...list, projects: many });
+    const { user } = open(PATHS.settings, api);
+    const settings = await card();
+    const names = () => settings.queryAllByRole('heading', { name: /shop-\d/ });
+    const search = await settings.findByRole('textbox', { name: 'Search projects' });
+    expect(names()).toHaveLength(8);
+    await user.click(settings.getByRole('button', { name: 'Show 20 of 22 more projects' }));
+    await user.click(settings.getByRole('button', { name: 'Show 2 more projects' }));
+    expect(names()).toHaveLength(30);
+    await user.type(search, 'shop-29');
+    await waitFor(() => expect(names()).toHaveLength(1));
+    await user.clear(search);
+    await user.type(search, 'boat');
+    expect(await settings.findByText('No project matches “boat”.')).toBeInTheDocument();
+  });
+
   it('say so when the answer is not saved', async () => {
     const api = createSampleApi({ withCopy: true });
     api.answerProject = () => Promise.reject(new Error('The disk is full.'));

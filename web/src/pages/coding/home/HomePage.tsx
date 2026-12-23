@@ -30,7 +30,7 @@ const MAP_WEEKS = 26;
 const GRID =
   'grid gap-3 [&>*]:min-w-0 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)] min-[1800px]:grid-cols-12';
 const WHOLE = 'min-[1181px]:col-span-full';
-const HALF = 'flex flex-col [&>*]:flex-1 min-[1800px]:col-span-6';
+const HALF = 'flex flex-col [&>*]:grow min-[1800px]:col-span-6';
 
 /** What the agents did, how well it went, and what to do next. No part waits for another. */
 export function HomePage() {
@@ -106,7 +106,9 @@ export function HomePage() {
       )}
       <div className={GRID}>
         {isEmpty ? null : (
-          <div className={`${WHOLE} flex flex-col [&>*]:flex-1 min-[1800px]:!col-span-9`}>
+          <div
+            className={`${WHOLE} flex flex-col [&>*]:grow min-[1800px]:-order-1 min-[1800px]:!col-span-9`}
+          >
             {chart.data ? (
               chart.data.slots.length > 0 ? (
                 <MainChart
@@ -132,11 +134,6 @@ export function HomePage() {
             )}
           </div>
         )}
-        <div
-          className={`order-1 flex flex-col [&>*]:flex-1 min-[1800px]:order-none ${isEmpty ? 'min-[1800px]:col-span-12' : 'min-[1800px]:col-span-3'}`}
-        >
-          <DoNext newest={newModels(days.data).at(-1)} />
-        </div>
         {overview && !isEmpty && question === 'wrong' ? (
           <div className={WHOLE}>
             <Problems overview={overview} />
@@ -150,11 +147,18 @@ export function HomePage() {
         <div className={HALF}>
           <Better findings={findings} happenings={happenings} />
         </div>
-        <div className={`order-1 min-[1800px]:order-none ${WHOLE} ${HALF}`}>
+        <div
+          className={`flex flex-col [&>*]:grow min-[1800px]:-order-1 ${
+            isEmpty ? 'min-[1800px]:col-span-12' : 'min-[1800px]:col-span-3'
+          }`}
+        >
+          <DoNext newest={newModels(days.data).at(-1)} />
+        </div>
+        <div className={`${WHOLE} ${HALF}`}>
           <WhenTheyWorked days={days} />
         </div>
         {isEmpty ? null : (
-          <div className={`order-1 min-[1800px]:order-none ${WHOLE}`}>
+          <div className={WHOLE}>
             <NeedLook />
           </div>
         )}

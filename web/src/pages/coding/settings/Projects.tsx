@@ -103,7 +103,7 @@ function ProjectRows({
   ];
   return (
     <div className="border-t border-line first:border-t-0">
-      {projects.length > PROJECTS ? (
+      {projects.length > PROJECTS || search ? (
         <div className="pt-2.5">
           <SearchBox
             label="Search projects"

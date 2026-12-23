@@ -7,9 +7,9 @@ import { whenInSentence, whenText } from './words';
 /** How many colors the charts have. The projects with the most sessions have them. */
 export const SERIES = 6;
 const TINTS = [
-  '#d9578b',
+  '#e07f6f',
   '#4aa3d9',
-  '#8d9a3a',
+  '#8a93a6',
   '#d2693c',
   '#5f9e54',
   '#7a7fe0',
