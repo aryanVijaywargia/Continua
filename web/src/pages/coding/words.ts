@@ -39,6 +39,9 @@ export const LIST = new Intl.ListFormat('en');
 export const AGENT_NOTES: Partial<Record<CodingAgentId, string>> = {
   antigravity:
     'Sessions that Antigravity stored in its older format cannot be read. Without its database, a session has no token counts.',
+  cursor:
+    'Not tried with real sessions of Cursor, so please report what looks wrong. Cursor keeps the prompts, the answers and what the agent did, but no results, no tokens and no times of the steps. If a model shows its thinking, it can be part of an answer.',
+  grok: 'Tried only with sessions of Grok Build that were made for the test. Grok counts tokens for each request and not for each step.',
   pi: 'Tried only with sessions of Pi 1.11 that were made for the test. If a number looks wrong, please report it.',
 };
 
@@ -329,6 +332,31 @@ export const NOT_TYPED = 'Not typed, a program asked for it';
 /** What a page says instead of a 0 that no history tells. */
 export const NOT_KNOWN = 'Not known';
 
+/** The agents whose histories do not say how a step went. */
+export const NO_RESULTS: ReadonlySet<CodingAgentId> = new Set(['cursor']);
+
+/** What a session without a problem says about itself. */
+export function noProblemText({ agent }: CodingSession): string {
+  return NO_RESULTS.has(agent)
+    ? `${AGENT_NAMES[agent]} keeps no results, so Continua cannot see what went wrong.`
+    : 'Continua saw no problem in this session.';
+}
+
+/** How long the agent worked on a request. Cursor keeps no time of its steps, and then it is 0. */
+export function requestLength(ms: number): string {
+  return ms > 0 ? formatDuration(ms) : 'Time not known';
+}
+
+/** How long all agents worked. */
+export function agentTime(ms: number): string {
+  return ms > 0 ? `${longDuration(ms)} of agent time` : 'Agent time not known';
+}
+
+/** How long the agent worked in a session. */
+export function sessionLength(ms: number): string {
+  return ms > 0 ? longDuration(ms) : NOT_KNOWN;
+}
+
 /** All kinds of tokens together. Every answer has some, so 0 means that the history has no counts. */
 export const allTokens = ({ cache_read, cache_write, input, output }: CodingTokens) =>
   input + cache_write + cache_read + output;
@@ -405,7 +433,7 @@ export function shortAge(time: string, now: Date): string {
 
 /** "Opus 5.6" for claude-opus-5-6. Other names stay as the log has them. */
 export function modelName(model: string | undefined): string {
-  if (!model) return 'Model not recorded';
+  if (!model || model === 'unknown') return 'Model not recorded';
   const [, family, major, minor] =
     /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(model) ?? [];
   if (!family) return model;

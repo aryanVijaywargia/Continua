@@ -28,7 +28,7 @@ import (
 
 // readerVersion is the version of what this package finds in a session. A change needs a new one, and
 // then every session is read again.
-const readerVersion = 3
+const readerVersion = 4
 
 // liveFor is how long after its last change a session is looked at whenever the database changed.
 const liveFor = 24 * time.Hour

@@ -9,7 +9,11 @@ import { problemsByCount, sessionPath, stepPath, type ProblemFact } from '../wor
 
 /** The numbers of the period in one sentence, with a way to what shows it. */
 export function InShort({ overview: { done, wrong } }: { overview: CodingOverview }) {
-  const { sessions } = done.total;
+  const { without_results = 0 } = done.total;
+  const sessions = done.total.sessions - without_results;
+  if (sessions === 0 && without_results > 0) {
+    return 'The agent of these sessions keeps no results, so Continua cannot see what went wrong.';
+  }
   const kind = problemsByCount(wrong.kinds)[0]?.kind;
   if (wrong.sessions === 0) {
     return sessions === 1

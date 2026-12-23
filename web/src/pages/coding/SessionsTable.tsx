@@ -9,11 +9,12 @@ import {
   AGENT_NAMES,
   costText,
   factText,
-  longDuration,
   modelName,
   NO_COST,
+  NO_RESULTS,
   problemOf,
   PROBLEM_WORDS,
+  sessionLength,
   sessionPath,
   uncheckedText,
   whenText,
@@ -113,7 +114,8 @@ function SessionRow({ session }: { session: CodingSession }) {
         <div className="mt-0.5 text-xs md:hidden">
           <Outcome session={session} />
           <span className="mb-1 mt-0.5 block text-fg-3">
-            {fullName(session.repository)}, {longDuration(session.length_ms)},{' '}
+            {fullName(session.repository)},{' '}
+            {session.length_ms > 0 ? `${sessionLength(session.length_ms)}, ` : ''}
             {whenText(session.last_activity_at)}
           </span>
         </div>
@@ -129,7 +131,7 @@ function SessionRow({ session }: { session: CodingSession }) {
       <td className={`${TD} ${WIDEST} text-fg-2`}>
         <Models session={session} />
       </td>
-      <td className={`${TD} ${NUMBER} ${WIDE} text-fg-2`}>{longDuration(session.length_ms)}</td>
+      <td className={`${TD} ${NUMBER} ${WIDE} text-fg-2`}>{sessionLength(session.length_ms)}</td>
       <td className={`${TD} ${NUMBER} ${WIDEST} ${cost === NO_COST ? 'text-fg-3' : 'text-fg-2'}`}>
         {cost}
       </td>
@@ -157,7 +159,13 @@ function Models({ session: { agent, models } }: { session: CodingSession }) {
 /** What went wrong in a session, or that nothing was seen. Red is only for a problem. */
 export function Outcome({ session }: { session: CodingSession }) {
   const problem = problemOf(session);
-  if (!problem) return <span className="sr-only">Nothing seen</span>;
+  if (!problem) {
+    return (
+      <span className="sr-only">
+        {NO_RESULTS.has(session.agent) ? 'No results kept' : 'Nothing seen'}
+      </span>
+    );
+  }
   return (
     <span className="flex min-w-0 items-center gap-2" title={factText(problem)}>
       <Dot />

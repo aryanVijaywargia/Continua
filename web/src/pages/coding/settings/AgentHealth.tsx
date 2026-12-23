@@ -12,6 +12,9 @@ const UNKNOWN_LEVELS: Record<CodingAgentHealth['unknown'][number]['level'], stri
   missing_field: 'missing field',
 };
 
+/** More versions than this are folded: an agent with updates each day has dozens. */
+const VERSIONS_SHOWN = 4;
+
 /** How much of the logs of one agent Continua understands. Open when a number can be wrong. */
 export function AgentHealth({ health }: { health: CodingAgentHealth }) {
   const share = health.records === 0 ? 1 : health.known_records / health.records;
@@ -19,6 +22,14 @@ export function AgentHealth({ health }: { health: CodingAgentHealth }) {
   // Rounded down, so 99.96% does not read as all of it.
   const percent = Math.floor(share * 1000) / 10;
   const unchecked = health.versions.filter((version) => !version.checked);
+  const versions = health.versions.map((version) => (
+    <span key={version.version}>
+      <span className="font-mono text-fg">{version.version}</span>{' '}
+      <span className={version.checked ? 'text-fg-2' : 'text-warn'}>
+        {version.checked ? 'checked' : 'not checked yet'}
+      </span>
+    </span>
+  ));
   return (
     <>
       <span aria-hidden="true" className="my-1.5 block h-1.5 overflow-hidden rounded-[2px] bg-bar">
@@ -54,14 +65,17 @@ export function AgentHealth({ health }: { health: CodingAgentHealth }) {
             {health.versions.length === 0 && health.files_read > 0 ? (
               <span className="text-fg-2">The files do not say which version wrote them</span>
             ) : null}
-            {health.versions.map((version) => (
-              <span key={version.version}>
-                <span className="font-mono text-fg">{version.version}</span>{' '}
-                <span className={version.checked ? 'text-fg-2' : 'text-warn'}>
-                  {version.checked ? 'checked' : 'not checked yet'}
-                </span>
-              </span>
-            ))}
+            {versions.length > VERSIONS_SHOWN ? (
+              <details>
+                <summary className="cursor-pointer text-fg-2 hover:text-fg">
+                  {versions.length} versions
+                  {unchecked.length > 0 ? `, ${unchecked.length} not checked yet` : ''}
+                </summary>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">{versions}</div>
+              </details>
+            ) : (
+              versions
+            )}
           </dd>
           {health.unknown.length > 0 ? (
             <>
@@ -82,8 +96,11 @@ export function AgentHealth({ health }: { health: CodingAgentHealth }) {
         </dl>
         {unchecked.length > 0 ? (
           <p className="m-0 mt-2 text-warn">
-            Sessions of version {unchecked.map((version) => version.version).join(', ')} are marked
-            “numbers not checked” in the list. Their numbers can be wrong until Continua knows the
+            Sessions of{' '}
+            {unchecked.length > VERSIONS_SHOWN
+              ? `${unchecked.length} versions`
+              : `version ${unchecked.map((version) => version.version).join(', ')}`}{' '}
+            are marked “numbers not checked” in the list. Their numbers can be wrong until Continua knows the
             new format.
           </p>
         ) : null}

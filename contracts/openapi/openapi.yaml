@@ -12217,6 +12217,11 @@ components:
         with_problems:
           type: integer
           description: How many of the sessions have a problem
+        without_results:
+          type: integer
+          description: |
+            How many of the sessions are of an agent that keeps no results, such as Cursor, so
+            that a problem in them is not known. Absent when there are none.
         active_ms:
           type: integer
           format: int64
@@ -13511,6 +13516,11 @@ components:
         failed:
           type: integer
           description: How many of the calls the history marks as an error
+        without_result:
+          type: integer
+          description: |
+            How many of the calls are of an agent that keeps no results, such as Cursor, so that
+            nobody knows if they failed. Absent when there are none.
         median_duration_ms:
           type: integer
           format: int64

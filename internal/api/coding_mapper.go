@@ -227,7 +227,7 @@ func codingExtension(extension *coding.Extension) CodingExtension {
 func codingTool(tool *coding.ToolUse) CodingTool {
 	mapped := CodingTool{
 		Name: tool.Name, Agents: mapAll(tool.Agents, func(agent *agentlog.Agent) CodingAgentId { return CodingAgentId(*agent) }),
-		Calls: int(tool.Calls), Failed: int(tool.Failed),
+		Calls: int(tool.Calls), Failed: int(tool.Failed), WithoutResult: present(int(tool.WithoutResult)),
 	}
 	if tool.Median != nil {
 		median := tool.Median.Milliseconds()

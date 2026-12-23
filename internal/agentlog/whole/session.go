@@ -102,6 +102,8 @@ type Call struct {
 	// Skill is the skill that the call started. Reads and Changes have the files that it read or changed.
 	Skill          string
 	Reads, Changes []string `json:"-"`
+	// Untold is true when the agent never stores how a call ended. Reading a skill then counts as its use.
+	Untold bool `json:"-"`
 }
 
 // Compaction is a place where the agent made its context smaller.
@@ -301,7 +303,7 @@ func skillIn(file string) string {
 // useSkills says which skill a call started: the first one that reads the file of a skill does. When
 // the agent changes the file later, reading it was work on the skill. first has these calls.
 func useSkills(c *Call, first map[string]*Call) {
-	if c.Mark != agentlog.OK {
+	if c.Mark != agentlog.OK && !c.Untold {
 		return
 	}
 	if c.Skill != "" {

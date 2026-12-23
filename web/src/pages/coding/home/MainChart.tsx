@@ -13,7 +13,7 @@ import { focusPage } from '../focusPage';
 import { Card, CardHead, QUIET_ACTION, Segmented } from '../kit';
 import { sessionsPath } from '../sessionsSearch';
 import { useCodingView } from '../view';
-import { longDuration, NO_COST } from '../words';
+import { agentTime, NO_COST } from '../words';
 import { chartSeries, chartSlots, hasCost, rankedParts, valuesOf } from './chartData';
 import { chartMarks, type Happening } from './history';
 import { moneyText, moneyTick, tokensText } from './amounts';
@@ -126,7 +126,7 @@ function noteOf(activity: CodingActivity, question: Question, overview?: CodingO
   }
   // Without a time before, the card has it.
   if (question === 'done' && overview?.previous) {
-    return `${time}, ${longDuration(overview.done.total.active_ms)} of agent time`;
+    return `${time}, ${agentTime(overview.done.total.active_ms)}`;
   }
   return time;
 }
@@ -151,7 +151,7 @@ function Parts({
   if (parts.length === 0) {
     return (
       <p className="m-0 pt-1 text-fg-3">
-        {question === 'wrong' ? 'No session had a problem in this time.' : 'Nothing to show here.'}
+        {question === 'wrong' ? 'Continua saw no session with a problem in this time.' : 'Nothing to show here.'}
       </p>
     );
   }

@@ -1,7 +1,6 @@
 import type { CodingProblem, CodingProblemKind, CodingSessionDetail } from '../../../api/coding';
-import { formatDuration } from '../../../utils/format';
 import { useTitleOf } from '../queries';
-import { PROBLEM_NAMES } from '../words';
+import { PROBLEM_NAMES, requestLength } from '../words';
 import { isSameStep, type StepSelection } from './selection';
 
 const PROBLEM_TONES: Record<CodingProblemKind, string> = {
@@ -57,8 +56,8 @@ export function SessionStrip({
             <button
               type="button"
               aria-pressed={selected}
-              aria-label={`Request ${request.number}, ${formatDuration(request.length_ms)}`}
-              title={`Request ${request.number}: ${formatDuration(request.length_ms)}`}
+              aria-label={`Request ${request.number}, ${requestLength(request.length_ms)}`}
+              title={`Request ${request.number}: ${requestLength(request.length_ms)}`}
               onClick={() => onRequest(request.number)}
               className={`absolute inset-0 overflow-hidden rounded-[6px] px-2.5 pb-5 pt-1.5 text-left text-xs leading-4 ${
                 selected
@@ -70,7 +69,7 @@ export function SessionStrip({
                 <>
                   <span className="flex gap-2 whitespace-nowrap tabular-nums text-fg-3">
                     <span className="font-medium text-fg-2">{request.number}</span>
-                    {formatDuration(request.length_ms)}
+                    {requestLength(request.length_ms)}
                   </span>
                   <span className="mt-0.5 block truncate">{request.prompt}</span>
                 </>

@@ -15,13 +15,14 @@ import {
   AGENT_NAMES,
   costText,
   dayText,
-  longDuration,
   matchName,
   matchPath,
   modelName,
   NO_COST,
+  NO_RESULTS,
   plural,
   problemOf,
+  sessionLength,
   sessionPath,
   uncheckedText,
   whenText,
@@ -305,7 +306,7 @@ const SessionRow = memo(function SessionRow({
             <span className="mb-1 mt-0.5 block text-xs md:hidden">
               <Outcome session={session} />
               <span className="text-fg-3">
-                {longDuration(ms)}, {when.join(', ')}
+                {sessionLength(ms)}, {when.join(', ')}
               </span>
             </span>
           </span>
@@ -315,14 +316,16 @@ const SessionRow = memo(function SessionRow({
         {problemOf(session) ? (
           <Outcome session={session} />
         ) : (
-          <span className="text-fg-3">Nothing seen</span>
+          <span className="text-fg-3">
+            {NO_RESULTS.has(session.agent) ? 'No results kept' : 'Nothing seen'}
+          </span>
         )}
       </td>
       <td className={`${CELL} ${widest} text-fg-2`}>
         <Models colorOf={colorOf} models={models} agent={AGENT_NAMES[session.agent]} />
       </td>
       <td className={`${CELL} ${NUMBER} ${WIDE} text-fg-2`}>
-        <Amount share={msShare}>{longDuration(ms)}</Amount>
+        <Amount share={msShare}>{sessionLength(ms)}</Amount>
       </td>
       <td className={`${CELL} ${NUMBER} ${widest} ${cost === NO_COST ? 'text-fg-3' : 'text-fg-2'}`}>
         {cost === NO_COST ? (

@@ -92,7 +92,10 @@ function Agents({ status }: { status: CodingStatus }) {
   const takeBack = useTakeBackPermission();
   const allowed = status.projects ?? [];
   const error = consent.error ?? takeBack.error;
-  const found = status.agents.filter((source) => source.found || source.consented);
+  // Those that wait for a permission are first.
+  const found = status.agents
+    .filter((source) => source.found || source.consented)
+    .sort((a, b) => Number(a.consented) - Number(b.consented));
   const read = status.agents.filter((source) => source.consented).map((source) => source.agent);
   return (
     <section aria-label="Agents" className={STACK}>

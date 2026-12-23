@@ -2889,6 +2889,10 @@ type CodingPreviousTotals struct {
 
 	// WithProblems How many of the sessions have a problem
 	WithProblems int `json:"with_problems"`
+
+	// WithoutResults How many of the sessions are of an agent that keeps no results, such as Cursor, so
+	// that a problem in them is not known. Absent when there are none.
+	WithoutResults *int `json:"without_results,omitempty"`
 }
 
 // CodingProblem One step that is worth a look
@@ -3915,6 +3919,10 @@ type CodingTool struct {
 	// MedianDurationMs How long a call took that came to an end. Absent when none did.
 	MedianDurationMs *int64 `json:"median_duration_ms,omitempty"`
 	Name             string `json:"name"`
+
+	// WithoutResult How many of the calls are of an agent that keeps no results, such as Cursor, so that
+	// nobody knows if they failed. Absent when there are none.
+	WithoutResult *int `json:"without_result,omitempty"`
 }
 
 // CodingToolList defines model for CodingToolList.
@@ -3946,6 +3954,10 @@ type CodingTotals struct {
 
 	// WithProblems How many of the sessions have a problem
 	WithProblems int `json:"with_problems"`
+
+	// WithoutResults How many of the sessions are of an agent that keeps no results, such as Cursor, so
+	// that a problem in them is not known. Absent when there are none.
+	WithoutResults *int `json:"without_results,omitempty"`
 }
 
 // CodingUnknown defines model for CodingUnknown.

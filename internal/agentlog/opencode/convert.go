@@ -92,7 +92,8 @@ type answer struct {
 	Time     times    `json:"time"`
 	Model    model    `json:"model"`
 	Finish   string   `json:"finish"`
-	Summary  bool     `json:"summary"`
+	// Summary is true for an answer of 1.x that is a summary. A compaction of 2.x has the text of it here.
+	Summary json.RawMessage `json:"summary"`
 }
 
 type model struct {
@@ -399,7 +400,7 @@ func (c *converter) answer(m *message, a *answer, blocks []block) {
 		c.out.Add(whole.Event{Prompt: c.notTyped})
 	}
 	// OpenCode goes on after a summary by itself, with a text that nobody typed.
-	c.notTyped, c.working = nil, a.Summary || a.Finish != "stop" && a.Error == nil
+	c.notTyped, c.working = nil, string(a.Summary) == "true" || a.Finish != "stop" && a.Error == nil
 	var texts []string
 	for i := range blocks {
 		if b := &blocks[i]; b.Type == "text" && !b.Synthetic && strings.TrimSpace(b.Text) != "" {

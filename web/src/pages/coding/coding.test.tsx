@@ -541,6 +541,10 @@ describe('Home', () => {
     await user.click(await screen.findByRole('link', { name: 'Continua can read Codex too' }));
     expect(router.state.location.pathname).toBe('/agents/settings');
     expect(screen.queryByText(/Gemini CLI too/)).not.toBeInTheDocument();
+    const agents = await screen.findByRole('region', { name: 'Agents' });
+    const names = within(agents).getAllByRole('heading');
+    expect(names[0]).toHaveTextContent('Codex'); // It waits for the permission.
+    expect(names.at(-1)).toHaveTextContent('Claude Code');
   });
 
   it('says that Continua reads only some projects', async () => {

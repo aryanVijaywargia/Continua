@@ -23,6 +23,9 @@ const (
 // Totals is what some sessions add up to. A session has a problem as Session.HasProblem says.
 type Totals struct {
 	Sessions, WithProblems int
+	// WithoutResults is how many of the sessions are of an agent that keeps no results, so that a problem in
+	// them is not known.
+	WithoutResults int
 	// Active is how long the main agents worked.
 	Active time.Duration
 	Tokens agentlog.Tokens
@@ -185,6 +188,9 @@ func totalsOf(activity *coding.Activity) Totals {
 		if s.HasProblem() {
 			total.WithProblems++
 		}
+		if !s.Agent.KeepsResults() {
+			total.WithoutResults++
+		}
 	}
 	for i := range activity.Slots {
 		total.Tokens = total.Tokens.Add(activity.Slots[i].Tokens)
@@ -217,6 +223,9 @@ func (p *parts[K]) of(key K, s *coding.Session) *Part {
 		part.Sessions++
 		if s.HasProblem() {
 			part.WithProblems++
+		}
+		if !s.Agent.KeepsResults() {
+			part.WithoutResults++
 		}
 	}
 	return part
@@ -354,14 +363,20 @@ func weeksOf(filter *coding.Filter, now time.Time) []coding.Filter {
 func (o *Overview) addWeeks(filters []coding.Filter, counts []coding.Count, firstUse map[string]time.Time) {
 	for i, count := range counts {
 		w := Week{From: filters[i].From, To: filters[i].To, Count: count}
-		for model, at := range firstUse {
-			if !at.Before(w.From) && at.Before(w.To) {
-				w.NewModels = append(w.NewModels, ModelUse{model, at})
-			}
-		}
-		sortUses(w.NewModels)
+		w.NewModels = newModels(firstUse, w.From, w.To)
 		o.Weeks = append(o.Weeks, w)
 	}
+}
+
+// newModels returns the models that first answered in a time, the first one first.
+func newModels(firstUse map[string]time.Time, from, to time.Time) (found []ModelUse) {
+	for model, at := range firstUse {
+		if model != agentlog.UnknownModel && !at.Before(from) && at.Before(to) {
+			found = append(found, ModelUse{model, at})
+		}
+	}
+	sortUses(found)
+	return found
 }
 
 // addLimits says what the numbers do not have.
@@ -381,6 +396,7 @@ func (o *Overview) addLimits(limits *coding.Limits, activity *coding.Activity, n
 			o.NotCovered = append(o.NotCovered, fmt.Sprintf(format, args...))
 		}
 	}
+	say(o.Total.WithoutResults > 0, "%s: the agent keeps no results, so a problem in them is not known.", counted(o.Total.WithoutResults, "session"))
 	say(o.WithoutTokens > 0, "%s: the history has no token counts.", counted(o.WithoutTokens, "session"))
 	say(live > 0, "%s: still running, so its numbers can change.", counted(live, "session"))
 	say(limits.HideText, "The text is hidden, so nothing is said about commands and requests.")

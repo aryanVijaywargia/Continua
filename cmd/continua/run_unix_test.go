@@ -188,9 +188,12 @@ func TestRunEndsWithoutContinua(t *testing.T) {
 		case <-a.lines: // closed at the end
 			return true
 		default:
-			return a.cmd.Process.Signal(syscall.SIGINT) != nil
+			for range 200 { // so that some arrive while it exits
+				_ = a.cmd.Process.Signal(syscall.SIGINT)
+			}
+			return false
 		}
-	}, 30*time.Second, 50*time.Millisecond)
+	}, 30*time.Second, time.Millisecond)
 	assert.Equal(t, 6, a.exit())
 	assert.Less(t, time.Since(started), 4*time.Second)
 	assert.Contains(t, a.stderr.String(), "continua run: run "+id+" stays open in Continua: ")

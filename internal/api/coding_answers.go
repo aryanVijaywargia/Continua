@@ -134,7 +134,7 @@ func codingOverview(overview *answers.Overview) CodingOverview {
 		mapped.Previous = &CodingPreviousTotals{
 			From: past.From, To: past.To,
 			Sessions: previous.Sessions, WithProblems: previous.WithProblems, ActiveMs: previous.ActiveMs, Tokens: previous.Tokens,
-			EstimatedCost: previous.EstimatedCost,
+			EstimatedCost: previous.EstimatedCost, WithoutResults: previous.WithoutResults,
 		}
 	}
 	return mapped
@@ -144,6 +144,7 @@ func codingTotals(totals *answers.Totals) CodingTotals {
 	return CodingTotals{
 		Sessions: totals.Sessions, WithProblems: totals.WithProblems, ActiveMs: totals.Active.Milliseconds(),
 		Tokens: codingTokens(totals.Tokens), EstimatedCost: codingCost(totals.Spent.Cost()),
+		WithoutResults: present(totals.WithoutResults),
 	}
 }
 

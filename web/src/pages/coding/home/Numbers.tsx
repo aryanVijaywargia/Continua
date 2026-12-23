@@ -1,7 +1,7 @@
 import type { CodingActivity, CodingOverview } from '../../../api/coding';
 import { NumberCard, NumberCards, PartsBar, TrendLine } from '../charts/NumberCard';
 import { useCodingView, type Period } from '../view';
-import { allTokens, longDuration, NOT_KNOWN } from '../words';
+import { agentTime, allTokens, NOT_KNOWN } from '../words';
 import { moneyText, tokensText } from './amounts';
 import { hasCost, valuesOf } from './chartData';
 import { differenceText, problemShareText } from './compare';
@@ -60,6 +60,10 @@ export function Numbers({
   );
 }
 
+/** Whether no session is of an agent that says how its calls ended. */
+const hasNoResults = ({ sessions, without_results }: CodingOverview['done']['total']) =>
+  sessions > 0 && sessions === without_results;
+
 const cents = (usd: number) => Math.round(usd * 100) / 100;
 
 const TEXTS: Record<Question, (overview: CodingOverview, period: Period) => Text> = {
@@ -67,10 +71,12 @@ const TEXTS: Record<Question, (overview: CodingOverview, period: Period) => Text
     value: total.sessions.toLocaleString('en-US'),
     note:
       (previous && differenceText(total.sessions, previous.sessions, period)) ??
-      `${longDuration(total.active_ms)} of agent time`,
+      agentTime(total.active_ms),
   }),
   wrong: ({ done, previous, wrong }, period) => {
-    const now = { sessions: done.total.sessions, with_problems: wrong.sessions };
+    if (hasNoResults(done.total)) return { value: NOT_KNOWN, note: 'The agent keeps no results' };
+    const { sessions, without_results } = done.total;
+    const now = { sessions, with_problems: wrong.sessions, without_results };
     const { isBetter, text } = problemShareText(now, previous, period);
     return { value: wrong.sessions.toLocaleString('en-US'), note: text, isGood: isBetter };
   },
@@ -100,7 +106,7 @@ const TEXTS: Record<Question, (overview: CodingOverview, period: Period) => Text
 /** The way of a number over the time, or what it is made of. */
 function Picture({
   activity,
-  overview: { spent },
+  overview: { done, spent },
   question,
 }: {
   activity?: CodingActivity;
@@ -114,6 +120,7 @@ function Picture({
     ) : null;
   }
   if (!activity || (question === 'cost' && !hasCost(activity))) return null;
+  if (question === 'wrong' && hasNoResults(done.total)) return null;
   // The hours of today that are still to come are no fall to nothing.
   const now = Date.now();
   const past = activity.slots.filter(({ from }) => Date.parse(from) <= now).length;

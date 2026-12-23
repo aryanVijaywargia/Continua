@@ -374,6 +374,8 @@ func count(n int, what string) string {
 type totals struct {
 	Sessions     int `json:"sessions"`
 	WithProblems int `json:"with_problems"`
+	// WithoutResults counts the sessions of agents that keep no results, whose problems are not known.
+	WithoutResults int `json:"without_results,omitempty"`
 	// Hours adds up how long each agent worked, without the time in which it waited for the user.
 	// Agents that work at the same time all count, so a day can have more than 24.
 	Hours  float64      `json:"agent_hours,omitempty"`
@@ -389,7 +391,7 @@ type tokenCounts struct {
 
 func totalsOf(t *answers.Totals) totals {
 	return totals{
-		Sessions: t.Sessions, WithProblems: t.WithProblems, Hours: float64(int(t.Active.Hours()*10)) / 10,
+		Sessions: t.Sessions, WithProblems: t.WithProblems, WithoutResults: t.WithoutResults, Hours: float64(int(t.Active.Hours()*10)) / 10,
 		Tokens: &tokenCounts{Input: t.Tokens.Input, CacheWrite: t.Tokens.CacheWrite, CacheRead: t.Tokens.CacheRead, Output: t.Tokens.Output},
 	}
 }

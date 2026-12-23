@@ -203,7 +203,8 @@ function Numbers({
   const loads = sum(servers.map((one) => Math.max(one.listed_sessions, one.used_sessions)));
   const needed = sum(servers.map(({ used_sessions }) => used_sessions));
   const calls = sum(servers.map(({ uses }) => uses));
-  const builtInCalls = sum((builtIn ?? []).map((tool) => tool.calls));
+  // Not those of an agent that keeps no results.
+  const builtInCalls = sum((builtIn ?? []).map((tool) => tool.calls - (tool.without_result ?? 0)));
   const builtInFailed = sum((builtIn ?? []).map((tool) => tool.failed));
   return (
     <NumberCards label="Your tools in numbers">
