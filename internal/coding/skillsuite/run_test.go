@@ -228,14 +228,18 @@ func TestPlay_SkillChanges(t *testing.T) {
 			}
 			require.ErrorIs(t, err, ErrChanged)
 			assert.Equal(t, 3, runs, "no run is done in vain")
-			assert.NoDirExists(t, test.project)
 			require.NoError(t, test.Close())
 			require.NoError(t, os.Remove(filepath.Join(place, "more.md")))
+			write(t, place, ".SKILL.md.swp", "an editor has it open")
 			old := test.Folder
 			test.Folder = root
+			runs = 3
 			_, err = test.Prepare(t.Context(), false)
 			require.NoError(t, err)
-			assert.NotEqual(t, old, test.Folder, "a test without its copy can't go on")
+			assert.Equal(t, old, test.Folder)
+			r, err := test.Play(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, []int{64, 65}, []int{r.Runs, runs}, "the one that saw the change is done again")
 		})
 	}
 }
@@ -410,16 +414,63 @@ func TestPrepare_Refuses(t *testing.T) {
 	require.ErrorContains(t, test.Check(t.Context()), "at least one commit")
 }
 
-// TestCheck_Exclude has rules that Git keeps for this computer only.
-func TestCheck_Exclude(t *testing.T) {
+// TestPlay_IgnoredAbove has a project in a folder of a repository, whose rules are above it. What they leave out is no
+// change of a run.
+func TestPlay_IgnoredAbove(t *testing.T) {
+	t.Parallel()
+	test := ready(t, true, func(s *Suite) {
+		for i := range s.Tasks {
+			s.Tasks[i].Checks = append(s.Tasks[i].Checks, Check{Only: []string{"notes/"}})
+		}
+	})
+	repository := test.Suite.Project
+	write(t, repository, ".gitignore", "dist/\n")
+	test.Suite.Project = filepath.Join(repository, "apps", "web")
+	write(t, test.Suite.Project, "README.md", "The web app.\n")
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "-C", repository, "add", "-A").Run())
+	test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+		write(t, job.Lock.Run, "dist/app.js", "made")
+		return writer(ctx, job)
+	}
+	_, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	r, err := test.Play(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, verdict.Helps, r.Verdict.Word)
+}
+
+// TestPlay_NotDone has runs that Claude Code could not do at first. They are no reason to keep an old copy of the project.
+func TestPlay_NotDone(t *testing.T) {
 	t.Parallel()
 	test := ready(t, false, nil)
-	write(t, test.Suite.Project, ".git/info/exclude", "*.log\n")
-	project := filepath.Join(test.Home, "copy")
-	require.NoError(t, test.copyProject(t.Context(), project))
-	is, err := skilltest.Ignored(t.Context(), project, []string{"a.log", "a.md"})
+	root, saw := test.Folder, skilltest.Failed
+	test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+		if saw != "" {
+			return &skilltest.Attempt{Broken: saw}, nil
+		}
+		return writer(ctx, job)
+	}
+	_, err := test.Prepare(t.Context(), false)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"a.log": true}, is)
+	_, err = test.Play(t.Context())
+	require.ErrorIs(t, err, skilltest.ErrPaused)
+	write(t, test.Suite.Project, "README.md", "Another shop.\n")
+	require.NoError(t, test.Close())
+	for _, saw = range []skilltest.Broken{skilltest.NoResult, skilltest.NoResult, ""} { // No sign-in, too little memory, all well.
+		test.Folder = root
+		_, err = test.Prepare(t.Context(), false)
+		require.NoError(t, err)
+		text, err := os.ReadFile(filepath.Join(test.project, "README.md"))
+		require.NoError(t, err)
+		assert.Equal(t, "Another shop.\n", string(text))
+		_, err = test.Play(t.Context())
+		if saw == "" {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, skilltest.ErrPaused)
+		}
+		require.NoError(t, test.Close())
+	}
 }
 
 func TestPlay_Requests(t *testing.T) {

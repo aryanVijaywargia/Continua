@@ -72,11 +72,12 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 			found = append(found, file)
 		}
 	}
-	results, err := skillsuite.Results(filepath.Dir(cfg.Database.Path))
+	tests, err := skillsuite.HoldAll(filepath.Dir(cfg.Database.Path))
 	if err != nil {
 		return err
 	}
-	if len(found) == 0 && len(results) == 0 {
+	defer tests.Release()
+	if len(found) == 0 && !tests.HasLeftovers() {
 		fmt.Fprintf(out, "Nothing to reset: %s does not exist.\n", cfg.Database.Path)
 		return nil
 	}
@@ -96,7 +97,7 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 	}
 
 	if !yes {
-		confirmed, err := confirmReset(in, out, found, len(results) > 0)
+		confirmed, err := confirmReset(in, out, found, tests.HasLeftovers())
 		if err != nil {
 			return err
 		}
@@ -106,11 +107,6 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 		}
 	}
 
-	tests, err := skillsuite.HoldAll(filepath.Dir(cfg.Database.Path))
-	if err != nil {
-		return err
-	}
-	defer tests.Release()
 	for _, file := range found {
 		if err := sqlite.Delete(ctx, file.path); err != nil {
 			if errors.Is(err, sqlite.ErrInUse) {
@@ -123,7 +119,7 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 	if err := tests.Forget(); err != nil {
 		return err
 	}
-	if len(results) > 0 {
+	if tests.HasLeftovers() {
 		fmt.Fprintln(out, "Deleted the results of your skill tests. The tests themselves stay.")
 	}
 	return nil

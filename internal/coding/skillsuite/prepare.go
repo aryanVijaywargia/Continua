@@ -19,24 +19,27 @@ import (
 const markName = "made-by-continua"
 
 // ErrChanged is for a skill that the person changed during its test.
-var ErrChanged = errors.New("the skill was changed during the test, so its runs do not belong together; the next start is a new test")
+var ErrChanged = errors.New("the skill was changed during the test, so new runs would not belong to the old ones; the next start is a new test, or goes on when the skill is as it was before")
 
 // isModel is for the full name of a model. Behind a short one can be another model tomorrow.
 var isModel = regexp.MustCompile(`^claude-[a-z0-9.-]*\d[a-z0-9.-]*$`)
 
 // Check proves the checks of the test on the project as it is now, and that its runs can be locked in. It touches no
-// results, so it can run at any time.
+// results, so it can run during a test.
 func (t *Test) Check(ctx context.Context) error {
-	place := checksIn(t.Runs)
 	if err := t.canStart(ctx); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(place, 0o700); err != nil {
-		return fmt.Errorf("make the folder of the check: %w", err)
-	}
-	defer func() { _ = os.Remove(place) }() // Not when another check is in it.
-	folder, err := os.MkdirTemp(place, "")
+	release, err := skilltest.Hold(filepath.Join(t.Folder, checkLockName))
 	if err != nil {
+		return fmt.Errorf("check the test: %w", err)
+	}
+	defer func() { _ = release() }()
+	folder := checksIn(t.Runs)
+	if err := takeAway(folder); err != nil { // From a check that was killed.
+		return err
+	}
+	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return fmt.Errorf("make the folder of the check: %w", err)
 	}
 	defer func() { _ = takeAway(folder) }()
@@ -97,8 +100,8 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (report *Report, err e
 	return nil, err
 }
 
-// lockName is the file beside a test that one process at a time holds.
-const lockName = "lock"
+// These are the files beside a test that one process at a time holds: for its runs, and for a check.
+const lockName, checkLockName = "lock", "check.lock"
 
 // Close lets other processes use the test. What Prepare made goes away when no run was done after it.
 func (t *Test) Close() error {
@@ -211,6 +214,11 @@ func (t *Test) choose(isAgain bool) (*Report, error) {
 	}
 	place(last)
 	report, why, err := t.end()
+	if report != nil || why != "" { // No run starts from its copy of the project, which a kill can have left.
+		if err := takeAway(t.project); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case err != nil:
 		return nil, err
@@ -222,7 +230,7 @@ func (t *Test) choose(isAgain bool) (*Report, error) {
 		place(last + 1)
 		return nil, nil //nolint:nilnil // As above.
 	}
-	if _, err := os.Stat(t.project); errors.Is(err, fs.ErrNotExist) { // The skill was changed, and changed back.
+	if _, err := os.Stat(t.project); errors.Is(err, fs.ErrNotExist) { // Somebody deleted it.
 		place(last + 1)
 	}
 	return nil, nil //nolint:nilnil // As above.
@@ -247,9 +255,9 @@ func (t *Test) end() (report *Report, why string, err error) {
 	return nil, "", nil
 }
 
-// done counts the results of the test.
+// done counts the runs of the test, without those that Claude Code could not do, such as before a sign-in.
 func (t *Test) done() (n int, err error) {
-	logs, err := filepath.Glob(filepath.Join(t.Folder, "*.jsonl"))
+	logs, err := globIn(t.Folder, "*.jsonl")
 	if err != nil {
 		return 0, err
 	}
@@ -258,9 +266,24 @@ func (t *Test) done() (n int, err error) {
 		if err != nil {
 			return 0, fmt.Errorf("read the results: %w", err)
 		}
-		n += max(0, bytes.Count(data, []byte("\n"))-1) // The first line says which test it is.
+		_, results, _ := bytes.Cut(data, []byte("\n")) // The first line says which test it is.
+		for line := range bytes.Lines(results) {
+			var r skilltest.Result
+			if json.Unmarshal(line, &r) == nil && r.Broken != skilltest.Failed {
+				n++
+			}
+		}
 	}
 	return n, nil
+}
+
+// globIn is filepath.Glob in a folder whose own name can have signs of a pattern.
+func globIn(folder, pattern string) ([]string, error) {
+	names, err := fs.Glob(os.DirFS(folder), pattern)
+	for i, name := range names {
+		names[i] = filepath.Join(folder, filepath.FromSlash(name))
+	}
+	return names, err
 }
 
 // copyProject copies under another name first, so that a stop in the middle leaves no half copy.
@@ -276,13 +299,6 @@ func (t *Test) copyProject(ctx context.Context, to string) error {
 	if !t.Skill.IsPersonal {
 		if _, err := os.Stat(filepath.Join(half, ".claude", "skills", t.Skill.Name, "SKILL.md")); err != nil {
 			return fmt.Errorf("%w: a copy of the project does not have the skill, because its folder is a link to a place outside of the project or to one that Git ignores", ErrSuite)
-		}
-	}
-	// The ignore rules that the person has only on this computer.
-	if rules, err := os.ReadFile(filepath.Join(t.Suite.Project, ".git", "info", "exclude")); err == nil {
-		info := filepath.Join(half, ".git", "info")
-		if err := errors.Join(os.MkdirAll(info, 0o700), os.WriteFile(filepath.Join(info, "exclude"), rules, 0o600)); err != nil {
-			return fmt.Errorf("copy the ignore rules: %w", err)
 		}
 	}
 	if len(copied.LeftOut) > 0 {
@@ -318,10 +334,14 @@ func (t *Test) isSameSkill() error {
 		return nil
 	}
 	folder, err := filepath.EvalSymlinks(filepath.Join(t.Person.Config, "skills", t.Skill.Name))
-	if err != nil || folder != t.Skill.Folder {
-		return ErrChanged
+	if err != nil {
+		return fmt.Errorf("read the skill: %w", err)
 	}
-	if mark, err := markOf(folder); err != nil || mark != t.Skill.Mark {
+	mark, err := markOf(folder)
+	if err != nil {
+		return fmt.Errorf("read the skill: %w", err)
+	}
+	if folder != t.Skill.Folder || mark != t.Skill.Mark {
 		return ErrChanged
 	}
 	return nil

@@ -3,6 +3,7 @@ package skillsuite
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -150,8 +151,6 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 	case errors.Is(err, skilltest.ErrOver):
 		why := strings.TrimPrefix(err.Error(), skilltest.ErrOver.Error()+": ")
 		return nil, errors.Join(err, os.WriteFile(filepath.Join(t.Folder, overName), []byte(why), 0o600), takeAway(t.project))
-	case errors.Is(err, ErrChanged):
-		return nil, errors.Join(err, takeAway(t.project))
 	case err != nil:
 		return nil, err
 	}
@@ -180,7 +179,7 @@ func (t *Test) playAll(ctx context.Context) (*Report, error) {
 			return nil, err
 		}
 	}
-	return r, t.isSameSkill()
+	return r, nil
 }
 
 func (t *Test) write(r *Report) error {
@@ -344,11 +343,7 @@ func (t *Test) one(ctx context.Context, round string, spec skilltest.Spec, job *
 		return nil, err
 	}
 	place := hash(t.Folder, round, fmt.Sprint(spec))
-	folder := filepath.Join(t.Runs, place)
-	// What is there is from a run that was stopped before its result.
-	if err := takeAway(folder); err != nil {
-		return nil, err
-	}
+	folder := filepath.Join(t.Runs, hash(place, rand.Text())) // Nothing that an earlier run left behind can write here.
 	defer func() { _ = takeAway(folder) }()
 	leftOut := ""
 	if !spec.With {
@@ -369,10 +364,14 @@ func (t *Test) one(ctx context.Context, round string, spec skilltest.Spec, job *
 	if err != nil {
 		return nil, err
 	}
+	ctx = context.WithoutCancel(ctx) // This run is done.
+	if err := t.isSameSkill(); err != nil {
+		return nil, err
+	}
 	stays := &kept{Spec: spec, Answer: a.Answer}
 	passed := false
 	if task != nil {
-		o, err := outcomeOf(ctx, t.project, run, before, task.Checks)
+		o, err := outcomeOf(ctx, t.Suite.Project, t.project, run, before, task.Checks)
 		if err != nil {
 			return nil, err
 		}

@@ -112,7 +112,7 @@ func TestGrade(t *testing.T) {
 	project := t.TempDir()
 	write(t, project, "a.txt", "one\ntwo\n")
 	write(t, project, "b.txt", "bee\n")
-	made := answer(map[string]*string{"a.txt": ptr("one\ntwo\nthree\n\n"), "new.txt": ptr("new\n"), "b.txt": nil}, startOf(project))
+	made := answer(map[string]*string{"a.txt": ptr("one\ntwo\nthree\n\n"), "new.txt": ptr("new\n"), "b.txt": nil}, project)
 	for _, tt := range []struct {
 		check Check
 		holds bool
@@ -165,6 +165,8 @@ func TestOutcomeOf(t *testing.T) {
 	require.NoError(t, os.Symlink(filepath.Join(home, "secret"), filepath.Join(run, "door.txt")))
 	require.NoError(t, os.Symlink(home, filepath.Join(run, "house")))
 	require.NoError(t, os.Symlink("deep", filepath.Join(run, "way")))
+	require.NoError(t, os.Symlink("deep", filepath.Join(run, "named")))
+	write(t, run, "deep/.new.txt.swp", "x")
 	require.NoError(t, os.RemoveAll(filepath.Join(project, "linked")))
 	require.NoError(t, os.Symlink(home, filepath.Join(project, "linked"))) // Git answers nothing about what is below it.
 	write(t, run, "linked/a.md", "x")
@@ -178,12 +180,12 @@ func TestOutcomeOf(t *testing.T) {
 	write(t, run, "huge.txt", strings.Repeat("TODO\n", mostFile/4))
 	write(t, run, "closed/a.txt", "x")
 	require.NoError(t, os.Chmod(filepath.Join(run, "closed"), 0))
-	pipe := []string{"huge.txt", "door.txt", "house"}
+	pipe := []string{"huge.txt", "door.txt", "house", "named"}
 	if err := exec.CommandContext(t.Context(), "mkfifo", filepath.Join(run, "pipe")).Run(); err == nil {
 		pipe = append(pipe, "pipe")
 	}
 
-	o, err := outcomeOf(t.Context(), project, run, before, []Check{{File: "dist/out.txt", Has: "made"}})
+	o, err := outcomeOf(t.Context(), project, project, run, before, []Check{{File: "dist/out.txt", Has: "made"}, {File: "named", Lacks: "x"}})
 	require.NoError(t, err)
 	want := map[string]string{"changed.txt": "two", "deep/new.txt": "new", "dist/out.txt": "made", "closed/a.txt": "x",
 		"way": "", "linked/a.md": "x", ":(top) [a]*.md": "x"}
@@ -221,6 +223,12 @@ func TestProve(t *testing.T) {
 		assert.ErrorContains(t, s.Prove(t.Context(), project), "note-1: "+want)
 	}
 
+	write(t, project, "large.bin", strings.Repeat("x", mostFile+10))
+	large := notes(project)
+	large.Tasks[1].Checks = []Check{{File: "large.bin", Gone: true}}
+	large.Tasks[1].Right, large.Tasks[1].Wrong = map[string]*string{"large.bin": nil}, map[string]*string{"a.md": ptr("x")}
+	require.NoError(t, large.Prove(t.Context(), project))
+
 	// What does not count after a run does not count here, but for a file that a check names.
 	s := notes(project)
 	task := &s.Tasks[1]
@@ -245,6 +253,17 @@ func forgetAll(data string) error {
 	}
 	defer tests.Release()
 	return tests.Forget()
+}
+
+// TestHoldAll_OddPlaces has a folder with a sign of a pattern in its name, and no home folder.
+func TestHoldAll_OddPlaces(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "a[b")
+	t.Setenv("HOME", "")
+	require.NoError(t, forgetAll(data))
+	write(t, data, "skill-tests/notes/0123abcd/made-by-continua", "")
+	write(t, data, "skill-tests/notes/test.json", "{}")
+	require.NoError(t, forgetAll(data))
+	assert.NoDirExists(t, filepath.Join(data, "skill-tests/notes/0123abcd"))
 }
 
 func TestForgetAll(t *testing.T) {

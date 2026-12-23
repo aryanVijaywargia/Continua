@@ -104,24 +104,24 @@ func sorted(names map[string]bool) []string {
 // Prove looks if the checks of each task tell a good answer from a bad one. It runs nothing of the project and asks no
 // model. project is the folder that the copies are made from.
 func (s *Suite) Prove(ctx context.Context, project string) error {
-	start, wrong := startOf(project), []string{}
+	wrong := []string{}
 	for i := range s.Tasks {
 		t := &s.Tasks[i]
-		right, err := t.counting(ctx, project, t.Right)
+		right, err := t.counting(ctx, s.Project, project, t.Right)
 		if err != nil {
 			return err
 		}
-		almost, err := t.counting(ctx, project, t.Wrong)
+		almost, err := t.counting(ctx, s.Project, project, t.Wrong)
 		if err != nil {
 			return err
 		}
-		if t.grade(answer(nil, start)) == "" {
+		if t.grade(answer(nil, project)) == "" {
 			wrong = append(wrong, t.Name+": all checks hold before anybody did the task")
 		}
-		if why := t.grade(answer(right, start)); why != "" {
+		if why := t.grade(answer(right, project)); why != "" {
 			wrong = append(wrong, t.Name+": the right answer fails: "+why)
 		}
-		if t.grade(answer(almost, start)) == "" {
+		if t.grade(answer(almost, project)) == "" {
 			wrong = append(wrong, t.Name+": the wrong answer passes, so the checks do not see what is wrong with it")
 		}
 	}
@@ -132,14 +132,14 @@ func (s *Suite) Prove(ctx context.Context, project string) error {
 }
 
 // counting are the files of an answer that count as changes, as after a run.
-func (t *Task) counting(ctx context.Context, project string, files map[string]*string) (map[string]*string, error) {
+func (t *Task) counting(ctx context.Context, real, project string, files map[string]*string) (map[string]*string, error) {
 	made := make([]string, 0, len(files))
 	for name := range files {
 		if _, err := os.Lstat(filepath.Join(project, filepath.FromSlash(name))); errors.Is(err, fs.ErrNotExist) {
 			made = append(made, name)
 		}
 	}
-	out, err := leftOut(ctx, project, made, t.Checks)
+	out, err := leftOut(ctx, real, made, t.Checks)
 	if err != nil {
 		return nil, err
 	}

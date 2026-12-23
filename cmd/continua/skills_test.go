@@ -78,7 +78,7 @@ func TestSkills(t *testing.T) {
 	assert.Contains(t, out, "24 to 96 runs")
 	left, err := os.ReadDir(filepath.Join(data, "skill-tests", "notes"))
 	require.NoError(t, err)
-	assert.Len(t, left, 1, "a check leaves nothing")
+	assert.Len(t, left, 2, "the test and a lock file")
 
 	out, err = run("test", "notes")
 	require.ErrorContains(t, err, "not a terminal")
@@ -86,7 +86,7 @@ func TestSkills(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(home, "started"), "no run without a yes")
 	left, err = os.ReadDir(filepath.Join(data, "skill-tests", "notes"))
 	require.NoError(t, err)
-	assert.Len(t, left, 2, "the test and its lock file")
+	assert.Len(t, left, 3, "the test and two lock files")
 	left, err = os.ReadDir(filepath.Join(home, ".cache"))
 	if !errors.Is(err, fs.ErrNotExist) {
 		require.NoError(t, err)

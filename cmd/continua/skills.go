@@ -64,11 +64,15 @@ func skillsCheckCmd() *cobra.Command {
 		Short: "Prove that the checks of a test work, without a model",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, stop := skillSignals(cmd)
+			defer stop()
 			t, err := skillTest(cmd, args[0], skillModel)
 			if err != nil {
 				return err
 			}
-			if err := t.Check(cmd.Context()); err != nil {
+			if err := t.Check(ctx); ctx.Err() != nil {
+				return errors.New("stopped")
+			} else if err != nil {
 				return err
 			}
 			fewest, most := t.Suite.Runs()
@@ -99,7 +103,7 @@ by Ctrl-C or at the limit, goes on with the same command. After a finished one, 
 new test. So far, only macOS was tried with a real model.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+			ctx, stop := skillSignals(cmd)
 			defer stop()
 			t, err := skillTest(cmd, args[0], model)
 			if err != nil {
@@ -116,6 +120,11 @@ new test. So far, only macOS was tried with a real model.`,
 	return cmd
 }
 
+// skillSignals ends the work when the person stops it, so that no copy of the project stays.
+func skillSignals(cmd *cobra.Command) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+}
+
 func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, name string, yes, again bool) (err error) {
 	defer func() { err = errors.Join(err, t.Close()) }()
 	command := "continua skills test " + name
@@ -126,7 +135,7 @@ func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, n
 	last, err := t.Prepare(ctx, again)
 	if err != nil {
 		if ctx.Err() != nil {
-			return errors.New("stopped before the first run")
+			return errors.New("stopped; runs from an earlier start are kept")
 		}
 		if errors.Is(err, skilltest.ErrOver) {
 			return fmt.Errorf("%w\nTo start a new one: %s --again", err, command)

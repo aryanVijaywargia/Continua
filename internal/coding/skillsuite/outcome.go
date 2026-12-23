@@ -31,16 +31,17 @@ type outcome struct {
 }
 
 // answer is an outcome that nobody has to run for.
-func answer(files map[string]*string, start func(string) (string, bool)) *outcome {
-	o := &outcome{changed: map[string]string{}, gone: map[string]bool{}, start: start, had: func(name string) bool {
-		_, wasThere := start(name)
-		return wasThere
-	}}
+func answer(files map[string]*string, project string) *outcome {
+	start, had := startOf(project), func(name string) bool {
+		info, err := os.Lstat(filepath.Join(project, filepath.FromSlash(name)))
+		return err == nil && !info.IsDir()
+	}
+	o := &outcome{changed: map[string]string{}, gone: map[string]bool{}, start: start, had: had}
 	for name, text := range files {
 		before, wasThere := start(name)
 		switch {
 		case text == nil:
-			o.gone[name] = wasThere
+			o.gone[name] = had(name)
 		case !wasThere || before != *text:
 			o.changed[name] = *text
 		}
@@ -268,12 +269,15 @@ func takeAway(folder string) error {
 	return os.RemoveAll(folder)
 }
 
-// leftovers are what programs leave behind, also in a project that does not ignore them.
-var leftovers = regexp.MustCompile(`(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules|\.venv|\.DS_Store)(/|$)`)
+// leftovers are what programs leave behind, also in a project that does not ignore them. The last ones are of editors, for
+// a file that is open.
+var leftovers = regexp.MustCompile(`(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules|\.venv|\.DS_Store)(/|$)` +
+	`|(^|/)(\.[^/]*\.sw[a-z]|\.#[^/]*|#[^/]*#|[^/]*~|4913)$`)
 
 // outcomeOf compares a copy after its run with the project that it came from. before has the files that the copy had.
-// New files that the project ignores do not count, but for those that a check names.
-func outcomeOf(ctx context.Context, project, folder string, before map[string]bool, checks []Check) (*outcome, error) {
+// New files that the project ignores do not count, but for those that a check names. real is the project itself, because
+// its rules can also be in a folder above it or in the settings of its repository.
+func outcomeOf(ctx context.Context, real, project, folder string, before map[string]bool, checks []Check) (*outcome, error) {
 	loosen(folder)
 	after, err := filesOf(folder)
 	if err != nil {
@@ -299,7 +303,7 @@ func outcomeOf(ctx context.Context, project, folder string, before map[string]bo
 			made = append(made, name)
 		}
 	}
-	out, err := leftOut(ctx, project, made, checks)
+	out, err := leftOut(ctx, real, made, checks)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +321,8 @@ func outcomeOf(ctx context.Context, project, folder string, before map[string]bo
 		}
 		text, err := readIn(is, name)
 		o.changed[name] = text
-		if err != nil && !isFolder(is, name) {
+		isNamed := slices.ContainsFunc(checks, func(c Check) bool { return c.File == name })
+		if err != nil && (isNamed || !isFolder(is, name)) {
 			o.unread[name] = true
 		}
 	}

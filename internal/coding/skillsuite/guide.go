@@ -24,7 +24,7 @@ func Guide(data string) string {
 
 // Results are the folders with what all tests came to. data is the folder of Continua.
 func Results(data string) (folders []string, err error) {
-	marks, err := filepath.Glob(filepath.Join(data, FolderName, "*", "*", markName))
+	marks, err := globIn(filepath.Join(data, FolderName), "*/*/"+markName)
 	for _, mark := range marks {
 		folders = append(folders, filepath.Dir(mark))
 	}
@@ -47,16 +47,13 @@ func HoldAll(data string) (all *AllTests, err error) {
 	if err != nil {
 		return nil, err
 	}
-	files, err := filepath.Glob(filepath.Join(data, FolderName, "*", FileName))
+	files, err := globIn(filepath.Join(data, FolderName), "*/"+FileName)
 	if err != nil {
 		return nil, err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
-	if home, err = filepath.EvalSymlinks(home); err != nil {
-		return nil, err
+	home, homeErr := os.UserHomeDir()
+	if homeErr == nil {
+		home, homeErr = filepath.EvalSymlinks(home)
 	}
 	all = &AllTests{leftovers: results}
 	tests := map[string]bool{}
@@ -64,17 +61,29 @@ func HoldAll(data string) (all *AllTests, err error) {
 		tests[filepath.Dir(name)] = true
 	}
 	for _, test := range sorted(tests) {
-		release, err := skilltest.Hold(filepath.Join(test, lockName))
-		if err != nil {
-			all.Release()
-			return nil, fmt.Errorf("the skill test %s: %w", filepath.Base(test), err)
+		for _, name := range []string{lockName, checkLockName} {
+			release, err := skilltest.Hold(filepath.Join(test, name))
+			if err != nil {
+				all.Release()
+				return nil, fmt.Errorf("the skill test %s: %w", filepath.Base(test), err)
+			}
+			all.release = append(all.release, release)
 		}
-		all.release = append(all.release, release)
+		if homeErr != nil { // Without a home folder no test ran, so there are no copies.
+			continue
+		}
 		runs := RunsIn(home, test)
-		all.leftovers = append(all.leftovers, runs, checksIn(runs))
+		for _, folder := range []string{runs, checksIn(runs)} {
+			if _, err := os.Lstat(folder); err == nil {
+				all.leftovers = append(all.leftovers, folder)
+			}
+		}
 	}
 	return all, nil
 }
+
+// HasLeftovers says if Forget has something to delete.
+func (a *AllTests) HasLeftovers() bool { return len(a.leftovers) > 0 }
 
 // Forget deletes the results of all tests and what killed ones left. The tests themselves stay, because the person or
 // their agent wrote them.

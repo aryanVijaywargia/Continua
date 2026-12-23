@@ -2,6 +2,7 @@ package skilltest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -128,7 +129,7 @@ func Hold(name string) (release func() error, err error) {
 		return nil, fmt.Errorf("open the lock file: %w", err)
 	}
 	if err := lockFile(file); err != nil {
-		return nil, errors.Join(ErrBusy, file.Close())
+		return nil, errors.Join(fmt.Errorf("lock %s: %w", name, err), file.Close())
 	}
 	return file.Close, nil
 }
@@ -174,7 +175,7 @@ func (g *game) open() (err error) {
 		}
 	}()
 	if err := lockFile(g.log); err != nil {
-		return fmt.Errorf("%w: %s", ErrBusy, g.plan.Log)
+		return fmt.Errorf("lock %s: %w", g.plan.Log, err)
 	}
 	data, err := io.ReadAll(g.log)
 	if err != nil {
@@ -303,14 +304,14 @@ func (g *game) run(ctx context.Context, spec Spec) error {
 		switch r.Broken {
 		case NotLocked, SawSecret:
 			return errors.Join(isOpenLock(r), g.add(r))
-		case Failed:
-			// The next runs would most likely fail in the same way.
+		case Failed, NoResult:
+			// The next runs would most likely fail in the same way, such as without a sign-in or enough memory.
 			if err := g.add(r); err != nil {
 				return err
 			}
 			failed++
 			if g.noteFailed(true) >= mostFailed || failed >= mostFailed {
-				return fmt.Errorf("%w: Claude Code can't go on: %s", ErrPaused, r.Why)
+				return fmt.Errorf("%w: Claude Code can't go on: %s", ErrPaused, cmp.Or(r.Why, "it stopped in the middle of its runs"))
 			}
 			continue
 		}
@@ -332,7 +333,7 @@ func (g *game) broke(spec Spec) error {
 	defer g.lock.Unlock()
 	why := ""
 	for i := range g.results {
-		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken != Failed {
+		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken != Failed && r.Broken != NoResult {
 			why = strings.TrimSpace(string(r.Broken) + " " + r.Why)
 		}
 	}
@@ -363,11 +364,12 @@ func (g *game) add(r *Result) error {
 	return nil
 }
 
+// tries are those of a run that count. One that Claude Code could not do does not, so a test can always go on after it.
 func (g *game) tries(spec Spec) (n int) {
 	g.lock.Lock()
 	defer g.lock.Unlock()
 	for i := range g.results {
-		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken != Failed {
+		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken != Failed && r.Broken != NoResult {
 			n++
 		}
 	}

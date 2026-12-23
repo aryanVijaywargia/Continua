@@ -32,7 +32,11 @@ func stopRest(cmd *exec.Cmd) {
 	}
 }
 
-// lockFile takes a file for this process alone, or says that another one has it.
+// lockFile takes a file for this process alone. When another one has it, the error is ErrBusy.
 func lockFile(file *os.File) error {
-	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) //nolint:gosec // G115: a small number.
+	err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) //nolint:gosec // G115: a small number.
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return ErrBusy
+	}
+	return err
 }
