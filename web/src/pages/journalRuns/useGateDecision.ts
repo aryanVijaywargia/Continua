@@ -39,7 +39,7 @@ export function useGateDecision(gate: Gate, onDecided?: () => void) {
     },
     onSettled: () =>
       Promise.all(
-        [['journal-run'], JOURNAL_GATES_KEY].map((queryKey) =>
+        [['journal-run'], ['journal-run-undo'], JOURNAL_GATES_KEY].map((queryKey) =>
           queryClient.invalidateQueries({ queryKey })
         )
       ),

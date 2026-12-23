@@ -84,6 +84,7 @@ async function answer(input: RequestInput, init?: RequestInit): Promise<Response
       steps: [
         { run_id: SOURCE_ID, seq: 2, server: 'github', tool: 'merge', status: 'completed',
           input: { value: { repo: 'acme/app', pr: 6 }, size_bytes: 27 } },
+        { run_id: SOURCE_ID, seq: 5, kind: 'undo', server: 'github', tool: 'merge_a', status: 'in_doubt' },
       ],
     });
   }
@@ -317,6 +318,18 @@ describe('ApprovalsPage', () => {
       'Reject',
       'Other choices…',
     ]);
+  });
+
+  it('says in the dialog what a decision does to an undo that may have run', async () => {
+    serve(gate('a', { kind: 'in_doubt', run_id: SOURCE_ID, seq: 5, origin_run_id: SOURCE_ID }));
+    renderPage();
+    const card = await findCard('a');
+    await user.click(card.getByRole('button', { name: /^Other choices/ }));
+
+    const dialog = within(await screen.findByRole('dialog', { name: 'Undo in doubt: github/merge_a' }));
+    await user.click(dialog.getByRole('radio', { name: /^It did not run: run it again/ }));
+    await user.click(dialog.getByRole('button', { name: 'Decide' }));
+    await waitFor(() => expect(decisions[0].request).toMatchObject({ verdict: 'approve' }));
   });
 
   it('keeps the open dialog and says what happened when the gate is decided meanwhile', async () => {

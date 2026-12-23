@@ -24,9 +24,6 @@ import (
 // undo and payloads. Runs, calls and payloads are in journal_calls.go, gates in
 // journal_gates.go, the policy in journal_policy.go, the undo in journal_undo.go.
 
-// errNotImplemented is the code of the 501 that a request answers whose option is not built yet.
-const errNotImplemented = "not_implemented"
-
 // maxPIDChain bounds how many processes one registration looks up.
 const maxPIDChain = 64
 
@@ -203,6 +200,8 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, undo.ErrRunning):
 		writeError(w, http.StatusConflict, "undo_running", err.Error())
+	case errors.Is(err, undo.ErrNotEnded):
+		writeError(w, http.StatusConflict, "undo_not_ended", err.Error())
 	case errors.Is(err, undo.ErrConflict):
 		writeError(w, http.StatusConflict, "undo_item_conflict", err.Error())
 	case errors.Is(err, calls.ErrNotReplay):

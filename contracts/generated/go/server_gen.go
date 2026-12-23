@@ -2340,7 +2340,7 @@ type ForkRunRequest struct {
 	// source run has now: a source that still runs does not add to the set.
 	ThroughSeq *int64 `json:"through_seq,omitempty"`
 
-	// UndoAfter Undo the source run's steps after `through_seq` before the fork starts
+	// UndoAfter Make the fork only when the undo of the source's writes after `through_seq` has ended
 	UndoAfter *bool `json:"undo_after,omitempty"`
 }
 
@@ -4375,6 +4375,10 @@ type UndoPlanItem struct {
 	// Server The server of the original step
 	Server *string `json:"server,omitempty"`
 
+	// Settled True when the step does not hold up a fork with `undo_after` (forkRun): it is undone,
+	// the user skipped it, now or in an earlier undo, or nothing can undo it.
+	Settled *bool `json:"settled,omitempty"`
+
 	// State `planned`: only in a dry run. `queued`: it waits for its turn or for an executor.
 	// `manual`: the user must do it by hand and tick it. `cannot_undo`: no compensator, or the
 	// tool is irreversible. `in_doubt`: nobody knows whether the step, or its compensation,
@@ -4523,9 +4527,6 @@ type JournalUnavailable = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
-
-// NotImplemented defines model for NotImplemented.
-type NotImplemented = Error
 
 // PayloadTooLarge defines model for PayloadTooLarge.
 type PayloadTooLarge = Error

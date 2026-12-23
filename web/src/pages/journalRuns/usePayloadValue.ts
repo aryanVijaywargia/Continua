@@ -6,6 +6,7 @@ import {
   type Gate,
   type PayloadRef,
   type RunStep,
+  type UndoPlanItem,
 } from '../../api/client';
 
 /**
@@ -38,6 +39,12 @@ export function useGateEdits(gate: Gate) {
     ['journal-gate-edits', gate.id],
     async () => (await fetchGate(gate.id)).decision?.edited_args
   );
+}
+
+/** The arguments of the call that undoes the item's step. The plan has a large value by its hash. */
+export function useUndoArgs(item: UndoPlanItem) {
+  const args = item.undo_spec?.args;
+  return usePayloadValue(args, ['journal-undo-args', item.seq], () => Promise.resolve(args));
 }
 
 /** The value of ref: its inline one, or the one that its hash names, or the one of load. */

@@ -15,9 +15,11 @@ import { ArgumentDiffTable } from './ArgumentDiffTable';
 import {
   GATE_CHOICES,
   GATE_KIND_LABELS,
+  UNDO_GATE_CHOICES,
   gateDescription,
   gateOutcome,
   gateToolName,
+  isUndoGate,
 } from './gateChoices';
 import { parseJson } from './jsonText';
 import { runStepName } from './journalRunsView';
@@ -32,7 +34,10 @@ import { useGateInput } from './usePayloadValue';
  * one: the dialog says what happened to it.
  */
 export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void }) {
-  const choices = GATE_CHOICES[gate.kind];
+  // Only a call in doubt can be the undo of a step, and only its run tells.
+  const run = useJournalRun(gate.kind === 'in_doubt' ? gate.run_id : undefined);
+  const forUndo = isUndoGate(run.data, gate);
+  const choices = forUndo ? UNDO_GATE_CHOICES : GATE_CHOICES[gate.kind];
   const candidates = gate.candidates ?? [];
   const [verdict, setVerdict] = useState<GateVerdict>(
     // use_recorded needs a candidate: without one the first choice is the next.
@@ -95,7 +100,7 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
 
   return (
     <ActionDialog
-      title={`${GATE_KIND_LABELS[gate.kind]}: ${gateToolName(gate)}`}
+      title={`${forUndo ? 'Undo in doubt' : GATE_KIND_LABELS[gate.kind]}: ${gateToolName(gate)}`}
       onClose={onClose}
       onSubmit={submit}
       footer={
@@ -174,7 +179,7 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
       {verdict === 'supply_result' ? (
         <JsonField
           error={fieldError}
-          label="Result for the agent (JSON)"
+          label={forUndo ? 'Result of the undo (JSON)' : 'Result for the agent (JSON)'}
           value={resultText}
           onChange={setResultText}
         />
@@ -200,7 +205,7 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
           value={comment}
           onChange={(event) => setComment(event.target.value)}
         />
-        {verdict === 'reject' ? (
+        {verdict === 'reject' && !forUndo ? (
           <p className="m-0 text-xs text-fg-2">The agent gets the comment in its tool error.</p>
         ) : null}
       </div>
@@ -208,7 +213,7 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
       {closed ? (
         <p role="alert" className="m-0 text-err">
           {refusedBy ? 'Your decision was not stored. ' : ''}This gate takes no decision any more.{' '}
-          {gateOutcome(closed)}
+          {gateOutcome(closed, choices)}
         </p>
       ) : mutation.error ? (
         <p role="alert" className="m-0 text-err">

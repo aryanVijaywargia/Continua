@@ -30,7 +30,10 @@ export function isStepUnsettled(step: RunStep): boolean {
 
 /** How often to read the run again, or false when it cannot change any more. */
 export function runPollMs(run: RunDetail): number | false {
-  if (!run.ended_at || run.steps.some((step) => step.status === 'running')) {
+  if (
+    !run.ended_at ||
+    run.steps.some((step) => step.status === 'running' || (step.kind === 'undo' && step.status === 'pending'))
+  ) {
     return ENGINE_RUNS_POLL_MS;
   }
   return run.steps.some(isStepUnsettled) ? IN_DOUBT_POLL_MS : false;
@@ -91,6 +94,15 @@ export function runStepDurationMs(step: RunStep, nowMs: number): number | null {
   return step.ended_at || step.status === 'running'
     ? calculateDuration(step.started_at, step.ended_at, nowMs)
     : null;
+}
+
+/** True for a write that ran or may have run: only that has an effect to undo. */
+export function isUndoableStep(step: RunStep): boolean {
+  return (
+    step.effect === 'write' &&
+    step.kind !== 'undo' &&
+    (step.status === 'completed' || step.status === 'in_doubt' || step.status === 'running')
+  );
 }
 
 /** True when a fork can replace the step's recorded result: it has one (calls/fork.go). */

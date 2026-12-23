@@ -11,6 +11,7 @@ import (
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/proc"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
+	plans "github.com/continua-ai/continua/internal/engine/undo"
 	"github.com/continua-ai/continua/internal/ingest"
 )
 
@@ -30,6 +31,8 @@ type Fork struct {
 	ThroughSeq *int64
 	// Overrides are the results that the fork serves in place of the recorded ones.
 	Overrides []Override
+	// UndoAfter refuses the fork while a write of the source after ThroughSeq is not undone.
+	UndoAfter bool
 	// CaptureGroup arms the fork for the next run of the agent with this capture group.
 	CaptureGroup *string
 	// Launch is the command of `continua run --fork`, or nil for that of the source run.
@@ -56,6 +59,9 @@ type Override struct {
 // a write of an executor without a run of its own waits on a gate (armed). A fork with the
 // process of a `continua run` that has a fork of the source already returns that fork, so a
 // request that is sent again makes one run.
+//
+// With f.UndoAfter, it makes no run before the undo of the later writes of the source ended
+// (undo.ErrNotEnded, #605).
 func ForkRun(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, sourceID uuid.UUID, f *Fork,
 ) (run journal.Run, err error) {
@@ -88,6 +94,11 @@ func ForkRun(
 				return err
 			}
 			through = &last
+		}
+		if f.UndoAfter {
+			if err := plans.Settled(ctx, tx, source.ID, *through); err != nil {
+				return err
+			}
 		}
 		fork := &journal.Run{
 			ProjectID: projectID, Origin: source.Origin, Name: source.Name, Status: journal.RunStatusArmed,

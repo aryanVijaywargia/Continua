@@ -5,8 +5,15 @@ import { Btn } from '../../components/DebuggerKit';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { GateEdits } from './EditedArguments';
 import { GateDialog } from './GateDialog';
+import {
+  GATE_CHOICES,
+  GATE_KIND_LABELS,
+  UNDO_GATE_CHOICES,
+  decisionLabel,
+  gateToolName,
+  isUndoGate,
+} from './gateChoices';
 import { GateOrigin } from './GateOrigin';
-import { GATE_KIND_LABELS, decisionLabel, gateToolName } from './gateChoices';
 
 /** The gates that the run's calls wait or waited on, with a Decide action for each pending one. */
 export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string) => To }) {
@@ -21,10 +28,13 @@ export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string
       <h3 className="m-0 text-[11px] uppercase tracking-[0.04em] text-fg-3">Gates · {run.gates.length}</h3>
       <ul className="m-0 grid list-none gap-2 p-0">
         {run.gates.map((gate) => {
+          const choices = isUndoGate(run, gate) ? UNDO_GATE_CHOICES : GATE_CHOICES[gate.kind];
           return (
             <li key={gate.id} className="grid gap-1 rounded-[3px] border border-line px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{GATE_KIND_LABELS[gate.kind]}</span>
+                <span className="font-medium">
+                  {isUndoGate(run, gate) ? 'Undo in doubt' : GATE_KIND_LABELS[gate.kind]}
+                </span>
                 <span className="font-mono text-fg-2 [overflow-wrap:anywhere]">
                   step {gate.seq} {gate.server || gate.tool ? gateToolName(gate) : ''}
                 </span>
@@ -43,7 +53,7 @@ export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string
               </div>
               {gate.decision ? (
                 <span className="text-fg-2">
-                  Decision: {decisionLabel(gate.kind, gate.decision)}
+                  Decision: {decisionLabel(gate.decision, choices)}
                 </span>
               ) : null}
               {gate.decision?.edited_args ? <GateEdits gate={gate} /> : null}

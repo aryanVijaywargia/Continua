@@ -761,7 +761,6 @@ func TestForkReleaseAndBind(t *testing.T) {
 	}{
 		{sourcePath + "/fork", `{"through_seq":1,"overrides":[{"seq":2,"output":{}}]}`, "invalid_request", http.StatusBadRequest},
 		{sourcePath + "/fork", `{"overrides":[{"seq":9,"output":{}}]}`, "invalid_request", http.StatusBadRequest},
-		{sourcePath + "/fork", `{"undo_after":true}`, errNotImplemented, http.StatusNotImplemented},
 		{"/v1/runs/" + uuid.NewString() + "/fork", `{}`, "not_found", http.StatusNotFound},
 		{sourcePath + "/release", ``, "run_not_replay", http.StatusConflict},
 		{sourcePath + "/bind", `{"process":{"pid":7,"start_time":1}}`, "run_not_armed", http.StatusConflict},
