@@ -185,6 +185,21 @@ describe('Did it help?', () => {
     expect(screen.queryByRole('region', { name: 'Too early or not clear' })).toBeNull();
   });
 
+  it('does not fold what nobody knows yet when there is nothing else', async () => {
+    const api = createSampleApi();
+    const { changes, ...rest } = await createSampleApi().listEffects({});
+    const early = changes.find(({ verdict }) => verdict === 'unknown')!;
+    api.listEffects = async () => ({
+      ...rest,
+      changes: Array.from({ length: 12 }, (_, index) => ({ ...early, id: `early-${index}` })),
+    });
+    open(PATHS.changes, api);
+    const shown = within(await screen.findByRole('region', { name: 'Too early or not clear' }));
+    expect(shown.getAllByRole('heading', { level: 3 })).toHaveLength(10);
+    expect(shown.getByRole('button', { name: 'Show 2 more' })).toBeInTheDocument();
+    expect(screen.getByText('nothing got worse that shows')).toBeInTheDocument();
+  });
+
   it('shows ten changes at a time, and folds many that nobody knows yet', async () => {
     const api = createSampleApi();
     const { changes, ...rest } = await createSampleApi().listEffects({});
