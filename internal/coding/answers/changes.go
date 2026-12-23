@@ -384,6 +384,9 @@ func problemOf(a *coding.Answered) string {
 	case coding.HabitFailing:
 		return command(h.Name) + " failed"
 	case coding.HabitRefused:
+		if len(h.Programs) > 1 {
+			return "the hook blocked a command with this message"
+		}
 		return command(h.Name) + " was refused"
 	case coding.HabitSaidPassed:
 		return "an agent said that the tests pass and no test run showed it"

@@ -80,12 +80,10 @@ type Habit struct {
 	HookSays string
 	ByHook   bool
 	// Programs has what a hook blocked with one sentence, the most often blocked first. It is nil for
-	// a habit about one program.
+	// a habit about one program or one line.
 	Programs []string
 	// AlsoDenied is true when the user or a rule refused one of the commands that a hook blocked.
 	AlsoDenied bool
-	// MostlyAllowed is true when a refused command is the exception for its program.
-	MostlyAllowed bool
 	// Class is why a command failed.
 	Class shell.ErrorClass
 	// Refused is true for a failing command when the same work, or what worked instead, was
@@ -364,23 +362,31 @@ func (g *group) failingCommands(failures []Finding) (habits []Habit) {
 	return habits
 }
 
-// mostlyAllowed reports whether a program ran more often than it was refused, and also after the last
-// refusal. Else the user can have begun to refuse all of it.
-func mostlyAllowed(tried []*run, refused int, last time.Time) bool {
-	ran, since := 0, false
+// mostlyAllowed reports whether these commands ran more often than they were refused, in the time that
+// the newest refusals need to be a habit. Then something else than the program is the reason. Older
+// runs do not count, because the user can have begun to refuse all of it.
+func mostlyAllowed(tried, refused []*run) bool {
+	newest := slices.Clone(refused)
+	slices.SortStableFunc(newest, func(a, b *run) int { return b.at.Compare(a.at) })
+	count, days, sessions := 0, map[string]bool{}, map[*Session]bool{}
+	for count < len(newest) && (len(days) < findingDays || len(sessions) < findingSessions) {
+		r := newest[count]
+		days[r.at.Local().Format(time.DateOnly)], sessions[r.session] = true, true
+		count++
+	}
+	first, ran := newest[count-1].at, 0
 	for _, r := range tried {
-		if r.mark == agentlog.OK || r.mark == agentlog.Failed {
+		if (r.mark == agentlog.OK || r.mark == agentlog.Failed) && r.at.After(first) {
 			ran++
-			since = since || r.at.After(last)
 		}
 	}
-	return since && ran > refused
+	return ran > count
 }
 
-// refusedCommands finds the commands that the user, a rule or a hook refused: what a hook says again
-// and again, and for the rest each program.
+// refusedCommands finds the commands that the user, a rule or a hook refused again and again: what a
+// hook says, for the rest each program, and the lines of a program that mostly runs.
 func (g *group) refusedCommands() (habits []Habit) {
-	refused, tried := map[string]int{}, map[string][]*run{}
+	refused, tried := map[string]bool{}, map[string][]*run{}
 	for _, lane := range g.lanes {
 		for _, r := range lane {
 			if r.program == "" {
@@ -388,28 +394,70 @@ func (g *group) refusedCommands() (habits []Habit) {
 			}
 			tried[r.what()] = append(tried[r.what()], r)
 			if r.mark == agentlog.Denied || r.mark == agentlog.HookBlocked {
-				refused[r.what()]++
+				refused[r.what()] = true
 			}
 		}
 	}
 	habits, explained := g.hookRules(tried)
 	for _, what := range sortedKeys(refused) {
-		cases := slices.DeleteFunc(slices.Clone(tried[what]), func(r *run) bool {
+		uses := tried[what]
+		cases := slices.DeleteFunc(slices.Clone(uses), func(r *run) bool {
 			return explained[r] || r.mark != agentlog.Denied && r.mark != agentlog.HookBlocked
 		})
 		if !cameBack(cases) {
 			continue
 		}
-		h := g.habit(HabitRefused, what, cases)
-		h.Name, h.OfTimes, h.OfSessions = g.does(cases), len(tried[what]), len(sessionsOf(tried[what]))
-		h.MostlyAllowed = mostlyAllowed(tried[what], refused[what], h.LastSeen)
-		h.Last = g.lastRefused(&h)
-		h.StillTrue = g.truth(cases, tried[what])
-		g.setHook(&h)
-		h.measured = h.Decision.measure(cases, sessionsOf(tried[what]))
-		habits = append(habits, h)
+		program := g.refusedHabit(what, g.does(cases), cases, uses)
+		isHabit := !mostlyAllowed(uses, cases)
+		if program.keep(isHabit) {
+			habits = append(habits, program)
+		}
+		refusedOnes, all := byLine(cases), byLine(uses)
+		for _, line := range sortedKeys(refusedOnes) {
+			// A script of several lines has no name to show.
+			if line == "" || strings.Contains(line, "\n") || !cameBack(refusedOnes[line]) {
+				continue
+			}
+			h := g.refusedHabit("line\x00"+line, oneLine(line), refusedOnes[line], all[line])
+			if h.keep(!isHabit && !program.answers(&h) && !mostlyAllowed(all[line], refusedOnes[line])) {
+				habits = append(habits, h)
+			}
+		}
 	}
 	return habits
+}
+
+// refusedHabit is the one about the refused ones of these uses of a program or of a line.
+func (g *group) refusedHabit(key, name string, cases, uses []*run) Habit {
+	h := g.habit(HabitRefused, key, cases)
+	h.Name, h.OfTimes, h.OfSessions = name, len(uses), len(sessionsOf(uses))
+	h.Last = g.lastRefused(&h)
+	h.StillTrue = g.truth(cases, uses)
+	g.setHook(&h)
+	h.measured = h.Decision.measure(cases, sessionsOf(uses))
+	return h
+}
+
+// answers reports whether what the user said about a refused program is also about a line of it: it
+// was refused before, and after a change not again.
+func (h *Habit) answers(line *Habit) bool {
+	switch h.Decision.State {
+	case DecisionRejected:
+		return !line.FirstSeen.After(h.Decision.At)
+	case DecisionApplied:
+		return !line.LastSeen.After(h.Decision.At)
+	default:
+		return false
+	}
+}
+
+func byLine(runs []*run) map[string][]*run {
+	lines := map[string][]*run{}
+	for _, r := range runs {
+		line := lineOf(r.text)
+		lines[line] = append(lines[line], r)
+	}
+	return lines
 }
 
 // does is what() of these commands, with more words when all of them had the same ones.
