@@ -16,7 +16,7 @@ export function RunStepStatus({ step }: { step: RunStep }) {
 export function RunStepTraits({ step }: { step: RunStep }) {
   return (
     <>
-      <span>{step.effect}</span>
+      <span>{step.kind === 'undo' ? `undo of step ${step.compensates_seq}` : step.effect}</span>
       {step.resumed ? (
         <>
           {' '}

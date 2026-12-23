@@ -28,6 +28,12 @@ const STATUS_PILLS: Record<string, { label: string; tone: PillTone }> = {
   PENDING: { label: 'Pending', tone: 'waiting' },
   ABANDONED: { label: 'Abandoned', tone: 'stopped' },
   SUPERSEDED: { label: 'Superseded', tone: 'stopped' },
+  // The states of an item of an undo.
+  PLANNED: { label: 'Planned', tone: 'waiting' },
+  DONE: { label: 'Done', tone: 'ok' },
+  MANUAL: { label: 'By hand', tone: 'waiting' },
+  CANNOT_UNDO: { label: 'Cannot be undone', tone: 'stopped' },
+  SKIPPED: { label: 'Skipped', tone: 'stopped' },
   // The states of an engine v2 gate.
   APPROVED: { label: 'Approved', tone: 'ok' },
   REJECTED: { label: 'Rejected', tone: 'failed' },

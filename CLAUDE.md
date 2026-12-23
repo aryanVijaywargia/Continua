@@ -83,7 +83,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 - `web/src/pages/TracesPage.tsx`: URL-driven trace filters and pagination
 - `web/src/pages/TraceDetailPage.tsx`: failure-first debugger layout
 - `web/src/pages/useTraceTimeline.ts`: paginated timeline bootstrap + polling
-- `web/src/pages/EngineRunsPage.tsx`: the runs of the server's engine: the journal runs (`web/src/pages/journalRuns/`, over `/v1/runs`, with the fork actions of a step, Release and the gate dialog, #593) on SQLite, the Go workflow console (`engineRuns/`) on Postgres
+- `web/src/pages/EngineRunsPage.tsx`: the runs of the server's engine: the journal runs (`web/src/pages/journalRuns/`, over `/v1/runs`, with the fork actions of a step, Release and the gate dialog, #593, and the undo dialog and checklist, `UndoDialog.tsx` and `RunUndo.tsx`, #604) on SQLite, the Go workflow console (`engineRuns/`) on Postgres
 - `web/src/pages/ApprovalsPage.tsx`: the pending gates of all runs of the project, decided in place or with the gate dialog of the run page (#597)
 - `web/src/components/PayloadInspector.tsx`: interactive JSON viewer
 - `web/src/components/Timeline.tsx`: merged explicit/synthetic events
@@ -138,7 +138,7 @@ OpenAPI currently defines:
 - `GET /api/sessions/{id}/narrative`
 - `GET /api/sessions/{id}/compare`
 - `/v1/engine/*`: engine control (always on; the contract is not frozen)
-- the engine v2 endpoints (#583), SQLite only: the executors (`POST /v1/executors`, `GET /v1/executors/{id}` and `/attach`, #460), the runs (`POST` and `GET /v1/runs`, `GET /v1/runs/{id}` (without values with `include_values=false`), `/digest` and `/steps/{seq}`, `POST /v1/runs/{id}/finish` and `/cancel`), the calls (`POST /v1/runs/{id}/calls:begin`, `/calls/{seq}:complete`, `/calls/{seq}:abandon`, `/v1/calls:resolve`), the tool catalogs (`PUT` and `GET /v1/runs/{id}/tool-catalogs/{server}`, #150), `GET /v1/payloads/{sha256}` (#455) and the gates (`GET /v1/gates`, `/count`, `/{id}`, `/{id}/wait`, `POST /v1/gates/{id}/decision`, #588) and the forks (`POST /v1/runs/{id}/fork`, `/release` and `/bind`, #592) and the undo plan (`GET` and `POST /v1/runs/{id}/undo`, `/undo/{seq}:done`, #602) and the executor poll (`POST /v1/executors/poll`, #603). `undo_after` of a fork answers `501 not_implemented` until #605
+- the engine v2 endpoints (#583), SQLite only: the executors (`POST /v1/executors`, `GET /v1/executors/{id}` and `/attach`, #460), the runs (`POST` and `GET /v1/runs`, `GET /v1/runs/{id}` (without values with `include_values=false`), `/digest` and `/steps/{seq}`, `POST /v1/runs/{id}/finish` and `/cancel`), the calls (`POST /v1/runs/{id}/calls:begin`, `/calls/{seq}:complete`, `/calls/{seq}:abandon`, `/v1/calls:resolve`), the tool catalogs (`PUT` and `GET /v1/runs/{id}/tool-catalogs/{server}`, #150), `GET /v1/payloads/{sha256}` (#455) and the gates (`GET /v1/gates`, `/count`, `/{id}`, `/{id}/wait`, `POST /v1/gates/{id}/decision`, #588) and the forks (`POST /v1/runs/{id}/fork`, `/release` and `/bind`, #592) and the undo plan (`GET` and `POST /v1/runs/{id}/undo`, `/undo/{seq}:done`, #602) and the executor poll (`POST /v1/executors/poll`, #603). With `undo_after`, a fork answers `409 undo_not_ended` until the undo of the later writes of its source has ended (#605)
 
 If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints, or replay endpoints already exist, verify first. They do not today.
 

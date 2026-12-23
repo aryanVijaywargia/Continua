@@ -1332,8 +1332,14 @@ paths:
         `continua run` that has a live fork of this run already returns that fork. An armed run
         cannot be forked: bind it.
 
-        The response has the command that starts the agent on the new run. `undo_after` is
-        not implemented yet and answers `501`.
+        With `undo_after`, the source's writes after `through_seq` have to be undone before there
+        is a fork: undo them with undoRun. Until each one is undone or skipped, the answer is `409`
+        with code `undo_not_ended`, and nothing is made. A write that runs or is in doubt holds up the
+        fork too. One that nothing can undo does not, unless an undo waits for the user to skip
+        it. A replayed write changed nothing in this run, so it does not count: its effect
+        belongs to the run that made the call.
+
+        The response has the command that starts the agent on the new run.
       tags:
         - Runs
       parameters:
@@ -1362,7 +1368,7 @@ paths:
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
         '503':
           $ref: '#/components/responses/EngineBusy'
   /v1/runs/{id}/release:
@@ -1755,7 +1761,7 @@ paths:
         '409':
           $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
   /v1/runs/{id}/calls/{seq}:complete:
     post:
       operationId: completeCall
@@ -2033,7 +2039,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
     post:
       operationId: undoRun
       summary: Plan or start the undo of a run's steps
@@ -2085,7 +2091,7 @@ paths:
         '409':
           $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
   /v1/runs/{id}/undo/{seq}:done:
     post:
       operationId: markUndoDone
@@ -2127,7 +2133,7 @@ paths:
         '409':
           $ref: '#/components/responses/EngineConflict'
         '501':
-          $ref: '#/components/responses/NotImplemented'
+          $ref: '#/components/responses/JournalUnavailable'
   /v1/payloads/{sha256}:
     get:
       operationId: getPayload
@@ -4718,7 +4724,7 @@ components:
         `sdk`: see registerExecutor. Code `client_call_id_reused` means that another call has this
         `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
         `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
-        and `run_not_armed` for bindRun. Code `invalid_policy` means that the
+        `run_not_armed` for bindRun, and `undo_not_ended` for forkRun. Code `invalid_policy` means that the
         stored policy has a rule that the server cannot apply to the call, such as an
         `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin. Code
         `policy_changed` is for putPolicy. Codes `undo_running` and `undo_item_conflict` are for
@@ -4757,14 +4763,6 @@ components:
         The server cannot write now, and wrote nothing: another program holds the write
         lock of the SQLite file (code `engine_busy`), or the server is stopping (code
         `server_stopping`). Send the request again.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-    NotImplemented:
-      description: |
-        This server does not implement the endpoint yet. Engine v2 is in development, and
-        each of its endpoints answers `501` with code `not_implemented` until it is built.
       content:
         application/json:
           schema:
@@ -9183,7 +9181,7 @@ components:
         undo_after:
           type: boolean
           default: false
-          description: Undo the source run's steps after `through_seq` before the fork starts
+          description: Make the fork only when the undo of the source's writes after `through_seq` has ended
         capture_group:
           type: string
           description: |
@@ -10487,6 +10485,11 @@ components:
             True when the items after this one wait until markUndoDone settles it, or until the
             outcome of its call arrives: for `failed`, `manual` and `in_doubt`, and for a
             `cannot_undo` that was `in_doubt` when the plan started, so nobody acknowledged it.
+        settled:
+          type: boolean
+          description: |
+            True when the step does not hold up a fork with `undo_after` (forkRun): it is undone,
+            the user skipped it, now or in an earlier undo, or nothing can undo it.
         compensation_seq:
           type: integer
           format: int64
