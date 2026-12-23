@@ -795,6 +795,14 @@ func TestDraft_LaterRequest(t *testing.T) {
 	eval, err := db.Draft(context.Background(), theFinding(t, db, FindingRepeated).ID, EvalDraft)
 	require.NoError(t, err)
 	assert.Equal(t, "Show the cities in the list\n\nFILL IN: what was done until here, in place of this line. Then the user asked:\n\nLook again\n", eval.Files[0].Text)
+
+	// What the user asks for in many sessions is a task on its own.
+	db = openTestDB(t)
+	const request = "Write the release notes for the last week"
+	storeAll(t, db, day(9, request), day(8, request), day(7, "Fix the login").prompt(request).answer(1))
+	eval, err = db.Draft(context.Background(), theFinding(t, db, FindingRepeated).ID, EvalDraft)
+	require.NoError(t, err)
+	assert.Equal(t, request+"\n", eval.Files[0].Text)
 }
 
 // The numbers of a check need no text, but a draft does.

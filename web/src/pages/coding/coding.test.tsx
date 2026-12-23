@@ -2032,7 +2032,7 @@ describe('the suggestions', () => {
     expect(parts.reduce((sum, [, number]) => sum + Number(number), 0)).toBe(8);
     expect(card).toHaveTextContent(/\d problems/);
     expect(changes).toHaveTextContent(/^Changes you made/);
-    expect(changes).toHaveTextContent('1 came back, 1 did not, 1 cannot be told yet');
+    expect(changes).toHaveTextContent('1 came back, 1 did not, 1 without an answer');
   });
 
   it('shows what is open first, and what was decided below it', async () => {

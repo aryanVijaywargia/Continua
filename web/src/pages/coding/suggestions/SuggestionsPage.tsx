@@ -155,7 +155,7 @@ function Numbers({
             ? [
                 [again, 'came back'],
                 [stayedAway, 'did not'],
-                [changed - again - stayedAway, 'cannot be told yet'],
+                [changed - again - stayedAway, 'without an answer'],
               ]
                 .filter(([number]) => number)
                 .map((part) => part.join(' '))

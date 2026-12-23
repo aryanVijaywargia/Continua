@@ -70,7 +70,6 @@ func TestHistory_Files(t *testing.T) {
 	assert.Empty(t, none)
 }
 
-// What cannot be read does not hide the rest.
 func TestHistory_Checked(t *testing.T) {
 	h := NewHistory(t.TempDir())
 	assert.True(t, h.Checked("2.1.355"))
@@ -78,6 +77,7 @@ func TestHistory_Checked(t *testing.T) {
 	assert.False(t, h.Checked("2.1.999"), "nobody compared it yet")
 }
 
+// What cannot be read does not hide the rest.
 func TestHistory_AFolderThatCannotBeRead(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()
