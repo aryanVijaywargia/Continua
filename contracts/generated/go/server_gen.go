@@ -2904,7 +2904,8 @@ type CodingRepository struct {
 
 	// Name The last part of the folder's path. It stays when old text goes away, so the list of
 	// projects is still of use. When `hide_text` is on, it is `repository-` and the start
-	// of `id`, so the filter still works.
+	// of `id`, so the filter still works. All chats that an app such as T3 Code keeps in
+	// folders of its own are one project, `Chats without a project`.
 	Name string `json:"name"`
 
 	// Parent Only when another project has the same name: the end of the path above the folder, as long
@@ -3270,6 +3271,11 @@ type CodingStatus struct {
 	// read all sessions of an agent. A consent for all sessions of an agent takes their
 	// place for that agent. Absent without one.
 	Projects *[]CodingRepository `json:"projects,omitempty"`
+
+	// Revision Another text after each change of what the section stores or finds. A page that has the
+	// answers of a revision needs to ask for them again only when it changes. Absent before
+	// the consent.
+	Revision *string `json:"revision,omitempty"`
 
 	// Settings Private text is every prompt, answer, command, path and result, and what is made of
 	// them: titles, tasks of subagents, evidence lines and branch names. Each field that

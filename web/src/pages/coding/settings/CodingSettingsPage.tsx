@@ -8,7 +8,7 @@ import { formatBytes } from '../../../utils/format';
 import { Action, Card, PAGE, PageTitle, Planned, STACK, Switch, Waiting } from '../kit';
 import { fullName, useProjects } from '../projectLook';
 import {
-  LIST_POLL_MS,
+  CHANGE_POLL_MS,
   useCodingHealth,
   useCodingStatus,
   useGiveConsent,
@@ -25,7 +25,7 @@ import { StoredText } from './StoredText';
 export function CodingSettingsPage() {
   useDocumentTitle('Settings of coding agents');
   const status = useOutletContext<CodingStatus>();
-  useCodingStatus(LIST_POLL_MS);
+  useCodingStatus(CHANGE_POLL_MS);
   const { advanced, setAdvanced } = useCodingView();
 
   return (
