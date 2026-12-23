@@ -119,13 +119,7 @@ func checkGone(project, folder string, places []string) error {
 		if err != nil {
 			return err
 		}
-		found := 0
-		for _, line := range lines {
-			if bytes.Contains(text, []byte(line)) {
-				found++
-			}
-		}
-		if found >= min(2, len(lines)) {
+		if hasLines(text, lines) {
 			name, _ := filepath.Rel(folder, path)
 			return fmt.Errorf("%w: %s has the text of the skill too", ErrLock, name)
 		}

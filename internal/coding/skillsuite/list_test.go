@@ -143,7 +143,7 @@ func TestList_Checked(t *testing.T) {
 	require.ErrorIs(t, test.Check(t.Context()), ErrSuite)
 	assert.Equal(t, Invalid, know().State)
 	assert.Contains(t, know().Why, "note-0: the wrong answer passes")
-	test.Suite.Tasks[0].Wrong = map[string]*string{"notes/0.md": ptr("- no\n")}
+	test.Suite.Tasks[0].Wrong = Files{"notes/0.md": {Text: "- no\n"}}
 	require.NoError(t, Save(test.Data, "notes", test.Suite))
 	assert.Equal(t, Ready, know().State, "that was another test")
 	require.NoError(t, test.Check(t.Context()))

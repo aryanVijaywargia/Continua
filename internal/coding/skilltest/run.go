@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -137,21 +138,29 @@ var mktemp []byte
 // needsMktemp is true where the mktemp of the system goes past TMPDIR, into a folder that is closed for a run.
 var needsMktemp = runtime.GOOS == "darwin"
 
-// variables are those of the run. On macOS they have a file that Claude Code reads before each command. It puts
-// our mktemp first: the PATH alone does not hold, because the files of the person's shell put theirs before it.
+// variables are those of the run. They can have a file that Claude Code reads before each command. It puts our mktemp
+// and the programs of the supplies first: the PATH alone does not hold, because the files of the person's shell put theirs before it.
 func (j *Job) variables(temp string) ([]string, error) {
-	variables := environment(os.Environ(), temp)
-	if !needsMktemp {
+	variables, first := environment(os.Environ(), temp), []string{}
+	if s := j.Lock.Supplies; s != nil {
+		variables, first = append(variables, s.Variables...), append(first, s.Programs...)
+	}
+	if needsMktemp {
+		programs := filepath.Join(temp, "bin")
+		if err := os.Mkdir(programs, 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(programs, "mktemp"), mktemp, 0o700); err != nil { //nolint:gosec // G306: a program.
+			return nil, err
+		}
+		first = append(first, programs)
+	}
+	first = slices.DeleteFunc(first, func(folder string) bool { return !canBeRule(folder) || strings.ContainsAny(folder, "\"$`:") })
+	if len(first) == 0 {
 		return variables, nil
 	}
-	programs, before := filepath.Join(temp, "bin"), filepath.Join(j.Out, "before.sh")
-	if err := os.Mkdir(programs, 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(filepath.Join(programs, "mktemp"), mktemp, 0o700); err != nil { //nolint:gosec // G306: a program.
-		return nil, err
-	}
-	if err := os.WriteFile(before, []byte("export PATH=\""+programs+":$PATH\"\n"), 0o600); err != nil {
+	before := filepath.Join(j.Out, "before.sh")
+	if err := os.WriteFile(before, []byte("export PATH=\""+strings.Join(first, ":")+":$PATH\"\n"), 0o600); err != nil {
 		return nil, err
 	}
 	return append(variables, "CLAUDE_ENV_FILE="+before), nil

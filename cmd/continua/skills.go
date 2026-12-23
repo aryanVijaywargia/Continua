@@ -94,7 +94,9 @@ with --thorough, does all tasks several times on both sides, 32 to 128 runs for 
 smaller differences too, and harm.
 
 Each run works in a copy of your project, behind the sandbox and the permission rules of Claude
-Code. It can't change your project, reach the internet or read the rest of your home folder. This is no wall
+Code. It can't change your project, reach the internet or read the rest of your home folder. What it needs to
+build and test the project it gets: the packages in node_modules and .venv, the modules in go.sum that Go has loaded, and
+the go, node or python that you have in your home folder. This is no wall
 against a skill that wants to do harm, so test only skills that you trust. Hooks, MCP servers and
 the memory of Claude Code are off in the runs, so a skill that needs them can't be tested. No test
 starts while your settings let commands out of the sandbox, such as with excludedCommands.
@@ -238,6 +240,7 @@ func describe(out io.Writer, t *skillsuite.Test) {
 	fmt.Fprintf(out, "\nEach run starts Claude Code once: %s. On a plan the runs use a part of its limit; with a\n"+
 		"paid API key they cost money. Continua can't see which one you have. It stops when Claude Code says that the limit is near,\n"+
 		"and goes on later with the same command.\n", s.Runs(t.Thorough))
+	fmt.Fprintf(out, "The result will be here, and on the pages of a Continua that uses %s as its data folder.\n", t.Data)
 	if runtime.GOOS != "darwin" {
 		fmt.Fprintln(out, "So far, only macOS was tried with a real model.")
 	}

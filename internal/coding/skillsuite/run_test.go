@@ -196,7 +196,10 @@ func TestPlay_GoesOn(t *testing.T) {
 	_, err = test.Prepare(t.Context(), true)
 	require.NoError(t, err)
 	assert.Equal(t, folder, test.Folder)
-	assert.Equal(t, []string{"This goes on with the test from before: 9 runs are done, with the project as it was then."}, said)
+	assert.Equal(t, []string{
+		"This goes on with the test from before: 9 runs are done, with the project as it was then.",
+		"Getting the packages that the project needs. This can take a minute.",
+	}, said)
 	assert.NoFileExists(t, filepath.Join(test.Runs, "left/by/a/crash"))
 	second := *test
 	second.Folder = root
@@ -386,14 +389,34 @@ func TestPlay_Link(t *testing.T) {
 	require.ErrorContains(t, test.Check(t.Context()), "which has "+test.Home+" in it")
 }
 
+// TestPrepare_Known has a package with an example of the skill. A run that shows that line did not see the skill.
+func TestPrepare_Known(t *testing.T) {
+	t.Parallel()
+	const example = "import { notes } from '@shop/notes-with-a-long-name'"
+	test := ready(t, false, nil)
+	place := filepath.Join(test.Suite.Project, ".claude/skills/release-notes/SKILL.md")
+	require.NoError(t, os.WriteFile(place, []byte(skillText+"\n```js\n"+example+"\n```\n"), 0o600))
+	write(t, test.Suite.Project, ".gitignore", "node_modules/\n")
+	write(t, test.Suite.Project, "node_modules/other/index.js", example+"\n")
+	var err error
+	test.Skill, err = test.Suite.Find(test.Person.Config)
+	require.NoError(t, err)
+	require.Contains(t, skilltest.LinesOf(test.Skill.Text), example)
+	_, err = test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	assert.NotEmpty(t, test.lines)
+	assert.NotContains(t, test.lines, example)
+	require.NoError(t, test.Close())
+}
+
 func TestPrepare_Refuses(t *testing.T) {
 	t.Parallel()
 	for want, change := range map[string]func(*Test){
 		"not the full name of a model": func(test *Test) { test.Model = "sonnet" },
-		".continua in it": func(test *Test) {
+		"has the data folder of Continua in it": func(test *Test) {
 			test.Data = filepath.Join(test.Suite.Project, ".continua")
 		},
-		"has " + "/": func(test *Test) { test.Suite.Project = test.Home },
+		"has your home folder in it": func(test *Test) { test.Suite.Project = test.Home },
 		"has the text of the skill too": func(test *Test) {
 			write(t, test.Suite.Project, "docs/notes.md", test.Skill.Text)
 		},

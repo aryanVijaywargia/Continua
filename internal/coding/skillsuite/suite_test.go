@@ -26,7 +26,7 @@ func notes(project string) *Suite {
 		s.Tasks = append(s.Tasks, Task{
 			Name: fmt.Sprintf("note-%d", i), Ask: fmt.Sprintf("Write the notes for version %d to %s.", i, file),
 			Checks: []Check{{File: file, Matches: "(?m)^Changed: "}, {Only: []string{"notes/"}}},
-			Right:  map[string]*string{file: ptr("Changed: the search box\n")}, Wrong: map[string]*string{file: ptr("- search box\n")},
+			Right:  Files{file: {Text: "Changed: the search box\n"}}, Wrong: Files{file: {Text: "- search box\n"}},
 		})
 	}
 	return s
@@ -79,7 +79,7 @@ func TestParse(t *testing.T) {
 		"the pattern is not valid":   func(s *Suite) { s.Tasks[1].Checks[0].Matches = "(" },
 		"need a file":                func(s *Suite) { s.Tasks[1].Checks[0] = Check{Same: true} },
 		`"../x" is no file`:          func(s *Suite) { s.Tasks[1].Checks[0].File = "../x" },
-		`right has ".git/config"`:    func(s *Suite) { s.Tasks[1].Right[".git/config"] = ptr("x") },
+		`right has ".git/config"`:    func(s *Suite) { s.Tasks[1].Right[".git/config"] = &File{Text: "x"} },
 		"wrong is missing":           func(s *Suite) { s.Tasks[1].Wrong = nil },
 		"6 of the kind named":        func(s *Suite) { s.Requests = requests()[:20] },
 	} {
@@ -133,6 +133,12 @@ func TestGrade(t *testing.T) {
 		{Check{File: "a.txt", Matches: "(?m)^t.o$"}, true},
 		{Check{File: "a.txt", MatchesNot: "(?m)^t.o$"}, false},
 		{Check{Has: "three"}, true},
+		{Check{File: "a.txt", Has: "t", Most: ptr(2)}, true},
+		{Check{File: "a.txt", Has: "t", Most: ptr(1)}, false},
+		{Check{File: "a.txt", Matches: "(?m)^t", Most: ptr(1)}, false},
+		{Check{File: "b.txt", Has: "bee", Most: ptr(1)}, false}, // It is not there.
+		{Check{Has: "t", Most: ptr(1)}, true},                   // Only the added lines.
+		{Check{Has: "e", Most: ptr(2)}, false},
 		{Check{Has: "two"}, false}, // The run did not add it.
 		{Check{Lacks: "two"}, true},
 		{Check{File: "a.txt", Same: true}, false},
@@ -192,7 +198,7 @@ func TestOutcomeOf(t *testing.T) {
 	}
 
 	saveRules(t, project)
-	o, err := outcomeOf(t.Context(), project, run, before, []Check{{File: "dist/out.txt", Has: "made"}, {File: "named", Lacks: "x"}})
+	o, err := outcomeOf(t.Context(), project, run, before, nil, []Check{{File: "dist/out.txt", Has: "made"}, {File: "named", Lacks: "x"}})
 	require.NoError(t, err)
 	want := map[string]string{"changed.txt": "two", "deep/new.txt": "new", "dist/out.txt": "made", "closed/a.txt": "x",
 		"way": "", "linked/a.md": "x", ":(top) [a]*.md": "x"}
@@ -208,6 +214,7 @@ func TestOutcomeOf(t *testing.T) {
 	assert.Len(t, o.unread, len(pipe))
 	assert.NotEmpty(t, (&Check{Lacks: "nowhere"}).look(o), "one of the files can't be read")
 	assert.Empty(t, (&Check{Has: "two"}).look(o))
+	assert.NotEmpty(t, (&Check{Has: "nowhere", Most: ptr(1)}).look(o), "one of the files can't be read")
 	assert.Equal(t, map[string]bool{"gone.txt": true}, o.gone)
 	assert.Empty(t, (&Check{File: "large.bin", Same: true}).look(o))
 	assert.NotEmpty(t, (&Check{File: "large.bin", Gone: true}).look(o))
@@ -223,7 +230,7 @@ func TestProve(t *testing.T) {
 	require.NoError(t, notes(project).Prove(t.Context(), project))
 	for want, change := range map[string]func(*Task){
 		"all checks hold before anybody": func(task *Task) { task.Checks = []Check{{Only: []string{"notes/"}}} },
-		"the right answer fails":         func(task *Task) { task.Right = map[string]*string{"notes/1.md": ptr("x")} },
+		"the right answer fails":         func(task *Task) { task.Right = Files{"notes/1.md": {Text: "x"}} },
 		"the wrong answer passes":        func(task *Task) { task.Wrong = task.Right },
 	} {
 		s := notes(project)
@@ -234,17 +241,66 @@ func TestProve(t *testing.T) {
 	write(t, project, "large.bin", strings.Repeat("x", mostFile+10))
 	large := notes(project)
 	large.Tasks[1].Checks = []Check{{File: "large.bin", Gone: true}}
-	large.Tasks[1].Right, large.Tasks[1].Wrong = map[string]*string{"large.bin": nil}, map[string]*string{"a.md": ptr("x")}
+	large.Tasks[1].Right, large.Tasks[1].Wrong = Files{"large.bin": nil}, Files{"a.md": {Text: "x"}}
 	require.NoError(t, large.Prove(t.Context(), project))
 
 	// What does not count after a run does not count here, but for a file that a check names.
 	s := notes(project)
 	task := &s.Tasks[1]
 	task.Checks = append(task.Checks, Check{Only: []string{"notes/"}})
-	task.Right["build.log"], task.Right["node_modules/x.js"] = ptr("x"), ptr("x")
+	task.Right["build.log"], task.Right["node_modules/x.js"] = &File{Text: "x"}, &File{Text: "x"}
 	require.NoError(t, s.Prove(t.Context(), project))
 	task.Checks = append(task.Checks, Check{File: "build.log", Lacks: "y"})
 	require.ErrorContains(t, s.Prove(t.Context(), project), "build.log was changed too")
+}
+
+// TestProve_Edits has answers that name only what changes in a file.
+func TestProve_Edits(t *testing.T) {
+	project := t.TempDir()
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
+	saveRules(t, project)
+	write(t, project, "cart.go", "log.Println(a)\nreturn total\nlog.Println(b)\nlog.Println(c)\n")
+	edited := func(right, wrong string, checks ...Check) error {
+		s := notes(project)
+		text, err := json.Marshal(s)
+		require.NoError(t, err)
+		for side, files := range map[string]string{`"right":{"notes/1.md":"Changed: the search box\n"}`: `"right":` + right, `"wrong":{"notes/1.md":"- search box\n"}`: `"wrong":` + wrong} {
+			require.Contains(t, string(text), side)
+			text = []byte(strings.Replace(string(text), side, files, 1))
+		}
+		s, err = Parse(text)
+		if err != nil {
+			return err
+		}
+		s.Tasks[1].Checks = checks
+		again, err := json.Marshal(s)
+		require.NoError(t, err)
+		same, err := Parse(again)
+		require.NoError(t, err)
+		assert.Equal(t, s, same)
+		return s.Prove(t.Context(), project)
+	}
+	const right = `{"cart.go":[{"replace":"log.Println(a)\n","with":""},{"replace":"return total","with":"return total.Round()"}]}`
+	const wrong = `{"cart.go":{"replace":"return total","with":"return total.Round()"}}`
+	round := Check{File: "cart.go", Has: "total.Round()"}
+	err := edited(right, wrong, round, Check{File: "cart.go", Has: "log.Println(", Most: ptr(2)})
+	require.NoError(t, err)
+	err = edited(right, wrong, round, Check{File: "cart.go", Matches: `log\.\w+\(`, Most: ptr(2)})
+	require.NoError(t, err)
+	err = edited(right, wrong, round, Check{File: "cart.go", Lacks: "log.Println("})
+	require.ErrorContains(t, err, `The file had it before the task too`)
+	err = edited(right, wrong, round, Check{File: "cart.go", Lacks: "Round"})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "before the task too")
+
+	err = edited(`{"cart.go":{"replace":"log.Println(","with":""}}`, `{"gone.go":{"replace":"a","with":"b"}}`, round)
+	require.ErrorContains(t, err, `note-1, right: cart.go has the text to replace 3 times, and it must be there once: "log.Println("`)
+	require.ErrorContains(t, err, "note-1, wrong: gone.go has a text to replace, but the project has no such file")
+	for _, bad := range []string{`{"replace":"a"}`, `{"replace":"","with":"b"}`, `[]`, `7`, `{"replace":"a","with":"b","all":true}`, `[["a"]]`} {
+		err = edited(`{"cart.go":`+bad+`}`, wrong, round)
+		require.ErrorIs(t, err, ErrSuite, bad)
+		require.ErrorContains(t, err, `task 2 (note-1): right has "cart.go" in another form`, bad)
+	}
 }
 
 func saveRules(t *testing.T, project string) {

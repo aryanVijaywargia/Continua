@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/continua-ai/continua/internal/coding/skilltest"
@@ -115,6 +116,13 @@ func (c *Check) look(o *outcome) (failed string) {
 	if why := c.unread(o); why != "" {
 		return why
 	}
+	if c.Most != nil {
+		n := strings.Count(text, c.Has)
+		if c.Matches != "" {
+			n = count(c.Matches, text)
+		}
+		return unless(n <= *c.Most, "%s has %s %d times", where, c.wanted(), n)
+	}
 	switch {
 	case c.Is != nil:
 		return unless(strings.TrimSpace(text) == strings.TrimSpace(*c.Is), "%s has another text", where)
@@ -143,7 +151,7 @@ func (c *Check) unread(o *outcome) string {
 	if c.File != "" {
 		return unless(!o.unread[c.File], "%s"+why, c.File)
 	}
-	if c.Has != "" || c.Matches != "" { // Another file can have it.
+	if c.Most == nil && (c.Has != "" || c.Matches != "") { // Another file can have it.
 		return ""
 	}
 	for _, name := range sorted(o.unread) {
@@ -158,6 +166,22 @@ func (o *outcome) allAdded() string {
 		all = append(all, o.added(name)...)
 	}
 	return strings.Join(all, "\n")
+}
+
+// wanted is what a check with has or matches looks for.
+func (c *Check) wanted() string {
+	if c.Has != "" {
+		return strconv.Quote(c.Has)
+	}
+	return c.Matches
+}
+
+func count(pattern, text string) int {
+	expression, err := regexp.Compile(pattern)
+	if err != nil { // Parse has refused it.
+		return 0
+	}
+	return len(expression.FindAllStringIndex(text, -1))
 }
 
 func matches(pattern, text string) bool {
@@ -229,8 +253,8 @@ func readIn(root *os.Root, name string) (string, error) {
 	return string(text), nil
 }
 
-// filesOf lists the files in a copy, without those of Git.
-func filesOf(folder string) (names map[string]bool, err error) {
+// filesOf lists the files in a copy, without those of Git and without the packages of the project.
+func filesOf(folder string, packages ...string) (names map[string]bool, err error) {
 	names = map[string]bool{}
 	err = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -242,10 +266,14 @@ func filesOf(folder string) (names map[string]bool, err error) {
 			}
 			return nil
 		}
+		name, err := filepath.Rel(folder, path)
+		if err != nil {
+			return err
+		}
 		if !entry.IsDir() {
-			name, relErr := filepath.Rel(folder, path)
 			names[filepath.ToSlash(name)] = true
-			return relErr
+		} else if slices.Contains(packages, filepath.ToSlash(name)) {
+			return fs.SkipDir
 		}
 		return nil
 	})
@@ -275,10 +303,10 @@ var leftovers = regexp.MustCompile(`(^|/)(__pycache__|\.pytest_cache|\.mypy_cach
 	`|(^|/)(\.[^/]*\.sw[a-z]|\.#[^/]*|#[^/]*#|[^/]*~|4913)$`)
 
 // outcomeOf compares a copy after its run with the project that it came from. before has the files that the copy had.
-// New files that the project ignores do not count, but for those that a check names.
-func outcomeOf(ctx context.Context, project, folder string, before map[string]bool, checks []Check) (*outcome, error) {
+// packages are the folders that Fill put there. New files that the project ignores do not count, but for those that a check names.
+func outcomeOf(ctx context.Context, project, folder string, before map[string]bool, packages []string, checks []Check) (*outcome, error) {
 	loosen(folder)
-	after, err := filesOf(folder)
+	after, err := filesOf(folder, packages...)
 	if err != nil {
 		return nil, fmt.Errorf("read what the run made: %w", err)
 	}

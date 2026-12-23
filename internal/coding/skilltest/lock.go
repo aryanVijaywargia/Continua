@@ -33,6 +33,8 @@ type Lock struct {
 	// Off is a skill that the person has for all projects and that this run must not have. Its folder is then one of
 	// the closed ones, which Claude Code tells the agent. So a run on this side can know its name, but not more.
 	Off string
+	// Supplies are what the run can read in the home folder, when the project needs something there.
+	Supplies *Supplies
 }
 
 // tempRoots are where a run gets a folder for the files that commands put away for a moment. It can't be in the
@@ -88,7 +90,7 @@ func (l *Lock) Settings(temp string) ([]byte, error) {
 	closed := l.closed()
 	for _, path := range append([]string{l.Run, l.Home, temp}, closed...) {
 		// The rules are patterns, so a name with a sign of one would close another folder than it says.
-		if !filepath.IsAbs(path) || path != filepath.Clean(path) || strings.ContainsAny(path, "*?[]{}()!\\\n") {
+		if !canBeRule(path) {
 			return nil, fmt.Errorf("%w: the rules can't have the folder %q", ErrLock, path)
 		}
 	}
@@ -141,7 +143,7 @@ func (l *Lock) Settings(temp string) ([]byte, error) {
 			"autoAllowBashIfSandboxed": true,
 			"network":                  map[string]any{"strictAllowlist": true, "allowedDomains": []string{}, "deniedDomains": pages},
 			"filesystem": map[string]any{
-				"denyRead": slices.Concat(closed, l.temps()), "allowRead": []string{temp}, "allowWrite": []string{temp},
+				"denyRead": slices.Concat(closed, l.temps()), "allowRead": append(l.open(closed), temp), "allowWrite": []string{temp},
 			},
 			"credentials": map[string]any{"envVars": variables},
 		},
@@ -164,6 +166,21 @@ func (l *Lock) Settings(temp string) ([]byte, error) {
 		settings["skillOverrides"] = map[string]string{l.Off: "off"}
 	}
 	return json.MarshalIndent(settings, "", " ")
+}
+
+// canBeRule says if the rules can have a path.
+func canBeRule(path string) bool {
+	return filepath.IsAbs(path) && path == filepath.Clean(path) && !strings.ContainsAny(path, "*?[]{}()!\\\n")
+}
+
+// open are the places of the supplies. None of them is in a closed folder, or has one in it: an open one would win.
+func (l *Lock) open(closed []string) []string {
+	if l.Supplies == nil {
+		return []string{} // Never null, which Claude Code refuses.
+	}
+	return slices.DeleteFunc(append([]string{}, l.Supplies.Open...), func(path string) bool {
+		return slices.ContainsFunc(closed, func(shut string) bool { return isIn(shut, path) || isIn(path, shut) })
+	})
 }
 
 func (l *Lock) closed() []string {
@@ -232,6 +249,16 @@ func environment(all []string, temp string) []string {
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",   // What one run learned must not help the next one.
 		"DISABLE_AUTOUPDATER=1",               // Both sides need the same version.
 		"NPM_CONFIG_USERCONFIG=" + os.DevNull, // The real one is closed, and npm stops when it can't read it.
+		"PIP_CONFIG_FILE=" + os.DevNull,
+		// The caches of the person have parts of their other projects.
+		"NPM_CONFIG_CACHE=" + temp + "/npm",
+		"PIP_CACHE_DIR=" + temp + "/pip",
+		"UV_CACHE_DIR=" + temp + "/uv",
+		"GOCACHE=" + temp + "/go-build",
+		"GOLANGCI_LINT_CACHE=" + temp + "/golangci-lint",
+		"GOPATH=" + temp + "/go",
+		"GOENV=off",   // It is closed, and can have the address of a private server.
+		"GOPROXY=off", // Nothing can be loaded, and this says it at once.
 	}
 	for _, variable := range all {
 		if name, _, _ := strings.Cut(variable, "="); slices.Contains(needed, name) {

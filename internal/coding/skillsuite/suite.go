@@ -60,10 +60,10 @@ type Task struct {
 	Ask  string `json:"ask"`
 	// Checks must all hold. They only read, so nothing that an agent wrote runs outside of its lock.
 	Checks []Check `json:"checks"`
-	// Right is one good answer and Wrong one that is nearly good, as the files that the agent would write. A null
-	// deletes the file. They prove that the checks tell the two apart.
-	Right map[string]*string `json:"right"`
-	Wrong map[string]*string `json:"wrong"`
+	// Right is one good answer and Wrong one that is nearly good, as the files that the agent would write. They prove
+	// that the checks tell the two apart.
+	Right Files `json:"right"`
+	Wrong Files `json:"wrong"`
 }
 
 // Check is one thing that must be true after a run. It has exactly one condition. Without a file, the ones about a
@@ -80,6 +80,10 @@ type Check struct {
 	Gone       bool     `json:"gone,omitempty"`
 	Only       []string `json:"only,omitempty"`
 	MostAdded  *int     `json:"most_added,omitempty"`
+
+	// Most goes with Has or Matches, which then hold when the text is there at most so many times. It is for a file that
+	// had some of them before, of which the task changes one.
+	Most *int `json:"most,omitempty"`
 }
 
 // Parse reads the file of a test. All that is wrong with it is in one error, so that an agent can repair it at once.
@@ -153,13 +157,16 @@ func (s *Suite) wrong() (wrong []string) {
 				say("%s, check %d: %v", where, j+1, err)
 			}
 		}
-		for side, files := range map[string]map[string]*string{"right": t.Right, "wrong": t.Wrong} {
+		for side, files := range map[string]Files{"right": t.Right, "wrong": t.Wrong} {
 			if len(files) == 0 {
 				say("%s: %s is missing: the files of such an answer", where, side)
 			}
-			for name := range files {
+			for name, file := range files {
 				if !isFileName(name) {
 					say("%s: %s has %q, which is no file in the project", where, side, name)
+				}
+				if file != nil && file.isBad {
+					say(`%s: %s has %q in another form than its whole text, null, {"replace": "old text", "with": "new text"} or a list of these`, where, side, name)
 				}
 			}
 		}
@@ -222,6 +229,10 @@ func (c *Check) valid() error {
 		return errors.New("only is about all files, so it has no file")
 	case c.MostAdded != nil && *c.MostAdded < 0:
 		return errors.New("most_added is below zero")
+	case c.Most != nil && c.Has == "" && c.Matches == "":
+		return errors.New("most needs has or matches beside it")
+	case c.Most != nil && *c.Most < 0:
+		return errors.New("most is below zero")
 	}
 	for _, pattern := range []string{c.Matches, c.MatchesNot} {
 		if _, err := regexp.Compile(pattern); err != nil {
