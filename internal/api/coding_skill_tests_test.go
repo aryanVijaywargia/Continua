@@ -98,9 +98,10 @@ func TestCodingSkillTests(t *testing.T) {
 
 // TestCodingSkillTest_Ask shows what a task asks only for the test that the result is from.
 func TestCodingSkillTest_Ask(t *testing.T) {
-	report := skillsuite.Report{Refused: 2, InDoubt: new(int), Verdict: &skillsuite.Verdict{Word: verdict.Helps, Tasks: []skillsuite.TaskCount{{Name: "a"}, {Name: "gone"}}}}
-	doubted, one := report, 1
-	doubted.InDoubt = &one
+	no, yes := false, true
+	report := skillsuite.Report{Refused: 2, LockMatters: &no, Verdict: &skillsuite.Verdict{Word: verdict.Helps, Tasks: []skillsuite.TaskCount{{Name: "a"}, {Name: "gone"}}}}
+	doubted := report
+	doubted.LockMatters = &yes
 	mapped := codingSkillTest(&skillsuite.Known{
 		Suite:   &skillsuite.Suite{Tasks: []skillsuite.Task{{Name: "a", Ask: "Write a note."}}},
 		Results: []skillsuite.Result{{Report: report}, {Report: doubted, TestChanged: true}, {}},
@@ -112,5 +113,5 @@ func TestCodingSkillTest_Ask(t *testing.T) {
 	assert.Nil(t, mapped.Results[0].Warning)
 	assert.Nil(t, mapped.Results[1].Verdict.Tasks[0].Ask, "the task can have asked for something else")
 	require.NotNil(t, mapped.Results[1].Warning)
-	assert.Contains(t, *mapped.Results[1].Warning, "the lock refused")
+	assert.Contains(t, *mapped.Results[1].Warning, "the lock had refused")
 }

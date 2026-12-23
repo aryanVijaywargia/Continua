@@ -125,9 +125,10 @@ export function resultsOf(tests: readonly CodingSkillTest[]): SkillResult[] {
           )?.opening,
       });
       const best = own.find(chipOf) ?? own[0];
-      const other = own.find(
+      const others = own.filter(
         (one) => best.verdict && one.verdict && isSmall(one) !== isSmall(best)
       );
+      const other = others.find(chipOf) ?? others[0];
       return { ...withOpening(best), other: other && withOpening(other) };
     })
     .sort(byAge);
@@ -152,7 +153,7 @@ export function partsOf({ small, tasks }: Verdict): TaskPart[] {
     {
       color: 'color-mix(in srgb, var(--series-1) 50%, var(--heat-0))',
       count: rescued - held,
-      text: 'right with it only sometimes',
+      text: 'not clear',
     },
     {
       color: 'color-mix(in srgb, var(--bar) 50%, var(--heat-0))',

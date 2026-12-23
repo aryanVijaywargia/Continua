@@ -36,7 +36,9 @@ func (v *Verdict) smallSays() []string {
 	case c.Rescued == 0:
 		says = append(says, went+".")
 	case c.Held == 0:
-		says = append(says, fmt.Sprintf("%s. With it, %d came right at the first try, and none each time.", went, c.Rescued))
+		says = append(says, fmt.Sprintf("%s. With it, %d came right at the first try, but further runs did not confirm it.", went, c.Rescued))
+	case c.Held < c.Rescued:
+		says = append(says, fmt.Sprintf("%s. With it, %d came right at the first try, and further runs confirmed that for %d.", went, c.Rescued, c.Held))
 	default:
 		says = append(says, fmt.Sprintf("%s. With it, %d came right, each time that it was tried.", went, c.Held))
 	}

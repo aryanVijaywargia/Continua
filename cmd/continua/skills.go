@@ -233,7 +233,7 @@ func describe(out io.Writer, t *skillsuite.Test, details bool) {
 			fmt.Fprintf(out, "Tasks:   %s\n", strings.Join(names, ", "))
 		}
 		if len(s.Requests) > 0 && !isSmall {
-			fmt.Fprintf(out, "It also looks if the agent opens the skill for %d requests.\n", len(s.Requests))
+			fmt.Fprintf(out, "The test asks if the agent opens the skill for %d requests.\n", len(s.Requests))
 		}
 		fmt.Fprintln(out, "To read the whole test first, add --details.")
 	}

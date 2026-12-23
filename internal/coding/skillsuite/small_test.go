@@ -109,6 +109,7 @@ func TestPlay_Small(t *testing.T) {
 	require.Len(t, k.Results, 2)
 	assert.Equal(t, []bool{false, true}, []bool{k.Results[0].IsSmall(), k.Results[1].IsSmall()})
 	assert.Equal(t, "continua skills test notes --model claude-opus-5-6 --thorough --again", k.Again(&k.Results[0]))
+	assert.Empty(t, k.LongTest(&k.Results[1].Report), "the long test is done")
 }
 
 // TestEnd_Older reads a report from before the small test.
@@ -141,42 +142,16 @@ func TestStepText(t *testing.T) {
 	assert.Contains(t, stepText(&verdict.SmallCount{Right: 1, Rescued: 6, Held: 6}, 8, step(true, 1)), "Now the one that was right without it")
 }
 
-// TestInDoubt asks when a call that the lock refused can have changed the answer.
-func TestInDoubt(t *testing.T) {
+func TestReport_Warning(t *testing.T) {
 	t.Parallel()
-	run := func(task string, with, passed bool, refused int) skilltest.Result {
-		return skilltest.Result{Spec: skilltest.Spec{Task: task, With: with}, Passed: passed, Refused: refused}
-	}
-	lost := run("a", false, false, 2)
-	lost.Broken = skilltest.Failed
-	for name, tt := range map[string]struct {
-		word    verdict.Word
-		reasons []verdict.Reason
-		results []skilltest.Result
-		want    *int
-	}{
-		"helps, and it was wrong without it": {verdict.Helps, nil, []skilltest.Result{run("a", false, false, 2), run("a", true, true, 0)}, ptr(1)},
-		"wrong without a refused call too":   {verdict.Helps, nil, []skilltest.Result{run("a", false, false, 2), run("a", false, false, 0), run("a", true, true, 0)}, ptr(0)},
-		"only in runs that were right":       {verdict.Helps, nil, []skilltest.Result{run("a", false, false, 0), run("a", true, true, 3)}, ptr(0)},
-		"wrong on both sides":                {verdict.Helps, nil, []skilltest.Result{run("a", false, false, 2), run("a", true, false, 2), run("b", true, true, 0)}, ptr(0)},
-		"in a run that broke":                {verdict.Helps, nil, []skilltest.Result{lost, run("a", false, false, 0), run("a", true, true, 0)}, ptr(0)},
-		"no help, and it was wrong with it":  {verdict.NotNeeded, nil, []skilltest.Result{run("a", false, false, 0), run("a", true, false, 1)}, ptr(1)},
-		"no help, and wrong only without it": {verdict.NotNeeded, nil, []skilltest.Result{run("a", false, false, 1), run("a", true, false, 0)}, ptr(0)},
-		"nothing was tested":                 {verdict.NotTested, []verdict.Reason{verdict.NeverOpened}, []skilltest.Result{run("a", true, false, 1)}, ptr(0)},
-		"too many broke":                     {verdict.NotTested, []verdict.Reason{verdict.Broken}, []skilltest.Result{run("a", true, false, 1)}, nil},
-	} {
-		v := &Verdict{Word: tt.word, Reasons: tt.reasons, Tasks: countTasks([]string{"a", "b"}, tt.results)}
-		assert.Equal(t, tt.want, inDoubt(v, tt.results), name)
-	}
-
 	r := &Report{Refused: 7, Verdict: &Verdict{Word: verdict.Helps, Tasks: make([]TaskCount, 8)}}
 	assert.Empty(t, r.Warning())
-	assert.Contains(t, r.Notes()[1], "this test is not fair to it", "a report from before it was counted")
-	r.InDoubt = ptr(0)
+	assert.Contains(t, r.Notes()[1], "this test is not fair to it", "a report from before it was looked at")
+	r.LockMatters = ptr(false)
 	assert.Empty(t, r.Warning())
 	assert.Equal(t, "The lock refused 7 calls of the agent. The answer does not depend on that.", r.Notes()[1])
-	r.InDoubt = ptr(2)
-	assert.Contains(t, r.Warning(), "In 2 of 8 tasks, each run that went wrong")
+	r.LockMatters = ptr(true)
+	assert.Contains(t, r.Warning(), "this answer can be wrong")
 	assert.Contains(t, r.Text(), r.Warning())
 	assert.Equal(t, "The lock refused 7 calls of the agent.", r.Notes()[1])
 }
@@ -220,7 +195,7 @@ func TestSmallSays(t *testing.T) {
 		},
 		"by chance": {
 			verdict.CantTell, []verdict.Reason{verdict.Unclear}, verdict.SmallCount{Right: 3, Rescued: 3}, NotSure,
-			[]string{"This test can't tell if the skill helps.", "Chance can explain the difference.", "5 of 8 tasks went wrong without it. With it, 3 came right at the first try, and none each time."},
+			[]string{"This test can't tell if the skill helps.", "Chance can explain the difference.", "5 of 8 tasks went wrong without it. With it, 3 came right at the first try, but further runs did not confirm it."},
 			"sees only a large difference",
 		},
 		"never opened": {

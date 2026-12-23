@@ -106,6 +106,9 @@ type Played struct {
 	*verdict.Verdict
 	Cost    *verdict.Cost
 	Results []Result
+	// LockMatters is true when the rule could have another word if the runs that went wrong after the lock refused a call
+	// had come right.
+	LockMatters bool
 }
 
 // Play does the runs of a test until the rule has a word. do does a single run and says if it passed.
@@ -132,7 +135,11 @@ func (p *Plan) Play(ctx context.Context, do func(context.Context, Spec) (*Result
 			return nil, err
 		}
 		if v.Word != verdict.GoOn {
-			return &Played{Verdict: v, Cost: verdict.CostOf(test), Results: g.results}, nil
+			matters, err := g.lockMatters(v.Word, func(g *game) (*verdict.Verdict, error) { return p.Look(g.test(number)) })
+			if err != nil {
+				return nil, err
+			}
+			return &Played{Verdict: v, Cost: verdict.CostOf(test), Results: g.results, LockMatters: matters}, nil
 		}
 	}
 	return nil, errors.New("the rule has no word after the last run")
@@ -153,7 +160,15 @@ func (p *Plan) PlaySmall(ctx context.Context, do func(context.Context, Spec) (*R
 			return nil, err
 		}
 		if v.Word != verdict.GoOn {
-			return &Played{Verdict: v, Results: g.results}, nil
+			matters, err := g.lockMatters(v.Word, func(g *game) (*verdict.Verdict, error) {
+				test, _ := g.smallTest()
+				v, _, err := verdict.Small(test)
+				return v, err
+			})
+			if err != nil {
+				return nil, err
+			}
+			return &Played{Verdict: v, Results: g.results, LockMatters: matters}, nil
 		}
 		specs := make([]Spec, 0, len(next))
 		for _, n := range next {
@@ -199,6 +214,26 @@ type game struct {
 	failed int
 	// limit is what the first run at a limit of the plan said.
 	limit string
+}
+
+// lockMatters asks the rule again as if the runs that went wrong after a refused call had come right: on each side alone,
+// and on both. When it would want more runs, nobody knows its word, so that counts as another one.
+func (g *game) lockMatters(word verdict.Word, judge func(*game) (*verdict.Verdict, error)) (bool, error) {
+	for _, sides := range [][]bool{{false}, {true}, {false, true}} {
+		other, isOther := &game{plan: g.plan, results: slices.Clone(g.results)}, false
+		for i := range other.results {
+			if r := &other.results[i]; r.Refused > 0 && !r.Passed && slices.Contains(sides, r.With) {
+				r.Passed, isOther = true, true
+			}
+		}
+		if !isOther {
+			continue
+		}
+		if v, err := judge(other); err != nil || v.Word != word {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // head is the first line of the results.

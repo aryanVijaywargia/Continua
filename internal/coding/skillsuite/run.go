@@ -95,10 +95,9 @@ type Report struct {
 	Runs    int `json:"runs"`
 	Broken  int `json:"broken"`
 	Refused int `json:"refused"`
-	// InDoubt is in how many tasks these calls can have changed the answer, or nil when nobody knows, such as in a
-	// report from before it was counted.
-	InDoubt *int    `json:"in_doubt,omitempty"`
-	Dollars float64 `json:"dollars"`
+	// LockMatters is skilltest.Played.LockMatters of any round, or nil in a report from before it was looked at.
+	LockMatters *bool   `json:"lock_matters,omitempty"`
+	Dollars     float64 `json:"dollars"`
 }
 
 // Verdict is the answer of a test in all its rounds.
@@ -192,7 +191,7 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 }
 
 func (t *Test) playAll(ctx context.Context) (*Report, error) {
-	r := &Report{Skill: t.Suite.Skill, Project: t.Suite.Project, Promise: t.Suite.Promise, SkillMark: t.Skill.Mark, SuiteMark: t.Suite.mark(), Model: t.Model}
+	r := &Report{Skill: t.Suite.Skill, Project: t.Suite.Project, Promise: t.Suite.Promise, SkillMark: t.Skill.Mark, SuiteMark: t.Suite.mark(), Model: t.Model, LockMatters: new(bool)}
 	if t.Suite.isSmall(t.Thorough) {
 		return r, t.small(ctx, r)
 	}
@@ -331,7 +330,7 @@ func (t *Test) small(ctx context.Context, r *Report) error {
 	r.Verdict = &Verdict{
 		Word: played.Word, Reasons: played.Reasons, PassedWithout: played.PassedWithout, Tasks: countTasks(names, played.Results), Small: played.Small,
 	}
-	r.InDoubt = inDoubt(r.Verdict, played.Results)
+	*r.LockMatters = played.LockMatters
 	return nil
 }
 
@@ -345,6 +344,7 @@ func (t *Test) rounds(ctx context.Context, r *Report) error {
 		})
 		if err == nil {
 			r.count(played.Results)
+			*r.LockMatters = *r.LockMatters || played.LockMatters
 		}
 		return played, err
 	}
@@ -365,34 +365,7 @@ func (t *Test) rounds(ctx context.Context, r *Report) error {
 		Low: played.Low, High: played.High, ByChance: min(played.ByChanceHelps, played.ByChanceHurts), Cost: played.Cost,
 		Tasks: countTasks(names, played.Results),
 	}
-	r.InDoubt = inDoubt(r.Verdict, played.Results)
 	return nil
-}
-
-// inDoubt counts the tasks in which the lock can have changed the answer: each run that went wrong had a call that the lock
-// refused, on the side whose faults speak for the answer. That is the side without the skill when it helps, and else the
-// other one. It is nil when there is no answer to doubt.
-func inDoubt(v *Verdict, results []skilltest.Result) *int {
-	if v.has(verdict.Broken) {
-		return nil
-	}
-	helps, doubts := v.Word == verdict.Helps, 0
-	for i := range v.Tasks {
-		task := &v.Tasks[i]
-		if v.Word == verdict.NotTested || helps && task.With == 0 { // Its faults do not speak for the answer.
-			continue
-		}
-		wrong, refused := 0, 0
-		for j := range results {
-			one := &results[j]
-			if one.Task == task.Name && one.Broken == "" && one.With != helps && !one.Passed {
-				wrong++
-				refused += number(one.Refused > 0)
-			}
-		}
-		doubts += number(wrong > 0 && wrong == refused)
-	}
-	return &doubts
 }
 
 func countTasks(names []string, results []skilltest.Result) []TaskCount {

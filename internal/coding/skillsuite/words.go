@@ -145,9 +145,9 @@ func (r *Report) Notes() []string {
 	if r.Refused > 0 {
 		note := fmt.Sprintf("The lock refused %d %s of the agent.", r.Refused, pick(r.Refused, "call", "calls"))
 		switch {
-		case r.InDoubt == nil:
+		case r.LockMatters == nil:
 			note += " If the skill needs the internet or files outside of the project, this test is not fair to it."
-		case *r.InDoubt == 0:
+		case !*r.LockMatters:
 			note += " The answer does not depend on that."
 		}
 		notes = append(notes, note)
@@ -160,11 +160,10 @@ func (r *Report) Notes() []string {
 
 // Warning says why the answer can be wrong though the test went well, or "".
 func (r *Report) Warning() string {
-	if r.InDoubt == nil || *r.InDoubt == 0 {
+	if r.LockMatters == nil || !*r.LockMatters {
 		return ""
 	}
-	return fmt.Sprintf("In %s, each run that went wrong had a call that the lock refused. If these tasks need the internet or files outside of the project, this answer can be wrong.",
-		tasksOf(*r.InDoubt, len(r.Verdict.Tasks)))
+	return "In some runs that went wrong, the lock had refused a call. If the tasks need the internet or files outside of the project, this answer can be wrong."
 }
 
 // Says is what the opening check showed, the answer first.

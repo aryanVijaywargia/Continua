@@ -72,3 +72,51 @@ func TestPlaySmall(t *testing.T) {
 		}
 	})
 }
+
+// TestLockMatters has tests in which the lock refuses calls, and asks if the answer can hang on them.
+func TestLockMatters(t *testing.T) {
+	t.Parallel()
+	tasks := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	for name, tt := range map[string]struct {
+		do       func(Spec) (passed, refused bool)
+		word     verdict.Word
+		want     bool
+		thorough bool
+	}{
+		"no call is refused":               {do: func(s Spec) (bool, bool) { return s.With, false }, word: verdict.Helps},
+		"only runs that came right":        {do: func(s Spec) (bool, bool) { return s.With, s.With }, word: verdict.Helps},
+		"one of many tasks":                {do: func(s Spec) (bool, bool) { return s.With && s.Task != "h", !s.With && s.Task == "a" }, word: verdict.Helps},
+		"the first runs of all tasks":      {do: func(s Spec) (bool, bool) { return s.With, !s.With && s.Number == 1 }, word: verdict.Helps, want: true},
+		"too hard on the side that set it": {do: func(s Spec) (bool, bool) { return false, !s.With }, word: verdict.CantTell, want: true},
+		"no help, wrong with it":           {do: func(s Spec) (bool, bool) { return s.Task < "e", s.With }, word: verdict.NotNeeded, want: true},
+		"no help, all right without it":    {do: func(s Spec) (bool, bool) { return true, true }, word: verdict.NotNeeded},
+		"one of two runs of each task, thorough": {
+			do: func(s Spec) (bool, bool) { return s.With && s.Number == 1, !s.With && s.Number == 1 }, word: verdict.Helps, want: true, thorough: true,
+		},
+		"runs that came right, thorough": {do: func(s Spec) (bool, bool) { return s.With, s.With }, word: verdict.Helps, thorough: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &Plan{Tasks: tasks, Seed: 1, AtOnce: 3, Log: filepath.Join(t.TempDir(), "log.jsonl"), Look: verdict.First}
+			play := p.PlaySmall
+			if tt.thorough {
+				play = p.Play
+			}
+			got, err := play(t.Context(), func(_ context.Context, spec Spec) (*Result, error) {
+				passed, refused := tt.do(spec)
+				r := &Result{Passed: passed, Opened: spec.With}
+				if refused {
+					r.Refused = 2
+				}
+				return r, nil
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tt.word, got.Word)
+			assert.Equal(t, tt.want, got.LockMatters)
+			for _, r := range got.Results {
+				passed, _ := tt.do(r.Spec)
+				assert.Equal(t, passed, r.Passed, "the results stay as they are")
+			}
+		})
+	}
+}
