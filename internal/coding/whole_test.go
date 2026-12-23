@@ -3,8 +3,13 @@ package coding
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -106,4 +111,65 @@ func TestImporter_ARowOfADatabaseChanges(t *testing.T) {
 	keepText(t, once)
 	importOnce(t, newImporter(once, []agentlog.History{open(dir)}))
 	assert.Equal(t, dump(t, once), dump(t, db))
+}
+
+// piLines writes a session of Pi with some skills and requests. Without ids it is one of an old version.
+func piLines(t *testing.T, name string, skills, requests int, withIDs bool) {
+	t.Helper()
+	at := samplekit.DefaultEnd.Add(-time.Hour)
+	var lines strings.Builder
+	n := 0
+	add := func(kind string, fields map[string]any) {
+		n++
+		at = at.Add(time.Second)
+		fields["type"], fields["timestamp"] = kind, at.Format(time.RFC3339Nano)
+		if withIDs {
+			fields["id"] = fmt.Sprintf("e%d", n)
+		}
+		require.NoError(t, json.NewEncoder(&lines).Encode(fields))
+	}
+	add("session", map[string]any{"cwd": "/home/dev/projects/tide-clock"})
+	var listed strings.Builder
+	for i := range skills {
+		fmt.Fprintf(&listed, "<skill><name>a-long-skill-name-%d</name><description>Help.</description></skill>", i)
+	}
+	add("message", map[string]any{"message": map[string]any{"role": "system", "sections": map[string]any{"skills": listed.String()}}})
+	for i := range requests {
+		add("message", map[string]any{"message": map[string]any{"role": "user", "content": fmt.Sprintf("prompt %d", i+1), "timestamp": at.UnixMicro()}})
+		add("message", map[string]any{"message": map[string]any{
+			"role": "assistant", "model": "made-up-1", "usage": map[string]any{"input": 100 + i, "output": 10},
+			"content": []any{map[string]any{"type": "text", "text": "Done."}, map[string]any{"type": "toolCall", "name": "read", "arguments": map[string]any{"path": "a.go"}}},
+		}})
+	}
+	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
+	require.NoError(t, os.WriteFile(name, []byte(lines.String()), 0o600))
+}
+
+// The rows of a session that grew are those of one read, also when a long list of skills is before them.
+// A session without ids, and with times in another unit, is read too.
+func TestImporter_AWholeSessionGrows(t *testing.T) {
+	t.Parallel()
+	for _, skills := range []int{1, 60} {
+		for _, withIDs := range []bool{true, false} {
+			t.Run(fmt.Sprint(skills, withIDs), func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				name := filepath.Join(dir, "--tide--", "2026-01-01_one.jsonl")
+				grown, once := openTestDB(t), openTestDB(t)
+				keepText(t, grown)
+				keepText(t, once)
+				im := newImporter(grown, []agentlog.History{pi.NewHistory(dir)})
+				for _, requests := range []int{4, 6} {
+					piLines(t, name, skills, requests, withIDs)
+					importOnce(t, im)
+					require.Zero(t, im.state().FilesFailed)
+				}
+				importOnce(t, newImporter(once, []agentlog.History{pi.NewHistory(dir)}))
+				assert.Equal(t, dump(t, once), dump(t, grown))
+				var input, requests int64
+				require.NoError(t, grown.file.ReadDB().QueryRow(`SELECT sum(input_tokens), (SELECT count(*) FROM requests) FROM sessions`).Scan(&input, &requests))
+				assert.Equal(t, []int64{615, 6}, []int64{input, requests})
+			})
+		}
+	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/agentlog/pi"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
@@ -43,7 +44,9 @@ func newCheckupClient(t *testing.T, action, folder string) *checkupClient {
 	}
 	c := &checkupClient{path: filepath.Join(dir, "coding.db"), home: filepath.Join(dir, "home"), facts: facts, answer: func() string { return action }}
 	server, err := mcpserver.New(&mcpserver.Options{ConsoleURL: consoleURL, Coding: &mcpserver.Coding{
-		Path: c.path, Folder: folder, Histories: []agentlog.History{claudecode.NewHistory(filepath.Join(dir, "claude", "projects"))},
+		Path: c.path, Folder: folder, Histories: []agentlog.History{
+			claudecode.NewHistory(filepath.Join(dir, "claude", "projects")), pi.NewHistory(filepath.Join(dir, "pi")),
+		},
 		Places: agentsetup.Places{ClaudeFolder: filepath.Join(c.home, ".claude"), ClaudeState: filepath.Join(c.home, ".claude.json")},
 	}})
 	require.NoError(t, err)
@@ -216,4 +219,19 @@ func TestCheckup_NotAllowed(t *testing.T) {
 	assert.Contains(t, c.ask(t, "coding_checkup", nil)["says"], "no past session in it yet")
 	_, failed := c.call(t, "coding_checkup", map[string]any{"summary": "x"})
 	assert.True(t, failed)
+}
+
+// An agent that the user starts to use after the yes is not read, and the check-up says so.
+func TestCheckup_AnotherAgentLater(t *testing.T) {
+	c := newCheckupClient(t, "accept", "")
+	first := c.ask(t, "coding_checkup", nil)
+	assert.Equal(t, "done", first["state"])
+	assert.Nil(t, first["not_read"])
+	assert.NotContains(t, c.asked[0], "Pi")
+
+	require.NoError(t, samplekit.WritePi(filepath.Dir(c.path), samplekit.Options{End: time.Now()}))
+	second := c.ask(t, "coding_checkup", nil)
+	assert.Len(t, c.asked, 1)
+	assert.Equal(t, first["sessions"], second["sessions"])
+	assert.Contains(t, second["not_read"], "does not read the sessions of Pi.")
 }

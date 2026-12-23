@@ -14,7 +14,7 @@ import (
 func Version(reader int) int { return (reader*100+version)*1000 + shell.CheckVersion }
 
 // version is that of this package.
-const version = 1
+const version = 2
 
 // reader turns the lines of a Session into batches. Each change of the history gives a file with
 // another start, so it always reads the whole file.
@@ -54,6 +54,10 @@ func (r *reader) Line(line []byte) {
 	var record struct {
 		Session *Session
 		Event
+	}
+	if line == nil { // It was too long.
+		r.Part.SkippedLines++
+		return
 	}
 	if err := json.Unmarshal(line, &record); err != nil {
 		r.Err = fmt.Errorf("read the lines of a session: %w", err)

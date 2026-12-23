@@ -575,6 +575,22 @@ func TestChanges_InstructionsOfBoth(t *testing.T) {
 	assert.False(t, everywhere)
 }
 
+func TestInstructionFile_OfTheUser(t *testing.T) {
+	t.Parallel()
+	for file, want := range map[string]agentlog.Agent{
+		"/home/dev/.pi/agent/AGENTS.md":                 agentlog.Pi,
+		"/Users/dev/.config/opencode/AGENTS.md":         agentlog.OpenCode,
+		"/home/dev/.pi/agent/skills/ship/SKILL.md":      agentlog.Pi,
+		"/home/dev/.config/opencode/skills/ab/SKILL.md": agentlog.OpenCode,
+	} {
+		_, agents, everywhere := instructionFile(file, &Session{})
+		assert.Equal(t, []agentlog.Agent{want}, agents, file)
+		assert.True(t, everywhere, file)
+	}
+	_, agents, _ := instructionFile("/home/dev/.config/claude/AGENTS.md", &Session{})
+	assert.Empty(t, agents)
+}
+
 // A change in the folder of a project that the user joined to another one is one of both.
 func TestChanges_JoinedProjects(t *testing.T) {
 	db := openTestDB(t)

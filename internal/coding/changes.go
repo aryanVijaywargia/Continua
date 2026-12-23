@@ -1071,7 +1071,7 @@ func (f *changeFinder) models(ctx context.Context) error {
 }
 
 var (
-	ofHome = regexp.MustCompile(`^(?:/root|/(?:home|Users)/[^/]+)/\.(claude|codex|agents|gemini|cursor|grok|pi)/(.+)$`)
+	ofHome = regexp.MustCompile(`^(?:/root|/(?:home|Users)/[^/]+)/\.(?:(claude|codex|agents|gemini|cursor|grok|pi)|config/(opencode))/(.+)$`)
 	// A skill is in a folder of its own.
 	ofSkill = regexp.MustCompile(`^skills/([^/]+)/SKILL\.md$`)
 )
@@ -1156,7 +1156,7 @@ func instructionFile(file string, s *Session) (changed Changed, agents []agentlo
 	folder := ""
 	switch home := ofHome.FindStringSubmatch(file); {
 	case home != nil:
-		folder, file, everywhere = home[1], home[2], true
+		folder, file, everywhere = home[1]+home[2], home[3], true
 	case path.IsAbs(file):
 		inside, ok := strings.CutPrefix(worktree.ReplaceAllString(file, ""), s.own.Path+"/")
 		if !ok { // A worktree can be anywhere.
@@ -1166,6 +1166,9 @@ func instructionFile(file string, s *Session) (changed Changed, agents []agentlo
 			return Changed{}, nil, false
 		}
 		file = inside
+	}
+	if folder == "pi" { // It has its own files in a folder below.
+		file = strings.TrimPrefix(file, "agent/")
 	}
 	if folder == "" {
 		file = strings.TrimPrefix(file, "./")

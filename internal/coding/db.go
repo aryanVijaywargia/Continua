@@ -276,6 +276,15 @@ func (db *DB) MayRead(ctx context.Context, project string) (bool, error) {
 	return db.MayTell(ctx, repositoryID(db.folders.named(project)))
 }
 
+// MayReadOf is MayRead for the sessions of one agent.
+func (db *DB) MayReadOf(ctx context.Context, agent agentlog.Agent, project string) (bool, error) {
+	permission, err := db.Permission(ctx)
+	if err != nil {
+		return false, err
+	}
+	return permission.Covers(agent, repositoryID(db.folders.named(project))), nil
+}
+
 // MayTell is MayRead for the id of a project. What was read stays stored after the user took the
 // permission back, but an agent gets nothing of it. Of joined projects it needs the permission for
 // each. Two copies that Continua joined itself are only one project while it is the same for both.

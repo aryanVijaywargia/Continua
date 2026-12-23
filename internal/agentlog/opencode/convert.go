@@ -78,7 +78,9 @@ func (f *failure) text() string {
 	if f == nil || f.Name == "MessageAbortedError" || strings.HasSuffix(f.Type, "interrupted") || strings.HasSuffix(f.Type, "aborted") {
 		return ""
 	}
-	return strings.TrimSpace(cmp.Or(f.Name, f.Type, "Error") + ": " + cmp.Or(f.Data.Message, f.Message))
+	// The next lines can be the answer of the server.
+	message, _, _ := strings.Cut(strings.TrimSpace(cmp.Or(f.Data.Message, f.Message)), "\n")
+	return strings.TrimSpace(cmp.Or(f.Name, f.Type, "Error") + ": " + message)
 }
 
 // answer is a message of the model. OpenCode 1.x has the first fields of the model, and 2.x Model.
@@ -525,7 +527,9 @@ func (c *converter) finished(call *whole.Call, about *metadata) {
 	switch {
 	case about.Status == "running":
 		call.Mark = agentlog.NoResult
-		c.background[about.ShellID] = call
+		if about.ShellID != "" {
+			c.background[about.ShellID] = call
+		}
 	case about.Exit != nil:
 		call.ExitCode, call.Mark = about.Exit, markOf(*about.Exit)
 	case strings.Contains(call.Output, "User aborted the command"):

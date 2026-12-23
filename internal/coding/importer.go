@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -650,12 +651,16 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 	}
 	goesOn := !isNew && !again && in.goOn(&position)
 	if f.Packed() && !isNew && !goesOn { // It can only be read from its start to its end.
-		start, err := folder.OpenOf(history, file.Path)
+		start, ok := f.(io.Seeker)
+		if ok { // It is in memory.
+			_, err = start.Seek(0, io.SeekStart)
+		} else {
+			f.Close()
+			f, err = folder.OpenOf(history, file.Path)
+		}
 		if err != nil {
 			return err
 		}
-		f.Close()
-		f = start
 		if in, err = newInput(f, history.ReaderVersion()); err != nil {
 			return err
 		}

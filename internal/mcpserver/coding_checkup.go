@@ -52,9 +52,11 @@ type checkupAnswer struct {
 	New         int      `json:"new_since_then,omitempty"`
 	Gone        int      `json:"gone_since_then,omitempty"`
 	CanAsk      []string `json:"user_can_ask,omitempty"`
-	Next        string   `json:"next"`
-	URL         string   `json:"url"`
-	Trust       string   `json:"content_trust,omitempty"`
+	// NotRead says which agents have sessions that the user did not allow.
+	NotRead string `json:"not_read,omitempty"`
+	Next    string `json:"next"`
+	URL     string `json:"url"`
+	Trust   string `json:"content_trust,omitempty"`
 }
 
 func (a *checkupAnswer) shorten() bool {
@@ -165,6 +167,25 @@ func (s *server) inUse() []agentlog.History {
 	return histories
 }
 
+// notRead says which agents have sessions here and got no yes for the project, such as one that the user
+// started to use after the yes. It is not a question: a no would have to be kept, or it would come each time.
+func (s *server) notRead(ctx context.Context, db *coding.DB) (string, error) {
+	var agents []agentlog.History
+	for _, history := range s.inUse() {
+		may, err := db.MayReadOf(ctx, history.Agent(), coding.ProjectFolder(s.Coding.Folder))
+		if err != nil {
+			return "", err
+		}
+		if files, _ := history.Count(); files > 0 && !may {
+			agents = append(agents, history)
+		}
+	}
+	if len(agents) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("Continua does not read the sessions of %s. The user can allow it on %s/settings", namesOf(agents), s.agentsURL()), nil
+}
+
 // askedFor says what a question was about, to see whether the answer is still about the same.
 func askedFor(project string, histories []agentlog.History) string {
 	return project + "\n" + namesOf(histories)
@@ -264,11 +285,15 @@ func (s *server) runCheckup(ctx context.Context) (result answer, err error) {
 		return nil, err
 	}
 	q.setup = s.setupOf(q.project)
-	return q.checkup(ctx, db, progress.FilesFailed)
+	notRead, err := s.notRead(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return q.checkup(ctx, db, progress.FilesFailed, notRead)
 }
 
 // checkup says what the sessions show, compared with the check-up before, which is in file.
-func (q *question) checkup(ctx context.Context, file *coding.DB, unread int) (answer, error) {
+func (q *question) checkup(ctx context.Context, file *coding.DB, unread int, notRead string) (answer, error) {
 	activity, err := q.db.Activity(ctx, &coding.Filter{Projects: []string{q.project.ID}})
 	if err != nil {
 		return nil, err
@@ -292,7 +317,7 @@ func (q *question) checkup(ctx context.Context, file *coding.DB, unread int) (an
 	}
 	groups := answers.Grouped(claims)
 	result := &checkupAnswer{
-		Project: q.project.Name, State: "done", Unread: unread, Sessions: len(activity.Sessions), Total: len(groups), RepeatedWork: repeated,
+		Project: q.project.Name, State: "done", Unread: unread, NotRead: notRead, Sessions: len(activity.Sessions), Total: len(groups), RepeatedWork: repeated,
 		CanAsk: questions(groups), URL: q.agents, Trust: trust,
 		Next: "Tell the user in at most 5 short sentences what you found, with the numbers, and then what they can ask. " +
 			"Change nothing before they agree. Then call coding_checkup with your summary. Continua cannot test skills yet, so do not say that it did.",

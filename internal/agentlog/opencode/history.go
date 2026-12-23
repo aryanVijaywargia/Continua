@@ -52,7 +52,9 @@ var (
 
 // listing has the sessions of one database at a look.
 type listing struct {
-	stamp    stamp
+	stamp stamp
+	// quick is true when the numbers of old sessions are those of an earlier look.
+	quick    bool
 	sessions map[string]session
 }
 
@@ -166,14 +168,14 @@ func (h *History) Files(all bool) ([]agentlog.File, error) {
 			continue
 		}
 		last, ok := h.last[name]
-		if err == nil && (!ok || last.stamp != now) {
+		if err == nil && (!ok || last.stamp != now || all && last.quick) {
 			before := last.sessions
 			if all {
 				before = nil
 			}
 			var sessions map[string]session
 			if sessions, err = list(name, before); err == nil {
-				last = listing{stamp: now, sessions: sessions}
+				last = listing{stamp: now, quick: before != nil, sessions: sessions}
 			}
 		}
 		if err != nil {

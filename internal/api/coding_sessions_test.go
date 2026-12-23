@@ -16,6 +16,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/codex"
+	"github.com/continua-ai/continua/internal/agentlog/opencode"
 	"github.com/continua-ai/continua/internal/agentlog/price"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 	"github.com/continua-ai/continua/internal/coding"
@@ -302,6 +303,27 @@ func TestCoding_ReadsCodexToo(t *testing.T) {
 	status = consent(`"claude_code"`)
 	assert.False(t, status.Agents[1].Consented)
 	assert.Equal(t, list.Total, getCoding[CodingSessionList](t, router, "/api/coding/sessions?agent=codex").Total, "what is stored stays")
+}
+
+// A plugin of OpenCode asked for the second turn of one session.
+func TestCoding_AutomaticRequests(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, samplekit.WriteOpenCode(dir, samplekit.Options{End: time.Now()}))
+	router, _ := newCodingRouter(t, opencode.NewHistory(opencode.Places{Data: filepath.Join(dir, "opencode")}))
+	require.Equal(t, http.StatusOK, codingRequestTo(router, http.MethodPost, "/api/coding/consent", `{"agents":["opencode"]}`).Code)
+	require.Eventually(t, func() bool {
+		status := getCoding[CodingStatus](t, router, "/api/coding/status")
+		return status.Import != nil && status.Import.FinishedAt != nil
+	}, 30*time.Second, 5*time.Millisecond)
+	var automatic []string
+	for _, session := range getCoding[CodingSessionList](t, router, "/api/coding/sessions").Sessions {
+		for _, request := range getCoding[CodingSessionDetail](t, router, "/api/coding/sessions/"+session.Id).Requests {
+			if request.Automatic != nil && !request.Inherited {
+				automatic = append(automatic, *request.Prompt)
+			}
+		}
+	}
+	assert.Equal(t, []string{"Write the release notes."}, automatic)
 }
 
 // Two requests at one time must not wait for each other, also while the settings change.

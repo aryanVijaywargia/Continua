@@ -27,7 +27,8 @@ const readTries = 3
 // ReadDatabase opens a database of an agent and calls read, which can be called again and then has to forget
 // what it read before. The agent can write to the database at the same time.
 //
-// It changes nothing in the folder. When there is no journal, no program has the database open, and SQLite
+// It never changes the database. After a crash of the agent SQLite can leave the files beside it that a reader
+// needs, and the agent uses them again. When there is no journal, no program has the database open, and SQLite
 // would make the files that a reader beside a writer needs. So it then reads the file as one that nobody
 // changes, and looks afterwards whether that was true.
 func ReadDatabase(name string, read func(*Database) error) error {

@@ -43,6 +43,15 @@ type History struct {
 	// about has what the lists of conversations say, and lists says when they changed.
 	about map[string]about
 	lists string
+	// places has the folders of the conversations that had to be read for them.
+	places map[string]place
+}
+
+// place is the folder of a conversation when it had this size and time.
+type place struct {
+	size    int64
+	changed time.Time
+	folder  string
 }
 
 var (
@@ -63,7 +72,7 @@ type about struct {
 }
 
 // NewHistory returns the history in this folder of Gemini.
-func NewHistory(root string) *History { return &History{folder: root} }
+func NewHistory(root string) *History { return &History{folder: root, places: map[string]place{}} }
 
 // DefaultFolder returns where Antigravity keeps its files on this machine.
 func DefaultFolder() (string, error) {
@@ -278,14 +287,28 @@ func folderOf(address string) string {
 	return filepath.Clean(to.Path)
 }
 
-// Where implements agentlog.History.
+// Where implements agentlog.History. Without one folder in the list, only the commands of the whole
+// conversation say it.
 func (h *History) Where(file *agentlog.File) (string, error) {
 	c := h.conversation(file.Path)
-	session, err := c.read()
+	if len(c.about.folders) == 1 {
+		return c.about.folders[0], nil
+	}
+	h.mu.Lock()
+	known, ok := h.places[file.Path]
+	h.mu.Unlock()
+	if ok && known.size == c.size() && known.changed.Equal(c.changed()) {
+		return known.folder, nil
+	}
+	steps, err := readTranscript(c.transcript.Path, &whole.Session{})
 	if err != nil {
 		return "", err
 	}
-	return session.Folder, nil
+	known = place{c.size(), c.changed(), c.folder(steps)}
+	h.mu.Lock()
+	h.places[file.Path] = known
+	h.mu.Unlock()
+	return known.folder, nil
 }
 
 // Open implements folder.Opener.

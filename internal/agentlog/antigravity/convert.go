@@ -35,6 +35,10 @@ type step struct {
 	Output    int64 `json:"output_tokens"`
 }
 
+func (s *step) tokens() agentlog.Tokens {
+	return agentlog.Tokens{Input: s.Input, CacheRead: s.CacheRead, Output: s.Output}
+}
+
 type toolCall struct {
 	Name string          `json:"name"`
 	Args json.RawMessage `json:"args"`
@@ -188,28 +192,41 @@ func countsOf(data []byte) (c counts) {
 var isModel = regexp.MustCompile(`^[\w./:-]{1,100}$`)
 
 // perAnswer returns the counts of each answer, by the index of its step. The rows say nothing about their
-// steps, so they are only taken when there is one for each answer. Otherwise all counts are with the last
-// answer: the sum of the conversation is right, and nothing says what a single answer used.
+// steps, so they are only taken when there is one for each answer. Otherwise those of the transcript count,
+// when every answer has them. Without them all counts are with the last answer: the sum of the conversation
+// is right, and nothing says what a single answer used.
 func (u *usage) perAnswer(steps []step) map[int]counts {
 	found := make(map[int]counts, len(u.rows))
+	last, inTranscript := -1, true
+	for i := range steps {
+		if s := &steps[i]; s.Type == response {
+			last, inTranscript = s.Index, inTranscript && s.tokens() != (agentlog.Tokens{})
+			found[last] = counts{model: s.Model, tokens: s.tokens()}
+		}
+	}
 	if len(u.rows) == len(u.answers) {
 		for i, index := range u.answers {
-			found[index] = u.rows[i]
+			row := u.rows[i]
+			if row.tokens == (agentlog.Tokens{}) {
+				row.tokens = found[index].tokens
+			}
+			row.model = cmp.Or(row.model, found[index].model)
+			found[index] = row
 		}
 		return found
 	}
-	last := -1
-	for i := range steps {
-		if steps[i].Type == response {
-			last = steps[i].Index
-		}
+	if inTranscript || len(u.rows) == 0 {
+		return found
 	}
 	var sum counts
 	for _, row := range u.rows {
 		sum.model = cmp.Or(row.model, sum.model)
 		sum.tokens = sum.tokens.Add(row.tokens)
 	}
-	found[last] = sum
+	for index := range found {
+		found[index] = counts{model: found[index].model}
+	}
+	found[last] = counts{model: cmp.Or(sum.model, found[last].model), tokens: sum.tokens}
 	return found
 }
 
@@ -228,11 +245,8 @@ func convert(out *whole.Session, steps []step, used usage) {
 		case checkpoint:
 			out.Add(whole.Event{Compaction: &whole.Compaction{ID: id, Trigger: "auto", At: at}})
 		case response:
-			c, ok := counted[s.Index]
-			if !ok || c.tokens == (agentlog.Tokens{}) {
-				c.tokens = agentlog.Tokens{Input: s.Input, CacheRead: s.CacheRead, Output: s.Output}
-			}
-			model = cmp.Or(c.model, s.Model, model, "unknown")
+			c := counted[s.Index]
+			model = cmp.Or(c.model, model, "unknown")
 			text := s.Content
 			if s.Status == "ERROR" {
 				text = cmp.Or(text, s.Error)

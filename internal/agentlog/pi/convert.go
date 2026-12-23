@@ -146,7 +146,12 @@ func (c *converter) entry(e *entry) (unknown string) {
 }
 
 // copyKey is the same for an entry in a session and in its forks: Pi copies the lines as they are.
-func (e *entry) copyKey() string { return e.ID + " " + e.Timestamp }
+func (e *entry) copyKey() string {
+	if e.ID == "" { // Pi gives an old session its ids when somebody opens it.
+		return ""
+	}
+	return e.ID + " " + e.Timestamp
+}
 
 // beside adds an answer that the model gave to Pi and not to the user, for its tokens.
 func (c *converter) beside(e *entry, at time.Time) {
@@ -249,8 +254,10 @@ func (c *converter) answer(e *entry, at time.Time) {
 	m := &e.Message
 	blocks := c.blocks(m)
 	text := textIn(blocks, "\n\n")
-	if m.StopReason == "error" && m.ErrorMessage != "" {
-		text = strings.TrimSpace(text + "\n\n" + m.ErrorMessage)
+	if m.StopReason == "error" {
+		// The next lines can be the answer of the server.
+		message, _, _ := strings.Cut(strings.TrimSpace(m.ErrorMessage), "\n")
+		text = strings.TrimSpace(text + "\n\n" + message)
 	}
 	start, end := milli(m.Timestamp), at
 	if !start.IsZero() && m.DurationMs > 0 {

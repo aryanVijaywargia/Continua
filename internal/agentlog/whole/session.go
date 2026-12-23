@@ -23,6 +23,10 @@ import (
 
 // Session is what the history has of one session, or of one subagent.
 type Session struct {
+	// Sum is a hash of all the rest. Encode sets it. It is the first field, so that every change also changes
+	// the start of the made-up file: the importer looks there to see if it can go on, and a Reader cannot.
+	Sum string
+
 	Version, Folder, Branch, Remote string
 	// Title is the one of the agent, or "": then the first prompt is the title.
 	Title string
@@ -35,9 +39,6 @@ type Session struct {
 
 	// Events are in the order in which they happened.
 	Events []Event `json:"-"`
-	// Sum is a hash of the events. Encode sets it, so that a change of any event changes the start of
-	// the made-up file.
-	Sum string
 }
 
 // Event is what happened. One of its fields is set.
@@ -150,17 +151,49 @@ func (s *Session) Encode() ([]byte, error) {
 			return nil, fmt.Errorf("write a session as lines: %w", err)
 		}
 	}
-	sum := sha256.Sum256(events.Bytes())
-	s.Sum = hex.EncodeToString(sum[:])
-	first, err := json.Marshal(struct{ Session *Session }{s})
+	s.Sum = ""
+	head := struct{ Session *Session }{s}
+	first, err := json.Marshal(head)
 	if err != nil {
+		return nil, fmt.Errorf("write a session as lines: %w", err)
+	}
+	sum := sha256.New()
+	sum.Write(first)
+	sum.Write(events.Bytes())
+	s.Sum = hex.EncodeToString(sum.Sum(nil))
+	if first, err = json.Marshal(head); err != nil {
 		return nil, fmt.Errorf("write a session as lines: %w", err)
 	}
 	return append(append(first, '\n'), events.Bytes()...), nil
 }
 
+// ids gives each step and each prompt an ID that nothing else of its kind has.
+type ids map[string]int
+
+func (seen ids) unique(id, copied *string) {
+	seen[*id]++
+	n := seen[*id]
+	if n == 1 && *id != "" {
+		return
+	}
+	*id = fmt.Sprintf("%s#%d", *id, n)
+	if copied != nil {
+		*copied = "" // Nothing says which message it is a copy of.
+	}
+}
+
+// isTime reports whether the store can have a time. An agent can write one in another unit.
+func isTime(at time.Time) bool { return at.Year() > 1970 && at.Year() < 3000 }
+
 // complete fills in what follows from the rest: times, ids that are there twice, and skills in use.
 func (s *Session) complete() {
+	for i := range s.Events {
+		for _, at := range s.Events[i].times() {
+			if !isTime(*at) {
+				*at = time.Time{}
+			}
+		}
+	}
 	last := time.Time{}
 	fill := func(at *time.Time) {
 		*at = cmp.Or(*at, last)
@@ -174,20 +207,19 @@ func (s *Session) complete() {
 			break
 		}
 	}
-	seen := map[string]int{}
-	unique := func(id *string) {
-		seen[*id]++
-		if n := seen[*id]; n > 1 {
-			*id = fmt.Sprintf("%s#%d", *id, n)
-		}
-	}
+	prompts, steps := ids{}, ids{}
+	answers := map[string]string{} // The new ID of the last answer with an ID.
 	first := map[string]*Call{}
 	for i := range s.Events {
 		switch e := &s.Events[i]; {
 		case e.Prompt != nil:
+			prompts.unique(&e.Prompt.ID, &e.Prompt.Copy)
 			fill(&e.Prompt.At)
 		case e.Answer != nil:
 			a := e.Answer
+			before := a.ID
+			steps.unique(&a.ID, &a.Copy)
+			answers[before] = a.ID
 			a.Start = cmp.Or(a.Start, a.End)
 			fill(&a.Start)
 			if a.End.Before(a.Start) {
@@ -197,17 +229,38 @@ func (s *Session) complete() {
 				first[a.Skill] = nil // Its text came with the prompt.
 			}
 		case e.Call != nil:
-			unique(&e.Call.ID)
+			steps.unique(&e.Call.ID, nil)
+			if id, ok := answers[e.Call.Answer]; ok {
+				e.Call.Answer = id
+			}
 			fill(&e.Call.Start)
 			if c := e.Call; !c.End.IsZero() && c.End.Before(c.Start) {
 				c.End = c.Start
 			}
 			useSkills(e.Call, first)
 		case e.Compaction != nil:
+			steps.unique(&e.Compaction.ID, &e.Compaction.Copy)
 			fill(&e.Compaction.At)
 		case e.Elsewhere != nil:
 			fill(e.Elsewhere)
 		}
+	}
+}
+
+func (e *Event) times() []*time.Time {
+	switch {
+	case e.Prompt != nil:
+		return []*time.Time{&e.Prompt.At}
+	case e.Answer != nil:
+		return []*time.Time{&e.Answer.Start, &e.Answer.End}
+	case e.Call != nil:
+		return []*time.Time{&e.Call.Start, &e.Call.End}
+	case e.Compaction != nil:
+		return []*time.Time{&e.Compaction.At}
+	case e.Elsewhere != nil:
+		return []*time.Time{e.Elsewhere}
+	default:
+		return nil
 	}
 }
 
