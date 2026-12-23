@@ -16,9 +16,6 @@ CREATE TABLE engine_undo_items (
     PRIMARY KEY (run_id, seq)
 ) STRICT;
 
--- The items that a plan waits for: executors ask for them all the time, and few exist.
-CREATE INDEX idx_engine_undo_items_open ON engine_undo_items (run_id, seq) WHERE outcome IS NULL;
-
 -- The last attempt of the step that can have run: its executor and its start. executor_id names
 -- the one that got the result last, which can be another account or another directory, and a
 -- compensation needs the one that ran the call. When a call that would run again does not go
