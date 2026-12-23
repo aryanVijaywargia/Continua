@@ -32,12 +32,35 @@ func TestEffect_Verdict(t *testing.T) {
 		verdict Verdict
 		says    string
 	}{
-		"one number is lower": {coding.Change{Problems: lower, Cost: same}, VerdictBetter, "It is better since then: less went wrong."},
-		"one is higher":       {coding.Change{Problems: same, Setup: higher}, VerdictWorse, "It is worse since then: the agent reads more before it begins."},
-		"both":                {coding.Change{Problems: lower, Setup: higher}, VerdictMixed, "Some of it is better since then, and some is worse: less went wrong and the agent reads more before it begins."},
-		"none":                {coding.Change{Problems: same}, VerdictSame, "There is no big difference since then."},
+		"one number is lower":      {coding.Change{Problems: lower, Cost: same}, VerdictBetter, "It is better since then: less went wrong."},
+		"one is higher":            {coding.Change{Problems: higher}, VerdictWorse, "It is worse since then: more went wrong."},
+		"it only costs more":       {coding.Change{Kind: coding.ChangeAdded, Problems: same, Setup: higher, Cost: higher}, VerdictSame, "There is no big difference since then."},
+		"it only costs less":       {coding.Change{Kind: coding.ChangeModel, Problems: unknown, Cost: lower}, VerdictUnknown, "There is no clear difference in the 12 sessions since then. A small one takes more sessions to see."},
+		"what went out":            {coding.Change{Kind: coding.ChangeSwitchedOff, Problems: same, Setup: lower}, VerdictBetter, "It is better since then: the agent reads less before it begins."},
+		"it is smaller, but worse": {coding.Change{Kind: coding.ChangeRemoved, Problems: higher, Setup: lower}, VerdictWorse, "It is worse since then: more went wrong."},
+		"it is smaller, and nobody knows if it is worse": {
+			coding.Change{Kind: coding.ChangeSwitchedOff, Problems: compared(0.1, 0.4, 12, coding.TrendUnknown), Setup: lower}, VerdictUnknown,
+			"There is no clear difference in the 12 sessions since then. A small one takes more sessions to see.",
+		},
+		"others came with it": {
+			coding.Change{Problems: unknown, Crowded: true}, VerdictUnknown,
+			"Nobody can say, because other changes came so close to it that too few sessions show this one alone.",
+		},
+		"nobody sees what else changed": {
+			coding.Change{Problems: unknown, Crowded: true, Unseen: true}, VerdictUnknown,
+			"Nobody can say, because the text of sessions close to it is hidden or deleted. So Continua can't see if the instructions changed too.",
+		},
+		"few, and other changes too": {
+			coding.Change{Problems: compared(0.5, 0, 8, coding.TrendUnknown), Crowded: true}, VerdictUnknown,
+			"Nobody can say, because other changes came so close to it that too few sessions show this one alone.",
+		},
+		"it grew anyway": {
+			coding.Change{Problems: coding.Compared{Before: 0.1, After: 0.5, SessionsBefore: 40, SessionsAfter: 40, Trend: coding.TrendUnknown, Gradual: true}}, VerdictUnknown,
+			"Nobody can say. There is a difference, but it did not clearly come with this change: it can be one that grew over time.",
+		},
+		"none": {coding.Change{Problems: same}, VerdictSame, "There is no big difference since then."},
 		"one is the same and one not clear": {
-			coding.Change{Problems: unknown, Setup: same}, VerdictUnknown,
+			coding.Change{Answered: append(answered(unknown), answered(same)...)}, VerdictUnknown,
 			"There is no clear difference in the 40 sessions since then. A small one takes more sessions to see.",
 		},
 		"one of two was rare": {

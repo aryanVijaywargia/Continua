@@ -519,6 +519,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listTypedRequestsStmt, err = db.PrepareContext(ctx, listTypedRequests); err != nil {
 		return nil, fmt.Errorf("error preparing query ListTypedRequests: %w", err)
 	}
+	if q.listUnseenEditsStmt, err = db.PrepareContext(ctx, listUnseenEdits); err != nil {
+		return nil, fmt.Errorf("error preparing query ListUnseenEdits: %w", err)
+	}
 	if q.listUsedExtensionsStmt, err = db.PrepareContext(ctx, listUsedExtensions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUsedExtensions: %w", err)
 	}
@@ -1547,6 +1550,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listTypedRequestsStmt: %w", cerr)
 		}
 	}
+	if q.listUnseenEditsStmt != nil {
+		if cerr := q.listUnseenEditsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listUnseenEditsStmt: %w", cerr)
+		}
+	}
 	if q.listUsedExtensionsStmt != nil {
 		if cerr := q.listUsedExtensionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listUsedExtensionsStmt: %w", cerr)
@@ -2081,6 +2089,7 @@ type Queries struct {
 	listToolUsesStmt              *sql.Stmt
 	listTypedCommandsStmt         *sql.Stmt
 	listTypedRequestsStmt         *sql.Stmt
+	listUnseenEditsStmt           *sql.Stmt
 	listUsedExtensionsStmt        *sql.Stmt
 	listVersionsStmt              *sql.Stmt
 	listWorkElsewhereStmt         *sql.Stmt
@@ -2318,6 +2327,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listToolUsesStmt:              q.listToolUsesStmt,
 		listTypedCommandsStmt:         q.listTypedCommandsStmt,
 		listTypedRequestsStmt:         q.listTypedRequestsStmt,
+		listUnseenEditsStmt:           q.listUnseenEditsStmt,
 		listUsedExtensionsStmt:        q.listUsedExtensionsStmt,
 		listVersionsStmt:              q.listVersionsStmt,
 		listWorkElsewhereStmt:         q.listWorkElsewhereStmt,

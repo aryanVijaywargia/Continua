@@ -159,6 +159,13 @@ func TestSkills(t *testing.T) {
 	assert.NotContains(t, skillsNamed(look(&coding.Filter{})), "rare")
 	assert.Empty(t, look(&coding.Filter{Agents: []agentlog.Agent{agentlog.Codex}}).Skills)
 
+	// No session shows what a hook loads.
+	require.Equal(t, SkillTryWithout, byName["lost-too"].Group)
+	s.write(t, "harbor/.claude/settings.json", `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "cat .claude/skills/lost-too/SKILL.md"}]}]}}`)
+	loaded := skillsNamed(look(&coding.Filter{}))["lost-too"]
+	assert.Equal(t, SkillFine, loaded.Group)
+	assert.Equal(t, "Nobody opened it in 30 sessions, but a hook, a subagent or your instructions can load it, and no session shows that.", loaded.Facts[0].Says)
+
 	// While Continua still reads, it calls nothing unused.
 	scope.Reading = true
 	for _, skill := range look(&coding.Filter{}).Skills {
@@ -205,6 +212,19 @@ func TestSkills_TwoProjects(t *testing.T) {
 	assert.NotEqual(t, SkillGone, twin.Facts[1].Kind)
 	assert.Equal(t, SkillCommandFails, byName["release"].Facts[0].Kind)
 	assert.NotEqual(t, SkillCommandFails, byName["release"].Facts[1].Kind, "it did not run in the other project")
+
+	// A hook of one project loads a skill that the other one has too.
+	s.write(t, "quay/.claude/skills/lost-too/SKILL.md", "---\ndescription: x\n---\n")
+	s.write(t, "harbor/.claude/settings.json", `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "cat .claude/skills/lost-too/SKILL.md"}]}]}}`)
+	list, err = Skills(ctx, db, scope, &coding.Filter{}, time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, SkillFine, skillsNamed(list)["lost-too"].Group)
+	assert.Contains(t, skillsNamed(list)["lost-too"].Facts[0].Says, "but a hook, a subagent or your instructions can load it")
+	cleaning, err := CleanUp(ctx, db, scope)
+	require.NoError(t, err)
+	at := slices.IndexFunc(cleaning.Items, func(item SetupItem) bool { return item.Name == "lost-too" })
+	require.GreaterOrEqual(t, at, 0, "the clean-up can still suggest the one of the other project")
+	assert.Equal(t, "quay", cleaning.Items[at].Project.ID)
 
 	// With the target back, the old failures say nothing.
 	s.write(t, "harbor/Makefile", "notes:\n\techo\n")
