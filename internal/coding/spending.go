@@ -2,6 +2,7 @@ package coding
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -322,11 +323,19 @@ func (g *group) spendingHabits() (habits []Habit) {
 			}
 			cases = append(cases, c)
 		}
-		if took*share < all || len(cases) < findingSessions {
+		if len(cases) == 0 {
 			return nil
 		}
 		h := g.habit(kind, "", cases)
+		if !h.keep(took*share >= all && len(cases) >= findingSessions) {
+			return nil
+		}
 		h.OfTimes, h.OfSessions, h.StillTrue = len(priced), len(priced), g.lately(cases)
+		could := sessionsOf(priced)
+		if kind == HabitLargeSetup { // That of a session that goes on from another one is not known.
+			maps.DeleteFunc(could, func(s *Session, _ bool) bool { return s.row.SetupTokens == 0 })
+		}
+		h.measured = h.Decision.measure(cases, could)
 		h.Spending = &SpendingOf{Nanos: took, OfNanos: all, Unpriced: len(g.sessions) - len(priced)}
 		habits = append(habits, h)
 		return &habits[len(habits)-1]
@@ -356,16 +365,17 @@ func (g *group) spendingHabits() (habits []Habit) {
 		}
 		h.OfTimes = h.Times
 	}
-	if middle >= largeSetup {
-		if h := add(HabitLargeSetup, setupShare, setup, func(row *codingsqlite.Session) (evidence string, source, seq *int64) {
-			if row.SetupTokens < largeSetup {
-				return "", nil, nil
-			}
-			return fmt.Sprintf("It began with about %d,000 tokens beside the prompt, which took %s of the %s of this session.",
-				(row.SetupTokens+500)/1000, Dollars(row.SetupNanos), Dollars(row.CostNanos)), nil, nil
-		}); h != nil {
-			h.Spending.Tokens = middle
+	if middle < largeSetup {
+		setup = 0
+	}
+	if h := add(HabitLargeSetup, setupShare, setup, func(row *codingsqlite.Session) (evidence string, source, seq *int64) {
+		if row.SetupTokens < largeSetup {
+			return "", nil, nil
 		}
+		return fmt.Sprintf("It began with about %d,000 tokens beside the prompt, which took %s of the %s of this session.",
+			(row.SetupTokens+500)/1000, Dollars(row.SetupNanos), Dollars(row.CostNanos)), nil, nil
+	}); h != nil {
+		h.Spending.Tokens = middle
 	}
 	return habits
 }

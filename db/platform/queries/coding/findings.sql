@@ -42,7 +42,7 @@ WHERE requests.typed = 1 AND messages.counted_in IS NULL AND sources.subagent_id
 ORDER BY requests.started_at;
 
 -- name: ListSkillUses :many
-SELECT sources.session, steps.skill, steps.started_at FROM steps
+SELECT sources.session, steps.skill, steps.started_at, steps.mark, steps.name FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
 WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL AND sources.session IN (sqlc.slice(sessions));

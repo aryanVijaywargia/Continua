@@ -76,6 +76,7 @@ func (g *group) hookRules(tried map[string][]*run) (habits []Habit, explained ma
 		if g.ruleEnded(rule, h.LastSeen, same) {
 			h.StillTrue = NoLonger
 		}
+		h.measured = h.Decision.measure(cases, sessionsOf(uses))
 		habits = append(habits, h)
 	}
 	return habits, explained

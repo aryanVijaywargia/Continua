@@ -146,6 +146,7 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	}
 	f.setCases(failed)
 	f.WorkedInstead = &WorkedInstead{
+		Class:  failed[0].class,
 		Failed: shown(before), Worked: shown(worked[best]),
 		FailedSessions: failedSessions, WorkedSessions: bestSessions, Within: soon,
 	}
@@ -167,6 +168,14 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 		}
 	}
 	g.sinceChange(&f, chances, after)
+	if f.Decision.State == DecisionApplied {
+		either := slices.Clone(uses)
+		for _, lane := range g.lanes {
+			either = append(either, runsWith(lane, func(r *run) bool { return r.normalized == best })...)
+		}
+		f.measured = f.Decision.measure(failed, sessionsOf(either))
+		f.measured.otherwise = failedOtherwise(either, key)
+	}
 	return f, true
 }
 

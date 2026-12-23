@@ -46,6 +46,7 @@ import { problemOf } from '../words';
 import { countHours, drawActivity } from './activity';
 import { writeDraft } from './drafts';
 import { SampleSetup } from './cleanUp';
+import { sampleEffects } from './effects';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
@@ -624,6 +625,19 @@ class SampleApi implements CodingApi {
       throw new ApiError(409, 'coding_text_missing', 'Continua has no text of these sessions.');
     }
     return writeDraft(found, kind);
+  }
+
+  async listEffects({ agent, from, project }: CodingFilter) {
+    this.requireConsent();
+    return {
+      outdated: false,
+      changes: sampleEffects(
+        (effect) =>
+          (!agent || agent.includes(effect.agent)) &&
+          (!project || !effect.repository || project.includes(effect.repository.id)) &&
+          (!from || effect.at >= from)
+      ),
+    };
   }
 
   async getCleanUp({ agent, project }: CodingFilter) {

@@ -51,6 +51,7 @@ func (g *group) repeated() []Finding {
 		f.setCases(single[command])
 		f.Repeated = &Repeated{Commands: []string{shown(before)}, Times: len(before)}
 		g.sinceChange(&f, g.sessionsAfter(&f), after)
+		f.measured = g.byHand(&f, single[command], command)
 		f.OfSessions, f.StillTrue = len(g.sessions), g.lately(f.cases)
 		findings = append(findings, f)
 	}
@@ -163,6 +164,11 @@ func (g *group) repeatedChains(lanes [][]*run) (findings []Finding, inChains map
 		f.setCases(append(starts(lanes, places), after...))
 		f.Repeated = &Repeated{Commands: texts, Times: len(places)}
 		g.sinceChange(&f, g.sessionsAfter(&f), after)
+		if f.measured = g.byHand(&f, starts(lanes, c.places), c.commands...); f.measured != nil {
+			for _, command := range c.commands {
+				f.Repeated.Row = append(f.Repeated.Row, texts[slices.Index(commands, command)])
+			}
+		}
 		f.OfSessions, f.StillTrue = len(g.sessions), g.lately(f.cases)
 		findings = append(findings, f)
 	}
@@ -258,6 +264,7 @@ func (g *group) repeatedRequests() (findings []Finding) {
 		f.setCases(requests[key])
 		f.Repeated = &Repeated{Request: shorten(strings.TrimSpace(before[len(before)-1].text), maxPrompt), Times: len(before)}
 		g.sinceChange(&f, g.sessionsAfter(&f), after)
+		f.measured = g.byHand(&f, requests[key])
 		f.OfSessions, f.StillTrue = len(g.sessions), g.lately(f.cases)
 		findings = append(findings, f)
 	}
