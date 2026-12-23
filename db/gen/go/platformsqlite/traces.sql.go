@@ -544,20 +544,17 @@ func (q *Queries) ListTracesBySessionAsc(ctx context.Context, arg ListTracesBySe
 	return items, nil
 }
 
-const lockTraceUUID = `-- name: LockTraceUUID :one
+const traceUUID = `-- name: TraceUUID :one
 SELECT id FROM traces WHERE project_id = ? AND trace_id = ?
 `
 
-type LockTraceUUIDParams struct {
+type TraceUUIDParams struct {
 	ProjectID uuid.UUID
 	TraceID   string
 }
 
-// Resolve a trace by external id. Postgres takes the trace's row lock here. A SQLite
-// write transaction holds the database's write lock from BEGIN IMMEDIATE on, so the
-// read alone keeps other writers off the trace until the transaction ends.
-func (q *Queries) LockTraceUUID(ctx context.Context, arg LockTraceUUIDParams) (uuid.UUID, error) {
-	row := q.queryRow(ctx, q.lockTraceUUIDStmt, lockTraceUUID, arg.ProjectID, arg.TraceID)
+func (q *Queries) TraceUUID(ctx context.Context, arg TraceUUIDParams) (uuid.UUID, error) {
+	row := q.queryRow(ctx, q.traceUUIDStmt, traceUUID, arg.ProjectID, arg.TraceID)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -582,7 +579,14 @@ VALUES (
     ?23, ?23, ?23
 )
 ON CONFLICT (project_id, trace_id) DO UPDATE SET
+    -- A trace keeps the first session it is filed under; a later session only files a
+    -- trace that has none yet. Moving the trace used to leave the first session listing
+    -- nothing.
     session_id = COALESCE(traces.session_id, excluded.session_id),
+    -- A name fills a trace with no name. Otherwise a producer-set name (source 0) always
+    -- replaces the stored one, and a derived name replaces only a weaker derived one: a
+    -- root span name replaces a fallback, but not a workflow name an earlier export set.
+    -- The two CASEs share one condition, so name and name_source change together.
     name = CASE
         WHEN excluded.name IS NOT NULL AND (
             traces.name IS NULL
@@ -638,7 +642,10 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     output_original_size_bytes = CASE WHEN excluded.output IS NULL THEN traces.output_original_size_bytes ELSE excluded.output_original_size_bytes END,
     output_truncation_reason = CASE WHEN excluded.output IS NULL THEN traces.output_truncation_reason ELSE excluded.output_truncation_reason END,
     -- The engine journal owns the status of a run's trace (#455). Only the journal sets
-    -- engine_run_id in this store.
+    -- engine_run_id. A settled trace is never reopened: not by a status-less upsert (every
+    -- OTLP export, since OTLP has no trace-completion concept) and not by a start record
+    -- that lands after the end record (the Python SDK sends them in separate, concurrent
+    -- batches).
     status = CASE
         WHEN traces.engine_run_id IS NOT NULL THEN traces.status
         WHEN traces.status IN ('failed', 'error') THEN traces.status
@@ -689,13 +696,10 @@ type UpsertTraceParams struct {
 
 // Upsert trace with patch semantics: NULL values don't overwrite existing.
 // 'running', which is also the ingest default for an absent status, never replaces a
-// stored status, and 'failed'/'error' is never downgraded. ../traces.sql explains each
-// rule; this port keeps them. Where Postgres uses LEAST and GREATEST, which skip a
-// NULL, SQLite's min and max return NULL, and the COALESCE around them then takes the
-// one value that is set.
+// stored status, and 'failed'/'error' is never downgraded. min and max return NULL when
+// one value is NULL, and the COALESCE around them then takes the one value that is set.
 //
-// The metadata merge gives what Postgres `COALESCE(traces.metadata, '{}') ||
-// excluded.metadata` gives: a shallow merge in which the incoming keys win
+// The metadata merge is shallow, and the incoming keys win
 // (sessions.sql UpsertSessionContext has the method). A stored NULL metadata merges as
 // an empty object, because json_each(NULL) has no rows, so a trace that arrived without
 // metadata keeps the metadata of later records (#552).

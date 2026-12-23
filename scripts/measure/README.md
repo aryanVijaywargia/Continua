@@ -2,17 +2,14 @@
 
 `make measure` records what the Continua server costs on this machine, so each phase of the local-first plan has a number to beat.
 
-The tool builds `./cmd/continua` into a temp directory and starts it once, which applies the migrations. By default it measures the server a user runs: no `DATABASE_URL`, data in SQLite in a temp `CONTINUA_HOME`. A run takes about 45 seconds.
-
-`MEASURE_STORE=postgres make measure` measures the server on Postgres. It needs a running Postgres server: set `MEASURE_POSTGRES_URL` to a database on that server (default `postgres://continua:continua@localhost:5432/postgres?sslmode=disable`). The user must be able to create databases. The tool creates its own database and drops it at the end.
+The tool builds `./cmd/continua` into a temp directory and starts it once, which applies the migrations. It measures the server a user runs, with its data in SQLite in a temp `CONTINUA_HOME`. A run takes about 45 seconds.
 
 | Metric | How |
 |---|---|
 | Startup to healthy | From process start to the first `200` from `/api/health`. Median of 3 starts. |
-| Idle RSS and CPU | One server, from 11 s after it is healthy (Postgres has then flushed the startup statistics) for 30 s. `ps` on macOS, `/proc` on Linux. |
+| Idle RSS and CPU | One server, from 11 s after it is healthy for 30 s. `ps` on macOS, `/proc` on Linux. |
 | Idle memory | The RSS at the end of the same window, without the clean pages of files, such as the code of the binary: the OS drops those at once when it needs memory, and reads them again from the file. The physical footprint of `vmmap --summary` on macOS (the Memory column of Activity Monitor), `RssAnon` plus `RssShmem` of `/proc/<pid>/status` on Linux. |
-| Idle growth of continua.db and its WAL | SQLite: the change in the size of `continua.db` and `continua.db-wal` over the same 30 s. A commit appends its pages to the WAL, so an idle server that writes grows it. |
-| Idle SQL transactions | Postgres: `xact_commit + xact_rollback` of the database in `pg_stat_database`, over the same 30 s. |
+| Idle growth of continua.db and its WAL | The change in the size of `continua.db` and `continua.db-wal` over the same 30 s. A commit appends its pages to the WAL, so an idle server that writes grows it. |
 | Ingest | 250 `POST /v1/ingest` batches from 4 clients to the same server. One batch is 1 trace, 20 spans and 10 events, about 31 KB of JSON. |
 | Peak RSS | Maximum resident memory of that server process over its whole run (startup, idle and ingest), from the OS after it exits. |
 
@@ -25,8 +22,8 @@ The tool builds `./cmd/continua` into a temp directory and starts it once, which
 | Idle, empty database | The rows above, over 60 s, as the gate asks for a minute. |
 | Ingest | 1,500 batches: 30,000 spans. |
 | Idle with 30,000 spans, before the first AI request | The same rows, over 60 s, after a wait of 2 min 15 s. An idle Go server gives back the memory of an ingest only after a GC, which the runtime forces every 2 minutes. |
-| First AI request | `GET /api/ai/settings`, which starts the AI service, and the daily token cap set to 0 (none): the index reads more tokens than the default cap, and the stub costs nothing. On SQLite, semantic search on with the stub, and a semantic query; the row records the time until the index covers every span. Postgres answers 501, and the semantic rows are n/a. |
-| Idle with 30,000 spans, after the first AI request | The same rows, over 60 s, after the same wait. The spans are the same as in the window before, so the change is the cost of AI. On SQLite the idle CPU row is the cost of the semantic sweeper, which runs every 30 s once semantic search is on. |
+| First AI request | `GET /api/ai/settings`, which starts the AI service, and the daily token cap set to 0 (none): the index reads more tokens than the default cap, and the stub costs nothing. Then semantic search on with the stub, and a semantic query; the row records the time until the index covers every span. |
+| Idle with 30,000 spans, after the first AI request | The same rows, over 60 s, after the same wait. The spans are the same as in the window before, so the change is the cost of AI. The idle CPU row is the cost of the semantic sweeper, which runs every 30 s once semantic search is on. |
 | Ingest with semantic search on | 30,000 more spans. |
 | Ingest with semantic search on and queries | 30,000 more spans, with a semantic query each 100 ms, so the index catches up all the time: the worst case of #618. |
 
@@ -37,7 +34,7 @@ The run ends with an "AI release gate" table, and exits with an error when a row
 - ingest at least 10,000 spans/s, also with semantic search on;
 - no failed query in the ingest with queries.
 
-The rows "record" have no mark. The memory rows show the RSS too. The mark is on the idle memory and not on the RSS since #737: on macOS the RSS of the same idle server, before any AI request, was 27.5 MB in one run and 46.2 MB in another, as the OS kept the clean pages of the binary resident (about 16 to 22 MB) or not. On SQLite the idle SQL row compares the growth of the database files, which does not show reads; only Postgres counts each statement. A run takes about 9 minutes. Ctrl-C stops it with status 130, and it still stops the server and drops its database.
+The rows "record" have no mark. The memory rows show the RSS too. The mark is on the idle memory and not on the RSS since #737: on macOS the RSS of the same idle server, before any AI request, was 27.5 MB in one run and 46.2 MB in another, as the OS kept the clean pages of the binary resident (about 16 to 22 MB) or not. The idle SQL row compares the growth of the database files, which does not show reads. A run takes about 9 minutes. Ctrl-C stops it with status 130, and it still stops the server.
 
 ### First run (2026-12-18)
 
@@ -146,6 +143,4 @@ Per-commit `fullfsync` (macOS). With `fullfsync(1)` on the write connection as w
 ## Differences from issue #437
 
 - The idle window is 30 s, not 60 s, so a run takes about 45 s. River polls at a steady rate, and 30 s gives the same 4.4 per second as the 60 s manual measurement behind the plan.
-- It counts transactions, not statements. `pg_stat_database` counts transactions for each database; a statement count needs the `pg_stat_statements` extension, which a default Postgres does not load.
 - Peak RSS is the high-water mark of the server process over the whole run, not a sample taken after the ingest. The ingest sets the peak (idle RSS is about 27 MB), and the OS value is exact.
-- It does not need `psql`: it talks to Postgres through pgx.

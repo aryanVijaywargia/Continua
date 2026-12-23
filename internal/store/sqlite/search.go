@@ -41,7 +41,7 @@ const traceSortTime = "COALESCE(t.start_time, t.server_received_at)"
 // trace's name, trace_id, user_id or session external id, or in the name, status message
 // or span_id of one of its spans: "checkout_flow" matches the name "Checkout Flow", and
 // "émile" matches "Émile". There is no stemmer, so "checkouts" does not match
-// "checkout", where Postgres matches word stems. And the query matches, as a substring
+// "checkout". And the query matches, as a substring
 // whose ASCII letters fold case, the trace's trace_id, name, user_id or session external
 // id, or the name, status message or span_id of one of its spans: a pasted part of an id
 // still finds its trace. A query of 8 to 36 hex digits and dashes also matches the
@@ -271,9 +271,6 @@ func ftsError(err error) error {
 	}
 	return err
 }
-
-// SearchesPlainWords implements store.Store.
-func (s *Store) SearchesPlainWords() bool { return true }
 
 // SearchSpans implements store.Store. fts_meta finds the query's words in a span's name,
 // status message or span_id, and ranks the spans by bm25. The query also matches one of

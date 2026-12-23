@@ -91,10 +91,9 @@ export class ApiError extends Error {
 
 /**
  * Default React Query retry policy. A 4xx answer is final (a missing trace
- * stays missing), and so is a 501: the server does not have the feature, such
- * as the engine on a server with Postgres, and a stored value that is
- * damaged. Only other server failures and
- * network failures are retried.
+ * stays missing), and so is a 501, for a feature that the server does not have,
+ * and a stored value that is damaged. Only other server failures and network
+ * failures are retried.
  */
 export function shouldRetryQuery(failureCount: number, error: Error): boolean {
   if (

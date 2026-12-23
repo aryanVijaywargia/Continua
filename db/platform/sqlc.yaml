@@ -1,42 +1,6 @@
 version: "2"
 sql:
-  - engine: "postgresql"
-    queries: "queries/"
-    schema: "migrations/postgres/"
-    gen:
-      go:
-        package: "platform"
-        out: "../gen/go/platform"
-        sql_package: "pgx/v5"
-        emit_json_tags: true
-        emit_empty_slices: true
-        emit_pointers_for_null_types: true
-        overrides:
-          - db_type: "uuid"
-            go_type: "github.com/google/uuid.UUID"
-          - db_type: "timestamptz"
-            go_type: "time.Time"
-          - db_type: "jsonb"
-            go_type:
-              import: "encoding/json"
-              type: "RawMessage"
-          - column: "ai_steps.args_json"
-            go_type:
-              import: "encoding/json"
-              type: "RawMessage"
-          - column: "ai_steps.result_json"
-            go_type:
-              import: "encoding/json"
-              type: "RawMessage"
-          - column: "ai_steps.entity_ids_json"
-            go_type:
-              import: "encoding/json"
-              type: "RawMessage"
-          - column: "ai_steps.data_json"
-            go_type:
-              import: "encoding/json"
-              type: "RawMessage"
-  # The platform queries ported to SQLite (#450), against the baseline in db/schema/.
+  # The platform queries (#450), against the baseline in db/schema/.
   # The caller generates every id and binds every time: the schema has no defaults for
   # them. The Go types follow the column types: times are int64 microseconds since the
   # Unix epoch, UTC, and JSON columns are string, so they bind as TEXT (a []byte binds

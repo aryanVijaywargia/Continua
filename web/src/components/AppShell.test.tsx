@@ -231,9 +231,9 @@ describe('AppShell', () => {
     }
   });
 
-  it('asks a server without approvals (Postgres mode) for their count only once', async () => {
+  it('asks a server that refuses this console for the count only once', async () => {
     gateCountMock.mockImplementation(async () =>
-      jsonResponse({ code: 'engine_unavailable', message: 'No journal.' }, 501)
+      jsonResponse({ code: 'forbidden', message: 'Not from here.' }, 403)
     );
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

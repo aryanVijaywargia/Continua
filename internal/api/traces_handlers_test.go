@@ -1145,7 +1145,7 @@ func TestSearchTracesAndSpans(t *testing.T) {
 		{"/api/traces/search", `{"query":"` + strings.Repeat("é", 1001) + `"}`, "invalid_request"},
 		{"/api/traces/search", `{"filters":[` + strings.Repeat(`{"field":"name","op":"exists"},`, 50) + `{"field":"name","op":"exists"}]}`, "invalid_filter"},
 		{"/api/traces/search", `{"filters":[{"field":"trace_status","op":"eq","value":"failed"}]}`, "invalid_filter"},
-		// A start before 4713 BC, which Postgres does not take.
+		// A start before 4713 BC.
 		{"/api/traces/search", `{"cursor":` + strconv.Quote(*encodeSearchCursor("-300000000000000000/" + traces[0].ID.String())) + `}`, "invalid_cursor"},
 		// A cursor of a search with a query does not fit one without, and the reverse.
 		{"/api/traces/search", `{"cursor":` + strconv.Quote(*page.NextCursor) + `}`, "invalid_cursor"},

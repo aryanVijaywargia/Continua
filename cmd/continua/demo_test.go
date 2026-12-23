@@ -3,16 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
@@ -23,27 +23,28 @@ import (
 // continua demo sends the sample traces to the server, which stores them in project demo,
 // where the console's trace and session lists show them. A second run adds no rows.
 func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
-	databaseURL := newEmptyTestDatabase(t)
-	setServeTestEnv(t, databaseURL)
-	ctx := context.Background()
+	home := setSQLiteServeTestEnv(t)
+	t.Setenv("LOG_LEVEL", "")
 
 	started := time.Now()
 	out := runDemoCommand(t)
 
-	pool, err := pgxpool.New(ctx, databaseURL)
+	db, err := sql.Open("sqlite", filepath.Join(home, "continua.db"))
 	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-	var projectID uuid.UUID
-	require.NoError(t, pool.QueryRow(ctx, "SELECT id FROM projects WHERE name = 'demo'").Scan(&projectID))
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	var projectID string
+	require.NoError(t, db.QueryRow("SELECT id FROM projects WHERE name = 'demo'").Scan(&projectID))
 	assert.Contains(t, out, `Loaded 3 sample traces into project "demo".`)
-	assert.Contains(t, out, "/traces?project_id="+projectID.String())
+	assert.Contains(t, out, "/traces?project_id="+projectID)
 
 	var handler http.Handler
 	app := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&handler))
 	require.NoError(t, app.Err())
+	require.NoError(t, app.Start(context.Background()))
+	defer func() { require.NoError(t, app.Stop(context.Background())) }()
 
 	var traces api.TraceList
-	getJSON(t, handler, "/api/traces?project_id="+projectID.String(), &traces)
+	getJSON(t, handler, "/api/traces?project_id="+projectID, &traces)
 	statuses := make(map[string]api.TraceStatus, len(traces.Traces))
 	for _, trace := range traces.Traces {
 		statuses[trace.Name] = trace.Status
@@ -57,7 +58,7 @@ func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
 	}, statuses)
 
 	var sessions api.SessionList
-	getJSON(t, handler, "/api/sessions?project_id="+projectID.String(), &sessions)
+	getJSON(t, handler, "/api/sessions?project_id="+projectID, &sessions)
 	traceCounts := make(map[string]int, len(sessions.Sessions))
 	for _, session := range sessions.Sessions {
 		require.NotNil(t, session.TraceCount)
@@ -65,10 +66,10 @@ func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
 	}
 	assert.Equal(t, map[string]int{"demo-research": 1, "demo-code-review": 1, "demo-incident": 1}, traceCounts)
 
-	before := countDemoRows(t, pool)
+	before := countDemoRows(t, db)
 	out = runDemoCommand(t)
 	assert.Contains(t, out, `The sample traces are already in project "demo".`)
-	assert.Equal(t, before, countDemoRows(t, pool), "a second continua demo must add no rows")
+	assert.Equal(t, before, countDemoRows(t, db), "a second continua demo must add no rows")
 }
 
 // Without a server, continua demo says how to start one, and creates no data file.
@@ -126,12 +127,12 @@ func getJSON(t *testing.T, handler http.Handler, target string, into any) {
 }
 
 // countDemoRows counts the rows of every table that continua demo writes.
-func countDemoRows(t *testing.T, pool *pgxpool.Pool) map[string]int {
+func countDemoRows(t *testing.T, db *sql.DB) map[string]int {
 	t.Helper()
 	counts := make(map[string]int)
 	for _, table := range []string{"projects", "ingest_batches", "sessions", "traces", "spans", "span_events"} {
 		var n int
-		require.NoError(t, pool.QueryRow(context.Background(), "SELECT COUNT(*) FROM "+table).Scan(&n))
+		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM "+table).Scan(&n))
 		counts[table] = n
 	}
 	return counts

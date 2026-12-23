@@ -197,7 +197,7 @@ func TestOTLPTraces_IdentityContentEncodingStillWorks(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // The resource attribute map is copied onto every span in the ResourceSpans, so a
-// single large resource attribute multiplies into gigabytes of jsonb written in
+// single large resource attribute multiplies into gigabytes of JSON written in
 // one transaction. The copied block must be bounded.
 func TestOTLPTraces_LargeResourceAttributesDoNotFanOutIntoEverySpan(t *testing.T) {
 	server, s, projectID := newOTLPServer(t)
@@ -259,11 +259,10 @@ func TestOTLPTraces_NonFiniteDoubleAttributeKeepsMetadata(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// M2: characters Postgres cannot store
+// M2: characters that the store does not take
 // ---------------------------------------------------------------------------
 
-// A NUL byte reaches Postgres as `cannot be converted to text`, which is not an
-// ingest.ValidationError, so the handler answered 500 and rolled the batch back.
+// A NUL byte in a text is the client's error: an ingest.ValidationError, not a 500.
 func TestOTLPTraces_NULByteReturnsClientError(t *testing.T) {
 	server, _, projectID := newOTLPServer(t)
 
@@ -294,8 +293,7 @@ func TestOTLPTraces_NULByteReturnsClientError(t *testing.T) {
 // M3: unbounded identity lengths
 // ---------------------------------------------------------------------------
 
-// sessions.user_id is covered by a btree index, so a multi-kilobyte user.id fails
-// with `index row size ... exceeds btree version 4 maximum` and loses the batch.
+// sessions.user_id is indexed, so the length of a user.id has a bound.
 func TestOTLPTraces_OversizedIdentityAttributesReturnClientError(t *testing.T) {
 	server, _, projectID := newOTLPServer(t)
 
@@ -493,12 +491,11 @@ func TestOTLPTraces_ResponsesUseTheRequestEncoding(t *testing.T) {
 	}
 }
 
-// An OTLP exporter retries only the statuses the spec marks retryable. When an export
-// keeps losing lock conflicts with other writers, it must get 503 with google.rpc.Status
+// An OTLP exporter retries only the statuses the spec marks retryable. When another
+// program locks the data file for too long, an export must get 503 with google.rpc.Status
 // UNAVAILABLE in its own encoding, so it retries instead of dropping the spans.
-func TestOTLPTraces_ConflictRetryExhaustionReturnsUnavailable(t *testing.T) {
-	server, s, projectID := newPostgresIngestServer(t)
-	testutil.ForceInsertSQLState(t, s.Pool(), "ingest_batches", projectID, "40P01")
+func TestOTLPTraces_BusyDatabaseReturnsUnavailable(t *testing.T) {
+	server, projectID := newBusyIngestServer(t)
 
 	jsonExport := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":%q,
 		"spanId":"0123456789abcdef","name":"root","startTimeUnixNano":"1"}]}]}]}`,
@@ -679,11 +676,10 @@ func TestOTLPTraces_StoredNullUserNameIsFilledByALaterExport(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// m3: deterministic lock ordering
+// m3: deterministic order of traces
 // ---------------------------------------------------------------------------
 
-// Normalize ordered traces by first-span appearance, so two concurrent exports
-// with overlapping trace sets could lock rows in opposite orders and deadlock.
+// Normalize orders traces by their id, not by the span that comes first.
 func TestNormalizeOrdersTracesDeterministically(t *testing.T) {
 	traceA := make([]byte, 16)
 	traceA[0] = 0x01

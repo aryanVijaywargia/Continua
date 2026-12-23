@@ -67,9 +67,9 @@ type GetSessionNarrativeSummaryRow struct {
 }
 
 // A session with no trace gets one row of zeros. Its started_at and last_activity_at
-// are -62135596800000000, which is 0001-01-01 in microseconds (Go's zero time), as
-// Postgres returns '0001-01-01'. The multi-argument max returns NULL for the NULL row
-// of the LEFT JOIN, and the aggregate MAX skips it, as GREATEST does on Postgres.
+// are -62135596800000000, which is 0001-01-01 in microseconds (Go's zero time).
+// The multi-argument max returns NULL for the NULL row of the LEFT JOIN, and the
+// aggregate MAX skips it.
 func (q *Queries) GetSessionNarrativeSummary(ctx context.Context, arg GetSessionNarrativeSummaryParams) (GetSessionNarrativeSummaryRow, error) {
 	row := q.queryRow(ctx, q.getSessionNarrativeSummaryStmt, getSessionNarrativeSummary, arg.ID, arg.ProjectID)
 	var i GetSessionNarrativeSummaryRow
@@ -185,8 +185,7 @@ SELECT
             WHERE se.trace_id = t.id
         ), 0)
     ) AS INTEGER) AS latest_activity_at,
-    -- Milliseconds rounded half away from zero, as Postgres rounds a numeric to a
-    -- bigint, in integer arithmetic (a REAL quotient loses digits past 2^53).
+    -- Milliseconds rounded half away from zero, in integer arithmetic (a REAL quotient loses digits past 2^53).
     CAST(CASE
         WHEN t.end_time IS NULL THEN -1
         ELSE (t.end_time - COALESCE(t.start_time, t.server_received_at)
@@ -223,11 +222,10 @@ type ListSessionNarrativeTracesRow struct {
 }
 
 // The first traces of a session, oldest first, with the latest activity of each.
-// Postgres caps the traces in a CTE and joins the span and event activity to them. A
-// CTE column loses the uuid override in sqlc, so here correlated subqueries read the
-// activity of each returned trace. idx_traces_project_session holds the order, so
+// Correlated subqueries read the activity of each returned trace: a CTE column loses the
+// uuid override in sqlc. idx_traces_project_session holds the order, so
 // SQLite stops at the limit and runs the subqueries for the returned traces only. Every
-// argument of the multi-argument max is not NULL, as GREATEST would skip a NULL.
+// argument of the multi-argument max must be not NULL, because one NULL makes it NULL.
 func (q *Queries) ListSessionNarrativeTraces(ctx context.Context, arg ListSessionNarrativeTracesParams) ([]ListSessionNarrativeTracesRow, error) {
 	rows, err := q.query(ctx, q.listSessionNarrativeTracesStmt, listSessionNarrativeTraces, arg.SessionID, arg.ProjectID, arg.Limit)
 	if err != nil {

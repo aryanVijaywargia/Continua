@@ -8,17 +8,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-// The tests in this file are the store.Store contract. They run on the store that
-// testutil.NewStore selects, and CI runs them on both (#451, #452).
+// The tests in this file are the store.Store contract.
 
 var t0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
@@ -58,9 +55,6 @@ func TestStores_GetProjectByName(t *testing.T) {
 func TestStores_GetOrCreateProjectByNameCreatesOneProjectUnderConcurrency(t *testing.T) {
 	const callers = 16
 	s := testutil.NewStore(t)
-	if pgStore, ok := s.(*pg.Store); ok {
-		s = pg.New(connectedPool(t, pgStore.Pool(), callers))
-	}
 	ctx := context.Background()
 	name := testutil.UniqueID("parallel-project")
 
@@ -85,30 +79,6 @@ func TestStores_GetOrCreateProjectByNameCreatesOneProjectUnderConcurrency(t *tes
 	again, err := s.GetOrCreateProjectByName(ctx, name)
 	require.NoError(t, err)
 	assert.Equal(t, ids[0], again.ID)
-}
-
-// connectedPool returns a pool on the database of base that already holds size open
-// connections, so that size callers reach Postgres at the same time instead of queueing
-// behind connection setup.
-func connectedPool(t *testing.T, base *pgxpool.Pool, size int32) *pgxpool.Pool {
-	t.Helper()
-	ctx := context.Background()
-	cfg, err := pgxpool.ParseConfig(base.Config().ConnString())
-	require.NoError(t, err)
-	cfg.MaxConns = size
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	conns := make([]*pgxpool.Conn, size)
-	for i := range conns {
-		conns[i], err = pool.Acquire(ctx)
-		require.NoError(t, err)
-	}
-	for _, conn := range conns {
-		conn.Release()
-	}
-	return pool
 }
 
 // TryLock has one holder until unlock, and a second unlock does nothing.

@@ -12,16 +12,13 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-// aiNow is a time that both databases store exactly.
+// aiNow is a time that the database stores exactly.
 func aiNow() time.Time {
 	return time.Now().UTC().Truncate(time.Microsecond)
 }
-
-// The Postgres store returns times in the local zone, so the tests compare them in UTC.
 
 func utcThreads(threads []store.AIThread) []store.AIThread {
 	for i := range threads {
@@ -204,36 +201,6 @@ func TestStores_InterruptAIRunsEndsTheRunningRunsOfTheProject(t *testing.T) {
 	assert.Equal(t, "running", got.Status)
 }
 
-// A run stores what it read while the trace goes. Each waits for the other's end, and
-// neither fails with a deadlock.
-func TestStores_AIRunsAndDeletesOfTheirTracesDoNotDeadlock(t *testing.T) {
-	s, exec := testutil.NewStoreAndExec(t)
-	if _, ok := s.(*pg.Store); !ok {
-		t.Skip("SQLite has one write lock, so two transactions cannot wait for each other")
-	}
-	ctx := context.Background()
-	project := testutil.CreateProject(t, s)
-	for range 60 {
-		trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
-			ProjectID: project.ID, TraceID: testutil.UniqueID("trace"), Status: "completed", StartTime: &t0,
-		}).ID
-		thread := createAIThread(t, s, project.ID, "trace", trace.String())
-		run := createAIRun(t, s, thread.ID, "q")
-		saved := make(chan error)
-		go func() {
-			var err error
-			for seq := int64(2); err == nil; seq++ {
-				err = s.SaveAIRun(ctx, &run, nil, store.AIStep{
-					RunID: run.ID, Seq: seq, ThreadID: thread.ID, Kind: "tool", CreatedAt: aiNow(), SourceIDs: []uuid.UUID{trace, uuid.New()},
-				})
-			}
-			saved <- err
-		}()
-		exec("DELETE FROM traces WHERE id = $1", trace.String())
-		require.ErrorIs(t, <-saved, store.ErrNotFound)
-	}
-}
-
 // The steps and the answers of a thread can quote payload text, so a thread goes with the
 // trace or session that it is about, and with each one that it read.
 func TestStores_AIThreadsGoWithTheTracesAndSessionsTheyRead(t *testing.T) {
@@ -280,19 +247,14 @@ func TestStores_AIThreadsGoWithTheTracesAndSessionsTheyRead(t *testing.T) {
 	assert.ElementsMatch(t, []uuid.UUID{readSession.ID, readOther.ID}, left())
 	exec("DELETE FROM sessions WHERE id = $1", session.String())
 	assert.Equal(t, []uuid.UUID{readOther.ID}, left())
-	if _, ok := s.(*pg.Store); ok {
-		// Engine retention, which only Postgres has, keeps the trace without its detail.
-		exec("UPDATE traces SET engine_projection_state = 'summary_only' WHERE id = $1", other.String())
-	} else {
-		// Only SQLite has engine v2. The thread about a run has no tool call yet.
-		run := testutil.CreateRun(t, testutil.Journal(s), &journal.Run{
-			ProjectID: project.ID, TraceID: other, Origin: journal.RunOriginSDK, Name: "run",
-			Status: journal.RunStatusOpen, Mode: journal.RunModeLive,
-		})
-		aboutRun := createAIThread(t, s, project.ID, "run", run.ID.String())
-		assert.ElementsMatch(t, []uuid.UUID{readOther.ID, aboutRun.ID}, left())
-		exec("DELETE FROM traces WHERE id = $1", other.String())
-	}
+	// The thread about a run has no tool call yet.
+	run := testutil.CreateRun(t, testutil.Journal(s), &journal.Run{
+		ProjectID: project.ID, TraceID: other, Origin: journal.RunOriginSDK, Name: "run",
+		Status: journal.RunStatusOpen, Mode: journal.RunModeLive,
+	})
+	aboutRun := createAIThread(t, s, project.ID, "run", run.ID.String())
+	assert.ElementsMatch(t, []uuid.UUID{readOther.ID, aboutRun.ID}, left())
+	exec("DELETE FROM traces WHERE id = $1", other.String())
 	assert.Empty(t, left())
 	steps, err := s.ListAIThreadSteps(ctx, readTraces.ID)
 	require.NoError(t, err)

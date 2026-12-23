@@ -354,7 +354,7 @@ func TestGetSpanPayload_Window(t *testing.T) {
 	}
 }
 
-// Ingest stores the output of json.Marshal, which escapes <, > and &. Both stores must
+// Ingest stores the output of json.Marshal, which escapes <, > and &. The store must
 // give the text that the producer sent.
 func TestTraceSearch_FindsCharactersThatJSONMarshalEscapes(t *testing.T) {
 	server, s, projectID := newIngestServer(t)

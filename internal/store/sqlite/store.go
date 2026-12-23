@@ -6,7 +6,7 @@
 // transaction opens with BEGIN IMMEDIATE, so it holds the database's one write lock
 // from its first statement: a transaction that reads and then writes cannot fail with
 // SQLITE_BUSY between the two, and a read inside it keeps every other writer off the
-// rows it read. That is why LockTraceUUID needs no lock of its own. The file is in WAL
+// rows it read. The file is in WAL
 // mode, so readers never wait for the writer.
 //
 // Prepared statements. Open prepares every query once on the write connection, and a
@@ -40,24 +40,20 @@
 // transaction, and every write fail with SQLITE_BUSY after busy_timeout (5 s) while it
 // does.
 //
-// Differences from the Postgres store (internal/store/pg):
+// Values:
 //   - Times are microseconds since the Unix epoch, and read back as UTC.
-//   - A trace's total cost is the sum of its spans rounded to 10 decimals, where Postgres
-//     keeps the exact sum (#373).
+//   - A trace's total cost is the sum of its spans rounded to 10 decimals
+//     (#373).
 //   - The span triggers of the schema keep a trace's span totals, so RollupTrace reads
 //     the trace row only (#522).
 //   - Search finds words with the FTS5 table fts_meta, which folds case and diacritics
-//     but has no stemmer: "checkouts" does not match "checkout", where Postgres matches
-//     word stems (#614). The substring match is a LIKE, whose case folding covers ASCII
+//     but has no stemmer: "checkouts" does not match "checkout" (#614). The substring match is a LIKE, whose case folding covers ASCII
 //     letters only. A trace search is newest first in each group of matches unless
-//     filter.ByRank is set, where Postgres always ranks the matches (see
-//     ListTracesFiltered and SearchSpans).
-//   - A JSON document reads back as the text that was stored. Postgres jsonb reformats
-//     it and reorders its keys.
-//   - TryLock takes an OS file lock in place of an advisory lock.
-//   - A NUL character (\u0000) in a JSON document is stored as sent, where Postgres
-//     jsonb rejects it. Ingest rejects every record with a NUL in any of its strings,
-//     so neither store receives one.
+//     filter.ByRank is set (see ListTracesFiltered and SearchSpans).
+//   - A JSON document reads back as the text that was stored.
+//   - TryLock takes an OS file lock.
+//   - A NUL character (\u0000) in a JSON document is stored as sent, but
+//     ingest rejects every record with a NUL in any of its strings.
 package sqlite
 
 import (
@@ -407,7 +403,7 @@ func inWriteTx(ctx context.Context, conn *sql.Conn, q *platformsqlite.Queries, f
 	defer func() { _ = sqlTx.Rollback() }()
 
 	// The write lock is held from here to the commit, so a transaction that commits
-	// later reads a later clock, as Postgres's NOW() does for a later transaction.
+	// later reads a later clock.
 	tx := &Tx{q: q.WithTx(sqlTx), sql: sqlTx, now: time.Now().UnixMicro()}
 	if err := fn(tx); err != nil {
 		return conflictOrErr(err)
@@ -545,7 +541,7 @@ type Tx struct {
 	// sql is the transaction itself, for the engine journal (WithEngineTx).
 	sql *sql.Tx
 	// now is the transaction's clock, in microseconds since the Unix epoch: every row it
-	// writes gets the same time, as with Postgres's NOW().
+	// writes gets the same time.
 	now int64
 }
 

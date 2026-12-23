@@ -1,2 +1,0 @@
--- No-op retained for migration ordering.
--- Fresh databases no longer create the legacy seeded project/key pair.

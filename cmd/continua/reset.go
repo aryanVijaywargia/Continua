@@ -21,14 +21,12 @@ func resetCmd() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "reset",
-		Short: "Delete the data file and every trace in it (SQLite)",
+		Short: "Delete the data file and every trace in it",
 		Long: `Delete the SQLite file $CONTINUA_HOME/continua.db, with every trace in it, and its
 WAL and shared-memory files, and no other file: it keeps the empty lock files. The next
 start creates an empty file. reset asks first; --yes deletes without asking, and is
 needed when stdin is not a terminal. It refuses while a server or another program has
-the file open: stop it first. A file that is not an SQLite database goes too.
-
-With DATABASE_URL reset refuses: it does not delete a Postgres database.`,
+the file open: stop it first. A file that is not an SQLite database goes too.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in := cmd.InOrStdin()
@@ -52,10 +50,6 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 	cfg, err := config.Load()
 	if err != nil {
 		return err
-	}
-	if cfg.Database.URL != "" {
-		return errors.New("reset deletes the SQLite file, and DATABASE_URL is set: continua does not " +
-			"delete a Postgres database. Unset DATABASE_URL to reset the file in CONTINUA_HOME")
 	}
 	path := cfg.Database.Path
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {

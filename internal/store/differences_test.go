@@ -11,17 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-// The two stores differ where the internal/store/sqlite package doc says. This test
-// pins each difference that it can show cheaply, so a change to either store shows
-// here (#452). The other differences, search relevance order and the order of sessions
-// whose created_at ties, are documented only.
-func TestStores_DocumentedDifferences(t *testing.T) {
+// This test pins what the internal/store/sqlite package doc says of the values that a
+// caller reads back.
+func TestStores_DocumentedValues(t *testing.T) {
 	s := testutil.NewStore(t)
-	_, onPostgres := s.(*pg.Store)
 	ctx := context.Background()
 	projectID := testutil.CreateProject(t, s).ID
 	scope := store.BoundScope(projectID)
@@ -42,8 +38,8 @@ func TestStores_DocumentedDifferences(t *testing.T) {
 	span := spans[0]
 
 	t.Run("ids", func(t *testing.T) {
-		// SQLite ids are UUIDv7, so rows that tie on a sort key keep their insert order.
-		assert.Equal(t, byStore(onPostgres, uuid.Version(4), uuid.Version(7)), trace.ID.Version())
+		// The ids are UUIDv7, so rows that tie on a sort key keep their insert order.
+		assert.Equal(t, uuid.Version(7), trace.ID.Version())
 	})
 
 	t.Run("times read back in UTC", func(t *testing.T) {
@@ -51,28 +47,20 @@ func TestStores_DocumentedDifferences(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, read.StartTime)
 		assert.True(t, read.StartTime.Equal(start))
-		assert.Equal(t, byStore(onPostgres, time.Local, time.UTC), read.StartTime.Location())
+		assert.Equal(t, time.UTC, read.StartTime.Location())
 	})
 
-	t.Run("search matches words on both and stems on Postgres only", func(t *testing.T) {
-		for query, sqliteTotal := range map[string]int64{"émile": 1, "flow checkout": 1, "flow checkouts": 0} {
+	t.Run("search matches words and does not stem", func(t *testing.T) {
+		for query, total := range map[string]int64{"émile": 1, "flow checkout": 1, "flow checkouts": 0} {
 			result, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, Query: query, Limit: 10})
 			require.NoError(t, err)
-			assert.Equal(t, byStore(onPostgres, 1, sqliteTotal), result.Total, query)
+			assert.Equal(t, total, result.Total, query)
 		}
 	})
 
-	t.Run("JSON reads back as Postgres jsonb reformats it", func(t *testing.T) {
+	t.Run("JSON reads back as it was written", func(t *testing.T) {
 		payload, err := s.GetSpanPayload(ctx, scope, trace.ID, span.ID)
 		require.NoError(t, err)
-		assert.Equal(t, byStore(onPostgres, `{"a": 2, "b": 1}`, `{"b": 1,"a":2}`), string(payload.Input))
+		assert.Equal(t, `{"b": 1,"a":2}`, string(payload.Input))
 	})
-}
-
-// byStore returns postgres on the Postgres store and sqlite on the SQLite store.
-func byStore[T any](onPostgres bool, postgres, sqlite T) T {
-	if onPostgres {
-		return postgres
-	}
-	return sqlite
 }

@@ -164,8 +164,8 @@ func isPayload(value any) bool {
 // decodeJSONText decodes a payload sent as JSON text: a GenAI content attribute from an
 // exporter older than v0.1.0, which made them structured values, or an OpenInference
 // value whose mime type is JSON. Anything but one JSON object or array stays as it was
-// sent, and so does JSON that Postgres cannot store: with an escaped NUL character, or a
-// number out of its range, such as 1e200000.
+// sent, and so does JSON with an escaped NUL character, which ingest rejects, or with a number that
+// is far out of the range of a float64, such as 1e200000.
 func decodeJSONText(value any) any {
 	text, ok := value.(string)
 	if !ok || strings.Contains(text, `\u0000`) {
@@ -186,7 +186,7 @@ func decodeJSONText(value any) any {
 }
 
 // storable reports whether each number in a decoded JSON value has a magnitude and a length
-// that Postgres takes with room to spare.
+// of at most 1,000 digits.
 func storable(value any) bool {
 	const limit = 1000
 	switch value := value.(type) {

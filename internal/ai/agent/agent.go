@@ -405,7 +405,7 @@ func (r *Runner) Stop() {
 	r.wg.Wait()
 }
 
-// validText replaces what Postgres refuses in a text: the NUL character and invalid UTF-8.
+// validText replaces what ingest refuses in a text: the NUL character and invalid UTF-8.
 func validText(text string) string {
 	return strings.ToValidUTF8(strings.ReplaceAll(text, "\x00", "\uFFFD"), "\uFFFD")
 }

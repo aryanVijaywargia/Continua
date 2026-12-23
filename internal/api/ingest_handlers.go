@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 // HealthResponse is the response for the health check endpoint.
@@ -73,9 +74,10 @@ func (s *Server) Ingest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 			return
 		}
-		if errors.Is(err, ingest.ErrWriteConflict) {
+		if errors.As(err, new(*store.ConflictError)) {
+			slog.Warn("ingest_conflict", "batch_key", svcReq.BatchKey, "err", err)
 			writeError(w, http.StatusServiceUnavailable, "ingest_conflict",
-				"The batch conflicted with concurrent writes and was not stored; retry it")
+				"Another program holds the write lock of the data file, and the batch was not stored; retry it")
 			return
 		}
 		if errors.Is(err, ingest.ErrBatchKeyConflict) {

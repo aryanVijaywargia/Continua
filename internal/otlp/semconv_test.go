@@ -414,7 +414,7 @@ func TestNormalizeMapsInputAndOutputPayloads(t *testing.T) {
 			wantInput: `[{"role":"user"}]`,
 		},
 		{
-			// Postgres stores a NUL character in neither text nor jsonb.
+			// Ingest rejects a NUL character.
 			name:      "JSON text that escapes a NUL stays text",
 			attrs:     []*commonpb.KeyValue{stringKV(attrGenAIInputMessages, `[{"content":"a\u0000b"}]`)},
 			wantInput: `"[{\"content\":\"a\\u0000b\"}]"`,

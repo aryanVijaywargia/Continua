@@ -854,7 +854,7 @@ class SpanSearchRequest(BaseModel):
     mode: SearchMode | None = SearchMode.keyword
     in_payloads: bool | None = Field(
         False,
-        description="Match whole words of the query in the first 16 KiB of each span's input and output, ranked, instead of in names, status messages and ids. Keyword mode only, on the SQLite store. A search first indexes unread spans for up to 2 seconds; index_coverage gives the part read. When the project redacts secrets and personal data, the index holds the redacted text.",
+        description="Match whole words of the query in the first 16 KiB of each span's input and output, ranked, instead of in names, status messages and ids. Keyword mode only. A search first indexes unread spans for up to 2 seconds; index_coverage gives the part read. When the project redacts secrets and personal data, the index holds the redacted text.",
     )
     filters: list[SpanSearchFilter] | None = Field(None, max_length=50)
     limit: int | None = Field(20, ge=1, le=100)
@@ -3085,10 +3085,6 @@ class PolicyErrorDetail(BaseModel):
 
 
 class AISemanticSettings(BaseModel):
-    supported: bool = Field(
-        ...,
-        description="Whether the store has a semantic index. The Postgres store has none.",
-    )
     enabled: bool
     provider: str = Field(
         ...,

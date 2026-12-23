@@ -85,7 +85,7 @@ SET
         WHEN failed_spans = 0 AND status IN ('failed', 'error', 'cancelled') THEN 1
         ELSE failed_spans
     END,
-    -- Milliseconds rounded half up, as Postgres rounds a numeric to a bigint. Integer
+    -- Milliseconds rounded half up. Integer
     -- arithmetic keeps every digit; a REAL quotient does not past 2^53 microseconds. A
     -- trace that ends before it starts has no duration: records of other batches can
     -- set the two times so (#382).

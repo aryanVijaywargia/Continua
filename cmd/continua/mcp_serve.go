@@ -40,9 +40,9 @@ text of prompts, outputs, metadata and events when it sets include_payload on a 
 --no-payloads removes that argument and the text. The server redacts secrets and
 personal data when the project's setting says so, which is the default.
 
-Each call opens the database for reads only (the SQLite file in $CONTINUA_HOME, or
-DATABASE_URL) and closes it. The server never migrates it, works while continua serve
-runs and while it does not, and refuses a SQLite file with another schema version.`,
+Each call opens the SQLite file in $CONTINUA_HOME for reads only and closes it. The
+server never migrates it, works while continua serve runs and while it does not, and
+refuses a file with another schema version.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runMCPServe(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), &flags)

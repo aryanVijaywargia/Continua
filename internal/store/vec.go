@@ -2,15 +2,13 @@ package store
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-// VecStore holds the vector index of the semantic search (internal/ai/semantic). The
-// SQLite store implements it; the Postgres store does not, because Postgres has no vector
-// search without an extension.
+// VecStore is the part of Store that holds the vector index of the semantic search
+// (internal/ai/semantic).
 //
 // TraceFilter.Near and SpanSearch.Near search the index.
 type VecStore interface {
@@ -35,9 +33,6 @@ type VecStore interface {
 	// AddAIUsage adds usage to its day.
 	AddAIUsage(ctx context.Context, usage *AIUsage) error
 }
-
-// ErrNoVecStore reports a semantic search on a store that is not a VecStore.
-var ErrNoVecStore = errors.New("semantic search is not supported on this store: it needs the default SQLite store")
 
 // MaxVecText is the most bytes of each part of a document: the name, the message, the input
 // and the output.

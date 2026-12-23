@@ -91,31 +91,8 @@ jobs:
         run: shellcheck install.sh scripts/install-smoke.sh
 
   test-go:
-    name: Test Go (${{ matrix.store }})
+    name: Test Go
     runs-on: ubuntu-latest
-    # The store and ingest suites run on the store that CONTINUA_TEST_STORE names. The
-    # SQLite leg has no database, so the tests that need Postgres skip there (#452).
-    strategy:
-      fail-fast: false
-      matrix:
-        store: [sqlite, postgres]
-    env:
-      CONTINUA_TEST_STORE: ${{ matrix.store }}
-    services:
-      postgres:
-        # An empty image starts no service.
-        image: ${{ matrix.store == 'postgres' && 'postgres:16-alpine' || '' }}
-        env:
-          POSTGRES_USER: continua
-          POSTGRES_PASSWORD: continua
-          POSTGRES_DB: continua_test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
     steps:
       - uses: actions/checkout@v7
 
@@ -124,19 +101,10 @@ jobs:
         with:
           go-version: '1.25.12'
 
-      - name: Run DB migrations
-        if: matrix.store == 'postgres'
-        run: go run ./cmd/continua migrate up
-        env:
-          DATABASE_URL: postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
-
       # With -race, internal/engine/calls takes 10 to 17 minutes on these runners, and the
       # default limit of a package is 10.
       - name: Run tests
         run: go test -v -race -timeout 30m -coverprofile=coverage.out ./...
-        env:
-          DATABASE_URL: ${{ matrix.store == 'postgres' && 'postgres://continua:continua@localhost:5432/continua_test?sslmode=disable' || '' }}
-          TEST_DATABASE_URL: ${{ matrix.store == 'postgres' && 'postgres://continua:continua@localhost:5432/continua_test?sslmode=disable' || '' }}
 
       - name: Check the tests left the tree clean
         run: ./scripts/check-clean-tree.sh "go test"

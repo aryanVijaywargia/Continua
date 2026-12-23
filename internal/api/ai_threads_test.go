@@ -165,10 +165,6 @@ func TestAIRunOnTheProductionWiring(t *testing.T) {
 	}))
 	t.Cleanup(model.Close)
 	router := newAIRouter(t, s, config.AIConfig{Enabled: true, Provider: "ollama", BaseURL: model.URL + "/v1", Model: "qwen3:8b"}, "s3cret")
-	// The tests of a shared Postgres database share the usage of the day.
-	rec := serveAI(t, router, http.MethodPut, "/api/ai/settings", `{"daily_token_cap":0}`,
-		func(r *http.Request) { r.Header.Set("Authorization", "Bearer s3cret") })
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	project := testutil.CreateProject(t, s)
 	testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
 		ProjectID: project.ID, TraceID: "t1", Name: testutil.StrPtr("checkout"),
@@ -512,25 +508,21 @@ func TestAIThreadEndpoints(t *testing.T) {
 }
 
 // A run about an engine run starts from its digest, and can cite the run and its calls. The
-// request or the thread names the engine run. Postgres has none, and the run says so.
+// request or the thread names the engine run.
 func TestAIRunAboutAnEngineRun(t *testing.T) {
 	w := newAIWorld(t)
 	w.http.Start()
-	runID := uuid.New()
-	var want []string
-	if j := testutil.Journal(w.store); j != nil {
-		trace := testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{
-			ProjectID: w.project.ID, TraceID: testutil.UniqueID("trace"), StartTime: testutil.Ptr(time.Now().UTC()),
-		})
-		runID = testutil.CreateRun(t, j, &journal.Run{
-			ProjectID: w.project.ID, TraceID: trace.ID, Origin: journal.RunOriginGateway, Name: "release",
-			Status: journal.RunStatusFailed, Mode: journal.RunModeLive,
-		}, journal.Step{
-			Kind: journal.StepKindMCP, Tool: testutil.StrPtr("merge"), Effect: journal.StepEffectWrite, Status: journal.StepStatusInDoubt,
-			Attempt: 1, UndoState: journal.UndoStateNone, SpanID: "span-1",
-		}).ID
-		want = []string{"[[run:" + runID.String() + "]]", "[[span:" + trace.ID.String() + "/span-1]]"}
-	}
+	trace := testutil.UpsertTrace(t, w.store, &store.UpsertTraceParams{
+		ProjectID: w.project.ID, TraceID: testutil.UniqueID("trace"), StartTime: testutil.Ptr(time.Now().UTC()),
+	})
+	runID := testutil.CreateRun(t, testutil.Journal(w.store), &journal.Run{
+		ProjectID: w.project.ID, TraceID: trace.ID, Origin: journal.RunOriginGateway, Name: "release",
+		Status: journal.RunStatusFailed, Mode: journal.RunModeLive,
+	}, journal.Step{
+		Kind: journal.StepKindMCP, Tool: testutil.StrPtr("merge"), Effect: journal.StepEffectWrite, Status: journal.StepStatusInDoubt,
+		Attempt: 1, UndoState: journal.UndoStateNone, SpanID: "span-1",
+	}).ID
+	want := []string{"[[run:" + runID.String() + "]]", "[[span:" + trace.ID.String() + "/span-1]]"}
 	about := callAI[AIThread](t, w, http.MethodPost, "/api/ai/threads", `{"scope_kind":"run","scope_id":"`+runID.String()+`"}`, http.StatusCreated)
 	for thread, body := range map[uuid.UUID]string{
 		about.Id:       askFast,
@@ -542,11 +534,6 @@ func TestAIRunAboutAnEngineRun(t *testing.T) {
 		events := readEvents(t, w.request(context.Background(), t, http.MethodPost, "/api/ai/threads/"+thread.String()+"/runs", body, w.project.ID)).rest(t)
 		run, err := w.store.GetAIRun(context.Background(), store.BoundScope(w.project.ID), events[0].RunId)
 		require.NoError(t, err)
-		if want == nil {
-			assert.Equal(t, "failed", run.Status)
-			assert.Contains(t, run.Error, "this server stores its data in Postgres")
-			continue
-		}
 		assert.Equal(t, "done", run.Status, run.Error)
 		stored, err := w.store.ListAIThreadSteps(context.Background(), thread)
 		require.NoError(t, err)

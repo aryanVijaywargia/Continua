@@ -15,23 +15,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
 
-	pgmigrations "github.com/continua-ai/continua/db/platform/migrations/postgres"
 	"github.com/continua-ai/continua/db/schema"
 	engineschema "github.com/continua-ai/continua/db/schema/engine"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
-const (
-	// doctorTimeout bounds the database connection.
-	doctorTimeout = 5 * time.Second
-	// healthTimeout bounds a health request: a server on this machine answers at once,
-	// and another program on the port may never answer.
-	healthTimeout = 2 * time.Second
-)
+// healthTimeout bounds a health request: a server on this machine answers at once,
+// and another program on the port may never answer.
+const healthTimeout = 2 * time.Second
 
 func doctorCmd() *cobra.Command {
 	return &cobra.Command{
@@ -39,7 +33,7 @@ func doctorCmd() *cobra.Command {
 		Short: "Check the version, the data, the port and the engine",
 		Long: `Print the version, where the data is and its size, the schema versions, whether
 a program has the SQLite file open, whether the port is free or a Continua server answers
-on it, and on SQLite the version of the engine journal's tables. It exits with status 1
+on it, and the version of the engine journal's tables. It exits with status 1
 when a check finds a problem that stops the server or the engine from starting.
 
 doctor writes no data: it does not create the SQLite file and applies no migration. When
@@ -75,12 +69,7 @@ func runDoctor(ctx context.Context, out io.Writer) error {
 	}
 	r := &doctorReport{out: out}
 	r.line("Version", "%s (commit %s, built %s)", version, commit, date)
-	if cfg.Database.URL == "" {
-		doctorJournal(r, doctorSQLite(ctx, r, cfg.Database.Path))
-	} else {
-		doctorPostgres(ctx, r, cfg.Database)
-		r.line("Engine", "not available: the engine needs SQLite, and DATABASE_URL is set")
-	}
+	doctorJournal(r, doctorSQLite(ctx, r, cfg.Database.Path))
 	doctorPort(ctx, r, &cfg.Server)
 	if r.problems > 0 {
 		return fmt.Errorf("doctor found %d problem(s)", r.problems)
@@ -170,78 +159,6 @@ func schemaLine(versions map[string]int) string {
 	}
 	slices.Sort(parts)
 	return strings.Join(parts, ", ")
-}
-
-// doctorPostgres reports the database at DATABASE_URL: its size and the version that
-// golang-migrate recorded for the platform.
-func doctorPostgres(ctx context.Context, r *doctorReport, db config.DatabaseConfig) {
-	r.line("Data", "%s", dataLocation(db))
-	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
-	defer cancel()
-	conn, err := pgx.Connect(ctx, db.URL)
-	if err != nil {
-		r.problem("Database", "cannot connect: %v", err)
-		return
-	}
-	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-
-	var size int64
-	if err := conn.QueryRow(ctx, "SELECT pg_database_size(current_database())").Scan(&size); err != nil {
-		r.problem("Size", "%v", err)
-	} else {
-		r.line("Size", "%s", byteSize(size))
-	}
-	for _, component := range []struct {
-		name, table string
-		source      fs.FS
-	}{
-		{name: "platform", table: "schema_migrations", source: pgmigrations.Migrations},
-	} {
-		known, err := latestMigration(component.source)
-		if err != nil {
-			r.problem("Schema", "%s: %v", component.name, err)
-			continue
-		}
-		var exists, dirty bool
-		var version int64
-		err = conn.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", component.table).Scan(&exists)
-		if err == nil && exists {
-			err = conn.QueryRow(ctx, "SELECT version, dirty FROM "+component.table).Scan(&version, &dirty)
-		}
-		switch {
-		case err != nil && !errors.Is(err, pgx.ErrNoRows):
-			r.problem("Schema", "%s: %v", component.name, err)
-		case !exists || err != nil:
-			r.line("Schema", "%s: none yet", component.name)
-		case dirty:
-			r.problem("Schema", "%s %d is dirty: a migration failed (see continua migrate force)", component.name, version)
-		case version > known:
-			r.problem("Schema", "%[1]s %[2]d: this binary knows %[1]s %[3]d, so it cannot migrate the database: "+
-				"run a newer continua", component.name, version, known)
-		case version < known:
-			r.line("Schema", "%[1]s %[2]d: continua applies %[1]s %[3]d at the next start", component.name, version, known)
-		default:
-			r.line("Schema", "%s %d", component.name, version)
-		}
-	}
-}
-
-// latestMigration returns the highest version of the golang-migrate files in source.
-func latestMigration(source fs.FS) (int64, error) {
-	names, err := fs.Glob(source, "*.up.sql")
-	if err != nil {
-		return 0, err
-	}
-	var latest int64
-	for _, name := range names {
-		number, _, _ := strings.Cut(name, "_")
-		version, err := strconv.ParseInt(number, 10, 64)
-		if err != nil {
-			return 0, fmt.Errorf("migration %s: %w", name, err)
-		}
-		latest = max(latest, version)
-	}
-	return latest, nil
 }
 
 // doctorPort reports whether the server's port is free, and which Continua servers answer

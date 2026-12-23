@@ -161,10 +161,9 @@ func (t *Tx) TraceSessionExternalIDs(ctx context.Context, projectID uuid.UUID, t
 	return sessions, nil
 }
 
-// LockTraceUUID implements store.Tx. The transaction began with BEGIN IMMEDIATE and
-// holds the database's write lock, so the read alone keeps other writers off the trace.
-func (t *Tx) LockTraceUUID(ctx context.Context, projectID uuid.UUID, traceID string) (uuid.UUID, error) {
-	id, err := t.q.LockTraceUUID(ctx, platformsqlite.LockTraceUUIDParams{ProjectID: projectID, TraceID: traceID})
+// TraceUUID implements store.Tx.
+func (t *Tx) TraceUUID(ctx context.Context, projectID uuid.UUID, traceID string) (uuid.UUID, error) {
+	id, err := t.q.TraceUUID(ctx, platformsqlite.TraceUUIDParams{ProjectID: projectID, TraceID: traceID})
 	if errors.Is(err, sql.ErrNoRows) {
 		return uuid.Nil, store.ErrNotFound
 	}

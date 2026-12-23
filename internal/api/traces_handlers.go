@@ -293,8 +293,6 @@ func writeSearchError(w http.ResponseWriter, err error, message string) {
 	case errors.Is(err, store.ErrInvalidQuery), errors.Is(err, store.ErrInvalidAggregation),
 		errors.Is(err, errRedactedValue), errors.Is(err, errRedactedContains):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
-	case errors.Is(err, store.ErrNoPayloadStore):
-		writeError(w, http.StatusNotImplemented, "payload_search_unsupported", err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		writeError(w, http.StatusUnprocessableEntity, "search_too_broad", fmt.Sprintf(
 			"The search took longer than %s. Narrow it: use fewer or rarer words, such as an error name or an id.", queryTimeout))
@@ -352,8 +350,7 @@ func parsePositionCursor(cursor *string) (*store.TracePosition, error) {
 		return nil, errInvalidSearchCursor
 	}
 	startedAt := time.UnixMicro(micros).UTC()
-	// No trace starts before year 0, the first of RFC 3339. Postgres takes no time before
-	// 4713 BC.
+	// No trace starts before year 0, the first of RFC 3339.
 	if startedAt.Year() < 0 {
 		return nil, errInvalidSearchCursor
 	}

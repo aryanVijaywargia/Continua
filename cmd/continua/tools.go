@@ -60,9 +60,9 @@ that a model gets, capped in size, with a url on each trace, span, session and e
 run, and ingested data marked untrusted. The call runs in this process on the API
 router, with no server. Pipe the result to jq to read it.
 
-call opens the database for reads only (the SQLite file in $CONTINUA_HOME, or
-DATABASE_URL) and never migrates it, so it works while the server runs and while it
-does not. The SQLite file must have the schema of this binary.`,
+call opens the SQLite file in $CONTINUA_HOME for reads only and never migrates it, so it
+works while the server runs and while it does not. The file must have the schema of this
+binary.`,
 		Example: `  continua tools call list_traces --args '{"status": "failed"}'
   continua tools call get_trace --project demo --args '{"id": "<trace id>"}'`,
 		Args: cobra.ExactArgs(1),
@@ -97,18 +97,14 @@ func runToolCall(ctx context.Context, out io.Writer, name, args, projectName str
 }
 
 // readRouter returns the API on a store that openReadOnlyStore opened.
-func readRouter(st store.Store) http.Handler {
-	var runs *journal.Store
-	if db, ok := st.(*sqlite.Store); ok {
-		runs = journal.New(db)
-	}
-	return api.NewInProcessRouter(api.NewReadServer(st, runs), middleware.NewLocalProjectResolver(st))
+func readRouter(st *sqlite.Store) http.Handler {
+	return api.NewInProcessRouter(api.NewReadServer(st, journal.New(st)), middleware.NewLocalProjectResolver(st))
 }
 
-// openProjectReadOnly opens the store that cfg picks with openReadOnlyStore and finds the
+// openProjectReadOnly opens the store with openReadOnlyStore and finds the
 // project named name in it. closeStore releases the store.
 func openProjectReadOnly(ctx context.Context, cfg *config.Config, name string) (
-	st store.Store, project store.Project, closeStore func() error, err error,
+	st *sqlite.Store, project store.Project, closeStore func() error, err error,
 ) {
 	if name, err = store.NormalizeProjectName(name); err != nil {
 		return nil, store.Project{}, nil, err

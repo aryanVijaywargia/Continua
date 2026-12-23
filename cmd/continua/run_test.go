@@ -345,8 +345,7 @@ func TestRunWithoutContinua(t *testing.T) {
 	}))
 	defer refuses.Close()
 	for endpoint, reason := range map[string]string{
-		down.URL: "this run is not recorded. Continua is not reachable at " + down.URL,
-		// For example a server on Postgres.
+		down.URL:    "this run is not recorded. Continua is not reachable at " + down.URL,
 		refuses.URL: "this run is not recorded. Continua did not record it: The test has no engine.\n",
 	} {
 		a, run := startRun(t, endpoint)

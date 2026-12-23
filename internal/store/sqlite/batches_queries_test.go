@@ -11,7 +11,7 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
 )
 
-// TestClaimBatch checks the two-query claim that replaces the Postgres xmax test: a
+// TestClaimBatch checks the two-query claim: a
 // claimed key returns no row, and GetBatch reads the batch that holds it and its
 // payload hash.
 func TestClaimBatch(t *testing.T) {

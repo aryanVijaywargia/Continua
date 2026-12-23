@@ -39,8 +39,7 @@ it gets the result. On MCP 2026-07-28 that holds only after 10 minutes without a
 because the agent has no session: an agent that starts again sooner is the same agent to
 Continua, and its calls run again.
 
-The servers are in mcp-servers.json in CONTINUA_HOME. The front works only on SQLite: with
-DATABASE_URL this command refuses.`,
+The servers are in mcp-servers.json in CONTINUA_HOME.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			registry, cfg, err := mcpServers()
@@ -115,12 +114,7 @@ func mcpServers() (*upstreams.Registry, *config.Config, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	path := cfg.Database.MCPServersFile()
-	if path == "" {
-		return nil, nil, errors.New("the MCP servers of the HTTP front are for the SQLite store, and DATABASE_URL is set: " +
-			"unset DATABASE_URL to use the file in CONTINUA_HOME")
-	}
-	return upstreams.New(path), cfg, nil
+	return upstreams.New(cfg.Database.MCPServersFile()), cfg, nil
 }
 
 // shownServer is what list shows of a server.

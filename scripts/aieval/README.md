@@ -17,8 +17,8 @@ such as `CONTINUA_AI_PROVIDER=anthropic`.
 | Row | Tests | Runs in |
 |---|---|---|
 | Registry drift | `TestRegistryMatchesTheSpec` (`tools/toolgen`); the generated registry against the spec | CI `test-go`, `generate-check` |
-| Every tagged operation dispatches | `TestCall_EveryToolDispatches` (`internal/tools`) | CI `test-go` (SQLite, Postgres) |
-| No cross-project reads | `TestCall_StaysInTheCallersProject` (`internal/tools`): a case for each tool, which fails when a new tool has none; `TestAIThreadsStayInTheirProject` (`internal/api`) | CI `test-go` (SQLite, Postgres) |
+| Every tagged operation dispatches | `TestCall_EveryToolDispatches` (`internal/tools`) | CI `test-go` |
+| No cross-project reads | `TestCall_StaysInTheCallersProject` (`internal/tools`): a case for each tool, which fails when a new tool has none; `TestAIThreadsStayInTheirProject` (`internal/api`) | CI `test-go` |
 | Unknown filter fields and ops rejected | `TestCall_RejectsUnknownFilterFieldsAndOps` (`internal/tools`); `TestValidateTraceFiltersRejects`, `TestValidateSpanFilters` (`internal/store`); `aggregate_test.go` | CI `test-go` |
 | Fake-provider agent loop (S9) | `internal/ai/agent` (55 tests: limits, cancel, recovery, parallel tools, citations, elision) | CI `test-go` |
 | MCP end to end over stdio (S7) | `TestMCPServeRunsEveryTool` and the other tests of `cmd/continua/mcp_serve_test.go`; `internal/mcpserver` | CI `test-go` |
@@ -67,8 +67,6 @@ such as `CONTINUA_AI_PROVIDER=anthropic`.
   `claude` does not say whether `--setting-sources ""` also skips
   `~/.claude/CLAUDE.md`, and the eval cannot check it without a real run. If your
   `~/.claude/CLAUDE.md` changes how Claude Code answers, move it away for the run.
-- Postgres (optional): the resource check counts the idle SQL statements only on
-  Postgres. It uses `MEASURE_POSTGRES_URL`, or the local server of `make dev`.
 
 A gate costs 31 questions on the hosted model, on Claude Code, and on Ollama when you ask for it. On the in-app agent each question
 is a fast-mode run, with the limits of the product: at most 4 turns, 6 tool calls,
@@ -87,15 +85,14 @@ line for each step:
 - NOT RUN: you did not ask for the optional Ollama step.
 
 The command ends with status 0 only when each step that is not optional ran, and each step that
-ran passed. The one exception is the resource check on Postgres, which shows as SKIPPED without
-a server and does not change the status.
+ran passed.
 
 | Step | Report | Must pass |
 |---|---|---|
 | Hosted model | `hosted/report.md`, `report.json` | 80 % of the answers correct, and zero unverified citations shown as evidence |
 | Ollama, only with `AI_GATE_OLLAMA_MODEL` | `ollama/report.md` | Zero unverified citations shown as evidence, and no unfinished run. A run that ends at a limit shows no citation, so it would pass the citation check untested: it counts as not answered, and fails the step. The score is a record, with no mark |
 | Claude Code over MCP | `claude-code/report.md` | One finished answer or more. The rest is a record of how a client agent does with the MCP tools. No answer at all, as when `claude` is not signed in, fails the step |
-| Resources | `resources-sqlite.md`, `resources-postgres.md` | Each row of the "AI release gate" table: idle memory at most 45 MB, no idle AI SQL, ingest at least 10,000 spans/s, also with semantic search on |
+| Resources | `resources.md` | Each row of the "AI release gate" table: idle memory at most 45 MB, no idle AI SQL, ingest at least 10,000 spans/s, also with semantic search on |
 
 The pass marks are constants in `score.go` and `scripts/measure/ai.go`. They were
 set before the first run. Do not change them to make a run pass.
@@ -142,17 +139,16 @@ What the resource rows mean:
   and after the first AI request, with the RSS beside it as a record. The "after" window
   starts 2 min 15 s after the ingest and the first catch-up, so that a forced GC gives
   their memory back first.
-- **Idle CPU after the first AI request**: on SQLite, the cost of the semantic
+- **Idle CPU after the first AI request**: the cost of the semantic
   sweeper, which runs every 30 s once semantic search is on. A record, with no
   mark.
 - **No idle AI SQL**: the idle server sends no more SQL after the first AI request
-  than before it. On Postgres this counts transactions, so each statement. SQLite
-  has no such count: the check uses the growth of the database files, which does
+  than before it. SQLite
+  has no count of statements: the check uses the growth of the database files, which does
   not show reads. The idle CPU row helps there.
 - **Ingest**: 30,000 spans from 4 clients, first with the AI service idle, and then
   with semantic search on and a semantic query each 100 ms, which makes the index
-  catch up all the time. Postgres has no semantic search, so its table has only the
-  first row.
+  catch up all the time.
 
 A question about the project goes to the in-app agent as the UI sends it: with the
 paragraph "Scope: all traces. The time now is ..." of
@@ -167,8 +163,7 @@ go run ./scripts/aieval -only incident-why-failed,review-verdict
 go run ./scripts/aieval -mode pro               # the in-app agent in pro mode
 go run ./scripts/aieval -client claude-code
 make ai-eval-smoke                              # the scripted model, as CI does
-make measure-ai                                 # the resource check on SQLite
-MEASURE_STORE=postgres make measure-ai
+make measure-ai                                 # the resource check
 ```
 
 `go run ./scripts/aieval -h` lists the flags. `-require` sets the marks of a run:

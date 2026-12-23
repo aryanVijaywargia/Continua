@@ -84,11 +84,6 @@ func TestPayloadSearchErrors(t *testing.T) {
 	}
 	expect(http.StatusBadRequest, "invalid_request", `{"query":"refund","in_payloads":true,"mode":"semantic"}`)
 	expect(http.StatusBadRequest, "invalid_request", `{"query":" ","in_payloads":true}`)
-
-	// A store without a payload index, as the Postgres store is.
-	w.url = startAIServer(t, struct{ store.Store }{w.store})
-	expect(http.StatusNotImplemented, "payload_search_unsupported", `{"query":"refund","in_payloads":true}`)
-	expect(http.StatusOK, "spans", `{"query":"charge"}`)
 }
 
 // An MCP client gets redacted snippets when it asks for payload text, and cannot search for

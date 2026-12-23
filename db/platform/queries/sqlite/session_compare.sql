@@ -1,6 +1,6 @@
 -- name: GetCompareValidation :one
 -- Both traces must be in the session. A duration that the rollup has not written yet is
--- derived from the trace times, rounded as Postgres rounds a numeric to a bigint, in
+-- derived from the trace times, rounded half away from zero in
 -- integer arithmetic (a REAL quotient loses digits past 2^53 microseconds).
 SELECT
     s.id AS session_id,

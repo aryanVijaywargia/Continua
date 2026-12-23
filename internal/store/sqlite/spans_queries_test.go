@@ -250,8 +250,8 @@ func TestUpsertSpanMergesTimes(t *testing.T) {
 	}
 }
 
-// TestUpsertSpanMergesMetadata checks that the merge gives what Postgres gives for
-// `stored || incoming`, with the #552 fix for a stored NULL.
+// TestUpsertSpanMergesMetadata checks that the merge is shallow, that the incoming
+// keys win, and that a stored NULL merges as {} (#552).
 func TestUpsertSpanMergesMetadata(t *testing.T) {
 	t.Parallel()
 	q, _ := newQueries(t)

@@ -44,9 +44,6 @@ function decided(of: Gate, verdict: GateVerdict, overrides: Partial<Gate['decisi
   };
 }
 
-const unavailable = () =>
-  jsonResponse({ code: 'engine_unavailable', message: 'No journal here.' }, 501);
-
 let fetchMock: ReturnType<typeof vi.fn>;
 /** The gates of the server, by id. */
 let gates: Map<string, Gate>;
@@ -402,16 +399,6 @@ describe('ApprovalsPage', () => {
     await poll();
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(cardNames()).toEqual(['github/merge_a']);
-  });
-
-  it('says that a server in Postgres mode has no approvals, and stops asking', async () => {
-    listAnswer = unavailable;
-    renderPage();
-    expect(await screen.findByText('This server has no approvals')).toBeInTheDocument();
-    const requests = fetchMock.mock.calls.length;
-    await poll();
-    await poll();
-    expect(fetchMock.mock.calls).toHaveLength(requests);
   });
 
   it('shows that it loads', async () => {

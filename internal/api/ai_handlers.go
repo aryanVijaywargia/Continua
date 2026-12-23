@@ -162,8 +162,6 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadGateway, "provider_error", err.Error())
 	case errors.Is(err, ai.ErrSemanticOff):
 		writeError(w, http.StatusConflict, "semantic_off", err.Error())
-	case errors.Is(err, store.ErrNoVecStore):
-		writeError(w, http.StatusNotImplemented, "semantic_unsupported", err.Error())
 	case errors.Is(err, errRemoteClient):
 		writeError(w, http.StatusForbidden, "remote_client", err.Error())
 	case errors.Is(err, store.ErrNotFound):

@@ -19,7 +19,6 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/continua-ai/continua/internal/api"
-	"github.com/continua-ai/continua/internal/config"
 )
 
 // TestMain points CONTINUA_HOME at a temp dir, so that no test writes to the real
@@ -44,8 +43,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// setSQLiteServeTestEnv points serve at a free loopback port with no DATABASE_URL,
-// and returns the CONTINUA_HOME it sets, which does not exist yet.
+// setSQLiteServeTestEnv points serve at a free loopback port, and
+// returns the CONTINUA_HOME it sets, which does not exist yet.
 func setSQLiteServeTestEnv(t *testing.T) string {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "home")
@@ -62,7 +61,7 @@ func sqliteServeEnv(home string) []string {
 	return []string{"DATABASE_URL=", "CONTINUA_HOME=" + home, "HOST=127.0.0.1", "PORT=0", "CONTINUA_AUTH_TOKEN="}
 }
 
-// Without DATABASE_URL, serve creates CONTINUA_HOME and the SQLite file in it, and
+// serve creates CONTINUA_HOME and the SQLite file in it, and
 // stores what it ingests there. It runs no engine work before the engine is used. Stop
 // closes the store, which removes the WAL file (#453).
 func TestServeOnSQLiteStoresTracesInContinuaHome(t *testing.T) {
@@ -123,48 +122,8 @@ func TestHealthReportsBuildVersion(t *testing.T) {
 	assert.Equal(t, api.HealthResponse{Status: "ok", Version: "1.2.3-test", AI: true}, health)
 }
 
-// continua demo sends the sample traces to a server on SQLite, and a second run adds
-// nothing.
-func TestDemoOnSQLite(t *testing.T) {
-	setSQLiteServeTestEnv(t)
-	t.Setenv("LOG_LEVEL", "")
-
-	out := runDemoCommand(t)
-	assert.Contains(t, out, `Loaded 3 sample traces into project "demo".`)
-	assert.Contains(t, runDemoCommand(t), `The sample traces are already in project "demo".`)
-
-	var handler http.Handler
-	app := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&handler))
-	require.NoError(t, app.Err())
-	require.NoError(t, app.Start(context.Background()))
-	t.Cleanup(func() { require.NoError(t, app.Stop(context.Background())) })
-	var projects api.ProjectList
-	getJSON(t, handler, "/api/projects", &projects)
-	var demoID string
-	for _, project := range projects.Projects {
-		if project.Name == demoProjectName {
-			demoID = project.Id.String()
-		}
-	}
-	require.NotEmpty(t, demoID)
-	assert.Contains(t, out, "/traces?project_id="+demoID)
-	var traces api.TraceList
-	getJSON(t, handler, "/api/traces?project_id="+demoID, &traces)
-	assert.Len(t, traces.Traces, 3)
-}
-
-// The server applies the SQLite migrations at each start, so migrate needs Postgres.
-func TestMigrateOnSQLite(t *testing.T) {
-	home := setSQLiteServeTestEnv(t)
-	for _, args := range [][]string{{"migrate", "up"}, {"migrate", "down"}, {"migrate", "force", "1"}} {
-		_, err := runCommand(t, nil, args...)
-		require.ErrorContains(t, err, "DATABASE_URL", strings.Join(args, " "))
-	}
-	assert.NoDirExists(t, home)
-}
-
 // serve --repair-totals recomputes the totals of every trace in the SQLite file from its
-// spans (#522). With DATABASE_URL it refuses: Postgres has nothing to repair.
+// spans (#522).
 func TestRepairTotals(t *testing.T) {
 	home := setSQLiteServeTestEnv(t)
 	t.Setenv("LOG_LEVEL", "")
@@ -187,20 +146,21 @@ func TestRepairTotals(t *testing.T) {
 	_, stop := startServer(t, serveOptions{out: io.Discard, repairTotals: true})
 	require.Eventually(t, func() bool { return readTotals() == want }, 10*time.Second, 5*time.Millisecond)
 	stop()
-
-	t.Setenv("DATABASE_URL", "postgres://example")
-	err = newServerApp(serveOptions{out: io.Discard, repairTotals: true}).Err()
-	require.ErrorContains(t, err, "DATABASE_URL is set")
 }
 
-// The start names the store, so a user who forgot DATABASE_URL sees that the server runs
-// on SQLite. The Postgres line never shows the password.
-func TestDataLocationNamesTheStore(t *testing.T) {
-	assert.Equal(t, "/home/me/.continua/continua.db",
-		dataLocation(config.DatabaseConfig{Path: "/home/me/.continua/continua.db"}))
-	line := dataLocation(config.DatabaseConfig{URL: "postgres://continua:secret@db.example:5433/traces?sslmode=disable"})
-	assert.Equal(t, "Postgres database traces on db.example:5433 (DATABASE_URL)", line)
-	assert.NotContains(t, line, "secret")
+// The start names the data file. A user who still sets DATABASE_URL sees that Continua does
+// not use it, and the line does not show the password.
+func TestServeSaysThatDatabaseURLIsUnused(t *testing.T) {
+	home := setSQLiteServeTestEnv(t)
+	for url, note := range map[string]string{"": "", "postgres://continua:secret@db.example/traces": "DATABASE_URL is set, but"} {
+		t.Setenv("DATABASE_URL", url)
+		var out bytes.Buffer
+		_, stop := startServer(t, serveOptions{out: &out})
+		stop()
+		assert.Contains(t, out.String(), "Data: "+filepath.Join(home, "continua.db")+"\n")
+		assert.Equal(t, note != "", strings.Contains(out.String(), "DATABASE_URL is set, but"), out.String())
+		assert.NotContains(t, out.String(), "secret")
+	}
 }
 
 // serve --help, and continua --help, say where the data goes.
@@ -211,7 +171,7 @@ func TestServeHelpNamesTheStorageVariables(t *testing.T) {
 		cmd.SetArgs(args)
 		cmd.SetOut(&out)
 		require.NoError(t, cmd.Execute())
-		for _, want := range []string{"DATABASE_URL", "CONTINUA_HOME", "$CONTINUA_HOME/continua.db"} {
+		for _, want := range []string{"CONTINUA_HOME", "$CONTINUA_HOME/continua.db"} {
 			assert.Contains(t, out.String(), want, strings.Join(args, " "))
 		}
 	}

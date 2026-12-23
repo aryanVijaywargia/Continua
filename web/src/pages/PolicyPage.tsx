@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, Database } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { ApiError, fetchPolicy, putPolicy, type ActivePolicy } from '../api/client';
 import { Btn } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
@@ -43,20 +43,6 @@ export function PolicyPage() {
       />
       {data ? (
         <PolicyWorkspace active={data} />
-      ) : error instanceof ApiError && error.status === 501 ? (
-        <section className="flex flex-col items-center gap-2.5 px-6 py-14 text-center">
-          <span className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-full bg-code text-fg-2">
-            <Database aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.5} />
-          </span>
-          <h2 className="font-condensed text-base font-semibold text-fg">
-            This server has no policy
-          </h2>
-          <p className="max-w-[430px] text-[13px] leading-[1.6] text-fg-2">
-            The policy needs a server that stores its data in SQLite. This one stores it in
-            Postgres. To use a policy, start the server without{' '}
-            <code className="font-mono text-xs">DATABASE_URL</code>.
-          </p>
-        </section>
       ) : error ? (
         <LoadErrorState
           className="px-5 py-3"

@@ -33,7 +33,7 @@ const (
 type Server struct {
 	store         store.Store
 	ingestService *ingest.Service
-	// engine runs engine v2. It is nil on a server that stores its data in Postgres.
+	// engine runs engine v2. It is nil on a server that NewReadServer made.
 	engine *supervisor.Supervisor
 	// mcpServersFile has the upstreams of the MCP front of engine v2 (#585), and mcpFront
 	// is the front.
@@ -58,7 +58,7 @@ type Server struct {
 	// aiRunner builds the runner of the AI runs on first use. It is nil with aiService.
 	aiRunner func() *agent.Runner
 	// semanticIndex builds the index of the semantic search on first use. It is nil with
-	// aiService, and on a store without vectors.
+	// aiService.
 	semanticIndex func() *semantic.Index
 	// aiPing is how often an AI event stream sends a comment line.
 	aiPing time.Duration
@@ -79,16 +79,14 @@ func NewServer(s store.Store, ingestService *ingest.Service) *Server {
 }
 
 // NewReadServer creates the server of a process that only reads the store, such as
-// `continua mcp serve`. It has no engine, and reads the engine v2 runs from j, which is nil
-// when the store is Postgres. It cannot migrate older engine tables, so reads of them fail.
+// `continua mcp serve`. It has no engine, and reads the engine v2 runs from j. It cannot migrate older engine tables, so reads of them fail.
 func NewReadServer(s store.Store, j *journal.Store) *Server {
 	server := NewServer(s, nil)
 	server.journal = j
 	return server
 }
 
-// serverParams are what the server that cmd/continua wires takes. Engine v2 comes only
-// with SQLite; without it its endpoints answer 501 engine_unavailable.
+// serverParams are what the server that cmd/continua wires takes.
 type serverParams struct {
 	fx.In
 
@@ -96,7 +94,7 @@ type serverParams struct {
 	Ingest  *ingest.Service
 	Config  *config.Config
 	Version BuildVersion
-	Engine  *supervisor.Supervisor `optional:"true"`
+	Engine  *supervisor.Supervisor
 }
 
 func newConfiguredServer(p serverParams) *Server {
@@ -112,9 +110,7 @@ func newConfiguredServer(p serverParams) *Server {
 			router := NewInProcessRouter(server, middleware.NewLocalProjectResolver(p.Store))
 			return agent.NewRunner(p.Store, server.aiService(), router, p.Ingest)
 		})
-		if vectors, ok := p.Store.(store.VecStore); ok {
-			server.semanticIndex = sync.OnceValue(func() *semantic.Index { return semantic.New(vectors, server.aiService()) })
-		}
+		server.semanticIndex = sync.OnceValue(func() *semantic.Index { return semantic.New(p.Store, server.aiService()) })
 	}
 	return server
 }

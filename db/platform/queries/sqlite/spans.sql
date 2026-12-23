@@ -21,8 +21,7 @@ WHERE id = sqlc.arg(id)
   AND project_id = sqlc.arg(project_id);
 
 -- name: CreateSpan :one
--- The caller binds id, server_received_at, created_at and updated_at, which Postgres
--- fills from column defaults.
+-- The caller binds id, server_received_at, created_at and updated_at.
 INSERT INTO spans (
     id, project_id, trace_id, span_id, parent_span_id, name, type,
     status, status_message, level, start_time, end_time,
@@ -42,19 +41,19 @@ VALUES (
 RETURNING *;
 
 -- name: UpsertSpan :one
--- Upsert span with patch semantics: NULL values don't overwrite existing. ../spans.sql
--- explains each rule; this port keeps them. A start_time at or before 0001-01-01
--- (-62135596800000000 microseconds, Go's zero time) counts as no start time, as there.
--- A duration is in milliseconds, rounded half away from zero as Postgres rounds a
--- numeric to a bigint, in integer arithmetic: a REAL quotient loses digits past 2^53
--- microseconds.
+-- Upsert span with patch semantics: NULL values don't overwrite existing. The ingest
+-- defaults for an absent value (type and level 'default', status 'running') never replace
+-- a stored value either, so a late start record or a partial patch cannot reopen a settled
+-- span or reset its kind and level. 'failed'/'error' is never downgraded. A start_time at
+-- or before 0001-01-01 (-62135596800000000 microseconds, Go's zero time) counts as no
+-- start time. A duration is in milliseconds, rounded half away from zero, in integer
+-- arithmetic: a REAL quotient loses digits past 2^53 microseconds.
 --
--- The two fixes of #552, as in ../spans.sql:
+-- The two fixes of #552:
 -- - The INSERT writes duration_ms, so a span sent in one record gets the duration that
 --   a second identical record would give it.
 -- - A stored NULL metadata merges as an empty object (json_each(NULL) has no rows), so
---   it does not drop the metadata of later records. The merge is otherwise
---   `COALESCE(spans.metadata, '{}') || excluded.metadata`: shallow, and the incoming
+--   it does not drop the metadata of later records. The merge is shallow, and the incoming
 --   keys win (traces.sql UpsertTrace has the same merge). Ingest writes metadata
 --   through processPayload, which keeps a JSON object or writes {"_truncated":true},
 --   so both sides are objects.
@@ -103,9 +102,9 @@ ON CONFLICT (trace_id, span_id) DO UPDATE SET
     level = CASE WHEN excluded.level = 'default' THEN spans.level ELSE excluded.level END,
     -- The earliest start and the latest end, and the duration between them. A SET
     -- expression reads the stored row only, so one row-value subquery merges the times
-    -- once and derives the duration from the merged values. Where Postgres uses LEAST
-    -- and GREATEST, which skip a NULL, min and max return NULL, and the COALESCE around
-    -- them takes the one value that is set.
+    -- once and derives the duration from the merged values. min
+    -- and max return NULL when one value is NULL, and the COALESCE around them takes the
+    -- one value that is set.
     (start_time, end_time, duration_ms) = (
         SELECT
             COALESCE(merged.start_time, spans.start_time),

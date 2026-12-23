@@ -71,7 +71,7 @@ func TestBuildSessionNarrative_ReceiveTimeCountsAsActivity(t *testing.T) {
 	session := testutil.UpsertSession(t, s, projectID, "session-received", store.SessionContextParams{})
 	startedAt := time.Date(2020, 3, 20, 9, 0, 0, 0, time.UTC)
 
-	// Postgres stamps the write with its own clock, so allow it a second of skew.
+	// Allow a second of skew.
 	const skew = time.Second
 	before := time.Now().Add(-skew)
 	createNarrativeTrace(t, s, projectID, session.ID, "trace-received", "Received", "running", startedAt, nil, nil)

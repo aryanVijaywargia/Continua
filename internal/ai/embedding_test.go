@@ -103,7 +103,7 @@ func TestCheckEmbedHoldsTheDailyCap(t *testing.T) {
 	require.NoError(t, svc.Update(ctx, project, ai.Update{DailyTokenCap: ptr(int64(100))}))
 	embedder, err := svc.Embedder(ctx, project)
 	require.NoError(t, err)
-	require.NoError(t, s.(store.VecStore).AddAIUsage(ctx, &store.AIUsage{Day: ai.Today(), Provider: "anthropic", Model: "m", InputTokens: 60, OutputTokens: 10}))
+	require.NoError(t, s.AddAIUsage(ctx, &store.AIUsage{Day: ai.Today(), Provider: "anthropic", Model: "m", InputTokens: 60, OutputTokens: 10}))
 	require.NoError(t, svc.CheckEmbed(ctx, project, &embedder, 30))
 	require.ErrorIs(t, svc.CheckEmbed(ctx, project, &embedder, 31), ai.ErrDailyCap)
 	require.NoError(t, svc.Update(ctx, project, ai.Update{DailyTokenCap: ptr(int64(0))}))

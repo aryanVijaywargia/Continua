@@ -25,7 +25,7 @@ import (
 // journal_gates.go, the policy in journal_policy.go, the undo in journal_undo.go.
 
 // errEngineUnavailable is the code of the 501 that the engine v2 endpoints answer on a
-// server without engine v2: one that stores its data in Postgres.
+// server without engine v2: one that only reads the data file (NewReadServer).
 const errEngineUnavailable = "engine_unavailable"
 
 // maxPIDChain bounds how many processes one registration looks up.
@@ -154,13 +154,12 @@ func (s *Server) AttachExecutor(w http.ResponseWriter, r *http.Request, id Execu
 	}
 }
 
-// engineV2 returns the engine. On a server that stores its data in Postgres, it answers
-// 501 engine_unavailable and returns false.
+// engineV2 returns the engine. On a server that only reads, it answers 501
+// engine_unavailable and returns false.
 func (s *Server) engineV2(w http.ResponseWriter) (*supervisor.Supervisor, bool) {
 	if s.engine == nil {
 		writeError(w, http.StatusNotImplemented, errEngineUnavailable,
-			"Engine v2 stores its journal in the SQLite file, and this server stores its data in Postgres. "+
-				"To use it, start the server without DATABASE_URL.")
+			"This process only reads the data file, and has no engine. Send the request to the Continua server.")
 		return nil, false
 	}
 	return s.engine, true

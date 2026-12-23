@@ -8,7 +8,6 @@ import (
 
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/ai/llm"
-	"github.com/continua-ai/continua/internal/store"
 )
 
 // GetAISemantic implements ServerInterface.
@@ -30,10 +29,6 @@ func (s *Server) UpdateAISemantic(w http.ResponseWriter, r *http.Request, _ Upda
 	if !decodeJSONRequest(w, r, &body) {
 		return
 	}
-	if s.semanticIndex == nil {
-		writeAIError(w, r, store.ErrNoVecStore)
-		return
-	}
 	err := s.aiService().UpdateEmbedding(r.Context(), ai.EmbeddingUpdate{
 		Enabled: body.Enabled, Provider: body.Provider, BaseURL: body.BaseUrl, Model: body.Model,
 		APIKey: body.ApiKey, ConsentHost: body.ConsentHost,
@@ -49,10 +44,6 @@ func (s *Server) UpdateAISemantic(w http.ResponseWriter, r *http.Request, _ Upda
 func (s *Server) DeleteAISemanticIndex(w http.ResponseWriter, r *http.Request, _ DeleteAISemanticIndexParams) {
 	projectID, ok := requestProjectID(w, r)
 	if !ok {
-		return
-	}
-	if s.semanticIndex == nil {
-		writeAIError(w, r, store.ErrNoVecStore)
 		return
 	}
 	if err := s.semanticIndex().Delete(r.Context(), projectID); err != nil {
@@ -94,21 +85,18 @@ func (s *Server) writeSemanticSettings(w http.ResponseWriter, r *http.Request, p
 			})
 		}
 	}
-	if vectors, ok := s.store.(store.VecStore); ok {
-		index, err := vectors.VecIndex(ctx, projectID, settings.Spec)
-		if err != nil {
-			writeAIError(w, r, err)
-			return
-		}
-		resp.Supported = true
-		resp.Index = AISemanticIndex{
-			Stored: index.Stored, Documents: index.Docs, SkippedDocuments: index.Skipped, Coverage: index.Coverage,
-			RemainingDocuments: index.RemainingDocs, RemainingTokens: llm.EmbedTokens(index.RemainingBytes),
-		}
-		if err := s.semanticIndex().LastError(projectID); err != nil {
-			message := err.Error()
-			resp.Index.Error = &message
-		}
+	index, err := s.store.VecIndex(ctx, projectID, settings.Spec)
+	if err != nil {
+		writeAIError(w, r, err)
+		return
+	}
+	resp.Index = AISemanticIndex{
+		Stored: index.Stored, Documents: index.Docs, SkippedDocuments: index.Skipped, Coverage: index.Coverage,
+		RemainingDocuments: index.RemainingDocs, RemainingTokens: llm.EmbedTokens(index.RemainingBytes),
+	}
+	if err := s.semanticIndex().LastError(projectID); err != nil {
+		message := err.Error()
+		resp.Index.Error = &message
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

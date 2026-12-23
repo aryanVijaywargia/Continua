@@ -30,7 +30,7 @@ type Ref struct {
 
 // URL returns the console link of the entity, in its project: /traces/{id},
 // /sessions/{id}, /traces/{trace_id}?span={span_id} for a span, or /engine/runs?run={id}
-// for an engine run. The page of the runs on Postgres selects a run by its trace (#462).
+// for an engine run.
 func (r *Ref) URL(projectID uuid.UUID) string {
 	query := url.Values{"project_id": {projectID.String()}}
 	if r.Kind == "run" {

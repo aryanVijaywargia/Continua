@@ -78,7 +78,7 @@ func TestRollupTrace(t *testing.T) {
 			name: "failed spans are the count for a failed trace", status: "error",
 			spans: []span{{"failed", nil, nil, nil}, {"failed", nil, nil, nil}}, want: totals{spans: 2, errors: 2},
 		},
-		// Postgres assigns the numeric milliseconds to a bigint, which rounds half up.
+		// The milliseconds round half up.
 		{name: "rounds half up", status: "completed", startTime: i64(t0), endTime: i64(t0 + 1500), want: totals{durationMs: i64(2)}},
 		{name: "rounds down", status: "completed", startTime: i64(t0), endTime: i64(t0 + 1499), want: totals{durationMs: i64(1)}},
 		// Records of other batches can set an end before the start (#382).
@@ -113,7 +113,7 @@ func TestRollupTrace(t *testing.T) {
 		}
 		assert.Equal(t, tt.want, got, tt.name)
 		assert.Equal(t, []int64{before.version, before.updatedAt}, []int64{version, updatedAt},
-			"%s: the rollup leaves version and updated_at alone, as on Postgres", tt.name)
+			"%s: the rollup leaves version and updated_at alone", tt.name)
 	}
 }
 

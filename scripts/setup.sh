@@ -21,7 +21,7 @@ check_command uv
 
 echo ""
 echo "This script verifies the required toolchain and installs repository dependencies."
-echo "It does not install Go, Node.js, Python, pnpm, uv, or Postgres for you."
+echo "It does not install Go, Node.js, Python, pnpm, or uv for you."
 
 GOBIN_DIR="$(go env GOPATH)/bin"
 mkdir -p "$GOBIN_DIR"
@@ -59,6 +59,6 @@ make setup
 echo ""
 echo "✅ Setup complete!"
 echo ""
-echo "Next steps (data goes to ~/.continua/continua.db; set DATABASE_URL to use Postgres):"
+echo "Next steps (data goes to ~/.continua/continua.db):"
 echo "  make dev-server   - Start Go backend"
 echo "  make dev-web      - Start web UI"

@@ -90,12 +90,3 @@ func TestToolsCallOnSQLite(t *testing.T) {
 	_, err = s.GetProjectByName(context.Background(), "absent")
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
-
-// With DATABASE_URL, continua tools call reads Postgres.
-func TestToolsCallOnPostgres(t *testing.T) {
-	setServeTestEnv(t, newEmptyTestDatabase(t))
-	t.Setenv("LOG_LEVEL", "")
-	runDemoCommand(t)
-
-	assert.Len(t, tracesOf(t, demoProjectName, `{}`), 3)
-}

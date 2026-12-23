@@ -23,8 +23,8 @@ const (
 	MaxFilterValues = 500
 )
 
-// checkSearchText reports why a search does not take text. Postgres has no text with a
-// NUL character, and FTS5 ends a query at one.
+// checkSearchText reports why a search does not take text. FTS5 ends a query at a NUL
+// character.
 func checkSearchText(text string) error {
 	if utf8.RuneCountInString(text) > MaxSearchText {
 		return fmt.Errorf("has more than %d characters", MaxSearchText)

@@ -36,9 +36,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// newAIRouter builds the router of a server that cmd/continua would wire with env. On
-// Postgres every suite shares ai_settings, so the settings that these tests write are
-// cleared before and after each test, and the tests do not run in parallel.
+// newAIRouter builds the router of a server that cmd/continua would wire with env. The
+// settings that these tests write are cleared before and after each test, and the tests do
+// not run in parallel.
 func newAIRouter(t *testing.T, s store.Store, env config.AIConfig, token string) http.Handler {
 	t.Helper()
 	keyring.MockInit()
@@ -91,7 +91,6 @@ func TestAIRoutesFollowTheFlag(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("CONTINUA_HOME", t.TempDir())
-			t.Setenv("DATABASE_URL", "")
 			t.Setenv("CONTINUA_AI_DISABLED", tt.disabled)
 			cfg, err := config.Load()
 			require.NoError(t, err)
