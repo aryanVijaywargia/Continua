@@ -47,6 +47,7 @@ import {
   longDuration,
   modelName,
   NOT_KNOWN,
+  NOT_TYPED,
   PATHS,
   plural,
   problemOf,
@@ -318,7 +319,7 @@ function Requests({
         </button>
       </CardHead>
       <ol className="-mx-2 my-0 list-none p-0">
-        {own.map(({ facts, id, length_ms, number, prompt, step_count }) => {
+        {own.map(({ automatic, facts, id, length_ms, number, prompt, step_count }) => {
           const wrong = facts.find(({ kind }) => isProblemFact(kind));
           return (
             <li key={id} className="border-b border-line last:border-b-0">
@@ -333,6 +334,9 @@ function Requests({
                   <span className="line-clamp-3 block max-w-[76ch] leading-[1.55]">
                     {prompt ?? `Request ${number}`}
                   </span>
+                  {automatic ? (
+                    <span className="mt-1 block text-xs text-fg-3">{NOT_TYPED}</span>
+                  ) : null}
                   {wrong ? (
                     <span className="mt-1 block">
                       <FactLine fact={wrong} />

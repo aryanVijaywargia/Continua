@@ -1685,7 +1685,10 @@ describe('a session', () => {
       const [first, ...others] = detail.requests;
       return { ...detail, requests: [{ ...first, automatic: true }, ...others] };
     };
-    open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);
+    const page = `/agents/sessions/${await idOf(api, 'nested tables')}`;
+    const { user } = open(page, api);
+    expect(await screen.findByText('Not typed, a program asked for it')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show every step' }));
     expect(await screen.findByText('Not typed, a program asked for it')).toBeInTheDocument();
   });
 

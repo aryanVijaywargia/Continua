@@ -323,6 +323,9 @@ export function toolName(name: string): string {
   return tool ? `${tool} of ${serverName(server)}` : name;
 }
 
+/** Beside a request of a plugin or a script. */
+export const NOT_TYPED = 'Not typed, a program asked for it';
+
 /** What a page says instead of a 0 that no history tells. */
 export const NOT_KNOWN = 'Not known';
 
