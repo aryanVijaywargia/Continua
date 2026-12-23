@@ -15,10 +15,10 @@ const FEW = 3;
 /** The most that the server gives. */
 const MANY = 10;
 const LINE =
-  'flex min-h-[28px] items-center gap-[7px] text-[12.5px] text-fg-2 hover:text-fg max-[919px]:min-h-[40px]';
+  'flex min-h-[28px] items-center gap-[7px] text-[12.5px] text-fg-2 hover:text-fg max-[1103px]:min-h-[40px]';
 const SLIM = `${LINE} !pl-8`;
 const MORE =
-  'min-h-[28px] rounded-[6px] px-2 text-left text-xs text-fg-3 hover:bg-hover hover:text-fg max-[919px]:min-h-[40px]';
+  'min-h-[28px] rounded-[6px] px-2 text-left text-xs text-fg-3 hover:bg-hover hover:text-fg max-[1103px]:min-h-[40px]';
 /** Gives its place to the button of the line while the mouse is there. */
 const GIVES_WAY =
   '[@media(hover:hover)]:group-hover/line:opacity-0 group-has-[[data-only]:focus-visible]/line:opacity-0';
@@ -211,7 +211,7 @@ function Folder({
           aria-expanded={isOpen}
           title={`${path ? `${path}\n` : ''}Last used ${whenInSentence(lastUsed)}`}
           onClick={onOpen}
-          className="flex min-h-[32px] min-w-0 flex-1 items-center gap-2 rounded-[6px] px-2 text-left font-medium text-fg max-[919px]:min-h-[40px]"
+          className="flex min-h-[32px] min-w-0 flex-1 items-center gap-2 rounded-[6px] px-2 text-left font-medium text-fg max-[1103px]:min-h-[40px]"
         >
           <ProjectIcon name={name} tint={tint} />
           <ProjectName name={name} hint={hint} />
@@ -240,13 +240,13 @@ function Folder({
           aria-label={onlyLabel}
           title={onlyLabel}
           onClick={onOnly}
-          className="inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-sel hover:text-fg max-[919px]:h-10 max-[919px]:w-10 [@media(hover:hover)]:absolute [@media(hover:hover)]:right-6 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-hover/line:opacity-100"
+          className="inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-sel hover:text-fg max-[1103px]:h-10 max-[1103px]:w-10 [@media(hover:hover)]:absolute [@media(hover:hover)]:right-6 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-hover/line:opacity-100"
         >
           <ListFilter aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
       </div>
       {isOpen && waiting ? (
-        <div aria-hidden="true" className="h-[84px] max-[919px]:h-[120px]" />
+        <div aria-hidden="true" className="h-[84px] max-[1103px]:h-[120px]" />
       ) : null}
       {isOpen && latest === null ? (
         <p className="m-0 pb-1.5 pl-8 pt-1 text-xs text-fg-3">No sessions in this time</p>

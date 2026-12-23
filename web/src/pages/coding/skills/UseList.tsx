@@ -9,7 +9,7 @@ import { lastUseText } from './verdict';
 
 const WIDE = 'max-md:hidden';
 /** The models and the last use need more room when a card stands beside the list. */
-const WIDEST = { alone: 'max-[1279px]:hidden', beside: 'max-[1849px]:hidden' };
+const WIDEST = { alone: 'max-[1535px]:hidden', beside: 'max-[2219px]:hidden' };
 interface Tag {
   text: string;
   tone: ChipTone;
@@ -79,16 +79,18 @@ export function UseList({
           return (
             <tr key={name} className={`relative ${name === picked ? 'bg-sel' : 'hover:bg-hover'}`}>
               <th scope="row" className={`${CELL} rounded-l-[6px] !pl-2 text-left font-normal`}>
-                <span className="flex min-w-0 items-center gap-x-2 max-md:flex-wrap">
-                  <Dot color={colorOf(name)} />
-                  <Link
-                    to={toOf(name)}
-                    replace={replace}
-                    aria-current={name === picked ? 'true' : undefined}
-                    className="truncate font-mono text-[12.5px] font-medium after:absolute after:inset-0"
-                  >
-                    {nameOf(extension)}
-                  </Link>
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="flex min-w-0 max-w-full items-center gap-x-2">
+                    <Dot color={colorOf(name)} />
+                    <Link
+                      to={toOf(name)}
+                      replace={replace}
+                      aria-current={name === picked ? 'true' : undefined}
+                      className="truncate font-mono text-[12.5px] font-medium after:absolute after:inset-0"
+                    >
+                      {nameOf(extension)}
+                    </Link>
+                  </span>
                   {next ? (
                     <span className="flex shrink-0">
                       <Chip tone={next.tone}>{next.text}</Chip>

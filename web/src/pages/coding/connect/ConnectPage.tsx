@@ -31,7 +31,7 @@ export function ConnectPage() {
   return (
     <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Connect an agent</PageTitle>
-      <div className="grid items-stretch gap-3 min-[1181px]:grid-cols-2">
+      <div className="grid items-stretch gap-3 min-[1417px]:grid-cols-2">
         <Card labelledBy="command" className="!px-5 !pb-5 !pt-4">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
             <h2 id="command" className={HERO}>

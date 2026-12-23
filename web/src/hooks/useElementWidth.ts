@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { zoomOf } from '../utils/zoomOf';
 
 type Measured = 'height' | 'width';
 
@@ -20,7 +21,7 @@ function useElementSize<T extends HTMLElement>(
       if (!element) {
         return;
       }
-      const measure = () => setSize(element.getBoundingClientRect()[side]);
+      const measure = () => setSize(element.getBoundingClientRect()[side] / zoomOf(element));
       measure();
       if (typeof ResizeObserver !== 'undefined') {
         observer.current = new ResizeObserver(measure);

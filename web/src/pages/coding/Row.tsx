@@ -4,10 +4,11 @@ import { Card, CardHead } from './kit';
 
 /** Cards of settings or steps, one after the other in as many columns as have room. */
 export const COLUMNS =
-  'gap-3 min-[1181px]:columns-2 min-[1800px]:columns-3 [&>*]:mb-3 [&>*]:break-inside-avoid';
+  'gap-3 min-[1417px]:columns-2 min-[2160px]:columns-3 [&>*]:mb-3 [&>*]:break-inside-avoid';
 
 /** A page with one card and no side menu, such as the first visit. */
-export const ONE_CARD_PAGE = 'mx-auto w-full max-w-[584px] px-3 pb-10 pt-4 md:pt-[10vh]';
+export const ONE_CARD_PAGE =
+  'mx-auto w-full max-w-[584px] px-3 pb-10 pt-4 md:pt-[calc(10*var(--vh))]';
 
 /** A card with a title and rows. */
 export function Group({

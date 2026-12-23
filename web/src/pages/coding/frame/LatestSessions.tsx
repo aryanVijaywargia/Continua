@@ -55,7 +55,7 @@ export function LatestSessions() {
       {total > SHOWN ? (
         <Link
           to={PATHS.sessions}
-          className="flex min-h-[30px] items-center rounded-[6px] px-2 text-xs text-fg-3 hover:bg-hover hover:text-fg max-[919px]:min-h-[40px]"
+          className="flex min-h-[30px] items-center rounded-[6px] px-2 text-xs text-fg-3 hover:bg-hover hover:text-fg max-[1103px]:min-h-[40px]"
         >
           All {total.toLocaleString('en-US')} sessions
         </Link>

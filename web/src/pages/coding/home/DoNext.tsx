@@ -42,7 +42,7 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
         {open.slice(0, SHOWN_WIDE).map((suggestion, index) => (
           <li
             key={suggestion.id}
-            className={index < SHOWN ? undefined : 'hidden min-[1800px]:block'}
+            className={index < SHOWN ? undefined : 'hidden min-[2160px]:block'}
           >
             <Row
               to={suggestionPath(suggestion)}

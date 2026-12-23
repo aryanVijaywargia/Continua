@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Folder, Pin, Plus, Search, X } from 'lucide-react';
+import { windowHeightFor, zoomOf } from '../../../utils/zoomOf';
 import { ProjectIcon, ProjectName } from '../ProjectIcon';
 import { fullName, isUnused, useProjectLook, type Project } from '../projectLook';
 import { plural, shortAge } from '../words';
@@ -169,7 +170,7 @@ export function ProjectPopover({
           if (relatedTarget && !currentTarget.contains(relatedTarget)) onClose(false);
         }}
         style={place}
-        className="group/pop fixed z-50 flex w-[288px] flex-col overflow-hidden rounded-[10px] border border-line-strong bg-raised shadow-[0_16px_40px_rgba(0,0,0,.35)] outline-none max-md:w-[calc(100vw-20px)]"
+        className="group/pop fixed z-50 flex w-[288px] flex-col overflow-hidden rounded-[10px] border border-line-strong bg-raised shadow-[0_16px_40px_rgba(0,0,0,.35)] outline-none max-md:w-[calc(100*var(--vw)-20px)]"
       >
         <label className="flex h-[38px] shrink-0 items-center gap-2 border-b border-line px-3 text-fg-3 focus-within:border-accent max-md:h-11">
           <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
@@ -258,9 +259,11 @@ function usePlaceBelow(anchor: HTMLElement) {
   const [place, setPlace] = useState({ left: 0, top: 0, maxHeight: ROOM });
   useLayoutEffect(() => {
     const measure = () => {
+      const zoom = zoomOf(anchor);
       const { bottom, left } = anchor.getBoundingClientRect();
-      const top = Math.max(EDGE, Math.min(bottom + 4, window.innerHeight - ROOM - EDGE));
-      setPlace({ left, top, maxHeight: window.innerHeight - top - EDGE });
+      const height = windowHeightFor(anchor);
+      const top = Math.max(EDGE, Math.min(bottom / zoom + 4, height - ROOM - EDGE));
+      setPlace({ left: left / zoom, top, maxHeight: height - top - EDGE });
     };
     measure();
     window.addEventListener('resize', measure);

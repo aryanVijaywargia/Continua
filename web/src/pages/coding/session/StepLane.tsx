@@ -169,7 +169,7 @@ function StepRow({
         {...stepPlace(step)}
         aria-current={isSelected ? 'true' : undefined}
         onClick={() => lane.onSelect(step)}
-        className={`${ROW} group scroll-mb-[70vh] scroll-mt-24 ${SELECTED_ROW} min-[1181px]:scroll-mb-24`}
+        className={`${ROW} group scroll-mb-[calc(70*var(--vh))] scroll-mt-24 ${SELECTED_ROW} min-[1600px]:scroll-mb-24`}
       >
         <StartedAt laneStart={lane.startedAt} time={step.started_at} />
         <StepText folder={lane.folder} step={step} subagent={subagent} />

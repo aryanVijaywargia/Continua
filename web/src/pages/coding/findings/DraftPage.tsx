@@ -116,7 +116,9 @@ function DraftContent({
     <div className={PAGE}>
       <InBar>
         <BackLink to={findingPath(finding.id)}>
-          <span className="max-w-[min(48ch,70vw)] truncate">{findingTitle(finding)}</span>
+          <span className="max-w-[min(48ch,calc(70*var(--vw)))] truncate">
+            {findingTitle(finding)}
+          </span>
         </BackLink>
       </InBar>
       <div className={DUO}>

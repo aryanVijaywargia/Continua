@@ -83,7 +83,7 @@ function FindingContent({ detail }: { detail: CodingFindingDetail }) {
         <BackLink to={PATHS.suggestions}>All suggestions</BackLink>
       </InBar>
       {/* The change comes right after what happens, and stands beside all of it on a wide screen. */}
-      <div className={`${DUO} min-[1181px]:grid-rows-[auto_1fr]`}>
+      <div className={`${DUO} min-[1417px]:grid-rows-[auto_1fr]`}>
         <Card className={ROOMY}>
           <h1 className={HERO}>{findingTitle(finding)}</h1>
           <p className="m-0 mt-1 text-xs text-fg-3">
@@ -94,7 +94,7 @@ function FindingContent({ detail }: { detail: CodingFindingDetail }) {
           <WhatHappens cases={cases} finding={finding} />
         </Card>
         <WhatToDo finding={finding} />
-        <div className={`${STACK} min-[1181px]:col-start-1`}>
+        <div className={`${STACK} min-[1417px]:col-start-1`}>
           {finding.comparison ? (
             <BeforeAfter comparison={finding.comparison} decidedAt={finding.decision.decided_at} />
           ) : null}

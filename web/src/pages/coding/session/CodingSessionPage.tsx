@@ -162,7 +162,7 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
 }
 
 /** From here, what is known about the session has its place beside the steps. */
-const THREE_COLUMNS = '(min-width: 1181px)';
+const THREE_COLUMNS = '(min-width: 1600px)';
 const ABOUT = '!p-0';
 const PART = 'border-b border-line px-4 py-3.5 last:border-b-0';
 

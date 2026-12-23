@@ -34,12 +34,12 @@ import { draftPath, findingPath, findingTitle, plural, shortAge, skillPath } fro
 
 const SHOWN = 5;
 const TWO_COLUMNS =
-  'grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.3fr)_minmax(360px,1fr)]';
+  'grid items-start gap-3 min-[1417px]:grid-cols-[minmax(0,1.3fr)_minmax(360px,1fr)]';
 
 /** The evals that Continua can write today, and the skills that are worth a test. */
 export function EvalsPage() {
   useDocumentTitle('Evals');
-  const isWide = useMediaQuery('(min-width: 1181px)');
+  const isWide = useMediaQuery('(min-width: 1417px)');
   const { findingsQuery, openFindings } = useSuggestions();
   const [picked, setPicked] = useState<string>();
   const ready = openFindings.filter(

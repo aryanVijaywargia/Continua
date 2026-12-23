@@ -66,7 +66,7 @@ export function CleanUpPage() {
   useDocumentTitle('Clean up');
   const cleanUp = useCodingCleanUp(useAllTime());
   const change = useChangeCodingSetup();
-  const isWide = useMediaQuery('(min-width: 1181px)');
+  const isWide = useMediaQuery('(min-width: 1417px)');
   /** What the person ticked or not. The others are ticked when their reason is a clear one. */
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [done, setDone] = useState<{
@@ -108,7 +108,7 @@ export function CleanUpPage() {
       ) : (
         <>
           <Numbers done={switchedOff.length} items={items} />
-          <div className="grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,2.4fr)_minmax(320px,1fr)]">
+          <div className="grid items-start gap-3 min-[1417px]:grid-cols-[minmax(0,2.4fr)_minmax(320px,1fr)]">
             <div className={STACK}>
               {data.reading ? (
                 <Card label="To switch off">
@@ -274,7 +274,7 @@ function Summary({
   return (
     <Card
       label="What you switch off"
-      className="!px-5 !pb-5 !pt-4 min-[1181px]:sticky min-[1181px]:top-[calc(var(--top)+16px)]"
+      className="!px-5 !pb-5 !pt-4 min-[1417px]:sticky min-[1417px]:top-[calc(var(--top)+16px)]"
     >
       <p className="m-0 text-xs font-medium text-fg-3">You ticked</p>
       <p className="m-0 text-[28px] font-semibold leading-9 tracking-[-0.025em]">
@@ -357,7 +357,7 @@ function Row({
         onChange={({ target }) => onTick(target.checked)}
         className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)] max-md:h-6 max-md:w-6"
       />
-      <div className="grid min-w-0 flex-1 gap-x-8 min-[1500px]:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]">
+      <div className="grid min-w-0 flex-1 gap-x-8 min-[1800px]:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]">
         <div className="min-w-0">
           <label htmlFor={item.id} className="block font-medium [overflow-wrap:anywhere]">
             <Sentence>{name}</Sentence>
@@ -365,7 +365,7 @@ function Row({
           <Where item={item} />
         </div>
         <div className="min-w-0">
-          <p className="m-0 max-w-[76ch] max-[1499px]:mt-1 break-words leading-[1.5] text-fg-2">
+          <p className="m-0 max-w-[76ch] max-[1799px]:mt-1 break-words leading-[1.5] text-fg-2">
             <Sentence>{item.says}</Sentence>
           </p>
           <details className="mt-1 max-w-[76ch] text-xs leading-[1.5]">

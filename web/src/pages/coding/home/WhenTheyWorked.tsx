@@ -39,7 +39,7 @@ export function WhenTheyWorked({ days }: { days: UseQueryResult<CodingActivity> 
           ]}
         />
       </CardHead>
-      <div className="mt-1 flex gap-x-9 gap-y-5 max-[1180px]:flex-col min-[1800px]:flex-wrap">
+      <div className="mt-1 flex gap-x-9 gap-y-5 max-[1416px]:flex-col min-[2160px]:flex-wrap">
         <div
           aria-busy={days.isPlaceholderData}
           className="min-w-0 flex-1 aria-busy:opacity-50"
@@ -81,7 +81,7 @@ export function WhenTheyWorked({ days }: { days: UseQueryResult<CodingActivity> 
           )}
         </div>
         {days.data && hours.data && weeks && weeks.length <= ROOM_FOR_WORDS ? (
-          <dl className="m-0 flex flex-wrap gap-x-9 gap-y-3 min-[1181px]:w-[190px] min-[1181px]:flex-col min-[1181px]:pt-4 min-[1800px]:w-full min-[1800px]:flex-row min-[1800px]:pt-1">
+          <dl className="m-0 flex flex-wrap gap-x-9 gap-y-3 min-[1417px]:w-[190px] min-[1417px]:flex-col min-[1417px]:pt-4 min-[2160px]:w-full min-[2160px]:flex-row min-[2160px]:pt-1">
             {mapFacts(days.data, hours.data.days, HOUR_DAYS).map(({ name, text }) => (
               <div key={name}>
                 <dt className="text-xs text-fg-3">{name}</dt>

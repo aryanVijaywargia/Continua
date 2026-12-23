@@ -4,8 +4,9 @@ import { linePaths } from './scale';
 const WIDTH = 120;
 const HEIGHT = 34;
 
+// From 1417 to 1799 px, four cards stand in a row that has little room.
 const AT_THE_SIDE =
-  'absolute right-4 w-[42%] max-[560px]:static max-[560px]:mt-2 max-[560px]:w-full';
+  'absolute right-4 w-[42%] min-[1417px]:max-[1799px]:w-[34%] max-[616px]:static max-[616px]:mt-2 max-[616px]:w-full';
 
 /** A small line over the days of a number. The large chart has its values. */
 export function TrendLine({ color, values }: { color: string; values: readonly number[] }) {
@@ -82,16 +83,14 @@ export function NumberCard({
   return (
     <Tag
       {...(onPick ? { type: 'button', 'aria-pressed': picked, onClick: onPick } : {})}
-      className="relative flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel px-4 pb-3 pt-[13px] text-left tabular-nums [button&]:hover:border-line-strong aria-pressed:border-fg-3 aria-pressed:bg-hover max-[560px]:px-3"
+      className="relative flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel px-4 pb-3 pt-[13px] text-left tabular-nums [button&]:hover:border-line-strong aria-pressed:border-fg-3 aria-pressed:bg-hover max-[616px]:px-3"
     >
       <span className="text-xs font-medium text-fg-2">{name}</span>
-      <span className="mt-0.5 truncate text-[28px] font-semibold leading-9 tracking-[-0.025em] text-fg max-[560px]:text-2xl">
+      <span className="mt-0.5 truncate text-[28px] font-semibold leading-9 tracking-[-0.025em] text-fg max-[616px]:text-2xl min-[1417px]:max-[1799px]:text-2xl">
         {value}
       </span>
       {children}
-      <span className={`mt-2 w-full truncate text-xs max-[560px]:whitespace-normal ${noteTone}`}>
-        {note}
-      </span>
+      <span className={`mt-2 w-full text-xs ${noteTone}`}>{note}</span>
     </Tag>
   );
 }
@@ -102,7 +101,7 @@ export function NumberCards({ children, label }: { children: ReactNode; label: s
     <div
       role="group"
       aria-label={label}
-      className="grid grid-cols-2 gap-3 min-[1181px]:grid-cols-4"
+      className="grid grid-cols-2 gap-3 min-[1417px]:grid-cols-4"
     >
       {children}
     </div>

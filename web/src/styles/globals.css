@@ -96,8 +96,17 @@
    * The coding agents section has a look of its own: compact, with cards on a quiet ground, and
    * red only for problems. It sets the same tokens, so shared components follow it. The series
    * colors were checked for color blindness on the card, in both themes.
+   *
+   * --zoom makes everything in it bigger together: letters, rows, icons and gaps. The sizes in
+   * the code are those before it. A media query sees the real width, so its number is the width
+   * that the layout needs, times --zoom. For the window's size, use --vh and --vw, not vh and vw.
    */
   .logbook {
+    --zoom: 1.1;
+    --vh: calc(1vh / var(--zoom));
+    --vw: calc(1vw / var(--zoom));
+    zoom: var(--zoom);
+
     --font-sans: 'Geist Variable', system-ui, sans-serif;
     --font-condensed: var(--font-sans);
     --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
@@ -159,6 +168,17 @@
     --part-2: #2f5fe0;
     --part-3: #86a6f3;
     --part-4: #c9d7fb;
+  }
+
+  @media (min-width: 768px) {
+    .logbook {
+      --zoom: 1.2;
+    }
+  }
+
+  /* A dialog in a page: zooms multiply, and the page around it has one already. */
+  .logbook .logbook {
+    zoom: 1;
   }
 
   html.dark .logbook {

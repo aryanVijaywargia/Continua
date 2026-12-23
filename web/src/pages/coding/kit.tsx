@@ -46,10 +46,10 @@ export const PAGE = 'w-full px-3 pb-10 pt-3 md:px-6 md:pb-12 md:pt-4';
 export const STACK = 'flex min-w-0 flex-col gap-3';
 /** The card of the picked one stays in view beside a long list. */
 export const PICKED_CARD =
-  'min-[1181px]:sticky min-[1181px]:top-[calc(var(--top)+16px)] min-[1181px]:max-h-[calc(100vh-var(--top)-32px)] min-[1181px]:overflow-y-auto';
+  'min-[1417px]:sticky min-[1417px]:top-[calc(var(--top)+16px)] min-[1417px]:max-h-[calc(100*var(--vh)-var(--top)-32px)] min-[1417px]:overflow-y-auto';
 /** A wide column of cards beside a narrow one. */
 export const DUO =
-  'grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)] min-[1800px]:grid-cols-[minmax(0,1fr)_600px]';
+  'grid items-start gap-3 min-[1417px]:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)] min-[2160px]:grid-cols-[minmax(0,1fr)_600px]';
 
 /** A part of a page on its own surface. */
 export function Card({
