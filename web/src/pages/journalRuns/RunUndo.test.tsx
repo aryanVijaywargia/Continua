@@ -103,10 +103,12 @@ let posted: Array<{ path: string; body: Record<string, unknown> }>;
 /** A server with one run. current is its undo; post answers what changes it. */
 function serve({
   current = plan([]),
+  fork = () => jsonResponse({ run: { ...RUN, id: GATE_ID, status: 'armed', replay_through_seq: 1 } }),
   post = () => plan([]),
   run = RUN,
 }: {
   current?: UndoPlan;
+  fork?: () => Response;
   post?: (body: Record<string, unknown>, path: string) => UndoPlan | Response;
   run?: RunDetail;
 } = {}) {
@@ -121,6 +123,10 @@ function serve({
     if (path === '/v1/runs') {
       const runs = url.searchParams.has('source_run_id') ? [] : [run];
       return jsonResponse({ runs, total: runs.length });
+    }
+    if (path.endsWith('/fork')) {
+      posted.push({ path, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      return fork();
     }
     if (init?.method === 'POST' && path.startsWith('/v1/')) {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -482,5 +488,87 @@ describe('the undo of a run', () => {
     await user.click(dialog.getByRole('button', { name: 'Decide' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(posted[0]).toMatchObject({ path: `/v1/gates/${GATE_ID}/decision`, body: { verdict: 'approve' } });
+  });
+});
+
+describe('a fork after the undo of the later steps', () => {
+  const FORK_PATH = `/v1/runs/${RUN_ID}/fork`;
+  const previewed = { from_seq: 2, dry_run: true };
+
+  const openFork = async () => {
+    const { panel, user } = await renderRun();
+    await user.click(await panel.findByRole('button', { name: 'Fork from step 1' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Fork from step 1' }));
+    await user.click(dialog.getByRole('checkbox', { name: 'Undo the steps after 1 first' }));
+    return { dialog, user };
+  };
+
+  it('arms the fork only when the undo has ended', async () => {
+    serve({
+      post: (body, path) => {
+        if (body.dry_run) {
+          return plan([MERGE, MAIL, CLOSE], { dry_run: true });
+        }
+        const close: UndoPlanItem = { ...CLOSE, state: 'done' };
+        return path.endsWith(':done')
+          ? plan([MERGE, { ...MAIL, state: 'skipped', blocks_plan: false }, close])
+          : plan([MERGE, MAIL, close]);
+      },
+    });
+    const { dialog, user } = await openFork();
+    const start = dialog.getByRole('button', { name: /^(Start undo|Arm fork)$/ });
+    expect(await dialog.findByRole('list', { name: 'Undo plan' })).toBeInTheDocument();
+    expect(start).toHaveTextContent('Start undo');
+    expect(start).toBeDisabled();
+    await user.click(dialog.getByRole('checkbox', { name: /^I understand that 1 step \(4\)/ }));
+    await user.click(start);
+
+    expect(await dialog.findByText(/^You can arm the fork when this undo has ended/)).toBeInTheDocument();
+    expect(start).toHaveTextContent('Arm fork');
+    expect(start).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: 'Skip: undo of step 3' }));
+    await user.click(
+      within(await screen.findByRole('dialog', { name: 'Skip the undo of step 3' })).getByRole('button', {
+        name: 'Skip',
+      })
+    );
+
+    expect(await dialog.findByText(/^The undo of the steps after 1 has ended/)).toBeInTheDocument();
+    await user.click(start);
+    expect(await screen.findByRole('dialog', { name: 'Fork armed' })).toBeInTheDocument();
+    expect(posted.filter(({ body }) => !body.dry_run)).toEqual([
+      { path: UNDO_PATH, body: { seqs: [4, 3, 2], acknowledge_cannot_undo: true } },
+      { path: `${UNDO_PATH}/3:done`, body: { outcome: 'skipped' } },
+      { path: FORK_PATH, body: { through_seq: 1, undo_after: true } },
+    ]);
+    expect(posted[0]).toEqual({ path: UNDO_PATH, body: previewed });
+  });
+
+  it('forks without the undo when the user clears the check mark', async () => {
+    serve({ current: plan([MAIL]), post: () => plan([MAIL], { dry_run: true }) });
+    const { dialog, user } = await openFork();
+    expect(await dialog.findByText(/To fork without it, clear the check mark/)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Arm fork' })).toBeDisabled();
+    await user.click(dialog.getByRole('checkbox', { name: 'Undo the steps after 1 first' }));
+    await user.click(dialog.getByRole('button', { name: 'Arm fork' }));
+    await screen.findByRole('dialog', { name: 'Fork armed' });
+    expect(posted.at(-1)).toEqual({ path: FORK_PATH, body: { through_seq: 1, undo_after: false } });
+  });
+
+  it('shows the later write that the server knows of', async () => {
+    let known = plan([MERGE], { dry_run: true });
+    serve({
+      fork: () => {
+        known = plan([CLOSE, MERGE], { dry_run: true });
+        return jsonResponse({ code: 'undo_not_ended', message: 'Undo or skip step 2 first.' }, 409);
+      },
+      post: () => known,
+    });
+    const { dialog, user } = await openFork();
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Arm fork' })).toBeEnabled());
+    await user.click(dialog.getByRole('button', { name: 'Arm fork' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Undo or skip step 2 first.');
+    expect(await dialog.findByRole('button', { name: 'Start undo' })).toBeDisabled();
+    expect(dialog.getByRole('list', { name: 'Undo plan' })).toHaveTextContent('2 github/create_issue');
   });
 });

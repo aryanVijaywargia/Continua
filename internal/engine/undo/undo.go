@@ -37,6 +37,8 @@ var (
 	// ErrNotAttached reports a request for a compensation by an executor that holds no attachment:
 	// nobody would see that it died with the compensation.
 	ErrNotAttached = errors.New("the executor holds no attachment")
+	// ErrNotEnded reports a write whose undo has to end first.
+	ErrNotEnded = errors.New("the undo has not ended")
 	// ErrConflict reports an outcome that the item cannot have now.
 	ErrConflict = errors.New("the undo item does not allow this")
 )

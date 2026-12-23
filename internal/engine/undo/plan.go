@@ -109,6 +109,32 @@ func (b *book) add(ctx context.Context, tx *journal.Tx, item *Item) error {
 	return queue(ctx, tx, &item.Step, b.compensation(item.Step.Seq))
 }
 
+// Settled returns ErrNotEnded when a write of the run after the step `after` still has an effect
+// that somebody can undo, or can have one: nobody asked for its undo, or the undo did not end. A
+// step that the user skipped, and one that nothing can undo, is settled.
+func Settled(ctx context.Context, tx *journal.Tx, runID uuid.UUID, after int64) error {
+	record, err := tx.UndoRecord(ctx, runID)
+	if err != nil {
+		return err
+	}
+	b := newBook(runID, &record)
+	for i := range b.Writes {
+		if st := &b.Writes[i]; st.Seq > after && !b.settled(st) {
+			return fmt.Errorf("%w: undo or skip step %d of run %s first", ErrNotEnded, st.Seq, runID)
+		}
+	}
+	return nil
+}
+
+func (b *book) settled(st *journal.Step) bool {
+	if _, ok := b.Items[st.Seq]; !ok {
+		state, _ := stateOf(st, nil)
+		return state == StateDone || state == StateSkipped || state == StateCannot
+	}
+	item := b.item(st)
+	return !item.open() && (item.State != StateDone || !b.fresh(st))
+}
+
 func loadTx(ctx context.Context, tx *journal.Tx, projectID, runID uuid.UUID) (*book, error) {
 	run, err := tx.Run(ctx, runID)
 	if err != nil {

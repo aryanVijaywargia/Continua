@@ -403,6 +403,65 @@ func TestASkippedStepCanBeUndoneLater(t *testing.T) {
 	assert.Equal(t, journal.UndoStateQueued, f.detail(t).Steps[1].UndoState)
 }
 
+// A fork after the undo of the later writes starts only when that undo ended, or the user skipped
+// it (#605).
+func TestAForkAfterTheUndoOfTheLaterSteps(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	for _, tool := range []string{"merge", "merge", "invite", "delete", "merge"} {
+		f.write(t, tool)
+	}
+	fork := func(through int64) error {
+		run, err := calls.ForkRun(context.Background(), f.engine, f.project, f.run.ID,
+			&calls.Fork{ThroughSeq: &through, UndoAfter: true})
+		if err == nil {
+			assert.Equal(t, journal.RunStatusArmed, run.Status)
+		}
+		return err
+	}
+	refused := func(why string) {
+		t.Helper()
+		require.ErrorIs(t, fork(1), undo.ErrNotEnded, why)
+	}
+	refused("nobody asked for the undo")
+	require.NoError(t, fork(5), "no step is after the fork")
+	_, err := calls.ForkRun(context.Background(), f.engine, f.project, f.run.ID, &calls.Fork{ThroughSeq: ptr[int64](1)})
+	require.NoError(t, err, "without undo_after nothing waits")
+
+	assertStates(t, f.start(t, from(2), true), "5:queued", "4:cannot_undo", "3:manual", "2:queued")
+	refused("the undo waits for an executor")
+	f.end(t, 5, journal.StepStatusFailed)
+	refused("one undo failed")
+	f.settled(t, 5, undo.OutcomeSkipped)
+	refused("step 3 waits for the user")
+	f.settled(t, 3, undo.OutcomeDone)
+	refused("step 2 is not undone")
+	f.end(t, 2, journal.StepStatusCompleted)
+	require.NoError(t, fork(1), "step 1 is not after the fork")
+	require.ErrorIs(t, fork(0), undo.ErrNotEnded, "step 1 is after it")
+
+	f.start(t, &undo.Selection{Seqs: []int64{5}}, false)
+	refused("a new undo of the skipped step started")
+}
+
+// A write whose call may still change something holds up the fork, and one that nothing can undo
+// does not.
+func TestAForkAfterAWriteThatNobodyUndid(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	fork := func() error {
+		_, err := calls.ForkRun(context.Background(), f.engine, f.project, f.run.ID,
+			&calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
+		return err
+	}
+	f.write(t, "delete")
+	require.NoError(t, fork(), "nothing can undo it")
+	c, step := f.begin(t, "delete")
+	require.ErrorIs(t, fork(), undo.ErrNotEnded, "the call runs")
+	f.complete(t, c, step.Seq)
+	require.NoError(t, fork())
+}
+
 // More steps join a plan that is in progress.
 func TestARequestJoinsThePlanInProgress(t *testing.T) {
 	t.Parallel()

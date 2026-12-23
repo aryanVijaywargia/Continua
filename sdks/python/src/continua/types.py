@@ -2001,7 +2001,7 @@ class ForkRunRequest(BaseModel):
     overrides: list[ForkOverride] | None = None
     undo_after: bool | None = Field(
         False,
-        description="Undo the source run's steps after `through_seq` before the fork starts",
+        description="Make the fork only when the undo of the source's writes after `through_seq` has ended",
     )
     capture_group: str | None = Field(
         None,

@@ -58,7 +58,11 @@ Each step has two actions next to its row:
 - **Edit output and fork** does the same, and the fork serves the output that you write in
   place of the recorded one, once. Only a step with a result has it.
 
-When later steps of the run are writes, the dialog lists them: the fork does not undo them.
+When later steps of the run are writes, the dialog lists them: the fork does not undo them. To undo
+them first, check **Undo the steps after N first**. The dialog then shows the plan of
+[their undo](#undo-steps-of-a-run) and starts it, and you can arm the fork when each of these steps
+is undone or skipped. A step that nothing can undo does not hold up the fork. The same option in the
+API is `undo_after`: until then, the request answers `409` with code `undo_not_ended`.
 
 The console does not start the agent. After it arms the fork, it shows the command that starts
 the agent on the fork, with a **Copy command** button. When the server returns no command

@@ -16,11 +16,17 @@ import { ActionDialog, JsonField } from './ActionDialog';
 import { formatJson, parseJson } from './jsonText';
 import { forkCommandPrefix, runStepName } from './journalRunsView';
 import { ForkStartHint } from './RunForks';
+import { RunUndo } from './RunUndo';
+import { UndoPreview } from './UndoPreview';
+import { isOpenUndoItem } from './undoView';
 import { useStepValue } from './usePayloadValue';
+import { useRefreshUndo } from './useUndoPlan';
+import { useUndoStart } from './useUndoStart';
 
 /**
  * "Fork from here" and "Edit output and fork" for one step (design 3.6): arms a replay run of
- * the run through the step, with the step's output replaced in the second case. The console
+ * the run through the step, with the step's output replaced in the second case. With "Undo the
+ * steps after N first" it arms the fork only after that undo has ended (#605). The console
  * never starts the agent (decision D6): it shows the command that the server returns.
  */
 export function ForkDialog({
@@ -40,13 +46,19 @@ export function ForkDialog({
   const recorded = useStepValue(editOutput ? step : undefined, 'output');
   const [outputText, setOutputText] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const [undoFirst, setUndoFirst] = useState(false);
+  const undo = useUndoStart(run, { from_seq: step.seq + 1 }, { enabled: undoFirst });
+  const refreshUndo = useRefreshUndo();
   const mutation = useMutation({
     mutationFn: (request: ForkRunRequest) => forkRun(run.id, request),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['journal-runs'] }),
+    // The server can know of a later write that this page has not read yet.
+    onError: () => (undoFirst ? refreshUndo() : undefined),
   });
   const laterWrites = run.steps.filter(
     (later) => later.seq > step.seq && later.effect === 'write' && later.kind !== 'undo'
   );
+  const undoState = undoFirst ? undoStateOf(undo) : 'settled';
   const text = outputText ?? (recorded.value === undefined ? '' : formatJson(recorded.value));
 
   if (mutation.data) {
@@ -54,7 +66,11 @@ export function ForkDialog({
   }
 
   const submit = () => {
-    const request: ForkRunRequest = { through_seq: step.seq, undo_after: false };
+    if (undoState === 'to_start') {
+      undo.mutation.mutate();
+      return;
+    }
+    const request: ForkRunRequest = { through_seq: step.seq, undo_after: undoFirst };
     if (editOutput) {
       const parsed = parseJson(text);
       if (!parsed) {
@@ -73,7 +89,6 @@ export function ForkDialog({
         editOutput ? `Edit the output of step ${step.seq} and fork` : `Fork from step ${step.seq}`
       }
       onClose={onClose}
-      onSubmit={submit}
       footer={
         <>
           <Btn kind="secondary" type="button" onClick={onClose}>
@@ -81,10 +96,21 @@ export function ForkDialog({
           </Btn>
           <Btn
             kind="primary"
-            type="submit"
-            disabled={mutation.isPending || (editOutput && recorded.loading && outputText === null)}
+            type="button" // no form: the dialogs of RunUndo have one
+            onClick={submit}
+            disabled={
+              undoState === 'to_start'
+                ? !undo.canStart
+                : undoState !== 'settled' ||
+                  mutation.isPending ||
+                  (editOutput && recorded.loading && outputText === null)
+            }
           >
-            {mutation.isPending ? 'Arming…' : 'Arm fork'}
+            {undoState === 'to_start'
+              ? 'Start undo'
+              : mutation.isPending
+                ? 'Arming…'
+                : 'Arm fork'}
           </Btn>
         </>
       }
@@ -136,6 +162,34 @@ export function ForkDialog({
             The fork does not undo them. If the fork makes the same calls again, it can repeat
             these changes.
           </p>
+          <label className="mt-1.5 flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={undoFirst}
+              onChange={(event) => {
+                undo.mutation.reset();
+                mutation.reset();
+                setUndoFirst(event.target.checked);
+              }}
+            />
+            Undo the steps after {step.seq} first
+          </label>
+        </section>
+      ) : null}
+      {undoFirst ? (
+        <section aria-label="Undo before the fork" className="grid gap-3">
+          {undoState === 'loading' || undoState === 'to_start' ? (
+            <UndoPreview run={run} undo={undo} />
+          ) : (
+            <>
+              <p role="status" className="m-0">
+                {undoState === 'settled'
+                  ? `The undo of the steps after ${step.seq} has ended. You can arm the fork now.`
+                  : 'You can arm the fork when this undo has ended. To fork without it, clear the check mark: the undo goes on.'}
+              </p>
+              <RunUndo run={run} />
+            </>
+          )}
         </section>
       ) : null}
       <p className="m-0 text-fg-2">
@@ -149,6 +203,27 @@ export function ForkDialog({
       ) : null}
     </ActionDialog>
   );
+}
+
+/**
+ * How far the undo of the steps after the fork is: a step of it is still to start, or the undo
+ * runs, or each step is undone, skipped, or one that nothing can undo.
+ */
+function undoStateOf(
+  undo: ReturnType<typeof useUndoStart>
+): 'loading' | 'to_start' | 'runs' | 'settled' {
+  if (!undo.preview.data || !undo.plan) {
+    return 'loading';
+  }
+  const planned = new Map(undo.plan.items.map((item) => [item.seq, item]));
+  const open = undo.preview.data.items.filter((item) => {
+    const now = planned.get(item.seq);
+    return now ? isOpenUndoItem(now) : !['done', 'skipped', 'cannot_undo'].includes(item.state);
+  });
+  if (open.some((item) => !planned.has(item.seq))) {
+    return 'to_start';
+  }
+  return open.length > 0 ? 'runs' : 'settled';
 }
 
 /** The armed fork and how to start the agent on it. */

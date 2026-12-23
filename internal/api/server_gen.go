@@ -2296,7 +2296,7 @@ type ForkRunRequest struct {
 	// source run has now: a source that still runs does not add to the set.
 	ThroughSeq *int64 `json:"through_seq,omitempty"`
 
-	// UndoAfter Undo the source run's steps after `through_seq` before the fork starts
+	// UndoAfter Make the fork only when the undo of the source's writes after `through_seq` has ended
 	UndoAfter *bool `json:"undo_after,omitempty"`
 }
 
@@ -4428,9 +4428,6 @@ type JournalUnavailable = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
-
-// NotImplemented defines model for NotImplemented.
-type NotImplemented = Error
 
 // PayloadTooLarge defines model for PayloadTooLarge.
 type PayloadTooLarge = Error
