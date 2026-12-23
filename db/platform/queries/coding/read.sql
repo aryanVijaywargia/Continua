@@ -5,7 +5,7 @@ SELECT sqlc.embed(sessions),
        main.missing AS main_missing,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
        project.id AS project_id, project.name AS project_name, project.path AS project_path, project.temporary AS project_temporary,
-       repositories.name AS folder_name, repositories.path AS folder_path,
+       repositories.name AS folder_name, repositories.path AS folder_path, repositories.temporary AS folder_temporary,
        machines.name AS machine_name,
        CAST(coalesce(title.text, (
            SELECT substr(texts.text, 1, 2000) FROM requests

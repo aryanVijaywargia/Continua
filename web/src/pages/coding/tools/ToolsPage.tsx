@@ -130,6 +130,7 @@ export function ToolsPage() {
       key={server.row.name}
       mark={markOf(server)}
       title={<ServerLink id={idOf(server.row.name)} server={server} isPicked={server === picked} />}
+      why={server.idleFor.length > 0 ? `${idleText(server)}.` : undefined}
       action={<span className="text-fg-2">{usedText(server)}</span>}
     />
   );

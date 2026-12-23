@@ -3,7 +3,7 @@ import { fullName } from '../projectLook';
 import { useCodingClaims, useCodingFindings } from '../queries';
 import { failsNow } from '../tools/serverWords';
 import { useAllTime } from '../view';
-import { AGENT_NAMES, findingTitle, isOpen, plural } from '../words';
+import { AGENT_NAMES, findingTitle, isOpen, LIST, plural } from '../words';
 
 /** One thing that a change is good for. */
 export interface Reason extends CodingSameChange {
@@ -38,23 +38,22 @@ export function placeOf(claim: CodingClaim): string {
 export const placeInSentence = (claim: CodingClaim) =>
   projectOf(claim) ? placeOf(claim) : 'your whole setup';
 
-/** "12 skills and 1 MCP server" */
-export function extensionCounts(reasons: readonly Reason[]): string {
-  const count = (kind: string) =>
-    reasons.filter(({ extension }) => extension?.kind === kind).length;
-  const skills = count('skill');
-  const servers = count('mcp_server');
-  return [
-    ...(skills > 0 ? [plural(skills, 'skill')] : []),
-    ...(servers > 0 ? [plural(servers, 'MCP server')] : []),
-  ].join(' and ');
+const COUNTED = { skill: 'skill', mcp_server: 'MCP server', plugin: 'plugin' };
+
+/** "12 skills and 1 MCP server". One that is there for two agents, or in two projects, counts once. */
+export function extensionCounts(things: readonly { kind: string; name: string }[]): string {
+  const parts = Object.entries(COUNTED).flatMap(([kind, word]) => {
+    const names = new Set(things.filter((one) => one.kind === kind).map(({ name }) => name));
+    return names.size > 0 ? [plural(names.size, word)] : [];
+  });
+  return LIST.format(parts);
 }
 
 function titleOf(claim: CodingClaim, reasons: Suggestion['reasons']): string {
   const [{ about, finding, id }] = reasons;
   if (reasons.length > 1) {
     if (claim.kind === 'unused_extension') {
-      return `Switch off ${extensionCounts(reasons)} that no ${AGENT_NAMES[claim.agent]} session used`;
+      return `Switch off ${extensionCounts(reasons.flatMap(({ extension }) => extension ?? []))} that no ${AGENT_NAMES[claim.agent]} session used`;
     }
     if (claim.kind === 'unmarked_failures') {
       return `${reasons.length} checks can fail without an error for the agent`;

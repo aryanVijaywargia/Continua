@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
@@ -466,6 +467,33 @@ func TestExtensions_OnlyInTemporaryFolders(t *testing.T) {
 		}
 		assert.Equal(t, map[string]bool{"fake": true, "tracker": false}, only)
 	}
+}
+
+// A temporary folder stays one when it is joined with a project, also when its path is too old to be stored.
+func TestExtensions_OnlyInJoinedTemporaryFolder(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	const temporary, shop = "/tmp/try", "/home/dev/shop"
+	for folder, server := range map[string]string{temporary: "fake", shop: "tracker"} {
+		h := newHistory(folder, start).prompt("a").answer(1)
+		h.lists(agentlog.MCPServer, server).step(agentlog.Tool, "mcp__"+server+"__get", time.Second, func(*agentlog.Step) {})
+		store(t, db, mainFile(server), &h.Batch)
+	}
+	require.NoError(t, db.AnswerSame(ctx, repositoryID(temporary), repositoryID(shop), true))
+	only := func() map[string]bool {
+		extensions, _, err := db.Extensions(ctx, &Filter{Projects: []string{repositoryID(shop)}})
+		require.NoError(t, err)
+		is := map[string]bool{}
+		for i := range extensions {
+			is[extensions[i].Name] = extensions[i].OnlyTemporary
+		}
+		return is
+	}
+	assert.Equal(t, map[string]bool{"fake": true, "tracker": false}, only())
+	require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error {
+		_, err := q.ExpireRepositories(ctx, time.Now().UnixMicro())
+		return err
+	}))
+	assert.Equal(t, map[string]bool{"fake": true, "tracker": false}, only())
 }
 
 // Codex gives each app of the user a server name with two underscores in it, and it has more

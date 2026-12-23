@@ -5,16 +5,22 @@ import type { CodingActivity } from '../../../api/coding';
 import { Card, CardHead, LoadError, Planned, QUIET_ACTION, Waiting } from '../kit';
 import { placesOf, problemsOf } from '../suggestions/kinds';
 import { Updating } from '../suggestions/parts';
-import { useSuggestions } from '../suggestions/useSuggestions';
-import { modelName, PATHS } from '../words';
+import { extensionCounts, useSuggestions } from '../suggestions/useSuggestions';
+import { useCodingCleanUp } from '../queries';
+import { useAllTime } from '../view';
+import { AGENT_NAMES, modelName, PATHS } from '../words';
 
 const SHOWN = 3;
 const NEW_MODEL_MS = 14 * 24 * 3_600_000;
 
 /** The first suggestions, which make the setup of the person better. */
 export function DoNext({ newest }: { newest?: CodingActivity['new_models'][number] }) {
-  const { claimsQuery, findingsQuery, open, outdated, unused } = useSuggestions();
-  const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
+  const { claimsQuery, findingsQuery, open, outdated } = useSuggestions();
+  // The same list as on Tools and MCP, so that both say the same number.
+  const cleanUp = useCodingCleanUp(useAllTime());
+  const failed = [findingsQuery, claimsQuery, cleanUp].find(
+    ({ data, isError }) => isError && !data
+  );
   const isNew = newest && Date.parse(newest.first_seen_at) > Date.now() - NEW_MODEL_MS;
 
   if (failed?.error) {
@@ -26,7 +32,14 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
       />
     );
   }
-  if (findingsQuery.isPending || claimsQuery.isPending) return <Waiting className="h-[216px]" />;
+  if (findingsQuery.isPending || claimsQuery.isPending || cleanUp.isPending) {
+    return <Waiting className="h-[216px]" />;
+  }
+  const unused = (cleanUp.data?.items ?? []).filter(({ reason }) => reason === 'unused');
+  const agents = [...new Set(unused.map(({ agent }) => AGENT_NAMES[agent]))].sort();
+  const isOne = unused.every(
+    ({ kind, name }) => kind === unused[0].kind && name === unused[0].name
+  );
   const problems = problemsOf(open);
   return (
     <Card labelledBy="do-next">
@@ -52,9 +65,9 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
         ))}
         {unused.length > 0 ? (
           <li>
-            <Row to={PATHS.switchOff} title="You could switch off some skills or MCP servers">
+            <Row to={PATHS.switchOff} title={`You could switch off ${extensionCounts(unused)}`}>
               <span className="block text-xs text-fg-3">
-                An agent loads them and never used them
+                {`No ${agents.join(' or ')} session used ${isOne ? 'it' : 'them'}`}
               </span>
             </Row>
           </li>

@@ -725,6 +725,7 @@ export const LISTED_EXTENSIONS: Record<CodingAgentId, readonly string[]> = {
     'mcp:tracker',
     'mcp:browser',
     'mcp:calendar',
+    'mcp:claude_ai_Whiteboard',
   ],
   codex: ['mcp:docs', 'mcp:tracker'],
   gemini_cli: ['mcp:browser'],

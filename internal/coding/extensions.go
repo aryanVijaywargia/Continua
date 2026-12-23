@@ -148,7 +148,7 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	}
 	temporary := make(map[int64]bool, len(all))
 	for i := range all {
-		temporary[all[i].row.ID] = all[i].Repository.Temporary
+		temporary[all[i].row.ID] = all[i].inTemporary
 	}
 	lasting := map[extensionKey]bool{}
 	for _, row := range listed {
@@ -161,7 +161,7 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 		}
 	}
 	for i := range uses {
-		lasting[uses[i].key] = lasting[uses[i].key] || !uses[i].session.Repository.Temporary
+		lasting[uses[i].key] = lasting[uses[i].key] || !uses[i].session.inTemporary
 		rowOf(uses[i].key).addUse(&uses[i])
 	}
 	for key, row := range rows {
