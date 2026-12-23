@@ -62,14 +62,14 @@ type pass struct {
 
 // add notes a run that shows that nothing refuses its everyday work. One near a refusal can be a way
 // around it, and of a line that failed only the checks count. A commit before a pipe can have failed
-// without a mark, but the hook of the agent let it run.
-func (p passes) add(r *run, line *shell.Line) {
+// without a mark, but the hook of the agent let it run. kinds is shell.Line.Kinds of its line.
+func (p passes) add(r *run, kinds func(failed bool) []string) {
 	failed := r.mark == agentlog.Failed
 	if r.nearBlock || r.blocked() || r.mark != agentlog.OK && !failed {
 		return
 	}
 	id := r.session.row.ID
-	for _, kind := range line.Kinds(failed) {
+	for _, kind := range kinds(failed) {
 		all := p[kind]
 		i := slices.IndexFunc(all, func(one pass) bool { return one.session == id })
 		switch {
@@ -122,52 +122,60 @@ type project struct {
 	was, stays map[string]bool
 	// similar has those of mayBeRefused that wasRefused does not have.
 	similar map[string]bool
-	// lines has each command as shell.Parse read it.
-	lines map[string]*shell.Line
+	// harmless has shell.Line.IsHarmless by the command. The parsed lines are not kept: they are many
+	// times as large as the commands, and a project can have very many.
+	harmless map[string]bool
 	// passed has the runs that passed, once it was needed.
 	passed passes
 }
 
 func newProject() *project {
-	return &project{refused: map[refusedLine]*refusal{}, was: map[string]bool{}, stays: map[string]bool{}, similar: map[string]bool{}, lines: map[string]*shell.Line{}}
+	return &project{refused: map[refusedLine]*refusal{}, was: map[string]bool{}, stays: map[string]bool{}, similar: map[string]bool{}, harmless: map[string]bool{}}
 }
 
-func (p *project) parse(command string) *shell.Line {
-	line := p.lines[command]
-	if line == nil {
-		line = shell.Parse(command)
-		p.lines[command] = line
+// kinds are what shell.Line.Kinds returns for a line that passed, and for one that failed.
+type kinds struct{ passed, failed []string }
+
+// readAll parses all commands once, on all processors, and keeps what the project asks of most of
+// them. It returns the kinds of everyday work of each.
+func (p *project) readAll() map[string]kinds {
+	type facts struct {
+		kinds
+		wasRefused, isHarmless bool
 	}
-	return line
-}
-
-// parseAll parses all commands, on all processors at once, because a project can have very many.
-func (p *project) parseAll() {
-	var commands []string
+	all := map[string]bool{}
 	for _, g := range p.groups {
 		for _, lane := range g.lanes {
 			for _, r := range lane {
-				if _, known := p.lines[r.text]; !known {
-					p.lines[r.text] = nil
-					commands = append(commands, r.text)
+				if r.text != "" {
+					all[r.text] = true
 				}
 			}
 		}
 	}
-	lines := make([]*shell.Line, len(commands))
-	var all sync.WaitGroup
+	for _, r := range p.refused {
+		r.line.IsHarmless() // What a line remembers must be there before several goroutines compare it.
+	}
+	commands := slices.Collect(maps.Keys(all))
+	found := make([]facts, len(commands))
+	var reads sync.WaitGroup
 	for first, parts := 0, runtime.GOMAXPROCS(0); first < parts; first++ {
-		all.Go(func() {
+		reads.Go(func() {
 			for n := first; n < len(commands); n += parts {
-				lines[n] = shell.Parse(commands[n])
-				lines[n].Kinds(false) // The line remembers what this has to look at.
+				line := shell.Parse(commands[n])
+				found[n] = facts{kinds{line.Kinds(false), line.Kinds(true)}, p.sharesRefusedWork(line), line.IsHarmless()}
 			}
 		})
 	}
-	all.Wait()
+	reads.Wait()
+	everyday := map[string]kinds{}
 	for i, command := range commands {
-		p.lines[command] = lines[i]
+		p.was[command], p.harmless[command] = found[i].wasRefused, found[i].isHarmless
+		if len(found[i].passed) > 0 {
+			everyday[command] = found[i].kinds
+		}
 	}
+	return everyday
 }
 
 func (p *project) refuse(r *run) {
@@ -183,14 +191,16 @@ func (p *project) refuse(r *run) {
 // wasRefused reports whether the command, or one that does the same work, was refused in any
 // session of the project. Then neither it nor another one in its place is good advice.
 func (p *project) wasRefused(command string) bool {
-	return p.remember(p.was, command, func(line *shell.Line) bool {
-		for _, r := range p.refused {
-			if line.SharesWork(r.line) {
-				return true
-			}
+	return p.remember(p.was, command, p.sharesRefusedWork)
+}
+
+func (p *project) sharesRefusedWork(line *shell.Line) bool {
+	for _, r := range p.refused {
+		if line.SharesWork(r.line) {
+			return true
 		}
-		return false
-	})
+	}
+	return false
 }
 
 // mayBeRefused is wasRefused also for a command that only resembles a refused one. It is for a
@@ -225,8 +235,18 @@ func (p *project) remember(answers map[string]bool, command string, find func(*s
 	}
 	answer, known := answers[command]
 	if !known {
-		answer = find(p.parse(command))
+		answer = find(shell.Parse(command))
 		answers[command] = answer
+	}
+	return answer
+}
+
+// isHarmless is shell.Line.IsHarmless of a command.
+func (p *project) isHarmless(command string) bool {
+	answer, known := p.harmless[command]
+	if !known {
+		answer = shell.Parse(command).IsHarmless()
+		p.harmless[command] = answer
 	}
 	return answer
 }
@@ -234,14 +254,17 @@ func (p *project) remember(answers map[string]bool, command string, find func(*s
 // passes reads all the lines, which only a project with refused everyday work needs.
 func (p *project) passes() passes {
 	if p.passed == nil {
-		p.parseAll()
+		everyday := p.readAll()
 		p.passed = passes{}
 		for _, g := range p.groups {
 			for _, lane := range g.lanes {
 				for _, r := range lane {
-					if r.text != "" {
-						p.passed.add(r, p.parse(r.text))
-					}
+					p.passed.add(r, func(failed bool) []string {
+						if failed {
+							return everyday[r.text].failed
+						}
+						return everyday[r.text].passed
+					})
 				}
 			}
 		}
@@ -260,7 +283,7 @@ func (p *project) withoutWaysAround(lane []*run) [][]*run {
 	var lanes [][]*run
 	var others []*run
 	for len(lane) > 0 {
-		end := slices.IndexFunc(lane, func(r *run) bool { return !p.parse(r.text).IsHarmless() })
+		end := slices.IndexFunc(lane, func(r *run) bool { return !p.isHarmless(r.text) })
 		if end < 0 {
 			end = len(lane)
 		}
@@ -389,7 +412,7 @@ func (db *DB) passes(ctx context.Context, sessions map[int64]*Session, line *she
 			}
 			r := &run{session: s, at: timeOf(row.StartedAt), mark: agentlog.Mark(row.Mark), text: row.Command, class: shell.ErrorClass(deref(row.ErrorClass))}
 			_, r.nearBlock = blocks.cover(row.Session, row.Source, row.Request, row.Seq, row.StartedAt)
-			passed.add(r, shell.Parse(r.text))
+			passed.add(r, shell.Parse(r.text).Kinds)
 		}
 	}
 	passed.sort()
