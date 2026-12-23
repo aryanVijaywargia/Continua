@@ -185,6 +185,22 @@ describe('Did it help?', () => {
     expect(screen.queryByRole('region', { name: 'Too early or not clear' })).toBeNull();
   });
 
+  it('gives a change without an answer no color that looks like one', async () => {
+    const api = createSampleApi();
+    const { changes, ...rest } = await createSampleApi().listEffects({});
+    const known = changes.find(({ verdict }) => verdict === 'better')!;
+    const early = { ...known, id: 'early', verdict: 'unknown' as const };
+    api.listEffects = async () => ({ ...rest, changes: [known, early] });
+    open(PATHS.changes, api);
+    const good = '[style*="--ok"]';
+    const shown = await screen.findByRole('region', { name: 'What your sessions show' });
+    expect(shown.querySelector(good)).not.toBeNull();
+    const unclear = screen.getByRole('region', { name: 'Too early or not clear' });
+    expect(unclear).toHaveTextContent('Less than before');
+    expect(unclear.querySelector(good)).toBeNull();
+    expect(screen.getByText('no change looks worse')).toBeInTheDocument();
+  });
+
   it('shows ten changes at a time, and folds many that nobody knows yet', async () => {
     const api = createSampleApi();
     const { changes, ...rest } = await createSampleApi().listEffects({});
@@ -483,7 +499,7 @@ describe('Home', () => {
     expect(getOverview).toHaveBeenCalledTimes(asked);
     revision = 'b';
     await later(16_000);
-    expect(getOverview).toHaveBeenCalledTimes(asked + 1);
+    await waitFor(() => expect(getOverview).toHaveBeenCalledTimes(asked + 1));
     expect(listClaims.mock.calls.length).toBeGreaterThan(askedClaims);
     revision = 'c';
     await later(16_000);
@@ -491,7 +507,7 @@ describe('Home', () => {
     await later(16_000);
     expect(getOverview).toHaveBeenCalledTimes(asked + 1);
     await later(40_000);
-    expect(getOverview).toHaveBeenCalledTimes(asked + 2);
+    await waitFor(() => expect(getOverview).toHaveBeenCalledTimes(asked + 2));
   });
 
   it('says when Continua can read another agent that the person has', async () => {

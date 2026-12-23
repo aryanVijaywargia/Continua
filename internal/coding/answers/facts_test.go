@@ -50,8 +50,10 @@ func projectID(t *testing.T, db *coding.DB, name string) string {
 // The claims are the planted facts and nothing else, and their proof opens the steps.
 func TestFacts(t *testing.T) {
 	ctx := context.Background()
-	db, facts := openFacts(t)
-	claims, err := Claims(ctx, db, &coding.Filter{Projects: []string{projectID(t, db, facts.Name)}})
+	db, facts := openAllowed(t, true)
+	s := newMadeUpSetup(t)
+	setup := &SetupScope{Places: &s.places, Projects: harborIn(s.project, facts.Folder)}
+	claims, err := Claims(ctx, db, setup, &coding.Filter{Projects: []string{projectID(t, db, facts.Name)}})
 	require.NoError(t, err)
 
 	left := slices.Clone(claims)
@@ -72,7 +74,7 @@ func TestFacts(t *testing.T) {
 		for _, proof := range claim.Proof {
 			assertProof(t, db, &claim, proof, fact.Proof)
 		}
-		again, err := FindClaim(ctx, db, claim.ID)
+		again, err := FindClaim(ctx, db, setup, claim.ID)
 		require.NoError(t, err)
 		assert.Equal(t, claim.Says, again.Says)
 		cases, total, err := again.Cases(ctx, db, 2, 0)
@@ -110,19 +112,19 @@ func assertProof(t *testing.T, db *coding.DB, claim *Claim, proof coding.Proof, 
 // What is over comes last, and the first ones are those that an agent can use at once.
 func TestClaims_Order(t *testing.T) {
 	db, facts := openFacts(t)
-	claims, err := Claims(context.Background(), db, &coding.Filter{Projects: []string{projectID(t, db, facts.Name)}})
+	claims, err := Claims(context.Background(), db, nil, &coding.Filter{Projects: []string{projectID(t, db, facts.Name)}})
 	require.NoError(t, err)
 	require.NotEmpty(t, claims)
 	assert.Equal(t, string(coding.FindingWorkedInstead), claims[0].Kind)
 	assert.Equal(t, coding.NoLonger, claims[len(claims)-1].StillTrue)
 
-	few, err := Claims(context.Background(), db, &coding.Filter{}, string(coding.HabitRefused), string(coding.FindingRepeated))
+	few, err := Claims(context.Background(), db, nil, &coding.Filter{}, string(coding.HabitRefused), string(coding.FindingRepeated))
 	require.NoError(t, err)
 	assert.Len(t, few, 2)
-	none, err := Claims(context.Background(), db, &coding.Filter{Machines: []string{"another"}})
+	none, err := Claims(context.Background(), db, nil, &coding.Filter{Machines: []string{"another"}})
 	require.NoError(t, err)
 	assert.Empty(t, none)
-	_, err = FindClaim(context.Background(), db, "claim_x")
+	_, err = FindClaim(context.Background(), db, nil, "claim_x")
 	assert.ErrorIs(t, err, coding.ErrNotFound)
 }
 
@@ -130,7 +132,7 @@ func TestClaims_Decided(t *testing.T) {
 	ctx := context.Background()
 	db, _ := openFacts(t)
 	claim := func(kind coding.FindingKind) *Claim {
-		claims, err := Claims(ctx, db, &coding.Filter{}, string(kind))
+		claims, err := Claims(ctx, db, nil, &coding.Filter{}, string(kind))
 		require.NoError(t, err)
 		if len(claims) == 0 {
 			return nil
@@ -148,10 +150,10 @@ func TestClaims_Decided(t *testing.T) {
 
 	kind := string(coding.HabitLargeOutput)
 	for _, state := range []coding.DecisionState{coding.DecisionApplied, coding.DecisionRejected} {
-		large, err := Claims(ctx, db, &coding.Filter{}, kind)
+		large, err := Claims(ctx, db, nil, &coding.Filter{}, kind)
 		require.NoError(t, err)
 		decide(&large[0], coding.Decision{State: state, Reason: "no"})
-		left, err := Claims(ctx, db, &coding.Filter{}, kind)
+		left, err := Claims(ctx, db, nil, &coding.Filter{}, kind)
 		require.NoError(t, err)
 		assert.Len(t, left, len(large)-1)
 		done, err := Decided(ctx, db, &coding.Filter{})
@@ -159,11 +161,11 @@ func TestClaims_Decided(t *testing.T) {
 		require.Len(t, done, 1)
 		assert.Equal(t, large[0].ID, done[0].ID)
 		assert.Equal(t, state, done[0].Decision.State)
-		found, err := FindClaim(ctx, db, done[0].ID)
+		found, err := FindClaim(ctx, db, nil, done[0].ID)
 		require.NoError(t, err)
 		assert.Equal(t, done[0], *found)
 		decide(&done[0], coding.Decision{State: coding.DecisionOpen})
-		again, err := Claims(ctx, db, &coding.Filter{}, kind)
+		again, err := Claims(ctx, db, nil, &coding.Filter{}, kind)
 		require.NoError(t, err)
 		require.Len(t, again, len(large))
 		for i := range again {
@@ -195,7 +197,7 @@ func TestClaims_HiddenText(t *testing.T) {
 	db, facts := openFacts(t)
 	hide := true
 	require.NoError(t, db.ChangeSettings(ctx, coding.SettingsChange{HideText: &hide}))
-	claims, err := Claims(ctx, db, &coding.Filter{})
+	claims, err := Claims(ctx, db, nil, &coding.Filter{})
 	require.NoError(t, err)
 	require.NotEmpty(t, claims)
 	said, err := json.Marshal(claims)
@@ -206,7 +208,7 @@ func TestClaims_HiddenText(t *testing.T) {
 			assert.NotContains(t, string(said), fact.About)
 		}
 	}
-	overview, err := Summarize(ctx, db, &coding.Filter{})
+	overview, err := Summarize(ctx, db, nil, &coding.Filter{})
 	require.NoError(t, err)
 	assert.Contains(t, strings.Join(overview.NotCovered, " "), "The text is hidden")
 }

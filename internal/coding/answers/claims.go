@@ -77,19 +77,31 @@ func InstructionFile(agent agentlog.Agent) string {
 // Claims returns what the sessions that the filter picks show, the most useful first. kinds
 // empty returns all kinds. The numbers of a claim are those of all its cases, also of the ones
 // outside the period. What the user rejected is no claim, and Decided has it.
-func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...string) ([]Claim, error) {
+//
+// A skill or a server is only called unused when CleanUp suggests to switch it off, and what comes
+// with a plugin never, because only the whole plugin can go. setup says where to look. Its Projects
+// can be nil for those of the filter, and without a setup no claim is about something unused.
+func Claims(ctx context.Context, db *coding.DB, setup *SetupScope, filter *coding.Filter, kinds ...string) ([]Claim, error) {
 	var findings []coding.Finding
 	var habits []coding.Habit
 	var err error
+	habitsOf := db.Habits
 	if len(kinds) > 0 && !slices.ContainsFunc(kinds, func(kind string) bool {
 		return kind != string(coding.HabitUnused) && kind != string(coding.HabitFailingExtension)
 	}) {
-		habits, err = db.ExtensionHabits(ctx, filter)
-	} else if findings, err = db.FindingsOf(ctx, filter); err == nil {
-		habits, err = db.Habits(ctx, filter)
-	}
-	if err != nil {
+		habitsOf = db.ExtensionHabits
+	} else if findings, err = db.FindingsOf(ctx, filter); err != nil {
 		return nil, err
+	}
+	if habits, err = habitsOf(ctx, filter); err != nil {
+		return nil, err
+	}
+	var canGo map[string]bool
+	isUnused := func(h coding.Habit) bool { return h.Kind == coding.HabitUnused && !h.Decided() }
+	if (len(kinds) == 0 || slices.Contains(kinds, string(coding.HabitUnused))) && slices.ContainsFunc(habits, isUnused) {
+		if canGo, err = unusedThatCanGo(ctx, db, setup, filter, habits); err != nil {
+			return nil, err
+		}
 	}
 	var claims []Claim
 	for i := range findings {
@@ -98,7 +110,7 @@ func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...
 		}
 	}
 	for i := range habits {
-		if !habits[i].Decided() && (habits[i].Kind != coding.HabitUnused || canGo(&habits[i])) {
+		if !habits[i].Decided() && (habits[i].Kind != coding.HabitUnused || canGo[habits[i].ID]) {
 			claims = append(claims, ofHabit(&habits[i]))
 		}
 	}
@@ -221,8 +233,8 @@ func (c *Claim) About() string {
 }
 
 // FindClaim finds one claim again, also one that the user is done with.
-func FindClaim(ctx context.Context, db *coding.DB, id string) (*Claim, error) {
-	claims, err := Claims(ctx, db, &coding.Filter{})
+func FindClaim(ctx context.Context, db *coding.DB, setup *SetupScope, id string) (*Claim, error) {
+	claims, err := Claims(ctx, db, setup, &coding.Filter{})
 	if err != nil {
 		return nil, err
 	}

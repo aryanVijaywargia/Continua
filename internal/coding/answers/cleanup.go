@@ -55,6 +55,8 @@ type SetupItem struct {
 	State coding.SetupState
 	At    time.Time
 
+	// habit is the id of the one that says that no session uses it. A plugin has several, and none here.
+	habit  string
 	change coding.SetupChange
 	// same is what all rules with the same words share, and else the ID. The user keeps all of them.
 	// nth says which one of them it is.
@@ -95,42 +97,20 @@ func cleanUp(ctx context.Context, db *coding.DB, scope *SetupScope, read func(pl
 	if err != nil {
 		return nil, err
 	}
-	c := cleaner{projects: map[string]coding.Repository{}}
-	if c.may, err = db.Permission(ctx); err != nil {
-		return nil, err
-	}
-	folders := make([]string, len(scope.Projects))
-	for i := range scope.Projects {
-		project := scope.Projects[i]
-		folders[i] = project.Path
-		c.projects[project.Path] = project
-		c.ids = append(c.ids, project.ID)
-	}
 	known, err := db.SetupProjects(ctx)
 	if err != nil {
 		return nil, err
 	}
-	others := make([]string, len(known))
-	for i := range known {
-		others[i] = known[i].Path
+	c, err := newCleaner(ctx, db, scope, known, read)
+	if err != nil {
+		return nil, err
 	}
-	c.setup = read(scope.Places, folders, others...)
 	if !scope.Reading {
 		habits, err := db.ExtensionHabits(ctx, &coding.Filter{})
 		if err != nil {
 			return nil, err
 		}
-		var ofPlugins []*coding.Habit
-		for i := range habits {
-			switch habit := &habits[i]; {
-			case habit.Kind != coding.HabitUnused:
-			case isOfPlugin(habit):
-				ofPlugins = append(ofPlugins, habit)
-			case habit.Decision.State != coding.DecisionRejected:
-				c.unused(habit, scope.Projects)
-			}
-		}
-		if err := c.plugins(ctx, db, ofPlugins); err != nil {
+		if err := c.plugins(ctx, db, c.unusedOf(habits, scope.Projects)); err != nil {
 			return nil, err
 		}
 	}
@@ -152,7 +132,7 @@ func cleanUp(ctx context.Context, db *coding.DB, scope *SetupScope, read func(pl
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Project.Name, b.Project.Name), cmp.Compare(a.ID, b.ID))
 	})
 	c.settle(changes, scope.Others)
-	return &c, nil
+	return c, nil
 }
 
 type cleaner struct {
@@ -161,6 +141,82 @@ type cleaner struct {
 	projects map[string]coding.Repository
 	ids      []string
 	may      *coding.Permission
+}
+
+// newCleaner reads the setup. known are the projects whose hooks and subagents can use something of it.
+func newCleaner(ctx context.Context, db *coding.DB, scope *SetupScope, known []coding.Repository, read func(places *agentsetup.Places, projects []string, others ...string) *agentsetup.Setup) (*cleaner, error) {
+	may, err := db.Permission(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := &cleaner{may: may, projects: map[string]coding.Repository{}}
+	folders := make([]string, len(scope.Projects))
+	for i := range scope.Projects {
+		project := scope.Projects[i]
+		folders[i] = project.Path
+		c.projects[project.Path] = project
+		c.ids = append(c.ids, project.ID)
+	}
+	others := make([]string, len(known))
+	for i := range known {
+		others[i] = known[i].Path
+	}
+	c.setup = read(scope.Places, folders, others...)
+	return c, nil
+}
+
+// unusedOf suggests each skill and server that no session uses, and returns those that came with a
+// plugin.
+func (c *cleaner) unusedOf(habits []coding.Habit, projects []coding.Repository) (ofPlugins []*coding.Habit) {
+	for i := range habits {
+		switch habit := &habits[i]; {
+		case habit.Kind != coding.HabitUnused:
+		case isOfPlugin(habit):
+			ofPlugins = append(ofPlugins, habit)
+		case habit.Decision.State != coding.DecisionRejected:
+			before := len(c.Items)
+			c.unused(habit, projects)
+			for j := range c.Items[before:] {
+				c.Items[before+j].habit = habit.ID
+			}
+		}
+	}
+	return ofPlugins
+}
+
+// unusedThatCanGo has the ids of the habits for which CleanUp suggests to switch something off. The
+// histories alone do not say what the user can switch off.
+func unusedThatCanGo(ctx context.Context, db *coding.DB, setup *SetupScope, filter *coding.Filter, habits []coding.Habit) (map[string]bool, error) {
+	unused := slices.DeleteFunc(slices.Clone(habits), func(h coding.Habit) bool { return h.Kind != coding.HabitUnused })
+	if setup == nil || setup.Places == nil || setup.Reading || len(unused) == 0 {
+		return nil, nil
+	}
+	known, err := db.SetupProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scope := *setup
+	if scope.Projects == nil {
+		scope.Projects = slices.DeleteFunc(slices.Clone(known), func(p coding.Repository) bool {
+			return len(filter.Projects) > 0 && !slices.Contains(filter.Projects, p.ID) ||
+				!slices.ContainsFunc(unused, func(h coding.Habit) bool { return h.SeenIn(p.ID) })
+		})
+	}
+	changes, err := db.SetupChanges(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := newCleaner(ctx, db, &scope, known, agentsetup.ReadItems)
+	if err != nil {
+		return nil, err
+	}
+	c.unusedOf(unused, scope.Projects)
+	c.settle(changes, scope.Others)
+	canGo := map[string]bool{}
+	for i := range c.Items {
+		canGo[c.Items[i].habit] = true
+	}
+	return canGo, nil
 }
 
 func itemID(item *agentsetup.Item) string {

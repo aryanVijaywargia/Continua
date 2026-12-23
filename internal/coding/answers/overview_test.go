@@ -16,9 +16,11 @@ import (
 
 func TestSummarize(t *testing.T) {
 	ctx := context.Background()
-	db, facts := openFacts(t)
+	db, facts := openAllowed(t, true)
+	s := newMadeUpSetup(t)
+	setup := &SetupScope{Places: &s.places, Projects: harborIn(s.project, facts.Folder)}
 	project := projectID(t, db, facts.Name)
-	all, err := Summarize(ctx, db, &coding.Filter{Projects: []string{project}})
+	all, err := Summarize(ctx, db, setup, &coding.Filter{Projects: []string{project}})
 	require.NoError(t, err)
 
 	assert.Equal(t, facts.Sessions, all.Total.Sessions)
@@ -81,7 +83,7 @@ func TestSummarize_Period(t *testing.T) {
 	// not at the time of a session.
 	noon := time.Now().Add(-12 * time.Hour)
 	filter := &coding.Filter{Projects: []string{projectID(t, db, facts.Name)}, From: noon.Add(-10 * 24 * time.Hour), To: noon}
-	recent, err := Summarize(ctx, db, filter)
+	recent, err := Summarize(ctx, db, nil, filter)
 	require.NoError(t, err)
 	assert.Equal(t, 5, recent.Total.Sessions)
 	require.NotNil(t, recent.Previous)
@@ -103,12 +105,12 @@ func TestSummarize_Period(t *testing.T) {
 	assert.Equal(t, 14, sum, "28 days, whatever the period is")
 
 	filter.From = time.Now().Add(-365 * 24 * time.Hour)
-	year, err := Summarize(ctx, db, filter)
+	year, err := Summarize(ctx, db, nil, filter)
 	require.NoError(t, err)
 	assert.Nil(t, year.Previous, "nothing is that old")
 
 	filter.From, filter.To = time.Time{}, noon.Add(-40*24*time.Hour)
-	early, err := Summarize(ctx, db, filter)
+	early, err := Summarize(ctx, db, nil, filter)
 	require.NoError(t, err)
 	require.Len(t, early.Weeks[weeks-1].NewModels, 1)
 	assert.Equal(t, early.ByModel[0].FirstSeen, early.Weeks[weeks-1].NewModels[0].FirstAt)
