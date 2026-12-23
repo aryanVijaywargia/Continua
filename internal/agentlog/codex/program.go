@@ -93,6 +93,8 @@ type text struct {
 	start, end int
 	value      string
 	ok         bool
+	// parts are the places of the code in a template.
+	parts []span
 }
 
 // argumentsOf returns the literals in the object at the offset from.
@@ -189,7 +191,7 @@ func splitTexts(source string) (code string, texts []text) {
 			}
 			texts = append(texts, t)
 			i = t.end
-		case c == '/' && beforePattern.Match(out[max(0, i-200):i]):
+		case c == '/' && startsPattern(string(out[max(0, i-nearby):i])):
 			end := patternEnd(source, i)
 			blank(i, end)
 			i = end
@@ -200,14 +202,26 @@ func splitTexts(source string) (code string, texts []text) {
 	return string(out), texts
 }
 
-// beforePattern is what comes before a regular expression, and never before a division.
-var beforePattern = regexp.MustCompile(`(^|[(,=:\[!&|?{};+\n]|=>|\b(return|typeof|case|in|of))\s*$`)
+var wordBeforePattern = regexp.MustCompile(`\b(?:return|typeof|case|in|of)$`)
+
+// startsPattern reports whether a slash after this code starts a regular expression. It does
+// not after a value, where it divides.
+func startsPattern(before string) bool {
+	code := strings.TrimRight(before, " \t\r\n\f")
+	if code == "" || strings.Contains(before[len(code):], "\n") || strings.IndexByte("(,=:[!&|?{};+", code[len(code)-1]) >= 0 {
+		return true
+	}
+	return strings.HasSuffix(code, "=>") || wordBeforePattern.MatchString(code[max(0, len(code)-10):])
+}
+
+// maxPattern is how long a regular expression can be.
+const maxPattern = 500
 
 // patternEnd returns the end of the regular expression that starts at the offset, or the one
 // after the offset when its line does not end it.
 func patternEnd(source string, start int) int {
 	inClass := false
-	for i := start + 1; i < len(source) && source[i] != '\n'; i++ {
+	for i := start + 1; i < min(len(source), start+maxPattern) && source[i] != '\n'; i++ {
 		switch source[i] {
 		case '\\':
 			i++
@@ -225,7 +239,10 @@ func patternEnd(source string, start int) int {
 }
 
 // readText reads the string literal that starts at the offset.
-func readText(source string, start int) text {
+func readText(source string, start int) text { return readNested(source, start, 0) }
+
+// readNested reads a string literal in the code of depth templates.
+func readNested(source string, start, depth int) text {
 	quote := source[start]
 	t := text{start: start, ok: true}
 	var value strings.Builder
@@ -241,7 +258,9 @@ func readText(source string, start int) text {
 			i += 1 + n
 		case quote == '`' && strings.HasPrefix(source[i:], "${"):
 			t.ok = false
-			i += 2
+			end := partEnd(source, i+2, depth+1)
+			t.parts = append(t.parts, span{i + 2, end})
+			i = end + 1
 		default:
 			value.WriteByte(source[i])
 			i++
@@ -252,6 +271,35 @@ func readText(source string, start int) text {
 	}
 	t.end, t.value = i+1, value.String()
 	return t
+}
+
+// partEnd returns the place of the brace that ends the code in a template, or the end.
+func partEnd(source string, from, depth int) int {
+	if depth > maxDepth {
+		return len(source)
+	}
+	braces := 0
+	for i := from; i < len(source); i++ {
+		switch c := source[i]; {
+		case strings.HasPrefix(source[i:], "//"):
+			line, _, _ := strings.Cut(source[i:], "\n")
+			i += len(line)
+		case strings.HasPrefix(source[i:], "/*"):
+			comment, _, _ := strings.Cut(source[i+2:], "*/")
+			i += len("/*") + len(comment) + 1
+		case c == '"' || c == '\'' || c == '`':
+			i = readNested(source, i, depth).end - 1
+		case c == '/' && startsPattern(source[max(from, i-nearby):i]):
+			i = patternEnd(source, i) - 1
+		case c == '{':
+			braces++
+		case c == '}' && braces == 0:
+			return i
+		case c == '}':
+			braces--
+		}
+	}
+	return len(source)
 }
 
 // codePoint is the long form of a character in a string.
