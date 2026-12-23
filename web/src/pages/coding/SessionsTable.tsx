@@ -100,7 +100,6 @@ function SessionRow({ session }: { session: CodingSession }) {
       <th scope="row" className={`${TD} text-left font-normal`}>
         <Link
           to={path}
-          title={session.title}
           className="block truncate font-medium text-fg underline-offset-[3px] group-hover:underline max-md:line-clamp-2 max-md:min-h-[24px] max-md:whitespace-normal"
         >
           {titleOf(session)}
@@ -124,7 +123,7 @@ function SessionRow({ session }: { session: CodingSession }) {
         <Outcome session={session} />
       </td>
       <td className={`${TD} ${WIDE} text-fg-2`}>
-        <span className="flex items-baseline gap-1.5" title={fullName(session.repository)}>
+        <span className="flex items-baseline gap-1.5">
           <ProjectName name={session.repository.name} hint={hintOf(session.repository)} />
         </span>
       </td>

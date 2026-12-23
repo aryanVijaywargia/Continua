@@ -1,6 +1,6 @@
 /** The data of the charts. */
 
-import { hashKey, keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { CodingActivitySplit, CodingActivityStep, CodingFilter } from '../../api/coding';
 import { useCodingApi } from './CodingApiContext';
 import { CODING_KEY, GROWS } from './queries';
@@ -38,18 +38,12 @@ export function useCodingHours(filter: CodingFilter) {
   });
 }
 
-/**
- * Every project with its last sessions. More of them take the place of fewer when they come, but
- * the sessions of one filter never stand for those of another.
- */
-export function useLatestSessions(filter: CodingFilter, perProject: number) {
+/** Every project of any time, each with its last session. */
+export function useLatestSessions() {
   const api = useCodingApi();
-  const key = [...CODING_KEY, 'latest', filter];
   return useQuery({
-    queryKey: [...key, perProject],
-    queryFn: ({ signal }) => api.listLatestSessions({ ...filter, per_project: perProject }, signal),
-    placeholderData: (previous, query) =>
-      query && hashKey(query.queryKey.slice(0, -1)) === hashKey(key) ? previous : undefined,
+    queryKey: [...CODING_KEY, 'latest'],
+    queryFn: ({ signal }) => api.listLatestSessions({ per_project: 1 }, signal),
     ...GROWS,
   });
 }

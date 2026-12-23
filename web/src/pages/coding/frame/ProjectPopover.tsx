@@ -105,7 +105,7 @@ export function ProjectPopover({
   };
 
   const line = (project: Project) => {
-    const { hint, id, lastUsed, name, path } = project;
+    const { hint, id, lastUsed, name } = project;
     const isOn = chosen.includes(id);
     const addLabel = `${isOn ? 'Leave out' : 'Also show'} ${fullName(project)}`;
     const pinned = pins.includes(id);
@@ -116,7 +116,6 @@ export function ProjectPopover({
           data-line=""
           aria-label={fullName(project)}
           aria-pressed={isOn}
-          title={path}
           onClick={(event) => pick(event, id)}
           className={MAIN}
         >
@@ -131,13 +130,7 @@ export function ProjectPopover({
             }
           />
         </button>
-        <button
-          type="button"
-          aria-label={addLabel}
-          title={addLabel}
-          onClick={() => onToggle(id)}
-          className={SMALL}
-        >
+        <button type="button" aria-label={addLabel} onClick={() => onToggle(id)} className={SMALL}>
           {isOn ? (
             <X aria-hidden="true" className="h-3.5 w-3.5" />
           ) : (
@@ -148,7 +141,6 @@ export function ProjectPopover({
           type="button"
           aria-label={`Pin ${fullName(project)}`}
           aria-pressed={pinned}
-          title={pinned ? 'Unpin' : 'Pin to the top'}
           onClick={() => onPin(id)}
           className={`${SMALL} aria-pressed:text-fg-2`}
         >
