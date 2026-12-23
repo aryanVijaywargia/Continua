@@ -239,9 +239,9 @@ func (s *Supplies) addGo(ctx context.Context, home, copied string, has map[strin
 		return !slices.ContainsFunc(s.Private, func(module string) bool { return strings.HasPrefix(file, escaped(module)+"@") })
 	})
 	if n := all - len(cleaned.secret); n > 0 { // Their tests have many, and nobody misses them.
-		s.Missing = append(s.Missing, fmt.Sprintf("%d files in other modules of Go: %s", n, canHaveKey))
+		s.Missing = append(s.Missing, fmt.Sprintf("%d files in other modules of Go, because of %s", n, canHaveKey))
 	}
-	s.note("", cleaned)
+	s.note("the modules of Go", cleaned)
 	s.Open, s.About = append(s.Open, to), append(s.About, "the modules in go.sum that Go has on this computer")
 	return nil
 }
@@ -493,7 +493,7 @@ func (s *Supplies) addPython(ctx context.Context, home, name, skill string) erro
 			}
 			continue
 		}
-		s.note("", cleaned)
+		s.note("the packages of Python", cleaned)
 		if withOthers {
 			s.missOthers(filepath.Join(root, "lib", "python3*", "site-packages"))
 		}
@@ -826,7 +826,7 @@ func (s *Supplies) findPackages(ctx context.Context, name, skill string) error {
 		s.findPrivate(to)
 		size += more
 		s.note(folder, cleaned)
-		s.miss(in(folder, s.leadOut(folder, cleaned.links)), "a link that leads out of the project")
+		s.missParts(folder, len(s.leadOut(folder, cleaned.links)), "links that lead out of the project")
 		s.Packages, s.About = append(s.Packages, folder), append(s.About, folder)
 	}
 	return nil
@@ -995,20 +995,25 @@ func hasKey(name string, text []byte) bool {
 }
 
 // ofSkill is why a part of a package is missing.
-const ofSkill = "it has text of the skill, which the side without the skill must not see"
+const ofSkill = "text of the skill, which the side without it must not see"
 
 // note keeps what clean saw in a folder of packages.
 func (s *Supplies) note(folder string, cleaned *contents) {
 	s.Known = append(s.Known, cleaned.known...)
-	if folder != "" {
-		cleaned.skill, cleaned.secret = in(folder, cleaned.skill), in(folder, cleaned.secret)
+	s.missParts(folder, len(cleaned.skill), ofSkill)
+	s.missParts(folder, len(cleaned.secret), canHaveKey)
+}
+
+// missParts notes how many files and folders of the packages the runs do not get. Their paths are long and tell a person
+// nothing.
+func (s *Supplies) missParts(folder string, n int, why string) {
+	if n > 0 {
+		s.Missing = append(s.Missing, fmt.Sprintf("%d %s in %s, because of %s", n, map[bool]string{true: "file or folder", false: "files or folders"}[n == 1], folder, why))
 	}
-	s.miss(cleaned.skill, ofSkill)
-	s.miss(cleaned.secret, canHaveKey)
 }
 
 // canHaveKey is why such a file is missing.
-const canHaveKey = "a file with such a name or text can have a password or a key"
+const canHaveKey = "names or texts that can belong to a password or a key"
 
 // contents are what clean saw.
 type contents struct {
@@ -1239,15 +1244,6 @@ func takeOut(path string) error {
 		return err
 	}
 	return takeAway(path)
-}
-
-// in puts a folder before each name.
-func in(folder string, names []string) []string {
-	all := make([]string, 0, len(names))
-	for _, name := range names {
-		all = append(all, folder+"/"+filepath.ToSlash(name))
-	}
-	return all
 }
 
 // leadOut are those of the links in a folder of packages that lead to something outside the project, which stays closed.

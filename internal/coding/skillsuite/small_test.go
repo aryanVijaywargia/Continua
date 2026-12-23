@@ -112,6 +112,32 @@ func TestPlay_Small(t *testing.T) {
 	assert.Empty(t, k.LongTest(&k.Results[1].Report), "the long test is done")
 }
 
+// TestPlay_SameCheck has a task that nobody can do right, and an agent that reads another skill too.
+func TestPlay_SameCheck(t *testing.T) {
+	t.Parallel()
+	test := ready(t, false, nil)
+	test.Thorough = false
+	easy := easyFor("0.md", "1.md", "2.md", "3.md", "4.md", "5.md", "6.md")
+	test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+		is := strings.Contains(job.Prompt, "7.md")
+		job.Expect.With = job.Expect.With && !is
+		a, err := easy(ctx, job)
+		if a != nil && is {
+			a.Others = []string{"style"}
+		}
+		return a, err
+	}
+	_, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	r, err := test.Play(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, test.Close())
+	last := &r.Verdict.Tasks[7]
+	assert.Equal(t, test.Suite.Tasks[7].Checks[0].Text(), last.SameCheck)
+	assert.Contains(t, r.Text(), "1 of 8 tasks went wrong in each run at the same check, with the skill and without it: note-7 ("+last.SameCheck+")")
+	assert.Contains(t, r.Text(), "style in 1 of 8 runs without this one and 1 of 1 run with it")
+}
+
 // TestEnd_Older reads a report from before the small test.
 func TestEnd_Older(t *testing.T) {
 	t.Parallel()
@@ -228,4 +254,45 @@ func TestSmallSays(t *testing.T) {
 		assert.Equal(t, v.Says(), again.Says(), name)
 	}
 	assert.Empty(t, (&Verdict{Word: verdict.Helps}).Limits(), "a long test")
+}
+
+// TestReport_SameCheckAndOthers has a task that goes wrong at one check on both sides, and one that does not.
+func TestReport_SameCheckAndOthers(t *testing.T) {
+	s := &Suite{}
+	for _, name := range []string{"both", "other-check", "helped", "one-side", "late"} {
+		s.Tasks = append(s.Tasks, Task{Name: name, Checks: []Check{{Has: "a"}, {File: "b.md", Matches: "b" + strings.Repeat("c", 200)}}})
+	}
+	run := func(task string, with bool, check int, others ...string) skilltest.Result {
+		return skilltest.Result{Spec: skilltest.Spec{Task: task, With: with}, Passed: check == 0, FailedCheck: check, Others: others}
+	}
+	broken := run("both", true, 1, "never")
+	broken.Broken = skilltest.Failed
+	late := run("late", true, 0)
+	late.Passed = false // It did not come to its end.
+	results := []skilltest.Result{
+		run("both", false, 2, "style", "go"), run("both", true, 2, "style"), broken,
+		run("other-check", false, 1, "style"), run("other-check", true, 2),
+		run("helped", false, 1), run("helped", true, 0),
+		run("one-side", false, 1),
+		run("late", false, 1), late,
+	}
+	r := &Report{Verdict: &Verdict{Word: verdict.CantTell, Tasks: s.countTasks(results), Small: &verdict.SmallCount{}}}
+	assert.Empty(t, r.othersText(), "an old report")
+	r.countOthers(nil)
+	assert.Equal(t, "Continua did not see the agent open another skill in these runs.", r.othersText())
+	r.countOthers(results)
+	assert.Equal(t, "The agent also opened other skills: style in 2 of 5 runs without this one and 1 of 4 runs with it, go in 1 of 5 runs without this one. What it did right can come from there.", r.othersText())
+	assert.Contains(t, r.Notes(), r.othersText())
+
+	for _, task := range r.Verdict.Tasks {
+		assert.Equal(t, task.Name == "both", task.SameCheck != "", task.Name)
+	}
+	assert.Contains(t, r.Warning(), "1 of 5 tasks went wrong in each run at the same check, with the skill and without it: both (b.md matches bccc")
+	assert.Contains(t, r.Warning(), "c…). Look at this check: it can refuse good answers, or the agent needs the skill there and did not open it.")
+	r.Verdict.Tasks[0].Opened = 1
+	assert.Contains(t, r.Warning(), "good answers, or the skill does not say this clearly.")
+	r.Verdict.First = verdict.Helps
+	assert.Contains(t, r.Warning(), "went wrong in each run of the second round at the same check")
+	r.LockMatters = ptr(true)
+	assert.Contains(t, r.Warning(), "can be wrong. 1 of 5 tasks")
 }

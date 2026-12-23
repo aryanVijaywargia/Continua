@@ -2,6 +2,7 @@ package skillsuite
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -98,6 +99,12 @@ type Report struct {
 	// LockMatters is skilltest.Played.LockMatters of any round, or nil in a report from before it was looked at.
 	LockMatters *bool   `json:"lock_matters,omitempty"`
 	Dollars     float64 `json:"dollars"`
+
+	// Others are the other skills that the agent opened. It is nil in a report from before they were counted.
+	Others []OtherSkill `json:"others"`
+	// TaskRunsWithout and TaskRunsWith are the runs that Others counts in.
+	TaskRunsWithout int `json:"task_runs_without,omitempty"`
+	TaskRunsWith    int `json:"task_runs_with,omitempty"`
 }
 
 // Verdict is the answer of a test in all its rounds.
@@ -126,6 +133,15 @@ type TaskCount struct {
 	Without     int `json:"without"`
 	With        int `json:"with"`
 	Opened      int `json:"opened"`
+	// SameCheck says what each run wanted to have and did not, when all went wrong at the same check on both sides.
+	SameCheck string `json:"same_check,omitempty"`
+}
+
+// OtherSkill says in how many runs of tasks the agent opened a skill that is not the one of the test.
+type OtherSkill struct {
+	Name    string `json:"name"`
+	Without int    `json:"without"`
+	With    int    `json:"with"`
 }
 
 // Opening is the answer of an opening check.
@@ -327,8 +343,9 @@ func (t *Test) small(ctx context.Context, r *Report) error {
 		return err
 	}
 	r.count(played.Results)
+	r.countOthers(played.Results)
 	r.Verdict = &Verdict{
-		Word: played.Word, Reasons: played.Reasons, PassedWithout: played.PassedWithout, Tasks: countTasks(names, played.Results), Small: played.Small,
+		Word: played.Word, Reasons: played.Reasons, PassedWithout: played.PassedWithout, Tasks: t.Suite.countTasks(played.Results), Small: played.Small,
 	}
 	*r.LockMatters = played.LockMatters
 	return nil
@@ -344,6 +361,7 @@ func (t *Test) rounds(ctx context.Context, r *Report) error {
 		})
 		if err == nil {
 			r.count(played.Results)
+			r.countOthers(played.Results)
 			*r.LockMatters = *r.LockMatters || played.LockMatters
 		}
 		return played, err
@@ -363,20 +381,22 @@ func (t *Test) rounds(ctx context.Context, r *Report) error {
 	r.Verdict = &Verdict{
 		Word: played.Word, Reasons: played.Reasons, First: first, PassedWithout: played.PassedWithout, PassedWith: played.PassedWith,
 		Low: played.Low, High: played.High, ByChance: min(played.ByChanceHelps, played.ByChanceHurts), Cost: played.Cost,
-		Tasks: countTasks(names, played.Results),
+		Tasks: t.Suite.countTasks(played.Results),
 	}
 	return nil
 }
 
-func countTasks(names []string, results []skilltest.Result) []TaskCount {
-	counts := make([]TaskCount, 0, len(names))
-	for _, name := range names {
-		count := TaskCount{Name: name}
-		for i := range results {
-			one := &results[i]
-			if one.Task != name || one.Broken != "" {
+func (s *Suite) countTasks(results []skilltest.Result) []TaskCount {
+	counts := make([]TaskCount, 0, len(s.Tasks))
+	for i := range s.Tasks {
+		task := &s.Tasks[i]
+		count, checks := TaskCount{Name: task.Name}, map[int]bool{}
+		for j := range results {
+			one := &results[j]
+			if one.Task != task.Name || one.Broken != "" {
 				continue
 			}
+			checks[one.FailedCheck] = true // It is 0 when it passed.
 			if one.With {
 				count.Runs++
 				count.With += number(one.Passed)
@@ -386,9 +406,42 @@ func countTasks(names []string, results []skilltest.Result) []TaskCount {
 				count.Without += number(one.Passed)
 			}
 		}
+		if count.Runs > 0 && count.RunsWithout > 0 && len(checks) == 1 {
+			for place := range checks {
+				if place > 0 && place <= len(task.Checks) {
+					count.SameCheck = task.Checks[place-1].Text()
+				}
+			}
+		}
 		counts = append(counts, count)
 	}
 	return counts
+}
+
+// countOthers adds the runs of tasks. Those of an opening check stop before the work.
+func (r *Report) countOthers(results []skilltest.Result) {
+	if r.Others == nil {
+		r.Others = []OtherSkill{}
+	}
+	for i := range results {
+		one := &results[i]
+		if one.Broken != "" {
+			continue
+		}
+		r.TaskRunsWith += number(one.With)
+		r.TaskRunsWithout += number(!one.With)
+		for _, name := range one.Others {
+			at := slices.IndexFunc(r.Others, func(is OtherSkill) bool { return is.Name == name })
+			if at < 0 {
+				at, r.Others = len(r.Others), append(r.Others, OtherSkill{Name: name})
+			}
+			r.Others[at].With += number(one.With)
+			r.Others[at].Without += number(!one.With)
+		}
+	}
+	slices.SortStableFunc(r.Others, func(a, b OtherSkill) int {
+		return cmp.Or(cmp.Compare(b.Without, a.Without), cmp.Compare(b.With, a.With), cmp.Compare(a.Name, b.Name))
+	})
 }
 
 func number(is bool) int {
@@ -501,14 +554,14 @@ func (t *Test) one(ctx context.Context, round string, spec skilltest.Spec, job *
 		return nil, err
 	}
 	stays := &kept{Spec: spec, Answer: a.Answer}
-	passed := false
+	passed, check := false, 0
 	if task != nil {
 		o, err := outcomeOf(ctx, t.project, run, before, t.supplies.Packages, task.Checks)
 		if err != nil {
 			return nil, err
 		}
-		if stays.Failed = task.grade(o); a.End != skilltest.EndDone {
-			stays.Failed = "it did not come to its end: " + string(a.End)
+		if stays.Failed, check = task.firstFailed(o); a.End != skilltest.EndDone {
+			stays.Failed, check = "it did not come to its end: "+string(a.End), 0
 		}
 		passed = stays.Failed == ""
 		stays.Changed, stays.Gone = o.changed, sorted(o.gone)
@@ -519,7 +572,7 @@ func (t *Test) one(ctx context.Context, round string, spec skilltest.Spec, job *
 		}
 	}
 	return &skilltest.Result{
-		Passed: passed, Opened: a.Opened, Folder: place, Version: a.Version, Refused: a.Refused, Dollars: a.Dollars, Work: a.Work,
+		Passed: passed, FailedCheck: check, Opened: a.Opened, Folder: place, Version: a.Version, Refused: a.Refused, Dollars: a.Dollars, Work: a.Work,
 		End: a.End, Broken: a.Broken, Why: a.Why, Limit: a.Limit, KnowsLimit: a.KnowsLimit, Others: a.Others,
 	}, nil
 }

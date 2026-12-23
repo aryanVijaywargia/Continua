@@ -79,7 +79,9 @@ export function SkillAnswer({
             </p>
           ) : null}
           {warning ? (
-            <p className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-warn">{warning}</p>
+            <p className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-warn [overflow-wrap:anywhere]">
+              {warning}
+            </p>
           ) : null}
           {[...reasons, ...(verdict?.cost_says ? [verdict.cost_says] : []), ...others].map(
             (says) => (

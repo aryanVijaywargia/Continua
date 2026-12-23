@@ -81,12 +81,18 @@ func (o *outcome) added(name string) (lines []string) {
 
 // grade returns the first check that does not hold, in words, or nothing when all do.
 func (t *Task) grade(o *outcome) (failed string) {
+	failed, _ = t.firstFailed(o)
+	return failed
+}
+
+// firstFailed is grade with the place of the check, from 1.
+func (t *Task) firstFailed(o *outcome) (failed string, place int) {
 	for i := range t.Checks {
 		if why := t.Checks[i].look(o); why != "" {
-			return why
+			return why, i + 1
 		}
 	}
-	return ""
+	return "", 0
 }
 
 func (c *Check) look(o *outcome) (failed string) {

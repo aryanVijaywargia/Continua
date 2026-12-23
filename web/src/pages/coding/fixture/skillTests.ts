@@ -211,29 +211,42 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
   testOf('review-diff', 'finished', {
     promise: 'A review finds the faults that matter.',
     results: [
-      smallOf(6, 10, {
-        word: 'not_needed',
-        says: [
-          'The agent does these tasks as well without the skill.',
-          '2 of 8 tasks went wrong without it, and with it all of them again.',
-        ],
-        limits: [
-          'How sure is this? A test with few runs sees only a large difference. A skill that brings 60% right to 90% gets this answer in about 1 of 10 tests, and one that brings 80% to 98% in up to half of them.',
-          'Before you delete a skill that you like: the long test, with --thorough, also finds a smaller difference.',
-          'The test looks only for help. It would not see that the skill does harm in tasks that work without it.',
-        ],
-        small: { right: 6, rescued: 0, held: 0, unopened: 0, broke: 0 },
-        tasks: [
-          ['missing-check', 1, 1, 0, 0],
-          ['lost-error', 1, 1, 0, 0],
-          ['wrong-order', 0, 1, 0, 1],
-          ['open-file', 1, 1, 0, 0],
-          ['old-name', 1, 1, 0, 0],
-          ['race', 0, 1, 0, 1],
-          ['double-write', 1, 1, 0, 0],
-          ['slow-query', 1, 1, 0, 0],
-        ],
-      }),
+      smallOf(
+        6,
+        10,
+        {
+          word: 'not_needed',
+          says: [
+            'The agent does these tasks as well without the skill.',
+            '2 of 8 tasks went wrong without it, and with it all of them again.',
+          ],
+          limits: [
+            'How sure is this? A test with few runs sees only a large difference. A skill that brings 60% right to 90% gets this answer in about 1 of 10 tests, and one that brings 80% to 98% in up to half of them.',
+            'Before you delete a skill that you like: the long test, with --thorough, also finds a smaller difference.',
+            'The test looks only for help. It would not see that the skill does harm in tasks that work without it.',
+          ],
+          small: { right: 6, rescued: 0, held: 0, unopened: 0, broke: 0 },
+          tasks: [
+            ['missing-check', 1, 1, 0, 0],
+            ['lost-error', 1, 1, 0, 0],
+            ['wrong-order', 0, 1, 0, 1],
+            ['open-file', 1, 1, 0, 0],
+            ['old-name', 1, 1, 0, 0],
+            ['race', 0, 1, 0, 1],
+            ['double-write', 1, 1, 0, 0],
+            ['slow-query', 1, 1, 0, 0],
+          ],
+        },
+        {
+          warning:
+            '1 of 8 tasks went wrong in each run at the same check, with the skill and without it: race (what the run adds in *_test.go matches (?m)^func Test\\w*(Race|Concurrent|Parallel)\\w*\\(). Look at this check: it can refuse good answers, or the skill does not say this clearly.',
+          notes: [
+            '10 runs with Claude Code 2.1.357, 0 of them broken and not counted.',
+            'The agent also opened other skills: go-style in 3 of 8 runs without this one and 1 of 2 runs with it. What it did right can come from there.',
+            'With a paid API key these runs would cost about $0.74. On a plan they use a part of its limit.',
+          ],
+        }
+      ),
     ],
   }),
   testOf('database-change', 'finished', {
