@@ -409,7 +409,8 @@ func (db *DB) addDetails(ctx context.Context, sessions []Session) error {
 		return fmt.Errorf("read the models: %w", err)
 	}
 	for _, row := range models {
-		if session := byID[row.Session]; !slices.Contains(session.Models, row.Name) {
+		session := byID[row.Session]
+		if modelOf(row.Name) != "" && !slices.Contains(session.Models, row.Name) {
 			session.Models = append(session.Models, row.Name)
 		}
 	}
