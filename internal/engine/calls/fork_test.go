@@ -16,6 +16,7 @@ import (
 	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/proc"
+	"github.com/continua-ai/continua/internal/engine/undo"
 )
 
 // fork forks the fixture's run, and makes the fork the fixture's run. It returns the source.
@@ -247,6 +248,21 @@ func TestAnArmedReplayHoldsTheWritesOfUnboundShims(t *testing.T) {
 			assert.Equal(t, calls.ActionExecute, call("github", `{"pr": 3}`).Action)
 		})
 	}
+}
+
+// A compensation is no call that the replay makes, so its server is not held (#602).
+func TestAnArmedReplayOfAnUndoneRun(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	f.usePolicy(t, `{"servers": {"github": {"tools": [{"match": "merge", "undo": {"server": "git", "tool": "revert", "args": {}}}]}}}`)
+	f.record(t, f.attach(t, "recorder").mergeCall(`{"pr": 1}`), `{"content": []}`)
+	first := int64(1)
+	plan, err := undo.Start(context.Background(), f.engine, f.project, f.run.ID, &undo.Selection{From: &first}, false)
+	require.NoError(t, err)
+	require.NotNil(t, plan.Items[0].Compensation)
+	f.fork(t, &calls.Fork{})
+	answer := f.unboundWrite(t, "unbound", "git", `{}`)
+	assert.Equal(t, calls.ActionExecute, answer.Action, "the source called no tool of git itself")
 }
 
 // A shim bound to a run, by CONTINUA_RUN_ID or by a trace that names the run, is not held.

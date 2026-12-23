@@ -13,6 +13,7 @@ import (
 	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
+	plans "github.com/continua-ai/continua/internal/engine/undo"
 )
 
 // Claimant is the caller that claims the decision on a gate: a call whose begin was answered
@@ -267,6 +268,9 @@ func (b *beginning) answered(
 	st.EndedAt, st.Resumed = &now, !holds
 	updated, err := b.tx.UpdateStep(ctx, st)
 	if err != nil {
+		return Answer{}, err
+	}
+	if err := plans.Completed(ctx, b.tx, &updated); err != nil {
 		return Answer{}, err
 	}
 	if err := b.closeSpan(ctx, &updated); err != nil {

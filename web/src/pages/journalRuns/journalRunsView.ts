@@ -61,10 +61,19 @@ export function runStepUndo(step: RunStep): string | null {
   if (step.undo_state === 'irreversible') {
     return 'Cannot be undone';
   }
-  if (step.undo_state === 'manual') {
-    return cutUndo(`Undo by hand: ${[spec.instruction, spec.reason].filter(Boolean).join(' ')}`);
+  if (!spec.args) {
+    const start = step.undo_state === 'done' ? 'Undone by hand' : 'Undo by hand';
+    const text = [spec.instruction, spec.reason].filter(Boolean).join(' ');
+    return cutUndo(text ? `${start}: ${text}` : start);
   }
-  return cutUndo(`Undo: ${spec.server}/${spec.tool}`);
+  if (step.undo_state === 'done') {
+    return 'Undone'; // by the compensator, or by hand
+  }
+  const starts: Partial<Record<RunStep['undo_state'], string>> = {
+    queued: 'Undo queued',
+    failed: 'Undo failed',
+  };
+  return cutUndo(`${starts[step.undo_state] ?? 'Undo'}: ${spec.server}/${spec.tool}`);
 }
 
 function cutUndo(text: string): string {
