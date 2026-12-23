@@ -329,18 +329,12 @@ func titleOf(c *coding.Change) string {
 	}
 	switch c.Kind {
 	case coding.ChangeSeveral:
-		names, things := thingsIn(c.Together)
+		what, things := thingsIn(c.Together)
 		within := "at about the same time"
 		if days := daysOf(c); days > 1 {
 			within = fmt.Sprintf("within %d days", days)
 		}
-		names = names[:min(maxNamedTogether, len(names))]
-		if more := things - len(names); len(names) == 0 {
-			names = []string{counted(more, "thing")}
-		} else if more > 0 {
-			names = append(names, counted(more, "more thing"))
-		}
-		switch what := upperFirst(listed(names)); {
+		switch what = upperFirst(what); {
 		case things == 1 && c.Elsewhere == 0:
 			return what + " changed more than once " + within
 		case things == 1:
@@ -370,14 +364,17 @@ func titleOf(c *coding.Change) string {
 // daysOf is about how many days a change took.
 func daysOf(c *coding.Change) int { return int(math.Round(c.At.Sub(c.From).Hours() / 24)) }
 
-// thingsIn returns the names of what the changes were about, the first one first, and how many things they are.
-// One that came and then changed is one. A suggestion and a rule have no short name.
-func thingsIn(changes []*coding.Change) (names []string, count int) {
+// thingsIn says what the changes were about, with the first names, and how many things that is.
+// One that came and then changed is one. A suggestion and a rule have no short name, and nobody
+// knows a server by its id.
+func thingsIn(changes []*coding.Change) (what string, count int) {
 	type thing struct {
 		coding.Changed
 		project string
 	}
 	seen := map[thing]bool{}
+	var names []string
+	ids := 0
 	for _, c := range changes {
 		changed := c.Names
 		switch c.Kind {
@@ -396,12 +393,36 @@ func thingsIn(changes []*coding.Change) (names []string, count int) {
 			}
 			seen[it] = true
 			count++
-			if shown := shownName(name); name.Kind != coding.KindRule && !slices.Contains(names, shown) {
+			switch shown := shownName(name); {
+			case hasOnlyID(name):
+				ids++
+			case name.Kind != coding.KindRule && !slices.Contains(names, shown):
 				names = append(names, shown)
 			}
 		}
 	}
-	return names, count
+	names = names[:min(maxNamedTogether, len(names))]
+	more := count - len(names)
+	if ids > 0 && len(names) < maxNamedTogether {
+		more -= ids
+		if ids == 1 {
+			names = append(names, "an MCP server")
+		} else {
+			names = append(names, counted(ids, "MCP server"))
+		}
+	}
+	if len(names) == 0 {
+		return counted(more, "thing"), count
+	}
+	if more > 0 {
+		names = append(names, counted(more, "more thing"))
+	}
+	return listed(names), count
+}
+
+// hasOnlyID is true for a server that the histories know by an id, and not by a name.
+func hasOnlyID(name coding.Changed) bool {
+	return name.Kind == string(agentlog.MCPServer) && connector.MatchString(name.Name)
 }
 
 func isOrAre(c *coding.Change) string {
@@ -420,9 +441,20 @@ func namesOf(c *coding.Change) string {
 }
 
 // named lists what changed: the skills, the servers and the files with their names, and the rules as
-// a number, because their text is long.
+// a number, because their text is long. A server that has only an id comes after those with a name.
 func named(names []coding.Changed) string {
 	of := map[string][]string{}
+	names = slices.Clone(names)
+	slices.SortStableFunc(names, func(a, b coding.Changed) int {
+		switch {
+		case hasOnlyID(a) == hasOnlyID(b):
+			return 0
+		case hasOnlyID(a):
+			return 1
+		default:
+			return -1
+		}
+	})
 	for _, name := range names {
 		of[name.Kind] = append(of[name.Kind], shownName(name))
 	}
