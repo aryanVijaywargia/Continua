@@ -74,6 +74,8 @@ type state struct {
 	Running  map[string]string     `json:"running,omitempty"`
 	Cells    map[string]waitingFor `json:"cells,omitempty"`
 	Waits    map[string]waitingFor `json:"waits,omitempty"`
+	// Read has the last programs that read the files of skills.
+	Read []programSkills `json:"read,omitempty"`
 	// Stopped is a program that the user interrupted, until the next turn.
 	Stopped string `json:"stopped,omitempty"`
 	// Forms has the forms in which the last prompt came.
@@ -112,7 +114,13 @@ const (
 	fromTask  promptForm = "task"
 )
 
-// maxPrograms is how many programs without a result the state keeps.
+// programSkills has the skills whose files the commands of a program print.
+type programSkills struct {
+	ID     string   `json:"id"`
+	Skills []string `json:"skills"`
+}
+
+// maxPrograms is how many programs of each kind the state keeps.
 const maxPrograms = 32
 
 // newReader returns a reader that goes on after the batch with this state.

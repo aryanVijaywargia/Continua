@@ -55,6 +55,9 @@ func (r *reader) call(p *payload, at time.Time) {
 	}
 	s.Command = s.Line != ""
 	skills := r.skillsOf(s.Line, args.Workdir)
+	if p.Type == "custom_tool_call" && toolName(p.Namespace, p.Name) == "exec" {
+		skills = r.skillsOfProgram(id, input, skills)
+	}
 	if len(skills) > 0 {
 		s.Skill = skills[0]
 	}
@@ -102,6 +105,34 @@ func (r *reader) skillsOf(line, folder string) (skills []string) {
 				skills = append(skills, skill)
 			}
 		}
+	}
+	return skills
+}
+
+// skillsOfProgram adds the skills whose files the commands of a program print. The items of
+// these commands do not count them again.
+func (r *reader) skillsOfProgram(id, source string, skills []string) []string {
+	for _, command := range commandsOf(source) {
+		for _, skill := range r.skillsOf(command.line, command.folder) {
+			if !slices.Contains(skills, skill) {
+				skills = append(skills, skill)
+			}
+		}
+	}
+	if len(skills) > 0 {
+		r.state.Read = append(r.state.Read[max(0, len(r.state.Read)-maxPrograms+1):], programSkills{ID: id, Skills: skills})
+	}
+	return skills
+}
+
+// notCounted returns the skills of an item without those that the program counts which ran it.
+func (r *reader) notCounted(skills []string, i *itemStep) []string {
+	for _, program := range r.state.Read {
+		s := r.Step(program.ID)
+		if s == nil || i.start.Before(s.Start.Add(-time.Second)) || !s.End.IsZero() && i.start.After(s.End) {
+			continue
+		}
+		skills = slices.DeleteFunc(skills, func(skill string) bool { return slices.Contains(program.Skills, skill) })
 	}
 	return skills
 }
@@ -616,7 +647,8 @@ var notInCode = regexp.MustCompile(`[^A-Za-z0-9_]`)
 // makes several.
 func (r *reader) done(i *itemStep) {
 	s := r.Step(i.id)
-	if s == nil {
+	ofProgram := s == nil
+	if ofProgram {
 		var shared bool
 		if s, shared = r.programOf(i); shared {
 			return
@@ -644,9 +676,14 @@ func (r *reader) done(i *itemStep) {
 	}
 	if s.Line != "" {
 		s.Command = true
-		if skills := r.skillsOf(s.Line, i.folder); s.Skill == "" && len(skills) > 0 {
-			s.Skill = skills[0]
-			r.alsoUsed(skills, s.Start)
+		if skills := r.skillsOf(s.Line, i.folder); s.Skill == "" {
+			if ofProgram {
+				skills = r.notCounted(skills, i)
+			}
+			if len(skills) > 0 {
+				s.Skill = skills[0]
+				r.alsoUsed(skills, s.Start)
+			}
 		}
 	}
 	r.end(s, &i.ending)
