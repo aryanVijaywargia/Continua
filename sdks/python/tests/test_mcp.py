@@ -19,6 +19,9 @@ from tests.test_run import FakeJournal, journal
 
 __all__ = ["journal"]  # a fixture
 
+# It does not tell a lost session from an answer of the server.
+OLD_MCP_2 = hasattr(mcp, "MCPError") and not hasattr(mcp, "SessionNotFoundError")
+
 
 def rpc_error(code: int, message: str) -> Exception:
     if hasattr(mcp, "MCPError"):
@@ -81,6 +84,18 @@ async def test_an_error_without_an_answer_leaves_the_call_in_doubt(
     assert journal.steps[0]["status"] == "in_doubt"
 
 
+@pytest.mark.parametrize("code", [-32600, -32601])
+@pytest.mark.parametrize("text", ["Session terminated", "Session not found", "Not Found"])
+async def test_an_answer_that_says_not_found_is_no_proof(
+    journal: FakeJournal, code: int, text: str
+) -> None:
+    """A tool that wrote something can answer with the error of another server."""
+    async with continua.run("agent", key="k"):
+        with pytest.raises(type(rpc_error(code, text))):
+            await call(continua.mcp.wrap(Session(rpc_error(code, text)), server="notes"))
+    assert journal.steps[0]["status"] in ("in_doubt", "failed")
+
+
 async def test_an_error_of_the_server_is_recorded(journal: FakeJournal) -> None:
     refused = rpc_error(-32602, "no\n(such) note")
     tools = continua.mcp.wrap(Session(refused), server="notes")
@@ -98,8 +113,6 @@ async def test_an_error_of_the_server_is_recorded(journal: FakeJournal) -> None:
     [
         anyio.ClosedResourceError(),
         rpc_error(32600, "Session terminated"),
-        rpc_error(-32600, "Session not found"),
-        rpc_error(-32601, "Not Found"),
     ],
 )
 async def test_a_call_that_did_not_reach_the_server_runs_later(
@@ -174,7 +187,7 @@ class HTTPServer:
     [
         (504, "text/html", "timeout", "in_doubt"),
         (500, "application/json", "{}", "in_doubt"),
-        (404, "text/plain", "no session", "abandoned"),
+        (404, "text/plain", "no session", "in_doubt" if OLD_MCP_2 else "abandoned"),
         (200, "application/json", "{", "in_doubt"),
         (200, "text/html", "<p>Hello</p>", "in_doubt"),
         (202, "text/plain", "", "in_doubt"),
@@ -231,6 +244,8 @@ async def test_a_plain_value_that_a_user_supplied(
     async with continua.run("agent", key="k"):
         got = await call(tools)
     assert got.content == result(text).content
+    structured = value if isinstance(value, dict) else {"result": value}
+    assert got.model_dump(by_alias=True)["structuredContent"] == structured
 
 
 async def test_equal_numbers_are_equal_calls(journal: FakeJournal) -> None:
@@ -255,7 +270,7 @@ async def test_equal_numbers_are_equal_calls(journal: FakeJournal) -> None:
 async def test_the_tasks_of_mcp_1_are_recorded(journal: FakeJournal) -> None:
     session = Session(result("done"))
     session.__dict__["_experimental_features"] = None
-    before = session.experimental
     tools = continua.mcp.wrap(session, server="notes")
     assert tools.experimental._session is tools
-    assert session.experimental is before
+    assert session.experimental._session is session
+    assert tools.experimental._session is tools

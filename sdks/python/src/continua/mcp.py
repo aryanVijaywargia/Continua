@@ -16,10 +16,12 @@ T = TypeVar("T")
 # read: the connection closed, the time was over (408 in mcp 1), an HTTP status such as 504, a body
 # that is no JSON, or none at all. A server can use them too. Then a user decides without need,
 # which is better than a write that runs twice.
-_NO_ANSWER = (-32000, -32001, 408, -32603, -32700, -32600, 32600)
-# What the client or the server says after an HTTP 404: the server does not know the session or
-# the address, so it did not run the call.
-_NOT_FOUND = ("Session terminated", "Session not found", "Not Found")
+_NO_ANSWER = (-32000, -32001, 408, -32603, -32700, -32600)
+# The code of mcp 1 for an HTTP 404: the server does not know the session. It is positive by
+# mistake, so no server sends it.
+_SESSION_ENDED = 32600
+# What mcp 2 says for an HTTP 404 without a session.
+_NO_ADDRESS = (-32601, "Not Found")
 _WITHOUT = "To call it without the journal, use the client from before wrap."
 # How `continua mcp wrap` records a JSON-RPC error too.
 _RPC_ERROR = re.compile(r"(.*) \(JSON-RPC error (-?\d+)\)", re.DOTALL)
@@ -93,7 +95,9 @@ def _session_type(base: type[Any], server: str | None) -> type[Any]:
             @property
             def experimental(self) -> Any:
                 # The one of the base is in the shared state, and belongs to one of the two clients.
-                return type(super().experimental)(self)
+                from mcp.client import experimental
+
+                return experimental.ExperimentalClientFeatures(self)
 
         # call_tool ends here. It checks the result against the schema of the tool after this, so
         # the journal has a result that does not fit.
@@ -165,10 +169,10 @@ def _validate(result_type: Any, value: Any) -> Any:
     except pydantic.ValidationError:
         # A user supplied this result at a gate, as a plain value.
         text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-        result: dict[str, Any] = {"content": [{"type": "text", "text": text}]}
-        if isinstance(value, dict):
-            result["structuredContent"] = value
-        return validate(result)
+        # A plain value is under this name in the structured result of a server of the package.
+        structured = value if isinstance(value, dict) else {"result": value}
+        content = [{"type": "text", "text": text}]
+        return validate({"content": content, "structuredContent": structured})
 
 
 def _record(call: Call, error: Exception) -> None:
@@ -180,11 +184,13 @@ def _record(call: Call, error: Exception) -> None:
     if (
         # The connection closed before the client could write the request to it.
         isinstance(error, anyio.ClosedResourceError | anyio.BrokenResourceError)
+        # The client says so, and not the text of an answer: a tool that wrote something can answer
+        # with the error of another server.
+        or code == _SESSION_ENDED
         or type(error).__name__ == "SessionNotFoundError"
-        or text in _NOT_FOUND
     ):
         call.not_sent(error)
-    elif code is None or code in _NO_ANSWER:
+    elif code is None or code in _NO_ANSWER or (code, text) == _NO_ADDRESS:
         call.lost_answer(f"The answer is lost: {type(error).__name__}: {text}", error)
     else:
         call.refused(f"{text} (JSON-RPC error {code})", error)

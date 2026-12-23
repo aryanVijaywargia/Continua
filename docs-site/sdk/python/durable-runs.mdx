@@ -157,7 +157,9 @@ server tells its own name.
   client uses them too when it got no answer that it can read, such as an HTTP 504, so the call
   waits for your decision.
 - When you supply a result at a gate, give it the form of an MCP result, such as
-  `{"content": [{"type": "text", "text": "done"}]}`. The program gets any other value as text.
+  `{"content": [{"type": "text", "text": "done"}]}`. The program gets any other value as text. A
+  tool with an output schema also needs a `structuredContent` that fits it. When it has none, the
+  client raises an error in each pass.
 - Two equal calls at the same time have no fixed order. The second one raises `StepNameError`.
 - The rest of the client works as before. The session that you passed in stays usable, and Continua
   does not record its calls.
