@@ -275,9 +275,9 @@ var leftovers = regexp.MustCompile(`(^|/)(__pycache__|\.pytest_cache|\.mypy_cach
 	`|(^|/)(\.[^/]*\.sw[a-z]|\.#[^/]*|#[^/]*#|[^/]*~|4913)$`)
 
 // outcomeOf compares a copy after its run with the project that it came from. before has the files that the copy had.
-// New files that the project ignores do not count, but for those that a check names. real is the project itself, because
+// New files that the project ignores do not count, but for those that a check names. own is the project itself, because
 // its rules can also be in a folder above it or in the settings of its repository.
-func outcomeOf(ctx context.Context, real, project, folder string, before map[string]bool, checks []Check) (*outcome, error) {
+func outcomeOf(ctx context.Context, own, project, folder string, before map[string]bool, checks []Check) (*outcome, error) {
 	loosen(folder)
 	after, err := filesOf(folder)
 	if err != nil {
@@ -303,7 +303,7 @@ func outcomeOf(ctx context.Context, real, project, folder string, before map[str
 			made = append(made, name)
 		}
 	}
-	out, err := leftOut(ctx, real, made, checks)
+	out, err := leftOut(ctx, own, made, checks)
 	if err != nil {
 		return nil, err
 	}

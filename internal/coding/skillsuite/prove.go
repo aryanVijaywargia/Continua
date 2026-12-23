@@ -132,14 +132,14 @@ func (s *Suite) Prove(ctx context.Context, project string) error {
 }
 
 // counting are the files of an answer that count as changes, as after a run.
-func (t *Task) counting(ctx context.Context, real, project string, files map[string]*string) (map[string]*string, error) {
+func (t *Task) counting(ctx context.Context, own, project string, files map[string]*string) (map[string]*string, error) {
 	made := make([]string, 0, len(files))
 	for name := range files {
 		if _, err := os.Lstat(filepath.Join(project, filepath.FromSlash(name))); errors.Is(err, fs.ErrNotExist) {
 			made = append(made, name)
 		}
 	}
-	out, err := leftOut(ctx, real, made, t.Checks)
+	out, err := leftOut(ctx, own, made, t.Checks)
 	if err != nil {
 		return nil, err
 	}
