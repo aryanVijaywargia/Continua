@@ -33,6 +33,8 @@ type Places struct {
 	ClaudeManaged string
 	// CodexFolder is ~/.codex, and SharedSkills ~/.agents/skills, which Codex reads too.
 	CodexFolder, SharedSkills string
+	// ClaudeDesktop is the file with the servers of the Claude app. Only ReadServers reads it.
+	ClaudeDesktop string
 }
 
 // DefaultPlaces returns the places on this machine.
@@ -46,6 +48,9 @@ func DefaultPlaces() (Places, error) {
 		ClaudeFolder: filepath.Join(home, ".claude"), ClaudeState: filepath.Join(home, ".claude.json"),
 		CodexFolder:  cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex")),
 		SharedSkills: filepath.Join(home, ".agents", "skills"),
+	}
+	if config, err := os.UserConfigDir(); err == nil {
+		places.ClaudeDesktop = filepath.Join(config, "Claude", "claude_desktop_config.json")
 	}
 	switch runtime.GOOS {
 	case "darwin":

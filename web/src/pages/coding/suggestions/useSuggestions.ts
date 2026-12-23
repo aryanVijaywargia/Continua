@@ -2,7 +2,7 @@ import type { CodingClaim, CodingFinding, CodingSameChange } from '../../../api/
 import { fullName } from '../projectLook';
 import { useCodingClaims, useCodingFindings } from '../queries';
 import { useAllTime } from '../view';
-import { findingTitle, isOpen, plural } from '../words';
+import { AGENT_NAMES, findingTitle, isOpen, plural } from '../words';
 
 /** One thing that a change is good for. */
 export interface Reason extends CodingSameChange {
@@ -53,7 +53,7 @@ function titleOf(claim: CodingClaim, reasons: Suggestion['reasons']): string {
   const [{ about, finding, id }] = reasons;
   if (reasons.length > 1) {
     if (claim.kind === 'unused_extension') {
-      return `Switch off ${extensionCounts(reasons)} that no session used`;
+      return `Switch off ${extensionCounts(reasons)} that no ${AGENT_NAMES[claim.agent]} session used`;
     }
     if (claim.kind === 'unmarked_failures') {
       return `${reasons.length} checks can fail without an error for the agent`;

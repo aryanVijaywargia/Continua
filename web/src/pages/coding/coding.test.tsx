@@ -3319,12 +3319,41 @@ describe('the other pages', () => {
     expect(server).toHaveTextContent('It is in the setup of a project.');
   });
 
+  it('has servers without a name, and those of temporary folders, on one line each', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    const { listExtensions } = api;
+    const id = '3f0c2a91-5b7d-4e18-9a46-d2c8e1b07f35';
+    api.listExtensions = async (query) => {
+      const list = await listExtensions.call(api, query);
+      const row = list.extensions.find(({ name }) => name === 'browser')!;
+      const more = [
+        { ...row, name: id, origin: 'provider' as const },
+        { ...row, name: 'fake', origin: undefined, only_temporary: true },
+        { ...row, name: 't3-code', origin: 'other_app' as const },
+      ];
+      return { ...list, extensions: [...list.extensions, ...more] };
+    };
+    const { user } = open(PATHS.tools, api);
+    expect(
+      within(await screen.findByRole('region', { name: 'From another app (1)' })).getByText(
+        't3-code'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/3f0c2a91/)).not.toBeInTheDocument();
+    expect(screen.queryByText('fake')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^1 connector without a name/ }));
+    expect(screen.getByRole('link', { name: /3f0c2a91/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^1 server of temporary folders/ }));
+    expect(screen.getByRole('link', { name: 'fake' })).toBeInTheDocument();
+  });
+
   it('calls no server unused before all sessions are read', async () => {
     keepView({ advanced: false });
     const api = createSampleApi();
     const { getCleanUp } = api;
     const { client } = open(PATHS.tools, api);
-    expect(await screen.findByText('1 server was never used')).toBeInTheDocument();
+    expect(await screen.findByText('You could switch off 1 server')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Choose which to switch off' })).toBeInTheDocument();
     api.getCleanUp = async (query) => ({
       ...(await getCleanUp.call(api, query)),
@@ -3333,7 +3362,7 @@ describe('the other pages', () => {
     });
     await act(() => client.invalidateQueries());
     expect(await screen.findByText(/can’t say yet which ones/)).toBeInTheDocument();
-    expect(screen.queryByText(/never used$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^You could switch off/)).not.toBeInTheDocument();
   });
 
   it('names no server that is switched off already, and counts a plugin with its server', async () => {
@@ -3357,7 +3386,7 @@ describe('the other pages', () => {
       items: [{ ...calendar, id: 'setup-kit', kind: 'plugin', name: 'my.kit@shop' }],
     });
     await act(() => client.invalidateQueries());
-    expect(await screen.findByText('1 server was never used')).toBeInTheDocument();
+    expect(await screen.findByText('You could switch off 1 server')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'What you can do' })).toHaveTextContent(
       'my kit boards (plugin)'
     );
@@ -3411,7 +3440,9 @@ describe('the other pages', () => {
       'href',
       sessionPath('one')
     );
-    expect(screen.getByText(/^1 server fails often, and 1 was never used/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/^1 server fails often, and you could switch off 1/)
+    ).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'What you can do' })).toHaveTextContent('tracker');
   });
 

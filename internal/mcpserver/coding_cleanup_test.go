@@ -67,7 +67,7 @@ func TestCleanUp(t *testing.T) {
 
 	done := c.ask(t, "coding_clean_up", map[string]any{"switch_off": ids})
 	require.Len(t, c.asked, 1)
-	for _, says := range []string{"Switch this off?", "`calendar`", "no session used it", "~/.claude/settings.json", "bring back"} {
+	for _, says := range []string{"Switch this off?", "`calendar`", "no Claude Code session used it", "~/.claude/settings.json", "bring back"} {
 		assert.Contains(t, c.asked[0], says)
 	}
 	assert.Equal(t, []any{"calendar"}, done["done"])

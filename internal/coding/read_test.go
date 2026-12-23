@@ -446,6 +446,25 @@ func TestExtensions(t *testing.T) {
 	assert.True(t, review.LastUsed.IsZero())
 }
 
+func TestExtensions_OnlyInTemporaryFolders(t *testing.T) {
+	db := openTestDB(t)
+	for i, folder := range []string{"/tmp/try", "/home/dev/shop"} {
+		h := newHistory(folder, start).prompt("a").answer(1)
+		h.lists(agentlog.MCPServer, "tracker")
+		if i == 0 {
+			h.lists(agentlog.MCPServer, "fake")
+		}
+		store(t, db, mainFile(fmt.Sprint(i)), &h.Batch)
+	}
+	extensions, _, err := db.Extensions(context.Background(), &Filter{})
+	require.NoError(t, err)
+	only := map[string]bool{}
+	for i := range extensions {
+		only[extensions[i].Name] = extensions[i].OnlyTemporary
+	}
+	assert.Equal(t, map[string]bool{"fake": true, "tracker": false}, only)
+}
+
 // Codex gives each app of the user a server name with two underscores in it, and it has more
 // than one way to write a call. Only the listed names say where the server ends.
 func TestExtensions_AppsOfCodex(t *testing.T) {

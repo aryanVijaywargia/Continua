@@ -2885,10 +2885,10 @@ export interface paths {
         };
         /**
          * List the skills and MCP servers that the sessions listed or used
-         * @description Counts what the session histories show. Continua reads no configuration file of an
-         *     agent, because those can hold keys, so a skill or a server that no session listed is
-         *     not here. In a period, only the uses in it count. Of a skill that a history only
-         *     says to be in use, the last time is known.
+         * @description Counts what the session histories show, so a skill or a server that no session listed is
+         *     not here. Only for `origin` does Continua look into the setup of the agents. It takes the
+         *     names and the programs of servers from there, and never a key. In a period, only the uses in
+         *     it count. Of a skill that a history only says to be in use, the last time is known.
          *
          */
         get: operations["listCodingExtensions"];
@@ -7463,10 +7463,13 @@ export interface components {
              *     - `project`: it is in the setup of a project
              *     - `plugin`: it came with a plugin
              *     - `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings
+             *     - `other_app`: another app, such as T3 Code, gives it to the agents that it starts
              *
              * @enum {string}
              */
-            origin?: "user" | "project" | "plugin" | "provider";
+            origin?: "user" | "project" | "plugin" | "provider" | "other_app";
+            /** @description True when only sessions in temporary folders had it, and absent for the others */
+            only_temporary?: boolean;
         };
         CodingExtensionUse: {
             agent: components["schemas"]["CodingAgentId"];

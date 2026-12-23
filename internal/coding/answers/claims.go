@@ -464,8 +464,8 @@ func ofHabit(h *coding.Habit) Claim {
 		if c.Setup {
 			where = " in all your projects"
 		}
-		c.Says = fmt.Sprintf("%s was there in %s%s over %d days, and no session used it.",
-			upperFirst(extension(h)), sessions(h.Sessions), where, int(h.LastSeen.Sub(h.FirstSeen).Hours()/24))
+		c.Says = fmt.Sprintf("%s was there in %s%s over %d days, and no %s session used it.",
+			upperFirst(extension(h)), sessions(h.Sessions), where, int(h.LastSeen.Sub(h.FirstSeen).Hours()/24), h.Agent.Name())
 		c.Next = "Ask the user whether they still need it."
 		c.Change = "Switch off " + extension(h) + ", unless you still need it."
 	case coding.HabitFailingExtension:

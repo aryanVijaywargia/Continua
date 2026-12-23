@@ -30,6 +30,8 @@ type UsesAt struct {
 type Extension struct {
 	Kind agentlog.ExtensionKind
 	Name string
+	// OnlyTemporary is true when only sessions in temporary folders had it.
+	OnlyTemporary bool
 	// ListedSessions could use it, and UsedSessions did.
 	ListedSessions, UsedSessions int
 	Uses                         int64
@@ -139,14 +141,14 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	rowOf := func(key extensionKey) *extensionRow {
 		if rows[key] == nil {
 			rows[key] = &extensionRow{
-				Extension: Extension{Kind: key.kind, Name: key.name}, listed: map[int64]bool{}, used: map[int64]bool{}, quarters: map[int64]int64{},
+				Extension: Extension{Kind: key.kind, Name: key.name, OnlyTemporary: true}, listed: map[int64]bool{}, used: map[int64]bool{}, quarters: map[int64]int64{},
 			}
 		}
 		return rows[key]
 	}
 	for _, row := range listed {
-		if picked[row.Session] != nil {
-			rowOf(extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}).listed[row.Session] = true
+		if s := picked[row.Session]; s != nil {
+			rowOf(extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}).addSession(s, row.Session)
 		}
 	}
 	for i := range uses {
@@ -307,10 +309,16 @@ func inCode(name string) string {
 	}, name)
 }
 
+func (r *extensionRow) addSession(s *Session, row int64) {
+	r.listed[row] = true
+	r.OnlyTemporary = r.OnlyTemporary && s.Repository.Temporary
+}
+
 func (r *extensionRow) addUse(row *extensionUse) {
 	agent, tool := row.session.Agent, row.tool
 	// What was used was there, also when the history does not list it.
-	r.listed[row.Session], r.used[row.Session] = true, true
+	r.addSession(row.session, row.Session)
+	r.used[row.Session] = true
 	r.Uses += row.Uses
 	r.Failed += row.Failed
 	r.quarters[row.Quarter] += row.Uses

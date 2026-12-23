@@ -323,9 +323,11 @@ const PREFIXES: ReadonlyArray<[prefix: string, from: string]> = [
   ['plugin_', 'plugin'],
 ];
 
+export const hasNoName = (server: string) => CONNECTOR.test(server);
+
 /** The histories have only the id of some connectors of claude.ai, which nobody can read. */
 export function serverName(name: string): string {
-  if (CONNECTOR.test(name)) return `claude.ai connector ${name.slice(0, 8)}…`;
+  if (hasNoName(name)) return `claude.ai connector ${name.slice(0, 8)}…`;
   for (const [prefix, from] of PREFIXES) {
     if (name.startsWith(prefix)) {
       return `${name.slice(prefix.length).replace(/_/g, ' ')} (${from})`;

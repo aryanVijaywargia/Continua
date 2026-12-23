@@ -87,7 +87,7 @@ func TestCleanUp_Plugins(t *testing.T) {
 	}
 	shown, items := look()
 	assert.Equal(t, []string{
-		"unused mcp_server harbor: The MCP server `claude_ai_Calendar` was there in 25 sessions over 48 days, and no session used it. | It comes from claude.ai. Type /mcp in Claude Code to switch it off.",
+		"unused mcp_server harbor: The MCP server `claude_ai_Calendar` was there in 25 sessions over 48 days, and no Claude Code session used it. | It comes from claude.ai. Type /mcp in Claude Code to switch it off.",
 		"unused plugin : The plugin `elsewhere` was there in 25 sessions over 48 days with one skill, and no session used anything of it. | Type /plugin in Claude Code to switch it off.",
 		"unused plugin : The plugin `kit` was there in 25 sessions over 48 days with 2 skills and one MCP server, and no session used anything of it. | Continua switches it off in ~/.claude/settings.json. The plugin stays installed, and new sessions start without it, except in a project whose own settings switch it on.",
 	}, shown)

@@ -11,22 +11,23 @@ import {
   PICKED_CARD,
   QUIET_ACTION,
   SECOND_ACTION,
-  Sentence,
   STACK,
-  TEXT_LINK,
   Waiting,
 } from '../kit';
 import { focusPage } from '../focusPage';
 import { useCodingClaims, useCodingCleanUp, useCodingExtensions, useCodingTools } from '../queries';
 import { Answer, Block, CopyForAgent, Fold, Item } from '../simple';
 import { useAllTime, useCodingView } from '../view';
-import { PATHS, plural, proofPath, serverName } from '../words';
+import { hasNoName, PATHS, plural, serverName } from '../words';
 import { BuiltInTools } from './BuiltInTools';
 import { FailingCommands } from './FailingCommands';
+import { Failures } from './Failures';
 import { ServerCharts } from './ServerCharts';
 import { ServerPeek } from './ServerPeek';
 import {
+  agentsText,
   faultsIn,
+  isInSetup,
   markOf,
   namesOf,
   ORIGINS,
@@ -41,6 +42,8 @@ const NAME =
   'font-mono text-[12.5px] underline decoration-fg-3 underline-offset-[4px] hover:decoration-fg max-md:-my-1 max-md:inline-block max-md:py-1';
 /** So many of a group are in view before the person asks for more. */
 const FIRST = 5;
+
+const LIST = 'm-0 list-none divide-y divide-line p-0';
 
 const idOf = (name: string) => `server-${name}`;
 const toOf = (name: string) => `${PATHS.tools}?server=${encodeURIComponent(name)}`;
@@ -90,8 +93,14 @@ export function ToolsPage() {
     cleanUp.data?.items ?? []
   );
   const isKnown = claimsQuery.data && cleanUp.data && !reading;
-  const failing = servers.filter(({ claim }) => claim);
-  const idle = servers.filter(({ claim, isIdle }) => isIdle && !claim);
+  const failing = servers.filter(({ claims }) => claims.length > 0);
+  const others = servers.filter(({ claims, idleFor }) => claims.length === 0 && idleFor.length > 0);
+  const idle = others.filter(({ isIdle }) => isIdle);
+  /** One agent uses them, and another one only loads them. */
+  const half = others.filter(({ isIdle }) => !isIdle);
+  const temporary = servers.filter(({ row }) => row.only_temporary);
+  const nameless = servers.filter(({ row }) => !row.only_temporary && hasNoName(row.name));
+  const named = servers.filter(({ row }) => !row.only_temporary && !hasNoName(row.name));
   const picked = servers.find(({ row }) => row.name === wanted);
   const peek = picked ? (
     <ServerPeek key={picked.row.name} isBeside={isWide} server={picked} />
@@ -141,7 +150,7 @@ export function ToolsPage() {
                 </>
               }
             >
-              {faultsIn(failing.length, idle.length) ??
+              {faultsIn(failing.length, others.length) ??
                 (isKnown
                   ? 'No fault found in your MCP servers so far'
                   : plural(servers.length, 'MCP server'))}
@@ -172,26 +181,17 @@ export function ToolsPage() {
               {`${serverName(wanted)} is in no session that you are looking at.`}
             </p>
           ) : null}
-          {failing.length + idle.length > 0 ? (
+          {failing.length + others.length > 0 ? (
             <Block title="What you can do">
               {failing.map((server) => (
                 <Item
                   key={server.row.name}
                   mark="repair"
                   title={<ServerLink server={server} isPicked={server === picked} />}
-                  why={
-                    <>
-                      <Sentence>{server.claim?.says ?? ''}</Sentence>{' '}
-                      {server.claim?.proof[0] ? (
-                        <Link to={proofPath(server.claim.proof[0])} className={TEXT_LINK}>
-                          Show the proof
-                        </Link>
-                      ) : null}
-                    </>
-                  }
+                  why={<Failures server={server} />}
                   action={
                     <CopyForAgent
-                      label="Copy repair prompt"
+                      label={isInSetup(server) ? 'Copy repair prompt' : 'Copy prompt'}
                       text={repairPrompt(server)}
                       what={serverName(server.row.name)}
                     />
@@ -210,6 +210,19 @@ export function ToolsPage() {
                   }
                 />
               ) : null}
+              {half.map((server) => (
+                <Item
+                  key={server.row.name}
+                  mark="decide"
+                  title={<ServerLink server={server} isPicked={server === picked} />}
+                  why={`No ${agentsText(server.idleFor)} session used it, but another agent did.`}
+                  action={
+                    <Link to={PATHS.switchOff} className={SECOND_ACTION}>
+                      Choose which to switch off
+                    </Link>
+                  }
+                />
+              ))}
             </Block>
           ) : null}
           {ORIGINS.map(({ has, note, title }) => (
@@ -217,11 +230,27 @@ export function ToolsPage() {
               key={title}
               title={title}
               note={note}
-              servers={servers.filter((server) => has(server.row.origin))}
+              servers={named.filter((server) => has(server.row.origin))}
             >
               {row}
             </Group>
           ))}
+          {nameless.length > 0 ? (
+            <Fold
+              title={`${plural(nameless.length, 'connector')} without a name`}
+              note="The sessions have only an id of them"
+            >
+              <ul className={LIST}>{nameless.map(row)}</ul>
+            </Fold>
+          ) : null}
+          {temporary.length > 0 ? (
+            <Fold
+              title={`${plural(temporary.length, 'server')} of temporary folders`}
+              note="No session of a real project had them"
+            >
+              <ul className={LIST}>{temporary.map(row)}</ul>
+            </Fold>
+          ) : null}
           <OtherTools />
           {advanced ? <ServerCharts failing={failing.length} toOf={toOf} /> : null}
         </div>

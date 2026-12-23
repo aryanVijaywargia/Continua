@@ -638,3 +638,27 @@ func TestHabits_OneForEachRuleOfAHook(t *testing.T) {
 	user := found[""]
 	assert.Equal(t, []any{"cat notes.txt", 3, false}, []any{user.Name, user.Times, user.ByHook})
 }
+
+// A server that failed and is not there any more is nothing to repair.
+func TestHabits_AFailingServerThatIsGone(t *testing.T) {
+	for name, tt := range map[string]struct {
+		without int
+		want    Truth
+	}{
+		"two sessions without it":   {2, StillTrue},
+		"three sessions without it": {3, NoLonger},
+	} {
+		db := openTestDB(t)
+		storeAll(t, db, daily(10, 5, func(_ int, h *history) {
+			h.lists(agentlog.MCPServer, "tracker")
+			h.answer(1).call("mcp__tracker__get_issue", agentlog.Failed)
+		})...)
+		assert.Equal(t, StillTrue, theHabit(t, db, HabitFailingExtension).StillTrue, name)
+		for i := range tt.without {
+			h := day(3-i, "x").answer(1)
+			h.lists(agentlog.Skill, "forms")
+			store(t, db, mainFile(fmt.Sprint("newer", i)), &h.Batch)
+		}
+		assert.Equal(t, tt.want, theHabit(t, db, HabitFailingExtension).StillTrue, name)
+	}
+}

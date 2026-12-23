@@ -111,6 +111,8 @@ type Habit struct {
 	// too few of the sessions.
 	rare     bool
 	measured *measured
+	// lastThere is when a session of the project used or listed a failing extension the last time.
+	lastThere time.Time
 }
 
 // keep reports whether it is a habit, or was one until the user changed something.
@@ -494,7 +496,7 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 	if err != nil {
 		return nil, err
 	}
-	unused := map[extensionOf][]*run{}
+	unused, wasListed := map[extensionOf][]*run{}, map[*Habit]bool{}
 	listing := map[agentlog.Agent]map[*Session][]agentlog.ExtensionKind{} // The kinds that a session lists.
 	for _, row := range listed {
 		s := byRow[row.Session]
@@ -508,8 +510,20 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 		if !slices.Contains(listing[s.Agent][s], key.kind) {
 			listing[s.Agent][s] = append(listing[s.Agent][s], key.kind)
 		}
+		for i := range failing {
+			if h := &failing[i]; h.Agent == key.agent && h.Extension == key.kind && h.Name == key.name && h.Repository.ID == s.Repository.ID {
+				wasListed[h] = true
+				h.lastThere = later(h.lastThere, s.StartedAt)
+			}
+		}
 		if !used[key] {
 			unused[key] = append(unused[key], &run{session: s, at: s.StartedAt, ref: StepRef{SessionID: s.ID}})
+		}
+	}
+	for i := range failing {
+		// Without it in the last sessions nothing can fail, and nobody can repair it.
+		if h := &failing[i]; wasListed[h] && !isStillListed(listing[h.Agent], h, h.lastThere) {
+			h.StillTrue = NoLonger
 		}
 	}
 	habits := failing
@@ -527,7 +541,7 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 		}
 		// Without the project, because the next session with it can be in another one.
 		h.setAnswer(said, "setup", string(key.kind), key.name)
-		if h.Decision.State != DecisionApplied && !isStillListed(listing[key.agent], &h) {
+		if h.Decision.State != DecisionApplied && !isStillListed(listing[key.agent], &h, h.LastSeen) {
 			continue
 		}
 		h.OfSessions, h.StillTrue = h.Sessions, lately(byAgent[key.agent], cases)
@@ -538,8 +552,8 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 
 // isStillListed reports whether one of the last sessions that could list it still had it. Those of a
 // project that never had it say nothing. A session that lists only skills has no server: when the last
-// server is gone, no session lists one.
-func isStillListed(listing map[*Session][]agentlog.ExtensionKind, h *Habit) bool {
+// server is gone, no session lists one. last is when a session of these had it the last time.
+func isStillListed(listing map[*Session][]agentlog.ExtensionKind, h *Habit, last time.Time) bool {
 	where := map[string]bool{}
 	for _, r := range h.cases {
 		where[r.session.Repository.ID] = true
@@ -547,7 +561,7 @@ func isStillListed(listing map[*Session][]agentlog.ExtensionKind, h *Habit) bool
 	newer := 0
 	for s, kinds := range listing {
 		could := h.Extension == agentlog.MCPServer || slices.Contains(kinds, h.Extension)
-		newer += int(flag(could && where[s.Repository.ID] && s.StartedAt.After(h.LastSeen)))
+		newer += int(flag(could && where[s.Repository.ID] && s.StartedAt.After(last)))
 	}
 	return newer < quietUses
 }
@@ -646,6 +660,9 @@ func (db *DB) extensionUses(
 		}
 		h.StillTrue = truth(sessionsIn(sessions, at.agent, at.repository), runs, calls[at])
 		h.measured = h.Decision.measure(runs, sessionsOf(calls[at]))
+		for _, r := range calls[at] {
+			h.lastThere = later(h.lastThere, r.at)
+		}
 		failing = append(failing, h)
 	}
 	return used, failing, nil

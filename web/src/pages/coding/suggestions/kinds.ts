@@ -77,8 +77,8 @@ export const KINDS: Record<ClaimKind, Words> = {
   },
   unused_extension: {
     mark: 'decide',
-    title: 'Some skills or MCP servers are never used',
-    why: 'They are loaded in each session all the same.',
+    title: 'You could switch off some skills or MCP servers',
+    why: 'An agent loads them in each session and never used them.',
   },
   not_seen_again: {
     mark: 'good',

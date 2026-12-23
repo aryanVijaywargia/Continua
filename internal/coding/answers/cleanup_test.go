@@ -125,8 +125,8 @@ func TestCleanUp(t *testing.T) {
 	)
 	first := look()
 	assert.ElementsMatch(t, []string{
-		"unused mcp_server : The MCP server `calendar` was there in 30 sessions in all your projects over 46 days, and no session used it. | " + inUser,
-		"unused skill harbor: The skill `pdf-forms` was there in 24 sessions over 46 days, and no session used it. | Continua switches it off in .claude/settings.local.json. The files of the skill stay, and new sessions start without it.",
+		"unused mcp_server : The MCP server `calendar` was there in 30 sessions in all your projects over 46 days, and no Claude Code session used it. | " + inUser,
+		"unused skill harbor: The skill `pdf-forms` was there in 24 sessions over 46 days, and no Claude Code session used it. | Continua switches it off in .claude/settings.local.json. The files of the skill stay, and new sessions start without it.",
 		"double mcp_server : The MCP server `notes-2` is the same server as `notes`: both start the same program or have the same address. | " + inUser,
 		"missing mcp_server : The MCP server `db` cannot start: its program `/gone/db` is not there any more. | " + inUser,
 		"double rule harbor: The rule “Run the linter before each commit, please, always!” is in line 5 of CLAUDE.md and also in line 3 of CLAUDE.md, so the agent reads it two times. | " + inRules,
@@ -257,9 +257,9 @@ func TestCleanUp_OneProject(t *testing.T) {
 	c, err := CleanUp(ctx, db, scope)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"unused mcp_server : The MCP server `calendar` was there in 30 sessions in all your projects over 46 days, and no session used it. | " +
+		"unused mcp_server : The MCP server `calendar` was there in 30 sessions in all your projects over 46 days, and no Claude Code session used it. | " +
 			"Type /mcp in Claude Code to switch it off in one project. Continua does not switch it off everywhere, because it may not read the sessions of your other projects.",
-		"unused skill harbor: The skill `pdf-forms` was there in 24 sessions over 46 days, and no session used it. | Continua switches it off in .claude/settings.local.json. " +
+		"unused skill harbor: The skill `pdf-forms` was there in 24 sessions over 46 days, and no Claude Code session used it. | Continua switches it off in .claude/settings.local.json. " +
 			"The files of the skill stay, and new sessions start without it. It stays on in your other projects, because Continua does not know if they use it.",
 	}, shownItems(c.Items)[2:])
 	results, err := ChangeSetup(ctx, db, scope, SwitchOff, []string{c.Items[3].ID})
