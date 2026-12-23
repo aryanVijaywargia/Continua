@@ -252,3 +252,40 @@ func TestTools_HiddenByAnOlderVersion(t *testing.T) {
 	require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error { return db.writeQ.WithTx(tx).HideCommands(ctx) }))
 	assert.Empty(t, quarterRows(t, db, "command_uses"))
 }
+
+// Most of what the history says about a command can be missing, and SQL then answers neither yes nor no.
+// Each command has a quarter of an hour of its own, because a sum leaves out what is missing.
+func TestTools_CommandsWithMissingValues(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	store(t, db, mainFile("a"), &newHistory("/home/dev/shop", start).prompt("a").answer(1).sh("git", "", agentlog.Failed).Batch)
+	require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`
+			CREATE TEMP TABLE every AS
+			WITH programs (program) AS (VALUES (NULL), ('git'), ('grep'), ('ls')),
+				subcommands (subcommand) AS (VALUES (NULL), ('diff'), ('push')),
+				marks (mark) AS (VALUES (NULL), ('ok'), ('error'), ('denied'), ('interrupted')),
+				classes (error_class) AS (VALUES (NULL), ('no_match'), ('permission'), ('timeout')),
+				exits (exit_code) AS (VALUES (NULL), (0), (1), (2)),
+				checks (check_tool, check_verdict) AS (VALUES (NULL, NULL), ('go test', 'failed'), ('go test', 'unknown'), ('make', 'failed'), ('make', 'passed'))
+			SELECT row_number() OVER () + 1000 AS n, * FROM programs, subcommands, marks, classes, exits, checks;
+			INSERT INTO steps (source, seq, request, source_id, kind, name, message, started_at, ended_at, mark, is_command,
+					input_tokens, cache_write_tokens, cache_read_tokens, output_tokens)
+				SELECT steps.source, n, 1, 'call-' || n, 'TOOL', 'Bash', steps.message, steps.started_at + n * 900000000,
+					iif(n % 2, NULL, steps.started_at + n * 900000000 + 1000), every.mark, 1, 0, 0, 0, 0
+				FROM every, steps WHERE steps.is_command = 1;
+			INSERT INTO commands (source, seq, program, subcommand, reads_only, exit_code, error_class, check_tool, check_verdict, feeds_pipe, check_version)
+				SELECT commands.source, n, every.program, every.subcommand, 0, every.exit_code, every.error_class, every.check_tool, every.check_verdict, 0, 1
+				FROM every, commands;`)
+		if err != nil {
+			return err
+		}
+		return (&Update{ctx: ctx, q: db.writeQ.WithTx(tx)}).setActivity(1)
+	}))
+	assert.Greater(t, len(quarterRows(t, db, "command_uses")), 1000)
+	assertActivity(t, db)
+
+	// A git command without a subcommand, whose exit code is 1, failed.
+	var failed int
+	require.NoError(t, db.file.ReadDB().QueryRow(`SELECT count(*) FROM command_uses WHERE name = 'git' AND failed = 1`).Scan(&failed))
+	assert.Positive(t, failed)
+}
