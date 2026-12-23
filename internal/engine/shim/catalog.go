@@ -24,7 +24,7 @@ type catalog struct {
 	pages  []json.RawMessage
 	cursor string
 	// changes is how often the server can have changed its tools, and pagesOf the changes before
-	// the first of the pages.
+	// the oldest of the pages.
 	changes, pagesOf int
 	// reads has the tools with a readOnlyHint in result. It is nil after a change, until the agent
 	// lists the tools again.
@@ -123,6 +123,7 @@ func (c *catalog) answered(m *message) bool {
 	case cursor != c.cursor:
 		return false // a page of an older listing
 	}
+	c.pagesOf = min(c.pagesOf, request.changes) // two listings can have the same cursor
 	c.pages, c.cursor = append(c.pages, tools...), next
 	if next != "" {
 		return false

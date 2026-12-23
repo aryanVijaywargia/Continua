@@ -58,6 +58,10 @@ func TestEffectHint(t *testing.T) {
 			list(1, ""), answer(1, `{"tools":[`+readTool+`],"nextCursor":"2"}`), changed,
 			list(2, `,"params":{"cursor":"2"}`), answer(2, toolList("")),
 		}, false},
+		{"a page from before a change, in a list from after it", []string{
+			list(1, ""), answer(1, `{"tools":[],"nextCursor":"2"}`), list(2, `,"params":{"cursor":"2"}`), changed,
+			list(3, ""), answer(3, `{"tools":[],"nextCursor":"2"}`), answer(2, toolList(readTool)),
+		}, false},
 		{"a new list after a change", []string{
 			list(1, ""), answer(1, toolList(readTool)), changed, list(2, ""), answer(2, toolList(readTool)),
 		}, true},
