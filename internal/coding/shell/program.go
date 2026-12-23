@@ -171,25 +171,25 @@ func isAssignment(word string) bool {
 	return found && name != "" && !strings.ContainsAny(name, "/-. ")
 }
 
-// shellScript returns the script of `bash -c`, and whether its options have pipefail.
-func shellScript(program string, args []string) (script string, pipefail, ok bool) {
+// shellScript returns the script of `bash -c`, and what its options set.
+func shellScript(program string, args []string) (script string, set options, ok bool) {
 	if !slices.Contains(shells, program) {
-		return "", false, false
+		return "", options{}, false
 	}
 	for i := 0; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
 		if strings.HasPrefix(args[i], "--") {
 			continue
 		}
+		set.apply(args[i:min(i+2, len(args))])
 		if strings.HasSuffix(args[i], "o") && i+1 < len(args) {
 			i++
-			pipefail = pipefail || args[i] == "pipefail"
 			continue
 		}
 		if strings.Contains(args[i], "c") && i+1 < len(args) {
-			return args[i+1], pipefail, true
+			return args[i+1], set, true
 		}
 	}
-	return "", false, false
+	return "", options{}, false
 }
 
 // pythonModule turns `python -m pytest` into `pytest`.

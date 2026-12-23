@@ -651,6 +651,9 @@ func (r *reader) result(rec *record, part *block, at time.Time) {
 	s.End = at
 	if s.Mark != agentlog.HookBlocked { // A hook says so before the result.
 		s.Mark = markOf(rec, part.IsError, details.Interrupted, output)
+		if s.Command && s.Mark == agentlog.Failed && strings.HasPrefix(output, "<tool_use_error>") {
+			s.Mark = agentlog.NoResult // The error is about the call: the shell never got the command.
+		}
 	}
 	if details.AgentID != "" {
 		s.StartedSubagent = details.AgentID
@@ -676,13 +679,10 @@ func (r *reader) ran(s *build.Step, output *string) {
 	r.Ran(s, result)
 }
 
-// cancelled is the result of a call that did not run, because one that the agent made at the same time failed.
-var cancelled = regexp.MustCompile(`^(<tool_use_error>)?(Cancelled: parallel tool call|Sibling tool call errored)`)
-
 // markOf says what the log says about a call with a result.
 func markOf(rec *record, isError, interrupted bool, output string) agentlog.Mark {
 	switch {
-	case rec.ToolDenialKind == "interrupted", strings.HasPrefix(output, interruption), isError && cancelled.MatchString(output):
+	case rec.ToolDenialKind == "interrupted", strings.HasPrefix(output, interruption):
 		return agentlog.Interrupted
 	// The agent gives such a call the same kind as one that a rule of the user refused.
 	case isError && strings.HasPrefix(output, "PreToolUse:") && strings.Contains(output, "hook error"):

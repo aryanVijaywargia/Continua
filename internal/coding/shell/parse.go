@@ -93,7 +93,7 @@ type Line struct {
 func Parse(line string) *Line {
 	p := parser{printer: syntax.NewPrinter(), variables: map[string]variable{}, inners: new(int)}
 	if len(line) <= maxLine {
-		p.script(line, place{decides: true}, false)
+		p.script(line, place{decides: true}, options{})
 	}
 	return &Line{Commands: p.commands, inner: p.inner, silent: p.silent, text: line}
 }
@@ -166,12 +166,13 @@ type options struct {
 	pipefail, errexit bool
 }
 
-func (p *parser) script(text string, at place, pipefail bool) {
+func (p *parser) script(text string, at place, set options) {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
 	if err != nil {
 		return
 	}
-	p.statements(file.Stmts, at, &options{pipefail: pipefail})
+	p.forgetHidden(file)
+	p.statements(file.Stmts, at, &set)
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch node := node.(type) {
 		case *syntax.CmdSubst:
@@ -203,7 +204,7 @@ func (p *parser) started(program string, args []string) {
 	defer func() { p.depth-- }()
 	switch program {
 	case "eval":
-		p.inside(func(p *parser) { p.script(strings.Join(args, " "), place{}, false) })
+		p.inside(func(p *parser) { p.script(strings.Join(args, " "), place{}, options{}) })
 	case "xargs":
 		end := optionsEnd(args, []string{"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"})
 		p.runOpen(args[end:], replacedBy(args[:end]))
@@ -516,22 +517,57 @@ func (p *parser) filledIn(words []string, args []*syntax.Word) []string {
 		return words
 	}
 	// unwrap only removes words at the start.
-	switch part := args[len(args)-len(words)].Parts[0].(type) {
+	parts := args[len(args)-len(words)].Parts
+	if len(parts) != 1 {
+		return words
+	}
+	switch part := parts[0].(type) {
 	case *syntax.ParamExp:
 		return append(strings.Fields(value), words[1:]...)
 	case *syntax.DblQuoted: // The shell does not split it, so a value with spaces is a path or no program.
-		if _, ok := part.Parts[0].(*syntax.ParamExp); ok && (value[0] == '/' || !strings.ContainsAny(value, " \t\n")) {
+		if len(part.Parts) == 1 && isExpansion(part.Parts[0]) && (value[0] == '/' || !strings.ContainsAny(value, " \t\n")) {
 			return append([]string{value}, words[1:]...)
 		}
 	}
 	return words
 }
 
+func isExpansion(part syntax.WordPart) bool {
+	_, ok := part.(*syntax.ParamExp)
+	return ok
+}
+
 // forget is for a variable that gets a value which the line does not say.
 func (p *parser) forget(names ...string) {
 	for _, name := range names {
+		name = strings.TrimPrefix(name, "-v") // As in `printf -vX`.
 		p.variables[name] = variable{result: p.variables[name].result}
 	}
+}
+
+// forgetHidden is for the variables that get a value where only a running shell sees when: in a
+// function, in a calculation, and with `${X:=value}`.
+func (p *parser) forgetHidden(script *syntax.File) {
+	syntax.Walk(script, func(node syntax.Node) bool {
+		switch node := node.(type) {
+		case *syntax.FuncDecl:
+			syntax.Walk(node.Body, func(node syntax.Node) bool {
+				if set, ok := node.(*syntax.Assign); ok && set.Name != nil {
+					p.forget(set.Name.Value)
+				}
+				return true
+			})
+		case *syntax.BinaryArithm:
+			if word, ok := node.X.(*syntax.Word); ok && strings.HasSuffix(node.Op.String(), "=") {
+				p.forget(word.Lit())
+			}
+		case *syntax.ParamExp:
+			if node.Param != nil && node.Exp != nil && (node.Exp.Op == syntax.AssignUnset || node.Exp.Op == syntax.AssignUnsetOrNull) {
+				p.forget(node.Param.Value)
+			}
+		}
+		return true
+	})
 }
 
 // sets has the programs of the shell that give their arguments another value.
@@ -592,9 +628,9 @@ func (p *parser) run(words []string, at place, set *options) {
 	case program == "eval" || program == "source" || program == ".":
 		p.forget(slices.Collect(maps.Keys(p.variables))...)
 	}
-	if script, pipefail, ok := shellScript(program, words[1:]); ok && p.depth < maxDepth {
+	if script, inner, ok := shellScript(program, words[1:]); ok && p.depth < maxDepth {
 		p.depth++
-		p.nested(script, pipefail, at)
+		p.nested(script, inner, at)
 		p.depth--
 		return
 	}
@@ -617,18 +653,20 @@ func (p *parser) run(words []string, at place, set *options) {
 		inline:      inlineScript(program, args, at.input),
 	})
 	if at.input != "" && slices.Contains(shells, program) && subcommandOf(program, args) == "" {
-		p.inside(func(p *parser) { p.script(at.input, place{}, false) })
+		p.inside(func(p *parser) { p.script(at.input, place{}, options{}) })
 	}
 	p.started(program, args)
 }
 
 // nested reads the script of `bash -c`, whose commands stand where the shell stood.
-func (p *parser) nested(script string, pipefail bool, at place) {
-	// The other shell does not have the variables of this one, unless they are exported.
+func (p *parser) nested(script string, set options, at place) {
+	// The other shell does not have the variables of this one, unless they are exported. An exit code can
+	// be in its script, because this one fills it in.
 	variables, first := p.variables, len(p.commands)
-	p.variables = map[string]variable{}
+	p.variables = maps.Clone(variables)
+	p.forget(slices.Collect(maps.Keys(variables))...)
 	defer func() { p.variables = variables }()
-	p.script(script, place{decides: at.decides, after: at.after, repeats: at.repeats}, pipefail)
+	p.script(script, place{decides: at.decides, after: at.after, repeats: at.repeats}, set)
 	for i := first; i < len(p.commands); i++ {
 		command := &p.commands[i]
 		command.background = command.background || at.background

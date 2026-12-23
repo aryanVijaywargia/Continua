@@ -74,12 +74,14 @@ const exitPipe = 141
 var (
 	// harmless commands do not fail in a line that the shell understands, or say so with their name.
 	harmless = []string{
-		":", ".", "cd", "echo", "export", "popd", "printf", "pushd", "pwd", "set", "shopt", "sleep", "source", "true", "umask", "unset",
+		":", ".", "cd", "echo", "popd", "printf", "pushd", "pwd", "set", "shopt", "sleep", "source", "true", "umask", "unset",
 	}
 	// activates is the script of a Python environment. Any other script can fail without a word.
 	activates = regexp.MustCompile(`(^|/)activate$`)
-	// notSet ends a line with `set -u`.
-	notSet = regexp.MustCompile(`: (unbound variable|parameter not set)$`)
+	// shellFails is an error of the shell itself, about a variable.
+	shellFails = regexp.MustCompile(`(^|[\s:])(declare|export|local|readonly|typeset):|: (readonly variable|unbound variable|parameter (null or )?not set)$`)
+	// zshStops is an error at which zsh leaves the whole line.
+	zshStops = regexp.MustCompile(`^(\S*/)?(zsh|\(eval\))(:\d+)?: (no matches found: .*|\S* not found)$`)
 	// startsAnother finds a program that only starts the one of the line, and that the shell does not find.
 	startsAnother = func() *regexp.Regexp {
 		names := strings.Join(slices.Sorted(maps.Keys(wrappers)), "|") + "|" + strings.Join(slices.Sorted(maps.Keys(runners)), "|")
@@ -97,7 +99,8 @@ func (l *Line) MainFailed(result Result) bool {
 	class, says := result.class(), outputEnds(result.Output)
 	if slices.ContainsFunc(says, func(line string) bool {
 		line = strings.TrimSpace(line)
-		return notSet.MatchString(line) || class == NotFound && startsAnother.MatchString(line) && !strings.Contains(line, main.Program)
+		missing := startsAnother.FindStringSubmatch(line)
+		return shellFails.MatchString(line) || len(l.Commands) > 1 && zshStops.MatchString(line) || len(missing) > 4 && missing[2]+missing[4] != main.Program
 	}) {
 		return false
 	}

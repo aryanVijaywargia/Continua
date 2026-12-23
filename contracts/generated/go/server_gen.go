@@ -2687,7 +2687,8 @@ type CodingMachine struct {
 // CodingMark What the log says about a tool call. `ok` means only that the result has no error mark;
 // `CodingCheck` says what the output shows. `denied`: the user or a permission rule
 // refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
-// it. `no_result`: the log ends without a result, or does not say how the call ended.
+// it. `no_result`: the log ends without a result, or does not say how the call ended, or the
+// agent did not start it.
 type CodingMark string
 
 // CodingMatch One prompt, answer, input or output that contains the text of a search, with the first place in it

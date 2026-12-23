@@ -144,7 +144,7 @@ const (
 )
 
 // Mark is what the log says about a tool call, as in the contract. A call with NoResult and an
-// End has ended, and the log does not say how.
+// End has ended, and the log does not say how, or it never started.
 type Mark string
 
 // The marks of a tool call.
