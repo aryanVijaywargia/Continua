@@ -110,6 +110,8 @@ test('goes on with a running answer after a reload, and stops one', async ({ pag
   await expect(chat.getByRole('button', { name: 'Stop' })).toBeVisible();
   await expect(chat.getByText(/The last trace that matches is/)).toBeVisible();
   await expect(chat.getByText('I will search the traces.')).toHaveCount(1);
+  // The text of an answer comes before its end, and until then the page sends no question.
+  await expect(chat.getByRole('button', { name: 'Stop' })).toBeHidden();
 
   await ask(page, 'Think forever');
   await chat.getByRole('button', { name: 'Stop' }).click();

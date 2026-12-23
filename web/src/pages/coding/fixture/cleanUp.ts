@@ -74,6 +74,7 @@ const PLANNED: readonly Planned[] = [
   },
   {
     id: 'setup-claude_ai_Whiteboard',
+    claim: 'unused-claude_code-mcp_server-claude_ai_Whiteboard',
     kind: 'mcp_server',
     reason: 'unused',
     agent: 'claude_code',

@@ -670,3 +670,20 @@ func TestHabits_AFailingServerThatIsGone(t *testing.T) {
 		assert.Equal(t, tt.want, theHabit(t, db, HabitFailingExtension).StillTrue, name)
 	}
 }
+
+// What fails only in a temporary folder is nothing to repair in the project that it is joined with.
+func TestHabits_AFailingServerOfAJoinedTemporaryFolder(t *testing.T) {
+	for _, isAlsoInShop := range []bool{false, true} {
+		db := openTestDB(t)
+		storeAll(t, db, daily(10, 5, func(i int, h *history) {
+			if i > 0 || !isAlsoInShop {
+				h.Folder = "/tmp/try"
+			}
+			h.lists(agentlog.MCPServer, "tracker").answer(1).call("mcp__tracker__get_issue", agentlog.Failed)
+		})...)
+		store(t, db, mainFile("shop"), &day(1, "x").Batch)
+		require.NoError(t, db.AnswerSame(context.Background(), repositoryID("/tmp/try"), repositoryID("/home/dev/shop"), true))
+		h := theHabit(t, db, HabitFailingExtension)
+		assert.Equal(t, []any{"shop", !isAlsoInShop}, []any{h.Repository.Name, h.Repository.Temporary})
+	}
+}

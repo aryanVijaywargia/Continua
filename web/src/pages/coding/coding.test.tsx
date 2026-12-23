@@ -528,6 +528,7 @@ describe('Home', () => {
       .spyOn(api, 'listClaims')
       .mockResolvedValueOnce({ claims: [], total: 0, outdated: true })
       .mockResolvedValue(list);
+    api.getCleanUp = async () => ({ items: [], done: [], reading: false });
     keepView({ advanced: false, period: 'all' });
     open('/agents', api);
     expect(await screen.findByText(/Nothing to change right now/)).toBeInTheDocument();
@@ -746,6 +747,47 @@ describe('Home', () => {
     ).toBeVisible();
     await user.click(within(next).getByRole('link', { name: /^All 5/ }));
     expect(router.state.location.pathname).toBe(PATHS.suggestions);
+  });
+
+  it('says how much could be switched off, with the numbers of Tools and MCP', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    const { client } = open('/agents', api);
+    const link = await screen.findByRole('link', { name: /^You could switch off/ });
+    expect(link).toHaveTextContent(
+      /^You could switch off 2 skills, 2 MCP servers, and 1 pluginNo Claude Code session used them$/
+    );
+    expect(link).toHaveAttribute('href', PATHS.switchOff);
+    const calendar = (await api.getCleanUp({})).items.find(({ name }) => name === 'calendar')!;
+    // The same server for two agents is one server.
+    const items = [calendar, { ...calendar, id: 'other', agent: 'codex' as const }];
+    api.getCleanUp = async () => ({ items, done: [], reading: false });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText('You could switch off 1 MCP server')).toBeInTheDocument();
+    expect(screen.getByText('No Claude Code or Codex session used it')).toBeInTheDocument();
+    // Claude Code can use the one that Codex never used.
+    items[1].name = 'tracker';
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText('You could switch off 2 MCP servers')).toBeInTheDocument();
+    expect(screen.queryByText(/^No Claude Code or Codex/)).not.toBeInTheDocument();
+    items.splice(0, 2, { ...calendar, reason: 'missing' });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText('You could switch off 1 thing')).toBeInTheDocument();
+  });
+
+  it('shows the suggestions without what could be switched off when that does not load', async () => {
+    const api = createSampleApi();
+    api.getCleanUp = async () => Promise.reject(new Error('Broken'));
+    const { client } = open('/agents', api);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
+    expect(screen.queryByText(/^You could switch off/)).not.toBeInTheDocument();
+    api.listClaims = async () => ({ claims: [], total: 0, outdated: false });
+    api.getCleanUp = async () => ({ items: [], done: [], reading: true });
+    await act(() => client.invalidateQueries());
+    expect(
+      await screen.findByText(/^Continua is still reading your sessions\. What/)
+    ).toBeVisible();
+    expect(screen.queryByText(/Nothing to change right now/)).not.toBeInTheDocument();
   });
 
   it('says so when the numbers do not come', async () => {
@@ -3320,6 +3362,35 @@ describe('the other pages', () => {
     expect(server).toHaveTextContent('It is in the setup of a project.');
   });
 
+  it('names the agent that never used a server beside the sessions of the others', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    const { items } = await api.getCleanUp({});
+    const calendar = items.find(({ name }) => name === 'calendar')!;
+    const idle = { ...calendar, id: 'idle', name: 'tracker', agent: 'codex' as const };
+    api.getCleanUp = async () => ({ items: [idle], done: [], reading: false });
+    open(PATHS.tools, api);
+    const own = within(await screen.findByRole('region', { name: /^Added by you/ }));
+    expect(await own.findByText('No Codex session used it.')).toBeInTheDocument();
+    expect(own.getByText('No Codex session used it.').closest('li')).toHaveTextContent(
+      /tracker.*Used in \d+ of \d+ sessions/
+    );
+  });
+
+  it('shows the last sessions with a server also when all are from before the chosen period', async () => {
+    keepView({ advanced: false, period: '7d' });
+    const api = createSampleApi();
+    const { listSessions } = api;
+    api.listSessions = async (query, signal) => {
+      const page = await listSessions.call(api, query, signal);
+      return query.from ? { ...page, sessions: [], total: 0 } : page;
+    };
+    open(`${PATHS.tools}?server=tracker`, api);
+    const last = await screen.findByRole('region', { name: 'Last sessions with it' });
+    expect((await within(last).findAllByRole('listitem')).length).toBeGreaterThan(0);
+    expect(within(last).queryByRole('link', { name: /^All / })).not.toBeInTheDocument();
+  });
+
   it('has servers without a name, and those of temporary folders, on one line each', async () => {
     keepView({ advanced: false });
     const api = createSampleApi();
@@ -3354,8 +3425,8 @@ describe('the other pages', () => {
     const api = createSampleApi();
     const { getCleanUp } = api;
     const { client } = open(PATHS.tools, api);
-    expect(await screen.findByText('You could switch off 1 server')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Switch it off ?: calendar/ })).toBeInTheDocument();
+    expect(await screen.findByText('You could switch off 2 servers')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Choose which to switch off' })).toBeInTheDocument();
     api.getCleanUp = async (query) => ({
       ...(await getCleanUp.call(api, query)),
       items: [],
@@ -3371,6 +3442,7 @@ describe('the other pages', () => {
     const api = createSampleApi();
     const { items } = await api.getCleanUp({});
     const calendar = items.find(({ name }) => name === 'calendar')!;
+    const whiteboard = items.find(({ name }) => name === 'claude_ai_Whiteboard')!;
     const { listExtensions } = api;
     api.listExtensions = async (query) => {
       const list = await listExtensions.call(api, query);
@@ -3379,6 +3451,7 @@ describe('the other pages', () => {
       return { ...list, extensions: [...list.extensions, plugin] };
     };
     await api.changeSetup({ action: 'switch_off', ids: [calendar.id] });
+    await api.changeSetup({ action: 'keep', ids: [whiteboard.id] });
     const { getCleanUp } = api;
     const { client } = open(PATHS.tools, api);
     expect(await screen.findByText(/^No fault found/)).toBeInTheDocument();
@@ -3472,7 +3545,7 @@ describe('the other pages', () => {
       sessionPath('one')
     );
     expect(
-      screen.getByText(/^1 server fails often, and you could switch off 1/)
+      screen.getByText(/^1 server fails often, and you could switch off 2/)
     ).toBeInTheDocument();
     const todo = screen.getByRole('region', { name: 'What you can do' });
     expect(todo).toHaveTextContent('tracker');

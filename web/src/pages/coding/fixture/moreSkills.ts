@@ -99,6 +99,7 @@ export const SERVER_ORIGINS: Record<string, CodingExtension['origin']> = {
   browser: 'provider',
   calendar: 'user',
   claude_ai_Mail: 'provider',
+  claude_ai_Whiteboard: 'provider',
   docs: 'user',
   'plugin_studio_design-files': 'plugin',
   tracker: 'project',

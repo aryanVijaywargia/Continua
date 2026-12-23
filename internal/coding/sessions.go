@@ -139,7 +139,9 @@ type Session struct {
 
 	// folder is where it began, which can be a worktree of its Repository.
 	folder string
-	row    *codingsqlite.Session
+	// inTemporary is true when that folder is a temporary one. Its Repository can be another one.
+	inTemporary bool
+	row         *codingsqlite.Session
 	// own is the project that its folder is in. Repository is another one when the two are joined.
 	own Repository
 }
@@ -396,6 +398,7 @@ func (db *DB) readSessions(ctx context.Context) ([]Session, error) {
 			Requests: row.RequestCount, Steps: row.StepCount, Subagents: rows[i].Subagents,
 			SourceMissing: rows[i].MainMissing == nil || *rows[i].MainMissing == 1,
 			folder:        deref(rows[i].FolderPath),
+			inTemporary:   deref(rows[i].FolderTemporary) == 1,
 			row:           row,
 		}
 		if row.LongestCommandUs != nil {

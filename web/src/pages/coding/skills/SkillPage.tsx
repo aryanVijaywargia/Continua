@@ -19,7 +19,7 @@ import { NotHere } from '../NotHere';
 import { useCodingSkills } from '../queries';
 import { SessionsWith } from '../sessions/SessionsWith';
 import { CopyForAgent, Fold } from '../simple';
-import { useAllTime, useCodingView } from '../view';
+import { useAllTime } from '../view';
 import { AGENT_NAMES, modelName, PATHS, plural, proofPath } from '../words';
 import { MissedRequests } from './MissedRequests';
 import { OnEachModel } from './SkillModelsOf';
@@ -48,7 +48,6 @@ import { Spark } from './UseList';
 export function SkillPage({ isBeside = false, name }: { isBeside?: boolean; name: string }) {
   const list = useCodingSkills(useAllTime());
   const { everOf, isPending } = useEver();
-  const { period } = useCodingView();
   const { failed, isReady, of } = useSkillTests();
   const advice = list.data?.skills.find((skill) => skill.name === name);
   const ever = everOf({ kind: 'skill', name });
@@ -88,9 +87,7 @@ export function SkillPage({ isBeside = false, name }: { isBeside?: boolean; name
         <Fold title="How it is used" note={advice ? usedText(advice) : undefined}>
           {ever && ever.uses > 0 ? <UseOverTime ever={ever} /> : null}
           {advice ? <OnEachModel seen={advice.seen} /> : null}
-          {ever && ever.uses > 0 ? (
-            <SessionsWith extension={ever} isAllTime={period !== 'all'} />
-          ) : null}
+          {ever && ever.uses > 0 ? <SessionsWith extension={ever} /> : null}
           {advice && advice.seen.length > 0 ? <MissedRequests heading="h3" name={name} /> : null}
         </Fold>
       ) : null}
