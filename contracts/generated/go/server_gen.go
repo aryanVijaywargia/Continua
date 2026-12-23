@@ -472,11 +472,12 @@ const (
 
 // Defines values for CodingSetupRequestAction.
 const (
-	CodingSetupRequestActionAddAdvice       CodingSetupRequestAction = "add_advice"
-	CodingSetupRequestActionBringBack       CodingSetupRequestAction = "bring_back"
-	CodingSetupRequestActionKeep            CodingSetupRequestAction = "keep"
-	CodingSetupRequestActionSwitchOff       CodingSetupRequestAction = "switch_off"
-	CodingSetupRequestActionSwitchOffSkills CodingSetupRequestAction = "switch_off_skills"
+	CodingSetupRequestActionAddAdvice        CodingSetupRequestAction = "add_advice"
+	CodingSetupRequestActionBringBack        CodingSetupRequestAction = "bring_back"
+	CodingSetupRequestActionKeep             CodingSetupRequestAction = "keep"
+	CodingSetupRequestActionSwitchOff        CodingSetupRequestAction = "switch_off"
+	CodingSetupRequestActionSwitchOffServers CodingSetupRequestAction = "switch_off_servers"
+	CodingSetupRequestActionSwitchOffSkills  CodingSetupRequestAction = "switch_off_skills"
 )
 
 // Defines values for CodingSkillAdviceGroup.
@@ -2170,6 +2171,11 @@ type CodingClaim struct {
 	// - `unknown`: the last sessions do not say it.
 	StillTrue CodingClaimStillTrue `json:"still_true"`
 
+	// SwitchOff How `switch_off_servers` switches off the MCP server that a claim is about. Only in the list
+	// of claims, and absent when Continua can't do it, such as for a server of a plugin or of a
+	// claude.ai account, or when it is not sure which server it was.
+	SwitchOff *CodingServerOff `json:"switch_off,omitempty"`
+
 	// Times How often it was seen
 	Times int `json:"times"`
 
@@ -3388,6 +3394,17 @@ type CodingSameProject struct {
 	Same  bool   `json:"same"`
 }
 
+// CodingServerOff How `switch_off_servers` switches off the MCP server that a claim is about. Only in the list
+// of claims, and absent when Continua can't do it, such as for a server of a plugin or of a
+// claude.ai account, or when it is not sure which server it was.
+type CodingServerOff struct {
+	// AllProjects True when the server goes from all projects, and false when only from that of the claim
+	AllProjects bool `json:"all_projects"`
+
+	// Change What Continua changes, in one or two sentences
+	Change string `json:"change"`
+}
+
 // CodingSession One session. Its numbers and facts have the work of its subagents in them, unless a
 // field says otherwise, and leave out what the session inherited: the copies at its start
 // count in the session that owns them. So the sum over all sessions counts nothing twice.
@@ -3613,8 +3630,8 @@ type CodingSetupRequest struct {
 	Action CodingSetupRequestAction `json:"action"`
 
 	// Ids Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The
-	// names of skills for `switch_off_skills`, and the ids of claims or findings for
-	// `add_advice`.
+	// names of skills for `switch_off_skills`, the ids of claims with `switch_off` for
+	// `switch_off_servers`, and the ids of claims or findings for `add_advice`.
 	Ids []string `json:"ids"`
 }
 

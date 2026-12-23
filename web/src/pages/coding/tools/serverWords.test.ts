@@ -30,6 +30,7 @@ const claim = (project: string, more: Partial<CodingClaim> = {}): CodingClaim =>
   proof: [],
   next: '',
   extension: { kind: 'mcp_server', name: 'boards' },
+  can_add: false,
   ...more,
 });
 const unused = (agent: CodingSetupItem['agent']): CodingSetupItem => ({
@@ -98,5 +99,32 @@ describe('a server that is not used', () => {
     expect(faultsIn(0, 0)).toBeUndefined();
     expect(faultsIn(0, 1)).toBe('You could switch off 1 server');
     expect(faultsIn(2, 3)).toBe('2 servers fail often, and you could switch off 3');
+  });
+});
+
+describe('what switches a server off', () => {
+  const off = { change: 'It changes a file.', all_projects: false };
+
+  it('is there for the places where Continua can do it', () => {
+    const server = serverOf([claim('one', { switch_off: off }), claim('two')]);
+    expect(server.off).toEqual({
+      change: 'In one: It changes a file.',
+      where: 'one',
+      request: { action: 'switch_off_servers', ids: ['claim_one'] },
+    });
+    expect(serverOf([claim('two')]).off).toBeUndefined();
+  });
+
+  it('is there for one unused entry that Continua can change', () => {
+    const item = { ...unused('codex'), change: 'It changes a file.' };
+    expect(serverOf([], [item]).off).toMatchObject({ where: 'all projects of Codex' });
+    expect(serverOf([], [unused('codex')]).off).toBeUndefined();
+    expect(serverOf([], [item, { ...item, id: 'other' }]).off).toBeUndefined();
+  });
+
+  it('is not there for what an app or an account manages', () => {
+    const claims = [claim('one', { switch_off: off })];
+    const [server] = serversOf([row({ origin: 'provider' })], claims, []);
+    expect(server.off).toBeUndefined();
   });
 });

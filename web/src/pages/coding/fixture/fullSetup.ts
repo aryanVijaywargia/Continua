@@ -1,6 +1,7 @@
 /** Made-up skills and problems in the amounts of a setup that grew for a year. */
 
 import type { CodingClaim, CodingExtension, CodingSkillAdvice } from '../../../api/coding';
+import { FAILING_SERVER } from './cleanUp';
 import { CLAIM_PREFIX } from './overview';
 import type { BuiltSession } from './sessionBuilder';
 
@@ -144,7 +145,8 @@ export function fullClaims(sessions: readonly BuiltSession[]): CodingClaim[] {
       newest.set(session.repository.id, session);
     }
   }
-  return EVERYWHERE.flatMap((made, index) =>
+  const [first] = newest.values();
+  const problems = EVERYWHERE.flatMap((made, index) =>
     [...newest.values()].slice(index % 2).map(
       ({ id, repository, started_at }): CodingClaim => ({
         ...made,
@@ -164,4 +166,29 @@ export function fullClaims(sessions: readonly BuiltSession[]): CodingClaim[] {
       })
     )
   );
+  return first ? [...problems, failingServer(first)] : problems;
 }
+
+const failingServer = ({ id, repository, started_at }: BuiltSession['session']): CodingClaim => ({
+  id: `${FAILING_SERVER}tracker`,
+  kind: 'failing_extension',
+  says: 'The MCP server `tracker` failed 3 of 3 times, in 3 of the 3 sessions that used it.',
+  next: 'Look at the error of its last failure before you rely on it.',
+  agent,
+  scope: 'project',
+  repository,
+  times: 3,
+  sessions: 3,
+  of_sessions: 3,
+  first_seen_at: daysAgo(40),
+  last_seen_at: started_at,
+  still_true: 'yes',
+  proof: [{ session_id: id, at: started_at }],
+  extension: { kind: 'mcp_server', name: 'tracker' },
+  can_add: false,
+  switch_off: {
+    change:
+      'Continua switches it off in .claude/settings.local.json. The server stays set up, and new sessions start without it.',
+    all_projects: false,
+  },
+});

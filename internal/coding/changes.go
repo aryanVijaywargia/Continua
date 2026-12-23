@@ -797,17 +797,22 @@ func (f *changeFinder) suggestions(found *foundAll) {
 		}
 	}
 	habits := slices.Concat(found.habits, found.rare)
+	isSwitched := func(habit *Habit) bool { // Then switchedOff has it.
+		return slices.ContainsFunc(f.switched, func(s SetupChange) bool {
+			return s.State == SetupOff && slices.Contains(strings.Fields(s.Subject), habit.ID)
+		})
+	}
 	for i := range habits {
 		habit := &habits[i]
 		switch {
-		case habit.Decision.State != DecisionApplied:
+		case habit.Decision.State != DecisionApplied || isSwitched(habit):
 		case habit.Kind != HabitUnused:
 			c := add(ChangeSuggestion, habit.Agent, habit.Repository, habit.Decision.At)
 			c.Answered = append(c.Answered, Answered{Habit: habit})
 			if habit.Kind == HabitFailingExtension { // That it is gone can be what the user did about it.
 				f.said = append(f.said, answerAbout{extensionOf{habit.Agent, extensionKey{habit.Extension, habit.Name}}, habit.Decision.At, false, saidWithin})
 			}
-		case !slices.ContainsFunc(f.switched, func(s SetupChange) bool { return s.Subject == habit.ID && s.State == SetupOff }):
+		default:
 			c := add(ChangeSwitchedOff, habit.Agent, habit.Repository, habit.Decision.At)
 			c.Names = append(c.Names, Changed{string(habit.Extension), habit.Name})
 			f.said = append(f.said, answerAbout{extensionOf{habit.Agent, extensionKey{habit.Extension, habit.Name}}, habit.Decision.At, false, saidWithin})

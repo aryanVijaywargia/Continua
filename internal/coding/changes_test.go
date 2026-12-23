@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math/rand/v2"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentsetup"
 )
 
 // The numbers are those of SciPy 1.18.
@@ -566,4 +568,40 @@ func TestChanges_OtherProjects(t *testing.T) {
 	changes := changesOf(t, db, &Filter{})
 	require.Len(t, changes, 1)
 	assert.Equal(t, []int{20, 10}, []int{changes[0].Before, changes[0].After})
+}
+
+// A server that failed and went with Continua is one change, and is a suggestion again when it is back.
+func TestChanges_SwitchedOffFailing(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, daily(65, 60, func(i int, h *history) {
+		h.answer(1).lists(agentlog.MCPServer, "tracker").call("mcp__tracker__search", agentlog.Failed)
+	})...)
+	failing := theHabit(t, db, HabitFailingExtension)
+	require.False(t, failing.Decided())
+	file := filepath.Join(t.TempDir(), "settings.json")
+	id, err := db.SwitchOff(context.Background(), &SetupChange{
+		Item: "tracker", Agent: agentlog.ClaudeCode, Kind: string(agentlog.MCPServer), Name: "tracker", Subject: failing.ID + " habit_gone",
+		Edit: &agentsetup.Edit{Form: agentsetup.AddElement, File: file, Path: []string{"deniedMcpServers"}, Value: map[string]any{"serverName": "tracker"}},
+	})
+	require.NoError(t, err)
+	kinds := func() (kinds []ChangeKind) {
+		for _, c := range changesOf(t, db, &Filter{}) {
+			if c.Kind == ChangeSuggestion || c.Kind == ChangeSwitchedOff {
+				kinds = append(kinds, c.Kind)
+			}
+		}
+		return kinds
+	}
+	assert.Equal(t, DecisionApplied, theHabit(t, db, HabitFailingExtension).Decision.State)
+	assert.Equal(t, []ChangeKind{ChangeSwitchedOff}, kinds())
+	going := day(0, "").answer(1)
+	going.at = time.Now().Add(time.Minute)
+	going.call("mcp__tracker__search", agentlog.Failed)
+	store(t, db, mainFile("going"), &going.Batch)
+	failing = theHabit(t, db, HabitFailingExtension)
+	assert.True(t, failing.LastSeen.After(failing.Decision.At))
+	assert.True(t, failing.Decided(), "a session that began before still has it")
+	require.NoError(t, db.BringBack(context.Background(), id))
+	assert.False(t, theHabit(t, db, HabitFailingExtension).Decided())
+	assert.Empty(t, kinds())
 }

@@ -124,7 +124,15 @@ func (h *Habit) keep(isHabit bool) bool {
 // Decided reports whether the user is done with it: it is of no use to them, or they changed
 // something and it did not come back since.
 func (h *Habit) Decided() bool {
+	if h.Kind == HabitFailingExtension && h.Decision.State == DecisionApplied { // A session keeps the servers that it began with.
+		return !slices.ContainsFunc(h.cases, func(r *run) bool { return r.session.StartedAt.After(h.Decision.At) })
+	}
 	return h.Decision.State == DecisionRejected || h.Decision.State == DecisionApplied && !h.LastSeen.After(h.Decision.At)
+}
+
+// IsOnlyIn reports whether no case was in another folder of the project, such as a second copy of a repository.
+func (h *Habit) IsOnlyIn(folder string) bool {
+	return !slices.ContainsFunc(h.cases, func(r *run) bool { return r.session.Copy != nil && r.session.Copy.Path != folder })
 }
 
 // Habits returns the habits with a case that the filter picks, the last seen first. The

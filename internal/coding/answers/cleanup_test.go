@@ -120,7 +120,7 @@ func TestCleanUp(t *testing.T) {
 		}
 	}
 	const (
-		inUser  = "Continua switches it off in ~/.claude/settings.json. The server stays set up, and new sessions start without it. A server with the same name in any other project is off then too."
+		inUser  = "Continua switches it off in ~/.claude/settings.json. The server stays set up, and new sessions in all your projects start without it. A server with the same name in any other project is off then too."
 		inRules = "Continua takes the rule out of CLAUDE.md and keeps it to bring it back. The file belongs to the repository, so Git shows the change."
 	)
 	first := look()
