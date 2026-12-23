@@ -84,9 +84,8 @@ export function EvalsPage() {
           ) : null}
           {untested.length > 0 ? (
             <p className="m-0 px-1 py-1 text-fg-2">
-              {untested.length === 1
-                ? '1 more skill is used often and not tested.'
-                : `${untested.length} more skills are used often and not tested.`}{' '}
+              {plural(untested.length, tested.length + waiting.length > 0 ? 'more skill' : 'skill')}{' '}
+              {untested.length === 1 ? 'is' : 'are'} used often and not tested.{' '}
               <Link to={PATHS.skills} className={TEXT_LINK}>
                 {untested.length === 1 ? 'See it' : 'See them'} in Skills
               </Link>

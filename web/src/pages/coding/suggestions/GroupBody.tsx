@@ -1,28 +1,16 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { CodingClaim } from '../../../api/coding';
 import { Code, Sentence, TEXT_LINK } from '../kit';
-import {
-  AGENT_NAMES,
-  findingPath,
-  findingTitle,
-  plural,
-  proofPath,
-  serverName,
-  skillPath,
-} from '../words';
+import { findingPath, findingTitle } from '../words';
 import { Decide } from './Decide';
-import { Change, Part, ToCleanUp } from './parts';
-import type { Reason, Suggestion } from './useSuggestions';
+import { Change, Part } from './parts';
+import type { Suggestion } from './useSuggestions';
 
 /** So many are there at once. The others come with a click. */
 const SHOWN = 3;
 
 /** A suggestion that several things ask for: the change once, and below it all of them. */
 export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Suggestion }) {
-  if (claim.kind === 'unused_extension') {
-    return <UnusedExtensions claim={claim} reasons={reasons} />;
-  }
   return (
     <>
       <Part title="What to do">
@@ -56,71 +44,6 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
                 {id === claim.id ? <Sentence>{about}</Sentence> : <Code>{about}</Code>}
               </span>
             )}
-          </li>
-        ))}
-      />
-    </>
-  );
-}
-
-const SKILLS = 'Skills';
-const SERVERS = 'MCP servers';
-
-function UnusedExtensions({
-  claim: { agent, proof },
-  reasons,
-}: {
-  claim: CodingClaim;
-  reasons: readonly Reason[];
-}) {
-  const sources = new Map<string, string[]>();
-  for (const reason of reasons) {
-    if (!reason.extension) continue;
-    const source = reason.extension.kind === 'mcp_server' ? SERVERS : SKILLS;
-    sources.set(source, [...(sources.get(source) ?? []), reason.extension.name]);
-  }
-  const rows = [...sources].sort(([, a], [, b]) => b.length - a.length);
-  return (
-    <>
-      <Part title="What to do">Switch off what you no longer need.</Part>
-      <Decide reasons={reasons}>
-        <ToCleanUp />
-      </Decide>
-      <Part title="What Continua saw">
-        {AGENT_NAMES[agent]} had each of these in many sessions, and no session used it.{' '}
-        {proof[0] ? (
-          <Link to={proofPath(proof[0])} className={TEXT_LINK}>
-            Show the newest one
-          </Link>
-        ) : null}
-      </Part>
-      <Rows
-        name="the skills and servers"
-        rows={rows.map(([source, names]) => (
-          <li
-            key={source}
-            className="flex flex-wrap gap-x-6 gap-y-0.5 border-b border-line py-2 leading-[1.5] last:border-b-0"
-          >
-            <span className="w-[220px] min-w-0">
-              <span className="block break-words font-medium">{source}</span>
-              <span className="block text-xs text-fg-3">
-                {plural(names.length, source === SERVERS ? 'server' : 'skill')}
-              </span>
-            </span>
-            <span className="min-w-0 flex-[1_1_260px] font-mono text-xs leading-[1.65] [overflow-wrap:anywhere]">
-              {[...names].sort().map((name, index) => (
-                <span key={name}>
-                  {index > 0 ? ', ' : ''}
-                  {source === SERVERS ? (
-                    serverName(name)
-                  ) : (
-                    <Link to={skillPath(name)} className="hover:underline">
-                      {name}
-                    </Link>
-                  )}
-                </span>
-              ))}
-            </span>
           </li>
         ))}
       />

@@ -12,7 +12,7 @@ import {
 } from '../words';
 import { Decide } from './Decide';
 import { GroupBody } from './GroupBody';
-import { Block, Change, Part, ToCleanUp } from './parts';
+import { Block, Change, Part } from './parts';
 import { placeInSentence, type Suggestion } from './useSuggestions';
 
 /** What Continua saw, what would help, and what the person can do with it. */
@@ -113,7 +113,7 @@ function SawText({
 }
 
 function ClaimBody({
-  claim: { change = '', kind, proof, says, where },
+  claim: { change = '', proof, says, where },
   place,
   reasons,
 }: {
@@ -135,9 +135,7 @@ function ClaimBody({
         {where ? 'Tell your agent this:' : <Sentence>{change}</Sentence>}
       </Part>
       {where ? <Change file={where} text={change} /> : null}
-      <Decide reasons={reasons} change={where ? change : undefined}>
-        {kind === 'unused_extension' ? <ToCleanUp /> : null}
-      </Decide>
+      <Decide reasons={reasons} change={where ? change : undefined} />
     </>
   );
 }

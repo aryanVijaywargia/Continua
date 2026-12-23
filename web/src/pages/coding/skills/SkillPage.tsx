@@ -260,8 +260,8 @@ function Verdict({
       <Says title="No session used this skill." why={<Sentence>{fact.do ?? fact.says}</Sentence>}>
         {advice.clean_up ? (
           <Actions>
-            <Link to={PATHS.cleanUp} className={MAIN_ACTION}>
-              Switch it off in Clean up
+            <Link to={PATHS.switchOff} className={MAIN_ACTION}>
+              Switch it off
             </Link>
           </Actions>
         ) : null}

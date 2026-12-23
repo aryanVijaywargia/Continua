@@ -15,8 +15,9 @@ import {
   proofPath,
   sinceChangeText,
 } from '../words';
+import type { useDecidedGroups } from './decidedGroups';
 import { useOnSaved } from './saved';
-import { placeOf, useDecidedClaims, type Suggestion } from './useSuggestions';
+import { placeOf, type Suggestion } from './useSuggestions';
 
 const ROW = 'flex flex-wrap items-center gap-x-4 gap-y-0.5 border-t border-line py-2';
 
@@ -53,74 +54,39 @@ export function Noted({ claims }: { claims: readonly CodingClaim[] }) {
   ) : null;
 }
 
-interface Group {
-  title: string;
-  /** Also the claims without a finding that the person decided about in this way. */
-  state?: CodingFinding['decision']['state'];
-  has: (finding: CodingFinding) => boolean;
+export function DecidedGroups({ groups }: { groups: ReturnType<typeof useDecidedGroups> }) {
+  return groups.map(({ findings, others, title }) => (
+    <section key={title} aria-label={title}>
+      <Label as="h3">{title}</Label>
+      <ul className="m-0 mt-1.5 list-none p-0">
+        {findings.map((together) => (
+          <DecidedFindings key={together[0].id} findings={together} />
+        ))}
+        {others.map((suggestion) => (
+          <DecidedClaim key={suggestion.id} suggestion={suggestion} />
+        ))}
+      </ul>
+    </section>
+  ));
 }
 
-const GROUPS: readonly Group[] = [
-  {
-    title: 'You made the change',
-    state: 'applied',
-    has: ({ decision }) => decision.state === 'applied',
-  },
-  {
-    title: 'Did not come back',
-    has: ({ decision, kind }) => decision.state === 'open' && kind === 'not_seen_again',
-  },
-  {
-    title: 'You said that this is wrong',
-    has: ({ decision, kind, review }) =>
-      decision.state === 'open' && kind !== 'not_seen_again' && review?.verdict === 'wrong',
-  },
-  {
-    title: 'Not useful for you',
-    state: 'rejected',
-    has: ({ decision }) => decision.state === 'rejected',
-  },
-];
-
-/** What needs nothing more from the person. What they changed says if it helped. */
-export function Decided({ findings }: { findings: readonly CodingFinding[] }) {
-  const claims = useDecidedClaims();
-  const groups = GROUPS.map(({ has, state, title }) => ({
-    title,
-    findings: together(findings.filter(has)),
-    others: claims.filter(({ claim }) => state && claim.decision?.state === state),
-  })).filter((group) => group.findings.length + group.others.length > 0);
-  return groups.length > 0 ? (
-    <Fold title="What you decided before" note="And problems that were not seen again">
-      <div className="grid gap-x-8 gap-y-4 min-[1800px]:grid-cols-2">
-        {groups.map(({ findings, others, title }) => (
-          <section key={title} aria-label={title}>
-            <Label as="h3">{title}</Label>
-            <ul className="m-0 mt-1.5 list-none p-0">
-              {findings.map((together) => (
-                <DecidedFindings key={together[0].id} findings={together} />
-              ))}
-              {others.map((suggestion) => (
-                <DecidedClaim key={suggestion.id} suggestion={suggestion} />
-              ))}
-            </ul>
-          </section>
+/** What went away without a decision of the person. */
+export function NotSeenAgain({ findings }: { findings: readonly CodingFinding[] }) {
+  const gone = findings.filter(
+    ({ decision, kind }) => decision.state === 'open' && kind === 'not_seen_again'
+  );
+  return gone.length > 0 ? (
+    <Fold
+      title={`${plural(gone.length, 'problem')} not seen again`}
+      note="The last sessions did not have it"
+    >
+      <ul className="m-0 list-none p-0">
+        {gone.map((finding) => (
+          <DecidedFindings key={finding.id} findings={[finding]} />
         ))}
-      </div>
+      </ul>
     </Fold>
   ) : null;
-}
-
-/** One decision about several findings has one time, and is one entry. */
-function together(findings: readonly CodingFinding[]): Array<[CodingFinding, ...CodingFinding[]]> {
-  const groups = new Map<string, [CodingFinding, ...CodingFinding[]]>();
-  for (const finding of findings) {
-    const key = finding.decision.decided_at ?? finding.id;
-    const group = groups.get(key);
-    if (group) group.push(finding);
-    else groups.set(key, [finding]);
-  }
-  return [...groups.values()];
 }
 
 function DecidedFindings({ findings }: { findings: readonly [CodingFinding, ...CodingFinding[]] }) {

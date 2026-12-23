@@ -60,7 +60,9 @@ function titleOf(claim: CodingClaim, reasons: Suggestion['reasons']): string {
     }
   }
   const first = finding ? findingTitle(finding) : id === claim.id ? claim.says : about;
-  return reasons.length > 1 ? `${first}, and ${reasons.length - 1} more like it` : first;
+  return reasons.length > 1
+    ? `${first.replace(/\.$/, '')}, and ${reasons.length - 1} more like it`
+    : first;
 }
 
 function suggestionOf(
@@ -102,9 +104,19 @@ export function useSuggestions() {
       suggestionOf(claim, findings, (finding) =>
         finding
           ? asksForSomething(finding)
-          : claim.change !== undefined && claim.still_true !== 'no'
+          : claim.change !== undefined &&
+            claim.still_true !== 'no' &&
+            // The clean-up has all of these, with the way to switch them off.
+            claim.kind !== 'unused_extension'
       )
     ),
+    /** The ids of what no session used, which old links name. */
+    unused: claims
+      .filter(
+        ({ change, kind, still_true }) =>
+          kind === 'unused_extension' && change !== undefined && still_true !== 'no'
+      )
+      .flatMap(({ id, same_change = [] }) => [id, ...same_change.map((one) => one.id)]),
     openFindings: findings.filter(asksForSomething),
     /** The agents did something since the last search, and the next answer comes soon. */
     outdated: Boolean(findingsQuery.data?.outdated || claimsQuery.data?.outdated),

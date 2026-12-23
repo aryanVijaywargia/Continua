@@ -176,15 +176,13 @@ type adviser struct {
 	loadsUnseen func(*agentsetup.Item) bool
 }
 
-// placeOf returns the words for a project, and what its paths start with. With only one project
-// everybody knows which one it is.
-func (a *adviser) placeOf(project string) (words, folder string) {
+// placeOf returns the words for a project. With only one project everybody knows which one it is.
+func (a *adviser) placeOf(project string) string {
 	if len(a.projects) < 2 {
-		return "this project", ""
+		return "this project"
 	}
 	of := a.projects[project]
-	folder = filepath.Join(of.Parent, of.Name)
-	return "the project " + command(folder), folder
+	return "the project " + command(filepath.Join(of.Parent, of.Name))
 }
 
 func (a *adviser) of(name string) *SkillAdvice {
@@ -194,15 +192,8 @@ func (a *adviser) of(name string) *SkillAdvice {
 	return a.byName[name]
 }
 
-// fileOf returns the path of a skill as the user knows it.
-func (a *adviser) fileOf(item *agentsetup.Item) string {
-	where := shownFile(item.Project, item.File)
-	if item.Project == "" {
-		return where
-	}
-	_, folder := a.placeOf(item.Project)
-	return filepath.Join(folder, where)
-}
+// fileOf returns the path of a skill in a form that an agent in any folder can open.
+func fileOf(item *agentsetup.Item) string { return shownFile("", item.File) }
 
 // skill adds what the sessions and the files of one agent say about a skill.
 func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
@@ -217,13 +208,13 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		advice.Facts = append(advice.Facts, SkillFact{Kind: kind, Agent: seen.Agent, Says: says, Do: do, Proof: proof})
 	}
 	var commands []coding.SkillCommand
-	onlyUser, onlyNameWanted, described := len(files) > 0, false, len(files) == 0
+	onlyUser, onlyNameWanted, described, behindComment := len(files) > 0, false, len(files) == 0, ""
 	for _, item := range files {
 		if item.IsOff {
 			continue
 		}
 		for _, c := range item.Skill.Commands {
-			commands = append(commands, coding.SkillCommand{Text: c.Text, Project: a.projects[item.Project].ID, File: a.fileOf(item), MayBeThere: c.MayBeThere})
+			commands = append(commands, coding.SkillCommand{Text: c.Text, Project: a.projects[item.Project].ID, File: fileOf(item), MayBeThere: c.MayBeThere})
 		}
 	}
 	failures := seen.Fails(commands, a.now)
@@ -237,17 +228,25 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		if item.IsOff {
 			continue
 		}
-		skill, where := item.Skill, a.fileOf(item)
-		project, _ := a.placeOf(item.Project)
+		skill, where := item.Skill, fileOf(item)
+		project := a.placeOf(item.Project)
 		onlyUser, onlyNameWanted = onlyUser && skill.OnlyUser, onlyNameWanted || skill.OnlyName
 		described = described || skill.Description != ""
+		if skill.BehindComment {
+			behindComment = where
+		}
 		if !slices.Contains(advice.Files, where) {
 			advice.Files = append(advice.Files, where)
 		}
 		seesText := seen.Listed == 0 || seen.Described > 0 // Else onlyName says it.
 		if skill.OnlyComment && seesText && !skill.OnlyUser && !skill.OnlyName && item.Agent == agentlog.ClaudeCode {
-			add(SkillNoDescription, "It has no description, and its text begins with a comment. So the agent sees only that comment and cannot know when to open it.",
-				fmt.Sprintf("Write a `description` at the start of %s that says in one sentence when to use it. When only you start it, write `disable-model-invocation: true` there.", command(where)))
+			says := "It has no description, and its text begins with a comment. So the agent sees only that comment and cannot know when to open it."
+			do := fmt.Sprintf("Write a `description` at the start of %s that says in one sentence when to use it. When only you start it, write `disable-model-invocation: true` there.", command(where))
+			if skill.BehindComment {
+				says = "It has a description, but a comment stands before it. So the agent sees only that comment and cannot know when to open it."
+				do = moveComment(where)
+			}
+			add(SkillNoDescription, says, do)
 		}
 		for _, gone := range skill.Gone {
 			if slices.ContainsFunc(failures, func(f coding.SkillFailure) bool {
@@ -266,7 +265,7 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 	advice.loadsUnseen = advice.loadsUnseen || loadsUnseen
 	advice.wantsOnlyName = advice.wantsOnlyName || onlyNameWanted
 	if !onlyNameWanted && !onlyUser && seen.Agent == agentlog.ClaudeCode {
-		a.onlyName(seen, described, add)
+		a.onlyName(seen, described, behindComment, add)
 	}
 	switch {
 	case onlyUser:
@@ -302,13 +301,16 @@ func (a *adviser) nobodyHadIt() string {
 
 // onlyName says since when Claude Code leaves the description of a skill out. Codex does that with all of
 // them, so there it is nothing to repair.
-func (a *adviser) onlyName(seen *coding.SkillSeen, described bool, add func(kind, says, do string, proof ...coding.Proof)) {
+func (a *adviser) onlyName(seen *coding.SkillSeen, described bool, behindComment string, add func(kind, says, do string, proof ...coding.Proof)) {
 	for _, only := range seen.OnlyName {
 		on := ""
 		if only.Model != "" {
 			on = " with " + command(only.Model)
 		}
 		switch {
+		case !described && seen.Described == 0 && behindComment != "":
+			add(SkillNoDescription, fmt.Sprintf("It has a description, but a comment stands before it. So the agent saw only its name in the last %s%s and cannot know when to open it.", sessions(only.Sessions), on),
+				moveComment(behindComment))
 		case !described && seen.Described == 0: // Else the agent took another part of the text for it.
 			add(SkillNoDescription, fmt.Sprintf("It has no description, so the agent saw only its name in the last %s%s and cannot know when to open it.", sessions(only.Sessions), on),
 				"Write in its `description` in one sentence when to use it.")
@@ -317,6 +319,10 @@ func (a *adviser) onlyName(seen *coding.SkillSeen, described bool, add func(kind
 				day(only.Since), on, sessions(only.Sessions), sessions(only.OpenedBefore)), makeRoom)
 		}
 	}
+}
+
+func moveComment(file string) string {
+	return fmt.Sprintf("Move the comment at the start of %s below the part with the description.", command(file))
 }
 
 const makeRoom = "Claude Code leaves out the descriptions of the skills that you use least when the list gets too long. Switch off skills that you do not need, or make long descriptions shorter."
@@ -399,10 +405,15 @@ func (a *adviser) notes() {
 			Says: fmt.Sprintf("Claude Code shows the agent only the name of %d of your %s, without the description that says when to use them.", n, counted(listed[agentlog.ClaudeCode], "skill")),
 		})
 	}
-	if n := onlyName[agentlog.Codex]; n > 0 && n == listed[agentlog.Codex] {
+	// A new skill is not counted yet, so no number is right here.
+	if n, all := onlyName[agentlog.Codex], listed[agentlog.Codex]; 2*n > all {
+		which := "your skills"
+		if n < all {
+			which = "most of your skills"
+		}
 		a.Notes = append(a.Notes, SkillFact{
 			Kind: SkillOnlyName, Agent: agentlog.Codex, Do: "Give a skill for Codex a name that says when to use it, such as `write-release-notes`.",
-			Says: "Codex shows the agent only the names of your skills. It sees a description after it opened the skill.",
+			Says: fmt.Sprintf("Codex shows the agent only the names of %s. It sees a description after it opened the skill.", which),
 		})
 	}
 }
