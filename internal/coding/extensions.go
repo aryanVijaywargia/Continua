@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +20,12 @@ type ExtensionUse struct {
 	Uses  int64
 }
 
+// UsesAt is how often something was used in the quarter of an hour that starts then.
+type UsesAt struct {
+	At   time.Time
+	Uses int64
+}
+
 // Extension is a skill or an MCP server that a session listed or used.
 type Extension struct {
 	Kind agentlog.ExtensionKind
@@ -30,6 +37,8 @@ type Extension struct {
 	Failed int64
 	// LastUsed is zero without a use.
 	LastUsed time.Time
+	// OverTime has a row for each quarter of an hour with a use, the first one first.
+	OverTime []UsesAt
 	UsedBy   []ExtensionUse
 	// Tools are the called tools of an MCP server, the most used first.
 	Tools []FacetValue
@@ -44,6 +53,67 @@ type extensionKey struct {
 type extensionRow struct {
 	Extension
 	listed, used map[int64]bool
+	quarters     map[int64]int64
+}
+
+// extensionUse is what a session used in a quarter of an hour.
+type extensionUse struct {
+	*codingsqlite.ListExtensionUsesRow
+	session *Session
+	key     extensionKey
+	tool    string
+}
+
+// usesIn returns what the picked sessions used in the period.
+func (db *DB) usesIn(ctx context.Context, servers listedServers, picked map[int64]*Session, filter *Filter) (used []extensionUse, err error) {
+	from, to := filter.period()
+	uses, err := db.q.ListExtensionUses(ctx, codingsqlite.ListExtensionUsesParams{Since: from, Before: to})
+	if err != nil {
+		return nil, fmt.Errorf("read the uses of extensions: %w", err)
+	}
+	for i := range uses {
+		if by := picked[uses[i].Session]; by != nil {
+			key, tool := servers.usedExtension(by.Agent, uses[i].Name, uses[i].Skill)
+			used = append(used, extensionUse{&uses[i], by, key, tool})
+		}
+	}
+	invoked, err := db.q.ListInvokedSkills(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the skills in use: %w", err)
+	}
+	for _, row := range invoked {
+		if by := picked[row.Session]; by != nil && filter.covers(timeOf(row.LastAt)) {
+			// Nothing says which model got it, and how often.
+			use := &codingsqlite.ListExtensionUsesRow{
+				Session: row.Session, Skill: &row.Name, Quarter: row.LastAt / QuarterLength.Microseconds(), Uses: 1, LastAt: row.LastAt,
+			}
+			used = append(used, extensionUse{use, by, extensionKey{agentlog.Skill, row.Name}, ""})
+		}
+	}
+	return used, nil
+}
+
+// usersOf returns the sessions that used an extension in the period, of all sessions.
+func (db *DB) usersOf(ctx context.Context, all []Session, kind agentlog.ExtensionKind, name string, filter *Filter) (map[int64]bool, error) {
+	listed, err := db.q.ListListed(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the listed extensions: %w", err)
+	}
+	anyone := make(map[int64]*Session, len(all))
+	for i := range all {
+		anyone[all[i].row.ID] = &all[i]
+	}
+	uses, err := db.usesIn(ctx, serversOf(all, listed), anyone, filter)
+	if err != nil {
+		return nil, err
+	}
+	users := map[int64]bool{}
+	for i := range uses {
+		if uses[i].key == (extensionKey{kind, name}) {
+			users[uses[i].Session] = true
+		}
+	}
+	return users, nil
 }
 
 // Extensions counts what the sessions that the filter picks listed and used, and how many
@@ -61,17 +131,15 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	if err != nil {
 		return nil, 0, fmt.Errorf("read the listed extensions: %w", err)
 	}
-	from, to := filter.period()
-	uses, err := db.q.ListExtensionUses(ctx, codingsqlite.ListExtensionUsesParams{Since: from, Before: to})
+	uses, err := db.usesIn(ctx, serversOf(all, listed), picked, filter)
 	if err != nil {
-		return nil, 0, fmt.Errorf("read the uses of extensions: %w", err)
+		return nil, 0, err
 	}
-	servers := serversOf(all, listed)
 	rows := map[extensionKey]*extensionRow{}
 	rowOf := func(key extensionKey) *extensionRow {
 		if rows[key] == nil {
 			rows[key] = &extensionRow{
-				Extension: Extension{Kind: key.kind, Name: key.name}, listed: map[int64]bool{}, used: map[int64]bool{},
+				Extension: Extension{Kind: key.kind, Name: key.name}, listed: map[int64]bool{}, used: map[int64]bool{}, quarters: map[int64]int64{},
 			}
 		}
 		return rows[key]
@@ -82,21 +150,7 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 		}
 	}
 	for i := range uses {
-		if by := picked[uses[i].Session]; by != nil {
-			key, tool := servers.usedExtension(by.Agent, uses[i].Name, uses[i].Skill)
-			rowOf(key).addUse(&uses[i], by.Agent, tool)
-		}
-	}
-	invoked, err := db.q.ListInvokedSkills(ctx)
-	if err != nil {
-		return nil, 0, fmt.Errorf("read the skills in use: %w", err)
-	}
-	for _, row := range invoked {
-		if by := picked[row.Session]; by != nil && filter.covers(timeOf(row.LastAt)) {
-			// Nothing says which model got it, and how often.
-			use := codingsqlite.ListExtensionUsesRow{Session: row.Session, Skill: &row.Name, Uses: 1, LastAt: row.LastAt}
-			rowOf(extensionKey{agentlog.Skill, row.Name}).addUse(&use, by.Agent, "")
-		}
+		rowOf(uses[i].key).addUse(&uses[i])
 	}
 	for _, row := range rows {
 		extensions = append(extensions, row.finish())
@@ -253,11 +307,13 @@ func inCode(name string) string {
 	}, name)
 }
 
-func (r *extensionRow) addUse(row *codingsqlite.ListExtensionUsesRow, agent agentlog.Agent, tool string) {
+func (r *extensionRow) addUse(row *extensionUse) {
+	agent, tool := row.session.Agent, row.tool
 	// What was used was there, also when the history does not list it.
 	r.listed[row.Session], r.used[row.Session] = true, true
 	r.Uses += row.Uses
 	r.Failed += row.Failed
+	r.quarters[row.Quarter] += row.Uses
 	if at := timeOf(row.LastAt); at.After(r.LastUsed) {
 		r.LastUsed = at
 	}
@@ -281,6 +337,9 @@ func (r *extensionRow) addUse(row *codingsqlite.ListExtensionUsesRow, agent agen
 
 func (r *extensionRow) finish() Extension {
 	r.ListedSessions, r.UsedSessions = len(r.listed), len(r.used)
+	for _, quarter := range slices.Sorted(maps.Keys(r.quarters)) {
+		r.OverTime = append(r.OverTime, UsesAt{At: timeOf(quarter * QuarterLength.Microseconds()), Uses: r.quarters[quarter]})
+	}
 	slices.SortFunc(r.UsedBy, func(a, b ExtensionUse) int { return cmp.Or(cmp.Compare(b.Uses, a.Uses), cmp.Compare(a.Model, b.Model)) })
 	slices.SortFunc(r.Tools, func(a, b FacetValue) int { return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Value, b.Value)) })
 	return r.Extension

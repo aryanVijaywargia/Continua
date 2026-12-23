@@ -82,6 +82,15 @@ type Cleaning struct {
 // there two times, and what does not work any more. It reads the files of the agents and stores
 // nothing of them.
 func CleanUp(ctx context.Context, db *coding.DB, scope *SetupScope) (*Cleaning, error) {
+	c, err := cleanUp(ctx, db, scope, agentsetup.Read)
+	if err != nil {
+		return nil, err
+	}
+	return &c.Cleaning, nil
+}
+
+// cleanUp is CleanUp with another way to read the setup.
+func cleanUp(ctx context.Context, db *coding.DB, scope *SetupScope, read func(*agentsetup.Places, []string) *agentsetup.Setup) (*cleaner, error) {
 	changes, err := db.SetupChanges(ctx)
 	if err != nil {
 		return nil, err
@@ -97,7 +106,7 @@ func CleanUp(ctx context.Context, db *coding.DB, scope *SetupScope) (*Cleaning, 
 		c.projects[project.Path] = project
 		c.ids = append(c.ids, project.ID)
 	}
-	c.setup = agentsetup.Read(scope.Places, folders)
+	c.setup = read(scope.Places, folders)
 	if !scope.Reading {
 		habits, err := db.ExtensionHabits(ctx, &coding.Filter{})
 		if err != nil {
@@ -135,7 +144,7 @@ func CleanUp(ctx context.Context, db *coding.DB, scope *SetupScope) (*Cleaning, 
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Project.Name, b.Project.Name), cmp.Compare(a.ID, b.ID))
 	})
 	c.settle(changes, scope.Others)
-	return &c.Cleaning, nil
+	return &c, nil
 }
 
 type cleaner struct {

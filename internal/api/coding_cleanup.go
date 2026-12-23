@@ -12,14 +12,11 @@ const maxCodingSetupIDs = 1000
 
 // GetCodingCleanUp handles GET /api/coding/clean-up.
 func (s *Server) GetCodingCleanUp(w http.ResponseWriter, r *http.Request, params GetCodingCleanUpParams) {
-	scope := s.setupScope()
-	s.readCoding(w, func(db *coding.DB) (_ any, err error) {
-		if scope.Projects, err = db.SetupProjects(r.Context()); err != nil {
-			return nil, err
-		}
+	s.readCoding(w, func(db *coding.DB) (any, error) {
 		wanted := valueOf(params.Project)
-		if len(wanted) > 0 {
-			scope.Projects = slices.DeleteFunc(scope.Projects, func(p coding.Repository) bool { return !slices.Contains(wanted, p.ID) })
+		scope, err := s.scopeOf(r, db, wanted)
+		if err != nil {
+			return nil, err
 		}
 		found, err := answers.CleanUp(r.Context(), db, scope)
 		if err != nil {

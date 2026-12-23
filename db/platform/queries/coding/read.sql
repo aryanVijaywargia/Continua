@@ -158,15 +158,51 @@ SELECT EXISTS (SELECT 1 FROM steps WHERE source = ? AND seq = ?);
 SELECT EXISTS (SELECT 1 FROM requests WHERE source = ? AND number = ?);
 
 -- name: ListListed :many
-SELECT DISTINCT sources.session, listed_extensions.kind, listed_extensions.name
+-- described is -1 when no history of the session says how the agent saw it.
+SELECT sources.session, listed_extensions.kind, listed_extensions.name,
+       CAST(coalesce(max(listed_extensions.described), -1) AS INTEGER) AS described
 FROM listed_extensions
-JOIN sources ON sources.id = listed_extensions.source;
+JOIN sources ON sources.id = listed_extensions.source
+GROUP BY sources.session, listed_extensions.kind, listed_extensions.name;
+
+-- name: ListModelOutput :many
+-- What each model wrote in each session, to say which one did most of the work.
+SELECT session, model, CAST(sum(output_tokens) AS INTEGER) AS output_tokens FROM activity
+WHERE model <> '' GROUP BY session, model;
+
+-- name: ListSkillOpenings :many
+-- An answer has a skill when the user started it, and a call when the model opened it.
+SELECT sources.session, steps.skill, steps.kind, steps.started_at FROM steps
+JOIN sources ON sources.id = steps.source
+JOIN messages ON messages.id = steps.message
+WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL;
+
+-- name: ListSkillsInSessions :many
+-- The skills whose text a session has, also when it has it from the session that it goes on from.
+SELECT sources.session, CAST(steps.skill AS TEXT) AS name FROM steps
+JOIN sources ON sources.id = steps.source
+WHERE steps.skill IS NOT NULL
+UNION
+SELECT sources.session, listed_extensions.name FROM listed_extensions
+JOIN sources ON sources.id = listed_extensions.source
+WHERE listed_extensions.kind = 'skill' AND listed_extensions.invoked_at IS NOT NULL;
+
+-- name: ListCommandsAfterSkills :many
+-- The shell commands of the same request, soon after a skill was opened.
+SELECT sources.session, sources.subagent_id, opened.skill, ran.source, ran.seq, ran.request, ran.started_at, ran.mark,
+       commands.error_class, CAST(commands.command AS TEXT) AS command
+FROM steps AS opened
+JOIN sources ON sources.id = opened.source
+JOIN messages ON messages.id = opened.message
+JOIN steps AS ran ON ran.source = opened.source AND ran.seq > opened.seq AND ran.seq <= opened.seq + 40 AND ran.request = opened.request
+JOIN commands ON commands.source = ran.source AND commands.seq = ran.seq
+WHERE messages.counted_in IS NULL AND opened.skill IS NOT NULL AND ran.mark IN ('ok', 'error') AND commands.command IS NOT NULL;
 
 -- name: ListExtensionUses :many
 -- The calls of skills and MCP servers, with the model of the answer that made them. That is a few
 -- steps before the call, or the step itself when the user typed the skill, and a session can have
--- thousands of steps before it.
-SELECT sources.session, steps.name, steps.skill, count(*) AS uses,
+-- thousands of steps before it. Quarters are as in activity.
+SELECT sources.session, steps.name, steps.skill, CAST(steps.started_at / 900000000 AS INTEGER) AS quarter, count(*) AS uses,
        count(CASE WHEN steps.mark = 'error' THEN 1 END) AS failed,
        CAST(max(steps.started_at) AS INTEGER) AS last_at,
        CAST(coalesce((
@@ -178,7 +214,7 @@ JOIN sources ON sources.id = steps.source
 JOIN messages ON messages.id = steps.message
 WHERE messages.counted_in IS NULL AND (steps.skill IS NOT NULL OR substr(steps.name, 1, 5) = 'mcp__')
   AND steps.started_at >= CAST(sqlc.arg(since) AS INTEGER) AND steps.started_at < CAST(sqlc.arg(before) AS INTEGER)
-GROUP BY sources.session, steps.name, steps.skill, model;
+GROUP BY sources.session, steps.name, steps.skill, quarter, model;
 
 -- name: ListInvokedSkills :many
 -- The skills that a session had in use, and that no step of it started, not even an inherited

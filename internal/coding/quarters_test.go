@@ -17,18 +17,25 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
-// activityRows returns the table activity, a line for each row.
-func activityRows(t *testing.T, db *DB) (lines []string) {
+// quarterRows returns a table with a row for each quarter, a line for each row.
+func quarterRows(t *testing.T, db *DB, table string) (lines []string) {
 	t.Helper()
-	rows, err := db.file.ReadDB().Query(`SELECT session, quarter, model, first_at, input_tokens, cache_write_tokens,
-		cache_read_tokens, output_tokens, cost_nanos, unpriced_answers FROM activity ORDER BY 1, 2, 3`)
+	columns, err := db.columns(context.Background(), table)
+	require.NoError(t, err)
+	rows, err := db.file.ReadDB().Query("SELECT * FROM " + table + " ORDER BY 1, 2, 3, 4")
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
-		var model string
-		var n [9]int64
-		require.NoError(t, rows.Scan(&n[0], &n[1], &model, &n[2], &n[3], &n[4], &n[5], &n[6], &n[7], &n[8]))
-		lines = append(lines, fmt.Sprint(model, n))
+		values := make([]any, len(columns))
+		for i := range values {
+			values[i] = new(any)
+		}
+		require.NoError(t, rows.Scan(values...))
+		line := ""
+		for i := range values {
+			line += fmt.Sprint(columns[i], "=", *values[i].(*any), " ")
+		}
+		lines = append(lines, line)
 	}
 	require.NoError(t, rows.Err())
 	return lines
@@ -48,14 +55,23 @@ func assertActivity(t *testing.T, db *DB) {
 				coalesce(sessions.cost_nanos, 0), sessions.unpriced_answers)`).Scan(&wrong))
 	assert.Zero(t, wrong, "sessions whose rows are not their totals")
 
-	kept := activityRows(t, db)
-	migration, err := fs.ReadFile(codingschema.Migrations, "0012_activity.sql")
-	require.NoError(t, err)
-	require.NoError(t, db.file.WithSQLTx(context.Background(), func(tx *sql.Tx) error {
-		_, err := tx.Exec("DROP TABLE activity;\n" + string(migration))
-		return err
-	}))
-	assert.Equal(t, kept, activityRows(t, db), "the same as after an update")
+	for name, tables := range map[string][]string{"0012_activity.sql": {"activity"}, "0017_tool_uses.sql": {"tool_uses", "command_uses"}} {
+		kept := map[string][]string{}
+		migration, err := fs.ReadFile(codingschema.Migrations, name)
+		require.NoError(t, err)
+		again := "DROP TRIGGER IF EXISTS hide_command_uses;\n" + string(migration)
+		for _, table := range tables {
+			kept[table] = quarterRows(t, db, table)
+			again = "DROP TABLE " + table + ";\n" + again
+		}
+		require.NoError(t, db.file.WithSQLTx(context.Background(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(again)
+			return err
+		}))
+		for _, table := range tables {
+			assert.Equal(t, kept[table], quarterRows(t, db, table), "%s, the same as after an update", table)
+		}
+	}
 }
 
 func TestNoModel(t *testing.T) {
@@ -146,5 +162,6 @@ func TestQuarters(t *testing.T) {
 
 	assertActivity(t, db)
 	require.NoError(t, db.DeleteSession(ctx, "busy"))
-	assert.Len(t, activityRows(t, db), 1)
+	assert.Len(t, quarterRows(t, db, "activity"), 1)
+	assert.Empty(t, quarterRows(t, db, "tool_uses"))
 }

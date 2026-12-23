@@ -2449,6 +2449,118 @@ describe('the other pages', () => {
     expect(others.getByRole('link', { name: /pdf-forms/ })).toHaveTextContent('9d ago');
   });
 
+  it('says what to do with the skills, and why, with a way to the proof', async () => {
+    const api = createSampleApi();
+    const { router, user } = open(PATHS.skills, api);
+    const fix = await screen.findByRole('region', { name: 'Fix' });
+    expect(fix).toHaveTextContent('It says to run npm run changelog. That failed in 3 sessions');
+    const without = screen.getByRole('region', { name: 'Try without' });
+    expect(within(without).getAllByRole('listitem')).toHaveLength(4);
+    await user.click(within(without).getByRole('button', { name: 'Show 1 more' }));
+    expect(within(without).getAllByRole('listitem')).toHaveLength(5);
+    expect(within(without).getByRole('link', { name: /Clean up/ })).toHaveAttribute(
+      'href',
+      PATHS.cleanUp
+    );
+    expect(screen.queryByRole('region', { name: 'Worth a test' })).not.toBeInTheDocument();
+    expect(screen.getByText('1 other skill needs nothing.')).toBeInTheDocument();
+
+    await user.click(within(fix).getByRole('link', { name: 'release-notes' }));
+    const card = screen.getByRole('region', { name: 'The skill release-notes' });
+    expect(card).toHaveTextContent('Correct the command in the skill');
+    expect(within(card).getByRole('table', { name: 'Opened on each model' })).toHaveTextContent(
+      /\d of \d+ sessions/
+    );
+    await user.click(within(card).getByRole('link', { name: 'Show the proof' }));
+    expect(router.state.location.pathname).toMatch(/^\/agents\/sessions\//);
+  });
+
+  it('says what is so for the whole list, and which skill is worth a test', async () => {
+    const api = createSampleApi();
+    const list = await api.listSkills({});
+    const [skill] = list.skills;
+    api.listSkills = async () => ({
+      ...list,
+      reading: true,
+      notes: [
+        { kind: 'only_name', agent: 'claude_code', says: 'Only the name of 3 skills.', do: 'Go.' },
+      ],
+      skills: [{ ...skill, group: 'worth_a_test' }],
+    });
+    open(PATHS.skills, api);
+    expect(await screen.findByRole('region', { name: 'Worth a test' })).toBeInTheDocument();
+    expect(screen.getByText('Only the name of 3 skills.')).toBeInTheDocument();
+    expect(screen.getByText(/still reading your sessions/)).toBeInTheDocument();
+  });
+
+  it('says what is wrong with a skill that no session had, also on a narrow screen', async () => {
+    setMatchMediaMatches(false);
+    const api = createSampleApi();
+    const list = await api.listSkills({});
+    const says = 'It sends the agent to the file `a.md`, and that file is not there.';
+    api.listSkills = async () => ({
+      ...list,
+      skills: [
+        {
+          ...list.skills[0],
+          name: 'brand-new',
+          facts: [{ kind: 'gone', agent: 'codex', says }],
+          seen: [],
+        },
+      ],
+    });
+    const { user } = open(PATHS.skills, api);
+    await user.click(await screen.findByRole('link', { name: 'brand-new' }));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('brand-new');
+    expect(await screen.findByRole('list', { name: 'What Continua found' })).toHaveTextContent(
+      'the file a.md, and that file is not there'
+    );
+  });
+
+  it('counts for an unused skill only the sessions of the agents that never used it', async () => {
+    const api = createSampleApi();
+    const list = await api.listSkills({});
+    const skill = list.skills.find(({ group }) => group === 'try_without')!;
+    const seen = [
+      { ...skill.seen[0], sessions: 30 },
+      { ...skill.seen[0], agent: 'codex' as const, sessions: 3 },
+    ];
+    api.listSkills = async () => ({ ...list, skills: [{ ...skill, seen }] });
+    open(PATHS.skills, api);
+    expect(await screen.findByRole('region', { name: 'Try without' })).toHaveTextContent(
+      '30 sessions had it, and none used it.'
+    );
+  });
+
+  it('asks if a skill would have helped with a request, and only then', async () => {
+    const api = createSampleApi();
+    api.listMissed = async (name) => ({
+      looked: 9,
+      requests:
+        name === 'pdf-forms'
+          ? [
+              {
+                session_id: 'one',
+                at: '2026-12-01T10:00:00Z',
+                prompt: 'Fill the form',
+                words: ['form'],
+              },
+            ]
+          : [],
+    });
+    const { user } = open(PATHS.skills, api);
+    await user.click(await screen.findByRole('button', { name: /nobody opened/ }));
+    expect(screen.queryByRole('list', { name: 'Requests that it may fit' })).toBeNull();
+    const others = within(screen.getByRole('region', { name: 'Not opened' }));
+    await user.click(others.getByRole('link', { name: /pdf-forms/ }));
+    const requests = await screen.findByRole('list', { name: 'Requests that it may fit' });
+    expect(within(requests).getByRole('link', { name: 'Fill the form' })).toHaveAttribute(
+      'href',
+      '/agents/sessions/one'
+    );
+    expect(requests).toHaveTextContent('same words: form');
+  });
+
   it('shows a skill that only older sessions name, with the numbers of all time', async () => {
     keepView({ period: '7d' });
     const api = createSampleApi();

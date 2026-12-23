@@ -82,6 +82,9 @@ type Batch struct {
 	Texts    []Text
 	// Listed has the skills and MCP servers that the agent could use.
 	Listed []Extension
+	// Shown says how the agent saw the skills of its list. Its description is what tells it when to
+	// open one, and an agent with many skills leaves some of them out.
+	Shown []Shown
 	// Invoked has the skills that the agent says it has in use. It can have started them long
 	// before, also in a step that the history has.
 	Invoked []Invoked
@@ -223,6 +226,12 @@ const (
 type Extension struct {
 	Kind ExtensionKind
 	Name string
+}
+
+// Shown is a skill in the list that an agent got, with its description or only with its name.
+type Shown struct {
+	Skill       string
+	Description bool
 }
 
 // Invoked is a skill in use, and when the agent said so.

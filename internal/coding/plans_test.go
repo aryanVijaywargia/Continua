@@ -33,6 +33,10 @@ func TestSlowQueriesUseAnIndex(t *testing.T) {
 			"SEARCH steps USING INDEX idx_steps_extensions", "SEARCH answer USING PRIMARY KEY (source=? AND seq<?)",
 		},
 		"ListFailedExtensionCalls :many": {"SCAN steps USING INDEX idx_steps_extensions"},
+		"ListSkillOpenings :many":        {"SCAN steps USING INDEX idx_steps_extensions"},
+		"ListCommandsAfterSkills :many": {
+			"SCAN opened USING INDEX idx_steps_extensions", "SEARCH commands USING INDEX sqlite_autoindex_commands_1 (source=? AND seq>? AND seq<?)",
+		},
 		// Once, and not again for each skill.
 		"ListInvokedSkills :many": {"LIST SUBQUERY 1\nSCAN steps USING INDEX idx_steps_extensions"},
 	} {

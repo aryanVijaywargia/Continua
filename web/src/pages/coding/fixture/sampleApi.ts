@@ -19,6 +19,7 @@ import type {
   CodingFinding,
   CodingFindingDetail,
   CodingMatch,
+  CodingMissedList,
   CodingProjectList,
   CodingReview,
   CodingReviewRequest,
@@ -28,6 +29,7 @@ import type {
   CodingSessionSort,
   CodingSetupItem,
   CodingSetupRequest,
+  CodingSkillList,
   CodingStatus,
   CodingStep,
   CodingText,
@@ -50,6 +52,7 @@ import { sampleEffects } from './effects';
 import { moreServers, moreSkills } from './moreSkills';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
+import { sampleMissed, sampleSkills } from './skills';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
 
 const HOUR = 3_600_000;
@@ -664,6 +667,11 @@ class SampleApi implements CodingApi {
   }
 
   async listExtensions(query: CodingFilter) {
+    return this.extensionsOf(query);
+  }
+
+  /** Apart, so that a test can count what a page asks for. */
+  private extensionsOf(query: CodingFilter) {
     this.requireConsent();
     const sessions = this.visible().filter(({ session }) => matches(session, query));
     const keys = [...new Set(sessions.flatMap(({ session }) => LISTED_EXTENSIONS[session.agent]))];
@@ -673,6 +681,19 @@ class SampleApi implements CodingApi {
     if (this.manySkills) extensions.push(...moreSkills(query.from), ...moreServers(query.from));
     extensions.sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
     return { extensions, session_count: sessions.length };
+  }
+
+  async listSkills({ agent, project }: CodingFilter): Promise<CodingSkillList> {
+    const { extensions } = this.extensionsOf({ agent, project });
+    const setup = await this.getCleanUp({ agent, project });
+    const sessions = this.visible().filter(({ session }) => matches(session, { agent, project }));
+    return sampleSkills(extensions, setup, sessions);
+  }
+
+  async listMissed(skill: string, { agent, project }: CodingFilter): Promise<CodingMissedList> {
+    this.requireConsent();
+    const sessions = this.visible().filter(({ session }) => matches(session, { agent, project }));
+    return sampleMissed(skill, sessions);
   }
 
   async getHealth() {
@@ -920,6 +941,19 @@ const withoutText = (step: CodingStep): CodingStep => ({
   ...(step.check ? { check: { ...step.check, evidence: undefined } } : {}),
 });
 
+/** How often something was used in each quarter of an hour, the first one first. */
+function overTime(steps: readonly CodingStep[]) {
+  const quarter = 15 * 60_000;
+  const uses = new Map<number, number>();
+  for (const step of steps) {
+    const at = Math.floor(Date.parse(step.started_at) / quarter) * quarter;
+    uses.set(at, (uses.get(at) ?? 0) + 1);
+  }
+  return [...uses]
+    .sort(([a], [b]) => a - b)
+    .map(([at, count]) => ({ at: new Date(at).toISOString(), uses: count }));
+}
+
 function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExtension {
   const extension = extensionOf(key);
   const listed = sessions.filter(({ session }) => LISTED_EXTENSIONS[session.agent].includes(key));
@@ -936,9 +970,10 @@ function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExt
   return {
     ...extension,
     listed_sessions: listed.length,
-    uses_over_time: uses.map(({ step }) => ({ at: step.started_at, uses: 1 })),
     used_sessions: new Set(uses.map(({ built }) => built)).size,
     uses: uses.length,
+    failed: uses.filter(({ step }) => step.mark === 'error').length,
+    uses_over_time: overTime(uses.map(({ step }) => step)),
     ...(uses.length > 0
       ? {
           last_used_at: uses
