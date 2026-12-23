@@ -24,6 +24,11 @@ const (
 	// new ones. fullEvery is the time between two looks at every file.
 	roundEvery = 2 * time.Second
 	fullEvery  = time.Minute
+	// restShare and longestRest are how long a session rests after an import: so many times as long as
+	// the import took, because each one counts the whole session again, and a long session at work
+	// gets new lines all the time.
+	restShare   = 50
+	longestRest = 30 * time.Second
 	// waitForResult is how long after the last change of its file a command can get a result.
 	waitForResult = 24 * time.Hour
 	// expireEvery is the time between two removals of the text that got too old.
@@ -71,6 +76,12 @@ type importer struct {
 	// done has the size and the time of each file at its last import, by its key, also when
 	// that failed.
 	done map[string]fileState
+	// rests has until when the files of a session rest that were read before, by its MainKey.
+	// It is nil in an importer that only reads what is there now.
+	rests map[string]time.Time
+	// left has the keys of the files that a round had no time for. They do not rest again, because the
+	// main file of a session at work is always the first one.
+	left map[string]bool
 	// running has the commands without a result, by the key of their file and their SourceID.
 	// The stored text can be hidden, masked or cut.
 	running map[[2]string]runningCommand
@@ -108,7 +119,7 @@ type work struct {
 }
 
 func newImporter(db *DB, histories []agentlog.History) *importer {
-	return &importer{db: db, histories: histories, round: roundEvery, done: map[string]fileState{}, running: map[[2]string]runningCommand{}}
+	return &importer{db: db, histories: histories, round: roundEvery, done: map[string]fileState{}, left: map[string]bool{}, running: map[[2]string]runningCommand{}}
 }
 
 func (im *importer) state() Progress {
@@ -122,6 +133,7 @@ func (im *importer) run(ctx context.Context) {
 	im.mu.Lock()
 	im.progress = Progress{StartedAt: time.Now().UTC()}
 	im.mu.Unlock()
+	im.rests = map[string]time.Time{}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	var lastFull time.Time
@@ -186,7 +198,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		im.mu.Unlock()
 		if allowed.none() {
 			if !im.guest { // What is stored still gets too old. A guest lets go of the file at once.
-				err = im.daily(ctx)
+				err = im.daily(ctx, allowed)
 			}
 			return false, cmp.Or(err, ErrNoConsent)
 		}
@@ -247,7 +259,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			if err != nil {
 				return false, err
 			}
-			if changed {
+			if changed && !im.rest(file) {
 				todo = append(todo, work{*file, history})
 			}
 		}
@@ -258,7 +270,8 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 	}
 	if full && listErrs == nil {
 		maps.DeleteFunc(im.done, func(key string, _ fileState) bool { return !listed[key] })
-		maps.DeleteFunc(im.running, func(id [2]string, _ runningCommand) bool { return time.Since(im.done[id[0]].modTime) > waitForResult })
+		maps.DeleteFunc(im.rests, func(_ string, until time.Time) bool { return time.Now().After(until) })
+		maps.DeleteFunc(im.running, func(id [2]string, _ runningCommand) bool { return !awaitsResults(im.done[id[0]].modTime) })
 	}
 	slices.SortStableFunc(todo, func(a, b work) int {
 		return cmp.Or(cmp.Compare(flag(a.Source.Subagent != nil), flag(b.Source.Subagent != nil)), b.ModTime.Compare(a.ModTime))
@@ -266,10 +279,16 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 	for i := range todo {
 		im.report(total, len(todo)-i)
 		if i > 0 && time.Now().After(deadline) { // Each call gets on, also when the look took long.
+			for j := range todo[i:] {
+				im.left[todo[i+j].Source.Key] = true
+			}
 			return true, listErrs
 		}
-		state := stateOf(&todo[i].File)
-		if err := im.importSafely(ctx, todo[i].history, &todo[i].File); err != nil {
+		delete(im.left, todo[i].Source.Key)
+		state, started := stateOf(&todo[i].File), time.Now()
+		err := im.importSafely(ctx, todo[i].history, &todo[i].File)
+		im.restAfter(&todo[i].File, time.Since(started))
+		if err != nil {
 			if ctx.Err() != nil {
 				return false, err
 			}
@@ -289,23 +308,83 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		im.done[todo[i].Source.Key] = state
 	}
 	im.report(total, im.waiting)
-	if err := im.daily(ctx); err != nil {
+	if err := im.daily(ctx, allowed); err != nil {
 		return false, errors.Join(listErrs, err)
 	}
 	return false, listErrs
 }
 
-// daily does once a day what needs no history file.
-func (im *importer) daily(ctx context.Context) error {
+// rest reports whether a file with something new has to wait, because its session was read just now.
+func (im *importer) rest(file *agentlog.File) bool {
+	state, read := im.done[file.Source.Key]
+	return read && !state.failed && !im.left[file.Source.Key] && time.Now().Before(im.rests[file.Source.MainKey])
+}
+
+// restAfter lets a session rest after an import that took so long. The imports of its files add up.
+func (im *importer) restAfter(file *agentlog.File, took time.Duration) {
+	if im.rests == nil {
+		return
+	}
+	key, now := file.Source.MainKey, time.Now()
+	until := im.rests[key]
+	if until.Before(now) {
+		until = now
+	}
+	if until = until.Add(restShare * took); until.After(now.Add(longestRest)) {
+		until = now.Add(longestRest)
+	}
+	im.rests[key] = until
+}
+
+// daily does what is enough once a day.
+func (im *importer) daily(ctx context.Context, allowed *Permission) error {
 	if time.Since(im.expiredAt) < expireEvery {
 		return nil
 	}
 	im.expiredAt = time.Now()
-	err := errors.Join(im.db.FindProjects(ctx), im.db.ExpireText(ctx))
+	old, err := im.oldFolders(ctx, allowed)
+	err = errors.Join(err, im.db.FindProjects(ctx, old), im.db.ExpireText(ctx))
 	if err != nil {
 		im.expiredAt = im.expiredAt.Add(fullEvery - expireEvery) // Not again in every round.
 	}
 	return err
+}
+
+// oldFolders returns the folders whose path went away with their old text, by their id, as far as a
+// history file that the user lets Continua read still says it.
+func (im *importer) oldFolders(ctx context.Context, allowed *Permission) (map[string]string, error) {
+	if im.guest {
+		return nil, nil
+	}
+	rows, err := im.db.q.ListFilesOfOldFolders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the files of old folders: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	rowOf := make(map[string]*codingsqlite.ListFilesOfOldFoldersRow, len(rows))
+	for i := range rows {
+		rowOf[rows[i].FileKey] = &rows[i]
+	}
+	old := map[string]string{}
+	for _, history := range im.histories {
+		if im.ask && !slices.Contains(allowed.Agents, history.Agent()) && len(allowed.Projects[history.Agent()]) == 0 {
+			continue // To list the files opens them.
+		}
+		files, _ := history.Files(true) // Those that can be listed are enough.
+		for i := range files {
+			row := rowOf[files[i].Source.Key]
+			if row == nil || old[row.Folder] != "" || im.ask && !allowed.Covers(history.Agent(), deref(row.Project)) {
+				continue
+			}
+			in, err := history.Where(&files[i])
+			if in = repositoryFolder(in); err == nil && repositoryID(in) == row.Folder {
+				old[row.Folder] = in
+			}
+		}
+	}
+	return old, nil
 }
 
 // projectOf returns the id of the project in which the session of a file was. It looks only at where
@@ -560,6 +639,11 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 		return err
 	}
 	defer func() { f.Close() }()
+	if !awaitsResults(file.ModTime) {
+		// Not at the next full look: the first import reads all files before it, and these texts can be
+		// a large part of an old file.
+		defer maps.DeleteFunc(im.running, func(id [2]string, _ runningCommand) bool { return id[0] == key })
+	}
 	in, err := newInput(f, history.ReaderVersion())
 	if err != nil {
 		return err
@@ -621,6 +705,10 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 		return nil
 	})
 }
+
+// awaitsResults reports whether a command in a file that changed last at this time can still get its
+// result.
+func awaitsResults(modTime time.Time) bool { return time.Since(modTime) <= waitForResult }
 
 // runningCommand has the texts of a command. output is what it printed so far, or nil.
 type runningCommand struct {

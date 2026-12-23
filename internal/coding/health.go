@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"slices"
 	"strconv"
@@ -107,6 +108,9 @@ type Overview struct {
 	Sessions int
 	// Bytes is the size of the file with its WAL.
 	Bytes int64
+	// Revision is another one after each change of the file, by any process, and after a search that
+	// found something new. It says nothing else.
+	Revision string
 }
 
 // Overview reads what is in the file.
@@ -154,10 +158,15 @@ func (db *DB) Overview(ctx context.Context) (*Overview, error) {
 			overview.Projects = append(overview.Projects, project)
 		}
 	}
+	writes, news := db.found.revision()
+	revision := fnv.New64a()
+	fmt.Fprint(revision, writes, " ", news)
 	for _, suffix := range []string{"", "-wal"} {
 		if info, err := os.Stat(db.path + suffix); err == nil {
 			overview.Bytes += info.Size()
+			fmt.Fprint(revision, " ", info.Size(), " ", info.ModTime().UnixNano())
 		}
 	}
+	overview.Revision = strconv.FormatUint(revision.Sum64(), 36)
 	return overview, nil
 }

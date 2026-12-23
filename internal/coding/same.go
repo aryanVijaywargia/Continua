@@ -189,8 +189,24 @@ var (
 	testFolder = regexp.MustCompile(`/((Test|Benchmark|Fuzz|Example)[^/]*\d/\d{3}|pytest-of-[^/]+/pytest-\d+)(/|$)`)
 )
 
+// chatFolders is where a program makes a folder for each chat that has no project: T3 Code. These chats
+// are one project, chatsName, because each of these folders is used once, and a list of them says
+// nothing.
+var chatFolders = regexp.MustCompile(`^.+/\.t3/scratch(/|$)`)
+
+const chatsName = "Chats without a project"
+
+// chatsFolder returns the folder with all chats of the program when a folder is one of them, or "". It
+// looks only at the path.
+func chatsFolder(folder string) string {
+	return strings.TrimSuffix(chatFolders.FindString(folder), "/")
+}
+
 // isTemporary reports whether a folder is, or is in, one that a program or a person made for a short time.
 func isTemporary(folder string) bool {
+	if chatsFolder(folder) != "" {
+		return false
+	}
 	return temporaryIn.MatchString(folder) || temporaryPart.MatchString(folder) || testFolder.MatchString(folder)
 }
 

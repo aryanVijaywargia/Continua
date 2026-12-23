@@ -3,7 +3,7 @@
 import { hashKey, keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { CodingActivitySplit, CodingActivityStep, CodingFilter } from '../../api/coding';
 import { useCodingApi } from './CodingApiContext';
-import { CODING_KEY, LIST_POLL_MS } from './queries';
+import { CODING_KEY, GROWS } from './queries';
 
 /** The days and hours of a chart are those of the person. */
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -22,7 +22,7 @@ export function useCodingActivity(
     queryFn: ({ signal }) => api.getActivity(query, signal),
     enabled,
     placeholderData: keepPreviousData,
-    ...(polls ? { refetchInterval: LIST_POLL_MS } : { staleTime: Infinity }),
+    ...(polls ? GROWS : { staleTime: Infinity }),
   });
 }
 
@@ -34,7 +34,7 @@ export function useCodingHours(filter: CodingFilter) {
     queryKey: [...CODING_KEY, 'hours', query],
     queryFn: ({ signal }) => api.getHours(query, signal),
     placeholderData: keepPreviousData,
-    refetchInterval: LIST_POLL_MS,
+    ...GROWS,
   });
 }
 
@@ -50,6 +50,6 @@ export function useLatestSessions(filter: CodingFilter, perProject: number) {
     queryFn: ({ signal }) => api.listLatestSessions({ ...filter, per_project: perProject }, signal),
     placeholderData: (previous, query) =>
       query && hashKey(query.queryKey.slice(0, -1)) === hashKey(key) ? previous : undefined,
-    refetchInterval: LIST_POLL_MS,
+    ...GROWS,
   });
 }
