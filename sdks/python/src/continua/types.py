@@ -4758,6 +4758,10 @@ class CodingRequest(BaseModel):
         ...,
         description="True when the request is a copy from the session that this one continues",
     )
+    automatic: bool | None = Field(
+        None,
+        description="True when nobody typed the request, such as one of a plugin or a script",
+    )
     facts: list[CodingFact]
 
 

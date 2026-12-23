@@ -28,7 +28,7 @@ import (
 
 // readerVersion is the version of what this package finds in a session. A change needs a new one, and
 // then every session is read again.
-const readerVersion = 2
+const readerVersion = 3
 
 // liveFor is how long after its last change a session is looked at whenever the database changed.
 const liveFor = 24 * time.Hour
@@ -103,7 +103,9 @@ func (h *History) Folder() string {
 }
 
 // checkedVersions are the versions whose real databases the reader was compared with.
-var checkedVersions = []string{"1.19.6", "2.6.7"}
+var checkedVersions = []string{
+	"1.18.20", "1.18.21", "1.18.22", "1.18.23", "1.18.29", "1.19.5", "1.19.6", "2.0.18", "2.0.32", "2.6.7",
+}
 
 // Checked implements agentlog.History.
 func (h *History) Checked(version string) bool { return slices.Contains(checkedVersions, version) }

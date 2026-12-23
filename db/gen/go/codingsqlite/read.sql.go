@@ -581,7 +581,7 @@ func (q *Queries) ListReadServers(ctx context.Context) ([]string, error) {
 }
 
 const listRequests = `-- name: ListRequests :many
-SELECT requests.number, requests.started_at, requests.ended_at, requests.first_seq, messages.counted_in,
+SELECT requests.number, requests.typed, requests.started_at, requests.ended_at, requests.first_seq, messages.counted_in,
        texts.text AS prompt, texts.original_bytes AS prompt_bytes
 FROM requests
 JOIN messages ON messages.id = requests.message
@@ -592,6 +592,7 @@ ORDER BY requests.number
 
 type ListRequestsRow struct {
 	Number      int64
+	Typed       int64
 	StartedAt   int64
 	EndedAt     int64
 	FirstSeq    *int64
@@ -611,6 +612,7 @@ func (q *Queries) ListRequests(ctx context.Context, source int64) ([]ListRequest
 		var i ListRequestsRow
 		if err := rows.Scan(
 			&i.Number,
+			&i.Typed,
 			&i.StartedAt,
 			&i.EndedAt,
 			&i.FirstSeq,

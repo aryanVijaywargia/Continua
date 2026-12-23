@@ -68,14 +68,22 @@ func (s *openCode) tell(parent string) {
 	for i, turn := range s.turns {
 		s.turn(i)
 		at := s.clock
-		asked := s.message("user", at, record{"time": record{"created": at.UnixMilli()}}, turn.prompt)
+		times := record{"time": record{"created": at.UnixMilli()}}
+		if s.goesOn != "" && !s.copies {
+			s.message("synthetic", at, times, "<fork-notice>\nThis conversation is a fork of another conversation.\n</fork-notice>")
+		}
+		kind := "user"
+		if !s.old && i == 1 && s.goesOn == "" {
+			kind = "synthetic" // A plugin asks for the second turn.
+		}
+		asked := s.message(kind, at, times, turn.prompt)
 		if s.old {
 			s.part(asked, 0, record{"type": "text", "text": turn.prompt}, at)
 		}
 		for j := range turn.answers {
 			s.answer(asked, &turn.answers[j])
 		}
-		if !s.old && i == len(s.turns)-1 {
+		if !s.old {
 			s.message("idle", s.clock, record{"time": record{"created": s.clock.UnixMilli()}, "outcome": "succeeded"}, "")
 		}
 	}
@@ -103,8 +111,11 @@ func (s *openCode) message(kind string, at time.Time, data record, text string) 
 		s.run(`INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)`, id, s.id, ms, ms, string(encode(data)))
 		return id
 	}
-	if kind == "user" {
+	switch kind {
+	case "user":
 		data["text"], data["files"] = text, []string{}
+	case "synthetic":
+		data["text"] = text
 	}
 	s.run(`INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		id, s.id, kind, s.rows*3, ms, ms, string(encode(data)))

@@ -17,7 +17,7 @@ SESSION "Tide clock is late in winter" in=/home/dev/projects/tide-clock version=
     TOOL mcp__tracker__close_issue error 1s |  | the tracker is closed
     TOOL shell denied 3s | git push | Permission denied: shell
     LLM made-up-1 2s tokens 90+0+1790>25 | The clock is right in winter now. The push still needs you.
-  13:01:18 typed: Write the release notes.
+  13:01:18 asked: Write the release notes.
     LLM made-up-1 2s tokens 70+0+1880>15
     TOOL skill ok 1s skill release-notes | release-notes | --- / name: release-notes / description: Write the release notes. / --- / Group the changes by harbor.
     LLM made-up-1 2s tokens 60+0+1950>20 | North harbor: the clock is right in winter.

@@ -1677,6 +1677,18 @@ describe('a session', () => {
     expect(within(section).getAllByRole('link', { name: /^Open the step/ })).toHaveLength(1);
   });
 
+  it('says that nobody typed a request', async () => {
+    const api = createSampleApi();
+    const getSession = api.getSession.bind(api);
+    api.getSession = async (id) => {
+      const detail = await getSession(id);
+      const [first, ...others] = detail.requests;
+      return { ...detail, requests: [{ ...first, automatic: true }, ...others] };
+    };
+    open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);
+    expect(await screen.findByText('Not typed, a program asked for it')).toBeInTheDocument();
+  });
+
   it('does not show a 0 for tokens that the history leaves out', async () => {
     const api = createSampleApi();
     const none = { input: 0, cache_write: 0, cache_read: 0, output: 0 };
@@ -2997,7 +3009,7 @@ describe('the other pages', () => {
       };
     });
     open(PATHS.sessions, api);
-    const old = await screen.findAllByRole('link', { name: /Title deleted after 90 days/ });
+    const old = await screen.findAllByRole('link', { name: /Text deleted after 90 days/ });
     expect(old.length).toBeGreaterThan(0);
     expect(screen.getAllByRole('link', { name: /Untitled session/ }).length).toBeGreaterThan(0);
   });

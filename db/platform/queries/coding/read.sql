@@ -57,7 +57,7 @@ WHERE sources.session IN (sqlc.slice(sessions))
 ORDER BY step_details.started_at, step_details.source, step_details.seq;
 
 -- name: ListRequests :many
-SELECT requests.number, requests.started_at, requests.ended_at, requests.first_seq, messages.counted_in,
+SELECT requests.number, requests.typed, requests.started_at, requests.ended_at, requests.first_seq, messages.counted_in,
        texts.text AS prompt, texts.original_bytes AS prompt_bytes
 FROM requests
 JOIN messages ON messages.id = requests.message

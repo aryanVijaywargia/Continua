@@ -6242,6 +6242,8 @@ export interface components {
             first_seq?: number;
             /** @description True when the request is a copy from the session that this one continues */
             inherited: boolean;
+            /** @description True when nobody typed the request, such as one of a plugin or a script */
+            automatic?: boolean;
             facts: components["schemas"]["CodingFact"][];
         };
         /** @description One subagent. Its numbers and facts leave out the subagents that it started. */

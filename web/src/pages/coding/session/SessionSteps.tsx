@@ -381,6 +381,7 @@ function RequestSteps({
           <p className="m-0 mt-1 text-xs text-fg-3">Only this part of the prompt is here.</p>
         ) : null}
         <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-fg-3">
+          {request.automatic ? <span>Not typed, a program asked for it</span> : null}
           <span>{formatDuration(request.length_ms)}</span>
           <span>{plural(request.step_count, 'step')}</span>
           {allTokens(request.tokens) > 0 ? (

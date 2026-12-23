@@ -75,7 +75,7 @@ const DAY_MS = 86_400_000;
 /** The name of a session without a title. Continua deletes titles with the other old text. */
 export function untitledText(at: string, keepTextDays = 0): string {
   const isOld = keepTextDays > 0 && Date.now() - Date.parse(at) > keepTextDays * DAY_MS;
-  return isOld ? `Title deleted after ${keepTextDays} days` : UNTITLED_SESSION;
+  return isOld ? `Text deleted after ${keepTextDays} days` : UNTITLED_SESSION;
 }
 
 export function uncheckedText({ agent, agent_version }: CodingSession): string {

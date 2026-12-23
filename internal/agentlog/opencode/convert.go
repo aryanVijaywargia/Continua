@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,11 @@ type converter struct {
 	background map[string]*whole.Call
 	// byUser has the ids of the messages with which the user ran a command.
 	byUser map[string]bool
+	// notTyped is what a plugin asked for. It is a request when an answer follows, and not a note before what
+	// the user writes.
+	notTyped *whole.Prompt
+	// working is true while the model works on a request.
+	working bool
 }
 
 func newConverter(about *session, servers []string) *converter {
@@ -83,6 +89,8 @@ type answer struct {
 	Error    *failure `json:"error"`
 	Time     times    `json:"time"`
 	Model    model    `json:"model"`
+	Finish   string   `json:"finish"`
+	Summary  bool     `json:"summary"`
 }
 
 type model struct {
@@ -248,12 +256,13 @@ func (c *converter) oldPrompt(m *message, blocks []block) {
 		Time times `json:"time"`
 	}
 	_ = json.Unmarshal(m.data, &user) // The same.
-	var texts, others []string
+	var texts, others, notTyped []string
 	for i := range blocks {
 		switch b := &blocks[i]; b.Type {
 		case "text":
 			if b.Synthetic {
 				c.byUser[m.id] = c.byUser[m.id] || strings.HasPrefix(b.Text, executedByUser)
+				notTyped = append(notTyped, b.Text)
 				continue
 			}
 			texts = append(texts, b.Text)
@@ -269,7 +278,24 @@ func (c *converter) oldPrompt(m *message, blocks []block) {
 			c.compaction(m, trigger, &user.Time)
 		}
 	}
+	if len(texts)+len(others) == 0 && !c.byUser[m.id] {
+		c.synthetic(m, &user.Time, strings.Join(notTyped, "\n\n"))
+		return
+	}
 	c.prompt(m, &user.Time, texts, others)
+}
+
+// notes are the starts of texts that OpenCode itself adds for the model.
+var notes = []string{"<background-result", "<fork-notice", "<system-reminder", "<task"}
+
+// synthetic takes a text that a plugin or OpenCode added for the model.
+func (c *converter) synthetic(m *message, t *times, text string) {
+	text = strings.TrimSpace(text)
+	isNote := slices.ContainsFunc(notes, func(start string) bool { return strings.HasPrefix(text, start) })
+	if text == "" || isNote || c.working {
+		return
+	}
+	c.notTyped = &whole.Prompt{ID: m.id, Copy: copyOf("synthetic", m.at, t, &tokens{}, text), At: milli(cmp.Or(t.Created, m.at)), Text: text}
 }
 
 // prompt adds what the user wrote, or without a text the names of the files that came with it.
@@ -278,6 +304,7 @@ func (c *converter) prompt(m *message, t *times, texts, others []string) {
 	if text = cmp.Or(text, strings.TrimSpace(strings.Join(others, ", "))); text == "" {
 		return
 	}
+	c.notTyped, c.working = nil, true
 	c.out.Add(whole.Event{Prompt: &whole.Prompt{
 		ID: m.id, Copy: copyOf("user", m.at, t, &tokens{}, text), At: milli(cmp.Or(t.Created, m.at)), Typed: true, Text: text,
 	}})
@@ -338,6 +365,9 @@ func (c *converter) newMessage(m *message, parts []part) {
 		if call := c.background[data.Metadata.ShellID]; call != nil && data.Metadata.State != "running" {
 			c.ended(call, data.Text, data.Metadata.Exit, data.Metadata.Truncated, at)
 		}
+		c.synthetic(m, &data.Time, data.Text)
+	case "idle":
+		c.working = false
 	}
 }
 
@@ -363,6 +393,11 @@ func markOf(exit int) agentlog.Mark {
 }
 
 func (c *converter) answer(m *message, a *answer, blocks []block) {
+	if c.notTyped != nil {
+		c.out.Add(whole.Event{Prompt: c.notTyped})
+	}
+	// OpenCode goes on after a summary by itself, with a text that nobody typed.
+	c.notTyped, c.working = nil, a.Summary || a.Finish != "stop" && a.Error == nil
 	var texts []string
 	for i := range blocks {
 		if b := &blocks[i]; b.Type == "text" && !b.Synthetic && strings.TrimSpace(b.Text) != "" {
