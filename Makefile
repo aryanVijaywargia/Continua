@@ -166,7 +166,7 @@ e2e: ## Run E2E tests (requires running server and database)
 
 e2e-sqlite: ## Build continua, start it with no DATABASE_URL in a temp CONTINUA_HOME, and test the Python SDK against it
 	go build -o bin/continua ./cmd/continua
-	cd sdks/python && CONTINUA_BIN="$(CURDIR)/bin/continua" uv run pytest tests/test_local_server_e2e.py tests/test_run_e2e.py tests/test_mcp_e2e.py -v
+	cd sdks/python && CONTINUA_BIN="$(CURDIR)/bin/continua" uv run pytest tests/test_local_server_e2e.py tests/test_run_e2e.py tests/test_mcp_e2e.py tests/test_model_e2e.py -v
 
 test-web-ai: build-web ## Run web/e2e-ai: the console in a real server whose AI model is scripted
 	go build -tags aifake -o bin/continua-aifake ./cmd/continua
