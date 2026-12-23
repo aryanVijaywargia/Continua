@@ -164,8 +164,11 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 	case err != nil:
 		return nil, err
 	}
-	if after, err := skilltest.State(ctx, t.Suite.Project); err != nil || after != before {
-		t.Say("The project is not as it was before the test. If nobody worked in it, tell the makers of Continua: a run must not reach it.")
+	if after, err := skilltest.State(ctx, t.Suite.Project); err != nil {
+		t.Say(fmt.Sprintf("Continua can't see if the project is as it was before the test: %v", err))
+	} else if changed := skilltest.Changed(before, after); len(changed) > 0 {
+		t.Say(fmt.Sprintf("This changed in your project while the test ran: %s. The runs work in copies, so it was most likely you or another "+
+			"program, and the result still counts. If you know nothing about it, please tell the makers of Continua.", list(changed)))
 	}
 	r.FinishedAt = time.Now().UTC()
 	if err := t.write(r); err != nil {
@@ -209,7 +212,38 @@ func (t *Test) plan(name string, tasks []string) *skilltest.Plan {
 	return &skilltest.Plan{
 		Tasks: tasks, Seed: seedOf(t.Folder + name), AtOnce: t.AtOnce, Log: filepath.Join(t.Folder, name+".jsonl"),
 		About: []string{name, filepath.Base(t.Folder)}, // Its name is made from all that must stay the same.
+		Note:  t.sayProgress(time.Now()),
 	}
+}
+
+// pause is how long nothing is said about the runs. The first one says that they work.
+const pause = 30 * time.Second
+
+// sayProgress says now and then how many runs are done, so that nobody thinks that the test hangs.
+func (t *Test) sayProgress(began time.Time) func(done, of int) {
+	last, before := time.Time{}, 0
+	return func(done, of int) {
+		if of != before && before > 0 {
+			t.Say(fmt.Sprintf("There is no clear answer after %d runs, so %d more follow.", before, of-before))
+		}
+		before = of
+		if done < of && time.Since(last) < pause {
+			return
+		}
+		last = time.Now()
+		t.Say(fmt.Sprintf("%d of %d runs are done, after %s.", done, of, tookText(time.Since(began))))
+	}
+}
+
+func tookText(took time.Duration) string {
+	if took < time.Minute {
+		return fmt.Sprintf("%d seconds", int(took.Seconds()))
+	}
+	minutes := int(took.Minutes())
+	if minutes == 1 {
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d minutes", minutes)
 }
 
 func seedOf(text string) (seed uint64) {

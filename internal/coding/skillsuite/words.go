@@ -119,10 +119,28 @@ func (v *Verdict) Says() []string {
 	for _, reason := range v.Reasons {
 		says = append(says, reasons[reason])
 	}
+	if better, worse := v.differs(); v.Word == verdict.Helps {
+		says = append(says, fmt.Sprintf("It did better in %d of %d tasks.", better, len(v.Tasks)))
+	} else if v.Word == verdict.Hurts {
+		says = append(says, fmt.Sprintf("It did worse in %d of %d tasks.", worse, len(v.Tasks)))
+	}
 	if v.First != "" && v.First == v.Word {
 		says = append(says, "New runs showed the same again. The numbers are from these new runs.")
 	}
 	return says
+}
+
+// differs counts the tasks in which the two sides are not the same.
+func (v *Verdict) differs() (better, worse int) {
+	for _, task := range v.Tasks {
+		switch {
+		case task.With > task.Without:
+			better++
+		case task.With < task.Without:
+			worse++
+		}
+	}
+	return better, worse
 }
 
 // CostText says how much more or less a run with the skill costs, or "" when nobody knows.

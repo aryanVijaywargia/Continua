@@ -26,7 +26,8 @@ export function SkillAnswer({
   const [isOpen, setIsOpen] = useState(false);
   const result = results.find(({ label }) => label === picked) ?? results[0];
   if (!result) return null;
-  const { finished_at, notes, opening, runs, skill_changed, test, test_changed, verdict } = result;
+  const { broken, finished_at, notes, opening, refused, runs } = result;
+  const { skill_changed, test, test_changed, verdict } = result;
   const chip = chipOf(result);
   const [answer, ...reasons] = verdict?.says ?? opening?.says ?? [];
   const tasks = [...(verdict?.tasks ?? [])].sort((a, b) => differenceOf(b) - differenceOf(a));
@@ -81,6 +82,9 @@ export function SkillAnswer({
             <dl className="m-0 mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
               <Share name="Right without it" share={verdict.passed_without} color="var(--bar)" />
               <Share name="Right with it" share={verdict.passed_with} color="var(--series-1)" />
+              {verdict.word === 'not_tested' ? null : (
+                <Difference high={verdict.high} low={verdict.low} />
+              )}
             </dl>
             <table
               aria-label="Tasks of the test"
@@ -123,12 +127,6 @@ export function SkillAnswer({
       </div>
       {isOpen ? (
         <div className="max-w-[76ch] text-xs leading-[1.6] text-fg-2">
-          {verdict && verdict.word !== 'not_tested' ? (
-            <p className="m-0 mt-2.5">
-              The difference is most likely between {points(verdict.low)} and {points(verdict.high)}{' '}
-              points.
-            </p>
-          ) : null}
           {opening ? (
             <ul aria-label="Requests of the test" className="m-0 mt-2.5 list-none p-0">
               {opening.requests.map(({ about, opened, runs: all }) => (
@@ -170,6 +168,10 @@ export function SkillAnswer({
           {modelName(result.model)}, {dayText(new Date(finished_at))}, {plural(runs, 'run')}
           {test.project ? ` in ${test.project}` : ''}
         </span>
+        {broken > 0 ? <span>{plural(broken, 'run')} broke</span> : null}
+        {refused > 0 ? (
+          <span className="text-warn">{plural(refused, 'call')} refused by the lock</span>
+        ) : null}
       </div>
       {tests
         .filter(({ state }) => state === 'started' || state === 'over' || state === 'invalid')
@@ -210,6 +212,26 @@ function Share({ color, name, share }: { color: string; name: string; share: num
         <Bar color={color} share={share} />
       </span>
       <dd className={`m-0 font-medium ${NUMBER}`}>{Math.round(100 * share)}%</dd>
+    </>
+  );
+}
+
+/** How much better the skill may really be. A wide band says that the runs know little about the size. */
+function Difference({ high, low }: { high: number; low: number }) {
+  const place = (part: number) => 50 * (1 + Math.max(-1, Math.min(1, part)));
+  return (
+    <>
+      <dt className="text-fg-2">Likely difference</dt>
+      <span aria-hidden="true" className="relative block h-1 rounded-[2px] bg-[var(--heat-0)]">
+        <span
+          className="absolute inset-y-0 min-w-[2px] rounded-[2px] bg-[var(--series-1)] opacity-60"
+          style={{ left: `${place(low)}%`, width: `${place(high) - place(low)}%` }}
+        />
+        <span className="absolute -inset-y-[3px] left-1/2 w-px bg-fg-3" />
+      </span>
+      <dd className={`m-0 font-medium ${NUMBER}`}>
+        {points(low)} to {points(high)} points
+      </dd>
     </>
   );
 }

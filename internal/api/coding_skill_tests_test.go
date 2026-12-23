@@ -46,7 +46,7 @@ func TestCodingSkillTests(t *testing.T) {
 	put(filepath.Join(folder, skillsuite.FileName), skillsuite.Suite{Skill: "tides", Project: filepath.Join(home, "shop"), Promise: "It knows the tides.", Requests: requests})
 	put(filepath.Join(folder, "0123abcd", "made-by-continua"), "")
 	put(filepath.Join(folder, "0123abcd", "result.json"), skillsuite.Report{
-		Skill: "tides", Model: "claude-opus-5-6", FinishedAt: time.Now(), Runs: 40, Versions: []string{"2.1.357"},
+		Skill: "tides", Model: "claude-opus-5-6", FinishedAt: time.Now(), Runs: 40, Broken: 1, Refused: 29, Versions: []string{"2.1.357"},
 		Verdict: &skillsuite.Verdict{Word: verdict.Helps, First: verdict.Helps, PassedWith: 1, Low: 0.5, High: 1, Tasks: []skillsuite.TaskCount{{Name: "a", Runs: 2, With: 2, Opened: 2}}},
 		Opening: &skillsuite.Opening{Opening: &verdict.Opening{Reach: verdict.Opens, Named: verdict.Count{Runs: 6, Opened: 6}}},
 	})
@@ -63,6 +63,7 @@ func TestCodingSkillTests(t *testing.T) {
 	assert.Equal(t, "continua skills test sea --model claude-opus-5-6 --again", result.Again)
 	require.NotNil(t, sea.SkillInProject)
 	assert.False(t, *sea.SkillInProject)
+	assert.Equal(t, []int{40, 1, 29}, []int{result.Runs, result.Broken, result.Refused})
 	assert.Equal(t, CodingSkillVerdictWord("helps"), result.Verdict.Word)
 	assert.Equal(t, "The skill helps with these tasks.", result.Verdict.Says[0])
 	assert.Equal(t, []CodingSkillTaskCount{{Name: "a", Runs: 2, PassedWith: 2, Opened: 2}}, result.Verdict.Tasks)

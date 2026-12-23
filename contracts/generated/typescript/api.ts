@@ -6888,6 +6888,10 @@ export interface components {
             test_changed: boolean;
             /** @description How many runs of the agent it took */
             runs: number;
+            /** @description How many of them broke and don't count */
+            broken: number;
+            /** @description How many calls of the agent the lock around the runs refused */
+            refused: number;
             /** @description Sentences about the runs */
             notes: string[];
             verdict?: components["schemas"]["CodingSkillVerdict"];

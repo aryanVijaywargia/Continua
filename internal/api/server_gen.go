@@ -3577,7 +3577,10 @@ type CodingSkillTestList struct {
 // CodingSkillTestResult defines model for CodingSkillTestResult.
 type CodingSkillTestResult struct {
 	// Again What the user runs in a terminal to test it again with this model
-	Again      string    `json:"again"`
+	Again string `json:"again"`
+
+	// Broken How many of them broke and don't count
+	Broken     int       `json:"broken"`
 	FinishedAt time.Time `json:"finished_at"`
 	Model      string    `json:"model"`
 
@@ -3586,6 +3589,9 @@ type CodingSkillTestResult struct {
 
 	// Opening Whether the agent opens the skill when a request needs it
 	Opening *CodingSkillOpening `json:"opening,omitempty"`
+
+	// Refused How many calls of the agent the lock around the runs refused
+	Refused int `json:"refused"`
 
 	// Runs How many runs of the agent it took
 	Runs int `json:"runs"`

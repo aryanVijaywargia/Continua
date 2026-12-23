@@ -106,14 +106,28 @@ func TestPlay(t *testing.T) {
 			last, err := test.Prepare(t.Context(), false)
 			require.NoError(t, err)
 			require.Nil(t, last)
+			said := []string{}
+			test.Say = func(line string) { said = append(said, line) }
+			var once sync.Once
+			do := test.Do
+			test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+				once.Do(func() { write(t, test.Suite.Project, ".other/lock.json", "{}") })
+				return do(ctx, job)
+			}
 			r, err := test.Play(t.Context())
 			require.NoError(t, err)
+			require.Len(t, said, 6)
+			assert.Contains(t, said[0], "1 of 32 runs are done, after ")
+			assert.Contains(t, said[1], "32 of 32 runs are done, after ")
+			assert.Contains(t, said[2], "The first round has a clear result.")
+			assert.Contains(t, said[3], "1 of 32 ")
+			assert.Contains(t, said[5], "This changed in your project while the test ran: .other/lock.json. The runs work in copies")
 			assert.Equal(t, verdict.Helps, r.Verdict.Word)
 			assert.Equal(t, verdict.Helps, r.Verdict.First)
 			assert.Equal(t, 64, r.Runs, "two rounds")
 			assert.Equal(t, TaskCount{Name: "note-0", Runs: 2, Without: 0, With: 2, Opened: 2}, r.Verdict.Tasks[0])
 			assert.Equal(t, verdict.SamePrice, r.Verdict.Cost.Price)
-			for _, want := range []string{"The skill helps with these tasks.", "New runs showed the same again.", "costs about as much", "64 runs with Claude Code 2.1.356"} {
+			for _, want := range []string{"The skill helps with these tasks.", "It did better in 8 of 8 tasks.", "New runs showed the same again.", "costs about as much", "64 runs with Claude Code 2.1.356"} {
 				assert.Contains(t, r.Text(), want)
 			}
 

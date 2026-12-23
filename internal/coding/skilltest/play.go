@@ -81,7 +81,13 @@ type Plan struct {
 	Log string
 	// Look is verdict.First, or verdict.Confirm for the round after it.
 	Look func(*verdict.Test) (*verdict.Verdict, error)
+	// Note, when it is there, hears after each run that counts how many are done, and how many it takes at least to an
+	// answer. That number grows when the answer is not clear. Only one call at a time.
+	Note func(done, of int)
 }
+
+// firstLook is after how many runs of a task on each side the rule can have a word.
+const firstLook = 2
 
 // Played is a finished test.
 type Played struct {
@@ -104,6 +110,7 @@ func (p *Plan) Play(ctx context.Context, do func(context.Context, Spec) (*Result
 				specs = append(specs, Spec{Task: task, With: with, Number: number})
 			}
 		}
+		g.of = len(specs) * max(number, firstLook)
 		if err := g.round(ctx, number, specs); err != nil {
 			return nil, err
 		}
@@ -144,7 +151,9 @@ type game struct {
 
 	lock    sync.Mutex
 	results []Result
-	failed  int
+	// of is what Plan.Note hears as the number of all runs.
+	of     int
+	failed int
 	// limit is what the first run at a limit of the plan said.
 	limit string
 }
@@ -364,6 +373,15 @@ func (g *game) add(r *Result) error {
 		return err
 	}
 	g.results = append(g.results, *r)
+	if g.plan.Note != nil && r.Broken == "" {
+		done := 0
+		for i := range g.results {
+			if g.results[i].Broken == "" {
+				done++
+			}
+		}
+		g.plan.Note(done, g.of)
+	}
 	if g.limit == "" {
 		g.limit = r.Limit
 	}

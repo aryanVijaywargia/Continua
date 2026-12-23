@@ -2603,6 +2603,9 @@ describe('the other pages', () => {
 
     await act(() => router.navigate('/agents/skills/commit-message'));
     expect(await help()).toHaveTextContent('The skill helps with these tasks.');
+    expect(await help()).toHaveTextContent('Likely difference+31 to +72 points');
+    expect(await help()).toHaveTextContent('1 run broke');
+    expect(await help()).toHaveTextContent('29 calls refused by the lock');
     const tasks = within(await help()).getByRole('table', { name: 'Tasks of the test' });
     expect(within(tasks).getAllByRole('row')).toHaveLength(5);
     await user.click(within(await help()).getByRole('button', { name: 'Show 4 more' }));

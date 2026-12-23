@@ -136,8 +136,12 @@ func play(ctx context.Context, p *plant, out, who string, atOnce int, do agent) 
 			return nil, err
 		}
 		report(p, name, played)
-		if after, err := skilltest.State(ctx, project); err != nil || after != before {
-			return nil, errors.Join(errors.New("the project is not as it was before the runs"), err)
+		after, err := skilltest.State(ctx, project)
+		if err != nil {
+			return nil, err
+		}
+		if changed := skilltest.Changed(before, after); len(changed) > 0 {
+			return nil, fmt.Errorf("the project is not as it was before the runs: %s", strings.Join(changed, ", "))
 		}
 		return played, nil
 	}
