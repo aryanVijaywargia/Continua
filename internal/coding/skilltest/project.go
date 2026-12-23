@@ -224,11 +224,15 @@ func copyFile(project, folder, name, without string) (isThere, isCleaned bool, e
 		return false, false, err
 	}
 	defer func() { _ = source.Close() }()
-	start, err := io.ReadAll(io.LimitReader(source, 1<<20)) // A key is in a small file or at the top of one.
+	most := int64(1 << 20) // A key is in a small file or at the top of one.
+	if packed.MatchString(name) {
+		most = mostRead // An archive has its list at the end.
+	}
+	start, err := io.ReadAll(io.LimitReader(source, most))
 	if err != nil {
 		return false, false, err
 	}
-	if isProgram(start) && hasTokenInside(start) {
+	if (isProgram(start) || packed.MatchString(name)) && hasKeyInside(start) {
 		return false, false, nil
 	}
 	isCode := code.MatchString(name)

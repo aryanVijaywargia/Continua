@@ -613,10 +613,10 @@ func TestRealClaude_Supplies(t *testing.T) {
 func TestClean_compiled(t *testing.T) {
 	folder := t.TempDir()
 	key := "ghp_" + strings.Repeat("aB3", 20)
-	zipped := func(text string) string {
+	zipped := func(name, text string) string {
 		var out strings.Builder
 		archive := zip.NewWriter(&out)
-		part, err := archive.Create("settings.py")
+		part, err := archive.Create(name)
 		require.NoError(t, err)
 		_, err = part.Write([]byte(text))
 		require.NoError(t, errors.Join(err, archive.Close()))
@@ -626,10 +626,13 @@ func TestClean_compiled(t *testing.T) {
 	pack := gzip.NewWriter(&gzipped)
 	_, err := pack.Write([]byte("a = '" + key + "'"))
 	require.NoError(t, errors.Join(err, pack.Close()))
+	aws := "\x00" + "AKIA" + "IOSFODNN7EXAMPLE"
 	files := map[string]string{
+		"left/app.pyz": "#!/usr/bin/env python3\n" + zipped("settings.py", key), "left/deep.zip": zipped("a.whl", zipped("settings.py", key)), "left/pem.zip": zipped("key.txt", "-----BEGIN PRIVATE KEY-----\n"+strings.Repeat("a", 64)),
+		"left/env.zip": zipped("app/.env", "x"), "left/aws": aws,
 		"corp/settings.py": "KEY = '" + key + "'\nCORP_PASSWORD = 'harbor'\n", "corp/__pycache__/old.cpython-313.pyc": "x", "corp/settings.pyc": "x", "corp/only.pyc": "x",
-		"left/.cache/babel/a.json": "x", ".vite/deps/a.js": "x", "left/cache/a.js": "x",
-		"left/tool": "\x00\x01" + key, "left/other": "\x00CHRONONIS" + "AKIA" + "ZETATOUCHINGOTHEsk-commentsPydocstyleOptionsconventionignore\x00_Z17highs_setCallbackP5HighsSt8functionIFviRKNSt7", "left/key.zip": zipped(key), "left/plain.zip": zipped("x"), "left/index.js.map.gz": gzipped.String(),
+		"node_modules/.cache/babel/a.json": "x", ".vite/deps/a.js": "x", "left/dist/.vite/manifest.json": "x", "left/cache/a.js": "x",
+		"left/tool": "\x00\x01" + key, "left/other": "\x00CHRONONIS" + "AKIA" + "ZETATOUCHINGOTHEsk-commentsPydocstyleOptionsconventionignore\x00_Z17highs_setCallbackP5HighsSt8functionIFviRKNSt7", "left/key.zip": zipped("settings.py", key), "left/plain.zip": zipped("settings.py", "x"), "left/index.js.map.gz": gzipped.String(),
 	}
 	for name, text := range files {
 		put(t, folder, name, text)
@@ -647,7 +650,7 @@ func TestClean_compiled(t *testing.T) {
 	}
 	c, err := clean(t.Context(), folder, "harbor", skillText)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"corp/only.pyc", "left/tool", "left/key.zip", "left/index.js.map.gz"}, c.secret)
+	assert.ElementsMatch(t, []string{"corp/only.pyc", "left/tool", "left/key.zip", "left/index.js.map.gz", "left/app.pyz", "left/deep.zip", "left/pem.zip", "left/env.zip"}, c.secret)
 	stay := []string{}
 	require.NoError(t, filepath.WalkDir(folder, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
@@ -658,7 +661,7 @@ func TestClean_compiled(t *testing.T) {
 		assert.NotContains(t, string(text), key, path)
 		return err
 	}))
-	assert.ElementsMatch(t, []string{"corp/settings.py", "left/cache/a.js", "left/other", "left/plain.zip"}, stay)
+	assert.ElementsMatch(t, []string{"corp/settings.py", "left/cache/a.js", "left/other", "left/plain.zip", "left/aws", "left/dist/.vite/manifest.json"}, stay)
 }
 
 // TestWithoutTokens has the forms of common keys, and words that only look like one.

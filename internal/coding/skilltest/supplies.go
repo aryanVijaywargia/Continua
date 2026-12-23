@@ -239,7 +239,7 @@ func (s *Supplies) addGo(ctx context.Context, home, copied string, has map[strin
 		return !slices.ContainsFunc(s.Private, func(module string) bool { return strings.HasPrefix(file, escaped(module)+"@") })
 	})
 	if n := all - len(cleaned.secret); n > 0 { // Their tests have many, and nobody misses them.
-		s.Missing = append(s.Missing, fmt.Sprintf("%d files in public modules of Go: %s", n, canHaveKey))
+		s.Missing = append(s.Missing, fmt.Sprintf("%d files in other modules of Go: %s", n, canHaveKey))
 	}
 	s.note("", cleaned)
 	s.Open, s.About = append(s.Open, to), append(s.About, "the modules in go.sum that Go has on this computer")
@@ -846,10 +846,11 @@ var (
 	code = regexp.MustCompile(`\.([cm]?[jt]sx?|vue|svelte|astro|html?|s?css|pyi?|go|map|rs|c|h|cc|hh|cpp|hpp|mm?|cs|swift|java|kts?|scala|dart|exs?|rb|php|lua|sql|(ba)?sh)$`)
 	// compiled is what Python makes of its code, with each text in it. It makes it again. The code can have changed since.
 	compiled = regexp.MustCompile(`(^|/)__pycache__(/|$)|\.py[co]$`)
-	// caches are folders where tools for Node and Python keep what they made of code.
+	// caches are folders where tools for Node and Python keep what they made of code, beside the packages. In a package it
+	// can be a part of it, such as dist/.vite.
 	caches = regexp.MustCompile(`^\.(cache|parcel-cache|turbo|vite|vite-temp|vitest|mypy_cache|pytest_cache|ruff_cache)$`)
 	// packed can have no zero at its start.
-	packed = regexp.MustCompile(`\.(t?gz|zip|whl|egg|jar)$`)
+	packed = regexp.MustCompile(`\.(t?gz|zip|whl|egg|jar|pyz|pex)$`)
 	// words are texts for a reader.
 	words = regexp.MustCompile(`(?i)\.(md|mdx|mdc|markdown|rst|txt)$`)
 	// fence is the first or the last line of a block of code in Markdown, also in a list.
@@ -894,7 +895,8 @@ func findTokens(text []byte, inProgram bool) (places []place) {
 			found := token.FindIndex(text[from:min(len(text), from+longestToken)])
 			// Without a number it is a name in CSS, or words that follow each other in a program, such as the names of letters.
 			isSure := !inProgram && !bytes.HasPrefix(start, []byte("sk-"))
-			if len(found) == 2 && (isSure || bytes.ContainsAny(text[from:from+found[1]], "0123456789")) {
+			if len(found) == 2 && (isSure || bytes.ContainsAny(text[from:from+found[1]], "0123456789")) &&
+				!bytes.HasSuffix(text[from:from+found[1]], []byte("EXAMPLE")) { // The one in all texts about AWS.
 				at = from + found[1]
 				places = append(places, place{from, at})
 			}
@@ -945,27 +947,42 @@ const mostRead = 64 << 20
 // isProgram says if a file is no text.
 func isProgram(text []byte) bool { return bytes.IndexByte(text[:min(8000, len(text))], 0) >= 0 }
 
-// hasTokenInside looks for common keys in a file that is no text. Programs keep the texts of their source, and so do
-// archives. Nothing can be taken out of such a file.
-func hasTokenInside(file []byte) bool {
-	has := func(open func() (io.ReadCloser, error)) bool {
-		part, err := open()
+// hasKeyInside looks for keys in a file that is no text. Programs keep the texts of their source, and so do archives.
+// Nothing can be taken out of such a file.
+func hasKeyInside(file []byte) bool {
+	const deepest = 2 // An archive in an archive.
+	return hasKeyIn(file, &io.LimitedReader{N: mostRead}, deepest)
+}
+
+// hasKeyIn unpacks with left, which has how much may still be read: a small archive can have a very large text.
+func hasKeyIn(file []byte, left *io.LimitedReader, depth int) bool {
+	if len(findTokens(file, true)) > 0 {
+		return true
+	}
+	if depth == 0 {
+		return false
+	}
+	has := func(name string, part io.Reader) bool {
+		left.R = part
+		text, _ := io.ReadAll(left) // Of a broken one, what can be read.
+		return hasKey(name, text) || hasKeyIn(text, left, depth-1)
+	}
+	if bytes.HasPrefix(file, []byte("\x1f\x8b")) {
+		part, err := gzip.NewReader(bytes.NewReader(file))
+		return err == nil && has("", part)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(file), int64(len(file))) // Its start can be a program.
+	return err == nil && slices.ContainsFunc(archive.File, func(part *zip.File) bool {
+		if hasSignInName(slashed.Base(part.Name)) {
+			return true
+		}
+		text, err := part.Open()
 		if err != nil {
 			return false
 		}
-		defer func() { _ = part.Close() }()
-		text, _ := io.ReadAll(io.LimitReader(part, mostRead)) // Of a broken one, what can be read.
-		return len(findTokens(text, true)) > 0
-	}
-	if bytes.HasPrefix(file, []byte("\x1f\x8b")) {
-		return has(func() (io.ReadCloser, error) { return gzip.NewReader(bytes.NewReader(file)) })
-	}
-	if bytes.HasPrefix(file, []byte("PK\x03\x04")) {
-		if archive, err := zip.NewReader(bytes.NewReader(file), int64(len(file))); err == nil && slices.ContainsFunc(archive.File, func(part *zip.File) bool { return has(part.Open) }) {
-			return true
-		}
-	}
-	return len(findTokens(file, true)) > 0
+		defer func() { _ = text.Close() }()
+		return has(part.Name, text)
+	})
 }
 
 // hasKey says if a file is there for a private key.
@@ -1021,7 +1038,7 @@ func clean(ctx context.Context, folder, name, skill string) (*contents, error) {
 			return err
 		}
 		isSkill := isOfSkill(filepath.ToSlash(place), name)
-		if compiled.MatchString(entry.Name()) || entry.IsDir() && caches.MatchString(entry.Name()) {
+		if compiled.MatchString(entry.Name()) || entry.IsDir() && caches.MatchString(entry.Name()) && (place == entry.Name() || filepath.Base(filepath.Dir(place)) == "node_modules") {
 			if source := strings.TrimSuffix(path, filepath.Ext(path)) + ".py"; !entry.IsDir() {
 				if _, err := os.Lstat(source); err != nil { // Then it was the only one.
 					c.secret = append(c.secret, filepath.ToSlash(place))
@@ -1068,7 +1085,7 @@ func clean(ctx context.Context, folder, name, skill string) (*contents, error) {
 			return err
 		}
 		if isProgram(text) || packed.MatchString(entry.Name()) {
-			if hasTokenInside(text) {
+			if hasKeyInside(text) {
 				c.secret = append(c.secret, filepath.ToSlash(place))
 				return takeOut(path)
 			}
