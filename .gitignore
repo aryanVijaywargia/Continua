@@ -6,7 +6,6 @@
 *.dylib
 *.test
 *.out
-go.work.sum
 bin/
 dist/
 

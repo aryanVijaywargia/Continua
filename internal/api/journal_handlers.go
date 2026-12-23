@@ -28,6 +28,10 @@ import (
 // it is built.
 const errNotImplemented = "not_implemented"
 
+// errEngineUnavailable is the code of the 501 that the engine v2 endpoints answer on a
+// server without engine v2: one that stores its data in Postgres.
+const errEngineUnavailable = "engine_unavailable"
+
 // maxPIDChain bounds how many processes one registration looks up.
 const maxPIDChain = 64
 

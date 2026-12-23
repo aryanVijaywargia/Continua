@@ -13,7 +13,6 @@ import (
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
-	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
 )
@@ -32,11 +31,8 @@ const (
 
 // Server implements the ServerInterface for the Continua API.
 type Server struct {
-	store               store.Store
-	ingestService       *ingest.Service
-	engineControl       *engineControlService
-	engineSharedControl *enginecontrol.Service
-	engineSchema        *engineSchema
+	store         store.Store
+	ingestService *ingest.Service
 	// engine runs engine v2. It is nil on a server that stores its data in Postgres.
 	engine *supervisor.Supervisor
 	// mcpServersFile has the upstreams of the MCP front of engine v2 (#585), and mcpFront
@@ -74,13 +70,9 @@ type BuildVersion string
 
 // NewServer creates a new API server with the given dependencies.
 func NewServer(s store.Store, ingestService *ingest.Service) *Server {
-	// NewServer's callers apply every migration up front.
-	schema := newEngineSchema(nil)
-	schema.ready.Store(true)
 	return &Server{
 		store:           s,
 		ingestService:   ingestService,
-		engineSchema:    schema,
 		attachHeartbeat: 10 * time.Second,
 		aiPing:          15 * time.Second,
 	}
@@ -95,20 +87,16 @@ func NewReadServer(s store.Store, j *journal.Store) *Server {
 	return server
 }
 
-// serverParams are what the server that cmd/continua wires takes. The engine
-// control plane comes only with Postgres (DATABASE_URL); without it every
-// /v1/engine request answers 501 engine_unavailable. Engine v2 comes only with
-// SQLite; without it its endpoints answer the same.
+// serverParams are what the server that cmd/continua wires takes. Engine v2 comes only
+// with SQLite; without it its endpoints answer 501 engine_unavailable.
 type serverParams struct {
 	fx.In
 
-	Store         store.Store
-	Ingest        *ingest.Service
-	Config        *config.Config
-	Version       BuildVersion
-	Engine        *supervisor.Supervisor `optional:"true"`
-	EngineControl *engineControlService  `optional:"true"`
-	EngineShared  *enginecontrol.Service `optional:"true"`
+	Store   store.Store
+	Ingest  *ingest.Service
+	Config  *config.Config
+	Version BuildVersion
+	Engine  *supervisor.Supervisor `optional:"true"`
 }
 
 func newConfiguredServer(p serverParams) *Server {
@@ -127,12 +115,6 @@ func newConfiguredServer(p serverParams) *Server {
 		if vectors, ok := p.Store.(store.VecStore); ok {
 			server.semanticIndex = sync.OnceValue(func() *semantic.Index { return semantic.New(vectors, server.aiService()) })
 		}
-	}
-	if p.EngineControl != nil {
-		p.EngineControl.completionGrace = p.Config.Engine.LeaseCompletionGrace
-		server.engineControl = p.EngineControl
-		server.engineSharedControl = p.EngineShared
-		server.engineSchema = newEngineSchema(p.EngineControl.migrateSchema)
 	}
 	return server
 }

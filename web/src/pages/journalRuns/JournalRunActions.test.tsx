@@ -126,7 +126,7 @@ const ARMED: Run = {
 let fetchMock: ReturnType<typeof vi.fn>;
 type Handler = (url: URL, init?: RequestInit) => Response | Promise<Response>;
 
-/** A server in SQLite mode with the runs in runs; posts go to the handlers. */
+/** A server with the runs in runs; posts go to the handlers. */
 function serve({
   armed = [],
   decide = () => jsonResponse(gate({ status: 'approved' })),
@@ -148,9 +148,6 @@ function serve({
   fetchMock.mockImplementation(async (input: RequestInput, init?: RequestInit) => {
     const url = new URL(readRequestUrl(input), 'http://localhost');
     const path = url.pathname;
-    if (path === '/v1/engine/health') {
-      return jsonResponse({ code: 'engine_unavailable', message: 'No engine.' }, 501);
-    }
     if (url.searchParams.has('source_run_id')) {
       const forks = url.searchParams.get('source_run_id') === SOURCE_ID ? started : [];
       return jsonResponse({ runs: forks, total: forks.length });

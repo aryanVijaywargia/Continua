@@ -30,7 +30,7 @@ export function TraceCopilotPanel({
       openRecord={openRecord}
       projectId={projectId}
       scope={{ kind: 'trace', id: trace.id }}
-      starters={copilotStarters(timelineStatus ?? trace.status, trace.engine?.status)}
+      starters={copilotStarters(timelineStatus ?? trace.status)}
       onClose={onClose}
       onDraftChange={onDraftChange}
     />

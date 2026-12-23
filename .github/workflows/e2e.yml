@@ -50,16 +50,8 @@ jobs:
       - name: Build server
         run: go build -o bin/continua ./cmd/continua
 
-      - name: Build engine CLI
-        run: cd engine && go build -o ../bin/continua-engine ./cmd/continua-engine
-
       - name: Run migrations
         run: ./bin/continua migrate up
-        env:
-          DATABASE_URL: postgres://continua:continua@localhost:5432/continua?sslmode=disable
-
-      - name: Run engine migrations
-        run: ./bin/continua-engine migrate up
         env:
           DATABASE_URL: postgres://continua:continua@localhost:5432/continua?sslmode=disable
 
@@ -80,21 +72,6 @@ jobs:
           DATABASE_URL: postgres://continua:continua@localhost:5432/continua?sslmode=disable
           PORT: 8081
 
-      - name: Start engine
-        run: |
-          ./bin/continua-engine serve > engine.log 2>&1 &
-          echo $! > engine.pid
-          for i in {1..30}; do
-            if psql "${DATABASE_URL}" -Atc "SELECT 1 FROM engine.definition_catalog WHERE definition_name = 'darklaunch.remote-demo' AND definition_version = 'v1' LIMIT 1;" | grep -q 1; then
-              echo "Engine is ready"
-              break
-            fi
-            echo "Waiting for engine... ($i/30)"
-            sleep 1
-          done
-        env:
-          DATABASE_URL: postgres://continua:continua@localhost:5432/continua?sslmode=disable
-
       - name: Install Python SDK dependencies
         run: |
           cd sdks/python
@@ -114,21 +91,11 @@ jobs:
         env:
           CONTINUA_ENDPOINT: http://localhost:8081
 
-      - name: Run Python worker E2E
-        run: |
-          cd sdks/python
-          uv run pytest tests/test_worker_e2e_integration.py -v
-        env:
-          CONTINUA_ENDPOINT: http://localhost:8081
-
       - name: Stop server
         if: always()
         run: |
           if [ -f server.pid ]; then
             kill $(cat server.pid) || true
-          fi
-          if [ -f engine.pid ]; then
-            kill $(cat engine.pid) || true
           fi
 
       - name: Collect server logs
@@ -137,8 +104,4 @@ jobs:
           if [ -f server.log ]; then
             echo "=== Server logs ==="
             cat server.log
-          fi
-          if [ -f engine.log ]; then
-            echo "=== Engine logs ==="
-            cat engine.log
           fi

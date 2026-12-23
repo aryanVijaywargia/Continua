@@ -33,8 +33,6 @@ var Registry = []Tool{
 			{Kind: "session", Path: []string{"session"}},
 		},
 		Untrusted: []UntrustedField{
-			{Source: "engine.wait_state", Path: []string{"baseline", "engine", "wait_state"}},
-			{Source: "engine.wait_state", Path: []string{"candidate", "engine", "wait_state"}},
 			{Source: "span.error_message", Path: []string{"span_diffs", "*", "baseline_span", "error_message"}},
 			{Source: "span.error_message", Path: []string{"span_diffs", "*", "candidate_span", "error_message"}},
 			{Source: "event.message", Path: []string{"span_diffs", "*", "semantic_groups", "*", "baseline_event", "message"}},
@@ -156,10 +154,6 @@ var Registry = []Tool{
 			{Kind: "trace"},
 		},
 		Untrusted: []UntrustedField{
-			{Source: "engine.custom_status", Path: []string{"engine", "custom_status"}},
-			{Source: "engine.error_message", Path: []string{"engine", "failure", "error_message"}},
-			{Source: "engine.result", Path: []string{"engine", "result"}},
-			{Source: "engine.wait_state", Path: []string{"engine", "wait_state"}},
 			{Source: "trace.input", Path: []string{"input"}},
 			{Source: "trace.metadata", Path: []string{"metadata"}},
 			{Source: "trace.output", Path: []string{"output"}},
@@ -283,7 +277,6 @@ var Registry = []Tool{
 			{Kind: "trace", Path: []string{"traces", "*"}},
 		},
 		Untrusted: []UntrustedField{
-			{Source: "engine.wait_state", Path: []string{"traces", "*", "engine", "wait_state"}},
 			{Source: "trace.metadata", Path: []string{"traces", "*", "metadata"}},
 		},
 	},

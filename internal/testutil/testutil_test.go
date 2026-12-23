@@ -15,8 +15,8 @@ import (
 )
 
 // Parallel test packages each migrate the shared test database on startup. On a
-// fresh database those migrators overlap the engine's CREATE INDEX CONCURRENTLY
-// migrations, which must not deadlock or leave a dirty version.
+// fresh database those migrators overlap, which must not deadlock or leave a
+// dirty version.
 func TestApplyRepoMigrationsConcurrentlyOnFreshDatabase(t *testing.T) {
 	ctx := context.Background()
 	freshURL := freshTestDatabase(t)
@@ -24,7 +24,7 @@ func TestApplyRepoMigrationsConcurrentlyOnFreshDatabase(t *testing.T) {
 	const migrators = 4
 	errs := make(chan error, migrators)
 	for range migrators {
-		go func() { errs <- applyRepoMigrations(ctx, freshURL) }()
+		go func() { errs <- pg.MigratePlatform(ctx, freshURL) }()
 	}
 	for range migrators {
 		require.NoError(t, <-errs)
@@ -35,11 +35,9 @@ func TestApplyRepoMigrationsConcurrentlyOnFreshDatabase(t *testing.T) {
 	defer func() { require.NoError(t, conn.Close(ctx)) }()
 	// Every migrator closed its lock session, so only this one remains.
 	requireNoOtherSessions(t, conn)
-	for _, table := range []string{"schema_migrations", "engine_schema_migrations"} {
-		var dirty bool
-		require.NoError(t, conn.QueryRow(ctx, "SELECT dirty FROM "+table).Scan(&dirty))
-		require.False(t, dirty, "%s is dirty", table)
-	}
+	var dirty bool
+	require.NoError(t, conn.QueryRow(ctx, "SELECT dirty FROM schema_migrations").Scan(&dirty))
+	require.False(t, dirty, "schema_migrations is dirty")
 }
 
 // A stalled lock holder must not block a migrator past its context deadline,
@@ -56,14 +54,14 @@ func TestApplyRepoMigrationsStopsWaitingForAHeldLock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { result <- applyRepoMigrations(ctx, freshURL) }()
+	go func() { result <- pg.MigratePlatform(ctx, freshURL) }()
 
 	select {
 	case err := <-result:
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.ErrorContains(t, err, "another process holds the migration lock")
 	case <-time.After(5 * time.Second):
-		t.Fatal("applyRepoMigrations kept waiting for the held lock after its context expired")
+		t.Fatal("MigratePlatform kept waiting for the held lock after its context expired")
 	}
 	requireNoOtherSessions(t, holder)
 }

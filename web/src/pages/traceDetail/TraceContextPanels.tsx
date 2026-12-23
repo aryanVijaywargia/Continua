@@ -1,30 +1,18 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { Trace } from '../../api/client';
 import { CopyButton } from '../../components/CopyButton';
 import { Dialog } from '../../components/ui/Dialog';
 import { SessionName } from '../../components/ui/TraceName';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { CompactPayloadInspector } from './CompactPayloadInspector';
-import { TraceLineageCard } from './TraceLineagePanels';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
-const EMPTY_TRACES: Trace[] = [];
-
 interface TraceContextOverlayProps {
-  childTraces: Trace[];
-  childTracesLoading: boolean;
-  hasLineageError: boolean;
   onClose: () => void;
 }
 
 /** Trace-context overlay for md+ viewports. */
-export function TraceContextDrawer({
-  childTraces,
-  childTracesLoading,
-  hasLineageError,
-  onClose,
-}: TraceContextOverlayProps) {
+export function TraceContextDrawer({ onClose }: TraceContextOverlayProps) {
   return (
     <Dialog
       closeOnBackdrop
@@ -33,25 +21,13 @@ export function TraceContextDrawer({
       className="app-drawer-enter absolute inset-y-4 right-4 w-[36rem] max-w-[calc(100vw-2rem)] overflow-y-auto"
       onClose={onClose}
     >
-      <TraceContextSection
-        childTraces={childTraces}
-        childTracesLoading={childTracesLoading}
-        hasLineageError={hasLineageError}
-        onToggle={onClose}
-        open
-        showLineage
-      />
+      <TraceContextSection onToggle={onClose} open />
     </Dialog>
   );
 }
 
 /** Bottom-sheet variant of the trace-context overlay for small viewports. */
-export function TraceContextSheet({
-  childTraces,
-  childTracesLoading,
-  hasLineageError,
-  onClose,
-}: TraceContextOverlayProps) {
+export function TraceContextSheet({ onClose }: TraceContextOverlayProps) {
   return (
     <Dialog
       closeOnBackdrop
@@ -60,35 +36,19 @@ export function TraceContextSheet({
       className="app-sheet-enter relative z-10 max-h-[82vh] w-full overflow-y-auto px-3 pb-3"
       onClose={onClose}
     >
-      <TraceContextSection
-        childTraces={childTraces}
-        childTracesLoading={childTracesLoading}
-        hasLineageError={hasLineageError}
-        onToggle={onClose}
-        open
-        showLineage={false}
-      />
+      <TraceContextSection onToggle={onClose} open />
     </Dialog>
   );
 }
 
 function TraceContextSection({
-  childTraces,
-  childTracesLoading,
-  hasLineageError,
   onToggle,
   open,
-  showLineage,
 }: {
-  childTraces: Trace[];
-  childTracesLoading: boolean;
-  hasLineageError: boolean;
   onToggle: () => void;
   open: boolean;
-  showLineage: boolean;
 }) {
-  const { buildCopyTraceUrl, projectId, returnTo, trace } =
-    useTraceDetailWorkspace();
+  const { buildCopyTraceUrl, projectId, trace } = useTraceDetailWorkspace();
 
   return (
     <section className="overflow-hidden rounded-md border border-[var(--c-border)] bg-[var(--c-app-bg)] shadow-[0_14px_36px_rgba(15,23,42,0.14)]">
@@ -180,20 +140,6 @@ function TraceContextSection({
               )}
             />
           </div>
-
-          {showLineage && trace.engine ? (
-            <TraceLineageCard
-              childTraces={childTraces}
-              childTracesLoading={childTracesLoading}
-              framed={false}
-              hasChildTracesError={hasLineageError}
-              lineageChain={EMPTY_TRACES}
-              lineageLoading={false}
-              projectId={projectId}
-              returnTo={returnTo}
-              trace={trace}
-            />
-          ) : null}
 
           {(trace.input !== undefined || trace.output !== undefined) ? (
             <div className="space-y-4">

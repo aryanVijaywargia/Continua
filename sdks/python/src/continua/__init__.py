@@ -37,15 +37,10 @@ from ._run import RunContext, run
 from ._tool import tool
 from .batch import DeliveryStats, FlushResult
 from .client import Continua
-from .engine_control import EngineControlClient
 from .exceptions import (
     AuthenticationError,
     CallDeniedError,
     ContinuaError,
-    EngineRunContinuationDepthError,
-    EngineRunNotFoundError,
-    EngineRunNotTerminalError,
-    EngineRunWaitTimeoutError,
     GateRejectedError,
     JournalError,
     NetworkError,
@@ -60,14 +55,12 @@ from .exceptions import (
 from .session import SessionContext, get_current_session, session
 from .span import SpanContext, get_current_span, span
 from .trace import TraceContext, get_current_trace, trace
-from .worker import ActivityTaskContext, ActivityWorker, NonRetryableError
 
 __all__ = [
     # Core client
     "Continua",
     "DeliveryStats",
     "FlushResult",
-    "EngineControlClient",
     "resolve_connection",
     # Decorators and context managers
     "trace",
@@ -80,8 +73,6 @@ __all__ = [
     "TraceContext",
     "SpanContext",
     "SessionContext",
-    "ActivityTaskContext",
-    "ActivityWorker",
     # Context getters
     "get_current_trace",
     "get_current_span",
@@ -89,11 +80,6 @@ __all__ = [
     # Exceptions
     "ContinuaError",
     "AuthenticationError",
-    "EngineRunContinuationDepthError",
-    "EngineRunNotFoundError",
-    "EngineRunNotTerminalError",
-    "EngineRunWaitTimeoutError",
-    "NonRetryableError",
     "RateLimitError",
     "ValidationError",
     "NetworkError",

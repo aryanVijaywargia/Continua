@@ -112,10 +112,6 @@ export function buildFetchHandler({
   spans,
   spanPayload,
   timeline,
-  engineHistory,
-  enginePendingWork,
-  engineResult,
-  engineAction,
   ai,
 }: {
   list?: JsonHandler;
@@ -127,10 +123,6 @@ export function buildFetchHandler({
   spans?: JsonHandler;
   spanPayload?: JsonHandler;
   timeline?: JsonHandler;
-  engineHistory?: JsonHandler;
-  enginePendingWork?: JsonHandler;
-  engineResult?: JsonHandler;
-  engineAction?: JsonHandler;
   /** Answers /api/ai. Without it the server has no AI features. */
   ai?: JsonHandler;
 } = {}) {
@@ -245,89 +237,6 @@ export function buildFetchHandler({
       return jsonResponse({ code: 'not_found', message: 'Resource not found' }, 404);
     }
 
-    if (/^\/v1\/engine\/runs\/[^/]+\/pending-work$/.test(url.pathname)) {
-      if (enginePendingWork) {
-        return enginePendingWork(url, init);
-      }
-
-      const runId = url.pathname.split('/').at(-2);
-      return jsonResponse({
-        run_id: runId,
-        current_wait: null,
-        activities: [],
-        timers: [],
-        signals: [],
-        pending_activity_tasks: 0,
-        pending_inbox_items: 0,
-      });
-    }
-
-    if (/^\/v1\/engine\/runs\/[^/]+\/history$/.test(url.pathname)) {
-      return (
-        engineHistory?.(url, init) ??
-        jsonResponse({ events: [], has_more: false, expired: false })
-      );
-    }
-
-    if (/^\/v1\/engine\/runs\/[^/]+\/result$/.test(url.pathname)) {
-      if (engineResult) {
-        return engineResult(url, init);
-      }
-
-      const runId = url.pathname.split('/').at(-2);
-      return jsonResponse({ run_id: runId, status: 'COMPLETED', result: null });
-    }
-
-    if (
-      /^\/v1\/engine\/runs\/[^/]+\/(signal|cancel|suspend|resume|terminate|purge|repair)$/.test(
-        url.pathname
-      )
-    ) {
-      if (engineAction) {
-        return engineAction(url, init);
-      }
-
-      const runId = url.pathname.split('/')[4];
-      const action = url.pathname.split('/').at(-1);
-
-      switch (action) {
-        case 'signal':
-        case 'cancel':
-          return jsonResponse({
-            run_id: runId,
-            instance_key: 'instance-1',
-            accepted: true,
-            wake_applied: false,
-          });
-        case 'suspend':
-          return jsonResponse(createEngineRunResponse(runId, 'SUSPENDED'));
-        case 'resume':
-          return jsonResponse(createEngineRunResponse(runId, 'RUNNING'));
-        case 'terminate':
-          return jsonResponse({
-            run_id: runId,
-            status: 'TERMINATED',
-            result: null,
-          });
-        case 'purge':
-          return jsonResponse({
-            run_id: runId,
-            mode: 'projection_only',
-            projection_state: 'summary_only',
-            deleted: true,
-          });
-        case 'repair':
-          return jsonResponse({
-            run_id: runId,
-            accepted: true,
-            reason: 'repair_requested',
-            projection_state: 'catching_up',
-          });
-        default:
-          break;
-      }
-    }
-
     if (url.pathname === '/api/health') {
       return jsonResponse({ status: 'ok', version: 'test', ai: Boolean(ai) });
     }
@@ -338,27 +247,6 @@ export function buildFetchHandler({
     }
 
     throw new Error(`Unhandled request: ${url.pathname}${url.search}`);
-  };
-}
-
-function createEngineRunResponse(
-  runId: string | undefined,
-  status: 'RUNNING' | 'SUSPENDED'
-) {
-  return {
-    run_id: runId,
-    instance_id: 'instance-id-1',
-    instance_key: 'instance-1',
-    definition_name: 'checkout',
-    definition_version: 'v1',
-    projection_state: 'summary_only',
-    status,
-    created_at: '2026-03-14T10:00:00.000Z',
-    updated_at: '2026-03-14T10:00:05.000Z',
-    pending_work: {
-      pending_activity_tasks: 0,
-      pending_inbox_items: 0,
-    },
   };
 }
 

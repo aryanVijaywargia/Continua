@@ -3,7 +3,7 @@ const SECTION_QUERY_PARAM = 'tab';
 const EVENTS_VIEW_QUERY_PARAM = 'events_view';
 const COPILOT_QUERY_PARAM = 'copilot';
 
-const TRACE_DETAIL_SECTIONS = ['execution', 'events', 'metrics', 'engine', 'replay'] as const;
+const TRACE_DETAIL_SECTIONS = ['execution', 'events', 'metrics', 'replay'] as const;
 export type TraceDetailSectionId = (typeof TRACE_DETAIL_SECTIONS)[number];
 export type TraceEventsView = 'timeline' | 'logs';
 

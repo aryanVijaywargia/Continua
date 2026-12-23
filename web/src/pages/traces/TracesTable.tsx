@@ -1,6 +1,6 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowDown, ArrowUp, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { Trace } from '../../api/client';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
@@ -209,12 +209,6 @@ function TraceRow({
             <span className="shrink-0 font-mono text-[11px] text-fg-3" title={trace.id}>
               {shortId(trace.id)}
             </span>
-            {trace.engine ? (
-              <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                <Zap aria-hidden="true" className="h-3 w-3 shrink-0" />
-                {trace.engine.definition_name}
-              </span>
-            ) : null}
           </div>
         </div>
       </th>

@@ -27,13 +27,6 @@ import { BrandMark } from './BrandMark';
 import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
 import { ThemeMenu } from './ThemeMenu';
 import { Dialog } from './ui/Dialog';
-import {
-  describeEngineStatus,
-  engineHealthQueryOptions,
-  isEngineUnavailable,
-  type EngineStatus,
-} from './ui/engineStatus';
-import { EngineStatusPill } from './ui/EngineStatusPill';
 import { PageErrorBoundary } from './ui/PageErrorBoundary';
 import {
   buildProjectPath,
@@ -50,7 +43,6 @@ interface NavItem {
 }
 
 const WIDE_MEDIA_QUERY = '(min-width: 768px)';
-const ENGINE_STATUS_POLL_MS = 30_000;
 const EMPTY_PROJECTS: Project[] = [];
 
 const OVERVIEW_NAV: NavItem = {
@@ -269,12 +261,6 @@ export function AppShell() {
         'approval',
         'verdict',
       ]),
-      go('go-engine-health', 'Go to Engine health', '/tools/engine-health', [
-        'navigate',
-        'engine',
-        'health',
-        'projector',
-      ]),
       go('go-settings', 'Go to Settings', '/settings', ['navigate', 'settings', 'theme', 'token']),
       ...(['light', 'dark', 'system'] as const).map((mode) => ({
         id: `theme-${mode}`,
@@ -304,14 +290,6 @@ export function AppShell() {
     }),
     [navigate, selectedProjectId]
   );
-
-  const engineHealthQuery = useQuery({
-    ...engineHealthQueryOptions(currentProjectId, ENGINE_STATUS_POLL_MS),
-    enabled: projectReady,
-  });
-  const engineStatus = isEngineUnavailable(engineHealthQuery.error)
-    ? undefined
-    : describeEngineStatus(engineHealthQuery.data, engineHealthQuery.error);
 
   const handleProjectChange = (projectId: string) => {
     navigate(projectSwitchPath(location.pathname, location.search, projectId));
@@ -361,7 +339,6 @@ export function AppShell() {
   const railNav = (label: string) => (
     <RailNav
       aiEnabled={aiEnabled}
-      engineStatus={engineStatus}
       label={label}
       projectId={selectedProjectId}
     />
@@ -504,12 +481,10 @@ function RailLink({ item, projectId }: { item: NavItem; projectId?: string }) {
 
 function RailNav({
   aiEnabled,
-  engineStatus,
   label,
   projectId,
 }: {
   aiEnabled: boolean;
-  engineStatus?: EngineStatus;
   label: string;
   projectId?: string;
 }) {
@@ -533,15 +508,6 @@ function RailNav({
         <RailLink item={ENGINE_POLICY_NAV} projectId={projectId} />
       </div>
       <div className="mt-auto flex flex-col gap-px">
-        {engineStatus ? (
-          <NavLink
-            to={buildProjectPath('/tools/engine-health', projectId)}
-            title="Open engine health"
-            className={RAIL_LINK_CLASS}
-          >
-            <EngineStatusPill status={engineStatus} />
-          </NavLink>
-        ) : null}
         <RailLink item={SETTINGS_NAV} projectId={projectId} />
       </div>
     </nav>

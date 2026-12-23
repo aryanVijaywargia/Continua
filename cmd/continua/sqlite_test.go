@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -63,8 +62,8 @@ func sqliteServeEnv(home string) []string {
 }
 
 // Without DATABASE_URL, serve creates CONTINUA_HOME and the SQLite file in it, and
-// stores what it ingests there. It runs no engine work: every /v1/engine request answers
-// 501 engine_unavailable. Stop closes the store, which removes the WAL file (#453).
+// stores what it ingests there. It runs no engine work before the engine is used. Stop
+// closes the store, which removes the WAL file (#453).
 func TestServeOnSQLiteStoresTracesInContinuaHome(t *testing.T) {
 	home := setSQLiteServeTestEnv(t)
 	ctx := context.Background()
@@ -92,17 +91,6 @@ func TestServeOnSQLiteStoresTracesInContinuaHome(t *testing.T) {
 	require.Len(t, traces.Traces, 1)
 	assert.Equal(t, "stored on sqlite", traces.Traces[0].Name)
 
-	for _, req := range [][2]string{
-		{http.MethodGet, "/v1/engine/health"},
-		{http.MethodGet, "/v1/engine/definitions"},
-		{http.MethodPost, "/v1/engine/runs"},
-	} {
-		rec := serveLoopback(handler, req[0], req[1], `{}`)
-		require.Equal(t, http.StatusNotImplemented, rec.Code, req[1])
-		var body api.Error
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-		assert.Equal(t, "engine_unavailable", body.Code, req[1])
-	}
 	assert.Empty(t, engineGoroutines(), "serve on SQLite must start no engine goroutine")
 
 	require.NoError(t, app.Stop(ctx))

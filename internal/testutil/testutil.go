@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -35,7 +34,7 @@ func DatabaseURL(t *testing.T) string {
 }
 
 // TestDB returns a connection pool on the Postgres test database at TEST_DATABASE_URL,
-// with the platform and engine migrations applied. It skips the test when
+// with the platform migrations applied. It skips the test when
 // TEST_DATABASE_URL is not set, and fails it when the database is set but unreachable.
 func TestDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
@@ -46,7 +45,7 @@ func TestDB(t *testing.T) *pgxpool.Pool {
 	require.NoError(t, err, "connect to TEST_DATABASE_URL")
 	t.Cleanup(pool.Close)
 	require.NoError(t, pool.Ping(ctx), "ping TEST_DATABASE_URL")
-	require.NoError(t, applyRepoMigrations(ctx, dbURL), "apply test migrations")
+	require.NoError(t, pg.MigratePlatform(ctx, dbURL), "apply test migrations")
 	return pool
 }
 
@@ -174,30 +173,11 @@ func UniqueID(prefix string) string {
 	return prefix + "-" + uuid.New().String()[:8]
 }
 
-// PgtypeUUID converts a uuid.UUID to pgtype.UUID for use in SQLC params.
-func PgtypeUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
-}
-
-// PgtypeTimestamptz converts a time.Time to pgtype.Timestamptz.
-func PgtypeTimestamptz(t time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: t, Valid: true}
-}
-
 // PgtypeNumericFromFloat64 converts a float64 to pgtype.Numeric.
 func PgtypeNumericFromFloat64(f float64) pgtype.Numeric {
 	var n pgtype.Numeric
 	_ = n.Scan(strconv.FormatFloat(f, 'f', -1, 64))
 	return n
-}
-
-// applyRepoMigrations applies the platform and engine migrations the way the
-// server does. ctx bounds only the wait for the migration lock.
-func applyRepoMigrations(ctx context.Context, databaseURL string) error {
-	if err := pg.MigratePlatform(ctx, databaseURL); err != nil {
-		return err
-	}
-	return pg.MigrateEngine(ctx, databaseURL)
 }
 
 // ToolArgs returns the required arguments of a tool with the JSON schema inputSchema and

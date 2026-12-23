@@ -40,7 +40,6 @@ if str(SDK_SRC) not in sys.path:
 
 # Import the SDK
 from continua import Continua, resolve_connection, session, span, trace
-from continua.engine_control import EngineControlClient
 
 
 # Configuration: verification reads the server and project the SDK writes to.
@@ -57,11 +56,6 @@ OPENAI_API_URL = os.environ.get(
     "CONTINUA_DEMO_OPENAI_API_URL",
     "https://api.openai.com/v1/chat/completions",
 )
-SEED_ENGINE_RUNS = os.environ.get("CONTINUA_DEMO_SEED_ENGINE_RUNS", "").lower() in {
-    "1",
-    "true",
-    "yes",
-}
 SESSION_IDS = [
     f"demo-sdk-{DEMO_RUN_ID}-research",
     f"demo-sdk-{DEMO_RUN_ID}-incident",
@@ -589,53 +583,6 @@ def verify_demo_data() -> bool:
         return False
 
 
-def seed_engine_demo_run(
-    *,
-    definition_name: str,
-    instance_key: str,
-    request_key: str,
-    session_key: str,
-    trace_name: str,
-    input_payload: dict[str, Any],
-) -> str:
-    """Create an engine-projected trace through the public preview API."""
-    engine = EngineControlClient()
-    try:
-        response = engine.start(
-            {
-                "instance_key": instance_key,
-                "definition_name": definition_name,
-                "definition_version": "v1",
-                "request_key": request_key,
-                "input": input_payload,
-                "session": {
-                    "key": session_key,
-                    "name": f"Real agent demo: {session_key}",
-                    "metadata": {
-                        "demo": True,
-                        "run_id": DEMO_RUN_ID,
-                        "agent_mode": AGENT_MODE,
-                    },
-                },
-                "trace": {
-                    "name": trace_name,
-                    "user_id": "demo-user",
-                    "tags": ["engine", "demo", "real-agent"],
-                    "environment": "demo",
-                    "release": "public-demo",
-                    "metadata": {
-                        "demo": True,
-                        "seeded_by": "sdks/python/examples/e2e_demo.py",
-                        "agent_mode": AGENT_MODE,
-                    },
-                },
-            }
-        )
-    finally:
-        engine.close()
-    return response.trace_id
-
-
 def main():
     """Run the E2E demo."""
     require_real_agent_backend()
@@ -668,34 +615,11 @@ def main():
         print("  [Agent 1: Research Agent]")
         result1 = run_research_agent("What are the benefits of AI observability?")
         print(f"  Result: {result1}")
-        if SEED_ENGINE_RUNS:
-            trace_id = seed_engine_demo_run(
-                definition_name="agent.research",
-                instance_key=f"demo-{DEMO_RUN_ID}-research-agent",
-                request_key=f"demo-{DEMO_RUN_ID}-research-agent-start",
-                session_key=SESSION_IDS[0],
-                trace_name="engine: research agent orchestration",
-                input_payload={
-                    "query": "What are the benefits of AI observability?",
-                    "agent_result": result1,
-                },
-            )
-            print(f"    - Created engine run trace {trace_id}")
         print()
 
         print("  [Agent 2: Code Review Agent]")
         result2 = run_code_review_agent(CODE_REVIEW_TARGET)
         print(f"  Result: {result2}")
-        if SEED_ENGINE_RUNS:
-            trace_id = seed_engine_demo_run(
-                definition_name="agent.code_review",
-                instance_key=f"demo-{DEMO_RUN_ID}-code-review-agent",
-                request_key=f"demo-{DEMO_RUN_ID}-code-review-agent-start",
-                session_key=SESSION_IDS[0],
-                trace_name="engine: code review agent orchestration",
-                input_payload={"target": result2.get("target"), "agent_result": result2},
-            )
-            print(f"    - Created engine run trace {trace_id}")
         print()
 
     print(f"  [Session 2: {SESSION_IDS[1]}]")
@@ -706,16 +630,6 @@ def main():
         except TimeoutError as exc:
             result3 = {"status": "failed", "error": str(exc)}
         print(f"  Result: {result3}")
-        if SEED_ENGINE_RUNS:
-            trace_id = seed_engine_demo_run(
-                definition_name="agent.incident_response",
-                instance_key=f"demo-{DEMO_RUN_ID}-incident-agent",
-                request_key=f"demo-{DEMO_RUN_ID}-incident-agent-start",
-                session_key=SESSION_IDS[1],
-                trace_name="engine: incident response agent orchestration",
-                input_payload={"agent_result": result3},
-            )
-            print(f"    - Created engine run trace {trace_id}")
         print()
 
     # Shutdown SDK (flushes remaining data)

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
-  backfillEngineProjections,
   fetchAPI,
   fetchProjects,
   forgetAccessToken,
@@ -50,12 +49,12 @@ afterEach(() => {
 describe('client', () => {
   it("scopes debugger and engine requests to the page URL's project", async () => {
     await fetchAPI('/api/traces');
-    await fetchAPI('/v1/engine/runs/run-1/pending-work');
+    await fetchAPI('/v1/runs/run-1/digest');
     await fetchAPI('/v1/gates/gate-1/decision');
 
     expect(requestUrl(0).pathname).toBe('/api/traces');
     expect(requestUrl(0).searchParams.get('project_id')).toBe(PROJECT_ID);
-    expect(requestUrl(1).pathname).toBe('/v1/engine/runs/run-1/pending-work');
+    expect(requestUrl(1).pathname).toBe('/v1/runs/run-1/digest');
     expect(requestUrl(1).searchParams.get('project_id')).toBe(PROJECT_ID);
     expect(requestUrl(2).pathname).toBe('/v1/gates/gate-1/decision');
     expect(requestUrl(2).searchParams.get('project_id')).toBe(PROJECT_ID);
@@ -71,10 +70,10 @@ describe('client', () => {
 
   it('follows the page URL when the project changes', async () => {
     const otherProjectId = '22222222-2222-2222-2222-222222222222';
-    await fetchAPI('/v1/engine/health');
+    await fetchAPI('/v1/runs');
 
     window.history.replaceState(null, '', `/traces?project_id=${otherProjectId}`);
-    await fetchAPI('/v1/engine/health');
+    await fetchAPI('/v1/runs');
 
     expect(requestUrl(0).searchParams.get('project_id')).toBe(PROJECT_ID);
     expect(requestUrl(1).searchParams.get('project_id')).toBe(otherProjectId);
@@ -87,24 +86,6 @@ describe('client', () => {
 
     expect(requestUrl().pathname).toBe('/api/projects');
     expect(requestUrl().searchParams.has('project_id')).toBe(false);
-  });
-
-  it('posts projection backfill requests for the page project', async () => {
-    await backfillEngineProjections({
-      dry_run: true,
-      limit: 50,
-      engine_projection_state: 'summary_only',
-    });
-
-    const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
-    expect(requestUrl().pathname).toBe('/v1/engine/projections/backfill');
-    expect(requestUrl().searchParams.get('project_id')).toBe(PROJECT_ID);
-    expect(init?.method).toBe('POST');
-    expect(JSON.parse(String(init?.body))).toEqual({
-      dry_run: true,
-      limit: 50,
-      engine_projection_state: 'summary_only',
-    });
   });
 
   it('refuses a path that leaves this origin, so the token never goes off-site', async () => {
@@ -130,7 +111,7 @@ describe('client', () => {
     setAccessToken('  server-token  ');
 
     await fetchAPI('/api/traces');
-    await fetchAPI('/v1/engine/health');
+    await fetchAPI('/v1/runs');
     await fetchProjects();
 
     expect(getAccessToken()).toBe('server-token');
@@ -211,7 +192,7 @@ describe('client', () => {
     expect(shouldRetryQuery(0, new ApiError(400, 'invalid_request', 'Bad id'))).toBe(false);
     expect(shouldRetryQuery(0, new ApiError(401, 'unauthorized', 'A valid bearer token is required'))).toBe(false);
     expect(shouldRetryQuery(0, new ApiError(503, 'error', 'Unavailable'))).toBe(true);
-    expect(shouldRetryQuery(0, new ApiError(501, 'engine_unavailable', 'Go workflows need Postgres'))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError(501, 'engine_unavailable', 'The engine needs SQLite'))).toBe(false);
     expect(shouldRetryQuery(0, new TypeError('Failed to fetch'))).toBe(true);
     expect(shouldRetryQuery(3, new TypeError('Failed to fetch'))).toBe(false);
   });

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Removed: `EngineControlClient`, `ActivityWorker`, `ActivityTaskContext`, `NonRetryableError`
+  and the four `EngineRun*Error` exceptions, with the old workflow engine of the server (#445).
+  Use `continua.run` and `@continua.tool` for durable tool calls.
 - A slow server no longer makes your code wait: one background thread sends all batches.
   Before, the call that filled a batch sent it (#245).
 - New `max_queue_size=` argument (10,000 items). When the queue is full, new items are

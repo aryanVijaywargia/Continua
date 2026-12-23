@@ -11,7 +11,6 @@ import { SessionComparePage } from './pages/SessionComparePage';
 import { InvestigateRoute } from './pages/investigate/InvestigateRoute';
 import { PolicyPage } from './pages/PolicyPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { EngineHealthPage, EngineProjectionRepairRedirect } from './pages/EngineHealthPage';
 import { ThemeProvider } from './hooks/ThemeProvider';
 import { AccessTokenGate } from './components/AccessTokenGate';
 import { AppShell } from './components/AppShell';
@@ -47,8 +46,6 @@ export function App() {
                 <Route path="/sessions/:id/compare" element={<SessionComparePage />} />
                 <Route path="/investigate/:threadId?" element={<InvestigateRoute />} />
                 <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/tools/engine-projections" element={<EngineProjectionRepairRedirect />} />
-                <Route path="/tools/engine-health" element={<EngineHealthPage />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
             </Routes>

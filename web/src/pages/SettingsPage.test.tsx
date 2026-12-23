@@ -56,19 +56,6 @@ describe('SettingsPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('links to the engine health repair section while preserving project scope', async () => {
-    const projectId = '123e4567-e89b-12d3-a456-426614174000';
-    renderTraceRoutes([`/settings?project_id=${projectId}`]);
-
-    const link = (await screen.findByText('Engine projection repair'))
-      .closest('a');
-
-    expect(link).toHaveAttribute(
-      'href',
-      `/tools/engine-health?project_id=${projectId}#projection-repair`
-    );
-  });
-
   it('forgets the access token and asks for a new one', async () => {
     const user = userEvent.setup();
     const listener = vi.fn();

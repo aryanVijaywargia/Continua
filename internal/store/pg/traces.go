@@ -87,16 +87,6 @@ func traceFromRow(row *platform.Trace) store.Trace {
 	}
 }
 
-// CreateEngineTraceShell creates a projected engine trace shell within a transaction.
-func (t *Tx) CreateEngineTraceShell(ctx context.Context, params *platform.CreateEngineTraceShellParams) (platform.Trace, error) {
-	return t.q.CreateEngineTraceShell(ctx, *params)
-}
-
-// UpdateEngineTraceSummary refreshes the projected engine summary fields on a trace shell.
-func (t *Tx) UpdateEngineTraceSummary(ctx context.Context, params *platform.UpdateEngineTraceSummaryParams) (platform.Trace, error) {
-	return t.q.UpdateEngineTraceSummary(ctx, *params)
-}
-
 // GetTrace retrieves a trace by its internal UUID within the supplied scope.
 func (s *Store) GetTrace(ctx context.Context, scope store.Scope, id uuid.UUID) (store.TraceRead, error) {
 	trace, err := s.q.GetTrace(ctx, platform.GetTraceParams{

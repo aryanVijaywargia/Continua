@@ -17,20 +17,12 @@ describe('classifyTimelineRow', () => {
   it('classifies span lifecycle events as span rows', () => {
     for (const eventType of ['span_started', 'span_completed', 'span_failed'] as const) {
       expect(
-        classifyTimelineRow(createTimelineEvent({ event_type: eventType }), undefined, true)
+        classifyTimelineRow(createTimelineEvent({ event_type: eventType }))
       ).toBe('span');
     }
   });
 
-  it('classifies the journal events an engine run records as engine rows', () => {
-    for (const eventType of ['decision', 'effect', 'wait'] as const) {
-      expect(
-        classifyTimelineRow(createTimelineEvent({ event_type: eventType }), undefined, true)
-      ).toBe('engine');
-    }
-  });
-
-  it('never classifies events on a non-engine trace as engine rows', () => {
+  it('classifies decision, effect and wait events as log rows', () => {
     for (const eventType of [
       'snapshot_marker',
       'state_change',
@@ -39,25 +31,14 @@ describe('classifyTimelineRow', () => {
       'wait',
     ] as const) {
       expect(
-        classifyTimelineRow(createTimelineEvent({ event_type: eventType }), undefined, false)
+        classifyTimelineRow(createTimelineEvent({ event_type: eventType }))
       ).toBe('log');
     }
   });
 
-  it('classifies synthetic root-span events of an engine trace as engine rows', () => {
-    const event = createTimelineEvent({
-      event_type: 'message',
-      source: 'synthetic',
-      span_id: 'root-uuid',
-    });
-    expect(classifyTimelineRow(event, 'root-uuid', true)).toBe('engine');
-    expect(classifyTimelineRow(event, 'other-root', true)).toBe('log');
-    expect(classifyTimelineRow(event, 'root-uuid', false)).toBe('log');
-  });
-
   it('classifies everything else as log rows', () => {
     expect(
-      classifyTimelineRow(createTimelineEvent({ event_type: 'log' }), undefined, true)
+      classifyTimelineRow(createTimelineEvent({ event_type: 'log' }))
     ).toBe('log');
   });
 });
@@ -170,9 +151,7 @@ describe('buildTimelineRows', () => {
           event_type: 'log',
         }),
       ],
-      undefined,
-      TRACE_START_MS,
-      false
+      TRACE_START_MS
     );
 
     expect(rows.map((row) => row.id)).toEqual(['early', 'late']);

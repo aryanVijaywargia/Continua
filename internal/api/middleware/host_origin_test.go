@@ -46,7 +46,7 @@ func TestHostOriginGuard(t *testing.T) {
 
 		// Origin rule.
 		{name: "same origin ui write", method: http.MethodPost, path: "/api/projects", host: "localhost:8080", origin: "http://localhost:8080", contentType: "application/json", body: `{}`, wantStatus: http.StatusNoContent},
-		{name: "vite dev server origin", method: http.MethodPost, path: "/v1/engine/runs/r/cancel", host: "127.0.0.1:8080", origin: "http://localhost:3000", wantStatus: http.StatusNoContent},
+		{name: "vite dev server origin", method: http.MethodPost, path: "/v1/runs/r/cancel", host: "127.0.0.1:8080", origin: "http://localhost:3000", wantStatus: http.StatusNoContent},
 		{name: "configured origin", method: http.MethodGet, path: "/api/traces", host: "continua.example.com", origin: "https://continua.example.com", wantStatus: http.StatusNoContent},
 		{name: "foreign origin read", method: http.MethodGet, path: "/api/traces", host: "localhost:8080", origin: "http://evil.example", wantStatus: http.StatusForbidden, wantCode: "origin_not_allowed"},
 		{name: "foreign origin write", method: http.MethodPost, path: "/api/projects", host: "127.0.0.1:8080", origin: "http://evil.example", contentType: "application/json", body: `{"name":"x"}`, wantStatus: http.StatusForbidden, wantCode: "origin_not_allowed"},
@@ -56,7 +56,7 @@ func TestHostOriginGuard(t *testing.T) {
 		// Content-Type rule.
 		{name: "json with charset", method: http.MethodPost, path: "/api/projects", host: "localhost", contentType: "application/json; charset=utf-8", body: `{}`, wantStatus: http.StatusNoContent},
 		{name: "text plain post", method: http.MethodPost, path: "/api/projects", host: "localhost", contentType: "text/plain", body: `{"name":"x"}`, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
-		{name: "form post to engine", method: http.MethodPost, path: "/v1/engine/runs", host: "localhost", contentType: "application/x-www-form-urlencoded", body: "a=b", wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
+		{name: "form post to engine", method: http.MethodPost, path: "/v1/runs", host: "localhost", contentType: "application/x-www-form-urlencoded", body: "a=b", wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
 		{name: "text plain mcp front", method: http.MethodPost, path: "/mcp/r/key/files", host: "localhost", contentType: "text/plain", body: `{}`, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
 		{name: "text plain executor", method: http.MethodPost, path: "/v1/executors", host: "localhost", contentType: "text/plain", body: `{}`, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
 		{name: "policy without content type", method: http.MethodPut, path: "/v1/policy", host: "localhost", body: `{}`, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
@@ -65,7 +65,7 @@ func TestHostOriginGuard(t *testing.T) {
 		{name: "multipart patch", method: http.MethodPatch, path: "/api/projects/p", host: "localhost", contentType: "multipart/form-data; boundary=x", body: "--x--", wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
 		{name: "text plain delete without body", method: http.MethodDelete, path: "/api/projects/p", host: "localhost", contentType: "text/plain", wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
 		{name: "body without content type", method: http.MethodPut, path: "/api/projects/p", host: "localhost", body: `{}`, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
-		{name: "bodiless engine control", method: http.MethodPost, path: "/v1/engine/runs/r/terminate", host: "localhost", wantStatus: http.StatusNoContent},
+		{name: "bodiless engine control", method: http.MethodPost, path: "/v1/runs/r/cancel", host: "localhost", wantStatus: http.StatusNoContent},
 		{name: "read ignores content type", method: http.MethodGet, path: "/api/traces", host: "localhost", contentType: "text/plain", wantStatus: http.StatusNoContent},
 		{name: "otlp protobuf export", method: http.MethodPost, path: "/v1/traces", host: "localhost", contentType: "application/x-protobuf", body: "\x0a\x00", wantStatus: http.StatusNoContent},
 	}

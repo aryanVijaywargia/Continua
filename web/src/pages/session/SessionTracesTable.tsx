@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
-import { Zap } from 'lucide-react';
 import { type Trace } from '../../api/client';
-import { Chip, DataTable, Td, Th, Tr } from '../../components/DebuggerKit';
+import { DataTable, Td, Th, Tr } from '../../components/DebuggerKit';
 import { PaginationControls } from '../../components/PaginationControls';
 import { TraceName } from '../../components/ui/TraceName';
 import { DateTime } from '../../components/ui/DateTime';
@@ -204,7 +203,6 @@ function SessionTraceRow({
             <span className="truncate font-mono text-[11px] text-fg-3" title={trace.id}>
               {shortId(trace.id)}
             </span>
-            {trace.engine ? <Chip icon={Zap}>{trace.engine.definition_name}</Chip> : null}
           </div>
         </div>
       </Td>

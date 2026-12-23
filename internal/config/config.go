@@ -47,19 +47,15 @@ type ServerConfig struct {
 
 // DatabaseConfig names the platform database. Exactly one field is set.
 type DatabaseConfig struct {
-	// URL is DATABASE_URL: the platform uses Postgres there. Go workflows need it.
+	// URL is DATABASE_URL: the platform uses Postgres there.
 	URL string
 	// Path is the SQLite file $CONTINUA_HOME/continua.db, used when DATABASE_URL is
 	// not set. The default home is ~/.continua.
 	Path string
 }
 
-// EngineConfig holds the engine settings. Retention and the lease grace belong to the
-// engine on Postgres, the start grace to engine v2 (#578).
+// EngineConfig holds the settings of engine v2 (#578).
 type EngineConfig struct {
-	ProjectionRetentionAfter time.Duration
-	HistoryRetentionAfter    time.Duration
-	LeaseCompletionGrace     time.Duration
 	// StartGrace is how long after the engine starts an executor has to attach again
 	// before its running write steps become in_doubt, from ENGINE_START_GRACE.
 	StartGrace time.Duration
@@ -96,11 +92,6 @@ func (d DatabaseConfig) MCPServersFile() string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(d.Path), "mcp-servers.json")
-}
-
-// RetentionEnabled reports whether the maintenance timer runs engine retention.
-func (c EngineConfig) RetentionEnabled() bool {
-	return c.ProjectionRetentionAfter > 0 || c.HistoryRetentionAfter > 0
 }
 
 // Address returns the server address in host:port format.
@@ -298,35 +289,11 @@ func loadBool(key string) (bool, error) {
 // validated as a pair because a history window without a projection window
 // would purge history the projector still needs.
 func loadEngineConfig() (EngineConfig, error) {
-	projectionRetentionAfter, err := loadOptionalDuration("ENGINE_PROJECTION_RETENTION_AFTER")
-	if err != nil {
-		return EngineConfig{}, err
-	}
-	historyRetentionAfter, err := loadOptionalDuration("ENGINE_HISTORY_RETENTION_AFTER")
-	if err != nil {
-		return EngineConfig{}, err
-	}
-	leaseCompletionGrace, err := loadDuration("ENGINE_LEASE_COMPLETION_GRACE", 0)
-	if err != nil {
-		return EngineConfig{}, err
-	}
 	startGrace, err := loadDuration("ENGINE_START_GRACE", defaultEngineStartGrace)
 	if err != nil {
 		return EngineConfig{}, err
 	}
-	if historyRetentionAfter > 0 && projectionRetentionAfter <= 0 {
-		return EngineConfig{}, errors.New("ENGINE_HISTORY_RETENTION_AFTER requires ENGINE_PROJECTION_RETENTION_AFTER to be set and greater than zero")
-	}
-	if historyRetentionAfter > 0 && historyRetentionAfter <= projectionRetentionAfter {
-		return EngineConfig{}, errors.New("ENGINE_HISTORY_RETENTION_AFTER must be greater than ENGINE_PROJECTION_RETENTION_AFTER")
-	}
-
-	return EngineConfig{
-		ProjectionRetentionAfter: projectionRetentionAfter,
-		HistoryRetentionAfter:    historyRetentionAfter,
-		LeaseCompletionGrace:     leaseCompletionGrace,
-		StartGrace:               startGrace,
-	}, nil
+	return EngineConfig{StartGrace: startGrace}, nil
 }
 
 func loadDuration(key string, defaultValue time.Duration) (time.Duration, error) {
@@ -341,25 +308,6 @@ func loadDuration(key string, defaultValue time.Duration) (time.Duration, error)
 	}
 	if value < 0 {
 		return 0, errors.New(key + " must be non-negative")
-	}
-	return value, nil
-}
-
-func loadOptionalDuration(key string) (time.Duration, error) {
-	raw := os.Getenv(key)
-	if raw == "" {
-		return 0, nil
-	}
-
-	value, err := time.ParseDuration(raw)
-	if err != nil {
-		return 0, fmt.Errorf("%s must be a valid duration: %w", key, err)
-	}
-	if value < 0 {
-		return 0, errors.New(key + " must be non-negative")
-	}
-	if value == 0 {
-		return 0, nil
 	}
 	return value, nil
 }

@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - AI preview: the semantic index reads the newest spans and traces first. A span that runs waits until it ends, or until it got no write for 10 minutes, so its text goes to the embedding model once and not after each change; `index_coverage` stays under 1 meanwhile. Clients that send the same new query at the same time share one request to the model (#720)
 - `continua mcp wrap --header` and `continua mcp add --header` expand only `${NAME}`. A bare `$NAME` is now literal text: write `${NAME}` for an environment variable (#585)
 
+### Removed
+- The old engine for workflows written in Go: the `continua-engine` command, the Go packages under `engine/`, the API under `/v1/engine/*`, its pages and controls in the console, the Python activity worker and `EngineControl` client, and its settings `ENGINE_HISTORY_RETENTION_AFTER`, `ENGINE_LEASE_COMPLETION_GRACE` and `ENGINE_PROJECTION_RETENTION_AFTER`. It worked only with Postgres. The engine that journals the calls of an agent stays. The last release with the old engine is v0.2.0. The upgrade deletes no data: its tables stay in your Postgres database, and v0.2.0 can still read them (#445)
+
 ### Fixed
 - **Redact secrets and PII** also finds a secret in a YAML block, in a URL-encoded query, after a flag such as `--password` or `mysql -p`, in `curl -u user:password`, and in a header or variable that is stored as a name and a value or as a pair, in JSON, Python and YAML. Go and JavaScript code such as `APIKey: key` stays (#670)
 - With **Redact secrets and PII** on, the search in payload text makes its index again after an update that finds more secrets. Before, a search could still match a secret that the older version did not find.

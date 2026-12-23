@@ -1,6 +1,5 @@
 import { useRef } from 'react';
 import type {
-  EngineWaitState,
   Span,
   TimelineEvent,
   TimelineTraceStatus,
@@ -17,7 +16,6 @@ interface UseWaitStallAnalysisOptions {
   traceStartedAt: string | undefined;
   spans: Span[];
   events: TimelineEvent[];
-  engineWait?: EngineWaitState | null;
   hasTimelineSnapshot: boolean;
   /**
    * The time runtime and inactivity are measured up to. The trace page passes
@@ -40,7 +38,6 @@ export function useWaitStallAnalysis({
   traceStartedAt,
   spans,
   events,
-  engineWait,
   hasTimelineSnapshot,
   nowMs = Date.now(),
 }: UseWaitStallAnalysisOptions): WaitStallAssessment | null {
@@ -58,9 +55,7 @@ export function useWaitStallAnalysis({
     events,
     now,
   });
-  const signature = `${buildWaitStallSignature(traceStatus, spans, events)}::${compactJson(
-    engineWait ?? null
-  )}`;
+  const signature = buildWaitStallSignature(traceStatus, spans, events);
 
   if (
     !cacheRef.current ||
@@ -72,7 +67,6 @@ export function useWaitStallAnalysis({
       traceStartedAt,
       spans,
       events,
-      engineWait,
       now,
     });
 

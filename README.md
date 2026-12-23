@@ -144,11 +144,11 @@ To open an exported trace, your teammate needs only `continua` and the file. [Sh
 
 **Is there a size limit?** Continua cuts any single input or output at 64 KB, and the app tells you when it did.
 
-## Durable workflows (preview)
+## Agent runs that survive a crash (preview)
 
-Continua also has an engine that runs workflows written in Go. It saves each step, so after a crash or a restart a workflow continues from where it stopped. It has retries, timers, signals and child workflows, and its runs show up in the same app.
+Continua can also save each tool call that your agent makes through MCP or the Python SDK. When a run stops halfway and you start it again, it gets the results it already had, and a write that may have run is not sent a second time. The runs show up in the same app, on the page **Runs**.
 
-The engine is a preview, and its API can still change. It also needs Postgres, while everything above works without it. If you want to try it, start with [Run your own workflows](https://www.continua.in/docs/guides/run-your-own-workflows).
+This part is a preview, and its API can still change. If you want to try it, the guide for [Claude Code](https://www.continua.in/docs/guides/agents/claude-code) shows the setup.
 
 ## Project status
 
@@ -161,7 +161,6 @@ Continua is in alpha. Tracing, the app, run comparison and the Python SDK work t
 - The [tour of the debugger](https://www.continua.in/docs/debugger/overview) explains each page of the app.
 - The [architecture overview](https://www.continua.in/docs/concepts/overview) shows how Continua is built and stores data.
 - [`contracts/openapi/openapi.yaml`](contracts/openapi/openapi.yaml) describes the REST API.
-- [`engine/README.md`](engine/README.md) lists the commands of the workflow engine.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) covers building, testing and releasing Continua.
 
 Found a bug or missing something? [Open an issue](https://github.com/aryanVijaywargia/Continua/issues).

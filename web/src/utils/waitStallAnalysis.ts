@@ -1,5 +1,4 @@
 import type {
-  EngineWaitState,
   Span,
   TimelineEvent,
   TimelineTraceStatus,
@@ -52,11 +51,6 @@ interface ClassifyRunningTraceOptions {
   traceStartedAt: string | undefined;
   spans: Span[];
   events: TimelineEvent[];
-  /**
-   * What a WAITING engine run waits on. A signal wait has no history row, so
-   * no wait event marks it; the engine's wait state is the declaration.
-   */
-  engineWait?: EngineWaitState | null;
   now?: Date | number;
 }
 
@@ -127,7 +121,6 @@ export function classifyRunningTrace({
   traceStartedAt,
   spans,
   events,
-  engineWait,
   now = new Date(),
 }: ClassifyRunningTraceOptions): WaitStallAssessment | null {
   if (traceStatus !== 'RUNNING') {
@@ -160,14 +153,6 @@ export function classifyRunningTrace({
         decisiveSpanName: decisiveSpan?.name,
       }
     );
-  }
-
-  if (engineWait?.kind) {
-    return buildAssessment(staleTraceSignal, {
-      classification: 'declared_wait',
-      basis: 'declared',
-      reason: 'open_declared_wait',
-    });
   }
 
   const openModelSpan = selectLatestStartedOpenSpan(spans, ['LLM']);

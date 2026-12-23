@@ -27,9 +27,6 @@ type Input struct {
 	// TraceStatus is RUNNING, COMPLETED or FAILED.
 	TraceStatus    string     `json:"trace_status"`
 	TraceStartedAt *time.Time `json:"trace_started_at,omitempty"`
-	// EngineWaitKind is the kind of the wait that the trace's waiting engine run
-	// declares, or "" when there is none.
-	EngineWaitKind string `json:"engine_wait_kind,omitempty"`
 	// EngineRun is true for the trace of an engine run, whose spans show its steps.
 	EngineRun bool      `json:"engine_run,omitempty"`
 	Now       time.Time `json:"now"`
@@ -198,7 +195,7 @@ func (a *analyzer) declaredWaitKind() string {
 	if len(a.waits) > 0 {
 		return a.waits[len(a.waits)-1].kind
 	}
-	return a.in.EngineWaitKind
+	return ""
 }
 
 func (a *analyzer) findings(spans []*Span) []SpanFinding {

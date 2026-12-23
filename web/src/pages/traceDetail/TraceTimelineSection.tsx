@@ -18,7 +18,6 @@ import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
 const TIMELINE_FILTERS: Array<{ id: TimelineRowType | 'all'; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'engine', label: 'Engine' },
   { id: 'span', label: 'Spans' },
   { id: 'log', label: 'Logs' },
 ];
@@ -54,17 +53,13 @@ export function TraceTimelineSection({ onOpenStep }: { onOpenStep: (spanId: stri
     [rootSpanId, spans, totalMs, traceStartMs]
   );
 
-  const isEngineTrace = Boolean(trace.engine);
-  const timelineFilters = isEngineTrace
-    ? TIMELINE_FILTERS
-    : TIMELINE_FILTERS.filter((option) => option.id !== 'engine');
   const rows = useMemo<TimelineRow[]>(
-    () => buildTimelineRows(events, rootSpanId, traceStartMs, isEngineTrace),
-    [events, isEngineTrace, rootSpanId, traceStartMs]
+    () => buildTimelineRows(events, traceStartMs),
+    [events, traceStartMs]
   );
 
   const counts = useMemo(() => {
-    const counts: Record<TimelineRowType, number> = { engine: 0, span: 0, log: 0 };
+    const counts: Record<TimelineRowType, number> = { span: 0, log: 0 };
     rows.forEach((row) => {
       counts[row.type] += 1;
     });
@@ -81,7 +76,6 @@ export function TraceTimelineSection({ onOpenStep }: { onOpenStep: (spanId: stri
     id === 'all' ? rows.length : counts[id];
 
   const typeColor: Record<TimelineRowType, string> = {
-    engine: 'var(--c-accent-text)',
     span: 'var(--c-text-secondary)',
     log: 'var(--c-text-muted)',
   };
@@ -95,7 +89,7 @@ export function TraceTimelineSection({ onOpenStep }: { onOpenStep: (spanId: stri
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--c-border-subtle)] px-4 py-2.5">
         <div className="flex flex-wrap gap-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] p-0.5">
-          {timelineFilters.map((option) => {
+          {TIMELINE_FILTERS.map((option) => {
             const active = filter === option.id;
             return (
               <button

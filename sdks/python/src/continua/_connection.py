@@ -16,8 +16,8 @@ def resolve_connection(
 ) -> tuple[str, httpx.Headers]:
     """Return the server URL and the headers to send with every request.
 
-    ``Continua``, ``EngineControlClient``, and ``ActivityWorker`` use this. Call it to
-    send your own REST requests to the same server and project.
+    ``Continua`` uses this. Call it to send your own REST requests to the same server
+    and project.
 
     Each argument wins over its environment variable: CONTINUA_ENDPOINT,
     CONTINUA_PROJECT, CONTINUA_AUTH_TOKEN. With no project, the server writes to

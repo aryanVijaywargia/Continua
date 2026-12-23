@@ -22,17 +22,6 @@ WHERE t.project_id = sqlc.arg(project_id)
 -- can lock every trace it writes under in one deterministic order before writing.
 SELECT id FROM traces WHERE project_id = $1 AND trace_id = $2 FOR NO KEY UPDATE;
 
--- name: LockEngineRunTraces :exec
--- Lock the projected traces of several engine runs in ingest's lock order: the lock
--- LockTraceUUID takes, by project, then external trace id in byte order (ingest sorts the
--- ids in Go, hence COLLATE "C"). A subtree write and an ingest batch over the same traces
--- then queue instead of deadlocking.
-SELECT id FROM traces
-WHERE project_id = sqlc.arg(project_id)
-  AND engine_run_id = ANY(sqlc.arg(engine_run_ids)::uuid[])
-ORDER BY project_id, trace_id COLLATE "C"
-FOR NO KEY UPDATE;
-
 -- name: ListTraces :many
 SELECT sqlc.embed(t), s.external_id AS session_external_id
 FROM traces t
@@ -75,43 +64,6 @@ WHERE (sqlc.narg(project_filter_id)::uuid IS NULL OR project_id = sqlc.narg(proj
 SELECT COUNT(*) FROM traces
 WHERE session_id = sqlc.arg(session_id)
   AND (sqlc.narg(project_filter_id)::uuid IS NULL OR project_id = sqlc.narg(project_filter_id)::uuid);
-
--- name: CreateEngineTraceShell :one
-INSERT INTO traces (
-    project_id, session_id, trace_id, name, user_id, tags,
-    environment, release, metadata, input, output,
-    status, start_time, end_time,
-    engine_run_id, engine_instance_key, engine_run_status,
-    engine_custom_status, engine_wait_state, engine_pending_activity_tasks,
-    engine_pending_inbox_items, engine_definition_name, engine_definition_version,
-    engine_parent_run_id, engine_root_run_id, engine_child_key, engine_child_depth,
-    engine_projection_state, engine_latest_history_id,
-    engine_last_projected_history_id, engine_projection_updated_at
-)
-VALUES (
-    $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11,
-    $12, $13, $14,
-    $15, $16, $17,
-    $18, $19, $20,
-    $21, $22, $23,
-    $24, $25, $26, $27,
-    $28, $29,
-    $30, $31
-)
-RETURNING *;
-
--- name: UpdateEngineTraceSummary :one
-UPDATE traces
-SET engine_run_status = $2,
-    engine_custom_status = $3,
-    engine_wait_state = $4,
-    engine_pending_activity_tasks = $5,
-    engine_pending_inbox_items = $6,
-    updated_at = NOW(),
-    version = COALESCE(version, 1) + 1
-WHERE engine_run_id = $1
-RETURNING *;
 
 -- name: UpsertTrace :one
 -- Upsert trace with patch semantics: NULL values don't overwrite existing.

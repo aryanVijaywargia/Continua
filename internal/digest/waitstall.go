@@ -87,9 +87,6 @@ func classifyRunningTrace(in *Input, index map[string]*Span, waits []*openWait, 
 		assessment.DecisiveEventID = event.ID
 		return decide("declared_wait", "declared", "open_declared_wait", index[event.SpanID])
 	}
-	if in.EngineWaitKind != "" {
-		return decide("declared_wait", "declared", "open_declared_wait", nil)
-	}
 	if span := latestStartedOpenSpan(in.Spans, "LLM"); span != nil {
 		return decide("waiting_on_model", "inferred", "open_model_span", span)
 	}

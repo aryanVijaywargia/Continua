@@ -35,8 +35,7 @@ func TestDoctorOnSQLite(t *testing.T) {
 	for _, want := range []string{
 		"Version:  dev (commit unknown, built unknown)\n",
 		"Data:     " + filepath.Join(home, "continua.db") + " (not created yet: continua creates it at the first start)\n",
-		"Engine:   journal: no engine tables yet, continua creates them at the first engine write. " +
-			goWorkflowsNeedPostgres + "\n",
+		"Engine:   journal: no engine tables yet, continua creates them at the first engine write\n",
 		"Port:     127.0.0.1:0 is free\n",
 	} {
 		assert.Contains(t, out, want)
@@ -76,12 +75,8 @@ func TestDoctorOnSQLite(t *testing.T) {
 	assert.Contains(t, out, "In use:   no\n")
 }
 
-// goWorkflowsNeedPostgres ends doctor's Engine line on SQLite.
-const goWorkflowsNeedPostgres = "Go workflows need Postgres (DATABASE_URL): every /v1/engine request " +
-	"answers 501 engine_unavailable"
-
 // On SQLite doctor reports the journal of engine v2: no engine tables before the first
-// engine write, then their schema version. Go workflows need Postgres (#693).
+// engine write, then their schema version (#693).
 func TestDoctorReportsTheJournal(t *testing.T) {
 	home := setSQLiteServeTestEnv(t)
 	ctx := context.Background()
@@ -92,7 +87,7 @@ func TestDoctorReportsTheJournal(t *testing.T) {
 	out, err := runCommand(t, nil, "doctor")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "Engine:   journal: no engine tables yet, continua creates them at the first engine "+
-		"write. "+goWorkflowsNeedPostgres+"\n")
+		"write\n")
 
 	engineFiles, err := fs.Glob(engineschema.Migrations, "*.sql")
 	require.NoError(t, err)
@@ -103,8 +98,7 @@ func TestDoctorReportsTheJournal(t *testing.T) {
 
 	out, err = runCommand(t, nil, "doctor")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "Engine:   journal: engine schema "+strconv.Itoa(len(engineFiles))+". "+
-		goWorkflowsNeedPostgres+"\n")
+	assert.Contains(t, out, "Engine:   journal: engine schema "+strconv.Itoa(len(engineFiles))+"\n")
 }
 
 // A file whose platform or engine schema is newer than this binary is a problem.
@@ -168,7 +162,7 @@ func TestDoctorOnPostgres(t *testing.T) {
 	require.EqualError(t, err, "doctor found 1 problem(s)")
 	assert.Contains(t, out, "Data:     Postgres database continua on 127.0.0.1:1 (DATABASE_URL)\n")
 	assert.Contains(t, out, "Database: PROBLEM: cannot connect")
-	assert.Contains(t, out, "Engine:   Go workflows can run: DATABASE_URL is set\n")
+	assert.Contains(t, out, "Engine:   not available: the engine needs SQLite, and DATABASE_URL is set\n")
 	assert.NotContains(t, out, "secret")
 
 	db := newIsolatedPlatformTestDatabase(t)
@@ -176,7 +170,6 @@ func TestDoctorOnPostgres(t *testing.T) {
 	out, err = runCommand(t, nil, "doctor")
 	require.NoError(t, err, out)
 	assert.Regexp(t, `Schema:   platform \d+\n`, out)
-	assert.Contains(t, out, "Schema:   engine: none yet\n")
 	assert.Contains(t, out, "Size:     ")
 
 	_, err = db.pool.Exec(context.Background(), "UPDATE schema_migrations SET version = 999999")

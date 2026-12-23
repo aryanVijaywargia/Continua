@@ -118,7 +118,6 @@ func TestRunsAndCalls(t *testing.T) {
 	assert.Equal(t, "release agent", trace.Name)
 	assert.Equal(t, TraceDetailStatus("COMPLETED"), trace.Status)
 	assert.Equal(t, run.Id, *trace.RunId)
-	assert.Nil(t, trace.Engine)
 	assert.Equal(t, 1, *trace.ErrorCount)
 	spans := getOK[SpanList](t, f, "/api/traces/"+run.TraceId.String()+"/spans").Spans
 	require.Len(t, spans, 1)

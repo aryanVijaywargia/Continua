@@ -17,21 +17,16 @@ import (
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-// newIngestRouter builds the production router. The OTLP and engine routes need no
-// setting to answer (#336). The engine control plane runs only on Postgres: on
-// SQLite the engine routes answer 501 engine_unavailable (#453).
+// newIngestRouter builds the production router, without an engine: the routes of engine v2
+// answer 501 engine_unavailable. The OTLP route needs no setting to answer (#336).
 func newIngestRouter(t *testing.T, token string) (http.Handler, store.Store) {
 	t.Helper()
 
 	platformStore := testutil.NewStore(t)
 	server := NewServer(platformStore, ingest.NewService(platformStore, ingest.NewProcessor(platformStore)))
-	if pgStore, ok := platformStore.(*pg.Store); ok {
-		server.engineControl = newEngineControlService(pgStore)
-	}
 	server.authToken = token
 	return newProjectRouter(server, platformStore), platformStore
 }
@@ -101,11 +96,7 @@ func findProject(t *testing.T, s store.Store, name string) (store.Project, bool)
 // console's page reads stay open (#282, #536).
 func TestNewRouter_TokenGuardsEveryRouteGroup(t *testing.T) {
 	const token = "router-auth-token"
-	router, platformStore := newIngestRouter(t, token)
-	engineRead, engineWrite := http.StatusOK, http.StatusBadRequest
-	if _, ok := platformStore.(*pg.Store); !ok {
-		engineRead, engineWrite = http.StatusNotImplemented, http.StatusNotImplemented
-	}
+	router, _ := newIngestRouter(t, token)
 
 	routes := []struct {
 		name       string
@@ -130,11 +121,11 @@ func TestNewRouter_TokenGuardsEveryRouteGroup(t *testing.T) {
 			req.Header.Set("Content-Type", OTLPTracesContentType)
 			return req
 		}},
-		{name: "engine read", want: engineRead, newRequest: func() *http.Request {
-			return httptest.NewRequest(http.MethodGet, "/v1/engine/definitions", nil)
+		{name: "engine read", want: http.StatusNotImplemented, newRequest: func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/v1/runs", nil)
 		}},
-		{name: "engine write", want: engineWrite, newRequest: func() *http.Request {
-			req := httptest.NewRequest(http.MethodPost, "/v1/engine/runs", strings.NewReader(`{}`))
+		{name: "engine write", want: http.StatusNotImplemented, newRequest: func() *http.Request {
+			req := httptest.NewRequest(http.MethodPost, "/v1/runs", strings.NewReader(`{}`))
 			req.Header.Set("Content-Type", "application/json")
 			return req
 		}},

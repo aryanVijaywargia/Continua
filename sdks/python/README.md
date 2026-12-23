@@ -1,10 +1,8 @@
 # Continua SDK for Python
 
-Python SDK for Continua — the self-hosted durable execution engine with built-in
-observability for AI agents. Sends traces, spans, sessions, events, and engine-control
-requests to a Continua server.
-The SDK's engine surface covers remote activity execution (`ActivityWorker`/`@activity`)
-and run control (`EngineControlClient`) only; workflow authoring remains in Go.
+Python SDK for Continua, a local debugger for AI agents. It sends traces, spans, sessions
+and events to a Continua server, and makes the tool calls of an agent durable with
+`continua.run` and `@continua.tool`.
 
 ## Installation
 
@@ -76,8 +74,8 @@ See the [guide](https://www.continua.in/docs/sdk/python/durable-runs) and
 
 ## Configuration
 
-`Continua.init()`, `EngineControlClient`, and `ActivityWorker` take the same three
-settings. An argument wins over its environment variable.
+`Continua.init()` takes three connection settings. An argument wins over its environment
+variable.
 
 | Argument | Environment variable | Default | Effect |
 | --- | --- | --- | --- |
@@ -153,13 +151,6 @@ uv build
 
 None of these commands needs the `continua` binary. `uv build` makes the sdist and the
 pure-Python wheel.
-
-### Engine worker E2E test
-
-`tests/test_worker_e2e_integration.py` exercises a live Python `ActivityWorker`
-against the Go engine remote activity REST endpoints. Run it with
-`CONTINUA_ENDPOINT` pointing at a local platform server. The same database must
-also have `continua-engine migrate up` applied and `continua-engine serve` running.
 
 ## Publishing
 

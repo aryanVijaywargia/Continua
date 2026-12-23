@@ -1,10 +1,8 @@
 import { useRef, useState, type ButtonHTMLAttributes, type Ref } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, PanelRight, RotateCcw, Zap } from 'lucide-react';
-import type { Trace } from '../../api/client';
+import { Download, PanelRight, RotateCcw } from 'lucide-react';
 import { CopilotButton } from '../../components/ai/CopilotDock';
 import { UnverifiedPill } from '../../components/DataState';
-import { Chip } from '../../components/DebuggerKit';
 import { CopyIconButton } from '../../components/trace/CopyIconButton';
 import { formatModelUsage, summarizeModels } from '../../components/trace/traceSummary';
 import { hasRecordedUsage } from '../../components/trace/traceSteps';
@@ -20,8 +18,6 @@ import {
   sessionLabel,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
-import { EngineWaitStateSummary } from './TraceDetailChrome';
-import { TraceLineageBreadcrumb } from './TraceLineagePanels';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
 function returnLabel(returnTo: string): string {
@@ -48,28 +44,19 @@ function HeaderButton({
   );
 }
 
-const RUN_LINK_CLASSES =
-  'inline-flex items-center rounded-[3px] border border-line-strong px-2.5 py-1 text-xs text-fg-2 hover:bg-hover hover:text-fg';
-
-/** Trace identity, status, start time, the stats strip, lineage, and page actions. */
+/** Trace identity, status, start time, the stats strip, and page actions. */
 export function TraceDetailHeader({
   copilot,
-  isDesktop,
   isNarrow,
   isTraceContextOpen,
-  lineageChain,
-  lineageLoading,
   onShowReplay,
   onToggleTraceContext,
   replayPreviewEnabled,
 }: {
   /** The copilot button. Unset when the server has no AI features. */
   copilot?: { buttonRef: Ref<HTMLButtonElement>; isOpen: boolean; onToggle: () => void };
-  isDesktop: boolean;
   isNarrow: boolean;
   isTraceContextOpen: boolean;
-  lineageChain: Trace[];
-  lineageLoading: boolean;
   onShowReplay: () => void;
   onToggleTraceContext: () => void;
   replayPreviewEnabled: boolean;
@@ -162,9 +149,6 @@ export function TraceDetailHeader({
     ...(trace.user_id ? [{ label: 'User', value: trace.user_id }] : []),
   ];
 
-  const continuedFrom = trace.engine?.continued_from_trace_id;
-  const continuedTo = trace.engine?.continued_to_trace_id;
-
   return (
     <PageHeader
       breadcrumbs={[
@@ -219,11 +203,6 @@ export function TraceDetailHeader({
           <DateTime value={trace.started_at} />
           <span aria-hidden="true">·</span>
           <DateTime relative value={trace.started_at} />
-          {trace.engine ? (
-            <Chip icon={Zap} className="ml-1">
-              {trace.engine.definition_name}
-            </Chip>
-          ) : null}
           {trace.run_id ? (
             <Link
               to={appendProjectToPath(`/engine/runs?run=${trace.run_id}`, projectId)}
@@ -236,38 +215,6 @@ export function TraceDetailHeader({
       }
     >
       <PageHeaderStats items={stats} />
-      {isDesktop ? (
-        <TraceLineageBreadcrumb
-          chain={lineageChain}
-          isLoading={lineageLoading}
-          projectId={projectId}
-          returnTo={returnTo}
-          trace={trace}
-        />
-      ) : null}
-      {continuedFrom || continuedTo ? (
-        <div className="flex flex-wrap gap-2">
-          {continuedFrom ? (
-            <Link
-              to={appendProjectToPath(`/traces/${continuedFrom}`, projectId)}
-              state={{ returnTo }}
-              className={RUN_LINK_CLASSES}
-            >
-              ← Previous run
-            </Link>
-          ) : null}
-          {continuedTo ? (
-            <Link
-              to={appendProjectToPath(`/traces/${continuedTo}`, projectId)}
-              state={{ returnTo }}
-              className={RUN_LINK_CLASSES}
-            >
-              Next run →
-            </Link>
-          ) : null}
-        </div>
-      ) : null}
-      {trace.engine?.status === 'WAITING' ? <EngineWaitStateSummary engine={trace.engine} /> : null}
     </PageHeader>
   );
 }

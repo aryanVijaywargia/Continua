@@ -115,10 +115,6 @@ async function mockLongTrace(page: Page) {
     }
     return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
   });
-  // The shell polls engine health; keep it off the preview server.
-  await page.route('**/v1/**', (route) =>
-    fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404)
-  );
 }
 
 async function openLongTrace(page: Page, search = '') {

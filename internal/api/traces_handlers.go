@@ -113,11 +113,6 @@ func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListT
 		}
 	}
 
-	if err := s.normalizeTraceProjectionStates(r.Context(), traces); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to list traces")
-		return
-	}
-
 	apiTraces := make([]Trace, len(traces))
 	for i := range traces {
 		apiTraces[i] = traceToAPI(&traces[i])
@@ -378,32 +373,7 @@ func (s *Server) GetTrace(w http.ResponseWriter, r *http.Request, id openapi_typ
 		return
 	}
 
-	engineSummary, err := s.liveEngineSummary(r.Context(), &trace)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read engine summary")
-		return
-	}
-
-	resp := traceDetailToAPIWithEngine(&trace, engineSummary)
-	writeJSON(w, http.StatusOK, resp)
-}
-
-// liveEngineSummary reads the trace's engine run from the engine when the trace's
-// projected columns are behind it. It returns nil when the projection is enough.
-func (s *Server) liveEngineSummary(ctx context.Context, trace *store.TraceRead) (*EngineRunSummary, error) {
-	if s.engineControl == nil {
-		return nil, nil
-	}
-	readLive, err := s.engineControl.shouldReadLiveTraceSummary(ctx, trace)
-	if err != nil || !readLive {
-		return nil, err
-	}
-	summary, err := s.engineControl.ReadRunSummary(ctx, store.BoundScope(trace.ProjectID), *trace.EngineRunID)
-	if err != nil {
-		return nil, err
-	}
-	mapped := engineRunSummaryToAPI(&summary)
-	return &mapped, nil
+	writeJSON(w, http.StatusOK, traceDetailToAPI(&trace))
 }
 
 // ListSpansByTrace returns spans for a trace.
@@ -578,14 +548,7 @@ func (s *Server) GetTraceDigest(w http.ResponseWriter, r *http.Request, id opena
 		return
 	}
 
-	engineSummary, err := s.liveEngineSummary(r.Context(), &trace)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to read engine summary")
-		return
-	}
-
-	engine := traceDetailToAPIWithEngine(&trace, engineSummary).Engine
-	in := digestInput(&trace, engine, spans, events, time.Now())
+	in := digestInput(&trace, spans, events, time.Now())
 	in.Redact = redact.FromContext(r.Context())
 	d := digest.Build(in)
 	writeJSON(w, http.StatusOK, traceDigestToAPI(&trace, len(spans), d))
@@ -735,11 +698,6 @@ func (s *Server) GetTraceEvents(w http.ResponseWriter, r *http.Request, id opena
 		return
 	}
 
-	if err := s.normalizeTraceProjectionState(r.Context(), &trace); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to list timeline events")
-		return
-	}
-
 	explicitEvents, err := s.store.ListSpanEventsByTrace(r.Context(), scope, id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to list timeline events")
@@ -767,7 +725,6 @@ func (s *Server) GetTraceEvents(w http.ResponseWriter, r *http.Request, id opena
 	}
 
 	resp := TimelineResponse{
-		Engine:      engineTimelineMetadataFromTrace(&trace),
 		Events:      apiEvents,
 		HasMore:     page.hasMore,
 		TraceStatus: mapTimelineTraceStatus(trace.Status),
@@ -780,29 +737,4 @@ func (s *Server) GetTraceEvents(w http.ResponseWriter, r *http.Request, id opena
 	}
 
 	writeJSON(w, http.StatusOK, resp)
-}
-
-func (s *Server) normalizeTraceProjectionStates(ctx context.Context, traces []store.TraceRead) error {
-	if s.engineControl == nil {
-		return nil
-	}
-	for i := range traces {
-		if err := s.normalizeTraceProjectionState(ctx, &traces[i]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Server) normalizeTraceProjectionState(ctx context.Context, trace *store.TraceRead) error {
-	if s.engineControl == nil || trace == nil || trace.EngineRunID == nil {
-		return nil
-	}
-
-	projectionState, err := s.engineControl.projectionStateForTrace(ctx, trace)
-	if err != nil {
-		return err
-	}
-	trace.EngineProjectionState = &projectionState
-	return nil
 }
