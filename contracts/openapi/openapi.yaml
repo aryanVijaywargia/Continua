@@ -4664,6 +4664,21 @@ paths:
           schema:
             type: string
             maxLength: 200
+        - name: extension
+          in: query
+          description: |
+            Only the sessions that used the skill or MCP server with this name in the period, as
+            `used_sessions` of `/api/coding/extensions` counts them. Needs `extension_kind`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 500
+        - name: extension_kind
+          in: query
+          description: What `extension` is. Needs `extension`.
+          schema:
+            type: string
+            enum: [skill, mcp_server]
         - name: q
           in: query
           description: |
@@ -5467,6 +5482,72 @@ paths:
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
 
+  /api/coding/skills:
+    get:
+      operationId: listCodingSkills
+      summary: Say what the user can do with each skill
+      description: |
+        Compares the files of the skills of the user and of their projects with what the stored
+        sessions show, over all time: what is broken in a skill, which one no session uses, and
+        which one is worth a test. It does not say how good a skill is, because no session shows
+        that. The files are read at each request and are not stored. Skills that come with an
+        agent are not here.
+      tags: [Coding agents]
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+      responses:
+        '200':
+          description: The skills, those with something to do first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingSkillList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
+  /api/coding/skills/{name}/missed:
+    get:
+      operationId: listCodingMissedSkill
+      summary: List requests that a skill was maybe made for
+      description: |
+        Looks in the last 60 days for requests that share rare words with the name and the
+        description of the skill, in sessions that had the skill and did not open it. Words are a
+        weak sign, so these are questions to the user and no findings.
+      tags: [Coding agents]
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: The name of the skill, with that of its plugin before it when it has one
+          schema:
+            type: string
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+      responses:
+        '200':
+          description: The requests, the one with the most words first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingMissedList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
   /api/coding/extensions:
     get:
       operationId: listCodingExtensions
@@ -5490,6 +5571,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CodingExtensionList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
+  /api/coding/tools:
+    get:
+      operationId: listCodingTools
+      summary: List the agents' own tools, and the commands that fail most
+      description: |
+        Counts the calls of the sessions that match every given filter. The times of the filters
+        count in quarters of an hour, and an inherited step does not count.
+      tags: [Coding agents]
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
+      responses:
+        '200':
+          description: The tools and the commands
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingToolList'
         '400':
           $ref: '#/components/responses/InvalidRequest'
         '401':
@@ -12260,6 +12371,162 @@ components:
           type: string
           enum: [lower, higher, same, unknown]
 
+    CodingSkillList:
+      type: object
+      required: [reading, notes, skills, built_in]
+      properties:
+        reading:
+          type: boolean
+          description: |
+            True while Continua has not read all sessions. It does not say what is unused then.
+        notes:
+          type: array
+          description: What is so for the whole list of an agent
+          items:
+            $ref: '#/components/schemas/CodingSkillFact'
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingSkillAdvice'
+        built_in:
+          type: integer
+          description: How many skills of the agents themselves are left out
+
+    CodingSkillAdvice:
+      type: object
+      description: A skill. The same name in several agents is one.
+      required: [name, group, facts, files, seen, clean_up]
+      properties:
+        name:
+          type: string
+        group:
+          type: string
+          description: |
+            - `fix`: something in it does not work, or the agent does not see when to use it
+            - `try_without`: no session used it
+            - `worth_a_test`: agents open it often, and nothing says whether it helps
+            - `fine`: nothing to do
+          enum: [fix, try_without, worth_a_test, fine]
+        facts:
+          type: array
+          description: What Continua knows about it. The first one is the reason for the group.
+          items:
+            $ref: '#/components/schemas/CodingSkillFact'
+        files:
+          type: array
+          description: Where it is. A skill of a plugin has none.
+          items:
+            type: string
+        seen:
+          type: array
+          description: What the sessions of each agent show. Empty when no session had it.
+          items:
+            $ref: '#/components/schemas/CodingSkillSeen'
+        clean_up:
+          type: boolean
+          description: True when `PUT /api/coding/clean-up` can switch it off
+
+    CodingSkillFact:
+      type: object
+      required: [kind, agent, says]
+      properties:
+        kind:
+          type: string
+          description: |
+            - `gone`: it names a file, a target or a script that is not there
+            - `command_fails`: a command that it says to run does not work
+            - `only_name`: the agent sees its name without its description
+            - `no_description`: it has no description
+            - `unused`: no session used it
+            - `not_tested`: agents open it often, and nothing says whether it helps
+            - `user_starts`: the user starts it
+            - `kept`: no session used it, and the user keeps it
+            - `too_early`: too few sessions had it
+            - `not_opened`: nobody opened it so far
+            - `in_use`: it was opened now and then
+          enum: [gone, command_fails, only_name, no_description, unused, not_tested, user_starts, kept, too_early, not_opened, in_use]
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        says:
+          type: string
+        do:
+          type: string
+          description: What the user can do. Absent when there is nothing to do.
+        proof:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingProof'
+
+    CodingSkillSeen:
+      type: object
+      required: [agent, sessions, opened_sessions, by_user, by_agent, first_listed_at, models]
+      properties:
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        sessions:
+          type: integer
+          description: How many sessions had it
+        opened_sessions:
+          type: integer
+        by_user:
+          type: integer
+          description: In how many sessions the user started it
+        by_agent:
+          type: integer
+          description: In how many sessions the agent opened it itself
+        first_listed_at:
+          type: string
+          format: date-time
+        last_opened_at:
+          type: string
+          format: date-time
+        models:
+          type: array
+          description: The same per model that did most of the work of a session
+          items:
+            $ref: '#/components/schemas/CodingSkillOnModel'
+
+    CodingSkillOnModel:
+      type: object
+      required: [model, sessions, opened_sessions]
+      properties:
+        model:
+          type: string
+        sessions:
+          type: integer
+        opened_sessions:
+          type: integer
+
+    CodingMissedList:
+      type: object
+      required: [looked, requests]
+      properties:
+        looked:
+          type: integer
+          description: How many requests Continua compared with the skill
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingMissedRequest'
+
+    CodingMissedRequest:
+      type: object
+      required: [session_id, at, prompt, words]
+      properties:
+        session_id:
+          type: string
+        at:
+          type: string
+          format: date-time
+        prompt:
+          type: string
+          description: The start of the request
+        words:
+          type: array
+          description: The words that it shares with the skill
+          items:
+            type: string
+
     CodingCleanUp:
       type: object
       required: [reading, items, done]
@@ -12902,9 +13169,86 @@ components:
           type: integer
           description: How many sessions the filters match, so a count has a whole
 
+    CodingToolList:
+      type: object
+      required: [built_in, commands]
+      properties:
+        built_in:
+          type: array
+          description: |
+            The tools that are no MCP server and no skill, the most called first. An agent that reads the
+            file of a skill calls such a tool too, so that call counts here and for the skill.
+          items:
+            $ref: '#/components/schemas/CodingTool'
+        commands:
+          type: array
+          maxItems: 20
+          description: |
+            The shell commands that failed, the one that failed most first. A command whose text is
+            hidden or expired is not here, but a test, build, lint or type check stays.
+          items:
+            $ref: '#/components/schemas/CodingFailingCommand'
+
+    CodingTool:
+      type: object
+      required: [name, agents, calls, failed]
+      properties:
+        name:
+          type: string
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingAgentId'
+        calls:
+          type: integer
+        failed:
+          type: integer
+          description: How many of the calls the history marks as an error
+        median_duration_ms:
+          type: integer
+          format: int64
+          description: How long a call took that came to an end. Absent when none did.
+
+    CodingFailingCommand:
+      type: object
+      required: [name, runs, failed, last_failed_at, proof]
+      properties:
+        name:
+          type: string
+          description: The program with its subcommand, or the tool of a test, build, lint or type check
+        runs:
+          type: integer
+          description: |
+            How often it ran to an end. A call that somebody or something refused or stopped is no run.
+        failed:
+          type: integer
+          description: |
+            How many runs failed. A test, build, lint or type check failed when its output or its mark
+            shows it, also when a pipe hid the failure, and not when another command of the line failed.
+            Another command failed when the line has an error mark, and counts for its main command. A
+            search that found nothing and a comparison that found a difference did not fail.
+        last_failed_at:
+          type: string
+          format: date-time
+        proof:
+          allOf:
+            - $ref: '#/components/schemas/CodingProof'
+          description: The last failed run
+
+    CodingUsesAt:
+      type: object
+      required: [at, uses]
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: When a quarter of an hour starts
+        uses:
+          type: integer
+
     CodingExtension:
       type: object
-      required: [kind, name, listed_sessions, used_sessions, uses, used_by]
+      required: [kind, name, listed_sessions, used_sessions, uses, failed, uses_over_time, used_by]
       properties:
         kind:
           type: string
@@ -12919,6 +13263,16 @@ components:
         uses:
           type: integer
           description: How many calls
+        failed:
+          type: integer
+          description: How many of the calls the history marks as an error
+        uses_over_time:
+          type: array
+          description: |
+            A row for each quarter of an hour with a use, the first one first. They add up to `uses`. A
+            skill that a history only says to be in use counts at its last time.
+          items:
+            $ref: '#/components/schemas/CodingUsesAt'
         last_used_at:
           type: string
           format: date-time

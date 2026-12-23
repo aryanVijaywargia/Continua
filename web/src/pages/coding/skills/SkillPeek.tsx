@@ -6,6 +6,7 @@ import { Card, Dot, Label, PlannedAction, SECOND_ACTION } from '../kit';
 import { Stats } from '../sessions/SessionPeek';
 import { periodTitle, useCodingView } from '../view';
 import { PATHS, shortAge } from '../words';
+import { SkillFacts } from './SkillFacts';
 import { Spark } from './UseList';
 import { barsOfUsers, hasTimes, usesIn, type UseSlots } from './uses';
 import { verdictOf } from './verdict';
@@ -54,6 +55,7 @@ export function SkillPeek({
           ['Last use', lastUse ? shortAge(lastUse, new Date()) : ever ? 'never' : '–'],
         ]}
       />
+      <SkillFacts heading={isPage ? 'h2' : 'h3'} name={skill.name} />
 
       {skill.uses > 0 ? (
         <>

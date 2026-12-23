@@ -756,11 +756,7 @@ func (r *reader) attachment(rec *record) {
 			r.Change(s)
 		}
 	case "skill_listing":
-		for line := range strings.Lines(textOf(a.Content)) {
-			if name := skillLine.FindStringSubmatch(line); name != nil {
-				r.Listed(agentlog.Skill, name[1])
-			}
-		}
+		r.skillList(textOf(a.Content))
 	case "invoked_skills":
 		for _, skill := range a.Skills {
 			if skillName.MatchString(skill.Name) && !r.state.Last.IsZero() {
@@ -773,6 +769,16 @@ func (r *reader) attachment(rec *record) {
 			if server, _, ok := strings.Cut(strings.TrimPrefix(tool, "mcp__"), "__"); ok && strings.HasPrefix(tool, "mcp__") {
 				r.Listed(agentlog.MCPServer, server)
 			}
+		}
+	}
+}
+
+// skillList notes the skills of a list. When it is too long, the agent leaves out the descriptions of
+// those that the user needs least.
+func (r *reader) skillList(text string) {
+	for line := range strings.Lines(text) {
+		if skill := skillLine.FindStringSubmatch(line); skill != nil {
+			r.Shown(skill[1], strings.TrimSpace(line[len(skill[0]):]) != "")
 		}
 	}
 }

@@ -152,10 +152,8 @@ func codingClaim(claim *answers.Claim) CodingClaim {
 		Id: claim.ID, Kind: CodingClaimKind(claim.Kind), Says: homePaths(claim.Says), Agent: CodingAgentId(claim.Agent),
 		Scope: CodingClaimScopeSetup, Times: claim.Times, Sessions: claim.Sessions, OfSessions: claim.OfSessions,
 		FirstSeenAt: claim.FirstSeen, LastSeenAt: claim.LastSeen, StillTrue: CodingClaimStillTrue(claim.StillTrue),
-		Proof: mapAll(claim.Proof, func(proof *coding.Proof) CodingProof {
-			return CodingProof{SessionId: proof.Step.SessionID, Step: codingCaseStep(&proof.Step), At: proof.At}
-		}),
-		Next: homePaths(claim.Next), Change: present(homePaths(claim.Change)), Where: present(claim.Where), FindingId: present(claim.FindingID),
+		Proof: mapAll(claim.Proof, codingProof),
+		Next:  homePaths(claim.Next), Change: present(homePaths(claim.Change)), Where: present(claim.Where), FindingId: present(claim.FindingID),
 		Extension: codingClaimExtension(claim.Extension),
 	}
 	if len(claim.SameChange) > 0 {
@@ -197,4 +195,8 @@ func codingCaseStep(step *coding.StepRef) *CodingStepRef {
 		return nil
 	}
 	return codingStepRef(step)
+}
+
+func codingProof(proof *coding.Proof) CodingProof {
+	return CodingProof{SessionId: proof.Step.SessionID, Step: codingCaseStep(&proof.Step), At: proof.At}
 }

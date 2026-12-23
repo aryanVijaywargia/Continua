@@ -28,7 +28,7 @@ type Coding struct {
 	Folder string
 	// Histories are what a check-up reads, as far as the user allows it.
 	Histories []agentlog.History
-	// Places is where the agents keep the setup of the user, which a clean-up reads and changes.
+	// Places is where the agents keep the setup of the user. A clean-up changes it.
 	Places agentsetup.Places
 }
 
@@ -50,6 +50,9 @@ type question struct {
 	setup *answers.SetupScope
 	// agents is the address of the pages about coding agents.
 	agents string
+	// folder is where the agent works, and places where the setup of the user is.
+	folder string
+	places *agentsetup.Places
 	now    time.Time
 	limit  int
 }
@@ -92,6 +95,12 @@ var codingTools = []codingTool{
 		schema: `{"kind":{"enum":["skill","mcp_server"]},
 			"name":{"type":"string","description":"Only this one, with its models and tools"},
 			"scope":{"enum":["project","setup"],"default":"project","description":"setup counts the uses in all projects"},
+			"offset":{"type":"integer","minimum":0,"default":0,"description":"next_offset of the last answer"}}`,
+	},
+	{
+		name: "coding_skills", limit: 6144, run: skills,
+		description: "What to do with each skill of this project: which are broken, which nobody uses, which are worth a test, each with its proof. Use it when the user asks if their skills work.",
+		schema: `{"name":{"type":"string","description":"Only this one, with its models and requests that it was maybe made for"},
 			"offset":{"type":"integer","minimum":0,"default":0,"description":"next_offset of the last answer"}}`,
 	},
 	{
@@ -168,7 +177,7 @@ type says struct {
 func (*says) shorten() bool { return false }
 
 func (s *server) answerCoding(ctx context.Context, tool *codingTool, args json.RawMessage) (result answer, limit int, err error) {
-	q := &question{agents: s.agentsURL(), now: time.Now(), limit: tool.limit}
+	q := &question{agents: s.agentsURL(), folder: s.Coding.Folder, places: &s.Coding.Places, now: time.Now(), limit: tool.limit}
 	db, err := coding.OpenReadOnly(ctx, s.Coding.Path)
 	switch {
 	case errors.Is(err, coding.ErrNoConsent):

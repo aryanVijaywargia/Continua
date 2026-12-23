@@ -623,6 +623,21 @@ func TestReader_TextThatQuotesTheAgent(t *testing.T) {
 	assert.Equal(t, []agentlog.Extension{{Kind: agentlog.Skill, Name: "review"}, {Kind: agentlog.Skill, Name: "shop:release"}}, batch.Listed)
 }
 
+// The list can have only the name of a skill, and a description can have several lines.
+func TestReader_SkillsWithoutADescription(t *testing.T) {
+	t.Parallel()
+	list := func(n int, text string) string {
+		return line(n, "attachment", fmt.Sprintf(`"attachment":{"type":"skill_listing","content":%q}`, text))
+	}
+	batch := readLines(t, mainFile, user(1, "go", ""),
+		list(2, "- review: Reads a change.\n- shop:release\n- notes: Writes them.\n  - Or reads them.\n- tidy: \n- last"),
+		list(3, "- last: Comes later.\n- review"))
+	assert.Equal(t, []agentlog.Shown{
+		{Skill: "review", Description: true}, {Skill: "shop:release"}, {Skill: "notes", Description: true}, {Skill: "tidy"}, {Skill: "last", Description: true},
+	}, batch.Shown)
+	assert.Len(t, batch.Listed, 5)
+}
+
 // What comes before the first time has none: a message is left out, and a title gets the first.
 func TestReader_BeforeTheFirstTime(t *testing.T) {
 	t.Parallel()

@@ -92,16 +92,43 @@ func TestCleanUp_Plugins(t *testing.T) {
 		"unused plugin : The plugin `kit` was there in 25 sessions over 48 days with 2 skills and one MCP server, and no session used anything of it. | Continua switches it off in ~/.claude/settings.json. The plugin stays installed, and new sessions start without it, except in a project whose own settings switch it on.",
 	}, shown)
 
+	skills := func() (*SkillList, map[string]*SkillAdvice) {
+		list, err := Skills(ctx, db, scope, &coding.Filter{}, time.Now())
+		require.NoError(t, err)
+		return list, skillsNamed(list)
+	}
+	_, byName := skills()
+	assert.Equal(t, SkillFact{
+		Kind: SkillUnused, Agent: agentlog.ClaudeCode, Says: items[2].Says,
+		Do: "Switch the whole plugin off and see if you miss it. One click brings it back.",
+	}, byName["kit:icons"].Facts[0])
+	assert.True(t, byName["kit:poster"].CleanUp)
+	assert.Equal(t, SkillTryWithout, byName["elsewhere:x"].Group)
+	assert.False(t, byName["elsewhere:x"].CleanUp, "only the user can switch it off")
+	assert.Equal(t, SkillNotOpened, byName["partly:unused"].Facts[0].Kind)
+	assert.Equal(t, SkillInUse, byName["partly:used"].Facts[0].Kind)
+
 	results, err := ChangeSetup(ctx, db, scope, SwitchOff, []string{items[2].ID})
 	require.NoError(t, err)
 	require.Empty(t, results[0].Problem)
 	assert.Contains(t, s.read(t, ".claude/settings.json"), `"kit@shop": false`)
+	list, byName := skills()
+	assert.Subset(t, list.Off, []string{"kit:icons", "kit:poster"})
+	assert.NotContains(t, byName, "kit:icons")
 	shown, _ = look()
 	assert.Len(t, shown, 2)
 	results, err = ChangeSetup(ctx, db, scope, BringBack, []string{results[0].Change})
 	require.NoError(t, err)
 	require.Empty(t, results[0].Problem)
 	assert.Equal(t, settings, s.read(t, ".claude/settings.json"))
+
+	kept, err := ChangeSetup(ctx, db, scope, Keep, []string{items[2].ID})
+	require.NoError(t, err)
+	_, byName = skills()
+	assert.Equal(t, SkillFine, byName["kit:icons"].Group)
+	assert.Equal(t, "No session used the plugin `kit`, and you said that you keep it.", byName["kit:icons"].Facts[0].Says)
+	_, err = ChangeSetup(ctx, db, scope, BringBack, []string{kept[0].Change})
+	require.NoError(t, err)
 
 	claims, err := Claims(ctx, db, scope, &coding.Filter{}, string(coding.HabitUnused))
 	require.NoError(t, err)

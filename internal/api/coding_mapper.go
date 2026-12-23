@@ -53,7 +53,7 @@ func codingFilter(projects *CodingProjects, agents *CodingAgents, machines *Codi
 // refusesListFilter answers a request that asks for the sessions with a problem, or of a model, where
 // only the list of sessions can pick them: without it, the numbers would be those of all sessions.
 func refusesListFilter(w http.ResponseWriter, r *http.Request) bool {
-	for _, name := range []string{"problem", "model"} {
+	for _, name := range []string{"problem", "model", "extension", "extension_kind"} {
 		if r.URL.Query().Has(name) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "Only GET /api/coding/sessions takes "+name+".")
 			return true
@@ -208,7 +208,10 @@ func codingText(text *coding.Text) CodingText {
 func codingExtension(extension *coding.Extension) CodingExtension {
 	mapped := CodingExtension{
 		Kind: CodingExtensionKind(extension.Kind), Name: extension.Name, ListedSessions: extension.ListedSessions,
-		UsedSessions: extension.UsedSessions, Uses: int(extension.Uses), LastUsedAt: present(extension.LastUsed),
+		UsedSessions: extension.UsedSessions, Uses: int(extension.Uses), Failed: int(extension.Failed), LastUsedAt: present(extension.LastUsed),
+		UsesOverTime: mapAll(extension.OverTime, func(uses *coding.UsesAt) CodingUsesAt {
+			return CodingUsesAt{At: uses.At, Uses: int(uses.Uses)}
+		}),
 		UsedBy: mapAll(extension.UsedBy, func(use *coding.ExtensionUse) CodingExtensionUse {
 			return CodingExtensionUse{Agent: CodingAgentId(use.Agent), Model: present(use.Model), Uses: int(use.Uses)}
 		}),
@@ -218,6 +221,26 @@ func codingExtension(extension *coding.Extension) CodingExtension {
 		mapped.Tools = &tools
 	}
 	return mapped
+}
+
+func codingTool(tool *coding.ToolUse) CodingTool {
+	mapped := CodingTool{
+		Name: tool.Name, Agents: mapAll(tool.Agents, func(agent *agentlog.Agent) CodingAgentId { return CodingAgentId(*agent) }),
+		Calls: int(tool.Calls), Failed: int(tool.Failed),
+	}
+	if tool.Median != nil {
+		median := tool.Median.Milliseconds()
+		mapped.MedianDurationMs = &median
+	}
+	return mapped
+}
+
+func codingFailingCommand(command *coding.CommandUse) CodingFailingCommand {
+	last := &command.LastFailed
+	return CodingFailingCommand{
+		Name: command.Name, Runs: int(command.Runs), Failed: int(command.Failed), LastFailedAt: last.At,
+		Proof: CodingProof{SessionId: last.Step.SessionID, Step: codingStepRef(&last.Step), At: last.At},
+	}
 }
 
 // codingChecked reports whether the reader was checked with all these versions of the agent.

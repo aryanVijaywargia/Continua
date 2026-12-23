@@ -28,8 +28,10 @@ import { useCodingExtensions } from '../queries';
 import { periodTitle, useCodingView, type Period } from '../view';
 import { modelName, PATHS, plural, shortAge, skillPath, whenInSentence } from '../words';
 import { UseList } from './UseList';
+import { SkillFacts } from './SkillFacts';
 import { SkillModels } from './SkillModels';
 import { SkillPeek } from './SkillPeek';
+import { SkillToDo } from './SkillToDo';
 import { useEver } from './useEver';
 import { hasTimes, slotsOf, usesIn } from './uses';
 
@@ -95,13 +97,22 @@ export function SkillsPage() {
   const aside = !isWide ? null : peek ? (
     <div className={`rounded-[10px] ${PICKED_CARD}`}>{peek}</div>
   ) : name && !isPending ? (
-    <Card className="!py-6 text-fg-2">{NOT_HERE}</Card>
+    <Card label={`The skill ${name}`} className="!px-5 !py-4">
+      <h2 className="m-0 truncate font-mono text-base font-semibold">{name}</h2>
+      <p className="m-0 mt-1.5 text-fg-2">{NOT_HERE}</p>
+      <SkillFacts heading="h3" name={name} />
+    </Card>
   ) : null;
 
   if (isPage) {
     if (!peek && !isPending) {
       return (
-        <NotHere title={name} linkLabel="All skills" linkTo={PATHS.skills}>
+        <NotHere
+          title={name}
+          linkLabel="All skills"
+          linkTo={PATHS.skills}
+          more={<SkillFacts heading="h2" name={name} />}
+        >
           {NOT_HERE}
         </NotHere>
       );
@@ -115,6 +126,7 @@ export function SkillsPage() {
       </div>
     );
   }
+  const toDo = <SkillToDo picked={isWide ? picked?.name : undefined} replace={isWide} />;
   return (
     <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Skills</PageTitle>
@@ -124,6 +136,7 @@ export function SkillsPage() {
             The sessions that you are looking at name no skills. Choose a longer period at the top,
             or more projects.
           </Card>
+          {toDo}
           {name ? aside : null}
         </>
       ) : (
@@ -135,6 +148,7 @@ export function SkillsPage() {
               sum(used.map((skill) => usesIn(skill, slots)[slot]))
             )}
           />
+          {toDo}
           {hasTimes(used) ? (
             <Card labelledBy="uses">
               <CardHead
