@@ -15,11 +15,17 @@ import (
 	"github.com/continua-ai/continua/internal/engine/policy"
 )
 
-// Key returns the call key of c. A caller counts the occurrences of its calls by it. It hashes
-// all the arguments. For an SDK tool, the run's policy can leave paths out (ignoredArgs): the
-// key of the step in the answer is the one that the run counts.
+// Key returns the call key of c without the paths of c.IgnoreArgs. A caller counts the occurrences of
+// its calls by it, with the paths that the run leaves out (ignoredArgs).
 func (c *Call) Key() (string, error) {
-	argsHash, err := hashArgs(c.Args, nil)
+	ignored := make([]policy.Path, len(c.IgnoreArgs))
+	for i, text := range c.IgnoreArgs {
+		var err error
+		if ignored[i], err = policy.ParsePath(text); err != nil {
+			return "", err
+		}
+	}
+	argsHash, err := hashArgs(c.Args, ignored)
 	if err != nil {
 		return "", err
 	}
@@ -32,6 +38,15 @@ func (c *Call) callKey(argsHash string) string {
 	if c.StepName != nil {
 		return *c.StepName
 	}
+	return c.keyPrefix() + argsHash[:16]
+}
+
+// keyPrefix is the start of the step keys of all calls of the same tool or step name: up to the ":"
+// before the hash, or the "#" before the number.
+func (c *Call) keyPrefix() string {
+	if c.StepName != nil {
+		return *c.StepName + "#"
+	}
 	called := string(c.Kind)
 	if c.Tool != nil {
 		called = *c.Tool
@@ -39,7 +54,7 @@ func (c *Call) callKey(argsHash string) string {
 	if c.Server != nil {
 		called = *c.Server + "/" + called
 	}
-	return called + ":" + argsHash[:16]
+	return called + ":"
 }
 
 // hashArgs returns the SHA-256, in lowercase hex, of the canonical JSON of args without the

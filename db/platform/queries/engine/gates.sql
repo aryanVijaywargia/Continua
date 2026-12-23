@@ -77,6 +77,16 @@ SET status = sqlc.arg(status),
 WHERE id = sqlc.arg(id)
 RETURNING *;
 
+-- name: ListKeyingsOfGates :many
+-- How the runs with a gate of the tool that ListAdoptableGates can return leave arguments out of the
+-- key of a call. No join, as in GetPassExecutor.
+SELECT DISTINCT (SELECT engine_runs.policy_version FROM engine_runs WHERE engine_runs.id = engine_gates.run_id) AS policy_version,
+    (SELECT engine_runs.mcp_ignore_args FROM engine_runs WHERE engine_runs.id = engine_gates.run_id) AS mcp_ignore_args
+FROM engine_gates
+WHERE engine_gates.server IS sqlc.narg(server) AND engine_gates.tool IS sqlc.narg(tool)
+  AND engine_gates.status IN ('pending', 'approved', 'rejected')
+  AND engine_gates.kind = sqlc.arg(gate_kind) AND engine_gates.expires_at > sqlc.arg(now);
+
 -- name: ListAdoptableGates :many
 -- The gates of an equal call that can still get an answer from them: nobody claimed the
 -- decision, and their time has not passed. The step that holds the gate waits, or its caller

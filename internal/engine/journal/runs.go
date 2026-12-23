@@ -91,6 +91,9 @@ type Run struct {
 	// Process is the `continua run` process that the run is bound to.
 	Process       *Process
 	PolicyVersion *int64
+	// MCPIgnoreArgs is whether the MCP calls of the run are keyed without the ignore_args of its
+	// policy. It is nil before the first MCP call, which decides it.
+	MCPIgnoreArgs *bool
 	// ToolCatalog is a JSON object that maps each server name to its tools/list result.
 	ToolCatalog *PayloadRef
 	// TraceID is the run's trace (traces.id).
@@ -186,6 +189,7 @@ func (t *Tx) CreateRun(
 		LastCallAt:       microsPtr(r.LastCallAt),
 		Now:              t.now.UnixMicro(),
 		EndedAt:          microsPtr(r.EndedAt),
+		McpIgnoreArgs:    flagPtr(r.MCPIgnoreArgs),
 	}
 	if c.err != nil {
 		return Run{}, false, fmt.Errorf("encode run %q: %w", r.Name, c.err)
@@ -208,7 +212,7 @@ func (t *Tx) CreateRun(
 }
 
 // UpdateRun writes the fields of r that change after a run is created: Status,
-// ReplayReleased, Overrides, CaptureGroup, Launch, Process, PolicyVersion, ToolCatalog,
+// ReplayReleased, Overrides, CaptureGroup, Launch, Process, PolicyVersion, MCPIgnoreArgs, ToolCatalog,
 // SessionID, Output, Error, LastCallAt and EndedAt. It sets UpdatedAt to the
 // transaction's time.
 func (t *Tx) UpdateRun(ctx context.Context, r *Run) (Run, error) {
@@ -230,6 +234,7 @@ func (t *Tx) UpdateRun(ctx context.Context, r *Run) (Run, error) {
 		Error:            r.Error,
 		LastCallAt:       microsPtr(r.LastCallAt),
 		EndedAt:          microsPtr(r.EndedAt),
+		McpIgnoreArgs:    flagPtr(r.MCPIgnoreArgs),
 		Now:              t.now.UnixMicro(),
 	}
 	if c.err != nil {
@@ -456,6 +461,7 @@ func runFromRow(row *enginesqlite.EngineRun) (Run, error) {
 		CreatedAt:        fromMicros(row.CreatedAt),
 		UpdatedAt:        fromMicros(row.UpdatedAt),
 		EndedAt:          fromMicrosPtr(row.EndedAt),
+		MCPIgnoreArgs:    boolPtr(row.McpIgnoreArgs),
 	}
 	// The schema sets both process columns or neither.
 	if row.ProcessPid != nil {
@@ -478,6 +484,23 @@ func processColumns(p *Process) (pid, startTime *int64) {
 		return nil, nil
 	}
 	return &p.PID, &p.StartTime
+}
+
+// flagPtr binds an optional bool, and boolPtr reads one.
+func flagPtr(v *bool) *int64 {
+	if v == nil {
+		return nil
+	}
+	n := flag(*v)
+	return &n
+}
+
+func boolPtr(v *int64) *bool {
+	if v == nil {
+		return nil
+	}
+	b := *v != 0
+	return &b
 }
 
 // optionalText binds an optional enum filter as nullable text.

@@ -1385,12 +1385,22 @@ type CallBeginRequest struct {
 	// ExecutorId The registered executor that runs the call
 	ExecutorId string `json:"executor_id"`
 
+	// IgnoreArgs The paths of the arguments that the caller left out of the call key by which it
+	// counted `occurrence`, exactly as the `run_changed` answer gave them, or `[]` for none.
+	// When the run leaves out others for this call, it gets `409` with code `run_changed`
+	// and makes no step (see beginCall). A key that a path names goes from its object, and
+	// an array element becomes null, before the hash. Arguments with a key twice in one
+	// object are compared as their text, with nothing left out. Each caller that counts by
+	// the arguments sends it. Without it, the caller counts by all of them.
+	IgnoreArgs *[]string `json:"ignore_args,omitempty"`
+
 	// JsonrpcId The JSON-RPC id of the agent's request, as text
 	JsonrpcId *string  `json:"jsonrpc_id,omitempty"`
 	Kind      CallKind `json:"kind"`
 
 	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
-	// call key, plus one. It starts again at 1 in a new pass. The MCP sessions of one
+	// call key, plus one. The call key leaves out the paths in `ignore_args`. It starts again
+	// at 1 in a new pass. The MCP sessions of one
 	// pass do not know of each other, so each can count its own calls. The server does
 	// not count it. A denied call counts too. A call that the caller abandoned does not:
 	// an agent makes it again, and a later pass makes the two once. In a new run the
@@ -1464,7 +1474,9 @@ type CallBeginResponse struct {
 	Diverged *bool      `json:"diverged,omitempty"`
 	Effect   StepEffect `json:"effect"`
 
-	// EffectiveArgs For `execute`. The arguments to send upstream; a person may have edited them at a gate.
+	// EffectiveArgs For `execute`. The arguments to send upstream. A human may have edited them at a gate, or
+	// they are those of an equal call before this one, with other values of what `ignore_args`
+	// names.
 	EffectiveArgs interface{} `json:"effective_args,omitempty"`
 
 	// EndedAt When the step ended. Not set for a call that runs, waits or is in doubt.
@@ -1724,8 +1736,12 @@ type CreateRunRequest struct {
 
 // EngineConflictError defines model for EngineConflictError.
 type EngineConflictError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code string `json:"code"`
+
+	// IgnoreArgs For code `run_changed`, when the begin had `ignore_args`. The paths that the key of the
+	// call leaves out in that run, in the order in which to remove them.
+	IgnoreArgs *[]string `json:"ignore_args,omitempty"`
+	Message    string    `json:"message"`
 
 	// RunId For code `run_changed`. The run that the call belongs to.
 	RunId *openapi_types.UUID `json:"run_id,omitempty"`
@@ -2734,7 +2750,9 @@ type Policy struct {
 	// - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
 	//   tool. Without either, a tool is a write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
-	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+	// - `ignore_args`: paths that the call key leaves out: two calls that differ only there are
+	//   the same call, made again. An approval still counts only for the arguments that its gate
+	//   shows. See beginCall.
 	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
 	//   write completes, its `undo` is filled and stored as the `undo_spec` of the step.
 	//   undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.
@@ -2803,7 +2821,9 @@ type Policy struct {
 //   - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
 //     tool. Without either, a tool is a write.
 //   - `idempotent`: true for a tool that is safe to send again. See beginCall.
-//   - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+//   - `ignore_args`: paths that the call key leaves out: two calls that differ only there are
+//     the same call, made again. An approval still counts only for the arguments that its gate
+//     shows. See beginCall.
 //   - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
 //     write completes, its `undo` is filled and stored as the `undo_spec` of the step.
 //     undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.
@@ -2963,7 +2983,9 @@ type PutPolicyRequest struct {
 	// - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
 	//   tool. Without either, a tool is a write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
-	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+	// - `ignore_args`: paths that the call key leaves out: two calls that differ only there are
+	//   the same call, made again. An approval still counts only for the arguments that its gate
+	//   shows. See beginCall.
 	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
 	//   write completes, its `undo` is filled and stored as the `undo_spec` of the step.
 	//   undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.

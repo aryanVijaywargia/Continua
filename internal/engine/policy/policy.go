@@ -9,7 +9,7 @@
 // client of the agent (internal/engine/calls).
 //
 // internal/engine/calls applies the document: a begin gets the verdict, the effect, the timeouts and
-// the hold_for of its call (#595, #589), and the rules of the server sdk have ignore_args. An undo is
+// the hold_for of its call (#595, #589), and its key without the ignore_args (#753). An undo is
 // filled and stored when a write completes (Undo), and nothing runs it yet (#602).
 //
 // # What cannot be evaluated

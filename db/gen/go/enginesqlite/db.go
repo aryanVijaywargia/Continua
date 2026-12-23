@@ -195,6 +195,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listGatesStmt, err = db.PrepareContext(ctx, listGates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListGates: %w", err)
 	}
+	if q.listKeyingsOfGatesStmt, err = db.PrepareContext(ctx, listKeyingsOfGates); err != nil {
+		return nil, fmt.Errorf("error preparing query ListKeyingsOfGates: %w", err)
+	}
 	if q.listLastOutcomesStmt, err = db.PrepareContext(ctx, listLastOutcomes); err != nil {
 		return nil, fmt.Errorf("error preparing query ListLastOutcomes: %w", err)
 	}
@@ -209,6 +212,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listOpenWritesStmt, err = db.PrepareContext(ctx, listOpenWrites); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOpenWrites: %w", err)
+	}
+	if q.listOtherKeyingsOfPassStmt, err = db.PrepareContext(ctx, listOtherKeyingsOfPass); err != nil {
+		return nil, fmt.Errorf("error preparing query ListOtherKeyingsOfPass: %w", err)
 	}
 	if q.listOtherRunsOfCallStmt, err = db.PrepareContext(ctx, listOtherRunsOfCall); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOtherRunsOfCall: %w", err)
@@ -620,6 +626,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listGatesStmt: %w", cerr)
 		}
 	}
+	if q.listKeyingsOfGatesStmt != nil {
+		if cerr := q.listKeyingsOfGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listKeyingsOfGatesStmt: %w", cerr)
+		}
+	}
 	if q.listLastOutcomesStmt != nil {
 		if cerr := q.listLastOutcomesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listLastOutcomesStmt: %w", cerr)
@@ -643,6 +654,11 @@ func (q *Queries) Close() error {
 	if q.listOpenWritesStmt != nil {
 		if cerr := q.listOpenWritesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listOpenWritesStmt: %w", cerr)
+		}
+	}
+	if q.listOtherKeyingsOfPassStmt != nil {
+		if cerr := q.listOtherKeyingsOfPassStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listOtherKeyingsOfPassStmt: %w", cerr)
 		}
 	}
 	if q.listOtherRunsOfCallStmt != nil {
@@ -941,11 +957,13 @@ type Queries struct {
 	listExecutorsStmt              *sql.Stmt
 	listExpiredGatesStmt           *sql.Stmt
 	listGatesStmt                  *sql.Stmt
+	listKeyingsOfGatesStmt         *sql.Stmt
 	listLastOutcomesStmt           *sql.Stmt
 	listLostCompensationsStmt      *sql.Stmt
 	listNextGateExpiryStmt         *sql.Stmt
 	listOpenRunGatesStmt           *sql.Stmt
 	listOpenWritesStmt             *sql.Stmt
+	listOtherKeyingsOfPassStmt     *sql.Stmt
 	listOtherRunsOfCallStmt        *sql.Stmt
 	listPlainUpstreamsStmt         *sql.Stmt
 	listReplayCandidatesStmt       *sql.Stmt
@@ -1049,11 +1067,13 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listExecutorsStmt:              q.listExecutorsStmt,
 		listExpiredGatesStmt:           q.listExpiredGatesStmt,
 		listGatesStmt:                  q.listGatesStmt,
+		listKeyingsOfGatesStmt:         q.listKeyingsOfGatesStmt,
 		listLastOutcomesStmt:           q.listLastOutcomesStmt,
 		listLostCompensationsStmt:      q.listLostCompensationsStmt,
 		listNextGateExpiryStmt:         q.listNextGateExpiryStmt,
 		listOpenRunGatesStmt:           q.listOpenRunGatesStmt,
 		listOpenWritesStmt:             q.listOpenWritesStmt,
+		listOtherKeyingsOfPassStmt:     q.listOtherKeyingsOfPassStmt,
 		listOtherRunsOfCallStmt:        q.listOtherRunsOfCallStmt,
 		listPlainUpstreamsStmt:         q.listPlainUpstreamsStmt,
 		listReplayCandidatesStmt:       q.listReplayCandidatesStmt,

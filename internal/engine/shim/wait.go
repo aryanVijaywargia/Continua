@@ -119,8 +119,9 @@ const argumentsEdited = "Continua: a person edited the arguments of this call be
 // edited reports whether the call runs, or ran, with arguments that a person edited.
 func (a *beginAnswer) edited() bool { return a.ArgsEdited != nil && *a.ArgsEdited }
 
-// takeEdits puts the arguments of the answer into the call: a user can have edited them. A call with
-// the same ones goes upstream as the bytes that came.
+// takeEdits puts the arguments of the answer into the call: a user can have edited them, or the step is
+// of an equal call before this one, with other values of the arguments that the policy ignores. A call
+// with the same ones goes upstream as the bytes that came.
 func (c *call) takeEdits(answer *beginAnswer) {
 	c.edited = answer.edited()
 	args := answer.EffectiveArgs

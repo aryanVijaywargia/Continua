@@ -452,6 +452,90 @@ func TestARepeatedCallTakesOverTheTask(t *testing.T) {
 	assert.Len(t, f.sent("claim"), 2)
 }
 
+// The policy of the run ignores the request id. So a call with a new one is the same call: it takes over
+// the task, or waits for the one that runs.
+func TestARepeatedCallWithAnotherRequestIDTakesOverTheTask(t *testing.T) {
+	t.Parallel()
+	const call = `{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"write","arguments":{"n":1,"id":%q},"_meta":%s}}`
+	f, release := newFakeContinua(t), make(chan struct{})
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		<-release
+		answerJSON(w, m, doneResult)
+	}, nil)
+	f.waits(func(n int, w http.ResponseWriter) {
+		if n == 1 {
+			apiFailure(w, http.StatusConflict, "call_withdrawn")
+			return
+		}
+		f.execute(w, `{"n":1,"id":"b"}`)
+	})
+	waits := f.answer
+	ignoring(t, f, always(ignoredID), func(op string, n int, w http.ResponseWriter) bool {
+		if op == "begin" && n == 4 {
+			assert.Len(t, f.sent("complete"), 1)
+			f.says(w, recordedDone)
+			return true
+		}
+		return waits(op, n, w)
+	})
+	s := startShim(t, f, server.URL)
+	s.send(fmt.Sprintf(call, 1, "a", taskMeta))
+	first := s.nextTask().Result.TaskID
+	s.send(fmt.Sprintf(call, 2, "b", taskMeta))
+	second := s.nextTask().Result.TaskID
+	assert.Equal(t, int32(1), requireSent[beginRequest](t, f, "begin", 3).Occurrence, "it is the same call")
+	requireSent[contract.CallWithdrawRequest](t, f, "withdraw", 1)
+	assert.Equal(t, "cancelled", s.ask(3, methodTasksGet, first).Result.Status)
+
+	assert.Equal(t, "working", s.ask(4, methodTasksGet, second).Result.Status)
+	s.send(fmt.Sprintf(call, 5, "c", taskMeta))
+	time.Sleep(50 * time.Millisecond)
+	assert.Len(t, f.sent("begin"), 3)
+	close(release)
+	assert.Equal(t, doneLine(5), s.next())
+	assert.Equal(t, []string{`{"n":1,"id":"b"}`}, sentArgs(t, server))
+}
+
+// The result of a task says that a person edited the arguments: the one of the poll that sent the call,
+// a recorded one, and an error. A handle of the MCP server stays as it is.
+func TestATaskWithEditedArguments(t *testing.T) {
+	t.Parallel()
+	const edits = `"args_edited":true,`
+	for name, tt := range map[string]struct{ answer, want string }{
+		"sent now":       {`"action":"execute","effective_args":{"n":2}`, "completed"},
+		"recorded":       {recordedDone, "completed"},
+		"rejected":       {`"action":"deny","reason":"No."`, "completed"},
+		"JSON-RPC error": {`"action":"deny","recorded":true,"reason":"Broken (JSON-RPC error -32000)"`, "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, server := newFakeContinua(t), newDoneServer(t)
+			f.waits(func(n int, w http.ResponseWriter) {
+				if n > 1 {
+					f.says(w, edits+recordedDone)
+					return
+				}
+				f.says(w, edits+tt.answer)
+			})
+			s := startShim(t, f, server.URL)
+			polled := s.ask(2, methodTasksGet, s.task(1))
+			require.Equal(t, tt.want, polled.Result.Status)
+			if polled.Result.Error != nil {
+				assert.Equal(t, argumentsEdited+" Broken", polled.Result.Error.Message)
+				return
+			}
+			var result toolResult
+			require.NoError(t, json.Unmarshal(polled.Result.Result, &result))
+			assert.True(t, strings.HasPrefix(result.Content[0].Text, argumentsEdited), string(polled.Result.Result))
+			if name == "sent now" {
+				assert.Equal(t, []string{`{"n":2}`}, sentArgs(t, server))
+			}
+		})
+	}
+	handle := json.RawMessage(`{"resultType":"task","taskId":"x"}`)
+	assert.Equal(t, handle, withNote(handle, argumentsEdited, true))
+}
+
 // The agent makes the call again while the approved one runs. It gets the recorded result, and
 // nothing runs twice.
 func TestARepeatedCallWhileTheTaskRuns(t *testing.T) {

@@ -125,12 +125,8 @@ func (s *server) lintFirstRuleFields(r *Rule, shadowed bool) []Warning {
 	warn := func(code, field, message string) {
 		list = append(list, Warning{code, message, inside(r.Place, field)})
 	}
-	if len(r.IgnoreArgs) > 0 {
-		if s.name != SDKServer {
-			warn(WarningNoEffect, "ignore_args", "Only the rules of the server sdk use ignore_args. A call of an MCP tool is matched by all its arguments.")
-		} else if shadowed {
-			warn(WarningNoEffect, "ignore_args", "ignore_args"+never)
-		}
+	if len(r.IgnoreArgs) > 0 && shadowed {
+		warn(WarningNoEffect, "ignore_args", "ignore_args"+never)
 	}
 	hasStar := slices.ContainsFunc(r.match, func(pattern string) bool { return strings.Contains(pattern, "*") })
 	switch {

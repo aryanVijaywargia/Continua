@@ -52,16 +52,17 @@ INSERT INTO engine_runs (
     id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq,
     replay_released, overrides, capture_group, launch, process_pid, process_start_time,
     policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at,
-    created_at, updated_at, ended_at
+    created_at, updated_at, ended_at, mcp_ignore_args
 ) VALUES (
     ?1, ?2, ?3, ?4, ?5,
     ?6, ?7, ?8, ?9,
     ?10, ?11, ?12, ?13,
     ?14, ?15, ?16,
     ?17, ?18, ?19, ?20,
-    ?21, ?22, ?23, ?23, ?24
+    ?21, ?22, ?23, ?23, ?24,
+    ?25
 )
-RETURNING id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at
+RETURNING id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args
 `
 
 type CreateRunParams struct {
@@ -89,6 +90,7 @@ type CreateRunParams struct {
 	LastCallAt       *int64
 	Now              int64
 	EndedAt          *int64
+	McpIgnoreArgs    *int64
 }
 
 func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (EngineRun, error) {
@@ -117,6 +119,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (EngineRun
 		arg.LastCallAt,
 		arg.Now,
 		arg.EndedAt,
+		arg.McpIgnoreArgs,
 	)
 	var i EngineRun
 	err := row.Scan(
@@ -145,6 +148,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (EngineRun
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EndedAt,
+		&i.McpIgnoreArgs,
 	)
 	return i, err
 }
@@ -176,7 +180,7 @@ func (q *Queries) EndRunTrace(ctx context.Context, arg EndRunTraceParams) error 
 }
 
 const getArmedRunOfGroup = `-- name: GetArmedRunOfGroup :one
-SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs
 WHERE project_id = ?1 AND status = 'armed' AND capture_group = ?2
 ORDER BY id
 LIMIT 1
@@ -217,12 +221,13 @@ func (q *Queries) GetArmedRunOfGroup(ctx context.Context, arg GetArmedRunOfGroup
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EndedAt,
+		&i.McpIgnoreArgs,
 	)
 	return i, err
 }
 
 const getProjectRun = `-- name: GetProjectRun :one
-SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs WHERE id = ?1 AND project_id = ?2
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs WHERE id = ?1 AND project_id = ?2
 `
 
 type GetProjectRunParams struct {
@@ -259,12 +264,13 @@ func (q *Queries) GetProjectRun(ctx context.Context, arg GetProjectRunParams) (E
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EndedAt,
+		&i.McpIgnoreArgs,
 	)
 	return i, err
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs WHERE id = ?
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs WHERE id = ?
 `
 
 func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (EngineRun, error) {
@@ -296,12 +302,13 @@ func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (EngineRun, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EndedAt,
+		&i.McpIgnoreArgs,
 	)
 	return i, err
 }
 
 const getRunByKey = `-- name: GetRunByKey :one
-SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs
 WHERE project_id = ?1 AND name = ?2 AND run_key = ?3
 `
 
@@ -340,12 +347,13 @@ func (q *Queries) GetRunByKey(ctx context.Context, arg GetRunByKeyParams) (Engin
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EndedAt,
+		&i.McpIgnoreArgs,
 	)
 	return i, err
 }
 
 const getRunByProcess = `-- name: GetRunByProcess :one
-SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs
 WHERE process_pid = ?1 AND process_start_time = ?2
 ORDER BY status IN ('completed', 'failed', 'cancelled'), id DESC
 LIMIT 1
@@ -387,12 +395,13 @@ func (q *Queries) GetRunByProcess(ctx context.Context, arg GetRunByProcessParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EndedAt,
+		&i.McpIgnoreArgs,
 	)
 	return i, err
 }
 
 const getRunByTakenTrace = `-- name: GetRunByTakenTrace :one
-SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs
 WHERE id = (SELECT engine_run_traces.run_id FROM engine_run_traces
             WHERE engine_run_traces.project_id = ?1
               AND engine_run_traces.external_trace_id = ?2)
@@ -434,12 +443,13 @@ func (q *Queries) GetRunByTakenTrace(ctx context.Context, arg GetRunByTakenTrace
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EndedAt,
+		&i.McpIgnoreArgs,
 	)
 	return i, err
 }
 
 const getRunByTraceID = `-- name: GetRunByTraceID :one
-SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs
 WHERE trace_id = (SELECT traces.id FROM traces
                   WHERE traces.project_id = ?1 AND traces.trace_id = ?2)
 `
@@ -479,12 +489,13 @@ func (q *Queries) GetRunByTraceID(ctx context.Context, arg GetRunByTraceIDParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EndedAt,
+		&i.McpIgnoreArgs,
 	)
 	return i, err
 }
 
 const listArmedReplaysOfServer = `-- name: ListArmedReplaysOfServer :many
-SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs
 WHERE engine_runs.project_id = ?1 AND engine_runs.status = 'armed'
   AND engine_runs.mode = 'replay' AND engine_runs.replay_released = 0
   AND EXISTS (SELECT 1 FROM engine_steps AS call
@@ -536,6 +547,7 @@ func (q *Queries) ListArmedReplaysOfServer(ctx context.Context, arg ListArmedRep
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.EndedAt,
+			&i.McpIgnoreArgs,
 		); err != nil {
 			return nil, err
 		}
@@ -550,8 +562,52 @@ func (q *Queries) ListArmedReplaysOfServer(ctx context.Context, arg ListArmedRep
 	return items, nil
 }
 
+const listOtherKeyingsOfPass = `-- name: ListOtherKeyingsOfPass :many
+SELECT DISTINCT (SELECT engine_runs.policy_version FROM engine_runs WHERE engine_runs.id = engine_pass_calls.run_id) AS policy_version,
+    (SELECT engine_runs.mcp_ignore_args FROM engine_runs WHERE engine_runs.id = engine_pass_calls.run_id) AS mcp_ignore_args
+FROM engine_pass_calls
+WHERE engine_pass_calls.pass_id = ?1 AND engine_pass_calls.called = ?2
+  AND engine_pass_calls.began = 1 AND engine_pass_calls.run_id <> ?3
+`
+
+type ListOtherKeyingsOfPassParams struct {
+	PassID string
+	Called string
+	RunID  uuid.UUID
+}
+
+type ListOtherKeyingsOfPassRow struct {
+	PolicyVersion *int64
+	McpIgnoreArgs *int64
+}
+
+// How the other runs in which the pass began a call of this tool or name leave arguments out of its
+// key. No join, as in GetPassExecutor.
+func (q *Queries) ListOtherKeyingsOfPass(ctx context.Context, arg ListOtherKeyingsOfPassParams) ([]ListOtherKeyingsOfPassRow, error) {
+	rows, err := q.query(ctx, q.listOtherKeyingsOfPassStmt, listOtherKeyingsOfPass, arg.PassID, arg.Called, arg.RunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOtherKeyingsOfPassRow{}
+	for rows.Next() {
+		var i ListOtherKeyingsOfPassRow
+		if err := rows.Scan(&i.PolicyVersion, &i.McpIgnoreArgs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuns = `-- name: ListRuns :many
-SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs
 WHERE project_id = ?1
   AND (status = ?2 OR ?2 IS NULL)
   AND (origin = ?3 OR ?3 IS NULL)
@@ -621,6 +677,7 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]EngineRun
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.EndedAt,
+			&i.McpIgnoreArgs,
 		); err != nil {
 			return nil, err
 		}
@@ -707,9 +764,10 @@ SET status = ?1,
     error = ?12,
     last_call_at = ?13,
     ended_at = ?14,
-    updated_at = ?15
-WHERE id = ?16
-RETURNING id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at
+    mcp_ignore_args = ?15,
+    updated_at = ?16
+WHERE id = ?17
+RETURNING id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args
 `
 
 type UpdateRunParams struct {
@@ -727,6 +785,7 @@ type UpdateRunParams struct {
 	Error            *string
 	LastCallAt       *int64
 	EndedAt          *int64
+	McpIgnoreArgs    *int64
 	Now              int64
 	ID               uuid.UUID
 }
@@ -748,6 +807,7 @@ func (q *Queries) UpdateRun(ctx context.Context, arg UpdateRunParams) (EngineRun
 		arg.Error,
 		arg.LastCallAt,
 		arg.EndedAt,
+		arg.McpIgnoreArgs,
 		arg.Now,
 		arg.ID,
 	)
@@ -778,6 +838,7 @@ func (q *Queries) UpdateRun(ctx context.Context, arg UpdateRunParams) (EngineRun
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EndedAt,
+		&i.McpIgnoreArgs,
 	)
 	return i, err
 }

@@ -105,16 +105,19 @@ func TestOccurrences(t *testing.T) {
 
 func TestPasses(t *testing.T) {
 	t.Parallel()
-	p, run := newPasses(), uuid.New()
-	next := func(named uuid.UUID, key string) int32 { return p.begin(named, key).occurrence }
+	p, run, tool := newPasses(), uuid.New(), "write"
+	call := func(named uuid.UUID, key string) *call {
+		return &call{named: named, keys: []callKey{{key: key}}, request: contract.CallBeginRequest{Tool: &tool}}
+	}
+	next := func(named uuid.UUID, key string) int32 { return p.begin(call(named, key)).occurrence }
 	var begins [3]*begun
 	for i := range begins {
-		begins[i] = p.begin(uuid.Nil, "k")
+		begins[i] = p.begin(call(uuid.Nil, "k"))
 		require.EqualValues(t, i+1, begins[i].occurrence)
 		p.count(begins[i], run)
 	}
 	p.uncount(begins[1], run)
-	again := p.begin(uuid.Nil, "k")
+	again := p.begin(call(uuid.Nil, "k"))
 	assert.Equal(t, int32(2), again.occurrence, "the abandoned call")
 	assert.NotEqual(t, begins[1].id, again.id)
 	p.count(again, run)
@@ -124,12 +127,12 @@ func TestPasses(t *testing.T) {
 
 	// Each run has its own numbers, and the next call is counted for the run of the last one.
 	other := uuid.New()
-	named := p.begin(other, "k")
+	named := p.begin(call(other, "k"))
 	assert.Equal(t, int32(1), named.occurrence, "a run that no call had yet")
 	p.count(named, other)
 	assert.Equal(t, int32(2), next(uuid.Nil, "k"))
-	back := p.begin(uuid.Nil, "k")
-	p.recount(back, run)
+	back := p.begin(call(uuid.Nil, "k"))
+	assert.False(t, p.recount(back, run, tool, back.key))
 	assert.Equal(t, run, back.run)
 	assert.Equal(t, int32(4), back.occurrence)
 	p.count(back, run)
@@ -137,27 +140,27 @@ func TestPasses(t *testing.T) {
 
 	// A begin without an answer goes to the next call with its key, once. A call that names
 	// another run does not get it.
-	left := p.begin(uuid.Nil, "k")
+	left := p.begin(call(uuid.Nil, "k"))
 	assert.True(t, p.leave(left, true), "nobody asks for the answer yet")
 	assert.Equal(t, int32(1), next(uuid.Nil, "another"))
-	assert.NotSame(t, left, p.begin(other, "k"))
-	require.Same(t, left, p.begin(uuid.Nil, "k"))
-	assert.NotSame(t, left, p.begin(uuid.Nil, "k"))
+	assert.NotSame(t, left, p.begin(call(other, "k")))
+	require.Same(t, left, p.begin(call(uuid.Nil, "k")))
+	assert.NotSame(t, left, p.begin(call(uuid.Nil, "k")))
 	assert.False(t, p.leave(left, true), "the first call still asks")
-	require.Same(t, left, p.begin(uuid.Nil, "k"))
+	require.Same(t, left, p.begin(call(uuid.Nil, "k")))
 	assert.False(t, p.settle(left, contract.CallActionExecute, nil), "a call has it")
 	assert.False(t, p.settle(left, contract.CallActionReplay, &step{}), "the call that has the begin gets the result")
 	assert.Nil(t, left.back)
 	assert.True(t, p.leave(left, true))
 	assert.True(t, p.settle(left, contract.CallActionExecute, nil))
-	assert.NotSame(t, left, p.begin(uuid.Nil, "k"), "it is abandoned")
+	assert.NotSame(t, left, p.begin(call(uuid.Nil, "k")), "it is abandoned")
 
 	// A recorded result that the agent did not get goes back to continua at once, and the next
 	// identical call waits for the end of that (#742). When continua has the result back, the
 	// call gets it with an id of its own. Else it gets the answer to the old id.
-	unread := p.begin(uuid.Nil, "unread")
+	unread := p.begin(call(uuid.Nil, "unread"))
 	p.keep(unread, &step{seq: 7})
-	require.Same(t, unread, p.begin(uuid.Nil, "unread"))
+	require.Same(t, unread, p.begin(call(uuid.Nil, "unread")))
 	id := unread.id
 	p.givenBack(unread, true)
 	<-unread.back
@@ -165,13 +168,13 @@ func TestPasses(t *testing.T) {
 	assert.NotEqual(t, id, unread.id, "continua has the result back")
 	assert.Nil(t, unread.back)
 
-	late := p.begin(uuid.Nil, "late")
+	late := p.begin(call(uuid.Nil, "late"))
 	assert.True(t, p.leave(late, true))
 	assert.True(t, p.settle(late, contract.CallActionReplay, &step{seq: 8}), "the result goes back")
 	assert.Equal(t, int64(8), late.recorded.seq)
 	assert.True(t, p.leave(late, true))
 	assert.False(t, p.settle(late, contract.CallActionReplay, &step{seq: 8}), "it goes back already")
-	require.Same(t, late, p.begin(uuid.Nil, "late"))
+	require.Same(t, late, p.begin(call(uuid.Nil, "late")))
 	id = late.id
 	p.givenBack(late, false)
 	p.afterGiveBack(late)

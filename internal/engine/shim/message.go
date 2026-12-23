@@ -219,13 +219,17 @@ func resultLine(id, result json.RawMessage) []byte {
 	return encodeLine(&response{JSONRPC: "2.0", ID: id, Result: result})
 }
 
-// withNote adds a text for the model to a tool result, first or last.
+// withNote adds a text for the model to a tool result, first or last. A handle of a task and a question
+// of the MCP server are no result yet, and stay as they are.
 func withNote(result json.RawMessage, note string, first bool) json.RawMessage {
 	var fields map[string]any
 	dec := json.NewDecoder(bytes.NewReader(result))
 	dec.UseNumber()
 	if dec.Decode(&fields) != nil || fields == nil {
 		return result // no tool result
+	}
+	if kind, ok := fields["resultType"]; ok && kind != "complete" {
+		return result
 	}
 	content, _ := fields["content"].([]any)
 	at := len(content)

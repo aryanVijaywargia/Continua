@@ -262,9 +262,9 @@ func (s *Server) beginCall(
 	}
 	answer, err := begin(r.Context(), engine, projectID, &calls.Call{
 		ClientCallID: req.ClientCallId, ExecutorID: req.ExecutorId, PassID: req.PassId,
-		Occurrence: int64(req.Occurrence), OccurrenceRunID: req.OccurrenceRunId, JSONRPCID: req.JsonrpcId,
-		Kind: journal.StepKind(req.Kind), Server: req.Server, Tool: req.Tool, StepName: req.StepName, Args: req.Args,
-		EffectHint: (*journal.StepEffect)(req.EffectHint), Trace: traceContextFromAPI(req.TraceContext),
+		Occurrence: int64(req.Occurrence), OccurrenceRunID: req.OccurrenceRunId, IgnoreArgs: ignoreArgsFromAPI(req.IgnoreArgs),
+		JSONRPCID: req.JsonrpcId, Kind: journal.StepKind(req.Kind), Server: req.Server, Tool: req.Tool, StepName: req.StepName,
+		Args: req.Args, EffectHint: (*journal.StepEffect)(req.EffectHint), Trace: traceContextFromAPI(req.TraceContext),
 		ConfirmsErrors: req.ConfirmsErrors != nil && *req.ConfirmsErrors,
 	})
 	if err != nil {
@@ -272,6 +272,14 @@ func (s *Server) beginCall(
 		return
 	}
 	writeJSON(w, http.StatusOK, answerToAPI(&answer))
+}
+
+// ignoreArgsFromAPI keeps an empty list apart from none (calls.Call.IgnoreArgs).
+func ignoreArgsFromAPI(paths *[]string) []string {
+	if paths == nil {
+		return nil
+	}
+	return append([]string{}, *paths...)
 }
 
 // ClaimCall implements ServerInterface. It holds the request until the gate of the call is

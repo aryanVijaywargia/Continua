@@ -79,11 +79,21 @@ var (
 // RunChangedError reports a call that belongs to another run than the one for which its
 // caller counted the occurrence, or a call without that run that joins the run of an
 // unsettled equal call (resolveRun rule 3). A begin that is sent again finds that run only
-// by its occurrence_run_id: the first answer settles the equal call. No step was made.
-type RunChangedError struct{ RunID uuid.UUID }
+// by its occurrence_run_id: the first answer settles the equal call. It also reports a call that was
+// keyed by other arguments than its run does (Call.IgnoreArgs). No step was made.
+type RunChangedError struct {
+	RunID uuid.UUID
+	// IgnoreArgs are the paths that the run leaves out of the key of the call, or nil for a caller
+	// that did not say its own.
+	IgnoreArgs []string
+}
 
 func (e *RunChangedError) Error() string {
-	return fmt.Sprintf("the call belongs to run %s: count its occurrence for that run, and begin it again", e.RunID)
+	message := fmt.Sprintf("the call belongs to run %s: count its occurrence for that run", e.RunID)
+	if e.IgnoreArgs != nil {
+		message += fmt.Sprintf(" without the arguments %q", e.IgnoreArgs)
+	}
+	return message + ", and begin it again"
 }
 
 // Call is one call that a caller is about to make.
@@ -97,11 +107,14 @@ type Call struct {
 	Occurrence int64
 	// OccurrenceRunID is the run for which the caller counted, or nil when it does not say.
 	OccurrenceRunID *uuid.UUID
-	JSONRPCID       *string
-	Kind            journal.StepKind
-	Server          *string
-	Tool            *string
-	StepName        *string
+	// IgnoreArgs are the paths that the caller left out of the call key by which it counts and holds
+	// its calls. Nil is for a caller that knows of none, and counts by all the arguments.
+	IgnoreArgs []string
+	JSONRPCID  *string
+	Kind       journal.StepKind
+	Server     *string
+	Tool       *string
+	StepName   *string
 	// Args is any JSON value.
 	Args json.RawMessage
 	// EffectHint is the effect that the caller knows, or nil: of the SDK tool, or the readOnlyHint
@@ -183,6 +196,9 @@ func IdempotencyKey(st *journal.Step) string {
 // transaction.
 type newCall struct {
 	*Call
+	// fullHash is the hash of all the arguments. argsHash and key are those of the call in its run,
+	// which can leave some out (ignoredArgs).
+	fullHash string
 	argsHash string
 	key      string
 	// ruling is what the policy of the run says about the call. inRun sets it.
@@ -208,11 +224,11 @@ func prepareCall(c *Call) (*newCall, error) {
 	if err != nil {
 		return nil, err
 	}
-	argsHash, err := hashArgs(input.Value(), nil)
+	fullHash, err := hashArgs(input.Value(), nil)
 	if err != nil {
 		return nil, err
 	}
-	return &newCall{Call: c, argsHash: argsHash, key: c.callKey(argsHash), input: input, span: input.SpanPayload()}, nil
+	return &newCall{Call: c, fullHash: fullHash, input: input, span: input.SpanPayload()}, nil
 }
 
 // inRun returns the call as the policy of the run sees it: with its verdict and effect (ruleOn),
@@ -223,16 +239,10 @@ func (c *newCall) inRun(ctx context.Context, tx *journal.Tx, run *journal.Run) (
 	if inRun.ruling, err = ruleOn(ctx, tx, run, c.Call); err != nil {
 		return nil, err
 	}
-	ignored, err := ignoredArgs(ctx, tx, run, c.Call)
-	if err != nil {
+	if inRun.argsHash, inRun.ruling.ignores, err = c.hashIn(ctx, tx, run.Keying()); err != nil {
 		return nil, err
 	}
-	if len(ignored) > 0 {
-		if inRun.argsHash, err = hashArgs(c.input.Value(), ignored); err != nil {
-			return nil, err
-		}
-		inRun.key, inRun.ruling.ignores = c.callKey(inRun.argsHash), true
-	}
+	inRun.key = c.callKey(inRun.argsHash)
 	return &inRun, nil
 }
 
@@ -376,9 +386,17 @@ func begin(
 				}
 				return runEnded(&run)
 			}
-			if c.OccurrenceRunID == nil && prepared.unsettled || c.OccurrenceRunID != nil && *c.OccurrenceRunID != run.ID {
+			if err := prepared.decideKeying(ctx, tx, &run); err != nil {
+				return err
+			}
+			ignored, sameKey, err := prepared.ignoredIn(ctx, tx, &run)
+			if err != nil {
+				return err
+			}
+			if !sameKey || c.OccurrenceRunID == nil && prepared.unsettled ||
+				c.OccurrenceRunID != nil && *c.OccurrenceRunID != run.ID {
 				// Not an error here: the transaction keeps a run that findRun created.
-				changed = &RunChangedError{RunID: run.ID}
+				changed = &RunChangedError{RunID: run.ID, IgnoreArgs: ignored}
 				return nil
 			}
 			if err := bind(ctx, tx, &run); err != nil {
@@ -391,11 +409,12 @@ func begin(
 			b := newBeginning(tx, engine, &run, keyed, waited)
 			b.lost, b.arrived, b.heldSince = lost, arrived, heldSince
 			answer, err = b.answer(ctx)
-			if err == nil && b.moved != nil {
-				changed = &RunChangedError{RunID: *b.moved}
-				return nil
-			}
 			if err != nil {
+				return err
+			}
+			if b.moved != nil {
+				ignored, _, err := prepared.ignoredIn(ctx, tx, b.moved)
+				changed = &RunChangedError{RunID: b.moved.ID, IgnoreArgs: ignored}
 				return err
 			}
 			// In the transaction: a damaged value undoes the begin. Else the next equal call would

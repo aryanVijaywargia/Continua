@@ -20,7 +20,6 @@ import (
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
 	"github.com/continua-ai/continua/internal/engine/calls"
-	"github.com/continua-ai/continua/internal/engine/journal"
 )
 
 // The MCP Tasks extension for a call that waits for a decision (#598, SEP-2663). An agent that takes
@@ -351,10 +350,16 @@ func neverRuns(answer *beginAnswer) bool {
 // takeOver ends the task of an equal call that waits for a decision: the agent makes the call again,
 // so it does not have the handle any more, or does not use it. The call then takes the gate over, and
 // there is one gate for both. It returns the call of the task when that one is on its way upstream.
+//
+// The task is equal by the arguments that count in its run, as in equalTo.
 func (s *shim) takeOver(c *call) (first *call) {
-	equal := callInRun{c.named, c.key}
+	var t *task
 	s.tasks.mu.Lock()
-	t := s.tasks.waiting[equal]
+	for _, key := range c.keys {
+		if t = s.tasks.waiting[callInRun{c.named, key}]; t != nil {
+			break
+		}
+	}
 	s.tasks.mu.Unlock()
 	if t == nil {
 		return nil
@@ -368,7 +373,8 @@ func (s *shim) takeOver(c *call) (first *call) {
 		if t.call.freed {
 			return nil // it has its end, and continua gives it to c
 		}
-		s.unanswered[equal] = t.call
+		s.unplace(c)
+		s.unanswered[callInRun{t.call.named, t.call.key}] = t.call
 		return t.call
 	case t.over == nil:
 		s.giveUp(t, cancelled(repeatedTask))
@@ -473,8 +479,8 @@ func (s *shim) pollTask(m *message, meta *requestMeta, t *task) (forward string)
 	return ""
 }
 
-// key is the call key of the task, or "" when this shim does not know the call.
-func (t *task) key() string {
+// key is the call key of the task, or an empty one when this shim does not know the call.
+func (t *task) key() callKey {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch {
@@ -483,7 +489,7 @@ func (t *task) key() string {
 	case t.call != nil:
 		return t.call.key
 	}
-	return ""
+	return callKey{}
 }
 
 func (t *task) upstreamTask() string {
@@ -585,25 +591,35 @@ func (s *shim) decidedTask(t *task, answer *beginAnswer, err error) (*taskState,
 	return state, nil
 }
 
-// recordedState is the state of a task whose outcome is in the answer of continua.
+// recordedState is the state of a task whose outcome is in the answer of continua. It says that a
+// person edited the arguments of the call, as the answer to a call does (replay).
 func recordedState(answer *beginAnswer) *taskState {
 	var state *taskState
+	edits := func(sep string) string {
+		if answer.edited() {
+			return argumentsEdited + sep
+		}
+		return ""
+	}
 	switch {
 	case neverRuns(answer):
 		state = cancelled("The call did not run. " + *answer.Reason)
 	case answer.Action == contract.CallActionDeny:
-		state = refused(denyReason(answer))
-		if e := recordedError(answer); e != nil {
+		state = refused(edits("\n") + denyReason(answer))
+		if e := recordedError(answer, edits(" ")); e != nil {
 			state = &taskState{status: "failed", updated: state.updated, err: e}
 		}
 	case answer.Truncated != nil && *answer.Truncated:
-		state = refused("This call ran. Its result was over 8 MiB, so Continua kept only the start of it. Do not call the tool again for it.")
+		state = refused(edits("\n") + "This call ran. Its result was over 8 MiB, so Continua kept only the start of it. Do not call the tool again for it.")
 	case needsInput(answer.Result):
 		state = refused(asksForInput)
 	default:
 		state = &taskState{status: "completed", updated: time.Now(), result: answer.Result}
 		if answer.Reason != nil {
-			state.result = withNote(answer.Result, "Continua: "+*answer.Reason)
+			state.result = withNote(state.result, "Continua: "+*answer.Reason, false)
+		}
+		if answer.edited() {
+			state.result = withNote(state.result, argumentsEdited, true)
 		}
 	}
 	state.outcome = answer.givesOutcome()
@@ -616,8 +632,9 @@ func recordedState(answer *beginAnswer) *taskState {
 // rpcErrorText is what errorText makes of a JSON-RPC error of the MCP server.
 var rpcErrorText = regexp.MustCompile(`(?s)^(.*) \(JSON-RPC error (-?\d+)\)$`)
 
-// recordedError returns the JSON-RPC error that the MCP server answered the call with, or nil.
-func recordedError(answer *beginAnswer) json.RawMessage {
+// recordedError returns the JSON-RPC error that the MCP server answered the call with, or nil. Its
+// message begins with note.
+func recordedError(answer *beginAnswer, note string) json.RawMessage {
 	parts := rpcErrorText.FindStringSubmatch(*answer.Reason)
 	if parts == nil || !answer.givesOutcome() {
 		return nil
@@ -626,7 +643,7 @@ func recordedError(answer *beginAnswer) json.RawMessage {
 	if err != nil {
 		return nil
 	}
-	encoded, _ := json.Marshal(&rpcError{Code: code, Message: parts[1]}) // a number and a string
+	encoded, _ := json.Marshal(&rpcError{Code: code, Message: note + parts[1]}) // a number and a string
 	return encoded
 }
 
@@ -635,17 +652,20 @@ func recordedError(answer *beginAnswer) json.RawMessage {
 // the mu of the task.
 func (s *shim) runTask(t *task, answer *beginAnswer, meta *requestMeta) {
 	c := &call{
-		task: true, arrived: time.Now(), settled: make(chan struct{}), ended: make(chan struct{}), meta: *meta,
+		task: true, turned: true, edited: answer.edited(), arrived: time.Now(), settled: make(chan struct{}), ended: make(chan struct{}), meta: *meta,
 	}
 	params := map[string]json.RawMessage{}
 	if t.origin != nil {
-		c.key, c.named, c.begun, c.meta, c.request = t.origin.key, t.origin.named, t.origin.begun, t.origin.meta, t.origin.request
+		c.key, c.keys, c.named = t.origin.key, t.origin.keys, t.origin.named
+		c.begun, c.meta, c.request = t.origin.begun, t.origin.meta, t.origin.request
 		params = t.origin.fields()
 	} else {
-		c.request = contract.CallBeginRequest{ClientCallId: t.clientCallID, Tool: answer.Gate.Tool, Server: &s.cfg.Server}
+		c.request = contract.CallBeginRequest{
+			ClientCallId: t.clientCallID, Tool: answer.Gate.Tool, Server: &s.cfg.Server, Args: answer.EffectiveArgs,
+		}
 		params["name"], _ = json.Marshal(answer.Gate.Tool) // a string
-		kind := calls.Call{Kind: journal.StepKindMCP, Server: &s.cfg.Server, Tool: answer.Gate.Tool, Args: answer.EffectiveArgs}
-		c.key, _ = kind.Key() // continua has the arguments, so they have a key
+		_ = s.keyCall(c)                                   // continua has the arguments, so they have a key
+		c.key = s.passes.probableKey(c)
 	}
 	if answer.EffectiveArgs != nil {
 		params["arguments"] = answer.EffectiveArgs

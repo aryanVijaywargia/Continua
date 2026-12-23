@@ -33,7 +33,7 @@ type beginning struct {
 	// session whose equal call just ended (justEnded), or zero.
 	arrived, heldSince time.Time
 	// moved is the run that has the outcome for the call, or nil. The call belongs there.
-	moved *uuid.UUID
+	moved *journal.Run
 	// again is true when the caller sent the begin before (repeated).
 	again bool
 	// diverged is true when the call missed the replay set of its run and runs anyway.
@@ -470,10 +470,25 @@ func (b *beginning) keepWhoseStep(ctx context.Context, st *journal.Step) error {
 // doubt (inDoubt). The step runs with the arguments and the effect of this call: those of a
 // read with a name can differ. It keeps its step key, so the idempotency key that goes upstream
 // is the same. It needs no new approval (coveredBy).
+//
+// A write runs with the arguments that may have run, also with the ignored ones: a tool can be
+// idempotent only because it knows the request id again.
 func (b *beginning) runAgain(ctx context.Context, st *journal.Step) (Answer, error) {
 	if st.Effect != journal.StepEffectRead && st.Status != journal.StepStatusInDoubt {
 		// A gone executor has no running write: the supervisor marked it.
 		return Answer{}, fmt.Errorf("step %d of run %s runs without an executor", st.Seq, st.RunID)
+	}
+	if st.Status == journal.StepStatusInDoubt && b.call.ruling.ignores {
+		ran, err := b.tx.Value(ctx, *st.Input)
+		if err != nil {
+			return Answer{}, err
+		}
+		c := *b.call
+		if c.input, err = journal.PreparePayload(ran); err != nil {
+			return Answer{}, err
+		}
+		c.span = c.input.SpanPayload()
+		b.call = &c
 	}
 	input, err := b.tx.PutPayload(ctx, b.call.input)
 	if err != nil {
@@ -622,7 +637,7 @@ func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) err
 	}
 	for i := range last {
 		st := &last[i]
-		if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) || st.Resumed ||
+		if !b.call.is(st, lookup.ArgsHash) || equal(st.ExecutorID, &b.call.ExecutorID) || st.Resumed ||
 			st.Effect != journal.StepEffectWrite || st.StartedAt.After(b.arrived) {
 			continue
 		}
@@ -655,53 +670,105 @@ func (b *beginning) inOtherRuns(ctx context.Context) error {
 	}
 	for i := range unread {
 		st := &unread[i]
-		if _, err := projectRun(ctx, b.tx, b.run.ProjectID, st.RunID); errors.Is(err, journal.ErrNotFound) {
+		run, err := projectRun(ctx, b.tx, b.run.ProjectID, st.RunID)
+		if errors.Is(err, journal.ErrNotFound) {
 			continue
 		} else if err != nil {
 			return err
+		}
+		if lookup, found, err := b.lookupIn(ctx, &run); err != nil {
+			return err
+		} else if !found || !b.call.is(st, lookup.ArgsHash) {
+			continue
 		}
 		if waits, lost, err := b.unreadStep(st); err != nil {
 			return err
 		} else if waits {
 			return unreadError{executorID: *st.ExecutorID}
 		} else if lost {
-			b.moved = &st.RunID
+			b.moved = &run
 			if err := b.tx.DenyCall(ctx, st, *st.ClientCallID, *st.PassID); err != nil {
 				return err
 			}
 			return b.tx.DropUnreadAnswer(ctx, st, *st.ClientCallID)
 		}
 	}
-	runs, err := b.tx.OtherRunsOfCall(ctx, b.lookup)
+	runs, err := b.otherRunsOfCall(ctx)
 	if err != nil {
 		return err
 	}
 	for _, runID := range runs {
-		if _, err := projectRun(ctx, b.tx, b.run.ProjectID, runID); errors.Is(err, journal.ErrNotFound) {
+		run, err := projectRun(ctx, b.tx, b.run.ProjectID, runID)
+		if errors.Is(err, journal.ErrNotFound) {
 			continue
 		} else if err != nil {
 			return err
 		}
-		lookup := *b.lookup
-		lookup.RunID = runID
-		open, err := b.tx.OpenWrites(ctx, &lookup)
+		lookup, found, err := b.lookupIn(ctx, &run)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		open, err := b.tx.OpenWrites(ctx, lookup)
 		if err != nil {
 			return err
 		}
 		for i := range open {
 			st := &open[i]
-			if !b.sameCall(st) || st.Status != journal.StepStatusRunning || !equal(st.PassID, &b.call.PassID) || st.ExecutorID == nil {
+			if !b.call.is(st, lookup.ArgsHash) || st.Status != journal.StepStatusRunning || !equal(st.PassID, &b.call.PassID) || st.ExecutorID == nil {
 				continue
 			}
 			if _, err := b.gone(*st.ExecutorID); err != nil {
 				return err
 			}
 		}
-		if err := b.justEnded(ctx, &lookup); err != nil {
+		if err := b.justEnded(ctx, lookup); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// otherRunsOfCall returns the newest other runs in which the pass began an equal call, by the
+// arguments that count there.
+func (b *beginning) otherRunsOfCall(ctx context.Context) ([]uuid.UUID, error) {
+	keyings, err := b.tx.OtherKeyings(ctx, b.lookup)
+	if err != nil {
+		return nil, err
+	}
+	var runs []uuid.UUID
+	searched := map[string]bool{}
+	for _, keying := range keyings {
+		lookup := *b.lookup
+		// The pass began a call of the tool there, so the policy could be read then (unsettledRun).
+		if lookup.ArgsHash, _, err = b.call.hashIn(ctx, b.tx, keying); err != nil {
+			return nil, err
+		}
+		if searched[lookup.ArgsHash] {
+			continue
+		}
+		searched[lookup.ArgsHash] = true
+		more, err := b.tx.OtherRunsOfCall(ctx, &lookup)
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, more...)
+	}
+	return runs, nil
+}
+
+// lookupIn returns the lookup for the steps of another run that are equal to the call. found is false
+// when that run cannot have one.
+func (b *beginning) lookupIn(ctx context.Context, run *journal.Run) (lookup *journal.PassCall, found bool, err error) {
+	argsHash, found, err := b.call.hashInOther(ctx, b.tx, run.Keying())
+	if !found || err != nil {
+		return nil, false, err
+	}
+	other := *b.lookup
+	other.RunID, other.ArgsHash, other.Key = run.ID, argsHash, b.call.callKey(argsHash)
+	return &other, true, nil
 }
 
 // tellsRead reports whether the answer is the recorded outcome of a write, and the caller says
@@ -722,6 +789,9 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 	}
 	for i := range steps {
 		st := &steps[i]
+		if !b.sameCall(st) {
+			continue
+		}
 		waits, lost, err := b.unreadStep(st)
 		switch {
 		case err != nil:
@@ -738,11 +808,10 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 }
 
 // unreadStep reports whether the call waits for the session that has the recorded outcome of the
-// step, or gets the outcome because that session is lost. Neither is true for another call, and for
-// one of the own session: a session answers its calls itself, so it knows what became of an equal
-// one.
+// equal step, or gets the outcome because that session is lost. Neither is true for one of the own
+// session: a session answers its calls itself, so it knows what became of an equal one.
 func (b *beginning) unreadStep(st *journal.Step) (waits, lost bool, err error) {
-	if !b.sameCall(st) || equal(st.ExecutorID, &b.call.ExecutorID) {
+	if equal(st.ExecutorID, &b.call.ExecutorID) {
 		return false, false, nil
 	}
 	gone, err := b.gone(*st.ExecutorID)
@@ -788,10 +857,12 @@ func (b *beginning) deny(ctx context.Context, st *journal.Step, reason string) (
 // sameCall reports whether the step is for the same call: the same SDK step, or the same
 // tool with the same arguments. Two other calls can have one call key, because a name can
 // have the separators of the key and the key has only a part of the hash.
-func (b *beginning) sameCall(st *journal.Step) bool {
-	c := b.call
+func (b *beginning) sameCall(st *journal.Step) bool { return b.call.is(st, b.call.argsHash) }
+
+// is is sameCall for a step of any run, in which the call has the hash argsHash (hashIn).
+func (c *newCall) is(st *journal.Step, argsHash string) bool {
 	return st.Kind == c.Kind && equal(st.Server, c.Server) && equal(st.Tool, c.Tool) &&
-		equal(st.StepName, c.StepName) && (c.StepName != nil || b.sameArgs(st))
+		equal(st.StepName, c.StepName) && (c.StepName != nil || equal(st.ArgsHash, &argsHash))
 }
 
 func (b *beginning) sameArgs(st *journal.Step) bool { return equal(st.ArgsHash, &b.call.argsHash) }

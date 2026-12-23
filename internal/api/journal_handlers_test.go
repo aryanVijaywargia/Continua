@@ -329,6 +329,7 @@ func TestEngineV2ErrorCodes(t *testing.T) {
 		{calls.ErrInvalidCall, http.StatusBadRequest, "invalid_request"},
 		{calls.ErrRunEnded, http.StatusConflict, "run_ended"},
 		{&calls.RunChangedError{}, http.StatusConflict, "run_changed"},
+		{calls.ErrIgnoreArgs, http.StatusConflict, "ignore_args_required"},
 		{calls.ErrOtherProject, http.StatusConflict, "run_in_other_project"},
 		{calls.ErrNotAttached, http.StatusConflict, "executor_not_attached"},
 		{calls.ErrRunBusy, http.StatusConflict, "run_busy"},

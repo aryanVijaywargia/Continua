@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -278,6 +279,25 @@ func (r reader) Gate(ctx context.Context, id uuid.UUID) (Gate, error) {
 		return Gate{}, rowErr(err, "gate "+id.String())
 	}
 	return gateFromRow(&row)
+}
+
+// GateKeyings returns the keyings of the runs that can have gates for AdoptableGates.
+func (t *Tx) GateKeyings(ctx context.Context, c *PassCall, kind GateKind) ([]Keying, error) {
+	rows, err := t.q.ListKeyingsOfGates(ctx, enginesqlite.ListKeyingsOfGatesParams{
+		Server: c.Server, Tool: c.Tool, GateKind: string(kind), Now: t.now.UnixMicro(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the keyings of the gates like those of run %s: %w", c.RunID, err)
+	}
+	var keyings []Keying
+	for _, row := range rows {
+		// Two different rows can be one keying: a run without an MCP call has none yet.
+		keying := (&Run{PolicyVersion: row.PolicyVersion, MCPIgnoreArgs: boolPtr(row.McpIgnoreArgs)}).Keying()
+		if !slices.Contains(keyings, keying) {
+			keyings = append(keyings, keying)
+		}
+	}
+	return keyings, nil
 }
 
 // AdoptableGates returns the gates of this kind that an equal call of c can take over, the
