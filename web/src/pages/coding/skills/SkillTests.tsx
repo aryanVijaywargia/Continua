@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { CopyButton } from '../../../components/CopyButton';
-import type { CodingSkillTest } from '../../../api/coding';
-import { Bar, Chip, NUMBER, QUIET_ACTION, Segmented, TD, TH } from '../kit';
+import type { CodingSkillAdvice, CodingSkillTest } from '../../../api/coding';
+import { Bar, Chip, NUMBER, QUIET_ACTION, Segmented, Sentence, TD, TH } from '../kit';
 import { dayText, modelName, plural } from '../words';
 import { chipOf, type SkillResult } from './testWords';
 
@@ -12,10 +12,12 @@ const PRICE =
 
 /** What the tests of a skill showed, the answer first. */
 export function SkillAnswer({
+  advice,
   heading: Heading,
   results,
   tests,
 }: {
+  advice?: CodingSkillAdvice;
   heading: 'h2' | 'h3';
   results: readonly SkillResult[];
   tests: readonly CodingSkillTest[];
@@ -29,6 +31,10 @@ export function SkillAnswer({
   const [answer, ...reasons] = verdict?.says ?? opening?.says ?? [];
   const tasks = [...(verdict?.tasks ?? [])].sort((a, b) => differenceOf(b) - differenceOf(a));
   const others = verdict ? (opening?.says ?? []) : [];
+  const toDo =
+    verdict && !skill_changed
+      ? advice?.facts.find(({ kind }) => kind === `test_${verdict.word}`)?.do
+      : undefined;
   return (
     <section aria-label="Does it help?" className="mt-5">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -45,65 +51,76 @@ export function SkillAnswer({
           </span>
         ) : null}
       </div>
-      <p className="m-0 mt-1.5 max-w-[76ch] text-[15px] font-medium leading-[1.45]">{answer}</p>
-      {skill_changed || test_changed ? (
-        <p className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-warn">
-          {test.state === 'invalid'
-            ? 'This result can be out of date.'
-            : skill_changed
-              ? 'The skill was changed after this test, so this can be wrong now.'
-              : 'The test was changed after this result.'}
-        </p>
-      ) : null}
-      {[...reasons, ...(verdict?.cost_says ? [verdict.cost_says] : []), ...others].map((says) => (
-        <p key={says} className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-fg-2">
-          {says}
-        </p>
-      ))}
-      {verdict && tasks.length > 0 ? (
-        <>
-          <dl className="m-0 mt-3 grid max-w-[640px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
-            <Share name="Right without it" share={verdict.passed_without} color="var(--bar)" />
-            <Share name="Right with it" share={verdict.passed_with} color="var(--series-1)" />
-          </dl>
-          <table
-            aria-label="Tasks of the test"
-            className="mt-2.5 w-full max-w-[640px] table-fixed border-separate border-spacing-0"
-          >
-            <thead>
-              <tr>
-                <th scope="col" className={TH}>
-                  Task
-                </th>
-                <th scope="col" className={`${TH} ${NUMBER} w-[88px]`}>
-                  Without it
-                </th>
-                <th scope="col" className={`${TH} ${NUMBER} w-[88px]`}>
-                  With it
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {tasks.slice(0, isOpen ? undefined : FIRST).map((task) => (
-                <tr key={task.name}>
-                  <th
-                    scope="row"
-                    className={`${TD} truncate text-left font-mono text-xs font-normal`}
-                  >
-                    {task.name}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-x-9">
+        <div>
+          <p className="m-0 mt-1.5 max-w-[76ch] text-[15px] font-medium leading-[1.45]">{answer}</p>
+          {skill_changed || test_changed ? (
+            <p className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-warn">
+              {test.state === 'invalid'
+                ? 'This result can be out of date.'
+                : skill_changed
+                  ? 'The skill was changed after this test, so this can be wrong now.'
+                  : 'The test was changed after this result.'}
+            </p>
+          ) : null}
+          {[...reasons, ...(verdict?.cost_says ? [verdict.cost_says] : []), ...others].map(
+            (says) => (
+              <p key={says} className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-fg-2">
+                {says}
+              </p>
+            )
+          )}
+          {toDo ? (
+            <p className="m-0 mt-1 max-w-[76ch] leading-[1.5]">
+              <Sentence>{toDo}</Sentence>
+            </p>
+          ) : null}
+        </div>
+        {verdict && tasks.length > 0 ? (
+          <div>
+            <dl className="m-0 mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
+              <Share name="Right without it" share={verdict.passed_without} color="var(--bar)" />
+              <Share name="Right with it" share={verdict.passed_with} color="var(--series-1)" />
+            </dl>
+            <table
+              aria-label="Tasks of the test"
+              className="mt-2.5 w-full table-fixed border-separate border-spacing-0"
+            >
+              <thead>
+                <tr>
+                  <th scope="col" className={TH}>
+                    Task
                   </th>
-                  <td className={`${TD} ${NUMBER} text-fg-2`}>
-                    {task.passed_without} of {task.runs}
-                  </td>
-                  <td className={`${TD} ${NUMBER} font-medium`}>
-                    {task.passed_with} of {task.runs}
-                  </td>
+                  <th scope="col" className={`${TH} ${NUMBER} w-[88px]`}>
+                    Without it
+                  </th>
+                  <th scope="col" className={`${TH} ${NUMBER} w-[88px]`}>
+                    With it
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
-      ) : null}
+              </thead>
+              <tbody>
+                {tasks.slice(0, isOpen ? undefined : FIRST).map((task) => (
+                  <tr key={task.name}>
+                    <th
+                      scope="row"
+                      className={`${TD} truncate text-left font-mono text-xs font-normal`}
+                    >
+                      {task.name}
+                    </th>
+                    <td className={`${TD} ${NUMBER} text-fg-2`}>
+                      {task.passed_without} of {task.runs}
+                    </td>
+                    <td className={`${TD} ${NUMBER} font-medium`}>
+                      {task.passed_with} of {task.runs}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </div>
       {isOpen ? (
         <div className="max-w-[76ch] text-xs leading-[1.6] text-fg-2">
           {verdict && verdict.word !== 'not_tested' ? (
@@ -143,7 +160,11 @@ export function SkillAnswer({
           className={`-ml-2 ${QUIET_ACTION}`}
           onClick={() => setIsOpen(!isOpen)}
         >
-          {isOpen ? 'Show less' : 'Show more'}
+          {isOpen
+            ? 'Show less'
+            : tasks.length > FIRST
+              ? `Show ${tasks.length - FIRST} more`
+              : 'Show more'}
         </button>
         <span>
           {modelName(result.model)}, {dayText(new Date(finished_at))}, {plural(runs, 'run')}

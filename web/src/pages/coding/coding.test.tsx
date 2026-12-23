@@ -2589,7 +2589,7 @@ describe('the other pages', () => {
     expect(await help()).toHaveTextContent('The skill helps with these tasks.');
     const tasks = within(await help()).getByRole('table', { name: 'Tasks of the test' });
     expect(within(tasks).getAllByRole('row')).toHaveLength(5);
-    await user.click(within(await help()).getByRole('button', { name: 'Show more' }));
+    await user.click(within(await help()).getByRole('button', { name: 'Show 4 more' }));
     expect(within(tasks).getAllByRole('row')).toHaveLength(9);
     expect(await help()).toHaveTextContent('Opened in 10 of 12 runs when the request needs it');
     expect(await help()).toHaveTextContent(
@@ -2600,6 +2600,10 @@ describe('the other pages', () => {
 
     await act(() => router.navigate('/agents/skills/changelog'));
     expect(await help()).toHaveTextContent('The skill was changed after this test');
+    expect(await help()).toHaveTextContent('Old result');
+    await act(() => router.navigate('/agents/skills/database-change'));
+    expect(await help()).toHaveTextContent('Switch it off, or ask your agent to repair it');
+    expect(screen.getAllByText(/^The skill makes the result worse/)).toHaveLength(1);
     await act(() => router.navigate('/agents/skills/go-tests'));
     expect(await help()).toHaveTextContent('41 of at most 128 runs are done');
     expect(await help()).toHaveTextContent('continua skills test go-tests');

@@ -22,10 +22,12 @@ const WORDS: Record<Word, ResultChip | undefined> = {
   not_tested: undefined,
 };
 
+const OLD: ResultChip = { text: 'Old result', tone: 'plain' };
+
 /** One word for a result, and nothing for a check that only looked if the agent opens the skill. */
-export function chipOf({ skill_changed, verdict }: CodingSkillTestResult) {
+export function chipOf({ skill_changed, verdict }: CodingSkillTestResult): ResultChip | undefined {
   const chip = verdict && WORDS[verdict.word];
-  return chip && (skill_changed ? { ...chip, tone: 'plain' as const } : chip);
+  return chip && (skill_changed ? OLD : chip);
 }
 
 /** One word for the skill as it is now, with all models. */
@@ -38,7 +40,7 @@ export function chipOfNow(results: readonly SkillResult[]): ResultChip | undefin
 
 /** The same for a list, where a skill can have only a result from before it was changed. */
 export const chipOfAll = (results: readonly SkillResult[]): ResultChip | undefined =>
-  chipOfNow(results) ?? (results.some(chipOf) ? { text: 'Old result', tone: 'plain' } : undefined);
+  chipOfNow(results) ?? (results.some(chipOf) ? OLD : undefined);
 
 export interface TestsOfSkill {
   tests: CodingSkillTest[];

@@ -16,8 +16,8 @@ export function SkillFacts({ heading, name }: { heading: 'h2' | 'h3'; name: stri
   if (!advice) return null;
   return (
     <>
-      <SkillAnswer heading={heading} results={results} tests={tests} />
-      <FactList advice={advice} heading={heading} />
+      <SkillAnswer advice={advice} heading={heading} results={results} tests={tests} />
+      <FactList advice={advice} heading={heading} isAnswered={results.length > 0} />
       <OnEachModel heading={heading} seen={advice.seen} />
       {advice.seen.length > 0 ? <MissedRequests heading={heading} name={name} /> : null}
       {isReady && results.length === 0 ? (
@@ -28,9 +28,17 @@ export function SkillFacts({ heading, name }: { heading: 'h2' | 'h3'; name: stri
 }
 
 /** The reason for the group of the skill first, and what to do about each. */
-export function FactList({ advice, heading }: { advice: CodingSkillAdvice; heading: 'h2' | 'h3' }) {
-  // The part "Does it help?" has the results of tests.
-  const facts = advice.facts.filter(({ do: help, kind }) => help || !kind.startsWith('test_'));
+export function FactList({
+  advice,
+  heading,
+  isAnswered,
+}: {
+  advice: CodingSkillAdvice;
+  heading: 'h2' | 'h3';
+  /** The part "Does it help?" shows the results of tests, and what to do about them. */
+  isAnswered: boolean;
+}) {
+  const facts = advice.facts.filter(({ kind }) => !isAnswered || !kind.startsWith('test_'));
   if (facts.length === 0 && advice.files.length === 0) return null;
   const agents = new Set(facts.map(({ agent }) => agent));
   return (
@@ -73,7 +81,9 @@ export function FactList({ advice, heading }: { advice: CodingSkillAdvice; headi
         </>
       ) : null}
       {advice.files.length > 0 ? (
-        <p className="m-0 mt-2 font-mono text-xs text-fg-3 [overflow-wrap:anywhere]">
+        <p
+          className={`m-0 font-mono text-xs text-fg-3 [overflow-wrap:anywhere] ${facts.length > 0 ? 'mt-2' : 'mt-5'}`}
+        >
           {advice.files.join(', ')}
         </p>
       ) : null}

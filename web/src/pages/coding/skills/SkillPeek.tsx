@@ -64,8 +64,10 @@ export function SkillPeek({
           ['Last use', lastUse ? shortAge(lastUse, new Date()) : ever ? 'never' : '–'],
         ]}
       />
-      <SkillAnswer heading={heading} results={results} tests={tests} />
-      {advice ? <FactList advice={advice} heading={heading} /> : null}
+      <SkillAnswer advice={advice} heading={heading} results={results} tests={tests} />
+      {advice ? (
+        <FactList advice={advice} heading={heading} isAnswered={results.length > 0} />
+      ) : null}
 
       {skill.uses > 0 ? (
         <>
