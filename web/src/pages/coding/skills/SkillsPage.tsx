@@ -21,7 +21,15 @@ import { useAllTime, useCodingView } from '../view';
 import { PATHS, plural, skillPath } from '../words';
 import { SkillCharts } from './SkillCharts';
 import { SkillPage } from './SkillPage';
-import { countOf, sessionsOf, stateOf, tasksOf, usedText, type SkillTask } from './skillWords';
+import {
+  countSkills,
+  sessionsOf,
+  skillsOf,
+  stateOf,
+  tasksOf,
+  usedText,
+  type SkillTask,
+} from './skillWords';
 import { answerOf, isOutdated, useSkillTests } from './testWords';
 
 const TWO_COLUMNS = '(min-width: 1800px)';
@@ -65,7 +73,9 @@ function AllSkills({ picked }: { picked?: string }) {
   const tasks = tasksOf(skills);
   const repairs = tasks.filter(({ part }) => part === 'repair');
   const canGo = tasks.filter(({ part }) => part === 'can_go');
-  const others = skills.length - countOf(tasks);
+  const others = skills.length - skillsOf(tasks).length;
+  // Codex shows only the names of all skills, so nothing is wrong with these.
+  const isCut = notes.some(({ agent }) => agent !== 'codex');
   const toTest = skills
     .filter(({ can_test, group }) => can_test && group === 'worth_a_test')
     .sort((a, b) => sessionsOf(b).opened - sessionsOf(a).opened);
@@ -77,18 +87,20 @@ function AllSkills({ picked }: { picked?: string }) {
         <Answer
           more={
             <>
-              {tasks.length === 0
-                ? `Continua found no fault in your ${plural(skills.length, 'skill')} so far.`
-                : others > 0
-                  ? `Continua found no fault in the other ${others} of your ${skills.length} skills so far.`
-                  : null}
+              {tasks.length === 0 && isCut
+                ? 'Below is what you can do about it.'
+                : tasks.length === 0
+                  ? `Continua found no fault in your ${plural(skills.length, 'skill')} so far.`
+                  : others > 0
+                    ? `Continua found no fault in the other ${others} of your ${skills.length} skills so far.`
+                    : null}
               {advanced
                 ? ' This is about all time, and the charts below about the chosen period.'
                 : null}
             </>
           }
         >
-          {headlineOf(countOf(repairs), countOf(canGo), notes.length)}
+          {headlineOf(skillsOf(repairs), skillsOf(canGo), isCut)}
         </Answer>
       )}
       {reading ? (
@@ -97,18 +109,21 @@ function AllSkills({ picked }: { picked?: string }) {
         </p>
       ) : null}
       {repairs.length > 0 ? (
-        <Block title="Repair" note="Copy a prompt and paste it to your agent. It does the rest.">
+        <Block
+          title="Repair"
+          note="Copy a prompt and paste it to your agent. It makes the repair, or first shows you what it would change."
+        >
           {repairs.map((task) => (
             <Task key={task.kind} task={task} />
           ))}
         </Block>
       ) : null}
       {notes.length > 0 ? (
-        <Block title="Your list of skills">
-          {notes.map(({ do: help, says }) => (
+        <Block title={isCut ? 'Your list of skills' : 'Good to know'}>
+          {notes.map(({ agent, do: help, says }) => (
             <Item
               key={says}
-              mark="decide"
+              mark={agent === 'codex' ? 'plain' : 'decide'}
               title={<Sentence>{says}</Sentence>}
               why={help ? <Sentence>{help}</Sentence> : null}
             />
@@ -157,15 +172,19 @@ function AllSkills({ picked }: { picked?: string }) {
 }
 
 /** "15 skills need a repair, and you could remove 2" */
-function headlineOf(repairs: number, canGo: number, notes: number): string {
-  if (repairs === 0 && canGo === 0) {
-    return notes > 0
+function headlineOf(
+  repairs: readonly CodingSkillAdvice[],
+  canGo: readonly CodingSkillAdvice[],
+  isCut: boolean
+): string {
+  if (repairs.length === 0 && canGo.length === 0) {
+    return isCut
       ? 'Your agent does not see all that your skills say'
       : 'Your skills need nothing right now';
   }
-  if (repairs === 0) return `You could remove ${plural(canGo, 'skill')}`;
-  const needs = `${plural(repairs, 'skill')} ${repairs === 1 ? 'needs' : 'need'} a repair`;
-  return canGo > 0 ? `${needs}, and you could remove ${canGo}` : needs;
+  if (repairs.length === 0) return `You could remove ${countSkills(canGo)}`;
+  const needs = `${countSkills(repairs)} ${repairs.length === 1 ? 'needs' : 'need'} a repair`;
+  return canGo.length > 0 ? `${needs}, and you could remove ${canGo.length}` : needs;
 }
 
 function Task({ task: { cleanUp, mark, part, request, skills, title, why } }: { task: SkillTask }) {
@@ -205,8 +224,8 @@ function Task({ task: { cleanUp, mark, part, request, skills, title, why } }: { 
       }
       action={
         cleanUp ? (
-          <Link to={PATHS.cleanUp} className={SECOND_ACTION}>
-            Choose in Clean up
+          <Link to={PATHS.switchOff} className={SECOND_ACTION}>
+            Choose which to switch off
           </Link>
         ) : (
           <CopyForAgent

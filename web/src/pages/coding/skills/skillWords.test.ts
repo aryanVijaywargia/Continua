@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingSkillAdvice, CodingSkillFact } from '../../../api/coding';
-import { countOf, requestFor, tasksOf } from './skillWords';
+import { skillsOf, requestFor, tasksOf } from './skillWords';
 
 const skill = (
   name: string,
@@ -34,7 +34,7 @@ describe('what to do with the skills', () => {
       ['can_go', 'It does harm. In a test, the results were worse with it.'],
       ['can_go', 'No session used it.'],
     ]);
-    expect(countOf(tasks)).toBe(5);
+    expect(skillsOf(tasks)).toHaveLength(5);
   });
 
   it('asks the agent for all skills with one fault at once', () => {
@@ -44,6 +44,23 @@ describe('what to do with the skills', () => {
     ]);
     expect(text).toContain('- one (~/.claude/skills/one/SKILL.md)\n- two (');
     expect(text).toContain('Show me the sentences before you save them.');
+  });
+
+  it('calls the file of a slash command a command', () => {
+    const command = (name: string) => ({
+      ...skill(name, 'no_description'),
+      files: [`~/shop/.claude/commands/${name}.md`],
+    });
+    const both = [command('plan'), command('ship')];
+    expect(tasksOf(both)[0].title).toBe('2 commands have no description');
+    expect(requestFor('no_description', both)).toContain(
+      'This is about 2 commands of mine:\n- plan'
+    );
+    expect(requestFor('no_description', [command('plan')])).toMatch(
+      /^This is about my command plan \(~\/shop\/\.claude\/commands\/plan\.md\)\. /
+    );
+    const mixed = [...both, skill('one', 'no_description')];
+    expect(tasksOf(mixed)[0].title).toBe('3 skills and commands have no description');
   });
 
   it('asks for the repair of all faults of a skill', () => {

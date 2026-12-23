@@ -407,12 +407,29 @@ func skillsIn(folder string) (skills []*skillFile) {
 	return skills
 }
 
+// aboutSkill is what the front matter of a skill says.
+type aboutSkill struct {
+	Name, Description string
+	WhenToUse         string `yaml:"when_to_use"`
+	OnlyUser          bool   `yaml:"disable-model-invocation"`
+}
+
 func readSkill(text []byte) (name string, skill Skill) {
-	var about struct {
-		Name, Description string
-		WhenToUse         string `yaml:"when_to_use"`
-		OnlyUser          bool   `yaml:"disable-model-invocation"`
+	about, body := readAbout(text)
+	skill = Skill{
+		Description: strings.TrimSpace(about.Description + " " + about.WhenToUse), OnlyUser: about.OnlyUser,
+		bytes: len(about.Description), text: string(text),
 	}
+	comment, behind, _ := bytes.Cut(bytes.TrimSpace(body), []byte("-->"))
+	skill.OnlyComment = skill.Description == "" && bytes.HasPrefix(comment, []byte("<!--"))
+	if skill.OnlyComment {
+		hidden, _ := readAbout(bytes.TrimSpace(behind))
+		skill.BehindComment = hidden.Description != ""
+	}
+	return about.Name, skill
+}
+
+func readAbout(text []byte) (about aboutSkill, body []byte) {
 	matter, body := frontMatter(text)
 	if yaml.Unmarshal(matter, &about) != nil { // Then the folder has the name.
 		// A description with a colon in it is no YAML, and the agents read it anyway.
@@ -420,12 +437,7 @@ func readSkill(text []byte) (name string, skill Skill) {
 			about.Description = string(line[1])
 		}
 	}
-	skill = Skill{
-		Description: strings.TrimSpace(about.Description + " " + about.WhenToUse), OnlyUser: about.OnlyUser,
-		bytes: len(about.Description), text: string(text),
-	}
-	skill.OnlyComment = skill.Description == "" && bytes.HasPrefix(bytes.TrimSpace(body), []byte("<!--"))
-	return about.Name, skill
+	return about, body
 }
 
 func frontMatter(text []byte) (matter, body []byte) {

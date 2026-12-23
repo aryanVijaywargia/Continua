@@ -18,11 +18,12 @@ export function Answer({ children, more }: { children: ReactNode; more?: ReactNo
 }
 
 /** What a mark asks for: red to repair, yellow to decide, and a ring for what nobody knows. */
-export type Mark = 'repair' | 'decide' | 'unknown' | 'good';
+export type Mark = 'repair' | 'decide' | 'unknown' | 'good' | 'plain';
 const MARKS: Record<Mark, ReactNode> = {
   repair: <Dot />,
   decide: <Dot color="var(--warn)" />,
   good: <Dot color="var(--ok)" />,
+  plain: <Dot color="var(--series-rest)" />,
   unknown: (
     <span
       aria-hidden="true"

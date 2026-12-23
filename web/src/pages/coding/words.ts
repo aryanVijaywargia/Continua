@@ -65,8 +65,8 @@ export const PATHS = {
   tools: '/agents/tools',
   evals: '/agents/evals',
   suggestions: '/agents/suggestions',
-  cleanUp: '/agents/clean-up',
-  changes: '/agents/changes',
+  done: '/agents/suggestions/done',
+  switchOff: '/agents/suggestions#switch-off',
   connect: '/agents/connect',
   settings: '/agents/settings',
 } as const;
@@ -218,10 +218,10 @@ export const FINDING_KINDS: ReadonlyArray<{
 /** The finding in one sentence. After the change it tells how things were before. */
 const TITLE_TEXT = 80;
 
-function shortened(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim();
-  return line.length > TITLE_TEXT ? `${line.slice(0, TITLE_TEXT).trimEnd()}…` : line;
-}
+const shortened = (text: string) => shortText(text.replace(/\s+/g, ' ').trim(), TITLE_TEXT);
+
+export const shortText = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most).trimEnd()}…` : text;
 
 export function findingTitle(finding: CodingFinding): string {
   const { not_seen_again, repeated, session_count, unmarked_failures, worked_instead } = finding;

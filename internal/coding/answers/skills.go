@@ -176,15 +176,13 @@ type adviser struct {
 	loadsUnseen func(*agentsetup.Item) bool
 }
 
-// placeOf returns the words for a project, and what its paths start with. With only one project
-// everybody knows which one it is.
-func (a *adviser) placeOf(project string) (words, folder string) {
+// placeOf returns the words for a project. With only one project everybody knows which one it is.
+func (a *adviser) placeOf(project string) string {
 	if len(a.projects) < 2 {
-		return "this project", ""
+		return "this project"
 	}
 	of := a.projects[project]
-	folder = filepath.Join(of.Parent, of.Name)
-	return "the project " + command(folder), folder
+	return "the project " + command(filepath.Join(of.Parent, of.Name))
 }
 
 func (a *adviser) of(name string) *SkillAdvice {
@@ -194,15 +192,8 @@ func (a *adviser) of(name string) *SkillAdvice {
 	return a.byName[name]
 }
 
-// fileOf returns the path of a skill as the user knows it.
-func (a *adviser) fileOf(item *agentsetup.Item) string {
-	where := shownFile(item.Project, item.File)
-	if item.Project == "" {
-		return where
-	}
-	_, folder := a.placeOf(item.Project)
-	return filepath.Join(folder, where)
-}
+// fileOf returns the path of a skill in a form that an agent in any folder can open.
+func fileOf(item *agentsetup.Item) string { return shownFile("", item.File) }
 
 // skill adds what the sessions and the files of one agent say about a skill.
 func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
@@ -223,7 +214,7 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 			continue
 		}
 		for _, c := range item.Skill.Commands {
-			commands = append(commands, coding.SkillCommand{Text: c.Text, Project: a.projects[item.Project].ID, File: a.fileOf(item), MayBeThere: c.MayBeThere})
+			commands = append(commands, coding.SkillCommand{Text: c.Text, Project: a.projects[item.Project].ID, File: fileOf(item), MayBeThere: c.MayBeThere})
 		}
 	}
 	failures := seen.Fails(commands, a.now)
@@ -237,8 +228,8 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		if item.IsOff {
 			continue
 		}
-		skill, where := item.Skill, a.fileOf(item)
-		project, _ := a.placeOf(item.Project)
+		skill, where := item.Skill, fileOf(item)
+		project := a.placeOf(item.Project)
 		onlyUser, onlyNameWanted = onlyUser && skill.OnlyUser, onlyNameWanted || skill.OnlyName
 		described = described || skill.Description != ""
 		if !slices.Contains(advice.Files, where) {
@@ -246,8 +237,13 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		}
 		seesText := seen.Listed == 0 || seen.Described > 0 // Else onlyName says it.
 		if skill.OnlyComment && seesText && !skill.OnlyUser && !skill.OnlyName && item.Agent == agentlog.ClaudeCode {
-			add(SkillNoDescription, "It has no description, and its text begins with a comment. So the agent sees only that comment and cannot know when to open it.",
-				fmt.Sprintf("Write a `description` at the start of %s that says in one sentence when to use it. When only you start it, write `disable-model-invocation: true` there.", command(where)))
+			says := "It has no description, and its text begins with a comment. So the agent sees only that comment and cannot know when to open it."
+			do := fmt.Sprintf("Write a `description` at the start of %s that says in one sentence when to use it. When only you start it, write `disable-model-invocation: true` there.", command(where))
+			if skill.BehindComment {
+				says = "It has a description, but a comment stands before it. So the agent sees only that comment and cannot know when to open it."
+				do = fmt.Sprintf("Move the comment at the start of %s below the part with the description.", command(where))
+			}
+			add(SkillNoDescription, says, do)
 		}
 		for _, gone := range skill.Gone {
 			if slices.ContainsFunc(failures, func(f coding.SkillFailure) bool {
@@ -399,10 +395,14 @@ func (a *adviser) notes() {
 			Says: fmt.Sprintf("Claude Code shows the agent only the name of %d of your %s, without the description that says when to use them.", n, counted(listed[agentlog.ClaudeCode], "skill")),
 		})
 	}
-	if n := onlyName[agentlog.Codex]; n > 0 && n == listed[agentlog.Codex] {
+	if n := onlyName[agentlog.Codex]; n > 0 {
+		which := "your skills"
+		if n < listed[agentlog.Codex] {
+			which = fmt.Sprintf("%d of your %s", n, counted(listed[agentlog.Codex], "skill"))
+		}
 		a.Notes = append(a.Notes, SkillFact{
 			Kind: SkillOnlyName, Agent: agentlog.Codex, Do: "Give a skill for Codex a name that says when to use it, such as `write-release-notes`.",
-			Says: "Codex shows the agent only the names of your skills. It sees a description after it opened the skill.",
+			Says: fmt.Sprintf("Codex shows the agent only the names of %s. It sees a description after it opened the skill.", which),
 		})
 	}
 }

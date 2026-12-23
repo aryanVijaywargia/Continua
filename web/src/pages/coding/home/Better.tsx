@@ -48,7 +48,7 @@ export function Better({
     <Card labelledBy="better">
       <CardHead id="better" title="Is your setup getting better?">
         <span className="text-xs text-fg-3">Sessions with a problem, week by week</span>
-        <Link to={PATHS.changes} className={`text-xs ${TEXT_LINK} max-md:py-2.5`}>
+        <Link to={PATHS.done} className={`text-xs ${TEXT_LINK} max-md:py-2.5`}>
           What each change did
         </Link>
       </CardHead>
