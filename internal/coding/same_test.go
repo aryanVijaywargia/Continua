@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -194,7 +195,7 @@ func TestProjects_NameOfTheJoined(t *testing.T) {
 	const there = "/home/dev/shop"
 	for name, other := range map[string]string{"gone": "/home/dev/old/shop", "temporary": writeRepository(t, filepath.Join(realTempDir(t), "shop"), address)} {
 		db := openTestDB(t)
-		looked := &look{at: time.Now().Add(time.Hour), done: make(chan struct{}), project: there, there: true}
+		looked := &look{at: time.Now().Add(time.Hour), done: make(chan struct{}), project: there, git: there + "/.git", remote: remoteID(address), there: true}
 		close(looked.done)
 		db.folders.looks = map[string]*look{there: looked} // The folder of t.TempDir is a temporary one.
 		h := day(1, "go")
@@ -683,4 +684,130 @@ func TestProjects_ChatsWithoutAProject(t *testing.T) {
 	assert.False(t, projects[0].Repository.Temporary)
 	assert.Equal(t, 2, projects[0].Sessions)
 	assert.True(t, projects[1].Repository.Temporary)
+}
+
+// The address in a history can come from files that only look like a repository, so it counts for no folder
+// that is there.
+func TestProjects_AddressThatTheFolderDoesNotHave(t *testing.T) {
+	const address = "https://example.com/sample/private.git"
+	for name, tt := range map[string]struct {
+		files map[string]string
+		// in is where the agent ran.
+		in string
+		// away is a folder that is not there while the history is read.
+		away string
+	}{
+		"in a repository without an address":   {files: map[string]string{"work/.git/HEAD": "", "work/vendor/part/config": ""}, in: "work/vendor/part"},
+		"in a folder whose repository is gone": {files: map[string]string{"work/.git": "gitdir: ../gone", "work/part/config": ""}, in: "work/part"},
+		"in a folder that comes back":          {files: map[string]string{"work/config": ""}, in: "work", away: "work"},
+		"in a deleted part of a folder":        {files: map[string]string{"work/.git": "junk", "work/part/config": ""}, in: "work/part", away: "work/part"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+			private := writeRepository(t, filepath.Join(root, "private"), address)
+			inFolder(t, db, private, 9, "private")
+			writeTree(t, root, tt.files)
+			inFolder(t, db, filepath.Join(root, tt.in), 3, "before")
+			if tt.away != "" {
+				require.NoError(t, os.RemoveAll(filepath.Join(root, tt.away)))
+			}
+			db.folders = &folders{}
+			h := day(2, "go")
+			h.Folder, h.Remote = filepath.Join(root, tt.in), address
+			store(t, db, codexFile("here"), &h.Batch)
+			if tt.away != "work" {
+				row, err := db.q.GetFolder(ctx, repositoryID(filepath.Join(root, "work")))
+				if !errors.Is(err, sql.ErrNoRows) {
+					require.NoError(t, err)
+				}
+				assert.Nil(t, row.Remote, "also before the next look at all folders")
+			}
+			writeTree(t, root, tt.files)
+			db.folders = &folders{}
+			require.NoError(t, db.FindProjects(ctx, nil))
+			assert.Equal(t, 1, projectNamed(t, db, private).Sessions)
+		})
+	}
+}
+
+// A folder that takes the place of a deleted copy is no copy, also when the copy had sessions in its
+// subfolders.
+func TestFindProjects_AFolderInPlaceOfACopy(t *testing.T) {
+	const address = "https://example.com/sample/shop.git"
+	for _, hidden := range []bool{false, true} {
+		db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+		first := writeRepository(t, filepath.Join(root, "first"), address)
+		second := writeRepository(t, filepath.Join(root, "second"), address)
+		writeTree(t, root, map[string]string{"second/web/": ""})
+		look := func() {
+			inFolder(t, db, first, 9, "a")
+			inFolder(t, db, second, 8, "b")
+			inFolder(t, db, second+"/web", 7, "c")
+		}
+		look()
+		if hidden {
+			for _, hide := range []bool{true, false} {
+				require.NoError(t, db.setConsents(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{HideText: ptr(hide)}, 1))
+			}
+		}
+		require.NoError(t, os.RemoveAll(second))
+		writeTree(t, root, map[string]string{"second/config/": "", "second/web/": ""})
+		db.folders = &folders{}
+		if hidden {
+			look()
+		}
+		require.NoError(t, db.FindProjects(ctx, nil))
+		assert.Equal(t, 1, projectNamed(t, db, first).Sessions, hidden)
+	}
+}
+
+// Copies stay together while the config of one can't be read.
+func TestFindProjects_UnreadConfig(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	const address = "https://example.com/sample/shop.git"
+	inFolder(t, db, writeRepository(t, filepath.Join(root, "a"), address), 9, "a")
+	inFolder(t, db, writeRepository(t, filepath.Join(root, "b"), address), 8, "b")
+	looked := &look{at: time.Now().Add(time.Hour), done: make(chan struct{}), project: root + "/a", git: root + "/a/.git", there: true, unread: true}
+	close(looked.done)
+	db.folders = &folders{looks: map[string]*look{root + "/a": looked}}
+	require.NoError(t, db.FindProjects(ctx, nil))
+	projects, err := db.Projects(ctx)
+	require.NoError(t, err)
+	assert.Len(t, projects, 1)
+}
+
+// An address that was stored for a folder goes when the folder does not have it. A bare repository keeps it
+// when its worktrees are gone.
+func TestFindProjects_TakesAWrongAddressAway(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	const address = "https://example.com/sample/private.git"
+	writeTree(t, root, map[string]string{
+		"download/config": "", "work/.git/HEAD": "", "bare.git/config": "[remote \"origin\"]\n\turl = " + address + "\n",
+		"bare.git/worktrees/fix/commondir": "../..", "bare.git/worktrees/fix/gitdir": root + "/fix/.git", "fix/.git": "gitdir: ../bare.git/worktrees/fix",
+	})
+	for i, folder := range []string{"download", "work", "fix"} {
+		inFolder(t, db, filepath.Join(root, folder), 9-i, folder)
+	}
+	remote := remoteID(address)
+	require.NoError(t, db.add(ctx, func(q *codingsqlite.Queries) error {
+		for _, folder := range []string{"download", "work"} {
+			if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{Remote: &remote, ID: repositoryID(filepath.Join(root, folder))}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	require.NoError(t, os.RemoveAll(filepath.Join(root, "fix")))
+	db.folders = &folders{}
+	require.NoError(t, db.FindProjects(ctx, nil))
+	addresses := map[string]string{}
+	for _, folder := range []string{"download", "work", "bare.git"} {
+		row, err := db.q.GetFolder(ctx, repositoryID(filepath.Join(root, folder)))
+		require.NoError(t, err)
+		addresses[folder] = deref(row.Remote)
+	}
+	assert.Equal(t, map[string]string{"download": "", "work": "", "bare.git": remote}, addresses)
+	projects, err := db.Projects(ctx)
+	require.NoError(t, err)
+	assert.Len(t, projects, 3)
 }

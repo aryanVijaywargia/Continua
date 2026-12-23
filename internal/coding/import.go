@@ -462,8 +462,9 @@ func (u *Update) folder(folder, id string, keep keeps) error {
 	return linkProject(u.ctx, u.q, id, project, keep)
 }
 
-// remote stores the address of the repository of a folder: the one that the folder has now, else the one
-// that a history gave.
+// remote stores the address of the repository of a folder: the one that the folder has now. The one that a
+// history gave counts only when the folder and the one of its project are gone: Git also takes files for a
+// repository that came with a download, and then the agent writes down the address in them.
 func (u *Update) remote(folder, address string, keep keeps) error {
 	if keep == nothing {
 		return nil
@@ -477,9 +478,11 @@ func (u *Update) remote(folder, address string, keep keeps) error {
 	if there && repositoryID(project) != *stored {
 		return nil
 	}
-	remote := remoteID(address)
-	if there {
-		remote = cmp.Or(u.folders.remoteOf(folder), remote)
+	remote := u.folders.remoteOf(folder)
+	if gone, err := u.areGone(folder, *stored); err != nil {
+		return err
+	} else if gone {
+		remote = remoteID(address)
 	}
 	if remote == "" {
 		return nil
@@ -487,6 +490,21 @@ func (u *Update) remote(folder, address string, keep keeps) error {
 	added, err := u.q.AddRemote(u.ctx, codingsqlite.AddRemoteParams{Remote: &remote, ID: *stored})
 	u.addressed = u.addressed || added > 0
 	return err
+}
+
+// areGone reports whether a folder and the one of its project are not there any more.
+func (u *Update) areGone(folder, project string) (bool, error) {
+	if !u.folders.isGone(folder) {
+		return false, nil
+	}
+	if repositoryID(folder) == project {
+		return true, nil
+	}
+	row, err := u.q.GetFolder(u.ctx, project)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && row.Path == nil {
+		return false, nil
+	}
+	return err == nil && u.folders.isGone(*row.Path), err
 }
 
 // linkProject stores the project of a folder, or that it has none. The project of a project is
@@ -572,6 +590,24 @@ func (db *DB) findProjects(ctx context.Context, old map[string]string) error {
 		}
 	}
 	db.folders.learnNames(projects, sameFolder)
+	former, err := db.q.ListFormerFolders(ctx)
+	if err != nil {
+		return fmt.Errorf("read the folders of the projects: %w", err)
+	}
+	hasOthers := map[string]bool{}
+	for _, row := range former {
+		hasOthers[deref(row.Project)] = true
+	}
+	addresses := map[string]string{}
+	for _, row := range rows {
+		folder := deref(row.Path)
+		project, there := db.folders.projectOf(folder)
+		id := repositoryID(project)
+		// Of a bare repository only its worktrees say the address.
+		if remote := db.folders.remoteOf(folder); there && remote != "" && (addresses[id] == "" || project == folder) {
+			addresses[id] = remote
+		}
+	}
 	found, remotes, temporary := map[string]string{}, map[string]string{}, map[string]int64{}
 	for _, row := range rows {
 		folder := deref(row.Path)
@@ -586,7 +622,8 @@ func (db *DB) findProjects(ctx context.Context, old map[string]string) error {
 		if there && changed && db.folders.left(folder, deref(row.Project)) {
 			found[row.ID] = project
 		}
-		if remote := db.folders.remoteOf(folder); project == folder && remote != "" && remote != deref(row.Remote) {
+		if remote := addresses[row.ID]; remote != "" && remote != deref(row.Remote) ||
+			remote == "" && row.Remote != nil && db.folders.lostAddress(folder, *row.Remote, hasOthers[row.ID]) {
 			remotes[row.ID] = remote
 		}
 	}
@@ -607,7 +644,7 @@ func (db *DB) findProjects(ctx context.Context, old map[string]string) error {
 	if len(remotes)+len(temporary) > 0 {
 		err := db.add(ctx, func(q *codingsqlite.Queries) error {
 			for id, remote := range remotes {
-				if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{Remote: &remote, ID: id}); err != nil {
+				if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{Remote: orNull(remote), ID: id}); err != nil {
 					return err
 				}
 			}

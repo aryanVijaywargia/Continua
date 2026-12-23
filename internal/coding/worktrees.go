@@ -32,9 +32,8 @@ func worktreesOf(project string) (worktrees []string) {
 		return nil
 	}
 	for _, note := range notes {
-		in := filepath.Join(project, ".git", "worktrees", note.Name())
-		if text, err := readShort(filepath.Join(in, "gitdir")); err == nil && text != "" {
-			worktrees = append(worktrees, filepath.Dir(within(in, text)))
+		if folder := worktreeIn(filepath.Join(project, ".git", "worktrees", note.Name())); folder != "" {
+			worktrees = append(worktrees, folder)
 		}
 	}
 	return worktrees

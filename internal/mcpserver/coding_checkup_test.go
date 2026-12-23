@@ -135,6 +135,7 @@ func TestCheckup_TheProjectChanges(t *testing.T) {
 	require.NoError(t, os.MkdirAll(shop, 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(secret, ".git", "worktrees", "x"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(secret, ".git", "worktrees", "x", "commondir"), []byte("../.."), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(secret, ".git", "worktrees", "x", "gitdir"), []byte(filepath.Join(shop, ".git")), 0o600))
 	c := newCheckupClient(t, "accept", shop)
 	c.answer = func() string {
 		if len(c.asked) > 1 {

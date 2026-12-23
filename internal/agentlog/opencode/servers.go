@@ -20,10 +20,17 @@ func configsIn(folder string) (files []string) {
 	return files
 }
 
+// maxConfig is the largest config that is read.
+const maxConfig = 1 << 20
+
 // serversOf returns the names of the MCP servers in these files, the longest one first. Of the rest of a
 // file, which can have secrets, it keeps nothing.
 func serversOf(files []string) (servers []string) {
 	for _, file := range files {
+		info, err := os.Stat(file)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxConfig {
+			continue // A project can have anything with this name, also a pipe that never ends.
+		}
 		data, err := os.ReadFile(file)
 		if err != nil {
 			continue

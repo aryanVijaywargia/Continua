@@ -54,12 +54,17 @@ type look struct {
 	// project and there are set when done is closed.
 	project string
 	there   bool
-	// remote is the remoteID of the project.
+	// git is the repository that the folder is proven to be in, or "".
+	git string
+	// remote is the remoteID of git. unread is set when its config is there and can't be read.
 	remote string
+	unread bool
+	// bare is the remoteID that a project folder without a proven repository has as a bare one.
+	bare string
 	// worktrees has the folders of the worktrees that the repository of the project knows, also of those
 	// that were deleted without Git.
 	worktrees []string
-	// repository is set when the project is in Git.
+	// repository is set when the folder is a project with a proven repository.
 	repository bool
 	// gone is set when the file system says that there is no such folder.
 	gone bool
@@ -90,12 +95,17 @@ func (f *folders) look(folder string) (project string, there bool) {
 		f.looks[folder] = l
 		go func() {
 			defer close(l.done)
-			if l.project, l.there = projectFolder(folder); l.there && l.project != "" {
-				l.remote = remoteOf(l.project)
-				if l.project == folder {
-					l.worktrees = worktreesOf(folder)
-					_, err := os.Lstat(filepath.Join(folder, ".git"))
-					l.repository = err == nil
+			if l.project, l.git, l.there = projectAndGit(folder); l.there && l.project != "" {
+				var err error
+				switch {
+				case l.git != "":
+					l.remote, err = remoteOf(l.git)
+				case l.project == folder:
+					l.bare, err = remoteOf(folder)
+				}
+				l.unread = err != nil
+				if l.project == folder && l.git != "" {
+					l.worktrees, l.repository = worktreesOf(folder), true
 				}
 			}
 			_, err := os.Lstat(folder)
@@ -122,6 +132,17 @@ func (f *folders) remoteOf(folder string) string {
 		return l.remote
 	}
 	return ""
+}
+
+// lostAddress reports whether the address that is stored for a project is not the one of its folder. A bare
+// repository without a worktree has no proof, and keeps the address that its config still has when the
+// project has other folders: those were its worktrees.
+func (f *folders) lostAddress(project, stored string, hasOthers bool) bool {
+	l := f.lookedAt(project)
+	if l == nil || !l.there || l.project != project || l.remote != "" || l.unread {
+		return false
+	}
+	return l.git != "" || !hasOthers || l.bare == "" || stored != l.bare && stored != hiddenAddress
 }
 
 // worktreesOf returns the folders of the worktrees that the repository in a project folder knows.
@@ -176,25 +197,32 @@ func ProjectFolder(folder string) string {
 // session is about no project. It reports false when the files do not say it: the folder, or the
 // repository that it is a worktree of, is not on this machine any more.
 func projectFolder(folder string) (project string, there bool) {
+	project, _, there = projectAndGit(folder)
+	return project, there
+}
+
+// projectAndGit is projectFolder that also returns the repository, the folder with its config, or "" when
+// the folder is in none or nothing proves that it is.
+func projectAndGit(folder string) (project, git string, there bool) {
 	if !filepath.IsAbs(folder) {
-		return folder, false
+		return folder, "", false
 	}
 	folder = filepath.Clean(folder)
 	if isHome(folder) {
-		return "", true
+		return "", "", true
 	}
 	if chats := chatsFolder(folder); chats != "" {
-		return chats, true
+		return chats, "", true
 	}
 	target, err := filepath.EvalSymlinks(folder)
 	if err != nil {
-		return folder, false
+		return folder, "", false
 	}
 	if info, err := os.Stat(target); err != nil || !info.IsDir() {
-		return folder, false
+		return folder, "", false
 	}
 	if isHome(target) {
-		return "", true
+		return "", "", true
 	}
 	// A home folder can be a repository too, of settings, and the projects in it are no part of
 	// that one.
@@ -204,14 +232,14 @@ func projectFolder(folder string) (project string, there bool) {
 		case os.IsNotExist(err):
 			continue
 		case err != nil:
-			return folder, false
+			return folder, "", false
 		case info.IsDir():
-			return at, true
+			return at, inside(at, filepath.Join(at, ".git")), true
 		default:
 			return mainCopy(at)
 		}
 	}
-	return target, true
+	return target, "", true
 }
 
 // left reports whether a folder is no part of its stored project any more, so what was done in it
@@ -279,37 +307,86 @@ func isHome(folder string) bool {
 // mainCopy returns the repository that this folder is a worktree of. A worktree has a file .git
 // that names its part of the repository, and that part names the whole. A submodule has such a
 // file too, but its part is a repository of its own. It reports false when that part is gone.
-func mainCopy(folder string) (project string, there bool) {
+//
+// The file .git can come with a download and name any repository, so the folder stays a project of its own
+// unless the repository knows it as a worktree too.
+func mainCopy(folder string) (project, git string, there bool) {
 	link, _ := readShort(filepath.Join(folder, ".git"))
 	part, ok := strings.CutPrefix(link, "gitdir:")
 	if !ok {
-		return folder, true
+		return folder, "", true
 	}
-	part = within(folder, strings.TrimSpace(part))
-	if _, err := os.Stat(part); err != nil {
-		return folder, false
+	part, err := filepath.EvalSymlinks(within(folder, strings.TrimSpace(part)))
+	if err != nil {
+		return folder, "", false
 	}
 	common, err := readShort(filepath.Join(part, "commondir"))
+	if os.IsNotExist(err) {
+		git = inside(folder, part) // Such as .bare, with the worktrees beside it.
+		if git == "" && isSubmodule(part, folder) {
+			git = part
+		}
+		return folder, git, true
+	}
 	if err != nil {
-		return folder, os.IsNotExist(err)
+		return folder, "", false
 	}
 	whole, err := filepath.EvalSymlinks(within(part, common))
 	if err != nil {
-		return folder, false
+		return folder, "", false
 	}
-	main := whole
-	if strings.HasPrefix(filepath.Base(whole), ".") { // .git, or a bare one that is hidden, such as .bare.
+	if !sameFolder(filepath.Dir(part), filepath.Join(whole, "worktrees")) || !sameFolder(worktreeIn(part), folder) {
+		return folder, "", true
+	}
+	main, git := whole, whole
+	if name := filepath.Base(whole); strings.HasPrefix(name, ".") { // .git, or a bare one that is hidden, such as .bare.
 		main = filepath.Dir(whole)
+		if name != ".git" && name != ".bare" { // There can be more of them in one folder.
+			git = ""
+		}
 	}
 	if isHome(main) {
-		return folder, true
+		return folder, git, true
 	}
-	return main, true
+	return main, git, true
 }
 
-// readShort reads a file that Git writes with one path. What has the name can be anything, also
-// a pipe that never ends.
-func readShort(name string) (string, error) {
+// inside returns the real path of a repository in a folder, or "" when it is somewhere else: then it is not
+// proven to be the one of this folder.
+func inside(folder, git string) string {
+	git, err := filepath.EvalSymlinks(git)
+	if err != nil || !strings.HasPrefix(git, folder+"/") {
+		return ""
+	}
+	return git
+}
+
+// isSubmodule reports whether the config of this part of a repository leads back to the folder.
+func isSubmodule(part, folder string) bool {
+	for _, name := range []string{"config", "config.worktree"} { // The second one with a sparse checkout.
+		config, _ := readUpTo(filepath.Join(part, name), maxConfig)
+		if worktree := valueIn(config, coreHeader, "worktree"); worktree != "" {
+			return sameFolder(within(part, worktree), folder)
+		}
+	}
+	return false
+}
+
+// worktreeIn returns the folder of the worktree that this part of a repository is about, or "". Git writes
+// it there when it makes, moves or repairs the worktree, but not when somebody moves the folder without Git.
+func worktreeIn(part string) string {
+	text, err := readShort(filepath.Join(part, "gitdir"))
+	if err != nil || text == "" {
+		return ""
+	}
+	return filepath.Dir(within(part, text))
+}
+
+// readShort reads a file that Git writes with one path.
+func readShort(name string) (string, error) { return readUpTo(name, 8<<10) }
+
+// readUpTo reads the start of a file. What has the name can be anything, also a pipe that never ends.
+func readUpTo(name string, size int64) (string, error) {
 	info, err := os.Stat(name)
 	if err != nil {
 		return "", err
@@ -322,7 +399,7 @@ func readShort(name string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	text, err := io.ReadAll(io.LimitReader(f, 8<<10))
+	text, err := io.ReadAll(io.LimitReader(f, size))
 	return strings.TrimSpace(string(text)), err
 }
 

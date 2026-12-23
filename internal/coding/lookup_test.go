@@ -21,7 +21,7 @@ func TestProjectAt(t *testing.T) {
 	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	writeTree(t, root, map[string]string{
-		"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop/web/": "", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix", "new/": "",
+		"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop/.git/worktrees/fix/gitdir": "../../../../shop-fix/.git", "shop/web/": "", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix", "new/": "",
 	})
 	storeIn(t, db, "web", root+"/shop/web", start)
 	require.NoError(t, os.Symlink(root+"/shop", root+"/link"))
@@ -203,7 +203,7 @@ func TestHistory_Refused(t *testing.T) {
 func TestProjectAt_AnotherRepository(t *testing.T) {
 	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
-	writeTree(t, root, map[string]string{"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix"})
+	writeTree(t, root, map[string]string{"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop/.git/worktrees/fix/gitdir": "../../../../shop-fix/.git", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix"})
 	storeIn(t, db, "fix", root+"/shop-fix", start)
 	require.NoError(t, os.RemoveAll(root+"/shop-fix"))
 	db.folders = &folders{}
