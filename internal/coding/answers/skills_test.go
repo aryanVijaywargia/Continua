@@ -213,6 +213,19 @@ func TestSkills_TwoProjects(t *testing.T) {
 	assert.Equal(t, SkillCommandFails, byName["release"].Facts[0].Kind)
 	assert.NotEqual(t, SkillCommandFails, byName["release"].Facts[1].Kind, "it did not run in the other project")
 
+	// A hook of one project loads a skill that the other one has too.
+	s.write(t, "quay/.claude/skills/lost-too/SKILL.md", "---\ndescription: x\n---\n")
+	s.write(t, "harbor/.claude/settings.json", `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "cat .claude/skills/lost-too/SKILL.md"}]}]}}`)
+	list, err = Skills(ctx, db, scope, &coding.Filter{}, time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, SkillFine, skillsNamed(list)["lost-too"].Group)
+	assert.Contains(t, skillsNamed(list)["lost-too"].Facts[0].Says, "but a hook, a subagent or your instructions can load it")
+	cleaning, err := CleanUp(ctx, db, scope)
+	require.NoError(t, err)
+	at := slices.IndexFunc(cleaning.Items, func(item SetupItem) bool { return item.Name == "lost-too" })
+	require.GreaterOrEqual(t, at, 0, "the clean-up can still suggest the one of the other project")
+	assert.Equal(t, "quay", cleaning.Items[at].Project.ID)
+
 	// With the target back, the old failures say nothing.
 	s.write(t, "harbor/Makefile", "notes:\n\techo\n")
 	list, err = Skills(ctx, db, scope, &coding.Filter{Projects: []string{"quay"}}, time.Now())
