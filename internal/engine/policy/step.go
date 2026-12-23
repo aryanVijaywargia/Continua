@@ -1,9 +1,12 @@
 package policy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sync"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 )
@@ -19,10 +22,42 @@ func Version(ctx context.Context, reads versionReader, version int64) (*Document
 	if err != nil {
 		return nil, err
 	}
-	doc, err := Load(stored.Doc)
+	doc, err := recent.load(stored.Doc)
 	if err != nil {
 		return nil, fmt.Errorf("policy version %d: %w", version, err)
 	}
+	return doc, nil
+}
+
+// recent has the documents that the calls used last. Each call needs the one of its run inside of the
+// write transaction that all calls share, and to parse a long one takes tens of milliseconds.
+var recent documents
+
+// documents keeps a few documents by their text. Nothing changes a Document after Load, so the calls
+// can share it.
+type documents struct {
+	mu sync.Mutex
+	// kept has the document of the last call first.
+	kept []*Document
+}
+
+const keptDocuments = 8
+
+func (k *documents) load(raw json.RawMessage) (*Document, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	at := slices.IndexFunc(k.kept, func(d *Document) bool { return bytes.Equal(d.raw, raw) })
+	if at < 0 {
+		doc, err := Load(raw)
+		if err != nil {
+			return nil, err
+		}
+		k.kept = slices.Insert(k.kept, 0, doc)
+		k.kept = k.kept[:min(len(k.kept), keptDocuments)]
+		return doc, nil
+	}
+	doc := k.kept[at]
+	k.kept = slices.Insert(slices.Delete(k.kept, at, at+1), 0, doc)
 	return doc, nil
 }
 
