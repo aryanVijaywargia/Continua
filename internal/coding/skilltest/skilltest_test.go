@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -642,4 +643,30 @@ func TestSettings_Pages(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(data, &settings))
 	assert.Equal(t, []string{"docs.example.com", "*.example.org"}, settings.Sandbox.Network.DeniedDomains)
+}
+
+// TestIgnored has each place in which Git finds rules, for a project in a folder of a worktree.
+func TestIgnored(t *testing.T) {
+	main := filepath.Join(realDir(t), "main")
+	put(t, main, ".gitignore", "/apps/web/dist\n*.top\n")
+	put(t, main, "apps/.gitignore", "*.middle\n")
+	put(t, main, "apps/web/.gitignore", "*.own\n!keep.top\n")
+	put(t, main, "apps/web/deep/.gitignore", "*.deep\n")
+	require.NoError(t, commit(t.Context(), main))
+	put(t, main, ".git/info/exclude", "*.here\n!keep.general\n")
+	general := filepath.Join(realDir(t), "general")
+	require.NoError(t, os.WriteFile(general, []byte("*.general\n"), 0o600))
+	gitIn(t, main, "config", "core.excludesFile", general)
+	tree := filepath.Join(realDir(t), "tree")
+	gitIn(t, main, "worktree", "add", "-q", tree)
+
+	project, rules := filepath.Join(tree, "apps", "web"), filepath.Join(realDir(t), "rules")
+	require.NoError(t, SaveRules(t.Context(), project, project, rules))
+	require.NoError(t, os.RemoveAll(tree), "the rules need nothing of the project")
+	require.NoError(t, os.Remove(general))
+	ignored := []string{"dist/app.js", "a.top", "a.middle", "a.own", "deep/a.deep", "a.here", "a.general", "deep/:(top) é*.own"}
+	others := []string{"src/dist/a.js", "keep.top", "a.deep", "keep.general", "../b.md", ":(top)a.md", "a\nb.md", "dist.md"}
+	is, err := Ignored(t.Context(), rules, append(slices.Clone(ignored), others...))
+	require.NoError(t, err)
+	assert.ElementsMatch(t, ignored, slices.Collect(maps.Keys(is)))
 }

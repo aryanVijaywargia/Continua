@@ -2,7 +2,9 @@ package skillsuite
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,15 +63,19 @@ func HoldAll(data string) (all *AllTests, err error) {
 		tests[filepath.Dir(name)] = true
 	}
 	for _, test := range sorted(tests) {
+		hasResults := slices.ContainsFunc(results, func(folder string) bool { return filepath.Dir(folder) == test })
 		for _, name := range []string{lockName, checkLockName} {
 			release, err := skilltest.Hold(filepath.Join(test, name))
+			if errors.Is(err, fs.ErrPermission) && !hasResults { // Nothing can run in it, and nothing is to delete.
+				continue
+			}
 			if err != nil {
 				all.Release()
 				return nil, fmt.Errorf("the skill test %s: %w", filepath.Base(test), err)
 			}
 			all.release = append(all.release, release)
 		}
-		if homeErr != nil { // Without a home folder no test ran, so there are no copies.
+		if homeErr != nil { // Nobody knows where copies of a killed test could be.
 			continue
 		}
 		runs := RunsIn(home, test)

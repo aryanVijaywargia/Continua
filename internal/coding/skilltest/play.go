@@ -12,6 +12,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -239,6 +240,8 @@ func isOpenLock(r *Result) error {
 func (g *game) round(ctx context.Context, number int, specs []Spec) error {
 	order := rand.New(rand.NewPCG(g.plan.Seed, uint64(number))) //nolint:gosec // G404: an order, not a secret.
 	order.Shuffle(len(specs), func(i, j int) { specs[i], specs[j] = specs[j], specs[i] })
+	// The others first, so that one that never comes to its end does not keep them from it, and shows as the reason.
+	slices.SortStableFunc(specs, func(a, b Spec) int { return cmp.Compare(g.cut(a), g.cut(b)) })
 
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
@@ -288,6 +291,9 @@ func (g *game) run(ctx context.Context, spec Spec) error {
 	if g.isDone(spec) {
 		return nil
 	}
+	if g.isHopeless(spec) {
+		return fmt.Errorf("%w: Claude Code stopped in the middle of task %s each time, and other runs worked", ErrOver, spec.Task)
+	}
 	failed := 0
 	for spec.Try = g.tries(spec) + 1; spec.Try <= mostTries; {
 		if err := ctx.Err(); err != nil {
@@ -333,7 +339,7 @@ func (g *game) broke(spec Spec) error {
 	defer g.lock.Unlock()
 	why := ""
 	for i := range g.results {
-		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken != Failed && r.Broken != NoResult {
+		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && !r.Broken.IsPause() {
 			why = strings.TrimSpace(string(r.Broken) + " " + r.Why)
 		}
 	}
@@ -364,12 +370,37 @@ func (g *game) add(r *Result) error {
 	return nil
 }
 
+// cut counts how often Claude Code stopped in the middle of a run.
+func (g *game) cut(spec Spec) (n int) {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	for i := range g.results {
+		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken == NoResult {
+			n++
+		}
+	}
+	return n
+}
+
+// isHopeless is true for a run that never came to its end in at least three starts, while others did after its first try.
+func (g *game) isHopeless(spec Spec) bool {
+	if g.cut(spec) < 3*mostFailed {
+		return false
+	}
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	first := slices.IndexFunc(g.results, func(r Result) bool { //nolint:gocritic // hugeParam: it is rare.
+		return r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken == NoResult
+	})
+	return slices.ContainsFunc(g.results[first:], func(r Result) bool { return r.Broken == "" }) //nolint:gocritic // As above.
+}
+
 // tries are those of a run that count. One that Claude Code could not do does not, so a test can always go on after it.
 func (g *game) tries(spec Spec) (n int) {
 	g.lock.Lock()
 	defer g.lock.Unlock()
 	for i := range g.results {
-		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken != Failed && r.Broken != NoResult {
+		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && !r.Broken.IsPause() {
 			n++
 		}
 	}
@@ -395,7 +426,7 @@ func (g *game) test(number int) *verdict.Test {
 		task.Without, task.With = make([]verdict.Run, number), make([]verdict.Run, number)
 		for j := range g.results {
 			r := &g.results[j]
-			if r.Task != name || r.Number > number || r.Broken == Failed {
+			if r.Task != name || r.Number > number || r.Broken.IsPause() {
 				continue
 			}
 			side, lost := task.Without, &test.LostWithout

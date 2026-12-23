@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/coding/skilltest"
 	"github.com/continua-ai/continua/internal/coding/verdict"
 )
 
@@ -105,6 +106,7 @@ func TestGuide(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(example), s))
 	s.Project = t.TempDir()
 	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", s.Project).Run())
+	saveRules(t, s.Project)
 	assert.NoError(t, s.Prove(t.Context(), s.Project))
 }
 
@@ -185,7 +187,8 @@ func TestOutcomeOf(t *testing.T) {
 		pipe = append(pipe, "pipe")
 	}
 
-	o, err := outcomeOf(t.Context(), project, project, run, before, []Check{{File: "dist/out.txt", Has: "made"}, {File: "named", Lacks: "x"}})
+	saveRules(t, project)
+	o, err := outcomeOf(t.Context(), project, run, before, []Check{{File: "dist/out.txt", Has: "made"}, {File: "named", Lacks: "x"}})
 	require.NoError(t, err)
 	want := map[string]string{"changed.txt": "two", "deep/new.txt": "new", "dist/out.txt": "made", "closed/a.txt": "x",
 		"way": "", "linked/a.md": "x", ":(top) [a]*.md": "x"}
@@ -212,6 +215,7 @@ func TestProve(t *testing.T) {
 	project := t.TempDir()
 	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
 	write(t, project, ".git/info/exclude", "*.log\n")
+	saveRules(t, project)
 	require.NoError(t, notes(project).Prove(t.Context(), project))
 	for want, change := range map[string]func(*Task){
 		"all checks hold before anybody": func(task *Task) { task.Checks = []Check{{Only: []string{"notes/"}}} },
@@ -237,6 +241,12 @@ func TestProve(t *testing.T) {
 	require.NoError(t, s.Prove(t.Context(), project))
 	task.Checks = append(task.Checks, Check{File: "build.log", Lacks: "y"})
 	require.ErrorContains(t, s.Prove(t.Context(), project), "build.log was changed too")
+}
+
+func saveRules(t *testing.T, project string) {
+	t.Helper()
+	require.NoError(t, skilltest.SaveRules(t.Context(), project, project, rulesOf(project)))
+	t.Cleanup(func() { _ = os.RemoveAll(rulesOf(project)) })
 }
 
 func write(t *testing.T, folder, name, text string) {

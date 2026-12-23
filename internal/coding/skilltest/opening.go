@@ -58,7 +58,7 @@ func (g *game) requests(kinds map[string]verdict.RequestKind, number int) (reque
 		request := verdict.Request{Kind: kinds[task]}
 		for i := range g.results {
 			switch r := &g.results[i]; {
-			case r.Task != task || r.Number > number || r.Broken == Failed:
+			case r.Task != task || r.Number > number || r.Broken.IsPause():
 			case r.Broken != "":
 				lost++
 			default:

@@ -424,12 +424,15 @@ func TestPlay_IgnoredAbove(t *testing.T) {
 		}
 	})
 	repository := test.Suite.Project
-	write(t, repository, ".gitignore", "dist/\n")
+	write(t, repository, ".gitignore", "/apps/web/dist\n")
 	test.Suite.Project = filepath.Join(repository, "apps", "web")
 	write(t, test.Suite.Project, "README.md", "The web app.\n")
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(test.Suite.Project, "dist"))) // The copies do not have it.
 	require.NoError(t, exec.CommandContext(t.Context(), "git", "-C", repository, "add", "-A").Run())
+	test.AtOnce = 1
 	test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
 		write(t, job.Lock.Run, "dist/app.js", "made")
+		write(t, repository, ".gitignore", "") // The person works on.
 		return writer(ctx, job)
 	}
 	_, err := test.Prepare(t.Context(), false)

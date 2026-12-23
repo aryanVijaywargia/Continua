@@ -150,7 +150,7 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 	switch {
 	case errors.Is(err, skilltest.ErrOver):
 		why := strings.TrimPrefix(err.Error(), skilltest.ErrOver.Error()+": ")
-		return nil, errors.Join(err, os.WriteFile(filepath.Join(t.Folder, overName), []byte(why), 0o600), takeAway(t.project))
+		return nil, errors.Join(err, os.WriteFile(filepath.Join(t.Folder, overName), []byte(why), 0o600), t.forgetProject())
 	case err != nil:
 		return nil, err
 	}
@@ -161,7 +161,7 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 	if err := t.write(r); err != nil {
 		return nil, err
 	}
-	if err := errors.Join(takeAway(t.project), takeAway(t.Runs)); err != nil {
+	if err := errors.Join(t.forgetProject(), takeAway(t.Runs)); err != nil {
 		t.Say(fmt.Sprintf("Copies of the project are left: %v", err))
 	}
 	return r, nil
@@ -371,7 +371,7 @@ func (t *Test) one(ctx context.Context, round string, spec skilltest.Spec, job *
 	stays := &kept{Spec: spec, Answer: a.Answer}
 	passed := false
 	if task != nil {
-		o, err := outcomeOf(ctx, t.Suite.Project, t.project, run, before, task.Checks)
+		o, err := outcomeOf(ctx, t.project, run, before, task.Checks)
 		if err != nil {
 			return nil, err
 		}

@@ -295,25 +295,120 @@ func State(ctx context.Context, project string) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
-// Ignored says which of these names the ignore rules of a project leave out. It asks Git in the project, never in the
-// copy of a run. A name that Git refuses is not ignored, such as one below a folder that is a link in the project.
-func Ignored(ctx context.Context, project string, names []string) (map[string]bool, error) {
+// placeName is the file in the .git folder of saved rules that says where the project is in its repository.
+const placeName = "place-of-project"
+
+// SaveRules writes the ignore rules that hold in a project into a new repository without any other file. So they stay
+// the same while the person works on. Rules can be in the project, in the folders above it, and in files that Git has
+// only on this computer. copied is a copy of the project.
+func SaveRules(ctx context.Context, project, copied, to string) error {
+	ask := func(args ...string) (string, error) {
+		out, err := git(ctx, project, args...)
+		return strings.TrimSuffix(string(out), "\n"), err
+	}
+	top, topErr := ask("rev-parse", "--show-toplevel")
+	prefix, prefixErr := ask("rev-parse", "--show-prefix")
+	exclude, excludeErr := ask("rev-parse", "--git-path", "info/exclude")
+	if err := errors.Join(topErr, prefixErr, excludeErr); err != nil {
+		return fmt.Errorf("find the ignore rules: %w", err)
+	}
+	if !filepath.IsAbs(exclude) {
+		exclude = filepath.Join(project, exclude)
+	}
+	general, err := ask("config", "--type=path", "--get", "core.excludesFile")
+	if err != nil || general == "" { // It is not set.
+		general = filepath.Join(os.Getenv("HOME"), ".config", "git", "ignore")
+	} else if !filepath.IsAbs(general) {
+		general = filepath.Join(top, general)
+	}
+	if err := os.MkdirAll(filepath.Join(to, filepath.FromSlash(prefix)), 0o700); err != nil {
+		return fmt.Errorf("save the ignore rules: %w", err)
+	}
+	if _, err := git(ctx, to, "init", "-q", "--template="); err != nil {
+		return err
+	}
+	if _, err := git(ctx, to, "config", "core.excludesFile", os.DevNull); err != nil {
+		return err
+	}
+	// The later rule wins, and the ones of this repository win over those for all.
+	var here []byte
+	for _, name := range []string{general, exclude} {
+		text, err := os.ReadFile(name) //nolint:gosec // G304: Git reads the same files.
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("read the ignore rules: %w", err)
+		}
+		here = append(append(here, text...), '\n')
+	}
+	info := filepath.Join(to, ".git", "info")
+	err = errors.Join(os.MkdirAll(info, 0o700), os.WriteFile(filepath.Join(info, "exclude"), here, 0o600),
+		os.WriteFile(filepath.Join(to, ".git", placeName), []byte(prefix), 0o600))
+	if err != nil {
+		return fmt.Errorf("save the ignore rules: %w", err)
+	}
+	const name = ".gitignore"
+	above := ""
+	for part := range strings.SplitSeq(strings.TrimSuffix(prefix, "/"), "/") {
+		if part == "" { // The project is the whole repository.
+			break
+		}
+		if err := copyRules(filepath.Join(top, above, name), filepath.Join(to, above, name)); err != nil {
+			return err
+		}
+		above = filepath.Join(above, part)
+	}
+	return filepath.WalkDir(copied, func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case entry.IsDir() && entry.Name() == ".git":
+			return fs.SkipDir
+		case entry.IsDir() || entry.Name() != name:
+			return nil
+		}
+		rel, err := filepath.Rel(copied, path)
+		if err != nil {
+			return err
+		}
+		return copyRules(path, filepath.Join(to, filepath.FromSlash(prefix), rel))
+	})
+}
+
+// copyRules copies one file with rules. Git reads none that is a link.
+func copyRules(from, to string) error {
+	info, err := os.Lstat(from)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the ignore rules: %w", err)
+	}
+	text, err := os.ReadFile(from) //nolint:gosec // G304: as above.
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(to), 0o700)
+	}
+	if err == nil {
+		err = os.WriteFile(to, text, 0o600)
+	}
+	if err != nil {
+		return fmt.Errorf("save the ignore rules: %w", err)
+	}
+	return nil
+}
+
+// Ignored says which of these names in a project its rules leave out. rules is what SaveRules made. It never asks Git in
+// the copy of a run.
+func Ignored(ctx context.Context, rules string, names []string) (map[string]bool, error) {
 	ignored := map[string]bool{}
 	if len(names) == 0 {
 		return ignored, nil
 	}
-	root, err := os.OpenRoot(project)
+	prefix, err := os.ReadFile(filepath.Join(rules, ".git", placeName)) //nolint:gosec // G304: made above.
 	if err != nil {
-		return nil, fmt.Errorf("open the project: %w", err)
+		return nil, fmt.Errorf("read the ignore rules: %w", err)
 	}
-	defer func() { _ = root.Close() }()
-	names = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return isBelowLink(root, name) })
-	cmd := gitCommand(ctx, project, "check-ignore", "--no-index", "-z", "--stdin")
-	var list strings.Builder
-	for _, name := range names { // A colon at the start of a name would have a meaning for Git.
-		list.WriteString("./" + name + "\x00")
-	}
-	cmd.Stdin = strings.NewReader(list.String())
+	place := "./" + string(prefix) // A colon at the start of a name would have a meaning for Git.
+	cmd := gitCommand(ctx, rules, "check-ignore", "--no-index", "-z", "--stdin")
+	cmd.Stdin = strings.NewReader(place + strings.Join(names, "\x00"+place) + "\x00")
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 { // None of them.
@@ -324,26 +419,10 @@ func Ignored(ctx context.Context, project string, names []string) (map[string]bo
 	}
 	for name := range strings.SplitSeq(string(out), "\x00") {
 		if name != "" {
-			ignored[strings.TrimPrefix(name, "./")] = true
+			ignored[strings.TrimPrefix(name, place)] = true
 		}
 	}
 	return ignored, nil
-}
-
-func isBelowLink(root *os.Root, name string) bool {
-	for i, r := range name {
-		if r != '/' {
-			continue
-		}
-		info, err := root.Lstat(filepath.FromSlash(name[:i]))
-		if err != nil {
-			return false // Nothing is there, so nothing below it either.
-		}
-		if !info.IsDir() {
-			return true
-		}
-	}
-	return false
 }
 
 // git runs Git in a folder. It has no variables of the person, such as a GIT_DIR of a hook that started this.

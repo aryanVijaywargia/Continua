@@ -200,6 +200,9 @@ type reading struct {
 	hasStart, hasResult bool
 }
 
+// IsPause is for a run that says nothing about the skill or the test: Claude Code could not do it.
+func (b Broken) IsPause() bool { return b == Failed || b == NoResult }
+
 // inOrder are the reasons, the one that explains the others first.
 var inOrder = []Broken{NotLocked, Failed, Stopped, NoResult, Refused, OtherModel, Leaked, NotListed}
 

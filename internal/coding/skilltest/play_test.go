@@ -2,6 +2,7 @@ package skilltest
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -150,6 +151,41 @@ func TestPlay(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.Contains(t, got.Reasons, verdict.Broken)
+	})
+	t.Run("a Claude Code that stops in the middle for a while", func(t *testing.T) {
+		p, n := plan(), 0
+		p.AtOnce = 1
+		outage := func(ctx context.Context, spec Spec) (*Result, error) {
+			if n++; n > 5 {
+				return &Result{Broken: NoResult}, nil
+			}
+			return helper(ctx, spec)
+		}
+		for range 3 {
+			_, err := p.Play(t.Context(), outage)
+			require.ErrorIs(t, err, ErrPaused)
+		}
+		got, err := p.Play(t.Context(), helper)
+		require.NoError(t, err)
+		assert.Equal(t, verdict.Helps, got.Word, "it says nothing about the skill")
+	})
+	t.Run("a task that it never brings to its end", func(t *testing.T) {
+		p := plan()
+		p.AtOnce = 1
+		starts := 0
+		for ; starts < 9; starts++ {
+			_, err := p.Play(t.Context(), func(ctx context.Context, spec Spec) (*Result, error) {
+				if spec.Task == "b" && spec.With {
+					return &Result{Broken: NoResult}, nil
+				}
+				return helper(ctx, spec)
+			})
+			if errors.Is(err, ErrOver) {
+				break
+			}
+			require.ErrorIs(t, err, ErrPaused)
+		}
+		assert.LessOrEqual(t, starts, 4)
 	})
 	t.Run("an open lock stops all", func(t *testing.T) {
 		p := plan()

@@ -102,16 +102,17 @@ func sorted(names map[string]bool) []string {
 }
 
 // Prove looks if the checks of each task tell a good answer from a bad one. It runs nothing of the project and asks no
-// model. project is the folder that the copies are made from.
+// model. project is the folder that the copies are made from,
+// with its ignore rules beside it.
 func (s *Suite) Prove(ctx context.Context, project string) error {
 	wrong := []string{}
 	for i := range s.Tasks {
 		t := &s.Tasks[i]
-		right, err := t.counting(ctx, s.Project, project, t.Right)
+		right, err := t.counting(ctx, project, t.Right)
 		if err != nil {
 			return err
 		}
-		almost, err := t.counting(ctx, s.Project, project, t.Wrong)
+		almost, err := t.counting(ctx, project, t.Wrong)
 		if err != nil {
 			return err
 		}
@@ -132,14 +133,14 @@ func (s *Suite) Prove(ctx context.Context, project string) error {
 }
 
 // counting are the files of an answer that count as changes, as after a run.
-func (t *Task) counting(ctx context.Context, own, project string, files map[string]*string) (map[string]*string, error) {
+func (t *Task) counting(ctx context.Context, project string, files map[string]*string) (map[string]*string, error) {
 	made := make([]string, 0, len(files))
 	for name := range files {
 		if _, err := os.Lstat(filepath.Join(project, filepath.FromSlash(name))); errors.Is(err, fs.ErrNotExist) {
 			made = append(made, name)
 		}
 	}
-	out, err := leftOut(ctx, own, made, t.Checks)
+	out, err := leftOut(ctx, project, made, t.Checks)
 	if err != nil {
 		return nil, err
 	}

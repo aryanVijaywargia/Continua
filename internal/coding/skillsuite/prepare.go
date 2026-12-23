@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"time"
 
 	"github.com/continua-ai/continua/internal/coding/skilltest"
 )
@@ -215,7 +216,7 @@ func (t *Test) choose(isAgain bool) (*Report, error) {
 	place(last)
 	report, why, err := t.end()
 	if report != nil || why != "" { // No run starts from its copy of the project, which a kill can have left.
-		if err := takeAway(t.project); err != nil {
+		if err := t.forgetProject(); err != nil {
 			return nil, err
 		}
 	}
@@ -269,7 +270,7 @@ func (t *Test) done() (n int, err error) {
 		_, results, _ := bytes.Cut(data, []byte("\n")) // The first line says which test it is.
 		for line := range bytes.Lines(results) {
 			var r skilltest.Result
-			if json.Unmarshal(line, &r) == nil && r.Broken != skilltest.Failed {
+			if json.Unmarshal(line, &r) == nil && !r.Broken.IsPause() {
 				n++
 			}
 		}
@@ -289,7 +290,7 @@ func globIn(folder, pattern string) ([]string, error) {
 // copyProject copies under another name first, so that a stop in the middle leaves no half copy.
 func (t *Test) copyProject(ctx context.Context, to string) error {
 	half := to + ".half"
-	if err := errors.Join(takeAway(half), takeAway(to)); err != nil {
+	if err := errors.Join(takeAway(half), takeAway(to), takeAway(rulesOf(to))); err != nil {
 		return err
 	}
 	copied, err := skilltest.Copy(ctx, t.Suite.Project, half, "")
@@ -304,7 +305,18 @@ func (t *Test) copyProject(ctx context.Context, to string) error {
 	if len(copied.LeftOut) > 0 {
 		t.Say(fmt.Sprintf("Not in the copies, because they can hold a secret or lead out of the project: %s", list(copied.LeftOut)))
 	}
+	if err := skilltest.SaveRules(ctx, t.Suite.Project, half, rulesOf(to)); err != nil {
+		return err
+	}
 	return os.Rename(half, to)
+}
+
+// rulesOf is the place of the ignore rules beside a copy of a project.
+func rulesOf(copied string) string { return copied + ".rules" }
+
+// forgetProject takes away the copy that the runs start from.
+func (t *Test) forgetProject() error {
+	return errors.Join(takeAway(t.project), takeAway(rulesOf(t.project)))
 }
 
 func list(names []string) string {
@@ -333,6 +345,15 @@ func (t *Test) isSameSkill() error {
 	if !t.Skill.IsPersonal {
 		return nil
 	}
+	err := t.readAgain()
+	if err != nil { // An editor can take a file away for a moment while it writes it.
+		time.Sleep(time.Second)
+		err = t.readAgain()
+	}
+	return err
+}
+
+func (t *Test) readAgain() error {
 	folder, err := filepath.EvalSymlinks(filepath.Join(t.Person.Config, "skills", t.Skill.Name))
 	if err != nil {
 		return fmt.Errorf("read the skill: %w", err)

@@ -275,9 +275,8 @@ var leftovers = regexp.MustCompile(`(^|/)(__pycache__|\.pytest_cache|\.mypy_cach
 	`|(^|/)(\.[^/]*\.sw[a-z]|\.#[^/]*|#[^/]*#|[^/]*~|4913)$`)
 
 // outcomeOf compares a copy after its run with the project that it came from. before has the files that the copy had.
-// New files that the project ignores do not count, but for those that a check names. own is the project itself, because
-// its rules can also be in a folder above it or in the settings of its repository.
-func outcomeOf(ctx context.Context, own, project, folder string, before map[string]bool, checks []Check) (*outcome, error) {
+// New files that the project ignores do not count, but for those that a check names.
+func outcomeOf(ctx context.Context, project, folder string, before map[string]bool, checks []Check) (*outcome, error) {
 	loosen(folder)
 	after, err := filesOf(folder)
 	if err != nil {
@@ -303,7 +302,7 @@ func outcomeOf(ctx context.Context, own, project, folder string, before map[stri
 			made = append(made, name)
 		}
 	}
-	out, err := leftOut(ctx, own, made, checks)
+	out, err := leftOut(ctx, project, made, checks)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +331,7 @@ func outcomeOf(ctx context.Context, own, project, folder string, before map[stri
 // leftOut are those of the new files that do not count as changes: the project ignores them or a program left them
 // behind, and no check names them.
 func leftOut(ctx context.Context, project string, made []string, checks []Check) (map[string]bool, error) {
-	out, err := skilltest.Ignored(ctx, project, made)
+	out, err := skilltest.Ignored(ctx, rulesOf(project), made)
 	if err != nil {
 		return nil, err
 	}
