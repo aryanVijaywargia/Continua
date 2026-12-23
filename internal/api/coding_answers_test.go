@@ -18,6 +18,7 @@ func TestCodingAnswers(t *testing.T) {
 	for _, id := range []string{"s1", "s2", "s3"} {
 		storeCodingSession(t, section, id)
 	}
+	searchCoding(t, section)
 	at := time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -7)
 	overview := getCoding[CodingOverview](t, router, "/api/coding/overview")
 	require.NotNil(t, overview.Done.Total.EstimatedCost)

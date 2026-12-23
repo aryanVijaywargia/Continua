@@ -102,6 +102,19 @@ func (q *Queries) GetSourceID(ctx context.Context, arg GetSourceIDParams) (GetSo
 	return i, err
 }
 
+const hasHiddenPrompt = `-- name: HasHiddenPrompt :one
+SELECT EXISTS (
+    SELECT 1 FROM sources CROSS JOIN texts ON texts.source = sources.id AND texts.role = 'prompt'
+    WHERE texts.text IS NULL AND texts.at >= ?1)
+`
+
+func (q *Queries) HasHiddenPrompt(ctx context.Context, since int64) (int64, error) {
+	row := q.queryRow(ctx, q.hasHiddenPromptStmt, hasHiddenPrompt, since)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listActiveSessions = `-- name: ListActiveSessions :many
 SELECT DISTINCT sources.session FROM sources
 WHERE EXISTS (
@@ -522,6 +535,39 @@ func (q *Queries) ListNotableSteps(ctx context.Context, sessions []int64) ([]Lis
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReadServers = `-- name: ListReadServers :many
+SELECT DISTINCT
+    CAST(coalesce(iif(json_valid(texts.text), json_extract(texts.text, '$.server'), ''), '') AS TEXT) AS server
+FROM steps
+LEFT JOIN texts ON texts.source = steps.source AND texts.role = 'input' AND texts.n = steps.seq
+WHERE steps.name = 'ReadMcpResourceTool'
+`
+
+// The servers of which a session read a resource. The name of that tool does not have the server, only
+// its input. It is empty when the input is gone.
+func (q *Queries) ListReadServers(ctx context.Context) ([]string, error) {
+	rows, err := q.query(ctx, q.listReadServersStmt, listReadServers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var server string
+		if err := rows.Scan(&server); err != nil {
+			return nil, err
+		}
+		items = append(items, server)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -985,6 +1031,37 @@ func (q *Queries) ListSubagentStarts(ctx context.Context, session int64) ([]List
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTypedCommands = `-- name: ListTypedCommands :many
+SELECT DISTINCT CAST(substr(texts.text, 2, instr(texts.text || ' ', ' ') - 2) AS TEXT) AS command
+FROM sources CROSS JOIN texts ON texts.source = sources.id AND texts.role = 'prompt'
+WHERE texts.text LIKE '/%'
+`
+
+// The first word of each prompt that starts like a command. The history says only there that the user
+// typed one that is no skill. CROSS JOIN keeps the order, so that only the prompts are read.
+func (q *Queries) ListTypedCommands(ctx context.Context) ([]string, error) {
+	rows, err := q.query(ctx, q.listTypedCommandsStmt, listTypedCommands)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var command string
+		if err := rows.Scan(&command); err != nil {
+			return nil, err
+		}
+		items = append(items, command)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

@@ -98,7 +98,7 @@ func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...
 		}
 	}
 	for i := range habits {
-		if !habits[i].Decided() {
+		if !habits[i].Decided() && (habits[i].Kind != coding.HabitUnused || canGo(&habits[i])) {
 			claims = append(claims, ofHabit(&habits[i]))
 		}
 	}

@@ -116,7 +116,9 @@ func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *codin
 		s := &seen[i]
 		of := files[skillOf{s.Agent, s.Name}]
 		known[skillOf{s.Agent, s.Name}] = true
-		isOff := len(of) > 0 && !slices.ContainsFunc(of, func(item *agentsetup.Item) bool { return !item.IsOff })
+		plugin := setup.setup.PluginOf(agentlog.Skill, s.Name)
+		isOff := s.Agent == agentlog.ClaudeCode && plugin != nil && plugin.IsOff ||
+			len(of) > 0 && !slices.ContainsFunc(of, func(item *agentsetup.Item) bool { return !item.IsOff })
 		switch {
 		case isOff:
 			a.Off = append(a.Off, s.Name)
@@ -297,22 +299,47 @@ func (a *adviser) isPicked(agent agentlog.Agent) bool {
 func (a *adviser) settle(cleaning *Cleaning) {
 	for i := range cleaning.Items {
 		item := &cleaning.Items[i]
-		advice := a.byName[item.Name]
-		if item.Kind != string(agentlog.Skill) || item.Reason != SetupUnused || advice == nil || !a.isPicked(item.Agent) {
+		if item.Reason != SetupUnused {
 			continue
 		}
-		has := func(f SkillFact) bool { return f.Agent == item.Agent && f.Kind == SkillUnused }
-		if slices.ContainsFunc(advice.Facts, has) {
-			continue // The same skill can go from several projects.
+		do := cmp.Or(item.ByHand, "Switch it off and see if you miss it. One click brings it back. Agents can also overlook a skill that would help, so keep it when you know what it is for.")
+		if item.Kind == KindPlugin {
+			do = cmp.Or(item.ByHand, "Switch the whole plugin off and see if you miss it. One click brings it back.")
 		}
-		advice.CleanUp = advice.CleanUp || item.Change != ""
-		advice.replace(&SkillFact{Kind: SkillUnused, Agent: item.Agent, Says: item.Says, Do: cmp.Or(item.ByHand, "Switch it off and see if you miss it. One click brings it back. Agents can also overlook a skill that would help, so keep it when you know what it is for.")})
+		for _, advice := range a.about(item) {
+			has := func(f SkillFact) bool { return f.Agent == item.Agent && f.Kind == SkillUnused }
+			if slices.ContainsFunc(advice.Facts, has) {
+				continue // The same skill can go from several projects.
+			}
+			advice.CleanUp = advice.CleanUp || item.Change != ""
+			advice.replace(&SkillFact{Kind: SkillUnused, Agent: item.Agent, Says: item.Says, Do: do})
+		}
 	}
 	for i := range cleaning.Done {
-		if item := &cleaning.Done[i]; item.Kind == string(agentlog.Skill) && item.State == coding.SetupKept && a.byName[item.Name] != nil && a.isPicked(item.Agent) {
-			a.byName[item.Name].replace(&SkillFact{Kind: SkillKept, Agent: item.Agent, Says: "No session used it, and you said that you keep it."})
+		item := &cleaning.Done[i]
+		if item.State != coding.SetupKept {
+			continue
+		}
+		says := "No session used it, and you said that you keep it."
+		if item.Kind == KindPlugin {
+			says = fmt.Sprintf("No session used the plugin %s, and you said that you keep it.", command(item.Name))
+		}
+		for _, advice := range a.about(item) {
+			advice.replace(&SkillFact{Kind: SkillKept, Agent: item.Agent, Says: says})
 		}
 	}
+}
+
+// about returns the skills that a part of the clean-up is about: one, or all those of a plugin.
+func (a *adviser) about(item *SetupItem) (skills []*SkillAdvice) {
+	for name, advice := range a.byName {
+		isIt := item.Kind == string(agentlog.Skill) && name == item.Name ||
+			item.Kind == KindPlugin && agentsetup.IsOfPlugin(item.Name, agentlog.Skill, name)
+		if isIt && a.isPicked(item.Agent) && slices.ContainsFunc(advice.Facts, func(f SkillFact) bool { return f.Agent == item.Agent }) {
+			skills = append(skills, advice)
+		}
+	}
+	return skills
 }
 
 // replace puts a fact in the place of what the counts alone say about the same agent.

@@ -128,6 +128,91 @@ func TestHabits_AnUnusedSkillOfASecondProject(t *testing.T) {
 	assert.True(t, after.Decided())
 }
 
+// What the last sessions do not list any more is gone already. Those of another project say nothing.
+func TestHabits_GoneIsNotUnused(t *testing.T) {
+	for name, tt := range map[string]struct {
+		folder string
+		newer  int
+		want   int
+	}{
+		"two sessions without it":            {"/home/dev/shop", 2, 1},
+		"three sessions without it":          {"/home/dev/shop", 3, 0},
+		"three sessions of another project":  {"/home/dev/blog", 3, 1},
+		"a session that lists no skill also": {"", 5, 1},
+	} {
+		db := openTestDB(t)
+		storeAll(t, db, daily(60, 40, func(_ int, h *history) { h.lists(agentlog.Skill, "forms") })...)
+		for i := range tt.newer {
+			h := day(5-i, "x").answer(1)
+			if tt.folder != "" {
+				h.Folder = tt.folder
+				h.lists(agentlog.Skill, "tides")
+			}
+			store(t, db, mainFile(fmt.Sprint("newer", i)), &h.Batch)
+		}
+		assert.Len(t, habitsOf(t, db, HabitUnused), tt.want, name)
+	}
+}
+
+// When the last server is gone, no session lists one, but the skills are still there.
+func TestHabits_TheLastServerIsGone(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, daily(60, 40, func(i int, h *history) {
+		if h.lists(agentlog.Skill, "forms"); i < 37 {
+			h.lists(agentlog.MCPServer, "claude_ai_Calendar")
+		}
+	})...)
+	habits := habitsOf(t, db, HabitUnused)
+	require.Len(t, habits, 1)
+	assert.Equal(t, "forms", habits[0].Name)
+}
+
+// The sessions of a third project say nothing about what two others have.
+func TestHabits_UnusedInTwoProjects(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, daily(60, 45, func(i int, h *history) {
+		if i >= 40 {
+			h.Folder = "/home/dev/third"
+			h.lists(agentlog.MCPServer, "other")
+			return
+		}
+		if i%2 == 0 {
+			h.Folder = "/home/dev/blog"
+		}
+		h.lists(agentlog.MCPServer, "postgres")
+	})...)
+	habits := habitsOf(t, db, HabitUnused)
+	require.Len(t, habits, 1)
+	assert.Equal(t, "postgres", habits[0].Name)
+}
+
+// Of a plugin also the commands and the subagents count, which are no skills.
+func TestClaudeUses(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	h := day(1, "/kit:draw a poster").answer(1).call("mcp__plugin_kit_board__list", agentlog.OK)
+	h.Invoked = []agentlog.Invoked{{Skill: "kit:icons", At: h.at}}
+	store(t, db, mainFile("a"), &h.Batch)
+	store(t, db, mainFile("b"), &day(1, "x").answer(1).tool("ReadMcpResourceTool", `{"server":"plugin:kit:files","uri":"x://a"}`, "x").Batch)
+	used, isKnown, err := db.ClaudeUses(ctx, time.Time{})
+	require.NoError(t, err)
+	assert.True(t, isKnown)
+	assert.ElementsMatch(t, []string{"kit:draw", "kit:icons"}, used[agentlog.Skill])
+	assert.ElementsMatch(t, []string{"plugin_kit_board", "plugin_kit_files"}, used[agentlog.MCPServer])
+}
+
+// An agent can also only read what a server has. When the history does not say which server, it can be any.
+func TestHabits_ReadServerIsUsed(t *testing.T) {
+	for input, want := range map[string]int{`{"server":"claude.ai Calendar"}`: 1, `{"server":"other"}`: 2, `{"server":"cut`: 0} {
+		db := openTestDB(t)
+		storeAll(t, db, daily(60, 40, func(i int, h *history) {
+			if h.lists(agentlog.MCPServer, "claude_ai_Calendar", "postgres"); i == 3 {
+				h.tool("ReadMcpResourceTool", input, "x")
+			}
+		})...)
+		assert.Len(t, habitsOf(t, db, HabitUnused), want, input)
+	}
+}
+
 // An MCP server that a call can be from is no server to switch off.
 func TestHabits_NoUsedServerIsUnused(t *testing.T) {
 	const boards, mail = "codex_apps__boards", "codex_apps__mail"

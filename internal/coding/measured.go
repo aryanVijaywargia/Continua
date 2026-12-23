@@ -127,22 +127,20 @@ func (g *group) rowsOf(commands []string) (rows []*run) {
 	return rows
 }
 
-// The programs that do no work in a line: those that only say something, and those that only choose what
-// to show of the output of another one.
-var (
-	sayers  = []string{"echo", "printf"}
-	filters = []string{"awk", "cut", "egrep", "fgrep", "grep", "head", "less", "more", "nl", "rg", "sed", "sort", "tail", "tee", "tr", "uniq", "wc"}
-)
+// shows has the programs that only pass on or show what another one gives them. Those that only read
+// are known to the package shell.
+var shows = []string{"column", "fold", "less", "more", "paste", "rev", "tee"}
 
 // workIn returns the single commands of normalized lines that do the work. An agent that runs a line in
 // another form often leaves the rest out.
 func (g *group) workIn(lines []string) []string {
 	var work, all []string
 	for _, line := range lines {
+		text := shell.Parse(g.textOf(line)) // The normalized line does not say what goes to a file.
 		for _, pipe := range g.pipesOf(line) {
-			for i, command := range pipe {
+			for _, command := range pipe {
 				program, _, _ := strings.Cut(command, " ")
-				if !slices.Contains(sayers, program) && (i == 0 || !slices.Contains(filters, program)) {
+				if text.WritesWith(program) || !slices.Contains(shows, program) && !shell.Parse(command).ReadsOnly() {
 					work = append(work, command)
 				}
 				all = append(all, command)
@@ -157,16 +155,19 @@ func (g *group) workIn(lines []string) []string {
 
 // pipesOf splits a normalized line. What was cut off is in the text of a run.
 func (g *group) pipesOf(normalized string) [][]string {
-	if shell.IsCut(normalized) {
-		for _, lane := range g.lanes {
-			for _, r := range lane {
-				if r.normalized == normalized && r.text != "" {
-					return r.pipes()
-				}
+	return (&run{normalized: normalized, text: g.textOf(normalized)}).pipes()
+}
+
+// textOf returns the text of a run with this normalized line, or "".
+func (g *group) textOf(normalized string) string {
+	for _, lane := range g.lanes {
+		for _, r := range lane {
+			if r.normalized == normalized && r.text != "" {
+				return r.text
 			}
 		}
 	}
-	return (&run{normalized: normalized}).pipes()
+	return ""
 }
 
 // pipes returns the pipelines of a run with their commands.

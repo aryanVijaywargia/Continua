@@ -65,15 +65,8 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
   );
 }
 
-const OWN_SKILLS = 'Skills that are not from a plugin';
+const SKILLS = 'Skills';
 const SERVERS = 'MCP servers';
-
-/** The plugin of a skill is in its name, before the first colon. */
-function sourceOf({ extension }: Reason): string {
-  if (extension?.kind === 'mcp_server') return SERVERS;
-  const [plugin, ...rest] = (extension?.name ?? '').split(':');
-  return rest.length > 0 ? `Plugin ${plugin}` : OWN_SKILLS;
-}
 
 function UnusedExtensions({
   claim: { agent, proof },
@@ -85,11 +78,10 @@ function UnusedExtensions({
   const sources = new Map<string, string[]>();
   for (const reason of reasons) {
     if (!reason.extension) continue;
-    const source = sourceOf(reason);
+    const source = reason.extension.kind === 'mcp_server' ? SERVERS : SKILLS;
     sources.set(source, [...(sources.get(source) ?? []), reason.extension.name]);
   }
   const rows = [...sources].sort(([, a], [, b]) => b.length - a.length);
-  const hasPlugins = rows.some(([source]) => source !== SERVERS && source !== OWN_SKILLS);
   return (
     <>
       <Part title="What Continua saw">
@@ -101,7 +93,7 @@ function UnusedExtensions({
         ) : null}
       </Part>
       <Rows
-        name="the places they come from"
+        name="the skills and servers"
         rows={rows.map(([source, names]) => (
           <li
             key={source}
@@ -121,7 +113,7 @@ function UnusedExtensions({
                     serverName(name)
                   ) : (
                     <Link to={skillPath(name)} className="hover:underline">
-                      {source === OWN_SKILLS ? name : name.slice(name.indexOf(':') + 1)}
+                      {name}
                     </Link>
                   )}
                 </span>
@@ -130,12 +122,7 @@ function UnusedExtensions({
           </li>
         ))}
       />
-      <Part title="What would help">
-        Switch off what you no longer need.
-        {hasPlugins
-          ? ' A plugin goes off as a whole, so look first if you use another part of it.'
-          : ''}
-      </Part>
+      <Part title="What would help">Switch off what you no longer need.</Part>
       <Decide reasons={reasons}>
         <ToCleanUp />
       </Decide>
