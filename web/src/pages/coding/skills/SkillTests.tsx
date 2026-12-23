@@ -1,24 +1,30 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { CopyButton } from '../../../components/CopyButton';
 import type { CodingSkillAdvice, CodingSkillTest } from '../../../api/coding';
-import { Bar, Chip, NUMBER, QUIET_ACTION, Segmented, Sentence, TD, TH } from '../kit';
+import { Bar, NUMBER, QUIET_ACTION, Segmented, Sentence, TD, TH } from '../kit';
 import { dayText, modelName, plural } from '../words';
-import { ADVICE, chipOf, isSmall, partsOf, type SkillResult, type TaskPart } from './testWords';
+import {
+  ADVICE,
+  answerOf,
+  chipOf,
+  isSmall,
+  partsOf,
+  type SkillResult,
+  type TaskPart,
+} from './testWords';
 
 /** How many tasks show before the person asks for more. */
 const FIRST = 4;
-const PRICE =
+export const PRICE =
   'The runs use a part of the limit of your plan, or cost money with an API key. Continua can’t see which one you have.';
 
-/** What the tests of a skill showed, the answer first. */
-export function SkillAnswer({
+/** All that the tests of a skill showed. The page of the skill has the answer above it. */
+export function SkillResults({
   advice,
-  heading: Heading,
   results,
   tests,
 }: {
   advice?: CodingSkillAdvice;
-  heading: 'h2' | 'h3';
   results: readonly SkillResult[];
   tests: readonly CodingSkillTest[];
 }) {
@@ -28,10 +34,10 @@ export function SkillAnswer({
   const best = results.find(({ label }) => label === picked) ?? results[0];
   if (!best) return null;
   const result = (isOther && best.other) || best;
+  const shownAbove = answerOf(results)?.from;
   const other = result === best ? best.other : best;
   const { broken, finished_at, long_test, notes, opening, runs, warning } = result;
   const { skill_changed, test, test_changed, verdict } = result;
-  const chip = chipOf(result);
   const [answer, ...reasons] = verdict?.says ?? opening?.says ?? [];
   const tasks = [...(verdict?.tasks ?? [])].sort((a, b) => differenceOf(b) - differenceOf(a));
   const others = verdict ? (opening?.says ?? []) : [];
@@ -45,27 +51,27 @@ export function SkillAnswer({
           .trim()
       : undefined;
   return (
-    <section aria-label="Does it help?" className="mt-5">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-        <Heading className="m-0 text-[13px] font-semibold">Does it help?</Heading>
-        {chip ? <Chip tone={chip.tone}>{chip.text}</Chip> : null}
-        {results.length > 1 ? (
-          <span className="ml-auto">
-            <Segmented
-              label="Model of the test"
-              onChange={(label) => {
-                setPicked(label);
-                setIsOther(false);
-              }}
-              options={results.map(({ label }) => ({ value: label, label }))}
-              value={best.label}
-            />
-          </span>
-        ) : null}
-      </div>
+    <section aria-label="Results of the test">
+      {results.length > 1 ? (
+        <Segmented
+          label="Model of the test"
+          onChange={(label) => {
+            setPicked(label);
+            setIsOther(false);
+          }}
+          options={results.map(({ label }) => ({ value: label, label }))}
+          value={best.label}
+        />
+      ) : null}
+      {/* The page has the picture of the answer above. */}
+      {verdict && (advice?.group === 'fix' || result !== shownAbove) ? (
+        <div className="my-3 max-w-[560px]">
+          <ResultPicture verdict={verdict} />
+        </div>
+      ) : null}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-x-9">
         <div>
-          <p className="m-0 mt-1.5 max-w-[76ch] text-[15px] font-medium leading-[1.45]">
+          <p className="m-0 mt-1.5 max-w-[76ch] font-medium leading-[1.5]">
             {verdict && !skill_changed ? `${ADVICE[verdict.advice]} ` : ''}
             {answer}
           </p>
@@ -121,19 +127,12 @@ export function SkillAnswer({
         </div>
         {verdict && tasks.length > 0 ? (
           <div>
-            {verdict.word === 'not_tested' && small ? null : small ? (
-              <TaskParts of={tasks.length} parts={partsOf(verdict)} />
-            ) : (
-              <dl className="m-0 mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
-                <Share name="Right without it" share={verdict.passed_without} color="var(--bar)" />
-                {verdict.passed_with === undefined ? null : (
-                  <Share name="Right with it" share={verdict.passed_with} color="var(--series-1)" />
-                )}
-                {verdict.word === 'not_tested' ||
-                verdict.low === undefined ||
-                verdict.high === undefined ? null : (
-                  <Difference high={verdict.high} low={verdict.low} />
-                )}
+            {small ||
+            verdict.word === 'not_tested' ||
+            verdict.low === undefined ||
+            verdict.high === undefined ? null : (
+              <dl className="m-0 mt-2 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 text-xs">
+                <Difference high={verdict.high} low={verdict.low} />
               </dl>
             )}
             <Tasks tasks={tasks.slice(0, isOpen ? undefined : FIRST)} />
@@ -202,6 +201,20 @@ export function SkillAnswer({
   );
 }
 
+/** How often the work was right, with the skill and without it. */
+export function ResultPicture({ verdict }: { verdict: NonNullable<SkillResult['verdict']> }) {
+  if (verdict.word === 'not_tested') return null;
+  if (verdict.small) return <TaskParts of={verdict.tasks.length} parts={partsOf(verdict)} />;
+  return (
+    <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
+      {verdict.passed_with === undefined ? null : (
+        <Share name="With the skill" share={verdict.passed_with} color="var(--series-1)" />
+      )}
+      <Share name="Without it" share={verdict.passed_without} color="var(--bar)" />
+    </dl>
+  );
+}
+
 /** The words of the server are for a table. These end a sentence. */
 const REQUESTS: Record<string, string> = {
   'needs it, with its words': 'needs it and has its words',
@@ -244,7 +257,7 @@ const EMPTY = 'border border-fg-3';
 /** All tasks of a small test in one bar, a cell for each. */
 function TaskParts({ of, parts }: { of: number; parts: readonly TaskPart[] }) {
   return (
-    <div className="mt-3 text-xs">
+    <div className="text-xs">
       <span aria-hidden="true" className="flex h-2 gap-0.5">
         {parts.flatMap(({ color, count, text }) =>
           Array.from({ length: count }, (_, index) => (
@@ -351,7 +364,10 @@ function Difference({ high, low }: { high: number; low: number }) {
       <span aria-hidden="true" className="relative block h-1 rounded-[2px] bg-[var(--heat-0)]">
         <span
           className="absolute inset-y-0 min-w-[2px] rounded-[2px] bg-[var(--series-1)] opacity-60"
-          style={{ left: `${place(low)}%`, width: `${place(high) - place(low)}%` }}
+          style={{
+            left: `${place(low)}%`,
+            width: `${place(high) - place(low)}%`,
+          }}
         />
         <span className="absolute -inset-y-[3px] left-1/2 w-px bg-fg-3" />
       </span>
@@ -362,35 +378,8 @@ function Difference({ high, low }: { high: number; low: number }) {
   );
 }
 
-/** How the person gets an answer for a skill that has none. */
-export function SkillNotTested({
-  canTest,
-  heading: Heading,
-  name,
-  tests,
-}: {
-  canTest: boolean;
-  heading: 'h2' | 'h3';
-  name: string;
-  tests: readonly CodingSkillTest[];
-}) {
-  // A test that has a part of its runs matters more than one that nobody started.
-  const test =
-    tests.find(({ state }) => state === 'started') ??
-    tests.find(({ state }) => state === 'over') ??
-    tests.find(({ state }) => state === 'ready') ??
-    tests[0];
-  return (
-    <section aria-label="Does it help?" className="mt-5 border-t border-line pt-3.5">
-      <Heading className="m-0 text-[13px] font-semibold">Does it help?</Heading>
-      <div className="max-w-[76ch] text-xs leading-[1.5] text-fg-3">
-        {test ? <WithTest test={test} /> : <WithoutTest canTest={canTest} name={name} />}
-      </div>
-    </section>
-  );
-}
-
-function WithTest({ test }: { test: CodingSkillTest }) {
+/** Where a test is, and the command that goes on with it. */
+export function WithTest({ test }: { test: CodingSkillTest }) {
   const { command, fewest_runs = 0, most_runs = 0, name, runs_done = 0, state, why } = test;
   const { usual_runs } = test;
   if (state === 'invalid') {
@@ -423,30 +412,8 @@ function WithTest({ test }: { test: CodingSkillTest }) {
   );
 }
 
-function WithoutTest({ canTest, name }: { canTest: boolean; name: string }) {
-  if (!canTest) {
-    return (
-      <p className="m-0">
-        Not tested. Continua can test only skills in a folder .claude/skills that the agent opens
-        itself, not commands and not the skills of a plugin or of Codex yet.
-      </p>
-    );
-  }
-  return (
-    <>
-      <p className="m-0">
-        Not tested yet. A test does the same tasks with it and without it, and compares how often
-        the result is right. Your agent writes it, you start it. Say to your agent:
-      </p>
-      <Command
-        text={`Write a Continua test for my skill ${name}. The tool coding_skill_test has the guide, and so does the command "continua skills guide". Don't start the runs, tell me the command.`}
-        isWords
-      />
-    </>
-  );
-}
-
-function Command({ isWords = false, text }: { isWords?: boolean; text: string }): ReactNode {
+/** A line for a terminal, or for the agent. */
+export function Command({ isWords = false, text }: { isWords?: boolean; text: string }): ReactNode {
   return (
     <div className="mt-1.5 flex max-w-[640px] items-start gap-2 rounded-[8px] border border-line bg-soft py-1.5 pl-3 pr-1.5 text-fg-2">
       <span

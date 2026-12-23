@@ -45,7 +45,7 @@ export function Decide({
           {children}
           {canApply ? (
             <Action busy={decide.isPending} onClick={() => save({ state: 'applied' })}>
-              I applied this
+              I did this
             </Action>
           ) : null}
           <button

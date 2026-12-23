@@ -1,0 +1,248 @@
+/** What to do with the skills in plain words. Skills with the same fault are one thing to do. */
+
+import type { CodingSkillAdvice, CodingSkillFact } from '../../../api/coding';
+import type { Mark } from '../simple';
+import { plural, sentenceParts } from '../words';
+import { answerOf, isOutdated, type SkillResult } from './testWords';
+
+type Kind = CodingSkillFact['kind'];
+
+type Part = 'repair' | 'can_go';
+
+interface Words {
+  mark: Mark;
+  /** Is there a fault to repair, or can the skill go? */
+  part: Part;
+  /** The title for several skills with the same fault. */
+  title: (count: number) => string;
+  /** Why it matters, for one of them. */
+  why: string;
+  /** The same for several of them. */
+  whyAll: string;
+  /** What the agent is asked to do. */
+  ask: string;
+}
+
+/** What needs the person, the worst first. */
+const TO_DO: ReadonlyArray<[Kind, Words]> = [
+  [
+    'test_hurts',
+    {
+      mark: 'repair',
+      part: 'can_go',
+      title: (count) => `${count} skills made the work worse`,
+      why: 'It does harm. In a test, the results were worse with it.',
+      whyAll: 'In a test, the work was worse with each of them.',
+      ask: 'In a test, the work was worse with it than without it. Move its folder out of the skills folder, to a place where I can get it back, and tell me where it is.',
+    },
+  ],
+  [
+    'command_fails',
+    {
+      mark: 'repair',
+      part: 'repair',
+      title: (count) => `${count} skills use a command that failed`,
+      why: 'It uses a command that failed.',
+      whyAll: 'Your agent followed them, and the command failed.',
+      ask: 'Find out why the command fails, correct the skill, and run the command to check it.',
+    },
+  ],
+  [
+    'gone',
+    {
+      mark: 'repair',
+      part: 'repair',
+      title: (count) => `${count} skills point to something that is not there`,
+      why: 'It points to something that is not there.',
+      whyAll: 'Your agent looks for a file or a command and does not find it.',
+      ask: 'Find out what took the place of what is missing, and correct the skill.',
+    },
+  ],
+  [
+    'no_description',
+    {
+      mark: 'repair',
+      part: 'repair',
+      title: (count) => `${count} skills have no description`,
+      why: 'It has no description, so your agent can’t tell when to use it.',
+      whyAll: 'Your agent can’t tell when to use them.',
+      ask: 'Read the skill and write a `description` at its start: one sentence that says when to use it. Show me the sentences before you save them.',
+    },
+  ],
+  [
+    'only_name',
+    {
+      mark: 'repair',
+      part: 'repair',
+      title: (count) => `Your agent sees only the names of ${count} skills`,
+      why: 'Your agent sees only its name, because the list of skills is too long.',
+      whyAll: 'The list of skills is too long, so their descriptions are left out.',
+      ask: 'The list of my skills is too long, so the description of this one is left out. Say which long descriptions could be shorter, and which skills I could switch off. Change nothing before I agree.',
+    },
+  ],
+  [
+    'test_not_needed',
+    {
+      mark: 'decide',
+      part: 'can_go',
+      title: (count) => `You may not need ${count} skills`,
+      why: 'You may not need it. In a test, the results were as good without it.',
+      whyAll: 'In a test, the work was as good without them.',
+      ask: 'In a test, the work was as good without it. Move its folder out of the skills folder, to a place where I can get it back, and tell me where it is.',
+    },
+  ],
+  [
+    'unused',
+    {
+      mark: 'decide',
+      part: 'can_go',
+      title: (count) => `${count} skills were never used`,
+      why: 'No session used it.',
+      whyAll: 'No session used them.',
+      ask: 'No session used it. Tell me what it is for, and if I can switch it off.',
+    },
+  ],
+];
+const WORDS = new Map(TO_DO);
+
+/** One thing to do, for one skill or for all with the same fault. */
+export interface SkillTask {
+  kind: Kind;
+  mark: Mark;
+  part: Part;
+  skills: readonly CodingSkillAdvice[];
+  /** Absent for one skill, whose name is the title. */
+  title?: string;
+  why: string;
+  /** What the person says to their agent. */
+  request: string;
+  /** The page Clean up can do it. */
+  cleanUp: boolean;
+}
+
+/** The fault of one skill in a short sentence, with the command or the file. */
+export function whyOf({ kind, says }: CodingSkillFact): string {
+  const name = sentenceParts(says).find(({ isCommand }) => isCommand)?.text;
+  if (kind === 'command_fails' && name) return `It says to run \`${name}\`, which failed.`;
+  if (kind === 'gone' && name) return `It points to \`${name}\`, which is not there.`;
+  return WORDS.get(kind)?.why ?? says;
+}
+
+/** All that has to be repaired in a skill. */
+export const faultsOf = ({ facts }: CodingSkillAdvice) =>
+  facts.filter(({ kind }) => WORDS.get(kind)?.part === 'repair');
+
+/** The text for the agent. A repair is about all faults of the skills, and not only the first. */
+export function requestFor(kind: Kind, skills: readonly CodingSkillAdvice[]): string {
+  const isRepair = WORDS.get(kind)?.part === 'repair';
+  const asks = new Set([WORDS.get(kind)?.ask]);
+  const about = skills.map((skill) => {
+    const { files, name } = skill;
+    const faults = isRepair ? faultsOf(skill) : [];
+    for (const fault of faults) asks.add(WORDS.get(fault.kind)?.ask);
+    const says = faults
+      // The task says it already for all of them.
+      .filter((fault) => fault.kind !== kind || kind === 'command_fails' || kind === 'gone')
+      .map((fault) => fault.says);
+    return {
+      name: `${name}${files.length > 0 ? ` (${files.join(', ')})` : ''}`,
+      says: [...new Set(says)].join(' '),
+    };
+  });
+  const ask = [...asks].join(' ');
+  if (about.length === 1) {
+    return [`This is about my skill ${about[0].name}.`, about[0].says, ask]
+      .filter(Boolean)
+      .join(' ');
+  }
+  const lines = about.map(({ name, says }) => `- ${name}${says ? `: ${says}` : ''}`);
+  return `This is about ${about.length} of my skills:\n${lines.join('\n')}\nDo this for each of them. ${ask}`;
+}
+
+/** What decides about a skill, or nothing when there is nothing to do. The worst of several tests counts. */
+function kindOf({ facts, group }: CodingSkillAdvice): Kind | undefined {
+  if (group !== 'fix' && group !== 'try_without') return undefined;
+  const [{ kind }] = facts;
+  const has = (other: Kind) => facts.some((fact) => fact.kind === other);
+  // A test says more than how often a skill was opened.
+  if (kind === 'unused' && has('test_helps')) return undefined;
+  return kind === 'test_not_needed' && has('test_hurts') ? 'test_hurts' : kind;
+}
+
+/** Why one skill is on the list, and if there is more. */
+function whyOne(kind: Kind, skill: CodingSkillAdvice): string {
+  const more = faultsOf(skill).length - 1;
+  const why = whyOf(skill.facts.find((fact) => fact.kind === kind) ?? skill.facts[0]);
+  return more > 0 ? `${why} It has ${plural(more, 'more fault')}.` : why;
+}
+
+const byPart = ({ part }: SkillTask) => (part === 'repair' ? 0 : 1);
+
+/** What the person can do with their skills. One prompt can repair many, so those come first. */
+export function tasksOf(skills: readonly CodingSkillAdvice[]): SkillTask[] {
+  return TO_DO.flatMap(([kind, words]) => {
+    const own = skills.filter((skill) => kindOf(skill) === kind);
+    if (own.length === 0) return [];
+    return [
+      {
+        kind,
+        mark: words.mark,
+        part: words.part,
+        skills: own,
+        ...(own.length > 1 ? { title: words.title(own.length) } : {}),
+        why: own.length > 1 ? words.whyAll : whyOne(kind, own[0]),
+        request: requestFor(kind, own),
+        cleanUp: own.some(({ clean_up }) => clean_up),
+      },
+    ];
+  }).sort(
+    (a, b) => byPart(a) - byPart(b) || (a.part === 'repair' ? b.skills.length - a.skills.length : 0)
+  );
+}
+
+export const countOf = (tasks: readonly SkillTask[]) =>
+  tasks.reduce((sum, { skills }) => sum + skills.length, 0);
+
+const STATES: Record<Kind, string> = {
+  gone: 'Needs a repair',
+  command_fails: 'Needs a repair',
+  only_name: 'Needs a repair',
+  no_description: 'Needs a repair',
+  unused: 'Never used',
+  not_tested: 'Not tested',
+  user_starts: 'You start it',
+  kept: 'You keep it',
+  too_early: 'Too new to tell',
+  not_opened: 'Not opened so far',
+  in_use: 'Used now and then',
+  test_helps: 'Keep it',
+  test_hurts: 'Remove it',
+  test_not_needed: 'You may not need it',
+  test_cant_tell: 'Test not clear',
+};
+
+/** One word or two for a skill in a list. */
+export function stateOf(skill: CodingSkillAdvice, results: readonly SkillResult[]): string {
+  const [{ kind }] = skill.facts;
+  if (kind === 'not_tested' && isOutdated(results)) return 'Changed since its test';
+  if (skill.group !== 'fix') {
+    const answer = answerOf(results);
+    if (answer?.is === 'differs') return 'Depends on the model';
+    if (answer?.is === 'helps') return STATES.test_helps;
+  }
+  return STATES[kindOf(skill) ?? kind];
+}
+
+/** In how many sessions it was, and in how many an agent opened it. */
+export const sessionsOf = ({ seen }: CodingSkillAdvice) => ({
+  opened: seen.reduce((sum, one) => sum + one.opened_sessions, 0),
+  all: seen.reduce((sum, one) => sum + one.sessions, 0),
+});
+
+export function usedText(skill: CodingSkillAdvice): string {
+  const { all, opened } = sessionsOf(skill);
+  return all === 0 ? 'In no session yet' : `Used in ${opened} of ${plural(all, 'session')}`;
+}
+
+export const askForTest = (name: string) =>
+  `Write a Continua test for my skill ${name}. The tool coding_skill_test has the guide, and so does the command "continua skills guide". Don't start the runs, tell me the command.`;

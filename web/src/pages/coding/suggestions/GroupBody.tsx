@@ -16,7 +16,7 @@ import { Change, Part, ToCleanUp } from './parts';
 import type { Reason, Suggestion } from './useSuggestions';
 
 /** So many are there at once. The others come with a click. */
-const SHOWN = 6;
+const SHOWN = 3;
 
 /** A suggestion that several things ask for: the change once, and below it all of them. */
 export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Suggestion }) {
@@ -25,11 +25,20 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
   }
   return (
     <>
+      <Part title="What to do">
+        One change helps with all {reasons.length} cases.
+        {claim.where || !claim.change ? null : (
+          <>
+            {' '}
+            <Sentence>{claim.change}</Sentence>
+          </>
+        )}
+      </Part>
+      {claim.where && claim.change ? <Change file={claim.where} text={claim.change} /> : null}
+      <Decide reasons={reasons} change={claim.where ? claim.change : undefined} />
       <Part title="What Continua saw">
-        {claim.kind === 'unmarked_failures'
-          ? 'The output of these checks shows a failure, but the agent got no error with it, so it can miss it and go on. '
-          : ''}
-        Open one to see its proof, or to make a skill or an eval from it.
+        It saw {reasons.length} cases. Open one for its proof, or to make a skill or an eval from
+        it.
       </Part>
       <Rows
         name="the ones of this change"
@@ -50,17 +59,6 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
           </li>
         ))}
       />
-      <Part title="What would help">
-        One change is good for all {reasons.length}.
-        {claim.where || !claim.change ? null : (
-          <>
-            {' '}
-            <Sentence>{claim.change}</Sentence>
-          </>
-        )}
-      </Part>
-      {claim.where && claim.change ? <Change file={claim.where} text={claim.change} /> : null}
-      <Decide reasons={reasons} change={claim.where ? claim.change : undefined} />
     </>
   );
 }
@@ -84,6 +82,10 @@ function UnusedExtensions({
   const rows = [...sources].sort(([, a], [, b]) => b.length - a.length);
   return (
     <>
+      <Part title="What to do">Switch off what you no longer need.</Part>
+      <Decide reasons={reasons}>
+        <ToCleanUp />
+      </Decide>
       <Part title="What Continua saw">
         {AGENT_NAMES[agent]} had each of these in many sessions, and no session used it.{' '}
         {proof[0] ? (
@@ -122,10 +124,6 @@ function UnusedExtensions({
           </li>
         ))}
       />
-      <Part title="What would help">Switch off what you no longer need.</Part>
-      <Decide reasons={reasons}>
-        <ToCleanUp />
-      </Decide>
     </>
   );
 }

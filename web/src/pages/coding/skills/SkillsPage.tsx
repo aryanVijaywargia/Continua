@@ -1,376 +1,347 @@
 import { useState } from 'react';
-import { ChevronRight } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
-import type { CodingExtension } from '../../../api/coding';
+import type { CodingSkillAdvice } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
-import { NumberCard, NumberCards, PartsBar, TrendLine } from '../charts/NumberCard';
-import { RankedBars } from '../charts/RankedBars';
-import { StackedChart } from '../charts/StackedChart';
-import { REST } from '../home/chartData';
-import { useModelColor } from '../home/useHomeChart';
+import { SearchBox } from '../SearchBox';
 import {
-  BackLink,
-  Card,
-  CardHead,
-  InBar,
   LoadError,
   PAGE,
-  PICKED_CARD,
   PageTitle,
+  PICKED_CARD,
+  QUIET_ACTION,
   SECOND_ACTION,
+  Sentence,
   STACK,
   Waiting,
 } from '../kit';
-import { NotHere } from '../NotHere';
-import { SERIES } from '../projectLook';
-import { useCodingExtensions } from '../queries';
-import { periodTitle, useCodingView, type Period } from '../view';
-import { ageText, modelName, PATHS, plural, skillPath, whenInSentence } from '../words';
-import { UseList } from './UseList';
-import { SkillFacts } from './SkillFacts';
-import { SkillModels } from './SkillModels';
-import { SkillPeek } from './SkillPeek';
-import { SkillToDo } from './SkillToDo';
-import { chipOfAll, chipOfNow, useSkillTests } from './testWords';
-import { useEver } from './useEver';
-import { allUsesIn, slotsOf, usesIn } from './uses';
+import { useCodingSkills } from '../queries';
+import { Answer, Block, CopyForAgent, Fold, Item } from '../simple';
+import { useAllTime, useCodingView } from '../view';
+import { PATHS, plural, skillPath } from '../words';
+import { SkillCharts } from './SkillCharts';
+import { SkillPage } from './SkillPage';
+import { countOf, sessionsOf, stateOf, tasksOf, usedText, type SkillTask } from './skillWords';
+import { answerOf, isOutdated, useSkillTests } from './testWords';
 
 const TWO_COLUMNS = '(min-width: 1800px)';
-const NOT_IN: Record<Exclude<Period, 'all'>, string> = {
-  today: ' today',
-  '7d': ' in the last 7 days',
-  '30d': ' in the last 30 days',
-};
-const NOT_HERE =
-  'No session that you are looking at names this skill. Choose a longer period at the top, or more projects.';
+const NAME =
+  'font-mono text-[12.5px] underline decoration-fg-3 underline-offset-[4px] hover:decoration-fg max-md:-my-1 max-md:inline-block max-md:py-1';
+/** So many are in view before the person asks for more. */
+const FIRST = 3;
+const LISTED = 12;
 
-/** Which skills the agents open, what to do about them, and all about the picked one. */
+/** What is wrong with the skills and what to do about it. All else is one click deeper. */
 export function SkillsPage() {
   const { name } = useParams();
   useDocumentTitle(name ?? 'Skills');
   const isWide = useMediaQuery(TWO_COLUMNS);
-  const { period, query } = useCodingView();
-  const skillsQuery = useCodingExtensions(query);
-  const { everOf, isPending } = useEver();
-  const { isReady, of } = useSkillTests();
-  const skills = skillsQuery.data?.extensions.filter(({ kind }) => kind === 'skill');
-  const isPage = !isWide && name !== undefined;
+  if (!name) return <AllSkills />;
+  if (!isWide) return <SkillPage key={name} name={name} />;
+  return <AllSkills picked={name} />;
+}
 
-  if (!skills) {
+function AllSkills({ picked }: { picked?: string }) {
+  const { advanced } = useCodingView();
+  const list = useCodingSkills(useAllTime());
+  const { data } = list;
+  if (!data) {
     return (
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Skills</PageTitle>
-        {skillsQuery.isError ? (
+        {list.isError ? (
           <LoadError
-            title="Could not load the skills."
-            error={skillsQuery.error}
-            onRetry={() => void skillsQuery.refetch()}
+            title="Could not look at your skills."
+            error={list.error}
+            onRetry={() => void list.refetch()}
           />
         ) : (
-          <Waiting className="h-[620px]" />
+          <Waiting className="h-[420px]" />
         )}
       </div>
     );
   }
-  const used = skills.filter(({ uses }) => uses > 0);
-  const unused = skills.filter(({ uses }) => uses === 0);
-  const tested = used.filter((skill) => chipOfNow(of(skill.name).results)).length;
-  const slots = slotsOf(used, period, query.from);
-  const order = used.map((skill) => skill.name);
-  const colorOf = (skill: string) => {
-    const place = order.indexOf(skill);
-    return place === -1 || place >= SERIES ? REST : `var(--series-${place + 1})`;
-  };
-  const here = name ? skills.find((skill) => skill.name === name) : used[0];
-  const picked = here ?? (name ? everOf({ kind: 'skill', name }) : undefined);
-  const peek = picked ? (
-    <SkillPeek
-      key={picked.name}
-      color={colorOf(picked.name)}
-      ever={everOf(picked)}
-      isAllTime={!here}
-      isPage={isPage}
-      skill={picked}
-      slots={slots}
-    />
-  ) : null;
-
-  // A link can name a skill that no session names.
-  const aside = !isWide ? null : peek ? (
-    <div className={`rounded-[10px] ${PICKED_CARD}`}>{peek}</div>
-  ) : name && !isPending ? (
-    <Card label={`The skill ${name}`} className="!px-5 !py-4">
-      <h2 className="m-0 truncate font-mono text-base font-semibold">{name}</h2>
-      <p className="m-0 mt-1.5 text-fg-2">{NOT_HERE}</p>
-      <SkillFacts key={name} heading="h3" name={name} />
-    </Card>
-  ) : null;
-
-  if (isPage) {
-    if (!peek && !isPending) {
-      return (
-        <NotHere
-          title={name}
-          linkLabel="All skills"
-          linkTo={PATHS.skills}
-          more={<SkillFacts key={name} heading="h2" name={name} />}
-        >
-          {NOT_HERE}
-        </NotHere>
-      );
-    }
-    return (
-      <div className={`${PAGE} ${STACK}`}>
-        <InBar>
-          <BackLink to={PATHS.skills}>All skills</BackLink>
-        </InBar>
-        {peek ?? <Waiting className="h-[380px]" />}
-      </div>
-    );
-  }
-  const toDo = <SkillToDo picked={isWide ? picked?.name : undefined} replace={isWide} />;
-  return (
-    <div className={`${PAGE} ${STACK}`}>
-      <PageTitle>Skills</PageTitle>
+  const { notes, reading, skills } = data;
+  const tasks = tasksOf(skills);
+  const repairs = tasks.filter(({ part }) => part === 'repair');
+  const canGo = tasks.filter(({ part }) => part === 'can_go');
+  const others = skills.length - countOf(tasks);
+  const toTest = skills
+    .filter(({ can_test, group }) => can_test && group === 'worth_a_test')
+    .sort((a, b) => sessionsOf(b).opened - sessionsOf(a).opened);
+  const page = (
+    <div className={STACK}>
       {skills.length === 0 ? (
-        <>
-          <Card className="!py-6 text-fg-2">
-            The sessions that you are looking at name no skills. Choose a longer period at the top,
-            or more projects.
-          </Card>
-          {toDo}
-          {name ? aside : null}
-        </>
+        <Answer more="Choose more projects, or all agents, at the top.">No skills here.</Answer>
       ) : (
-        <>
-          <Numbers skills={skills} step={slots.step} trend={allUsesIn(used, slots)} />
-          {toDo}
-          {used.length > 0 ? (
-            <Card labelledBy="uses">
-              <CardHead
-                id="uses"
-                title="How often your skills were opened"
-                note={`per ${slots.step}`}
-              />
-              <div className="flex flex-1 flex-col gap-x-7 gap-y-4 min-[1920px]:grid min-[1920px]:grid-cols-[minmax(0,1fr)_260px]">
-                <StackedChart
-                  label="Uses of skills over time"
-                  least={1}
-                  series={[
-                    ...used.slice(0, SERIES).map((skill) => ({
-                      id: skill.name,
-                      name: skill.name,
-                      color: colorOf(skill.name),
-                      values: usesIn(skill, slots),
-                    })),
-                    {
-                      id: 'others',
-                      name: 'Others',
-                      color: REST,
-                      values: allUsesIn(used.slice(SERIES), slots),
-                    },
-                  ]}
-                  slots={slots.slots}
-                  write={(value) => value.toLocaleString('en-US')}
-                />
-                <div className="hidden min-[1920px]:block">
-                  <RankedBars
-                    parts={used.slice(0, 7).map((skill) => ({
-                      id: skill.name,
-                      name: skill.name,
-                      color: colorOf(skill.name),
-                      value: skill.uses,
-                    }))}
-                    toOf={skillPath}
-                    total={sum(used.map(({ uses }) => uses))}
-                    write={(value) => value.toLocaleString('en-US')}
-                  />
-                </div>
-              </div>
-            </Card>
-          ) : null}
-          <div className="grid items-start gap-3 min-[1800px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]">
-            <div className={STACK}>
-              <Card labelledBy="in-use" className="!pb-1.5">
-                <CardHead id="in-use" title="In use" note={periodTitle(period)}>
-                  {isReady ? (
-                    <span className="text-xs text-fg-3">
-                      {tested > 0
-                        ? `${tested} of ${used.length} tested`
-                        : 'None of them is tested yet, so Continua does not say which ones help'}
-                    </span>
-                  ) : null}
-                </CardHead>
-                {used.length === 0 ? (
-                  <p className="m-0 pb-2 text-fg-2">No skill was opened in this time.</p>
-                ) : (
-                  <UseList
-                    beside={isWide}
-                    extensions={used}
-                    label="Skills in use"
-                    nameTitle="Skill"
-                    usesTitle="Opened"
-                    toOf={skillPath}
-                    colorOf={colorOf}
-                    picked={isWide ? picked?.name : undefined}
-                    replace={isWide}
-                    slots={slots}
-                    tagOf={({ name: skill }) => chipOfAll(of(skill).results)}
-                  />
-                )}
-              </Card>
-              <SkillModels skills={used} replace={isWide} />
-              {unused.length > 0 ? (
-                <Unused everOf={everOf} period={period} skills={unused} replace={isWide} />
-              ) : null}
-            </div>
-            {aside}
-          </div>
-        </>
+        <Answer
+          more={
+            <>
+              {tasks.length === 0
+                ? `Continua found no fault in your ${plural(skills.length, 'skill')} so far.`
+                : others > 0
+                  ? `Continua found no fault in the other ${others} of your ${skills.length} skills so far.`
+                  : null}
+              {advanced
+                ? ' This is about all time, and the charts below about the chosen period.'
+                : null}
+            </>
+          }
+        >
+          {headlineOf(countOf(repairs), countOf(canGo), notes.length)}
+        </Answer>
       )}
+      {reading ? (
+        <p role="status" className="m-0 px-1 text-fg-2">
+          Continua is still reading your sessions, so this list can grow.
+        </p>
+      ) : null}
+      {repairs.length > 0 ? (
+        <Block title="Repair" note="Copy a prompt and paste it to your agent. It does the rest.">
+          {repairs.map((task) => (
+            <Task key={task.kind} task={task} />
+          ))}
+        </Block>
+      ) : null}
+      {notes.length > 0 ? (
+        <Block title="Your list of skills">
+          {notes.map(({ do: help, says }) => (
+            <Item
+              key={says}
+              mark="decide"
+              title={<Sentence>{says}</Sentence>}
+              why={help ? <Sentence>{help}</Sentence> : null}
+            />
+          ))}
+        </Block>
+      ) : null}
+      {canGo.length > 0 ? (
+        <Block
+          title="Consider removing"
+          note="With the prompt, your agent moves a skill aside, so you can get it back."
+        >
+          {canGo.map((task) => (
+            <Task key={task.kind} task={task} />
+          ))}
+        </Block>
+      ) : null}
+      <ToTest skills={toTest} />
+      {skills.length > 0 ? (
+        <Fold title={`All ${skills.length} skills`} note="Search, and see how each one is used">
+          <SkillList picked={picked} replace={picked !== undefined} skills={skills} />
+        </Fold>
+      ) : null}
+      {advanced ? <SkillCharts /> : null}
+    </div>
+  );
+  return (
+    <div className={PAGE}>
+      <PageTitle>Skills</PageTitle>
+      {/* The same box with and without a picked skill, so that the open list stays open. */}
+      <div
+        className={
+          picked
+            ? 'grid items-start gap-5 min-[1800px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'
+            : undefined
+        }
+      >
+        {page}
+        {picked ? (
+          <div className={PICKED_CARD}>
+            <SkillPage key={picked} isBeside name={picked} />
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }
 
-const sum = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
-
-function Numbers({
-  skills,
-  step,
-  trend,
-}: {
-  skills: readonly CodingExtension[];
-  step: string;
-  trend: readonly number[];
-}) {
-  const modelColor = useModelColor();
-  const used = skills.filter(({ uses }) => uses > 0);
-  const uses = sum(used.map((skill) => skill.uses));
-  const byModel = new Map<string, number>();
-  for (const { model = '', uses: own } of used.flatMap(({ used_by }) => used_by)) {
-    byModel.set(model, (byModel.get(model) ?? 0) + own);
+/** "15 skills need a repair, and you could remove 2" */
+function headlineOf(repairs: number, canGo: number, notes: number): string {
+  if (repairs === 0 && canGo === 0) {
+    return notes > 0
+      ? 'Your agent does not see all that your skills say'
+      : 'Your skills need nothing right now';
   }
-  const models = [...byModel].sort((a, b) => b[1] - a[1]);
+  if (repairs === 0) return `You could remove ${plural(canGo, 'skill')}`;
+  const needs = `${plural(repairs, 'skill')} ${repairs === 1 ? 'needs' : 'need'} a repair`;
+  return canGo > 0 ? `${needs}, and you could remove ${canGo}` : needs;
+}
+
+function Task({ task: { cleanUp, mark, part, request, skills, title, why } }: { task: SkillTask }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [{ name }] = skills;
+  const isOne = title === undefined;
   return (
-    <NumberCards label="Your skills in numbers">
-      <NumberCard
-        name="Skills in use"
-        value={`${used.length} of ${skills.length}`}
-        note={`${skills.length - used.length} were there, and nobody opened them`}
-      >
-        <PartsBar
-          colors={['var(--series-1)', 'var(--bar)']}
-          parts={[used.length, skills.length - used.length]}
-        />
-      </NumberCard>
-      <NumberCard
-        name="Times opened"
-        value={uses.toLocaleString('en-US')}
-        note={`${(uses / Math.max(1, trend.length)).toFixed(1)} per ${step}`}
-      >
-        <TrendLine color="var(--series-1)" values={trend} />
-      </NumberCard>
-      <NumberCard
-        name="Opened most by"
-        value={models[0] ? modelName(models[0][0]) : 'None'}
-        note={
-          models[0]
-            ? `${Math.round((100 * models[0][1]) / uses)}% of the times, ${plural(models.length, 'model')} in all`
-            : undefined
-        }
-      >
-        <PartsBar
-          colors={models.map(([model]) => modelColor(model))}
-          parts={models.map(([, own]) => own)}
-        />
-      </NumberCard>
-      <NumberCard
-        name="Opened most"
-        value={used[0]?.name ?? 'None'}
-        note={
-          used[0]
-            ? `${Math.round((100 * used[0].uses) / uses)}% of the times`
-            : 'no skill was opened'
-        }
-      />
-    </NumberCards>
+    <Item
+      mark={mark}
+      title={
+        isOne ? (
+          <Link to={skillPath(name)} className={NAME}>
+            {name}
+          </Link>
+        ) : (
+          title
+        )
+      }
+      why={
+        <>
+          <Sentence>{why}</Sentence>
+          {isOne ? null : (
+            <>
+              {' '}
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => setIsOpen(!isOpen)}
+                className="whitespace-nowrap font-medium text-fg underline decoration-fg-3 underline-offset-[3px] hover:decoration-fg max-md:min-h-[28px]"
+              >
+                {isOpen ? 'Hide them' : 'Show them'}
+                <span className="sr-only">: {title}</span>
+              </button>
+            </>
+          )}
+        </>
+      }
+      action={
+        cleanUp ? (
+          <Link to={PATHS.cleanUp} className={SECOND_ACTION}>
+            Choose in Clean up
+          </Link>
+        ) : (
+          <CopyForAgent
+            label={part === 'repair' ? 'Copy repair prompt' : 'Copy removal prompt'}
+            text={request}
+            what={title ?? name}
+          />
+        )
+      }
+    >
+      {isOpen ? (
+        <ul className="m-0 mt-2 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-x-5 gap-y-1 p-0">
+          {skills.map((skill) => (
+            <li key={skill.name} className="min-w-0">
+              <Link to={skillPath(skill.name)} className={`text-fg-2 ${NAME}`}>
+                {skill.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </Item>
   );
 }
 
-/** What nobody opened, in one line until the person asks. */
-function Unused({
-  everOf,
-  period,
+/** What agents use often, so a skill that does not help costs most there. */
+function ToTest({ skills }: { skills: readonly CodingSkillAdvice[] }) {
+  const [all, setAll] = useState(false);
+  const { isReady, of } = useSkillTests();
+  if (skills.length === 0) return null;
+  return (
+    <Block
+      title="Used often, but no current test"
+      note="Nobody knows if these help. Only a test can show it."
+    >
+      {skills.slice(0, all ? undefined : FIRST).map((skill) => {
+        const { results, tests } = of(skill.name);
+        const started = tests.find(({ state }) => state === 'started');
+        const isOld = isOutdated(results);
+        const isUnclear = answerOf(results) !== undefined;
+        return (
+          <Item
+            key={skill.name}
+            mark="unknown"
+            title={
+              <Link to={skillPath(skill.name)} className={NAME}>
+                {skill.name}
+              </Link>
+            }
+            why={
+              started
+                ? `The test is not finished: ${plural(started.runs_done ?? 0, 'run')} done, ${started.most_runs} at most.`
+                : isOld
+                  ? 'It was tested, but changed after that.'
+                  : isUnclear
+                    ? 'Its test gave no clear answer.'
+                    : usedText(skill)
+            }
+            action={
+              isReady ? (
+                <Link to={skillPath(skill.name)} className={SECOND_ACTION}>
+                  {started
+                    ? 'Go on with the test'
+                    : isOld
+                      ? 'Test it again'
+                      : isUnclear
+                        ? 'See the test'
+                        : 'How to test it'}
+                  <span className="sr-only">: {skill.name}</span>
+                </Link>
+              ) : null
+            }
+          />
+        );
+      })}
+      {skills.length > FIRST && !all ? (
+        <li className="py-1">
+          <button type="button" className={`-ml-2 ${QUIET_ACTION}`} onClick={() => setAll(true)}>
+            Show {skills.length - FIRST} more
+          </button>
+        </li>
+      ) : null}
+    </Block>
+  );
+}
+
+/** All skills by name, the most used first. */
+function SkillList({
+  picked,
   replace,
   skills,
 }: {
-  everOf: (skill: CodingExtension) => CodingExtension | undefined;
-  period: Period;
+  picked?: string;
   replace: boolean;
-  skills: readonly CodingExtension[];
+  skills: readonly CodingSkillAdvice[];
 }) {
-  const now = new Date();
-  const [isOpen, setIsOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [all, setAll] = useState(false);
+  const { of } = useSkillTests();
+  const words = text.trim().toLowerCase();
+  const found = skills
+    .filter(({ name }) => name.toLowerCase().includes(words))
+    .sort((a, b) => sessionsOf(b).opened - sessionsOf(a).opened || a.name.localeCompare(b.name));
+  const shown = all || words ? found : found.slice(0, LISTED);
   return (
-    <Card label="Not opened" className="!py-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <button
-          type="button"
-          aria-expanded={isOpen}
-          onClick={() => setIsOpen(!isOpen)}
-          className="-ml-1.5 flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-[6px] px-1.5 text-left hover:bg-hover"
-        >
-          <ChevronRight
-            aria-hidden="true"
-            className={`h-3.5 w-3.5 shrink-0 text-fg-3 transition-transform ${isOpen ? 'rotate-90' : ''}`}
-          />
-          <span className="font-medium">
-            {plural(skills.length, 'skill')} nobody opened
-            {period === 'all' ? '' : NOT_IN[period]}
-          </span>
-          <span className="truncate text-xs text-fg-3 max-md:hidden">
-            {isOpen
-              ? 'Their names still take room in each session'
-              : skills
-                  .slice(0, 6)
-                  .map(({ name }) => name)
-                  .join(', ')}
-          </span>
+    <>
+      <SearchBox label="Find a skill" placeholder="Find a skill" onChange={setText} value={text} />
+      <ul aria-label="All skills" className="-mx-2 mb-0 mt-2 list-none p-0">
+        {shown.map((skill) => (
+          <li key={skill.name}>
+            <Link
+              to={skillPath(skill.name)}
+              replace={replace}
+              aria-current={skill.name === picked ? 'true' : undefined}
+              className={`flex min-h-[34px] flex-wrap items-center gap-x-4 rounded-[6px] px-2 py-1 max-md:min-h-[44px] ${skill.name === picked ? 'bg-sel' : 'hover:bg-hover'}`}
+            >
+              <span className="min-w-0 flex-[1_1_260px] font-mono text-[12.5px] [overflow-wrap:anywhere]">
+                {skill.name}
+              </span>
+              <span className="w-[150px] text-xs text-fg-2">
+                {stateOf(skill, of(skill.name).results)}
+              </span>
+              <span className="w-[150px] text-right text-xs tabular-nums text-fg-3 max-md:text-left">
+                {usedText(skill)}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {found.length === 0 ? <p className="m-0 text-fg-2">No skill has this in its name.</p> : null}
+      {shown.length < found.length ? (
+        <button type="button" className={`-ml-2 mt-1 ${QUIET_ACTION}`} onClick={() => setAll(true)}>
+          Show all {found.length}
         </button>
-        <Link to={PATHS.cleanUp} className={SECOND_ACTION}>
-          Clean up
-        </Link>
-      </div>
-      {isOpen ? (
-        <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-x-4 border-t border-line p-0 pb-1.5 pt-1.5">
-          {skills.map((skill) => {
-            const { listed_sessions, name } = skill;
-            const before = everOf(skill)?.last_used_at;
-            return (
-              <li key={name} className="min-w-0">
-                <Link
-                  to={skillPath(name)}
-                  replace={replace}
-                  className="-mx-1.5 flex min-h-[30px] items-center justify-between gap-2 rounded-[6px] px-1.5 hover:bg-hover"
-                >
-                  <span className="truncate font-mono text-xs">{name}</span>
-                  <span
-                    className="shrink-0 text-xs text-fg-3"
-                    title={
-                      before
-                        ? `Last opened ${whenInSentence(before)}`
-                        : `It was there in ${plural(listed_sessions, 'session')}, and nobody opened it`
-                    }
-                  >
-                    {before ? ageText(before, now) : `0 of ${listed_sessions}`}
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
       ) : null}
-    </Card>
+    </>
   );
 }

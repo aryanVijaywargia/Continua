@@ -2,14 +2,16 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingClaim, CodingFinding } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
-import { Card, CardHead, Label, QUIET_ACTION, Sentence, TEXT_LINK } from '../kit';
+import { Label, QUIET_ACTION, Sentence, TEXT_LINK } from '../kit';
 import { fullName } from '../projectLook';
+import { Fold } from '../simple';
 import { useDecideCoding } from '../queries';
 import {
   comparisonText,
   findingPath,
   findingTitle,
   plainSentence,
+  plural,
   proofPath,
   sinceChangeText,
 } from '../words';
@@ -21,12 +23,10 @@ const ROW = 'flex flex-wrap items-center gap-x-4 gap-y-0.5 border-t border-line 
 /** What came back and has no change that Continua can name. The person may know one. */
 export function Noted({ claims }: { claims: readonly CodingClaim[] }) {
   return claims.length > 0 ? (
-    <Card labelledBy="noted">
-      <CardHead
-        id="noted"
-        title="Good to know"
-        note="This came back too, but Continua has no change to suggest for it."
-      />
+    <Fold
+      title="Also seen"
+      note={`${plural(claims.length, 'thing')} that happened often, but Continua knows no change that helps`}
+    >
       <ul className="m-0 list-none p-0">
         {claims.map((claim) => {
           const [first] = claim.proof;
@@ -49,7 +49,7 @@ export function Noted({ claims }: { claims: readonly CodingClaim[] }) {
           );
         })}
       </ul>
-    </Card>
+    </Fold>
   ) : null;
 }
 
@@ -91,8 +91,7 @@ export function Decided({ findings }: { findings: readonly CodingFinding[] }) {
     others: claims.filter(({ claim }) => state && claim.decision?.state === state),
   })).filter((group) => group.findings.length + group.others.length > 0);
   return groups.length > 0 ? (
-    <Card labelledBy="no-longer-open">
-      <CardHead id="no-longer-open" title="No longer open" />
+    <Fold title="What you decided before" note="And problems that were not seen again">
       <div className="grid gap-x-8 gap-y-4 min-[1800px]:grid-cols-2">
         {groups.map(({ findings, others, title }) => (
           <section key={title} aria-label={title}>
@@ -108,7 +107,7 @@ export function Decided({ findings }: { findings: readonly CodingFinding[] }) {
           </section>
         ))}
       </div>
-    </Card>
+    </Fold>
   ) : null;
 }
 

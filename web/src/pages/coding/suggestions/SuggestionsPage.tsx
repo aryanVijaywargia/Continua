@@ -1,35 +1,21 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { CodingDecisionRequest, CodingFinding } from '../../../api/coding';
+import type { CodingDecisionRequest } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { zoomOf } from '../../../utils/zoomOf';
-import {
-  Bar,
-  Card,
-  CardHead,
-  Dot,
-  HERO,
-  LoadError,
-  PAGE,
-  PageTitle,
-  PICKED_CARD,
-  Sentence,
-  STACK,
-  Waiting,
-} from '../kit';
 import { ROOMY } from '../findings/look';
+import { Card, Dot, HERO, LoadError, PAGE, PageTitle, QUIET_ACTION, STACK, Waiting } from '../kit';
 import { useDecideCoding } from '../queries';
-import { Stats } from '../sessions/SessionPeek';
-import { ageText, plainSentence, plural } from '../words';
-import { NumberCard, NumberCards, PartsBar } from '../charts/NumberCard';
+import { Answer } from '../simple';
+import { plainSentence, plural } from '../words';
 import { Decided, Noted } from './Decided';
-import { TypeAndPlace, TypeIcon, Updating } from './parts';
+import { placesOf, problemsOf, type Problem } from './kinds';
+import { Updating } from './parts';
 import { SavedContext } from './saved';
 import { SuggestionDetail } from './SuggestionDetail';
-import { typeOf, TYPES, type SuggestionType } from './types';
-import { useDecidedClaims, useSuggestions, type Suggestion } from './useSuggestions';
+import { placeOf, useSuggestions, type Suggestion } from './useSuggestions';
 
 /** From this width on, the open suggestion stands beside the list. */
 const WIDE = '(min-width: 1417px)';
@@ -44,9 +30,9 @@ export function SuggestionsPage() {
   const { claimsQuery, findings, findingsQuery, noted, open, outdated } = useSuggestions();
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const note = outdated ? <Updating /> : null;
+  const problems = problemsOf(open);
   const [saved, setSaved] = useState<CodingDecisionRequest>();
   const isPending = findingsQuery.isPending || claimsQuery.isPending;
-  const isListed = !failed && !isPending && open.length > 0;
   const before = (
     <>
       <Decided findings={findings} />
@@ -58,9 +44,6 @@ export function SuggestionsPage() {
     <SavedContext.Provider value={setSaved}>
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Suggestions</PageTitle>
-        {findingsQuery.data && claimsQuery.data ? (
-          <Numbers findings={findings} open={open} />
-        ) : null}
         {failed?.error ? (
           <LoadError
             title="Could not load the suggestions."
@@ -69,26 +52,28 @@ export function SuggestionsPage() {
           />
         ) : isPending ? (
           <>
-            <Waiting className="h-[104px]" />
             <div className={LIST_AND_ONE}>
               <Waiting className="h-[430px]" />
               <Waiting className="h-[360px]" />
             </div>
           </>
         ) : open.length === 0 ? (
-          <Card labelledBy="to-decide">
-            <CardHead id="to-decide" title="To decide" note={note} />
-            <p className="m-0 text-fg-2">
-              Nothing to change right now. A suggestion shows up here when something comes back in
-              several sessions of a project.
-            </p>
-          </Card>
+          <Answer more="A suggestion shows up here when a problem comes back in several sessions of a project.">
+            Nothing to change right now
+          </Answer>
         ) : (
-          <ToDecide note={note} suggestions={open}>
-            {before}
-          </ToDecide>
+          <>
+            <Answer
+              more={
+                <>Each of these happened in several sessions. Start with the first one. {note}</>
+              }
+            >
+              {plural(problems.length, 'thing')} to improve
+            </Answer>
+            <ToDecide problems={problems} />
+          </>
         )}
-        {isListed ? null : before}
+        {before}
         {saved ? (
           <Saved
             key={saved.ids.join() + saved.state}
@@ -101,101 +86,8 @@ export function SuggestionsPage() {
   );
 }
 
-const count = (value: number) => value.toLocaleString('en-US');
-
-/** What is open, and what came of the changes that the person made. */
-function Numbers({
-  findings,
-  open,
-}: {
-  findings: readonly CodingFinding[];
-  open: readonly Suggestion[];
-}) {
-  const types = TYPE_ORDER.map((type) => ({
-    type,
-    count: open.filter((one) => typeOf(one) === type).length,
-  })).filter((one) => one.count > 0);
-  const others = useDecidedClaims();
-  const decided = (state: 'applied' | 'rejected') =>
-    findings.filter(({ decision }) => decision.state === state).length +
-    others.filter(({ claim }) => claim.decision?.state === state).length;
-  const changed = decided('applied');
-  const made = findings.filter(({ decision }) => decision.state === 'applied');
-  const results = made.flatMap(({ comparison }) => comparison?.result ?? []);
-  const again = results.filter((result) => result === 'seen_again').length;
-  const stayedAway = results.filter((result) => result === 'not_seen').length;
-  const gone =
-    stayedAway +
-    findings.filter(({ decision, kind }) => decision.state === 'open' && kind === 'not_seen_again')
-      .length;
-  const rejected = decided('rejected');
-  const projects = new Set(open.flatMap(({ claim }) => claim.repository?.id ?? [])).size;
-  return (
-    <NumberCards label="Your suggestions in numbers">
-      <NumberCard
-        name="To decide"
-        value={count(open.length)}
-        note={types.map((one) => countOf(one.type, one.count)).join(', ')}
-      >
-        <PartsBar
-          colors={types.map(({ type }) => TYPES[type].color)}
-          parts={types.map((one) => one.count)}
-        />
-      </NumberCard>
-      <NumberCard
-        name="Projects with something to do"
-        value={count(projects)}
-        note="over all the time that Continua knows"
-      />
-      <NumberCard
-        name="Changes you made"
-        value={count(changed)}
-        note={
-          changed > 0
-            ? [
-                [again, 'came back'],
-                [stayedAway, 'did not'],
-                [changed - again - stayedAway, 'without an answer'],
-              ]
-                .filter(([number]) => number)
-                .map((part) => part.join(' '))
-                .join(', ')
-            : 'none yet'
-        }
-        noteTone={again > 0 ? 'text-err' : 'text-fg-3'}
-      >
-        <PartsBar
-          colors={['var(--ok)', 'var(--alarm)', 'var(--bar)']}
-          parts={[stayedAway, again, changed - again - stayedAway]}
-        />
-      </NumberCard>
-      <NumberCard
-        name="Did not come back"
-        value={count(gone)}
-        note={rejected > 0 ? `${rejected} more were not useful for you` : 'gone since it was seen'}
-      />
-    </NumberCards>
-  );
-}
-
-/** "5 problems", "1 cost", but "2 worth a look". */
-function countOf(type: SuggestionType, number: number): string {
-  const name = TYPES[type].name.toLowerCase();
-  return type === 'problem' || type === 'cost' ? plural(number, name) : `${count(number)} ${name}`;
-}
-
-const TYPE_ORDER: readonly SuggestionType[] = ['problem', 'cost', 'repeated', 'clean_up', 'other'];
-
-/** Scrolls only the list, which can be longer than its card. */
-function showInList(row: HTMLElement | null) {
-  const card = row?.closest('section');
-  if (!row || !card) return;
-  const { bottom, top } = card.getBoundingClientRect();
-  const place = row.getBoundingClientRect();
-  if (place.top < top || place.bottom > bottom) {
-    card.scrollTop += (place.top - top - (bottom - top - place.height) / 2) / zoomOf(card);
-  }
-}
+/** So many problems are in view before the person asks for more. */
+const FIRST = 5;
 
 /** Goes back up to the start of what is open, when that is out of view or behind the bar. */
 function showStart(article: HTMLElement | null) {
@@ -207,30 +99,27 @@ function showStart(article: HTMLElement | null) {
 /** Closes the open one, where it opens below its title. */
 const NONE = '';
 
-/** The list, and the open one: beside it, or below its title when there is no room. */
-function ToDecide({
-  children,
-  note,
-  suggestions,
-}: {
-  /** Stands below the open one, or below the list when there is no room beside it. */
-  children: ReactNode;
-  note: ReactNode;
-  suggestions: readonly Suggestion[];
-}) {
+/** The problems, and the open one: beside them, or below its title when there is no room. */
+function ToDecide({ problems }: { problems: readonly Problem[] }) {
   const isWide = useMediaQuery(WIDE);
-  const [chosen, setType] = useState<SuggestionType>();
-  const types = TYPE_ORDER.filter((one) => suggestions.some((each) => typeOf(each) === one));
-  // After the last one of a kind is decided, all the others show.
-  const type = chosen && types.includes(chosen) ? chosen : undefined;
-  const listed = type ? suggestions.filter((each) => typeOf(each) === type) : suggestions;
+  const [all, setAll] = useState(false);
   const { hash, search, state } = useLocation();
   const navigate = useNavigate();
+  const suggestions = problems.flatMap((problem) => problem.suggestions);
   const linked = suggestions.find(({ id }) => `#${id}` === hash)?.id;
   // In the history, so that the way back from a proof finds it as it was.
   const picked = (state as { picked?: string } | null)?.picked ?? linked;
+  // After a decision about one project, the next one with the same problem comes.
+  const [lastKind, setLastKind] = useState<Problem['kind']>();
+  const next = problems.find(({ kind }) => kind === lastKind)?.suggestions[0];
   const shown =
-    picked === NONE && !isWide ? undefined : (listed.find(({ id }) => id === picked) ?? listed[0]);
+    picked === NONE || (picked === undefined && !isWide)
+      ? undefined
+      : (suggestions.find(({ id }) => id === picked) ??
+        next ??
+        (isWide ? suggestions[0] : undefined));
+  const isOpen = (problem: Problem) => shown !== undefined && problem.suggestions.includes(shown);
+  const openAt = problems.findIndex(isOpen);
   const hasClicked = useRef(false);
   const article = useRef<HTMLElement>(null);
   const row = useRef<HTMLButtonElement>(null);
@@ -238,12 +127,7 @@ function ToDecide({
     hasClicked.current = true;
     navigate({ hash, search }, { replace: true, state: { picked: id } });
   };
-  const showOnly = (one?: SuggestionType) => {
-    hasClicked.current = true;
-    setType(one);
-  };
   useEffect(() => {
-    if (isWide) showInList(row.current);
     if (!hasClicked.current) return;
     hasClicked.current = false;
     if (isWide) showStart(article.current);
@@ -258,159 +142,138 @@ function ToDecide({
     place?.focus({ preventScroll: true });
   }, [linked]);
 
-  const detail = shown ? (
-    <article
-      key={shown.id}
-      ref={article}
-      id={shown.id}
-      tabIndex={-1}
-      aria-label={plainSentence(shown.title)}
-      className={isWide ? `min-w-0 rounded-[10px] ${BELOW_BAR}` : 'px-2 pb-5'}
-    >
-      {isWide ? (
-        <Card className={ROOMY}>
-          <div className="flex items-start gap-3">
-            <TypeIcon type={typeOf(shown)} />
-            <div className="min-w-0">
-              <h2 className={`[&_code]:text-base ${HERO}`}>
-                <Sentence>{shown.title}</Sentence>
-              </h2>
-              <TypeAndPlace suggestion={shown} />
-            </div>
-          </div>
-          <Seen suggestion={shown} />
-          <SuggestionDetail suggestion={shown} />
-        </Card>
-      ) : (
-        <SuggestionDetail suggestion={shown} />
-      )}
-    </article>
-  ) : null;
+  const problem = problems[openAt];
+  if (problem && problem.kind !== lastKind) setLastKind(problem.kind);
+  const detail =
+    shown && problem ? (
+      <article
+        key={problem.kind}
+        ref={article}
+        id={shown.id}
+        tabIndex={-1}
+        aria-label={problem.title}
+        className={isWide ? `min-w-0 rounded-[10px] ${BELOW_BAR}` : 'pb-5 pl-[17px]'}
+      >
+        {isWide ? (
+          <Card className={ROOMY}>
+            <h2 className={HERO}>{problem.title}</h2>
+            <p className="m-0 mt-1 text-[15px] leading-[1.5] text-fg-2">{problem.why}</p>
+            <OneOf problem={problem} shown={shown} onPick={pick} />
+          </Card>
+        ) : (
+          <OneOf problem={problem} shown={shown} onPick={pick} />
+        )}
+      </article>
+    ) : null;
+  const listed = all || openAt >= FIRST ? problems : problems.slice(0, FIRST);
 
   return (
     <div className={LIST_AND_ONE}>
-      <Card labelledBy="to-decide" className={PICKED_CARD}>
-        <CardHead id="to-decide" title="To decide" note={note}>
-          <span className="text-xs text-fg-3 max-md:hidden">sessions with it</span>
-        </CardHead>
-        {types.length > 1 ? (
-          <div role="group" aria-label="What to show" className="mb-1.5 flex flex-wrap gap-1.5">
-            <Pick isOn={!type} onClick={() => showOnly(undefined)}>
-              All <span className="text-fg-3">{suggestions.length}</span>
-            </Pick>
-            {types.map((one) => (
-              <Pick key={one} isOn={type === one} onClick={() => showOnly(one)}>
-                <Dot color={TYPES[one].color} />
-                {TYPES[one].name}{' '}
-                <span className="text-fg-3">
-                  {suggestions.filter((suggestion) => typeOf(suggestion) === one).length}
-                </span>
-              </Pick>
-            ))}
-          </div>
-        ) : null}
-        <ul className="-mx-2 my-0 list-none p-0">
-          {listed.map((suggestion) => {
-            const { id, title } = suggestion;
-            const isShown = id === shown?.id;
+      <section
+        aria-label="Problems"
+        className="min-w-0 rounded-[10px] border border-line bg-panel px-2 py-1"
+      >
+        <ul className="m-0 list-none divide-y divide-line p-0">
+          {listed.map((one) => {
+            const isShown = isOpen(one);
+            const [first] = one.suggestions;
             return (
-              <li key={id} className={`border-t border-line first:border-t-0 ${BELOW_BAR}`}>
+              <li key={one.kind} className={BELOW_BAR}>
                 <button
                   ref={isShown ? row : undefined}
                   type="button"
-                  aria-controls={isShown ? id : undefined}
+                  aria-controls={isShown ? shown?.id : undefined}
                   aria-current={isWide ? isShown : undefined}
                   aria-expanded={isWide ? undefined : isShown}
-                  onClick={() => pick(isShown && !isWide ? NONE : id)}
-                  className={`flex w-full items-center gap-3 rounded-[6px] px-2 py-2.5 text-left ${BELOW_BAR} ${
-                    isShown ? 'bg-sel' : 'hover:bg-hover'
+                  onClick={() => pick(isShown && !isWide ? NONE : first.id)}
+                  className={`my-1 flex w-full gap-2.5 rounded-[6px] px-2 py-2.5 text-left leading-[1.45] ${BELOW_BAR} ${
+                    isShown && isWide ? 'bg-sel' : 'hover:bg-hover'
                   }`}
                 >
-                  <TypeIcon type={typeOf(suggestion)} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium [overflow-wrap:anywhere]">
-                      <Sentence>{title}</Sentence>
-                    </span>
-                    <TypeAndPlace suggestion={suggestion} />
+                  <span className="flex h-[1.45em] items-center">
+                    <Dot color={one.mark === 'repair' ? undefined : 'var(--warn)'} />
                   </span>
-                  <Share claim={suggestion.claim} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">{one.title}</span>
+                    <span className="block text-xs text-fg-3">{placesOf(one)}</span>
+                  </span>
                   {isWide ? null : (
                     <ChevronDown
                       aria-hidden
                       size={16}
-                      className={`shrink-0 text-fg-3 ${isShown ? 'rotate-180' : ''}`}
+                      className={`mt-0.5 shrink-0 text-fg-3 ${isShown ? 'rotate-180' : ''}`}
                     />
                   )}
                 </button>
-                {isShown && !isWide ? detail : null}
+                {isShown && !isWide ? (
+                  <>
+                    <p className="m-0 pl-[25px] text-fg-2">{one.why}</p>
+                    {detail}
+                  </>
+                ) : null}
               </li>
             );
           })}
         </ul>
-      </Card>
-      <div className={STACK}>
-        {isWide ? detail : null}
-        {children}
-      </div>
+        {listed.length < problems.length ? (
+          <button type="button" className={`my-1 ${QUIET_ACTION}`} onClick={() => setAll(true)}>
+            Show {problems.length - listed.length} more
+          </button>
+        ) : null}
+      </section>
+      {isWide ? detail : null}
     </div>
   );
 }
 
-function Pick({
-  children,
-  isOn,
-  onClick,
+/** What to do about a problem. With several places, the person picks one of them. */
+function OneOf({
+  onPick,
+  problem: { suggestions },
+  shown,
 }: {
-  children: ReactNode;
-  isOn: boolean;
-  onClick: () => void;
+  onPick: (id: string) => void;
+  problem: Problem;
+  shown: Suggestion;
 }) {
+  const id = useId();
+  const arePlaces = new Set(suggestions.map(({ claim }) => placeOf(claim))).size > 1;
   return (
-    <button
-      type="button"
-      aria-pressed={isOn}
-      onClick={onClick}
-      className={`inline-flex min-h-[26px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium max-md:min-h-[38px] ${
-        isOn ? 'border-fg-3 bg-sel text-fg' : 'border-line text-fg-2 hover:bg-hover hover:text-fg'
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-/** In how many of the sessions that could have it. */
-function Share({ claim: { of_sessions, sessions } }: { claim: Suggestion['claim'] }) {
-  return (
-    <span className="w-[76px] shrink-0 text-right text-xs max-md:hidden">
-      <span className="font-medium">{sessions}</span>{' '}
-      <span className="text-fg-3">of {of_sessions}</span>
-      <span className="mt-1 block">
-        <Bar share={sessions / Math.max(1, of_sessions)} />
-      </span>
-    </span>
-  );
-}
-
-/** How often it was seen, and when last. */
-function Seen({ suggestion: { claim, reasons } }: { suggestion: Suggestion }) {
-  const now = new Date();
-  return (
-    <Stats
-      items={[
-        ['Seen', plural(claim.times, 'time')],
-        ['In sessions', `${claim.sessions} of ${claim.of_sessions}`],
-        ['First', ageText(claim.first_seen_at, now)],
-        ['Last', ageText(claim.last_seen_at, now)],
-        ...(reasons.length > 1 ? [['One change for', `${reasons.length} things`] as const] : []),
-      ]}
-    />
+    <>
+      {suggestions.length > 1 ? (
+        <div className="mt-4">
+          <label htmlFor={id} className="block text-xs font-medium text-fg-3">
+            {arePlaces
+              ? 'Each project needs its own change. This is for'
+              : `There are ${suggestions.length} of them. This is about`}
+          </label>
+          <select
+            id={id}
+            value={shown.id}
+            onChange={(event) => onPick(event.target.value)}
+            className="mt-1 h-8 w-full max-w-[440px] rounded-[8px] border border-line-strong bg-raised px-2 text-fg max-md:h-10"
+          >
+            {suggestions.map((one) => (
+              <option key={one.id} value={one.id}>
+                {!arePlaces
+                  ? plainSentence(one.title)
+                  : suggestions.filter(({ claim }) => placeOf(claim) === placeOf(one.claim))
+                        .length > 1
+                    ? `${placeOf(one.claim)}: ${plainSentence(one.title)}`
+                    : placeOf(one.claim)}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      <SuggestionDetail key={shown.id} suggestion={shown} />
+    </>
   );
 }
 
 const SAVED = {
-  applied: 'Saved. It is below now, under “You made the change”.',
-  rejected: 'Saved. It is below now, under “Not useful for you”.',
+  applied: 'Saved. You find it below, in “What you decided before”.',
+  rejected: 'Saved. You find it below, in “What you decided before”.',
   open: 'Taken back. It is in the list again.',
 };
 
