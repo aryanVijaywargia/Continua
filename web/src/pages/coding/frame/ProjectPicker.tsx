@@ -14,9 +14,8 @@ import { useKept } from './useKept';
 const isIds = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((id) => typeof id === 'string');
 const NO_PINS: string[] = [];
-/** The height of a line, with the space to the next one. */
-const LINE = 31;
-const MOST = 300;
+/** While nobody knows how many projects there are. */
+const MANY_LINES = 10;
 
 /** What every page is about: all projects, one or several of them. */
 export function ProjectPicker() {
@@ -25,7 +24,7 @@ export function ProjectPicker() {
   const scopeName = useScopeName();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const [pins, setPins] = useKept('localStorage', 'continua_coding_pins', isIds, NO_PINS);
+  const [pins, setPins] = useKept('continua_coding_pins', isIds, NO_PINS);
   const [isOpen, setIsOpen] = useState(false);
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const close = (backToButton: boolean) => {
@@ -37,8 +36,8 @@ export function ProjectPicker() {
     if (!isError) {
       return (
         <div>
-          <Waiting className="mb-1 h-[30px] max-[1103px]:h-10" />
-          <Room height={MOST} />
+          <Waiting className="mb-px h-[30px] max-[1103px]:h-10" />
+          <Room lines={MANY_LINES} />
         </div>
       );
     }
@@ -50,15 +49,16 @@ export function ProjectPicker() {
   const projects = [...known.filter(isPinned), ...known.filter((project) => !isPinned(project))];
   const picked = projects.filter(({ id }) => chosen.includes(id));
   const name = picked.length === 1 ? fullName(picked[0]) : scopeName;
-  const only = (id?: string) => {
-    setProjects(id === undefined ? [] : [id]);
+  const choose = (ids: string[]) => {
+    setProjects(ids);
     // The page of one session is about that session, so there the choice would change nothing.
     if (pathname.startsWith(`${PATHS.sessions}/`)) navigate(PATHS.sessions);
   };
+  const only = (id?: string) => choose(id === undefined ? [] : [id]);
   /** All of them, one by one, is the same as no filter. */
   const toggle = (id: string) => {
     const next = chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id];
-    setProjects(known.every((project) => next.includes(project.id)) ? [] : next);
+    choose(known.every((project) => next.includes(project.id)) ? [] : next);
   };
   // Of all projects, so that a choice of them moves nothing.
   const { shown, temporary, unused } = splitProjects(projects, pins);
@@ -73,12 +73,12 @@ export function ProjectPicker() {
         aria-expanded={isOpen}
         aria-label={`Projects: ${name}`}
         onClick={() => setIsOpen(true)}
-        className="mb-1 flex min-h-[30px] w-full items-center justify-between rounded-[6px] px-2 text-left text-xs font-medium text-fg-3 hover:bg-hover hover:text-fg aria-expanded:bg-hover max-[1103px]:min-h-[40px]"
+        className="mb-px flex min-h-[30px] w-full items-center justify-between rounded-[6px] px-2 text-left text-xs font-medium text-fg-3 hover:bg-hover hover:text-fg aria-expanded:bg-hover max-[1103px]:min-h-[40px]"
       >
         Projects
         <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
       </button>
-      <Room height={lines * LINE}>
+      <Room lines={lines}>
         <ProjectList
           chosen={chosen}
           pins={pins}
@@ -109,12 +109,13 @@ export function ProjectPicker() {
 }
 
 /** The room for the list. It keeps its height, so that the menu below it never moves. */
-function Room({ children, height }: { children?: ReactNode; height: number }) {
+function Room({ children, lines }: { children?: ReactNode; lines: number }) {
   return (
     <div
       data-room=""
-      style={{ '--need': `${Math.min(MOST, height)}px` } as CSSProperties}
-      className="-mx-1 overflow-y-auto px-1 [scrollbar-width:thin] max-[1103px]:max-h-[calc(38*var(--vh))] min-[1104px]:h-[min(var(--need),max(150px,calc(100*var(--vh)-545px)))]"
+      style={{ '--lines': lines } as CSSProperties}
+      // A line has 30 or 40 px and one to the next, and a focus ring needs 3 at each end.
+      className="-mx-1 overflow-y-auto px-1 py-[3px] [scrollbar-width:thin] max-[1103px]:h-[min(calc(var(--lines)*41px+6px),calc(38*var(--vh)))] min-[1104px]:h-[min(calc(var(--lines)*31px+6px),300px,max(150px,calc(100*var(--vh)-545px)))]"
     >
       {children}
     </div>

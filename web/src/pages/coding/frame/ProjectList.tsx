@@ -17,6 +17,10 @@ const ADD =
 const GIVES_WAY =
   '[@media(hover:hover)]:group-hover/line:opacity-0 group-has-[[data-add]:focus-visible]/line:opacity-0';
 
+/** So that the button of the line covers no long name. */
+const MAKES_ROOM =
+  '[@media(hover:hover)]:group-hover/line:pr-8 group-has-[[data-add]:focus-visible]/line:pr-8';
+
 /** Each project on one line. A click shows only that one, on every page. */
 export function ProjectList({
   chosen,
@@ -35,12 +39,15 @@ export function ProjectList({
 }) {
   const { shown, temporary, unused } = splitProjects(projects, pins);
   const list = useRef<HTMLUListElement>(null);
-  const choice = chosen.join();
+  const before = useRef<readonly string[]>([]);
   // What was chosen somewhere else can be outside of the part that shows.
   useLayoutEffect(() => {
-    const line = list.current?.parentElement?.querySelector('[aria-pressed=true]');
+    const added = chosen.filter((id) => !before.current.includes(id)).at(-1);
+    before.current = chosen;
+    const lines = list.current?.parentElement?.querySelectorAll<HTMLElement>('[data-project]');
+    const line = [...(lines ?? [])].find(({ dataset }) => dataset.project === added);
     if (line) bringIntoView(line);
-  }, [choice]);
+  }, [chosen]);
 
   const line = (project: Project) => (
     <Line
@@ -96,9 +103,17 @@ function Aside({
   useLayoutEffect(() => {
     if (isOpen && part.current) bringIntoView(part.current);
   }, [isOpen]);
+  const fold = useRef<HTMLButtonElement>(null);
+  const wasUsed = useRef(false);
+  // A line that is left out goes away with its button, so the line above it takes the focus.
+  useLayoutEffect(() => {
+    if (wasUsed.current && document.activeElement === document.body) fold.current?.focus();
+    wasUsed.current = false;
+  }, [chosen.length]);
   return (
     <div ref={part} className="pt-px">
       <button
+        ref={fold}
         type="button"
         aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
@@ -111,7 +126,9 @@ function Aside({
         />
       </button>
       {isOpen || chosen.length > 0 ? (
-        <ul className={`${LIST} pt-px`}>{isOpen ? children : chosen}</ul>
+        <ul onClickCapture={() => (wasUsed.current = true)} className={`${LIST} pt-px`}>
+          {isOpen ? children : chosen}
+        </ul>
       ) : null}
     </div>
   );
@@ -134,19 +151,24 @@ function Line({
   const { hadProblem, hint, name } = project;
   const Sign = isOn ? X : Plus;
   return (
-    <li className={ROW}>
-      <button type="button" aria-pressed={isOn} onClick={onPick} className={MAIN}>
+    <li data-project={project.id} className={ROW}>
+      <button
+        type="button"
+        aria-pressed={isOn}
+        onClick={onPick}
+        className={`${MAIN} ${MAKES_ROOM}`}
+      >
         <span className="relative flex shrink-0">
           <ProjectIcon name={name} tint={tint} />
           {hadProblem ? (
             <span
-              role="img"
-              aria-label="the last session had a problem"
+              aria-hidden="true"
               className="absolute -right-[3px] -top-[3px] h-[7px] w-[7px] rounded-full bg-alarm ring-2 ring-rail"
             />
           ) : null}
         </span>
         <ProjectName name={name} hint={hint} />
+        {hadProblem ? <span className="sr-only">, the last session had a problem</span> : null}
         {isPinned ? (
           <Pin
             role="img"
@@ -168,15 +190,19 @@ function Line({
   );
 }
 
+/** The room that the focus ring of a line needs. */
+const RING = 3;
+
 /** Scrolls only the list, and never the page around it. */
 function bringIntoView(element: Element) {
   const room = element.closest('[data-room]');
   if (!room) return;
   const own = element.getBoundingClientRect();
   const view = room.getBoundingClientRect();
-  const above = own.top - view.top;
-  const below = own.bottom - view.bottom;
+  const zoom = zoomOf(room);
+  const above = own.top - view.top - RING * zoom;
+  const below = own.bottom - view.bottom + RING * zoom;
   // Of what is higher than the list, the start.
   const by = above < 0 ? above : Math.max(0, Math.min(above, below));
-  room.scrollTop += by / zoomOf(room);
+  room.scrollTop += by / zoom;
 }

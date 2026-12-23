@@ -1055,15 +1055,49 @@ describe('the projects in the side menu', () => {
     expect(await screen.findByText('10 sessions')).toBeInTheDocument();
   });
 
+  it('opens the list of sessions also when one more project is chosen', async () => {
+    const api = createSampleApi();
+    const { sessions } = await api.listSessions({});
+    const { router, user } = open(sessionPath(sessions[0].id), api);
+    await user.click(await screen.findByRole('button', { name: 'Also show harbor-api' }));
+    expect(router.state.location.pathname).toBe(PATHS.sessions);
+    expect(await chosen()).toEqual(['harbor-api']);
+  });
+
+  it('scrolls to a project that is added, and nowhere when one is left out', async () => {
+    const { user } = open('/agents');
+    const room = (await line('ferry-maps')).closest('[data-room]')!;
+    const place = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element
+    ) {
+      if (this === room) return new DOMRect(0, 100, 240, 150);
+      const at = [...room.querySelectorAll('li')].indexOf(this as HTMLLIElement);
+      return new DOMRect(0, 103 + 31 * at - room.scrollTop, 240, 30);
+    });
+    try {
+      await user.click(await line('quill-parser'));
+      expect(room.scrollTop).toBe(0);
+      const last = (await lines()).at(-1)!;
+      const at = (await lines()).length;
+      await user.click(last.nextElementSibling!);
+      const below = 103 + 31 * at + 30 + 3 - 250;
+      expect(room.scrollTop).toBe(below);
+      await user.click(last.nextElementSibling!);
+      expect(room.scrollTop).toBe(below);
+    } finally {
+      place.mockRestore();
+    }
+  });
+
   it('marks a project whose last session had a problem', async () => {
     const api = changedApi(({ repository, sessions }) => {
       sessions[0].facts = repository.name === 'harbor-api' ? [{ kind: 'ended_failing' }] : [];
     });
     open('/agents', api);
     await screen.findByRole('button', { name: 'Also show harbor-api' });
-    const dot = { name: 'the last session had a problem' };
-    expect(within(await line('harbor-api')).getByRole('img', dot)).toBeInTheDocument();
-    expect(within(await line('ferry-maps')).queryByRole('img', dot)).toBeNull();
+    const problem = /the last session had a problem/;
+    expect(await line('harbor-api')).toHaveAccessibleName(problem);
+    expect(await line('ferry-maps')).not.toHaveAccessibleName(problem);
   });
 
   it('folds away the projects that nobody used for 30 days', async () => {
@@ -1083,6 +1117,11 @@ describe('the projects in the side menu', () => {
     await user.click(fold);
     expect(await names()).toContain('ferry-maps');
     expect(await names()).not.toContain('harbor-api');
+    // The focus does not go away with its line.
+    (await menu()).getByRole('button', { name: 'Leave out ferry-maps' }).focus();
+    await user.keyboard('{Enter}');
+    expect(await names()).not.toContain('ferry-maps');
+    expect(fold).toHaveFocus();
   });
 
   it('keeps temporary folders in one folded line, and finds them by name', async () => {
