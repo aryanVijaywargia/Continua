@@ -25,6 +25,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -57,12 +58,14 @@ type DB struct {
 	// quick is true for what Quick returned.
 	quick      bool
 	background *background
+	// toJoin is set when joinCopies failed.
+	toJoin *atomic.Bool
 }
 
 // Open opens the file at path, and creates it when it does not exist. It finishes a removal
 // of text that a crash interrupted.
 func Open(ctx context.Context, path string) (*DB, error) {
-	db := &DB{path: path, found: &foundCache{}, sessions: &sessionsCache{}, folders: &folders{}, background: newBackground()}
+	db := &DB{path: path, found: &foundCache{}, sessions: &sessionsCache{}, folders: &folders{}, background: newBackground(), toJoin: &atomic.Bool{}}
 	file, err := sqlite.OpenFile(ctx, path, sqlite.Component{
 		Name:       SchemaComponent,
 		Migrations: codingschema.Migrations,
@@ -139,7 +142,7 @@ func openReadOnly(ctx context.Context, path string, setup ...string) (*DB, error
 	if err != nil {
 		return nil, err
 	}
-	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB()), found: &foundCache{}, sessions: &sessionsCache{}, folders: &folders{}, background: newBackground()}, nil
+	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB()), found: &foundCache{}, sessions: &sessionsCache{}, folders: &folders{}, background: newBackground(), toJoin: &atomic.Bool{}}, nil
 }
 
 // nameMachine gives the machine that Continua runs on the name of its host.
@@ -275,7 +278,7 @@ func (db *DB) MayRead(ctx context.Context, project string) (bool, error) {
 
 // MayTell is MayRead for the id of a project. What was read stays stored after the user took the
 // permission back, but an agent gets nothing of it. Of joined projects it needs the permission for
-// each, and what the user says about one of them counts for all.
+// each. Two copies that Continua joined itself are only one project while it is the same for both.
 func (db *DB) MayTell(ctx context.Context, id string) (bool, error) {
 	permission, err := db.Permission(ctx)
 	if err != nil {
@@ -292,12 +295,13 @@ func (db *DB) MayTell(ctx context.Context, id string) (bool, error) {
 
 // allowProject records that the user lets Continua read the sessions of these agents in a project,
 // beside what it may read already. It is the project that the user was asked about: it is not
-// looked up here, because its folder can be a part of another one by now.
+// looked up here, because its folder can be a part of another one by now. It counts for the folders
+// that the user joined with it, and not for a copy that Continua joined itself.
 func (db *DB) allowProject(ctx context.Context, agents []agentlog.Agent, project string, now int64) error {
 	if project == "" {
 		return ErrNoProject
 	}
-	ids, err := db.group(ctx, repositoryID(db.folders.named(project)))
+	ids, err := db.joinedByUser(ctx, repositoryID(db.folders.named(project)))
 	if err != nil {
 		return err
 	}
@@ -315,7 +319,7 @@ func (db *DB) allowProject(ctx context.Context, agents []agentlog.Agent, project
 	if err != nil {
 		return fmt.Errorf("store the consent for a project: %w", err)
 	}
-	return nil
+	return db.joinCopies(ctx)
 }
 
 // forbidProject takes back the permission for one project, and fails with ErrNotFound when there is
@@ -342,14 +346,17 @@ func (db *DB) forbidProject(ctx context.Context, id string) error {
 	if removed == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return db.joinCopies(ctx)
 }
 
 // forbidAll takes back all that the user allowed.
 func (db *DB) forbidAll(ctx context.Context) error {
-	return db.write(ctx, func(q *codingsqlite.Queries) error {
+	if err := db.write(ctx, func(q *codingsqlite.Queries) error {
 		return errors.Join(q.DeleteConsents(ctx), q.DeleteProjectConsents(ctx))
-	})
+	}); err != nil {
+		return err
+	}
+	return db.joinCopies(ctx)
 }
 
 // setConsents records that the user lets Continua read all sessions of these agents and of no
@@ -373,7 +380,7 @@ func (db *DB) setConsents(ctx context.Context, agents []agentlog.Agent, change S
 	if err != nil {
 		return fmt.Errorf("store the consent: %w", err)
 	}
-	return db.finishRemoval(ctx)
+	return errors.Join(db.joinCopies(ctx), db.finishRemoval(ctx))
 }
 
 // ChangeSettings changes the settings. Turning HideText on removes the stored text, also from

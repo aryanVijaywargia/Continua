@@ -56,7 +56,8 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 		return fmt.Errorf("delete the session %s: %w", id, err)
 	}
 	db.found.forget()
-	return db.finishRemoval(ctx)
+	// Copies can have been joined with this project, which can be gone now.
+	return errors.Join(db.joinCopies(ctx), db.finishRemoval(ctx))
 }
 
 // Deleted has the MainKey of each session that the user deleted, and the Key of each of its

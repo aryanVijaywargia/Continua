@@ -808,7 +808,7 @@ func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) (Sou
 }
 
 const listFolders = `-- name: ListFolders :many
-SELECT id, name, path, project, remote FROM repositories WHERE path IS NOT NULL ORDER BY id
+SELECT id, name, path, project, remote, "temporary" FROM repositories WHERE path IS NOT NULL ORDER BY id
 `
 
 func (q *Queries) ListFolders(ctx context.Context) ([]Repository, error) {
@@ -826,6 +826,7 @@ func (q *Queries) ListFolders(ctx context.Context) ([]Repository, error) {
 			&i.Path,
 			&i.Project,
 			&i.Remote,
+			&i.Temporary,
 		); err != nil {
 			return nil, err
 		}
@@ -1141,19 +1142,26 @@ func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) er
 }
 
 const upsertRepository = `-- name: UpsertRepository :exec
-INSERT INTO repositories (id, name, path) VALUES (?, ?, ?)
+INSERT INTO repositories (id, name, path, temporary) VALUES (?, ?, ?, ?)
 ON CONFLICT (id) DO UPDATE
-SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.path, repositories.path)
+SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.path, repositories.path),
+    temporary = coalesce(excluded.temporary, repositories.temporary)
 `
 
 type UpsertRepositoryParams struct {
-	ID   string
-	Name *string
-	Path *string
+	ID        string
+	Name      *string
+	Path      *string
+	Temporary *int64
 }
 
 func (q *Queries) UpsertRepository(ctx context.Context, arg UpsertRepositoryParams) error {
-	_, err := q.exec(ctx, q.upsertRepositoryStmt, upsertRepository, arg.ID, arg.Name, arg.Path)
+	_, err := q.exec(ctx, q.upsertRepositoryStmt, upsertRepository,
+		arg.ID,
+		arg.Name,
+		arg.Path,
+		arg.Temporary,
+	)
 	return err
 }
 
