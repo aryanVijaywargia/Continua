@@ -37,9 +37,7 @@ def crash() -> None:
 
 async def ask(client: Any, way: str = "", hello: str = "Hello") -> str:
     """Ask in one of the ways of the client, and return the text of the answer."""
-    is_async = (
-        "Async" in type(client).__mro__[2 if isinstance(client, _model._Journaled) else 0].__name__
-    )
+    is_async = isinstance(client, anthropic.AsyncAnthropic | openai.AsyncOpenAI)
     messages: Any = [{"role": "user", "content": hello}]
     way = way or ("messages" if hasattr(client, "messages") else "chat")
 
@@ -361,21 +359,58 @@ async def test_a_resume_leaves_a_stream_where_the_first_pass_did(
     assert len(model.requests) == 2
 
 
-def test_a_program_that_leaves_a_stream_at_the_finish(journal: FakeJournal, model: Model) -> None:
-    """It has the whole answer then."""
-    client = continua.wrap(model.client("OpenAI"))
+@pytest.mark.parametrize("way", ["closed", "open", "broken"])
+@pytest.mark.parametrize("kind", ["OpenAI", "AsyncOpenAI", "Anthropic", "AsyncAnthropic"])
+async def test_a_program_that_leaves_a_stream_at_the_finish(
+    journal: FakeJournal, model: Model, kind: str, way: str
+) -> None:
+    """It has the whole answer then, and the journal has it before the program goes on."""
+    is_openai = "OpenAI" in kind
+
+    def break_off(number: int, library: Any) -> Any:
+        parts = [sse([event]) for event in (chat_events if is_openai else anthropic_events)("all")]
+
+        class Broken(library.SyncByteStream, library.AsyncByteStream):  # type: ignore[misc]
+            def __iter__(self) -> Any:
+                yield from parts[:-1] if is_openai else parts
+                raise library.ReadError("reset")
+
+            async def __aiter__(self) -> Any:
+                for part in self:
+                    yield part
+
+        return library.Response(200, stream=Broken())
+
+    if way == "broken":
+        model.instead = break_off
+    client = continua.wrap(model.client(kind))
+    ask: Any = client.chat.completions if is_openai else client.messages
+    options: Any = {} if is_openai else {"max_tokens": 9}
+
+    def is_last(event: Any) -> bool:
+        if is_openai:
+            return bool(event.choices[0].finish_reason)
+        return event.type == "message_delta"
+
     for _ in range(2):
-        text = ""
-        with pytest.raises(RuntimeError, match="crash"), continua.run("agent", key="k"):
-            stream = client.chat.completions.create(model="m", messages=MESSAGES, stream=True)
-            for chunk in stream:
-                text += chunk.choices[0].delta.content or ""
-                if chunk.choices[0].finish_reason:
-                    break
-            stream.close()
-            crash()
-        assert text == "answer 1"
-    assert [step["status"] for step in journal.steps] == ["completed"]
+        with pytest.raises(RuntimeError, match="crash"):
+            async with continua.run("agent", key="k"):
+                stream = ask.create(model="m", messages=MESSAGES, stream=True, **options)
+                if kind.startswith("Async"):
+                    stream = await stream
+                    async for event in stream:
+                        if is_last(event):
+                            break
+                else:
+                    for event in stream:
+                        if is_last(event):
+                            break
+                assert [step["status"] for step in journal.steps] == ["completed"]
+                if way == "closed":
+                    await stream.close() if kind.startswith("Async") else stream.close()
+                crash()
+        assert [step["status"] for step in journal.steps] == ["completed"]
+    assert len(model.requests) == 1
 
 
 @pytest.mark.parametrize("way", ["error", "failed", "half"])
@@ -420,6 +455,49 @@ async def test_no_secret_goes_to_the_journal(journal: FakeJournal, model: Model,
     assert "Illegal header value" in journal.steps[0]["error"]
     assert "HTTP 401" in journal.steps[1]["error"]
     assert "sk-secret" not in json.dumps(journal.requests)
+
+
+@pytest.mark.parametrize("key", ['sk-"secret', "sk-top\x00secret", "team-a-secret"])
+def test_a_secret_in_another_form(journal: FakeJournal, model: Model, key: str) -> None:
+    forms = [json.dumps(key), repr(key.encode()), key]
+
+    def fail(number: int, library: Any) -> Any:
+        return library.Response(401, text=f"The key {forms[number - 1]} is wrong")
+
+    model.instead = fail
+    options: Any = {"max_retries": 0, "default_headers": {"x-team": "team-a"}}
+    client = continua.wrap(model.client("OpenAI", **options).with_options(api_key=key))
+    with continua.run("agent", key="k"):
+        for _ in forms:
+            with pytest.raises(openai.APIError):
+                client.chat.completions.create(model="m", messages=MESSAGES)
+    assert len(journal.steps) == 3
+    assert "secret" not in json.dumps(journal.requests)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_copy_with_other_connections(journal: FakeJournal, model: Model, kind: str) -> None:
+    other = model.client(kind)._client
+    client = continua.wrap(model.client(kind))
+    copies = [client.with_options(http_client=other), client.copy(timeout=3)]
+    async with continua.run("agent", key="k"):
+        for copy in copies:
+            assert isinstance(copy, _model._Journaled)
+            await ask(copy)
+    assert len(journal.steps) == 2
+
+
+def test_an_older_version_of_a_client(model: Model) -> None:
+    """It makes the parts of the client at once."""
+
+    class Part:
+        _client: Any = None
+
+    client = model.client("OpenAI")
+    client.part = Part()
+    client.part._client = client
+    with pytest.raises(TypeError, match=r"needs version 1\.78 or later of the package openai"):
+        continua.wrap(client)
 
 
 async def test_a_group_of_errors_does_not_hide_the_error_of_the_journal(

@@ -31,6 +31,10 @@ _CLIENTS = {
     "anthropic": ("Anthropic", "AsyncAnthropic"),
     "openai": ("OpenAI", "AsyncOpenAI"),
 }
+_NEEDS = {
+    "anthropic": "version 0.51 or later of the package anthropic",
+    "openai": "version 1.78 or later of the package openai",
+}
 _PATHS = {
     "anthropic": re.compile(r"/(messages|complete)$"),
     "openai": re.compile(r"/(chat/completions|completions|responses)$"),
@@ -92,6 +96,10 @@ def wrap(client: T) -> T:
         for name, value in original.__dict__.items()
         if not isinstance(getattr(kind, name, None), functools.cached_property)
     }
+    if any(getattr(value, "_client", None) is original for value in wrapped.__dict__.values()):
+        # An older version makes client.messages at once, and it would not use the journal.
+        needs = _NEEDS[provider]
+        raise TypeError(f"continua.wrap needs {needs}, and this version is older")
     state: Any = wrapped
     state._client = journaled
     if hasattr(state, "_middleware_chain"):  # it belongs to the original too
@@ -130,12 +138,21 @@ def _raise(error: BaseException) -> NoReturn:
 
 @functools.cache
 def _client_type(base: type[Any]) -> type[Any]:
-    """Return a type whose copies, such as those of ``with_options``, are wrapped too."""
+    """Return the type of a wrapped client."""
     import inspect
+
+    class JournaledCopies(_Journaled, base):  # type: ignore[misc]
+        def copy(self, *args: Any, **kwargs: Any) -> Any:
+            # With a client of the plain type, because some options get lost in another type.
+            plain = object.__new__(base)
+            plain.__dict__ = {**self.__dict__, "_client": self._client._original}
+            return wrap(plain.copy(*args, **kwargs))
+
+        with_options = copy
 
     if inspect.iscoroutinefunction(base.request):
 
-        class JournaledAsyncClient(_Journaled, base):  # type: ignore[misc]
+        class JournaledAsyncClient(JournaledCopies):
             async def request(self, *args: Any, **kwargs: Any) -> Any:
                 try:
                     return await super().request(*args, **kwargs)
@@ -144,7 +161,7 @@ def _client_type(base: type[Any]) -> type[Any]:
 
         return JournaledAsyncClient
 
-    class JournaledClient(_Journaled, base):  # type: ignore[misc]
+    class JournaledClient(JournaledCopies):
         def request(self, *args: Any, **kwargs: Any) -> Any:
             try:
                 return super().request(*args, **kwargs)
@@ -173,12 +190,20 @@ def _http_type(base: type[Any], provider: str) -> type[Any]:
                         # Before the program gets the end: it can stop to read then.
                         if answer.is_at_end:
                             drive(answer.end_stream())
-                        yield part
+                        yield from answer.ready(part)
                 rest = answer.rest()
                 drive(answer.end_stream())
-                yield rest
+                yield from answer.ready(rest, last=True)
             except Exception as error:
-                raise drive(answer.failed(error)) from error.__cause__
+                failure = error
+            else:
+                return
+            has_all = answer.has_all(failure)
+            if has_all:
+                drive(answer.end_stream())
+            yield from answer.ready(last=True)
+            if not has_all:
+                raise drive(answer.failed(failure)) from failure.__cause__
 
         def close(self) -> None:
             self._response.close()
@@ -196,12 +221,23 @@ def _http_type(base: type[Any], provider: str) -> type[Any]:
                     for part in answer.split(chunk):
                         if answer.is_at_end:
                             await drive(answer.end_stream())
-                        yield part
+                        for event in answer.ready(part):
+                            yield event
                 rest = answer.rest()
                 await drive(answer.end_stream())
-                yield rest
+                for event in answer.ready(rest, last=True):
+                    yield event
             except Exception as error:
-                raise (await drive(answer.failed(error))) from error.__cause__
+                failure = error
+            else:
+                return
+            has_all = answer.has_all(failure)
+            if has_all:
+                await drive(answer.end_stream())
+            for event in answer.ready(last=True):
+                yield event
+            if not has_all:
+                raise (await drive(answer.failed(failure))) from failure.__cause__
 
         async def aclose(self) -> None:
             await self._response.aclose()
@@ -337,6 +373,9 @@ class _Answer:
         # Whether the model has said everything, and whether the stream has ended too.
         self._complete = False
         self._ended = False
+        # Whether only the end is missing, and the events that wait for it.
+        self._ends = False
+        self._held: list[bytes] = []
 
     def begin(self) -> Flow[Any]:
         """Return the recorded answer as a response, or None when the model has to answer."""
@@ -417,6 +456,23 @@ class _Answer:
             yield event
         self._from = max(0, len(self._rest) - 3)
 
+    def ready(self, part: bytes = b"", last: bool = False) -> list[bytes]:
+        """Return the events that the program gets now.
+
+        A program can stop to read at the event that says why the model stopped, and leave the
+        stream open. So this event waits for the end, which comes right after it. Then the answer
+        is in the journal before the program goes on.
+        """
+        self._held.append(part)
+        if self._ends and not self._ended and not last:
+            return []
+        ready, self._held = self._held, []
+        return ready
+
+    def has_all(self, error: Exception) -> bool:
+        """Whether the connection broke after the answer. A recorded answer has no such error."""
+        return self._complete and self._problem is None and not isinstance(error, ContinuaError)
+
     def rest(self) -> bytes:
         """Return what came after the last event."""
         rest = bytes(self._rest)
@@ -454,8 +510,11 @@ class _Answer:
                 self._started_choices.add(choice.get("index", 0))
                 if choice.get("finish_reason"):
                     self._ended_choices.add(choice.get("index", 0))
-            # The number of tokens can come after it.
+            # The number of tokens can come after it. Some servers send no other end.
             self._complete = self._ended_choices >= self._started_choices
+            delta = data.get("delta")
+            stops = isinstance(delta, dict) and bool(delta.get("stop_reason"))
+            self._ends = self._complete or event == "message_delta" and stops
             # The last event of the older completions of Anthropic.
             self._ended = event == "completion" and bool(data.get("stop_reason"))
             self._complete |= self._ended
@@ -490,7 +549,7 @@ class _Answer:
         """Account for a stream that the program does not read any more."""
         if not self.call.over:
             value, problem = self._stream()
-            if problem is not None:
+            if problem is not None or self._held:
                 self.call.close(ContinuaError("The stream was not read to its end"))
             elif self._is_recorded:
                 self.call.close()
@@ -512,10 +571,16 @@ class _Answer:
 
     def _without_secrets(self, text: str) -> str:
         """Remove the values of the headers. An error can say which value was wrong."""
-        for name, value in self._request.headers.items():
-            for part in value.split():
-                if len(part) >= _MIN_SECRET and not _NO_SECRET.match(name):
-                    text = text.replace(part, "***")
+        secrets = {
+            form
+            for name, value in self._request.headers.items()
+            if not _NO_SECRET.match(name)
+            for part in value.split()
+            if len(part) >= _MIN_SECRET
+            for form in (part, repr(part)[1:-1], repr(part.encode())[2:-1], json.dumps(part)[1:-1])
+        }
+        for secret in sorted(secrets, key=len, reverse=True):  # one can be the start of another
+            text = text.replace(secret, "***")
         return text[:_MAX_PROBLEM]
 
     def failed(self, error: Exception) -> Flow[Exception]:
