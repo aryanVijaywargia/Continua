@@ -12,7 +12,7 @@ import {
 } from '../words';
 import { Decide } from './Decide';
 import { GroupBody } from './GroupBody';
-import { Block, Change, Part } from './parts';
+import { Block, Change, Part, ToCleanUp } from './parts';
 import type { Suggestion } from './useSuggestions';
 
 /** What Continua saw, what would help, and what the person can do with it. */
@@ -28,13 +28,15 @@ export function SuggestionDetail({ suggestion }: { suggestion: Suggestion }) {
       ) : (
         <ClaimBody claim={claim} reasons={reasons} />
       )}
-      <p className="m-0 mt-4 text-xs leading-[1.6] text-fg-3">
-        Change it yourself, or ask your{' '}
-        <Link to={PATHS.connect} className={TEXT_LINK}>
-          connected agent
-        </Link>
-        . From here, with your yes or full access: <Planned />
-      </p>
+      {claim.kind === 'unused_extension' ? null : (
+        <p className="m-0 mt-4 text-xs leading-[1.6] text-fg-3">
+          Change it yourself, or ask your{' '}
+          <Link to={PATHS.connect} className={TEXT_LINK}>
+            connected agent
+          </Link>
+          . From here, with your yes or full access: <Planned />
+        </p>
+      )}
     </>
   );
 }
@@ -111,7 +113,7 @@ function SawText({
 }
 
 function ClaimBody({
-  claim: { agent, change = '', last_seen_at, of_sessions, proof, sessions, where },
+  claim: { agent, change = '', kind, last_seen_at, of_sessions, proof, sessions, where },
   reasons,
 }: {
   claim: CodingClaim;
@@ -135,7 +137,9 @@ function ClaimBody({
         {where ? 'One line in the instructions of the agent.' : <Sentence>{change}</Sentence>}
       </Part>
       {where ? <Change file={where} text={change} /> : null}
-      <Decide reasons={reasons} change={where ? change : undefined} />
+      <Decide reasons={reasons} change={where ? change : undefined}>
+        {kind === 'unused_extension' ? <ToCleanUp /> : null}
+      </Decide>
     </>
   );
 }

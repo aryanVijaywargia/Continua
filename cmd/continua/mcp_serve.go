@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/ai"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/coding"
@@ -52,7 +53,8 @@ With --tools coding, the tools answer about the past sessions of the coding agen
 how a command went, what goes wrong, which skills are used. They read only the project of the
 folder in which the agent runs, from coding.db in $CONTINUA_HOME, which has the sessions that
 the user lets Continua read. For a project without that permission, coding_checkup lets the
-agent ask the user, and reads its sessions after a yes. These tools need no CONTINUA_AI_PREVIEW, and stop with CONTINUA_AI_DISABLED=1. --tools all serves both.`,
+agent ask the user, and reads its sessions after a yes. coding_clean_up changes the settings of
+the agents, and only after the user said yes to its question. These tools need no CONTINUA_AI_PREVIEW, and stop with CONTINUA_AI_DISABLED=1. --tools all serves both.`,
 		// Hidden until the AI features pass their release gate (#625).
 		Hidden: true,
 		Args:   cobra.NoArgs,
@@ -138,7 +140,11 @@ func codingSource(cfg *config.Config) (*mcpserver.Coding, error) {
 			return nil, fmt.Errorf("find the folder of the project: %w", err)
 		}
 	}
-	return &mcpserver.Coding{Path: path, Folder: folder, Histories: coding.LocalHistories()}, nil
+	places, err := agentsetup.DefaultPlaces()
+	if err != nil {
+		return nil, err
+	}
+	return &mcpserver.Coding{Path: path, Folder: folder, Histories: coding.LocalHistories(), Places: places}, nil
 }
 
 // traceSource opens the traces of a project for one call.

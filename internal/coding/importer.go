@@ -233,7 +233,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 			files = slices.DeleteFunc(files, func(file agentlog.File) bool {
 				project := im.projectOf(history, cmp.Or(mains[file.Source.MainKey], &file))
 				im.projects[file.Source.Key] = project
-				return !allowed.covers(history.Agent(), project)
+				return !allowed.Covers(history.Agent(), project)
 			})
 		}
 		total += len(files)

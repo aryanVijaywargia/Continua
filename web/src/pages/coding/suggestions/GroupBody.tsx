@@ -12,7 +12,7 @@ import {
   skillPath,
 } from '../words';
 import { Decide } from './Decide';
-import { Change, Part } from './parts';
+import { Change, Part, ToCleanUp } from './parts';
 import type { Reason, Suggestion } from './useSuggestions';
 
 /** So many are there at once. The others come with a click. */
@@ -136,7 +136,9 @@ function UnusedExtensions({
           ? ' A plugin goes off as a whole, so look first if you use another part of it.'
           : ''}
       </Part>
-      <Decide reasons={reasons} />
+      <Decide reasons={reasons}>
+        <ToCleanUp />
+      </Decide>
     </>
   );
 }

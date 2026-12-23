@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
-import { Label } from '../kit';
+import { Link } from 'react-router-dom';
+import { Label, MAIN_ACTION } from '../kit';
+import { PATHS } from '../words';
 import { projectOf, WHOLE_SETUP, type Suggestion } from './useSuggestions';
 
 export function Part({ children, title }: { children: ReactNode; title: string }) {
@@ -46,5 +48,14 @@ export function TypeAndPlace({ suggestion: { claim } }: { suggestion: Suggestion
     <span className="block text-xs text-fg-3">
       {TYPES[claim.kind] ?? 'Worth a look'} · <span>{projectOf(claim)?.name ?? WHOLE_SETUP}</span>
     </span>
+  );
+}
+
+/** To the page that switches off what no session used, with one yes. */
+export function ToCleanUp() {
+  return (
+    <Link to={PATHS.cleanUp} className={MAIN_ACTION}>
+      Choose what to switch off
+    </Link>
   );
 }

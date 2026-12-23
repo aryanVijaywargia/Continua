@@ -42,6 +42,7 @@ export const PATHS = {
   tools: '/agents/tools',
   evals: '/agents/evals',
   suggestions: '/agents/suggestions',
+  cleanUp: '/agents/clean-up',
   connect: '/agents/connect',
   settings: '/agents/settings',
 } as const;

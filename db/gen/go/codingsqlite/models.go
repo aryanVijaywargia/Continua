@@ -128,6 +128,20 @@ type Setting struct {
 	Removals      int64
 }
 
+type SetupChange struct {
+	ID       int64
+	Item     string
+	Agent    string
+	Kind     string
+	Name     string
+	Project  string
+	Subject  string
+	State    string
+	Edit     *string
+	At       int64
+	UndoneAt *int64
+}
+
 type Source struct {
 	ID            int64
 	Session       int64

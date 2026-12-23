@@ -5092,6 +5092,69 @@ paths:
           $ref: '#/components/responses/CodingNoConsent'
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/clean-up:
+    get:
+      operationId: getCodingCleanUp
+      summary: Show what can go from the setup of the coding agents
+      description: |
+        Reads the skills, the MCP servers and the instruction files of the user and of their
+        projects, and compares them with the stored sessions: what no session uses, what is there
+        two times, and what does not work any more. The files are read at each request and are not
+        stored. Only projects that the user lets Continua read are in the answer.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+      responses:
+        '200':
+          description: What can go, and what the user switched off or keeps
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingCleanUp'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+    put:
+      operationId: changeCodingSetup
+      summary: Switch off, keep or bring back something in the setup
+      description: |
+        `switch_off` changes one entry in a settings file of the agent, or takes a rule out of an
+        instruction file, and keeps what it takes to undo it. No skill, no server and no file is
+        deleted. `keep` changes no file and takes it out of the suggestions. `bring_back` undoes
+        both. One that does not work stops no other one, and its result says why.
+
+        The ids come from `GET /api/coding/clean-up`. The server looks for them again in the files,
+        so a request can't name a file.
+      tags:
+        - Coding agents
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodingSetupRequest'
+      responses:
+        '200':
+          description: What became of each of them, in the order of the request. An id that is there two times has one result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingSetupResults'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
   /api/coding/findings/{id}/review:
     put:
       operationId: reviewCodingFinding
@@ -12494,6 +12557,134 @@ components:
           type: string
           format: date-time
           description: The time of the newest step that Continua has read. Absent without one.
+    CodingCleanUp:
+      type: object
+      required:
+        - reading
+        - items
+        - done
+      properties:
+        reading:
+          type: boolean
+          description: |
+            True while Continua has not read all sessions. It does not say what is unused then.
+        items:
+          type: array
+          description: What can go
+          items:
+            $ref: '#/components/schemas/CodingSetupItem'
+        done:
+          type: array
+          description: |
+            What the user switched off with Continua or keeps, the last first. It also has what they
+            switched off in a project that Continua may not read any more.
+          items:
+            $ref: '#/components/schemas/CodingSetupItem'
+    CodingSetupItem:
+      type: object
+      description: |
+        A skill, an MCP server or a rule of an instruction file. An item of `items` has a `change`
+        when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
+      required:
+        - id
+        - kind
+        - agent
+        - name
+        - says
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+            - skill
+            - mcp_server
+            - rule
+        reason:
+          type: string
+          description: |
+            - `unused`: no session used it
+            - `double`: the same server or the same rule is there two times
+            - `missing`: the program of the server is not there any more
+            - `old_rule`: the rule names a command or a file that the project does not have any
+              more. It can be better to correct it than to take it out
+          enum:
+            - unused
+            - double
+            - missing
+            - old_rule
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        name:
+          type: string
+          description: The name, or the text of a rule
+        repository:
+          $ref: '#/components/schemas/CodingRepository'
+        says:
+          type: string
+          description: Why it can go, or what was done, in plain sentences
+        change:
+          type: string
+          description: What Continua changes after a yes
+        by_hand:
+          type: string
+          description: What the user can do when Continua does not change it
+        state:
+          type: string
+          enum:
+            - 'off'
+            - kept
+        at:
+          type: string
+          format: date-time
+          description: When the user decided
+    CodingSetupRequest:
+      type: object
+      required:
+        - action
+        - ids
+      properties:
+        action:
+          type: string
+          enum:
+            - switch_off
+            - keep
+            - bring_back
+        ids:
+          type: array
+          description: |
+            Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: string
+    CodingSetupResults:
+      type: object
+      required:
+        - results
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingSetupResult'
+    CodingSetupResult:
+      type: object
+      required:
+        - id
+        - done
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        done:
+          type: boolean
+        problem:
+          type: string
+          description: Why it is not done
+        change:
+          type: string
+          description: The id to bring it back, after `switch_off` and `keep`
     CodingSpentOn:
       type: object
       description: |

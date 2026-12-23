@@ -14,7 +14,7 @@ import (
 // first 512 characters, so the first paragraph says all that matters.
 const codingInstructions = `Continua knows what happened in the past coding agent sessions of this project. Ask it when a shell command failed twice or before a costly or risky one (coding_check_command), when the user asks about past work, problems, tokens or skills (coding_overview), or when you look for how something was solved before (coding_search). Do not ask at the start of every task.
 
-The other coding tools: coding_checkup is the first look at a project, and later says what is new; it asks the user for permission when it needs one. coding_suggestions has changes that make the setup better, coding_extensions says which skills and MCP servers are used, and coding_open shows the proof behind an id. None of them changes a file of the project.
+The other coding tools: coding_checkup is the first look at a project, and later says what is new; it asks the user for permission when it needs one. coding_suggestions has changes that make the setup better, coding_extensions says which skills and MCP servers are used, and coding_open shows the proof behind an id. Only coding_clean_up changes a file: it switches off what the user does not need in their setup, asks them itself, and can bring it back.
 
 A claim has numbers, dates and proof. still_true says yes, no or unknown: unknown means that the last sessions do not show it, so check before you rely on it. Open one case with coding_open before you change something because of a claim. Tell the user the numbers, and change files only after they agree. When a command was refused, ask the user, and do not look for a way around it.
 
@@ -99,6 +99,18 @@ Change nothing before I agree.`,
 2. Call coding_suggestions with kind "large_output", and again with kind "unused_extension".
 3. Open one proof of each change that you want to suggest with coding_open.
 4. Tell me what fills the context, and at most three changes. Give the numbers behind each, and do not promise a saving that no number shows.
+
+Change nothing before I agree.`,
+	},
+	{
+		Prompt: mcp.Prompt{Name: "clean_up", Title: "Clean up my setup", Description: "Skills, servers and rules that are unused, double or outdated, and switching them off with one yes."},
+		text: `Help me to clean up the setup of my coding agents.
+
+1. Call coding_clean_up without arguments.
+2. Tell me in plain words what can go and why, the clearest cases first: what does not work, what is there two times, then what no session used. For an old_rule, say how you would correct it.
+3. Ask me which ones I do not need. An unused skill can still be a good one, so do not decide for me.
+4. Call coding_clean_up with those ids in switch_off. It shows me the question itself.
+5. Tell me what is off now, and that you can bring it back.
 
 Change nothing before I agree.`,
 	},

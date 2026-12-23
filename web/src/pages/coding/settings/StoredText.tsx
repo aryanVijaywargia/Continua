@@ -3,7 +3,12 @@ import type { CodingStatus } from '../../../api/coding';
 import { formatBytes } from '../../../utils/format';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { SECOND_ACTION, Segmented } from '../kit';
-import { isShorter, useDeleteCodingData, useUpdateCodingSettings } from '../queries';
+import {
+  isShorter,
+  useCodingCleanUp,
+  useDeleteCodingData,
+  useUpdateCodingSettings,
+} from '../queries';
 import { Group, Problem, Row } from '../Row';
 import { plural } from '../words';
 
@@ -20,6 +25,8 @@ export function StoredText({ status }: { status: CodingStatus }) {
   const update = useUpdateCodingSettings();
   const deletion = useDeleteCodingData();
   const [asking, setAsking] = useState<'hide' | 'shorten' | 'delete' | null>(null);
+  const cleanUp = useCodingCleanUp({}, asking === 'delete');
+  const switchedOff = cleanUp.data?.done.filter(({ state }) => state === 'off') ?? [];
   const [nextDays, setNextDays] = useState<KeepDays>(keep_text_days);
   const close = () => setAsking(null);
   const keepFor = (days: KeepDays) => {
@@ -120,6 +127,9 @@ export function StoredText({ status }: { status: CodingStatus }) {
           Continua deletes its copy of {plural(status.import?.sessions ?? 0, 'session')} and stops
           reading. Sessions that your agents have deleted themselves are then gone. This cannot be
           undone.
+          {switchedOff.length > 0
+            ? ` You switched off ${plural(switchedOff.length, 'thing')} under Clean up. They stay off, and Continua cannot bring them back after this. Bring back first what you still want.`
+            : ''}
         </ConfirmDialog>
       ) : null}
     </Group>

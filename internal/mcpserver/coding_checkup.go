@@ -60,7 +60,7 @@ func (a *checkupAnswer) shorten() bool {
 	return shortenSame(a.Claims) || cutLongest(&a.LastSummary) || drop(&a.Claims)
 }
 
-// addCheckup adds the tool for the check-up. It is the only one that writes, and only in the file of
+// addCheckup adds the tool for the check-up. It writes only in the file of
 // Continua: what the user allows, the sessions, and the summary.
 func (s *server) addCheckup(m *mcp.Server) {
 	no := false
