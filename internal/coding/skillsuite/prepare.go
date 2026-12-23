@@ -359,6 +359,9 @@ func (t *Test) copyProject(ctx context.Context, to string) error {
 	if len(copied.LeftOut) > 0 {
 		t.Say(fmt.Sprintf("Not in the copies, because they can hold a secret or lead out of the project: %s", list(copied.LeftOut)))
 	}
+	if len(copied.Cleaned) > 0 {
+		t.Say(fmt.Sprintf("In the copies an x is in the place of the keys in this code, so a test that needs one of them fails on both sides: %s", list(copied.Cleaned)))
+	}
 	if err := skilltest.SaveRules(ctx, t.Suite.Project, half, rulesOf(to)); err != nil {
 		return err
 	}

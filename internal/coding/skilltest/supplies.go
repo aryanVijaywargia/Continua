@@ -85,7 +85,7 @@ func Supply(ctx context.Context, project, copied, home, folder, name, skill stri
 		}
 	}
 	if len(has["package.json"]) > 0 {
-		s.addNode(ctx, home)
+		s.addNode(ctx, home, has)
 	}
 	if len(has["pyproject.toml"])+len(has["setup.py"])+len(has["requirements.txt"]) > 0 {
 		if err := s.addPython(ctx, home, name, skill); err != nil {
@@ -350,9 +350,12 @@ func escaped(name string) string {
 // managers are the programs that load packages for Node.
 var managers = []string{"npm", "corepack", "pnpm", "yarn"}
 
+// lockOf are the files of the projects that use them.
+var lockOf = map[string]string{"npm": "package-lock.json", "pnpm": "pnpm-lock.yaml", "yarn": "yarn.lock"}
+
 // addNode opens the node of the person when it is in the home folder, as with nvm. Of the programs and the packages that
 // it has for all projects only the package managers are open, because the others can be private.
-func (s *Supplies) addNode(ctx context.Context, home string) {
+func (s *Supplies) addNode(ctx context.Context, home string, has map[string][]string) {
 	program := ask(ctx, s.project, "node", "-p", "process.execPath")
 	if !filepath.IsAbs(program) {
 		return
@@ -384,7 +387,10 @@ func (s *Supplies) addNode(ctx context.Context, home string) {
 			continue
 		}
 		if startsAnother(program) {
-			s.Missing = append(s.Missing, manager+": "+place+" only starts a program at another place")
+			_, err := os.Stat(filepath.Join(root, "lib", "node_modules", manager)) // Then this is what it starts.
+			if err != nil && len(has[lockOf[manager]]) > 0 {
+				s.Missing = append(s.Missing, manager+": "+place+" only starts a program at another place")
+			}
 			continue
 		}
 		s.openRoot(home, place, place, packageOf(program))
@@ -448,6 +454,11 @@ func (s *Supplies) addPython(ctx context.Context, home, name, skill string) erro
 		withOthers = true
 		programs = append(programs, ask(ctx, s.project, "python3", "-I", "-S", "-c", "import os, sys; print(os.path.realpath(sys.executable))"))
 	}
+	if withOthers {
+		for _, place := range []string{".local/lib/python3*/site-packages", "Library/Python/3*/lib/python/site-packages"} {
+			s.missOthers(filepath.Join(home, filepath.FromSlash(place)))
+		}
+	}
 	for i, program := range programs {
 		if !filepath.IsAbs(program) || !isIn(home, program) { // Any other place is open already.
 			continue
@@ -474,14 +485,11 @@ func (s *Supplies) addPython(ctx context.Context, home, name, skill string) erro
 			continue
 		}
 		s.note("", cleaned)
-		if withOthers && hasOwnPackages(root) {
-			s.Missing = append(s.Missing, "the Python packages in "+root+": they can be of all your projects. Those in a .venv of the project would be there")
+		if withOthers {
+			s.missOthers(filepath.Join(root, "lib", "python3*", "site-packages"))
 		}
-		// A program can name its libraries by their first place.
-		for _, pattern := range partsOfPython[1:] {
-			libraries, _ := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern))) // The pattern is a good one.
-			s.openIn(home, libraries...)
-		}
+		libraries, _ := filepath.Glob(filepath.Join(root, "lib", "libpython*")) // The pattern is a good one.
+		s.openIn(home, libraries...)                                            // The program can name it by its first place.
 		bin := filepath.Join(to, "bin")
 		s.pythons[program] = filepath.Join(bin, filepath.Base(program))
 		s.Open, s.About, s.Programs = append(s.Open, to), append(s.About, root), append(s.Programs, bin)
@@ -492,13 +500,18 @@ func (s *Supplies) addPython(ctx context.Context, home, name, skill string) erro
 // withSystem is in the pyvenv.cfg of packages that also use those of the Python itself.
 var withSystem = regexp.MustCompile(`(?mi)^include-system-site-packages\s*=\s*true`)
 
-// hasOwnPackages says if a Python has more packages than each one has.
-func hasOwnPackages(root string) bool {
-	abouts, _ := filepath.Glob(filepath.Join(root, "lib", "python3*", "site-packages", "*.dist-info")) // The pattern is a good one.
-	return slices.ContainsFunc(abouts, func(about string) bool {
-		name, _, _ := strings.Cut(filepath.Base(about), "-")
-		return !slices.Contains(append([]string{"wheel"}, partsForAll...), name)
-	})
+// missOthers notes the folders of Python packages, given by a pattern, that have more than each Python has.
+func (s *Supplies) missOthers(pattern string) {
+	folders, _ := filepath.Glob(pattern) // The pattern is a good one.
+	for _, folder := range folders {
+		abouts, _ := filepath.Glob(filepath.Join(folder, "*.dist-info"))
+		if slices.ContainsFunc(abouts, func(about string) bool {
+			name, _, _ := strings.Cut(filepath.Base(about), "-")
+			return !slices.Contains(append([]string{"wheel"}, partsForAll...), name)
+		}) {
+			s.Missing = append(s.Missing, "the Python packages in "+folder+": they can be of all your projects. Those in a .venv of the project would be there")
+		}
+	}
 }
 
 // copyPython makes a folder with the parts of a Python. It is false for a folder that has none.
@@ -817,9 +830,9 @@ var (
 	token         = regexp.MustCompile(`^(?:` + tokenForms + `)`)
 	privateKey    = []byte("PRIVATE KEY-----")
 	// wholeKey is for a real key. The descriptions of many programs have only its first line.
-	wholeKey = regexp.MustCompile(`(?s)PRIVATE KEY-{5}.{0,200}?[A-Za-z0-9+/]{40}`)
-	// inKey has what is between the first and the last line of one.
-	inKey = regexp.MustCompile(`(?s)(PRIVATE KEY-{5}).*?(-{5}END)`)
+	wholeKey = regexp.MustCompile(`BEGIN [A-Z0-9 ]*PRIVATE KEY-{5}(?:[^-]|-[^-]){0,200}?[A-Za-z0-9+/]{40}`)
+	// inKey has a text from the first line of a key to the last line of one.
+	inKey = regexp.MustCompile(`(?s)BEGIN [A-Z0-9 ]*PRIVATE KEY-{5}.*?-{5}END [A-Z0-9 ]*PRIVATE KEY`)
 	// code can have a key for its tests, and nothing works without it.
 	code = regexp.MustCompile(`\.([cm]?[jt]sx?|vue|svelte|astro|html?|s?css|pyi?|go|map|rs|c|h|cc|hh|cpp|hpp|mm?|cs|swift|java|kts?|scala|dart|exs?|rb|php|lua|sql|(ba)?sh)$`)
 	// words are texts for a reader.
@@ -840,7 +853,7 @@ var (
 var tokenStarts = [][]byte{
 	[]byte("AKIA"), []byte("ghp_"), []byte("gho_"), []byte("ghu_"), []byte("ghs_"), []byte("ghr_"), []byte("github_pat_"), []byte("xoxa-"),
 	[]byte("xoxb-"), []byte("xoxp-"), []byte("xoxr-"), []byte("glpat-"), []byte("npm_"), []byte("hf_"), []byte("pypi-"), []byte("AIza"),
-	[]byte("sk-"), []byte("sk_live_"), []byte("rk_live_"), []byte("npmAuth"), []byte("eyJ"),
+	[]byte("sk-"), []byte("sk_live_"), []byte("rk_live_"), []byte("eyJ"),
 }
 
 // longestToken is room for the longest one, a JWT.
@@ -886,6 +899,19 @@ var escape = regexp.MustCompile(`(\\[nrt]|%[0-9A-Fa-f]{2})$`)
 
 func isWordByte(b byte) bool {
 	return b == '_' || '0' <= b && b <= '9' || 'A' <= b && b <= 'Z' || 'a' <= b && b <= 'z'
+}
+
+// withoutKeys puts an x between the first and the last line of each private key. Code can also have these two lines
+// alone, and then nothing between them is a key.
+func withoutKeys(text []byte) []byte {
+	return inKey.ReplaceAllFunc(text, func(found []byte) []byte {
+		at := bytes.LastIndex(found, []byte("BEGIN ")) // Of the last one that begins there.
+		if !wholeKey.Match(found[at:]) {
+			return found
+		}
+		from, to := at+bytes.Index(found[at:], privateKey)+len(privateKey), bytes.LastIndex(found, []byte("-----END"))
+		return slices.Concat(found[:from], []byte("x"), found[to:])
+	})
 }
 
 // hasKey says if a file is there for a private key.

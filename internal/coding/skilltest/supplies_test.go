@@ -297,10 +297,12 @@ func TestSupplies_openIn(t *testing.T) {
 	assert.Equal(t, "home = "+mine+"/bin\nversion = 3.13\n", string(text))
 
 	// These packages use the ones of the Python too, and those can be of all projects.
+	put(t, home, ".local/lib/python3.13/site-packages/mine-1.0.dist-info/METADATA", "x")
 	put(t, home, "supplies/packages/.venv/pyvenv.cfg", "include-system-site-packages = true\n")
 	require.NoError(t, s.addPython(t.Context(), home, "harbor", skillText))
-	require.Len(t, s.Missing, 1)
-	assert.Contains(t, s.Missing[0], "the Python packages in "+filepath.Join(home, "python")+": they can be of all your projects")
+	require.Len(t, s.Missing, 2)
+	assert.Contains(t, s.Missing[0], "the Python packages in "+filepath.Join(home, ".local/lib/python3.13/site-packages")+": ")
+	assert.Contains(t, s.Missing[1], "the Python packages in "+filepath.Join(home, "python/lib/python3.13/site-packages")+": they can be of all your projects")
 
 	// A folder that only says that it is Python opens nothing.
 	put(t, home, "other/bin/python", "x")
@@ -505,14 +507,18 @@ func TestSupplies_programs(t *testing.T) {
 		files = append(files, filepath.Join(project, name))
 	}
 	s := &Supplies{project: project}
-	s.addNode(t.Context(), home)
+	s.addNode(t.Context(), home, nil)
 	assert.ElementsMatch(t, []string{bin + "/node", bin + "/npm", home + "/.local/lib/node_modules/npm/bin/npm-cli.js", home + "/.local/lib/node_modules/npm",
 		home + "/.local/share/corepack/corepack", other + "/bin/pnpm", other + "/lib/node_modules/pnpm/bin/pnpm.cjs", other + "/lib/node_modules/pnpm"}, s.Open, "not the yarn with a key in it")
 	assert.Equal(t, []string{bin}, s.Programs)
 	assert.Empty(t, s.Missing)
 	put(t, home, "bin/yarn", "#!/usr/bin/env bash\nexec asdf exec yarn\n")
 	shim := &Supplies{project: project}
-	shim.addNode(t.Context(), home)
+	shim.addNode(t.Context(), home, map[string][]string{"package-lock.json": {"x"}})
+	assert.Empty(t, shim.Missing, "the project does not use it")
+	require.NoError(t, os.Remove(filepath.Join(bin, "npm")))
+	put(t, bin, "npm", "#!/bin/sh\nexec node ../lib/node_modules/npm/bin/npm-cli.js\n")
+	shim.addNode(t.Context(), home, map[string][]string{"package-lock.json": {"x"}, "yarn.lock": {"x"}})
 	assert.Equal(t, []string{"yarn: " + home + "/bin/yarn only starts a program at another place"}, shim.Missing)
 	_, root, err := s.findGo(t.Context(), project, files)
 	require.NoError(t, err)
@@ -607,7 +613,7 @@ func TestWithoutTokens(t *testing.T) {
 	ghp := "ghp_" + long
 	for _, key := range []string{
 		"npm_" + long, "hf_" + long, "pypi-AgEI" + long, "AIza" + long[:35], "sk-" + long, "sk-proj-" + long, "sk-ant-api03-" + long, "sk-or-v1-" + long, "sk_live_" + long,
-		ghp, "eyJhbGciOiJIUzI1." + "eyJzdWIiOiIxMjM0." + long, "npmAuthToken: " + long,
+		ghp, "eyJhbGciOiJIUzI1." + "eyJzdWIiOiIxMjM0." + long,
 	} {
 		assert.Equal(t, "a = 'x'", string(withoutTokens([]byte("a = '"+key+"'"))), key)
 	}
@@ -623,6 +629,23 @@ func TestWithoutTokens(t *testing.T) {
 	} {
 		assert.Equal(t, want, hasSecretName(name), name)
 	}
+}
+
+// TestWithoutKeys has private keys in code, and code that only names their lines.
+func TestWithoutKeys(t *testing.T) {
+	const begin, end = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
+	body := strings.Repeat("aB3", 20)
+	names := "const first = `" + begin + "`\nconst last = `" + end + "`\n"
+	for text, want := range map[string]string{
+		names: names,
+		names + "a = `" + begin + "\n" + body + "\n" + end + "`\nf()\nb = \"" + begin + `\n` + body + `\n` + end + "\"\n":                                              names + "a = `" + begin + "x" + end + "`\nf()\nb = \"" + begin + "x" + end + "\"\n",
+		"a = `" + begin + "`\nf()\nb = `" + begin + "\r\nProc-Type: 4,ENCRYPTED\r\nDEK-Info: AES-128-CBC,00\r\n\r\n" + body + "\r\n" + end + "`\nsum = `" + body + "`": "a = `" + begin + "`\nf()\nb = `" + begin + "x" + end + "`\nsum = `" + body + "`",
+	} {
+		cleaned := withoutKeys([]byte(text))
+		assert.Equal(t, want, string(cleaned))
+		assert.False(t, wholeKey.Match(cleaned))
+	}
+	assert.True(t, wholeKey.Match([]byte(begin+"\n"+body)), "without its end it stays, and the file has to go")
 }
 
 func TestIsPrivateModule(t *testing.T) {
