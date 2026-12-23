@@ -10,7 +10,7 @@ from collections.abc import Callable
 from typing import Any, TypeVar, overload
 
 from ._journal import encode
-from ._run import Call, Effect, Pass, Recorded, check_json, current_pass
+from ._run import Call, Effect, Execute, Pass, Recorded, check_json, current_pass
 from .exceptions import ContinuaError
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -124,6 +124,7 @@ def _wrap(function: F, effect: Effect, name: str, step: str | None) -> F:
                 answer = await run.journal.adrive(call.begin())
                 if isinstance(answer, Recorded):
                     return answer.value
+                assert isinstance(answer, Execute)
                 edit(call, bound, answer.edited)
                 call.started = True
                 try:
@@ -144,6 +145,7 @@ def _wrap(function: F, effect: Effect, name: str, step: str | None) -> F:
             answer = run.journal.drive(call.begin())
             if isinstance(answer, Recorded):
                 return answer.value
+            assert isinstance(answer, Execute)
             edit(call, bound, answer.edited)
             call.started = True
             try:

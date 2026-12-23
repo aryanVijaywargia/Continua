@@ -61,6 +61,9 @@ func parseTemplate(text string) (template, error) {
 			return nil, errors.New(`has a {{ that does not start a template. A template is {{args.key}}, {{result.list[0].id}} or ` +
 				`{{args["a key"]}}, without spaces, and a text cannot have {{ for something else`)
 		}
+		if part.path.hasReplacement() {
+			return nil, errors.New("has a template whose key " + notUnicode)
+		}
 		t, text = append(t, part), after
 	}
 	return t, nil

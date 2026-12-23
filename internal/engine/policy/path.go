@@ -77,6 +77,9 @@ func cutQuotedKey(text string) (key, rest string, ok bool) {
 	return key, rest, ok
 }
 
+// hasReplacement reports whether a key of the path has U+FFFD (notUnicode).
+func (p Path) hasReplacement() bool { return hasReplacement([]any(p)) }
+
 // lookup returns the value at the path in v, a value that a json.Decoder decoded.
 func (p Path) lookup(v any) (value any, found bool) {
 	for _, step := range p {

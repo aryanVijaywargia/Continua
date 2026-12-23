@@ -12,7 +12,9 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/policy"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
+	plans "github.com/continua-ai/continua/internal/engine/undo"
 )
 
 // Claimant is the caller that claims the decision on a gate: a call whose begin was answered
@@ -127,6 +129,8 @@ func claim(
 			ClientCallID: c.ClientCallID, ExecutorID: c.ExecutorID, PassID: passID,
 			Kind: st.Kind, Server: st.Server, Tool: st.Tool, StepName: st.StepName, JSONRPCID: st.JSONRPCID,
 		},
+		// Only a begin evaluates the policy: a decision of a user is about this call already.
+		ruling:   ruling{Decision: policy.Decision{Verdict: policy.VerdictAllow, Effect: st.Effect}},
 		argsHash: *st.ArgsHash,
 		key:      st.StepKey[:strings.LastIndexByte(st.StepKey, '#')],
 	}, true)
@@ -188,7 +192,7 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool, s
 		return deny(st, inDoubtReason), nil
 	case journal.GateStatusExpired:
 		if gate.OnTimeout == journal.GateTimeoutDeny {
-			return deny(st, expired(st, &gate)), nil
+			return b.timedOut(ctx, st, &gate, stored)
 		}
 	case journal.GateStatusApproved:
 		verdict = gate.Decision.Verdict
@@ -269,14 +273,16 @@ func (b *beginning) answered(
 	if err != nil {
 		return Answer{}, err
 	}
+	if err := plans.Completed(ctx, b.tx, &updated); err != nil {
+		return Answer{}, err
+	}
 	if err := b.closeSpan(ctx, &updated); err != nil {
 		return Answer{}, err
 	}
 	return b.answerFor(ctx, &updated)
 }
 
-// rejected denies the call. A step that did not run fails, so a new pass of the run gets the
-// rejection too, and no new gate.
+// rejected denies the call. A step that did not run fails (refused).
 func (b *beginning) rejected(ctx context.Context, st *journal.Step, gate *journal.Gate) (Answer, error) {
 	reason := rejectedReason
 	if gate.Kind == journal.GateKindInDoubt {
@@ -291,14 +297,5 @@ func (b *beginning) rejected(ctx context.Context, st *journal.Step, gate *journa
 	if st.Status == journal.StepStatusInDoubt {
 		return deny(st, reason), nil
 	}
-	now := b.tx.Now()
-	st.Status, st.Error, st.EndedAt = journal.StepStatusFailed, &reason, &now
-	updated, err := b.tx.UpdateStep(ctx, st)
-	if err != nil {
-		return Answer{}, err
-	}
-	if err := b.closeSpan(ctx, &updated); err != nil {
-		return Answer{}, err
-	}
-	return b.answerFor(ctx, &updated)
+	return b.refused(ctx, st, reason)
 }

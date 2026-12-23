@@ -152,9 +152,8 @@ Know these limits:
 - **A call can stay running after a crash.** When the process that made a call stops, the
   call stays `running` and its time grows. It becomes `in_doubt` only when the Continua server
   starts again.
-- **Some states have no rows yet.** Continua does not write approvals and other gates,
-  replays, undo calls, or the run statuses `armed` and `waiting_gate` yet. The digest shows them
-  when a later version writes them.
+- **Some states have no rows yet.** Continua does not write undo calls or the run status
+  `waiting_gate` yet. The digest shows them when a later version writes them.
 
 These tools only read the journal. They do not start the engine or create its tables. A
 project without runs gets an empty list. On Postgres there are no such runs, and both tools

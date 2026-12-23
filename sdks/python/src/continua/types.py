@@ -2067,7 +2067,8 @@ class UndoState(Enum):
     `none`: the step has no undo, because it is no completed write or the policy has no
     `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
     user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
-    `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
+    `queued`: undoRun put it in a plan. `failed`: its compensation failed. `done`: the
+    compensation completed, or a user undid the step by hand.
 
     """
 
@@ -2174,8 +2175,14 @@ class RunStep(BaseModel):
     )
     undo_state: UndoState
     undo_spec: UndoSpec | None = None
-    policy_version: int | None = None
-    policy_rule: str | None = None
+    policy_version: int | None = Field(
+        None,
+        description="The policy version that gave the call its verdict and effect. Absent when no policy was asked.",
+    )
+    policy_rule: str | None = Field(
+        None,
+        description="The place of the rule that decided, such as `servers.github.tools[0]`. Absent when a default did.",
+    )
     span_id: str = Field(..., description="The external id of the step's span")
     started_at: AwareDatetime | None = None
     ended_at: AwareDatetime | None = None
@@ -2223,7 +2230,7 @@ class CallBeginRequest(BaseModel):
     )
     effect_hint: StepEffect | None = Field(
         None,
-        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it. Without it the call counts as a write.\nSo does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.\n",
+        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it. Without it the call counts as a write.\nSo does a call of kind `mcp` whose server the policy of the run does not trust for\n`readOnlyHint` (`trust_annotations`). Send `read` for an MCP tool only from a tool\nlist that is current: a write that counts as a read can run twice.\n",
     )
     trace_context: TraceContext | None = None
     confirms_errors: bool | None = Field(
@@ -2391,8 +2398,13 @@ class Gate(BaseModel):
         None,
         description="For a divergence gate, the unconsumed recorded steps of the source run that the call can use",
     )
-    policy_version: int | None = None
-    policy_rule: str | None = None
+    policy_version: int | None = Field(
+        None,
+        description="The policy version that asks for an approval of the call, also on a `divergence` gate",
+    )
+    policy_rule: str | None = Field(
+        None, description="The place of its rule. Absent when a default asks for it."
+    )
     on_timeout: GateTimeoutAction
     requested_at: AwareDatetime
     expires_at: AwareDatetime
@@ -2563,8 +2575,8 @@ class PolicyDocument(BaseModel):
       match, with the same case.
     - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
     - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
-    - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-      write.
+    - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+      tool. Without either, a tool is a write.
     - `idempotent`: true for a tool that is safe to send again. See beginCall.
     - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
     - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -2579,8 +2591,9 @@ class PolicyDocument(BaseModel):
     more becomes the value with its type. In a longer text, the value must be a text, a
     number, true or false, and it goes in without escaping. The step gets the `undo_state`
     `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-    the arguments or the result that a template reads have a key twice in one object, or when
-    the tool reported an error.
+    the arguments or the result that a template reads, or any MCP result, have a key twice in
+    one object, when the tool reported an error, or when the `isError` of an MCP result is
+    not true, false or null.
 
     The first rule of the server whose `match` names the tool and whose `when` holds wins.
 
@@ -2596,7 +2609,8 @@ class PolicyDocument(BaseModel):
     - `exists`: `value` is true (the default) or false. An argument that is null exists.
 
     A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
-    have the path (`exists` can), or have a value of another type than `value` there. When a
+    have the path (`exists` can), or have a value of another type than `value` there. No
+    comparison can be evaluated when the arguments have a key twice in one object. When a
     `when` depends on such a comparison, the call gets the strictest of the results with and
     without the rule: `deny` before `require_approval` before `allow`, and `write` before
     `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
@@ -2608,7 +2622,7 @@ class PolicyDocument(BaseModel):
 class PolicyWarning(BaseModel):
     code: str = Field(
         ...,
-        description="`verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,\n`irreversible_allowed` or `invalid_policy`\n",
+        description="`no_effect`, `idempotent_pattern`, `write_without_undo`,\n`irreversible_allowed` or `invalid_policy`\n",
     )
     message: str
     rule: str | None = Field(
@@ -2646,7 +2660,7 @@ class PolicyTestRequest(BaseModel):
     args: Any = Field(..., description="The call's arguments (any valid JSON)")
     read_only_hint: bool | None = Field(
         None,
-        description="The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it.",
+        description="The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it. For the server `sdk`, whether the SDK tool is a read.",
     )
 
 
@@ -2678,8 +2692,12 @@ class UndoRequest(BaseModel):
         description="Undo the completed write steps with this `seq` or a later one",
         ge=1,
     )
-    seqs: list[int] | None = Field(None, description="Undo these steps")
-    dry_run: bool | None = Field(False, description="Return the plan and queue nothing")
+    seqs: list[int] | None = Field(
+        None, description="Undo these steps", max_length=10000
+    )
+    dry_run: bool | None = Field(
+        False, description="Return the plan of these steps and queue nothing"
+    )
     acknowledge_cannot_undo: bool | None = Field(
         False,
         description="The user saw the items that Continua cannot undo. Without it, a plan with\n`cannot_undo` items queues nothing.\n",
@@ -2688,9 +2706,12 @@ class UndoRequest(BaseModel):
 
 class UndoItemState(Enum):
     """
-    `manual`: the user must do it by hand and tick it. `cannot_undo`: no
-    compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
-    first; the plan waits.
+    `planned`: only in a dry run. `queued`: it waits for its turn or for an executor.
+    `manual`: the user must do it by hand and tick it. `cannot_undo`: no compensator, or the
+    tool is irreversible. `in_doubt`: nobody knows whether the step, or its compensation,
+    ran. The plan waits for its result, which can also be the one of a decision on its gate
+    once the agent has it, or for markUndoDone. `skipped`: the user skipped it, or the step did not run after
+    all.
 
     """
 
@@ -2707,35 +2728,65 @@ class UndoItemState(Enum):
 
 class UndoPlanItem(BaseModel):
     seq: int = Field(..., description="The original step")
-    server: str | None = None
-    tool: str | None = None
-    completion_order: int | None = None
+    server: str | None = Field(None, description="The server of the original step")
+    tool: str | None = Field(None, description="The tool of the original step")
+    step_name: str | None = Field(
+        None, description="The name of the original step, for a step of an SDK program"
+    )
+    completion_order: int | None = Field(
+        None, description="Absent for a step that did not complete"
+    )
     state: UndoItemState
+    undo_spec: UndoSpec | None = Field(
+        None, description="The compensator and its arguments, or the text for the user"
+    )
+    blocks_plan: bool | None = Field(
+        None,
+        description="True when the items after this one wait until markUndoDone settles it, or until the\noutcome of its call arrives: for `failed`, `manual` and `in_doubt`, and for a\n`cannot_undo` that was `in_doubt` when the plan started, so nobody acknowledged it.\n",
+    )
     compensation_seq: int | None = Field(
         None, description="The `undo` step, once it is queued"
     )
+    attempt: int | None = Field(
+        None,
+        description="How many times the compensation began, since it was queued or retried",
+    )
+    gate_id: str | None = Field(
+        None,
+        description="For an `in_doubt` item, the gate that decides it, if it has one",
+    )
     executor_id: str | None = Field(
-        None, description="The executor of the original step"
+        None, description="The executor that ran the original step"
     )
     executor_live: bool | None = Field(
         None,
-        description="True when a live executor has the same `upstream_sha256` and `cwd` as the\noriginal step's executor. When false, `cli_command` runs the compensation.\n",
+        description="For a compensation that did not complete. True when a live executor has the\n`upstream_sha256` and the `cwd` that the run used for the server of the\ncompensator, or for `sdk` is the program of the run. When false, `cli_command`\nruns the compensation, but not one of `sdk`.\n",
     )
     instruction: str | None = Field(
         None, description="For a `manual` item, what the user must do"
     )
-    reason: str | None = None
+    reason: str | None = Field(
+        None,
+        description="Why the item is in this state, such as the error of a `failed` compensation",
+    )
+    note: str | None = Field(
+        None, description="What the user wrote when they ticked or skipped the item"
+    )
 
 
 class UndoPlan(BaseModel):
     run_id: UUID
-    dry_run: bool
+    dry_run: bool = Field(
+        ...,
+        description="True when the plan is only a preview and the request queued nothing",
+    )
     cli_command: str | None = Field(
         None,
-        description="`continua engine undo --run <id>`. Present when an item has no live executor.",
+        description="`continua engine undo --run <id>`. Present when a compensation that it can run has no\nlive executor.\n",
     )
     items: list[UndoPlanItem] = Field(
-        ..., description="In the order the compensations run, reverse completion order"
+        ...,
+        description="In the order in which the compensations run: the reverse of the order in which the\nsteps completed, after the steps that may have run\n",
     )
 
 
@@ -2753,7 +2804,9 @@ class UndoDoneOutcome(Enum):
 
 class UndoDoneRequest(BaseModel):
     outcome: UndoDoneOutcome
-    note: str | None = None
+    note: str | None = Field(
+        None, description="Stored with `done` and `skipped`", max_length=4096
+    )
 
 
 class AISettings(BaseModel):
@@ -3329,6 +3382,10 @@ class CallBeginResponse(BaseModel):
     seq: int
     step_key: str
     action: CallAction
+    effect: StepEffect = Field(
+        ...,
+        description="The effect of the step. A policy rule can say another one than `effect_hint`. A caller\nof a `write` that broke off reports `outcome_unknown`, and does not abandon it.\n",
+    )
     span_id: str = Field(..., description="The external id of the step's span")
     idempotency_key: str | None = Field(
         None, description="For `execute`. The caller sends it upstream in `_meta`."
@@ -3383,7 +3440,7 @@ class Policy(BaseModel):
     created_at: AwareDatetime | None = None
     warnings: list[PolicyWarning] | None = Field(
         None,
-        description="The linter's warnings on the document, such as a verdict that is not enforced yet,\na write tool with no undo and no approval, or an irreversible tool that the policy\nallows\n",
+        description="The linter's warnings on the document, such as a write tool with no undo and no\napproval, or an irreversible tool that the policy allows\n",
     )
 
 

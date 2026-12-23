@@ -133,7 +133,7 @@ POST /v1/executors
 GET  /v1/executors/{id}
 GET  /v1/executors/{id}/attach
 GET  /v1/policy
-PUT  /v1/policy                        (store a version; its verdicts are not enforced yet)
+PUT  /v1/policy                        (store a version, for the runs that begin after it)
 POST /v1/policy:test                   (what the active policy says about a call)
 ```
 
@@ -163,6 +163,10 @@ Know these limits:
   the call stays held in this run, also when you start the agent again. For an SDK step, this
   is so for each write with the same step name. A read that may have run runs again, with no
   gate. So does a tool that the [policy](/guides/agents/policy) marks `idempotent: true`.
+- **The policy decides before a call runs.** A call that it denies does not run, and its step is
+  `failed` with the reason. A call that needs an approval waits on a gate of kind `approval`. The
+  Python SDK waits for the decision. `continua mcp wrap` and the `/mcp/` front do not wait yet: they
+  refuse the call.
 - **One agent process is one pass.** An agent can open an MCP session for each call. All
   sessions of one agent process are one pass: a result that one of them got is used up for all
   of them, and each further equal write runs. When a session ends, or the agent cancels a call,

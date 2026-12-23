@@ -121,7 +121,15 @@ type Step struct {
 	Attempt        int64
 	ClientCallID   *string
 	JSONRPCID      *string
-	ExecutorID     *string
+	// ExecutorID is the executor that has the step: the one that runs it, or that got its result
+	// last.
+	ExecutorID *string
+	// RanExecutorID and RanAt are the executor and the start of the last attempt that can have
+	// run. InsertStep and UpdateStep set them for a step that starts to run, and DropAttempt goes
+	// back to the attempt before.
+	RanExecutorID *string
+	RanAt         *time.Time
+	ranBefore     attempt
 	// SourceRunID and SourceSeq name the recorded step whose result a replayed step
 	// served, or that a use_recorded decision on the step's gate chose. The step consumes it.
 	SourceRunID *uuid.UUID
@@ -162,6 +170,12 @@ func (st *Step) CallName() string {
 	return string(st.Kind)
 }
 
+// attempt is one time that a step ran, or can have run.
+type attempt struct {
+	executorID *string
+	at         *time.Time
+}
+
 // InsertStep inserts st as its run's next step: it sets Seq to the run's next seq, and
 // gives a completed step the run's next completion order.
 func (t *Tx) InsertStep(ctx context.Context, st *Step) (Step, error) {
@@ -174,42 +188,47 @@ func (t *Tx) InsertStep(ctx context.Context, st *Step) (Step, error) {
 		return Step{}, err
 	}
 	var c codec
+	ran, before := st.attempts()
 	params := enginesqlite.InsertStepParams{
-		RunID:             st.RunID,
-		Seq:               seq,
-		StepKey:           st.StepKey,
-		PassID:            st.PassID,
-		Occurrence:        st.Occurrence,
-		Kind:              string(st.Kind),
-		Server:            st.Server,
-		Tool:              st.Tool,
-		StepName:          st.StepName,
-		ArgsHash:          st.ArgsHash,
-		Effect:            string(st.Effect),
-		Status:            string(st.Status),
-		InputRef:          c.encode(st.Input),
-		EffectiveInputRef: c.encode(st.EffectiveInput),
-		OutputRef:         c.encode(st.Output),
-		IsError:           flag(st.IsError),
-		Error:             st.Error,
-		Attempt:           st.Attempt,
-		ClientCallID:      st.ClientCallID,
-		JsonrpcID:         st.JSONRPCID,
-		ExecutorID:        st.ExecutorID,
-		SourceRunID:       st.SourceRunID,
-		SourceSeq:         st.SourceSeq,
-		Resumed:           flag(st.Resumed),
-		Diverged:          flag(st.Diverged),
-		GateID:            st.GateID,
-		CompensatesSeq:    st.CompensatesSeq,
-		CompletionOrder:   completionOrder,
-		UndoState:         string(st.UndoState),
-		UndoSpec:          c.encode(st.UndoSpec),
-		PolicyVersion:     st.PolicyVersion,
-		PolicyRule:        st.PolicyRule,
-		SpanID:            st.SpanID,
-		StartedAt:         microsPtr(st.StartedAt),
-		EndedAt:           microsPtr(st.EndedAt),
+		RunID:               st.RunID,
+		Seq:                 seq,
+		StepKey:             st.StepKey,
+		PassID:              st.PassID,
+		Occurrence:          st.Occurrence,
+		Kind:                string(st.Kind),
+		Server:              st.Server,
+		Tool:                st.Tool,
+		StepName:            st.StepName,
+		ArgsHash:            st.ArgsHash,
+		Effect:              string(st.Effect),
+		Status:              string(st.Status),
+		InputRef:            c.encode(st.Input),
+		EffectiveInputRef:   c.encode(st.EffectiveInput),
+		OutputRef:           c.encode(st.Output),
+		IsError:             flag(st.IsError),
+		Error:               st.Error,
+		Attempt:             st.Attempt,
+		ClientCallID:        st.ClientCallID,
+		JsonrpcID:           st.JSONRPCID,
+		ExecutorID:          st.ExecutorID,
+		SourceRunID:         st.SourceRunID,
+		SourceSeq:           st.SourceSeq,
+		Resumed:             flag(st.Resumed),
+		Diverged:            flag(st.Diverged),
+		GateID:              st.GateID,
+		CompensatesSeq:      st.CompensatesSeq,
+		CompletionOrder:     completionOrder,
+		UndoState:           string(st.UndoState),
+		UndoSpec:            c.encode(st.UndoSpec),
+		PolicyVersion:       st.PolicyVersion,
+		PolicyRule:          st.PolicyRule,
+		SpanID:              st.SpanID,
+		StartedAt:           microsPtr(st.StartedAt),
+		EndedAt:             microsPtr(st.EndedAt),
+		RanExecutorID:       ran.executorID,
+		RanAt:               microsPtr(ran.at),
+		RanBeforeExecutorID: before.executorID,
+		RanBeforeAt:         microsPtr(before.at),
 	}
 	if c.err != nil {
 		return Step{}, fmt.Errorf("encode step %q of run %s: %w", st.StepKey, st.RunID, c.err)
@@ -233,35 +252,40 @@ func (t *Tx) UpdateStep(ctx context.Context, st *Step) (Step, error) {
 		return Step{}, err
 	}
 	var c codec
+	ran, before := st.attempts()
 	params := enginesqlite.UpdateStepParams{
-		RunID:             st.RunID,
-		Seq:               st.Seq,
-		PassID:            st.PassID,
-		Occurrence:        st.Occurrence,
-		ArgsHash:          st.ArgsHash,
-		Effect:            string(st.Effect),
-		Status:            string(st.Status),
-		InputRef:          c.encode(st.Input),
-		EffectiveInputRef: c.encode(st.EffectiveInput),
-		OutputRef:         c.encode(st.Output),
-		IsError:           flag(st.IsError),
-		Error:             st.Error,
-		Attempt:           st.Attempt,
-		ClientCallID:      st.ClientCallID,
-		JsonrpcID:         st.JSONRPCID,
-		ExecutorID:        st.ExecutorID,
-		SourceRunID:       st.SourceRunID,
-		SourceSeq:         st.SourceSeq,
-		Resumed:           flag(st.Resumed),
-		Diverged:          flag(st.Diverged),
-		GateID:            st.GateID,
-		CompletionOrder:   completionOrder,
-		UndoState:         string(st.UndoState),
-		UndoSpec:          c.encode(st.UndoSpec),
-		PolicyVersion:     st.PolicyVersion,
-		PolicyRule:        st.PolicyRule,
-		StartedAt:         microsPtr(st.StartedAt),
-		EndedAt:           microsPtr(st.EndedAt),
+		RunID:               st.RunID,
+		Seq:                 st.Seq,
+		PassID:              st.PassID,
+		Occurrence:          st.Occurrence,
+		ArgsHash:            st.ArgsHash,
+		Effect:              string(st.Effect),
+		Status:              string(st.Status),
+		InputRef:            c.encode(st.Input),
+		EffectiveInputRef:   c.encode(st.EffectiveInput),
+		OutputRef:           c.encode(st.Output),
+		IsError:             flag(st.IsError),
+		Error:               st.Error,
+		Attempt:             st.Attempt,
+		ClientCallID:        st.ClientCallID,
+		JsonrpcID:           st.JSONRPCID,
+		ExecutorID:          st.ExecutorID,
+		SourceRunID:         st.SourceRunID,
+		SourceSeq:           st.SourceSeq,
+		Resumed:             flag(st.Resumed),
+		Diverged:            flag(st.Diverged),
+		GateID:              st.GateID,
+		CompletionOrder:     completionOrder,
+		UndoState:           string(st.UndoState),
+		UndoSpec:            c.encode(st.UndoSpec),
+		PolicyVersion:       st.PolicyVersion,
+		PolicyRule:          st.PolicyRule,
+		StartedAt:           microsPtr(st.StartedAt),
+		EndedAt:             microsPtr(st.EndedAt),
+		RanExecutorID:       ran.executorID,
+		RanAt:               microsPtr(ran.at),
+		RanBeforeExecutorID: before.executorID,
+		RanBeforeAt:         microsPtr(before.at),
 	}
 	if c.err != nil {
 		return Step{}, fmt.Errorf("encode step %d of run %s: %w", st.Seq, st.RunID, c.err)
@@ -865,6 +889,22 @@ func stepsFromRows(rows []enginesqlite.EngineStep) ([]Step, error) {
 	return steps, nil
 }
 
+// attempts returns the last attempt of the step that can have run and the one before it, once st
+// is stored: a step that starts to run is a new attempt.
+func (st *Step) attempts() (ran, before attempt) {
+	ran, before = attempt{st.RanExecutorID, st.RanAt}, st.ranBefore
+	if st.Status == StepStatusRunning && st.StartedAt != nil && (ran.at == nil || !ran.at.Equal(*st.StartedAt)) {
+		return attempt{st.ExecutorID, st.StartedAt}, ran
+	}
+	return ran, before
+}
+
+// DropAttempt takes back the last attempt of the step, which did not go upstream: the one before
+// it is the last that can have run.
+func (st *Step) DropAttempt() {
+	st.RanExecutorID, st.RanAt, st.ranBefore = st.ranBefore.executorID, st.ranBefore.at, attempt{}
+}
+
 func stepFromRow(row *enginesqlite.EngineStep) (Step, error) {
 	st := Step{
 		RunID:           row.RunID,
@@ -898,6 +938,9 @@ func stepFromRow(row *enginesqlite.EngineStep) (Step, error) {
 		SpanID:          row.SpanID,
 		StartedAt:       fromMicrosPtr(row.StartedAt),
 		EndedAt:         fromMicrosPtr(row.EndedAt),
+		RanExecutorID:   row.RanExecutorID,
+		RanAt:           fromMicrosPtr(row.RanAt),
+		ranBefore:       attempt{row.RanBeforeExecutorID, fromMicrosPtr(row.RanBeforeAt)},
 	}
 	var c codec
 	c.decode(row.InputRef, &st.Input)

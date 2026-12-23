@@ -11,6 +11,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
+	plans "github.com/continua-ai/continua/internal/engine/undo"
 )
 
 // Completion is how a call that went upstream ended, or that its agent does not get the end.
@@ -146,6 +147,9 @@ func Complete(
 		if st, err = tx.UpdateStep(ctx, &st); err != nil {
 			return err
 		}
+		if err := plans.Completed(ctx, tx, &st); err != nil {
+			return err
+		}
 		if err := settleGate(ctx, tx, &st); err != nil {
 			return err
 		}
@@ -201,6 +205,7 @@ func Abandon(
 func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step) (journal.Step, error) {
 	if st.Effect == journal.StepEffectWrite && st.Attempt > 1 {
 		st.Status = journal.StepStatusInDoubt
+		st.DropAttempt()
 		updated, err := tx.UpdateStep(ctx, st)
 		if err != nil {
 			return journal.Step{}, err
