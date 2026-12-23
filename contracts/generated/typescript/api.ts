@@ -7455,6 +7455,18 @@ export interface components {
             used_by: components["schemas"]["CodingExtensionUse"][];
             /** @description For an MCP server, the tools that were called, the most used first */
             tools?: components["schemas"]["CodingFacetValue"][];
+            /**
+             * @description Who added an MCP server. Absent for a skill, and when neither the name nor the setup says it, such as
+             *     for a server that the user removed.
+             *
+             *     - `user`: it is in the user's own setup, for all projects
+             *     - `project`: it is in the setup of a project
+             *     - `plugin`: it came with a plugin
+             *     - `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings
+             *
+             * @enum {string}
+             */
+            origin?: "user" | "project" | "plugin" | "provider";
         };
         CodingExtensionUse: {
             agent: components["schemas"]["CodingAgentId"];

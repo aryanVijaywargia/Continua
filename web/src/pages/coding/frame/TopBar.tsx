@@ -48,7 +48,7 @@ export function TopBar({ place }: { place: Ref<HTMLDivElement> }) {
               ]}
             />
           ) : null}
-          {ALL_TIME.some(isHere) || (isHere(PATHS.skills) && !advanced) ? (
+          {ALL_TIME.some(isHere) || (!advanced && [PATHS.skills, PATHS.tools].some(isHere)) ? (
             <span className="text-xs text-fg-3">All time</span>
           ) : (
             <Segmented

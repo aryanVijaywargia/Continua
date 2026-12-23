@@ -84,7 +84,18 @@ const SERVERS: Array<{ of: Sample; loaded: number; tools: Array<[string, number]
     ],
   },
 ];
-const IDLE_SERVERS = ['design-files', 'mail', 'cloud-costs'];
+const IDLE_SERVERS = ['plugin_studio_design-files', 'claude_ai_Mail', 'cloud-costs'];
+
+/** Who added each made-up server. Nobody knows it of the others. */
+export const SERVER_ORIGINS: Record<string, CodingExtension['origin']> = {
+  browser: 'provider',
+  calendar: 'user',
+  claude_ai_Mail: 'provider',
+  docs: 'user',
+  'plugin_studio_design-files': 'plugin',
+  tracker: 'project',
+  'web-search': 'user',
+};
 
 const sum = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
 

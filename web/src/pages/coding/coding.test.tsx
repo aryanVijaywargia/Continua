@@ -2819,13 +2819,15 @@ describe('the other pages', () => {
     const listTools = api.listTools.bind(api);
     const fail = vi.spyOn(api, 'listTools').mockRejectedValueOnce(new Error('Broken'));
     const { router, user } = open(PATHS.tools, api);
-    expect(await screen.findByRole('table', { name: 'MCP servers' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: /^Added by you/ })).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: /again/i }));
     expect(fail).toHaveBeenCalledTimes(2);
     const { built_in, commands } = await listTools({});
-    const tools = await screen.findByRole('table', { name: 'Built-in tools' });
+    await user.click(await screen.findByRole('button', { name: /^Built-in tools/ }));
+    const tools = screen.getByRole('table', { name: 'Built-in tools' });
     expect(within(tools).getAllByRole('rowheader')[0]).toHaveTextContent(built_in[0].name);
-    const list = within(screen.getByRole('region', { name: 'Commands that fail most' }));
+    await user.click(screen.getByRole('button', { name: /^Commands that fail most/ }));
+    const list = within(screen.getByRole('list', { name: 'Commands that fail most' }));
     const [first] = list.getAllByRole('link');
     expect(first).toHaveTextContent(`${commands[0].name}${commands[0].failed} of`);
     await user.click(first);
@@ -3233,13 +3235,41 @@ describe('the other pages', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('no-such-skill');
   });
 
-  it('counts the calls to each tool of a server', async () => {
+  it('groups the servers by who added them, and has the rest of each behind its name', async () => {
+    keepView({ advanced: false });
     const { user } = open(PATHS.tools);
-    const servers = await screen.findByRole('table', { name: 'MCP servers' });
-    await user.click(within(servers).getByRole('link', { name: 'tracker' }));
-    expect(screen.getByRole('region', { name: 'The server tracker' })).toHaveTextContent(
-      /Loaded in \d+ sessions/
-    );
+    const own = within(await screen.findByRole('region', { name: /^Added by you/ }));
+    expect(own.getByRole('link', { name: 'calendar' })).toBeInTheDocument();
+    const provider = within(screen.getByRole('region', { name: /^From your provider/ }));
+    expect(provider.getByRole('link', { name: 'browser' })).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    await user.click(own.getByRole('link', { name: 'tracker' }));
+    const server = await screen.findByRole('region', { name: 'The server tracker' });
+    expect(server).toHaveTextContent(/Used in \d+ of \d+ sessions/);
+    expect(server).toHaveTextContent('It is in the setup of a project.');
+  });
+
+  it('calls no server unused before all sessions are read', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    const { getCleanUp } = api;
+    const { client } = open(PATHS.tools, api);
+    expect(await screen.findByText('1 server was never used')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Choose which to switch off' })).toBeInTheDocument();
+    api.getCleanUp = async (query) => ({ ...(await getCleanUp.call(api, query)), reading: true });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText(/can’t say yet which ones/)).toBeInTheDocument();
+    expect(screen.queryByText(/never used$/)).not.toBeInTheDocument();
+  });
+
+  it('shows one server on a page of its own without room beside the list', async () => {
+    setMatchMediaMatches(false);
+    const { user } = open(PATHS.tools);
+    const own = within(await screen.findByRole('region', { name: /^Added by you/ }));
+    await user.click(own.getByRole('link', { name: 'tracker' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'tracker' })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'All servers' }));
+    expect(await screen.findByRole('region', { name: /^Added by you/ })).toBeInTheDocument();
   });
 
   it('marks a server that fails often, and links to the proof', async () => {
@@ -3262,12 +3292,13 @@ describe('the other pages', () => {
     open(`${PATHS.tools}?server=tracker`, api);
     const server = await screen.findByRole('region', { name: 'The server tracker' });
     expect(await within(server).findByText(/4 of 9 calls failed/)).toBeInTheDocument();
-    expect(server).toHaveTextContent(`Over all time in ${claim.repository!.name}`);
+    expect(server).toHaveTextContent(`In ${claim.repository!.name}: 4 of 9`);
     expect(within(server).getByRole('link', { name: 'Show the proof' })).toHaveAttribute(
       'href',
       sessionPath('one')
     );
-    expect(screen.getByRole('rowheader', { name: /^tracker Fails often/ })).toBeInTheDocument();
+    expect(screen.getByText(/^1 server fails often, and 1 was never used/)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'What you can do' })).toHaveTextContent('tracker');
   });
 
   it('has the command for each agent, and says that Continua does not ask again', async () => {

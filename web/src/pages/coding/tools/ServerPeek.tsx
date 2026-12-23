@@ -1,77 +1,47 @@
 import { Link } from 'react-router-dom';
-import type { CodingClaim, CodingExtension } from '../../../api/coding';
 import { RankedBars } from '../charts/RankedBars';
 import { useModelColor } from '../home/useHomeChart';
-import { Bar, Card, Dot, Label, SECOND_ACTION, Sentence, TEXT_LINK } from '../kit';
-import { Stats } from '../sessions/SessionPeek';
+import { Card, Label, SECOND_ACTION, Sentence, TEXT_LINK } from '../kit';
 import { SessionsWith } from '../sessions/SessionsWith';
 import { Spark } from '../skills/UseList';
-import { barsOfUsers, usesIn, type UseSlots } from '../skills/uses';
-import { verdictOf } from '../skills/verdict';
-import { periodTitle, useCodingView } from '../view';
+import { CopyForAgent } from '../simple';
+import { barsOfUsers, slotsOf, usesIn } from '../skills/uses';
 import { fullName } from '../projectLook';
 import { ageText, PATHS, plural, proofPath, serverName } from '../words';
+import { ORIGIN_TEXT, repairPrompt, usedText, type Server } from './serverWords';
 
-const DOTS = { good: 'var(--ok)', look: 'var(--warn)', plain: 'var(--series-rest)' };
+const COLOR = 'var(--series-1)';
 
 /** All that Continua knows about one server, beside the list. */
-export function ServerPeek({
-  claim,
-  color,
-  ever,
-  server,
-  slots,
-}: {
-  /** What the sessions show about its failures. */
-  claim?: CodingClaim;
-  color: string;
-  /** The counts of all time. */
-  ever?: CodingExtension;
-  server: CodingExtension;
-  slots: UseSlots;
-}) {
-  const { period } = useCodingView();
+export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Server }) {
+  const Title = isBeside ? 'h2' : 'h1';
   const modelColor = useModelColor();
-  const { last_used_at, listed_sessions, name, tools = [], used_by, used_sessions, uses } = server;
-  const verdict = verdictOf(server, period, ever);
-  const lastUse = last_used_at ?? ever?.last_used_at;
-  const loaded = Math.max(listed_sessions, used_sessions);
-  const idle = loaded - used_sessions;
+  const { claim, isIdle, row } = server;
+  const {
+    last_used_at,
+    listed_sessions,
+    name,
+    origin,
+    tools = [],
+    used_by,
+    used_sessions,
+    uses,
+  } = row;
+  const idle = Math.max(listed_sessions, used_sessions) - used_sessions;
+  const slots = slotsOf([row], 'all', undefined);
   const write = (count: number) => count.toLocaleString('en-US');
   return (
     <Card label={`The server ${serverName(name)}`} className="!px-5 !pb-5 !pt-4">
-      <div className="flex min-h-7 items-center gap-2.5">
-        <Dot color={color} />
-        <h2 className="m-0 min-w-0 truncate font-mono text-base font-semibold" title={name}>
-          {serverName(name)}
-        </h2>
-        <span className="ml-auto shrink-0 text-xs text-fg-3">{periodTitle(period)}</span>
-      </div>
-      <Stats
-        items={[
-          ['Calls', write(uses)],
-          ['Tools used', write(tools.filter(({ count }) => count > 0).length)],
-          ['Last use', lastUse ? ageText(lastUse, new Date()) : ever ? 'never' : '–'],
-        ]}
-      />
-
-      <section
-        aria-label="Is it worth its place?"
-        className={`mt-4 rounded-[8px] border px-3 py-2.5 ${
-          claim
-            ? 'border-err-line bg-err-bg'
-            : verdict.tone === 'look'
-              ? 'border-line-strong bg-warn-bg'
-              : 'border-line bg-soft'
-        }`}
-      >
-        <h3 className="m-0 flex items-center gap-2 text-[13px] font-semibold">
-          <Dot color={claim ? 'var(--alarm)' : DOTS[verdict.tone]} />
-          {claim ? 'Fails often' : verdict.text}
-        </h3>
+      <Title className="m-0 font-mono text-[13px] font-medium text-fg-2 [overflow-wrap:anywhere]">
+        {serverName(name)}
+      </Title>
+      <p className="m-0 mt-1.5 text-[21px] font-semibold leading-[1.3] tracking-[-0.015em]">
+        {claim ? 'It fails often' : isIdle ? 'It was never used' : usedText(server)}
+      </p>
+      <div className="mt-1.5 max-w-[70ch] space-y-1 leading-[1.5] text-fg-2">
         {claim ? (
-          <p className="m-0 mt-1 leading-[1.5]">
-            Over all time{claim.repository ? ` in ${fullName(claim.repository)}` : ''}:{' '}
+          <p className="m-0">
+            {claim.repository ? `In ${fullName(claim.repository)}: ` : ''}
             <Sentence>{claim.says}</Sentence>{' '}
             {claim.proof[0] ? (
               <Link to={proofPath(claim.proof[0])} className={TEXT_LINK}>
@@ -80,23 +50,31 @@ export function ServerPeek({
             ) : null}
           </p>
         ) : null}
-        <p className="m-0 mb-2 mt-1 leading-[1.5] text-fg-2">
-          Loaded in {plural(loaded, 'session')}, used in {used_sessions}.
-          {idle > 0 ? ` The other ${idle} carried its instructions for nothing.` : ''}
-        </p>
-        <Bar color="var(--ok)" share={used_sessions / Math.max(1, loaded)} />
-        {verdict.tone === 'look' && ever?.uses === 0 ? (
-          <Link to={PATHS.switchOff} className={`mt-3 ${SECOND_ACTION}`}>
-            Switch it off
-          </Link>
+        {isIdle ? (
+          <p className="m-0">{`Your agent loaded it in ${plural(idle, 'session')} for nothing.`}</p>
+        ) : idle > 0 ? (
+          <p className="m-0">{`In the other ${plural(idle, 'session')}, your agent loaded it and did not need it.`}</p>
         ) : null}
-      </section>
+        <p className="m-0">
+          {origin ? ORIGIN_TEXT[origin] : 'Nobody knows who added it. No setup file names it now.'}
+          {last_used_at ? ` Last used ${ageText(last_used_at, new Date())}.` : ''}
+        </p>
+      </div>
+      {claim ? (
+        <div className="mt-3.5">
+          <CopyForAgent main label="Copy repair prompt" text={repairPrompt(server)} />
+        </div>
+      ) : isIdle ? (
+        <Link to={PATHS.switchOff} className={`mt-3.5 ${SECOND_ACTION}`}>
+          See what you can switch off
+        </Link>
+      ) : null}
 
       {uses > 0 ? (
         <section aria-label="Calls over time" className="mt-5">
           <Label as="h3">Calls over time</Label>
           <div className="mt-2">
-            <Spark color={color} height={64} values={usesIn(server, slots)} />
+            <Spark color={COLOR} height={64} values={usesIn(row, slots)} />
           </div>
           <div className="mt-1 flex justify-between text-[11px] text-fg-3">
             <span>{slots.slots[0]?.label}</span>
@@ -111,7 +89,7 @@ export function ServerPeek({
             parts={tools.map(({ count, value }) => ({
               id: value,
               name: value,
-              color,
+              color: COLOR,
               value: count,
             }))}
             total={uses}
@@ -125,7 +103,7 @@ export function ServerPeek({
           <RankedBars parts={barsOfUsers(used_by, modelColor)} total={uses} write={write} />
         </section>
       ) : null}
-      {uses > 0 ? <SessionsWith extension={server} /> : null}
+      {uses > 0 ? <SessionsWith extension={row} /> : null}
     </Card>
   );
 }
