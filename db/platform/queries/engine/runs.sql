@@ -28,11 +28,12 @@ WHERE trace_id = (SELECT traces.id FROM traces
                   WHERE traces.project_id = sqlc.arg(project_id) AND traces.trace_id = sqlc.arg(external_trace_id));
 
 -- name: GetRunByTakenTrace :one
--- The run that took in the project's trace with this external trace id.
-SELECT engine_runs.* FROM engine_run_traces
-JOIN engine_runs ON engine_runs.id = engine_run_traces.run_id
-WHERE engine_run_traces.project_id = sqlc.arg(project_id)
-  AND engine_run_traces.external_trace_id = sqlc.arg(external_trace_id);
+-- The run that took in the project's trace with this external trace id. No join, as in
+-- GetPassExecutor.
+SELECT * FROM engine_runs
+WHERE id = (SELECT engine_run_traces.run_id FROM engine_run_traces
+            WHERE engine_run_traces.project_id = sqlc.arg(project_id)
+              AND engine_run_traces.external_trace_id = sqlc.arg(external_trace_id));
 
 -- name: TakeTrace :exec
 -- A trace that a run took in keeps the first run.

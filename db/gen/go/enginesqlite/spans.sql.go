@@ -87,6 +87,80 @@ func (q *Queries) OpenStepSpan(ctx context.Context, arg OpenStepSpanParams) erro
 	return err
 }
 
+const putGateSpan = `-- name: PutGateSpan :exec
+INSERT INTO spans (
+    id, project_id, trace_id, span_id, parent_span_id, name, type, status, status_message,
+    level, start_time, end_time, duration_ms, input, output, output_truncated,
+    output_original_size_bytes, output_truncation_reason, metadata, engine_owned,
+    server_received_at, created_at, updated_at
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, 'default', ?7,
+    ?8, 'default', ?9, ?10,
+    (CAST(?10 AS INTEGER) - ?9 + 500) / 1000,
+    ?11, ?12, ?13,
+    ?14, ?15,
+    ?16, 1, ?17, ?17, ?17
+)
+ON CONFLICT (trace_id, span_id) DO UPDATE
+SET status = excluded.status,
+    status_message = excluded.status_message,
+    end_time = excluded.end_time,
+    duration_ms = (excluded.end_time - spans.start_time + 500) / 1000,
+    output = excluded.output,
+    output_truncated = excluded.output_truncated,
+    output_original_size_bytes = excluded.output_original_size_bytes,
+    output_truncation_reason = excluded.output_truncation_reason,
+    updated_at = max(spans.updated_at, excluded.updated_at),
+    version = spans.version + 1
+`
+
+type PutGateSpanParams struct {
+	ID                      uuid.UUID
+	ProjectID               uuid.UUID
+	TraceID                 uuid.UUID
+	SpanID                  string
+	ParentSpanID            *string
+	Name                    string
+	Status                  string
+	StatusMessage           *string
+	StartTime               int64
+	EndTime                 *int64
+	Input                   *string
+	Output                  *string
+	OutputTruncated         *int64
+	OutputOriginalSizeBytes *int64
+	OutputTruncationReason  *string
+	Metadata                *string
+	Now                     int64
+}
+
+// Writes the span of a gate as the gate is now (journal/gate_spans.go): it opens with the gate, and
+// the decision or the end of its time closes it. The span keeps the start that it opened with. Its
+// parent is the span of the gate's step, which can open later in the same transaction.
+func (q *Queries) PutGateSpan(ctx context.Context, arg PutGateSpanParams) error {
+	_, err := q.exec(ctx, q.putGateSpanStmt, putGateSpan,
+		arg.ID,
+		arg.ProjectID,
+		arg.TraceID,
+		arg.SpanID,
+		arg.ParentSpanID,
+		arg.Name,
+		arg.Status,
+		arg.StatusMessage,
+		arg.StartTime,
+		arg.EndTime,
+		arg.Input,
+		arg.Output,
+		arg.OutputTruncated,
+		arg.OutputOriginalSizeBytes,
+		arg.OutputTruncationReason,
+		arg.Metadata,
+		arg.Now,
+	)
+	return err
+}
+
 const updateStepSpan = `-- name: UpdateStepSpan :execrows
 UPDATE spans
 SET status = ?1,

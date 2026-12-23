@@ -33,6 +33,10 @@
 // Payload retention. A payload row stays when the runs that used it go, so the owner
 // deletes each one that no run, step or gate references: when the engine starts, and then
 // every 24 hours (#684). A server that never starts the engine deletes nothing.
+//
+// Gate expiry. A read computes whether a gate expired, and needs no write for it. The span of the
+// gate needs one (#599), so the owner records each expiry when it is due, and those of the time
+// without an owner when the engine starts. Without a pending gate it does nothing.
 package supervisor
 
 import (
@@ -68,6 +72,10 @@ const markRetryInterval = time.Second
 // payloadRetentionInterval is how often the owner of the engine deletes the payloads that
 // no row references.
 const payloadRetentionInterval = 24 * time.Hour
+
+// maxExpiryWait is the longest wait for the next expiry of a gate while one is pending. A timer
+// stops while the computer sleeps, and a gate expires by the clock.
+const maxExpiryWait = 10 * time.Minute
 
 // ErrOwnedElsewhere reports an engine write in a process that does not own the engine.
 var ErrOwnedElsewhere = errors.New("another continua process owns the engine of this home")
@@ -122,7 +130,7 @@ type Supervisor struct {
 	groups map[string]string
 	// changed is closed, and replaced, when the liveness of an executor may have changed.
 	changed chan struct{}
-	// gates is closed, and replaced, when a transaction that changed a gate commits.
+	// gates is closed, and replaced, when a transaction that opened or changed a gate commits.
 	gates chan struct{}
 }
 
@@ -194,6 +202,7 @@ func (s *Supervisor) start(ctx context.Context) (err error) {
 	s.unlock = unlock
 	s.background.Go(s.endGrace)
 	s.background.Go(s.deletePayloads)
+	s.background.Go(s.expireGates)
 	slog.Info("engine_started", "start_grace", s.grace, "steps_in_doubt", marked)
 	return nil
 }
@@ -250,7 +259,7 @@ func (s *Supervisor) unlockStarting() {
 }
 
 // WithTx runs fn in a write transaction of the journal (journal.Store.WithTx). It starts
-// the engine first, so only the owner writes. When fn changed a gate, it closes the
+// the engine first, so only the owner writes. When fn opened or changed a gate, it closes the
 // channel of GateChanges once the change commits.
 func (s *Supervisor) WithTx(ctx context.Context, fn func(context.Context, *journal.Tx) error) error {
 	if err := s.Start(ctx); err != nil {
@@ -271,7 +280,7 @@ func (s *Supervisor) WithTx(ctx context.Context, fn func(context.Context, *journ
 	return err
 }
 
-// GateChanges returns a channel that is closed when the next write transaction that
+// GateChanges returns a channel that is closed when the next write transaction that opens or
 // changes a gate commits. A caller that waits for a gate takes the channel before it reads
 // the gate, so that it misses no change.
 func (s *Supervisor) GateChanges() <-chan struct{} {
@@ -412,6 +421,47 @@ func (s *Supervisor) deletePayloads() {
 			return
 		}
 	}
+}
+
+// expireGates records the expiry of each pending gate when it is due, until the server stops. An
+// expiry wakes nobody else: a caller that waits for a gate has a timer for it (gates.Wait).
+func (s *Supervisor) expireGates() {
+	for {
+		changes := s.GateChanges()
+		next, err := s.expireDueGates()
+		var due <-chan time.Time // never, without a pending gate
+		switch {
+		case err != nil:
+			if s.stopping.Err() == nil {
+				slog.Error("engine_gate_expiry_failed", "err", err)
+			}
+			due = time.After(markRetryInterval)
+		case next != nil:
+			due = time.After(min(time.Until(*next), maxExpiryWait))
+		}
+		select {
+		case <-due:
+		case <-changes:
+		case <-s.stopping.Done():
+			return
+		}
+	}
+}
+
+// expireDueGates records expiries that are due, in one short transaction, and returns when the next
+// one is: a time in the past while more are due.
+func (s *Supervisor) expireDueGates() (next *time.Time, err error) {
+	next, err = s.journal.NextGateExpiry(s.stopping)
+	if err != nil || next == nil || next.After(time.Now()) {
+		return next, err
+	}
+	err = s.journal.WithTx(s.stopping, func(ctx context.Context, tx *journal.Tx) error {
+		return tx.ExpireGates(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.journal.NextGateExpiry(s.stopping)
 }
 
 // markInDoubt marks the running write steps of executorID, or with "" those of every

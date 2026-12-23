@@ -121,7 +121,7 @@ type Gate struct {
 
 // Expired reports whether g is pending and its expires_at is not after now. Expiry is
 // checked on read: the gate counts as expired from then on, also before a write records
-// it.
+// it (ExpireGates).
 func (g *Gate) Expired(now time.Time) bool {
 	return g.Status == GateStatusPending && !now.Before(g.ExpiresAt)
 }
@@ -155,7 +155,8 @@ type GateList struct {
 	Total int
 }
 
-// InsertGate inserts g with a new id, and the transaction's time as RequestedAt.
+// InsertGate inserts g with a new id, and the transaction's time as RequestedAt, and opens its span
+// under the span of its step, which must be inserted.
 func (t *Tx) InsertGate(ctx context.Context, g *Gate) (Gate, error) {
 	var c codec
 	d := c.decision(g.Decision)
@@ -196,7 +197,13 @@ func (t *Tx) InsertGate(ctx context.Context, g *Gate) (Gate, error) {
 	if err != nil {
 		return Gate{}, fmt.Errorf("insert the gate of %s: %w", stepName(g.RunID, g.Seq), err)
 	}
-	return gateFromRow(&row)
+	inserted, err := gateFromRow(&row)
+	if err != nil {
+		return Gate{}, err
+	}
+	t.changedGates = true
+	err = t.openGateSpan(ctx, &inserted)
+	return inserted, err
 }
 
 // UpdateGate reads the gate with this id in this Tx, lets change edit it, and writes the
@@ -204,7 +211,8 @@ func (t *Tx) InsertGate(ctx context.Context, g *Gate) (Gate, error) {
 // ConsumedRunID and ConsumedSeq. It writes only when the stored gate is in status from,
 // and fails with ErrGateConflict otherwise: of two decisions, or two claims, the first
 // wins. The read and the write are in one Tx, so an update never writes back a copy of
-// the gate that is older than an adoption or another decision.
+// the gate that is older than an adoption or another decision. It also writes the gate's span
+// (gate_spans.go).
 func (t *Tx) UpdateGate(ctx context.Context, id uuid.UUID, from GateStatus, change func(*Gate)) (Gate, error) {
 	g, err := t.Gate(ctx, id)
 	if err != nil {
@@ -213,6 +221,7 @@ func (t *Tx) UpdateGate(ctx context.Context, id uuid.UUID, from GateStatus, chan
 	if g.Status != from {
 		return Gate{}, fmt.Errorf("gate %s is %s, not %s: %w", id, g.Status, from, ErrGateConflict)
 	}
+	before := g
 	change(&g)
 	var c codec
 	d := c.decision(g.Decision)
@@ -240,11 +249,16 @@ func (t *Tx) UpdateGate(ctx context.Context, id uuid.UUID, from GateStatus, chan
 		return Gate{}, fmt.Errorf("update gate %s: %w", id, err)
 	}
 	t.changedGates = true
-	return gateFromRow(&row)
+	updated, err := gateFromRow(&row)
+	if err != nil {
+		return Gate{}, err
+	}
+	err = t.updateGateSpans(ctx, &before, &updated)
+	return updated, err
 }
 
-// ChangedGates reports whether this Tx changed a gate that existed before it: a caller
-// that waits for a decision reads its gate again after such a Tx commits.
+// ChangedGates reports whether this Tx opened or changed a gate: a caller that waits for a
+// decision, or for the next gate to expire, reads again after such a Tx commits.
 func (t *Tx) ChangedGates() bool {
 	return t.changedGates
 }
@@ -319,11 +333,11 @@ func (r reader) countGates(ctx context.Context, f GateFilter, now time.Time) (in
 
 // CancelGates cancels the run's pending gates. A gate that expired stays expired.
 func (t *Tx) CancelGates(ctx context.Context, runID uuid.UUID) error {
-	if err := t.q.CancelRunGates(ctx, enginesqlite.CancelRunGatesParams{RunID: runID, Now: t.now.UnixMicro()}); err != nil {
-		return fmt.Errorf("cancel the gates of run %s: %w", runID, err)
+	ids, err := t.q.ListOpenRunGates(ctx, enginesqlite.ListOpenRunGatesParams{RunID: runID, Now: t.now.UnixMicro()})
+	if err != nil {
+		return fmt.Errorf("list the open gates of run %s: %w", runID, err)
 	}
-	t.changedGates = true
-	return nil
+	return t.endGates(ctx, ids, GateStatusCancelled)
 }
 
 // runGates returns the gates that the run holds or opened, oldest first. A gate whose

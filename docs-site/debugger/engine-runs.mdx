@@ -125,6 +125,10 @@ For a divergence gate the dialog lists the unused recorded steps that the call c
 shows how the call's arguments differ from those of the one you pick. A rejected call gets
 your comment in its tool error.
 
+The trace of the run keeps the record: each gate is a span under the span of its call, such as
+`approval: github/merge_pull_request`. The **Events** view shows when the call asked, and who
+decided what, when, and with which comment. A gate that nobody decided in time ends at its expiry.
+
 While a fork is armed, a write of an agent that no run binds waits on an approval gate in its
 own run. That gate links the fork: bind, release, or cancel the fork to end the hold. After an
 hour without `continua run --fork`, a new write is held only when it would repeat a recorded one.

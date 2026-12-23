@@ -91,7 +91,7 @@ type Tx struct {
 	// the same transaction.
 	Platform store.Tx
 	now      time.Time
-	// changedGates is true once the Tx changed a gate (ChangedGates).
+	// changedGates is true once the Tx opened or changed a gate (ChangedGates).
 	changedGates bool
 }
 

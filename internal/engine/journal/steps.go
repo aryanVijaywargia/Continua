@@ -157,6 +157,19 @@ type Step struct {
 	EndedAt   *time.Time
 }
 
+// CallName returns the name of the step's call, which its span has too.
+func (st *Step) CallName() string {
+	switch {
+	case st.StepName != nil:
+		return *st.StepName
+	case st.Server != nil && st.Tool != nil:
+		return *st.Server + "/" + *st.Tool
+	case st.Tool != nil:
+		return *st.Tool
+	}
+	return string(st.Kind)
+}
+
 // attempt is one time that a step ran, or can have run.
 type attempt struct {
 	executorID *string
