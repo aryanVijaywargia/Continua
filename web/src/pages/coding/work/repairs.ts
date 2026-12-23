@@ -10,6 +10,9 @@ const KINDS: Readonly<Record<string, RepairKind>> = {
   behind_comment: 'no_description',
 };
 
+/** The server takes no more skills for one repair. */
+export const MOST_AT_ONCE = 50;
+
 /** What an agent can repair here. The other faults need more than the files of the skill. */
 export const repairKindOf = (kind: string): RepairKind | undefined => KINDS[kind];
 

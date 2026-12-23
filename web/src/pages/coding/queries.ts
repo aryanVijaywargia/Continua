@@ -623,6 +623,16 @@ export function useCodingRepair(id: string, enabled: boolean) {
   });
 }
 
+/** What a repair would work on. Another agent or Git can change that at any time. */
+export function useRepairFiles(skills: readonly string[]) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'repair-files', skills],
+    queryFn: ({ signal }) => api.listRepairFiles(skills, signal),
+    staleTime: 0,
+  });
+}
+
 /** Puts the new state of a repair on the page before the list comes again. */
 function showRepair(client: QueryClient, repair: CodingRepair) {
   client.setQueryData(repairKey(repair.id), repair);

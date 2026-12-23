@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { priceOf } from './work/helper';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import {
@@ -3704,7 +3705,11 @@ describe('the buttons that do it here', () => {
     expect(await within(dialog).findByText('Not signed in yet.')).toBeVisible();
     await user.type(within(dialog).getByLabelText('API key of Anthropic'), 'sk-ant-1234');
     await user.click(within(dialog).getByRole('button', { name: 'Save the key' }));
-    await waitFor(() => expect(repairs).toHaveTextContent('It costs money with your API key.'));
+    await waitFor(() =>
+      expect(repairs).toHaveTextContent(
+        'It runs Sonnet and costs money with your API key. Continua stops it at $5'
+      )
+    );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(within(repairs).getAllByRole('button', { name: /^Repair / })).not.toEqual([]);
   });
@@ -3719,9 +3724,24 @@ describe('the buttons that do it here', () => {
     const changeRepair = vi.spyOn(api, 'changeRepair');
     const { user } = open(PATHS.skills, api);
     const repairs = await screen.findByRole('region', { name: 'Repair' });
-    await waitFor(() => expect(repairs).toHaveTextContent('It uses a part of your plan’s limit.'));
+    await waitFor(() =>
+      expect(repairs).toHaveTextContent('It runs Sonnet and uses a part of your plan’s limit.')
+    );
     const [several] = within(repairs).getAllByRole('button', { name: /^Repair (both|all)/ });
+    const startRepair = vi.spyOn(api, 'startRepair');
     await user.click(several);
+    // The person sees the files first.
+    expect(
+      await within(repairs).findByText(/will work on a copy of these \d+ files/)
+    ).toBeVisible();
+    expect(repairs).toHaveTextContent(
+      'Git does not have the present text of these files. Only Undo'
+    );
+    await user.click(within(repairs).getByRole('button', { name: 'Cancel' }));
+    expect(within(repairs).queryByText(/will work on a copy/)).not.toBeInTheDocument();
+    expect(startRepair).not.toHaveBeenCalled();
+    await user.click(several);
+    await user.click(await within(repairs).findByRole('button', { name: 'Start' }));
     const save = await screen.findByRole(
       'button',
       { name: /^Save \d+ repairs$/ },
@@ -3832,6 +3852,37 @@ describe('the buttons that do it here', () => {
       expect(dialog).toHaveTextContent('What Continua repaired or added in your files stays')
     );
     expect(dialog).not.toHaveTextContent('You switched off');
+  });
+
+  it('has only the text to copy where Continua can’t write it', async () => {
+    const api = createSampleApi();
+    const list = api.listClaims.bind(api);
+    api.listClaims = async (query) => {
+      const claims = await list(query);
+      return { ...claims, claims: claims.claims.map((claim) => ({ ...claim, can_add: false })) };
+    };
+    const findings = api.listFindings.bind(api);
+    api.listFindings = async (query) => {
+      const found = await findings(query);
+      return {
+        ...found,
+        findings: found.findings.map(({ change, ...finding }) => ({
+          ...finding,
+          ...(change ? { change: { ...change, can_add: false } } : {}),
+        })),
+      };
+    };
+    open(PATHS.suggestions, api);
+    expect((await screen.findAllByRole('button', { name: 'Copy the change' }))[0]).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Add it to/ })).not.toBeInTheDocument();
+  });
+
+  it('says what a run costs', () => {
+    const helper = { agent: 'claude_code', state: 'ready', model: 'Sonnet', max_usd: 5 } as const;
+    expect(priceOf({ ...helper, pays: 'other', address: '127.0.0.1:8317' })).toBe(
+      'It runs Sonnet through 127.0.0.1:8317, the address that your Claude Code is set to. What that costs depends on it. Continua stops it at $5, counted at API prices.'
+    );
+    expect(priceOf({ ...helper, pays: 'other' })).toContain('can’t see what your sign-in pays');
   });
 
   it('has the agent in the settings, and deletes the key', async () => {

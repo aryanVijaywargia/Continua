@@ -66,6 +66,7 @@ export type CodingProof = Schemas['CodingProof'];
 export type CodingRepair = Schemas['CodingRepair'];
 export type CodingRepairChange = Schemas['CodingRepairChange'];
 export type CodingRepairFile = Schemas['CodingRepairFile'];
+export type CodingRepairFileList = Schemas['CodingRepairFileList'];
 export type CodingRepairList = Schemas['CodingRepairList'];
 export type CodingRepairRequest = Schemas['CodingRepairRequest'];
 export type CodingRequest = Schemas['CodingRequest'];
@@ -231,6 +232,8 @@ export interface CodingApi {
   setHelperKey(agent: CodingAgentId, key: string): Promise<CodingHelperList>;
   listRepairs(signal?: AbortSignal): Promise<CodingRepairList>;
   getRepair(id: string, signal?: AbortSignal): Promise<CodingRepair>;
+  /** The files that a repair of these skills is about, before it starts. */
+  listRepairFiles(skills: readonly string[], signal?: AbortSignal): Promise<CodingRepairFileList>;
   /** Starts an agent, which works in copies. */
   startRepair(body: CodingRepairRequest): Promise<CodingRepair>;
   /** Changes the skills of the person with `save` and `undo`. */
@@ -301,6 +304,7 @@ export const codingServerApi: CodingApi = {
   setHelperKey: (agent, key) => send('PUT', `helpers/${id(agent)}/key`, { api_key: key }),
   listRepairs: (signal) => get('repairs', {}, signal),
   getRepair: (repair, signal) => get(`repairs/${id(repair)}`, {}, signal),
+  listRepairFiles: (skill, signal) => get('repair-files', { skill }, signal),
   startRepair: (body) => send('POST', 'repairs', body),
   changeRepair: (repair, body) => send('PUT', `repairs/${id(repair)}`, body),
 };

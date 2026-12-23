@@ -162,7 +162,7 @@ function unmarkedFailures(group: Group, answers: Answers): Found | undefined {
         feeds_pipe: before.filter(({ step }) => step.check?.unmarked && step.check.feeds_pipe)
           .length,
       },
-      change: { text: CHANGE_TEXT, put_in: INSTRUCTION_FILES[group.agent] },
+      change: { text: CHANGE_TEXT, put_in: INSTRUCTION_FILES[group.agent], can_add: true },
       drafts: ['skill', 'eval'],
       ...(base.decision.state === 'applied' ? { comparison: compare(before, after) } : {}),
     },
@@ -201,6 +201,7 @@ function workedInstead(group: Group, answers: Answers): Found | undefined {
       change: {
         text: `Run \`${fallback.worked}\`, not \`${fallback.failed}\`.`,
         put_in: INSTRUCTION_FILES[group.agent],
+        can_add: true,
       },
       drafts: ['skill', 'eval'],
       ...sinceChange(

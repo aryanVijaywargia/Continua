@@ -20,7 +20,7 @@ export function Decide({
   canApply?: boolean;
   /** The text to copy, for a change that is one. */
   change?: string;
-  /** The file of the project that the change belongs in. Continua can write it there. */
+  /** The file that the change belongs in, when Continua can write it there. */
   file?: string;
   /** What else the person can do with it, before the decisions. */
   children?: ReactNode;

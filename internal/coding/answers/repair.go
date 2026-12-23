@@ -34,19 +34,19 @@ type RepairTarget struct {
 // ErrLinked reports that the files of all these skills are links to something that no repair may change.
 var ErrLinked = errors.New("the skill is a link out of its project")
 
-// RepairTargets finds the files behind the faults of these skills. A skill without a fault has none.
-func RepairTargets(ctx context.Context, db *coding.DB, scope *SetupScope, names []string, now time.Time) ([]RepairTarget, error) {
+// RepairTargets finds the files behind the faults of these skills. A skill without a fault has none. linked are the
+// skills of which every such file is a link to something that no repair may change.
+func RepairTargets(ctx context.Context, db *coding.DB, scope *SetupScope, names []string, now time.Time) (targets []RepairTarget, linked []string, err error) {
 	list, files, err := skillsWithFiles(ctx, db, scope, &coding.Filter{}, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var targets []RepairTarget
-	isLinked := false
 	for i := range list.Skills {
 		advice := &list.Skills[i]
 		if !slices.Contains(names, advice.Name) {
 			continue
 		}
+		isLinked, before := false, len(targets)
 		var faults, failedIn []string
 		has := map[string]bool{}
 		for j := range advice.Facts {
@@ -86,9 +86,9 @@ func RepairTargets(ctx context.Context, db *coding.DB, scope *SetupScope, names 
 				targets = append(targets, target)
 			}
 		}
+		if isLinked && len(targets) == before {
+			linked = append(linked, advice.Name)
+		}
 	}
-	if isLinked && len(targets) == 0 {
-		return nil, ErrLinked
-	}
-	return targets, nil
+	return targets, linked, nil
 }

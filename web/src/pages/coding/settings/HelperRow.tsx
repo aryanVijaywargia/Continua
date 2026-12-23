@@ -23,9 +23,9 @@ export function HelperRow() {
             ? `${name} is not on this computer. The pages give you prompts to copy.`
             : `${name} is not signed in. The pages give you prompts to copy.`
           : isOwnKey
-            ? `It uses the API key that you gave Continua${last4 ? `, which ends with ${last4}` : ''}. Each run costs money.`
+            ? `It uses the API key that you gave Continua${last4 ? `, which ends with ${last4}` : ''}. ${priceOf(helper)}`
             : helper.pays === 'api_key'
-              ? `${name} has an API key of its own. Each run costs money.`
+              ? `${name} has an API key of its own. ${priceOf(helper)}`
               : `It is signed in. ${priceOf(helper)}${last4 ? ` It does not use the API key that you gave Continua, which ends with ${last4}.` : ''}`
       }
       more={save.isError ? <Problem>{save.error.message}</Problem> : null}

@@ -29,7 +29,14 @@ func (s *Server) ListCodingFindings(w http.ResponseWriter, r *http.Request, para
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
 		outdated := db.IsOutdated()
 		findings, err := db.FindingsOf(r.Context(), &filter)
-		return CodingFindingList{Findings: mapAll(findings, codingFinding), Outdated: outdated}, err
+		if err != nil {
+			return nil, err
+		}
+		scope, err := s.scopeOf(r, db, nil)
+		if err != nil {
+			return nil, err
+		}
+		return CodingFindingList{Findings: mapAll(findings, findingIn(scope)), Outdated: outdated}, nil
 	})
 }
 
@@ -42,7 +49,14 @@ func (s *Server) GetCodingFinding(w http.ResponseWriter, r *http.Request, id Cod
 		}
 		cases, total, err := db.Cases(r.Context(), finding,
 			int(normalizeLimit(params.Limit, defaultCodingCases, maxCodingCases)), max(0, valueOf(params.Offset)))
-		return CodingFindingDetail{Finding: codingFinding(finding), Cases: mapAll(cases, codingCase), CaseTotal: total}, err
+		if err != nil {
+			return nil, err
+		}
+		scope, err := s.scopeOf(r, db, nil)
+		if err != nil {
+			return nil, err
+		}
+		return CodingFindingDetail{Finding: findingIn(scope)(finding), Cases: mapAll(cases, codingCase), CaseTotal: total}, nil
 	})
 }
 
@@ -101,7 +115,11 @@ func (s *Server) ReviewCodingFinding(w http.ResponseWriter, r *http.Request, id 
 		if err != nil {
 			return nil, err
 		}
-		return codingFinding(finding), nil
+		scope, err := s.scopeOf(r, db, nil)
+		if err != nil {
+			return nil, err
+		}
+		return findingIn(scope)(finding), nil
 	})
 }
 
@@ -137,6 +155,17 @@ func (s *Server) GetCodingDraft(w http.ResponseWriter, r *http.Request, id Codin
 func codingDecision(d *coding.Decision) CodingDecision {
 	return CodingDecision{
 		State: CodingDecisionState(d.State), Reason: present(d.Reason), Skill: present(d.Skill), DecidedAt: present(d.At),
+	}
+}
+
+// findingIn maps a finding, and says if Continua can write its change. scope has all projects.
+func findingIn(scope *answers.SetupScope) func(*coding.Finding) CodingFinding {
+	return func(f *coding.Finding) CodingFinding {
+		mapped := codingFinding(f)
+		if mapped.Change != nil {
+			mapped.Change.CanAdd = scope.CanAddOf(f)
+		}
+		return mapped
 	}
 }
 
