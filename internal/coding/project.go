@@ -56,12 +56,15 @@ type look struct {
 	there   bool
 	// git is the repository that the folder is proven to be in, or "".
 	git string
-	// remote is the remoteID of git.
+	// remote is the remoteID of git. unread is set when its config is there and can't be read.
 	remote string
+	unread bool
+	// bare is the remoteID that a project folder without a proven repository has as a bare one.
+	bare string
 	// worktrees has the folders of the worktrees that the repository of the project knows, also of those
 	// that were deleted without Git.
 	worktrees []string
-	// repository is set when the project is in Git.
+	// repository is set when the folder is a project with a proven repository.
 	repository bool
 	// gone is set when the file system says that there is no such folder.
 	gone bool
@@ -93,13 +96,16 @@ func (f *folders) look(folder string) (project string, there bool) {
 		go func() {
 			defer close(l.done)
 			if l.project, l.git, l.there = projectAndGit(folder); l.there && l.project != "" {
-				l.remote = remoteOf(l.git)
-				if l.project == folder {
-					if l.git != "" {
-						l.worktrees = worktreesOf(folder)
-					}
-					_, err := os.Lstat(filepath.Join(folder, ".git"))
-					l.repository = err == nil
+				var err error
+				switch {
+				case l.git != "":
+					l.remote, err = remoteOf(l.git)
+				case l.project == folder:
+					l.bare, err = remoteOf(folder)
+				}
+				l.unread = err != nil
+				if l.project == folder && l.git != "" {
+					l.worktrees, l.repository = worktreesOf(folder), true
 				}
 			}
 			_, err := os.Lstat(folder)
@@ -128,26 +134,15 @@ func (f *folders) remoteOf(folder string) string {
 	return ""
 }
 
-// addressOf returns the remoteID of the project that a folder is in. The one that a history says counts
-// only when the folder is gone: Git also takes files for a repository that came with a download, and then
-// the agent writes down the address in them.
-func (f *folders) addressOf(folder, said string) string {
-	l := f.lookedAt(folder)
-	switch {
-	case l == nil:
-		return ""
-	case l.gone:
-		return said
-	}
-	return l.remote
-}
-
-// lostAddress reports whether a stored address of a project is not the one of its folder. In a folder
-// without a repository it can be right when the project has other folders: they can have been the worktrees
-// of a bare repository.
-func (f *folders) lostAddress(project string, hasOthers bool) bool {
+// lostAddress reports whether the address that is stored for a project is not the one of its folder. A bare
+// repository without a worktree has no proof, and keeps the address that its config still has when the
+// project has other folders: those were its worktrees.
+func (f *folders) lostAddress(project, stored string, hasOthers bool) bool {
 	l := f.lookedAt(project)
-	return l != nil && l.there && l.project == project && l.remote == "" && (l.git != "" || !hasOthers)
+	if l == nil || !l.there || l.project != project || l.remote != "" || l.unread {
+		return false
+	}
+	return l.git != "" || !hasOthers || l.bare == "" || stored != l.bare && stored != hiddenAddress
 }
 
 // worktreesOf returns the folders of the worktrees that the repository in a project folder knows.
@@ -368,12 +363,13 @@ func inside(folder, git string) string {
 
 // isSubmodule reports whether the config of this part of a repository leads back to the folder.
 func isSubmodule(part, folder string) bool {
-	config, err := readShort(filepath.Join(part, "config"))
-	if err != nil {
-		return false
+	for _, name := range []string{"config", "config.worktree"} { // The second one with a sparse checkout.
+		config, _ := readUpTo(filepath.Join(part, name), maxConfig)
+		if worktree := valueIn(config, coreHeader, "worktree"); worktree != "" {
+			return sameFolder(within(part, worktree), folder)
+		}
 	}
-	worktree := valueIn(config, coreHeader, "worktree")
-	return worktree != "" && sameFolder(within(part, worktree), folder)
+	return false
 }
 
 // worktreeIn returns the folder of the worktree that this part of a repository is about, or "". Git writes
@@ -386,9 +382,11 @@ func worktreeIn(part string) string {
 	return filepath.Dir(within(part, text))
 }
 
-// readShort reads a file that Git writes with one path. What has the name can be anything, also
-// a pipe that never ends.
-func readShort(name string) (string, error) {
+// readShort reads a file that Git writes with one path.
+func readShort(name string) (string, error) { return readUpTo(name, 8<<10) }
+
+// readUpTo reads the start of a file. What has the name can be anything, also a pipe that never ends.
+func readUpTo(name string, size int64) (string, error) {
 	info, err := os.Stat(name)
 	if err != nil {
 		return "", err
@@ -401,7 +399,7 @@ func readShort(name string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	text, err := io.ReadAll(io.LimitReader(f, 8<<10))
+	text, err := io.ReadAll(io.LimitReader(f, size))
 	return strings.TrimSpace(string(text)), err
 }
 

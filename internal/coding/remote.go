@@ -1,9 +1,10 @@
 package coding
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -17,6 +18,9 @@ var (
 	originHeader = regexp.MustCompile(`^\[\s*remote\s+"origin"\s*\]`)
 	coreHeader   = regexp.MustCompile(`^\[\s*core\s*\]`)
 )
+
+// maxConfig is how much of the config of a repository is read. It has some lines for each branch.
+const maxConfig = 1 << 20
 
 // remoteID returns a hash of the address of a repository on a server, the same for each way to write
 // it, or "" for an address that names no server. The address itself can have a password, and the
@@ -45,16 +49,13 @@ func remoteID(address string) string {
 // remoteOf returns the remoteID of a repository, or "". git is the folder with its config, as
 // projectAndGit found it: a file with that name in any other folder says nothing. Of several remotes it
 // takes origin, and without that one none: two copies can have the same second one, such as the project
-// that both are a fork of.
-func remoteOf(git string) string {
-	if git == "" {
-		return ""
+// that both are a fork of. The error says that there is a config that can't be read.
+func remoteOf(git string) (string, error) {
+	text, err := readUpTo(filepath.Join(git, "config"), maxConfig)
+	if err != nil && !os.IsNotExist(err) && !errors.Is(err, os.ErrInvalid) { // A folder with this name is no config.
+		return "", err
 	}
-	text, err := readShort(filepath.Join(git, "config"))
-	if err != nil {
-		return ""
-	}
-	return remoteID(originIn(text))
+	return remoteID(originIn(text)), nil
 }
 
 func originIn(config string) string { return valueIn(config, originHeader, "url") }
@@ -62,9 +63,8 @@ func originIn(config string) string { return valueIn(config, originHeader, "url"
 // valueIn returns the first value with this name under a header in a config of Git.
 func valueIn(config string, header *regexp.Regexp, name string) string {
 	inside := false
-	lines := bufio.NewScanner(strings.NewReader(config))
-	for lines.Scan() {
-		line := strings.TrimSpace(lines.Text())
+	for line := range strings.Lines(config) {
+		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
 			inside = header.MatchString(line)
 			continue

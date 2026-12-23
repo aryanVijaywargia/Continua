@@ -290,11 +290,14 @@ func TestFindProjects_RealRepositories(t *testing.T) {
 	git("hidden", "worktree", "add", "-q", "fix")
 	require.NoError(t, os.RemoveAll(filepath.Join(root, "shop-old")))
 	git("mono", "init", "-q")
-	git("mono", "-c", "protocol.file.allow=always", "submodule", "add", "-q", "../shop", "lib")
-	git("mono/lib", "remote", "set-url", "origin", address)
+	for _, name := range []string{"lib", "sparse"} {
+		git("mono", "-c", "protocol.file.allow=always", "submodule", "add", "-q", "../shop", name)
+		git("mono/"+name, "remote", "set-url", "origin", address)
+	}
+	git("mono/sparse", "sparse-checkout", "set", "docs")
 	git("other", "init", "-q")
 
-	all := []string{"shop", "shop-fix", "shop-old", "shop-moved", "copy", "copy-fix", "bare-fix", "hidden", "hidden/fix", "mono/lib"}
+	all := []string{"shop", "shop-fix", "shop-old", "shop-moved", "copy", "copy-fix", "bare-fix", "hidden", "hidden/fix", "mono/lib", "mono/sparse"}
 	for i, folder := range append(all, "other") {
 		inFolder(t, db, filepath.Join(root, folder), 20-i, folder)
 	}
@@ -362,4 +365,30 @@ func TestFindProjects_TwoHiddenRepositories(t *testing.T) {
 	projects, err := db.Projects(ctx)
 	require.NoError(t, err)
 	assert.Len(t, projects, 2)
+	row, err := db.q.GetFolder(ctx, repositoryID(root+"/all"))
+	require.NoError(t, err)
+	assert.Nil(t, row.Remote)
+}
+
+// A worktree of a bare repository beside a normal one says nothing about the address of that one.
+func TestFindProjects_TwoRepositoriesInOneFolder(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	config := func(name string) string {
+		return "[remote \"origin\"]\n\turl = https://example.com/sample/" + name + ".git\n"
+	}
+	files := map[string]string{"shop/.git/config": config("shop"), "shop/.bare/config": config("docs")}
+	for i := range 6 { // The rows come in the order of their ids.
+		name := fmt.Sprintf("fix-%d", i)
+		files["shop/.bare/worktrees/"+name+"/commondir"], files["shop/.bare/worktrees/"+name+"/gitdir"] = "../..", root+"/"+name+"/.git"
+		files[name+"/.git"] = "gitdir: " + root + "/shop/.bare/worktrees/" + name
+	}
+	writeTree(t, root, files)
+	inFolder(t, db, root+"/shop", 9, "shop")
+	for i := range 6 {
+		inFolder(t, db, fmt.Sprintf("%s/fix-%d", root, i), 8-i, fmt.Sprint(i))
+	}
+	require.NoError(t, db.FindProjects(ctx, nil))
+	row, err := db.q.GetFolder(ctx, repositoryID(root+"/shop"))
+	require.NoError(t, err)
+	assert.Equal(t, remoteID("https://example.com/sample/shop.git"), deref(row.Remote))
 }
