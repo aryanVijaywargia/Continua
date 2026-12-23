@@ -1,42 +1,40 @@
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import type { CodingClaim, CodingExtension } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
-import {
-  Bar,
-  Card,
-  CardHead,
-  Chip,
-  Dot,
-  DUO,
-  HERO,
-  Label,
-  LoadError,
-  PAGE,
-  PageTitle,
-  Planned,
-  PlannedAction,
-  Sentence,
-  STACK,
-  TEXT_LINK,
-  Waiting,
-} from '../kit';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { NumberCard, NumberCards, PartsBar, TrendLine } from '../charts/NumberCard';
+import { StackedChart } from '../charts/StackedChart';
+import { REST } from '../home/chartData';
+import { Card, CardHead, LoadError, PAGE, PICKED_CARD, PageTitle, STACK, Waiting } from '../kit';
+import { SERIES } from '../projectLook';
 import { useCodingClaims, useCodingExtensions } from '../queries';
-import { ExtensionsTable, PICK, PICKED_CARD } from '../skills/ExtensionsTable';
-import { UsedBy } from '../skills/UsedBy';
+import { UseList } from '../skills/UseList';
 import { useEver } from '../skills/useEver';
 import { verdictOf } from '../skills/verdict';
+import { hasTimes, slotsOf, usesIn } from '../skills/uses';
 import { periodTitle, useAllTime, useCodingView } from '../view';
-import { plural, proofPath, serverName } from '../words';
+import { plural, serverName } from '../words';
+import { useScrollToPicked } from '../scrollToPicked';
+import { ServerPeek } from './ServerPeek';
 
-/** The MCP servers that the agents could use, and which of their tools they did use. */
+/** For what is scrolled to, below the bar. */
+const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
+const TWO_COLUMNS = '(min-width: 1181px)';
+const sum = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
+const write = (value: number) => value.toLocaleString('en-US');
+
+/** The MCP servers and the built-in tools: how often they were called, and what does not work. */
 export function ToolsPage() {
   useDocumentTitle('Tools and MCP');
-  const { advanced, period, query } = useCodingView();
-  const [search, setSearch] = useSearchParams();
-  const serversQuery = useCodingExtensions(query);
+  const isWide = useMediaQuery(TWO_COLUMNS);
+  const { period, query } = useCodingView();
   const { everOf } = useEver();
+  const [search] = useSearchParams();
+  const wanted = search.get('server');
+  const card = useScrollToPicked<HTMLDivElement>(wanted ?? undefined, !isWide);
+  const serversQuery = useCodingExtensions(query);
   const { data: seen } = useCodingClaims(useAllTime());
-  const failing = (name: string) =>
+  const failing = (name: string): CodingClaim | undefined =>
     seen?.claims.find(
       ({ extension, kind, still_true }) =>
         kind === 'failing_extension' &&
@@ -44,162 +42,183 @@ export function ToolsPage() {
         extension?.kind === 'mcp_server' &&
         extension.name === name
     );
-  const servers = serversQuery.data?.extensions.filter(({ kind }) => kind === 'mcp_server');
-  const open = servers?.find(({ name }) => name === search.get('server')) ?? servers?.[0];
-
+  const servers = serversQuery.data?.extensions
+    .filter(({ kind }) => kind === 'mcp_server')
+    .sort((a, b) => b.uses - a.uses);
+  if (!servers) {
+    return (
+      <div className={`${PAGE} ${STACK}`}>
+        <PageTitle>Tools and MCP</PageTitle>
+        {serversQuery.isError ? (
+          <LoadError
+            title="Could not load the servers."
+            error={serversQuery.error}
+            onRetry={() => void serversQuery.refetch()}
+          />
+        ) : (
+          <Waiting className="h-[620px]" />
+        )}
+      </div>
+    );
+  }
+  const used = servers.filter(({ uses }) => uses > 0);
+  const slots = slotsOf(used, period, query.from);
+  const colorOf = (name: string) => {
+    const place = used.findIndex((server) => server.name === name);
+    return place === -1 || place >= SERIES ? REST : `var(--series-${place + 1})`;
+  };
+  const tagOf = (server: CodingExtension) => {
+    if (failing(server.name)) return { text: 'Fails often', tone: 'bg-err-bg text-err' };
+    const { text, tone } = verdictOf(server, period, everOf(server));
+    return tone === 'look' ? { text, tone: 'bg-warn-bg text-warn' } : undefined;
+  };
+  const open = servers.find(({ name }) => name === wanted) ?? servers[0];
+  const peek = open ? (
+    <ServerPeek
+      key={open.name}
+      claim={failing(open.name)}
+      color={colorOf(open.name)}
+      ever={everOf(open)}
+      server={open}
+      slots={slots}
+    />
+  ) : null;
   return (
     <div className={`${PAGE} ${STACK}`}>
-      <PageTitle lead="MCP servers give an agent more tools. Each one adds its instructions to every session that loads it, used or not.">
-        Tools and MCP
-      </PageTitle>
-      {servers === undefined && serversQuery.isError ? (
-        <LoadError
-          title="Could not load the servers."
-          error={serversQuery.error}
-          onRetry={() => void serversQuery.refetch()}
-        />
+      <PageTitle>Tools and MCP</PageTitle>
+      <Numbers
+        servers={servers}
+        failing={servers.filter(({ name }) => failing(name)).length}
+        trend={slots.starts.map((_, slot) => sum(used.map((one) => usesIn(one, slots)[slot])))}
+        step={slots.step}
+      />
+      {hasTimes(used) ? (
+        <Card labelledBy="calls">
+          <CardHead id="calls" title="Calls to your MCP servers" note={`per ${slots.step}`} />
+          <StackedChart
+            label="Calls to MCP servers over time"
+            least={1}
+            series={[
+              ...used.slice(0, SERIES).map((server) => ({
+                id: server.name,
+                name: serverName(server.name),
+                color: colorOf(server.name),
+                values: usesIn(server, slots),
+              })),
+              {
+                id: 'others',
+                name: 'Others',
+                color: REST,
+                values: slots.starts.map((_, slot) =>
+                  sum(used.slice(SERIES).map((server) => usesIn(server, slots)[slot]))
+                ),
+              },
+            ]}
+            slots={slots.slots}
+            write={write}
+          />
+        </Card>
       ) : null}
-      <div className={DUO}>
-        {servers ? (
-          <Card labelledBy="servers">
+      <div className="grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]">
+        <div className={STACK}>
+          <Card labelledBy="servers" className="!pb-1.5">
             <CardHead id="servers" title="MCP servers" note={periodTitle(period)}>
-              {servers.length > 0 ? (
-                <span className="text-xs text-fg-3">Pick one to see more</span>
-              ) : null}
+              <span className="text-xs text-fg-3">
+                Each one adds its instructions to every session that loads it, used or not
+              </span>
             </CardHead>
             {servers.length === 0 ? (
-              <p className="m-0 text-fg-2">
+              <p className="m-0 pb-2 text-fg-2">
                 The sessions that you are looking at name no MCP servers.
               </p>
             ) : (
-              <ExtensionsTable
-                everOf={everOf}
+              <UseList
+                beside={isWide}
+                colorOf={colorOf}
                 extensions={servers}
                 label="MCP servers"
-                last={{
-                  title: 'Calls',
-                  cell: ({ uses }) => uses.toLocaleString('en-US'),
-                  isNumber: true,
-                }}
-                nameOf={(server) => (
-                  <>
-                    <button
-                      type="button"
-                      aria-pressed={server === open}
-                      onClick={() => setSearch({ server: server.name }, { replace: true })}
-                      className={PICK}
-                    >
-                      {serverName(server.name)}
-                    </button>
-                    {failing(server.name) ? (
-                      <span className="pointer-events-none mb-0.5 flex items-center gap-1.5 text-xs text-fg-2">
-                        <Dot /> Fails often
-                      </span>
-                    ) : null}
-                  </>
-                )}
+                nameOf={({ name }) => serverName(name)}
                 nameTitle="Server"
-                period={period}
                 picked={open?.name}
+                replace
+                slots={slots}
+                tagOf={tagOf}
+                toOf={(name) => `?server=${encodeURIComponent(name)}`}
+                usesTitle="Calls"
               />
             )}
           </Card>
-        ) : serversQuery.isError ? null : (
-          <Waiting className="h-[220px]" />
-        )}
-        {open ? (
-          <ServerCard
-            claim={failing(open.name)}
-            server={open}
-            verdict={verdictOf(open, period, everOf(open))}
-          />
-        ) : serversQuery.isPending ? (
-          <Waiting className="h-[260px]" />
-        ) : null}
+          {isWide ? null : (
+            <div ref={card} className={BELOW_BAR}>
+              {peek}
+            </div>
+          )}
+        </div>
+        {isWide ? <div className={`rounded-[10px] ${PICKED_CARD}`}>{peek}</div> : null}
       </div>
-      {advanced ? (
-        <Card labelledBy="built-in">
-          <CardHead id="built-in" title="Built-in tools">
-            <Planned />
-          </CardHead>
-          <p className="m-0 text-fg-3">
-            How often the agents read, edited and ran commands, how often that failed, and how long
-            it took. Until then, a session shows each of its calls.
-          </p>
-        </Card>
-      ) : null}
     </div>
   );
 }
 
-function ServerCard({
-  claim,
-  server,
-  verdict,
+function Numbers({
+  failing,
+  servers,
+  step,
+  trend,
 }: {
-  /** What the sessions show about its failures. */
-  claim?: CodingClaim;
-  server: CodingExtension;
-  verdict: ReturnType<typeof verdictOf>;
+  failing: number;
+  servers: readonly CodingExtension[];
+  step: string;
+  trend: readonly number[];
 }) {
-  const { listed_sessions, name, tools = [], used_by, used_sessions } = server;
-  const most = Math.max(1, ...tools.map(({ count }) => count));
-  const unused = listed_sessions - used_sessions;
+  const used = servers.filter(({ uses }) => uses > 0).length;
+  const loads = sum(servers.map((one) => Math.max(one.listed_sessions, one.used_sessions)));
+  const needed = sum(servers.map(({ used_sessions }) => used_sessions));
+  const calls = sum(servers.map(({ uses }) => uses));
+  const [most] = servers;
   return (
-    <Card label={`The server ${serverName(name)}`} className={PICKED_CARD}>
-      <div className="md:px-1 md:py-1">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-          <h2 className={`${HERO} font-mono !text-base`} title={name}>
-            {serverName(name)}
-          </h2>
-          <Chip tone={verdict.tone}>{verdict.text}</Chip>
-        </div>
-        <p className="m-0 mt-3 rounded-[8px] bg-soft px-3 py-2.5 font-medium">
-          {listed_sessions >= used_sessions
-            ? `Loaded in ${plural(listed_sessions, 'session')} and used in ${used_sessions || 'none'}.${
-                unused > 0 && used_sessions > 0
-                  ? ` The other ${unused} carried it for nothing.`
-                  : ''
-              }`
-            : `Used in ${plural(used_sessions, 'session')}.`}
-        </p>
-        {claim ? (
-          <p className="m-0 mt-3 text-fg-2">
-            <Dot /> Over all time: <Sentence>{claim.says}</Sentence>{' '}
-            {claim.proof[0] ? (
-              <Link to={proofPath(claim.proof[0])} className={TEXT_LINK}>
-                Show the proof
-              </Link>
-            ) : null}
-          </p>
-        ) : null}
-        {tools.length > 0 ? (
-          <>
-            <Label as="h3" className="mt-5">
-              Calls to its tools
-            </Label>
-            <ul className="m-0 list-none p-0">
-              {tools.map(({ count, value }) => (
-                <li key={value} className="py-1.5">
-                  <span className="mb-[5px] flex items-baseline gap-2">
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs" title={value}>
-                      {value}
-                    </span>
-                    <span className="font-medium">{count.toLocaleString('en-US')}</span>
-                  </span>
-                  <Bar share={count / most} />
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-        <UsedBy heading="h3" usedBy={used_by} />
-        {verdict.tone === 'look' ? (
-          <div className="mt-4">
-            <PlannedAction>Switch it off where it is not used</PlannedAction>
-          </div>
-        ) : null}
-      </div>
-    </Card>
+    <NumberCards label="Your tools in numbers">
+      <NumberCard
+        name="Servers in use"
+        value={`${used} of ${servers.length}`}
+        note={
+          failing > 0
+            ? `${plural(failing, 'server')} ${failing === 1 ? 'fails' : 'fail'} often`
+            : `${servers.length - used} were loaded, and nobody used them`
+        }
+      >
+        <PartsBar
+          colors={['var(--series-1)', 'var(--bar)']}
+          parts={[used, servers.length - used]}
+        />
+      </NumberCard>
+      <NumberCard
+        name="Calls to servers"
+        value={write(calls)}
+        note={
+          hasTimes(servers)
+            ? `${(calls / Math.max(1, trend.length)).toFixed(1)} per ${step}`
+            : undefined
+        }
+      >
+        {hasTimes(servers) ? <TrendLine color="var(--series-1)" values={trend} /> : null}
+      </NumberCard>
+      <NumberCard
+        name="Loaded for nothing"
+        value={`${loads > 0 ? Math.round((100 * (loads - needed)) / loads) : 0}%`}
+        note={`${write(loads - needed)} of ${write(loads)} loads were never used`}
+      >
+        <PartsBar colors={['var(--warn)', 'var(--bar)']} parts={[loads - needed, needed]} />
+      </NumberCard>
+      <NumberCard
+        name="Called most"
+        value={calls > 0 ? serverName(most.name) : 'None'}
+        note={
+          calls > 0
+            ? `${Math.round((100 * most.uses) / calls)}% of the calls`
+            : 'no server was called'
+        }
+      />
+    </NumberCards>
   );
 }
