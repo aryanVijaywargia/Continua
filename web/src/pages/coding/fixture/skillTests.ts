@@ -15,6 +15,16 @@ const ADVICE: Record<Verdict['word'], Verdict['advice']> = {
   cant_tell: 'not_sure',
   not_tested: 'not_sure',
 };
+const ASKS: Record<string, string> = {
+  'breaking-change': 'Commit the change in src/api.ts. The field `total` is now called `sum`.',
+  'two-fixes': 'Commit what is staged. It repairs the login and the date in the footer.',
+  revert: 'Take back the last commit. It broke the cart on phones.',
+  'new-setting': 'Commit the new setting CART_LIMIT and its default of 50.',
+  rename: 'Commit the new name of the folder src/util, which is now src/lib.',
+  'only-docs': 'Commit the change in docs/start.md.',
+  'update-packages': 'Commit the new versions in package.json and the lock file.',
+  'small-fix': 'Commit the spelling in the title of the start page.',
+};
 type Made = Pick<Verdict, 'word' | 'says' | 'low' | 'high' | 'cost_says'> & {
   /** For each task its name and the right runs of four, without the skill and with it. */
   tasks: Array<[string, number, number]>;
@@ -31,6 +41,7 @@ function verdictOf({ tasks, ...made }: Made): Verdict {
     passed_with: part(2),
     tasks: tasks.map(([name, passed_without, passed_with]) => ({
       name,
+      ask: ASKS[name],
       runs_without: 4,
       runs_with: 4,
       passed_without,
@@ -69,6 +80,7 @@ const smallOf = (
     passed_without: made.small.right / made.tasks.length,
     tasks: made.tasks.map(([name, passed_without, runs_without, passed_with, runs_with]) => ({
       name,
+      ask: ASKS[name],
       runs_without,
       runs_with,
       passed_without,
@@ -123,6 +135,30 @@ const testOf = (
   })),
 });
 
+/** A small test of a skill that helps. */
+const SMALL: Parameters<typeof smallOf>[2] = {
+  word: 'helps',
+  says: [
+    'The skill helps with these tasks.',
+    '4 of 8 tasks went wrong without it. With it, 3 came right, each time that it was tried.',
+  ],
+  limits: [
+    'Could this be luck? Hardly: a skill that does nothing gets this answer in at most 1 of 40 tests.',
+    'The tasks that work without it were tried only once with it, so harm that it does now and then does not show.',
+  ],
+  small: { right: 4, rescued: 3, held: 3, unopened: 0, broke: 0 },
+  tasks: [
+    ['breaking-change', 0, 2, 2, 2],
+    ['two-fixes', 0, 2, 2, 2],
+    ['revert', 0, 2, 2, 2],
+    ['new-setting', 0, 1, 0, 1],
+    ['rename', 1, 1, 1, 1],
+    ['only-docs', 1, 1, 1, 1],
+    ['update-packages', 1, 1, 1, 1],
+    ['small-fix', 1, 1, 1, 1],
+  ],
+};
+
 /** Made-up tests of the skills of `moreSkills`, one for each answer. */
 export const sampleSkillTests = (): CodingSkillTest[] => [
   testOf('commit-message', 'finished', {
@@ -151,7 +187,7 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
           refused: 29,
           notes: [
             NOTES[0],
-            'The lock refused 29 calls of the agent. If the skill needs the internet or files outside of the project, this test is not fair to it.',
+            'The lock refused 29 calls of the agent. The answer does not depend on that.',
             NOTES[1],
           ],
           opening: {
@@ -168,33 +204,8 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
           },
         }
       ),
-      smallOf(
-        3,
-        20,
-        {
-          word: 'helps',
-          says: [
-            'The skill helps with these tasks.',
-            '4 of 8 tasks went wrong without it. With it, 3 came right, each time that it was tried.',
-          ],
-          limits: [
-            'How sure is this? Of 40 skills that change nothing, at most 1 gets this answer.',
-            'The tasks that work without it were tried only once with it, so harm that it does now and then does not show.',
-          ],
-          small: { right: 4, rescued: 4, held: 3, broke: 0 },
-          tasks: [
-            ['breaking-change', 0, 2, 2, 2],
-            ['two-fixes', 0, 2, 2, 2],
-            ['revert', 0, 2, 2, 2],
-            ['new-setting', 1, 2, 1, 1],
-            ['rename', 1, 1, 1, 1],
-            ['only-docs', 1, 1, 1, 1],
-            ['update-packages', 1, 1, 1, 1],
-            ['small-fix', 1, 1, 1, 1],
-          ],
-        },
-        { model: 'claude-sonnet-5-6' }
-      ),
+      smallOf(3, 22, SMALL, { model: 'claude-sonnet-5-6' }),
+      smallOf(4, 22, SMALL),
     ],
   }),
   testOf('review-diff', 'finished', {
@@ -211,7 +222,7 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
           'Before you delete a skill that you like: the long test, with --thorough, also finds a smaller difference.',
           'The test looks only for help. It would not see that the skill does harm in tasks that work without it.',
         ],
-        small: { right: 6, rescued: 0, held: 0, broke: 0 },
+        small: { right: 6, rescued: 0, held: 0, unopened: 0, broke: 0 },
         tasks: [
           ['missing-check', 1, 1, 0, 0],
           ['lost-error', 1, 1, 0, 0],

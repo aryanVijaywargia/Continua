@@ -96,10 +96,16 @@ func (k *Known) Again(r *Result) string {
 	return fmt.Sprintf("continua skills test %s --model %s --again", k.Name, r.Model)
 }
 
-// LongTest starts the thorough test after a small one, or goes on with it. It is "" when the long one would not say more.
+// LongTest starts the thorough test after a small one, or goes on with it. It is "" when the long one would not say more, or
+// has said it.
 func (k *Known) LongTest(r *Report) string {
 	if r.Verdict == nil || !r.Verdict.wantsMore() {
 		return ""
+	}
+	for i := range k.Results { // It is done, and shows its result beside this one.
+		if is := &k.Results[i]; is.Model == r.Model && is.HasVerdict() && !is.IsSmall() && !is.SkillChanged && !is.TestChanged {
+			return ""
+		}
 	}
 	return k.long(r)
 }

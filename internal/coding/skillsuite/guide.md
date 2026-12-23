@@ -6,8 +6,9 @@ long as the skill makes the difference. After about 8 to 24 runs the test says: 
 or not sure yet. You write the test, and the person starts it.
 
 %s
-At the end tell the person to run `continua skills test <name>` in their terminal. Don't start it yourself: it uses a
-part of the limit of their plan, or costs money with an API key.
+At the end tell the person in one line for each task what it asks, and to run `continua skills test <name>` in their
+terminal. That command shows only the names of the tasks, and the whole test with `--details`. Don't start it yourself:
+it uses a part of the limit of their plan, or costs money with an API key.
 
 ## What makes a test good
 
@@ -29,7 +30,8 @@ part of the limit of their plan, or costs money with an API key.
    other file that Git ignores, and can't load anything.
 7. Check the result, not the way to it. A check that accepts only one wording fails good answers. `right` is
    a good answer in full, and `wrong` is the mistake that an agent without the skill would most likely make.
-8. Don't look at results and then change tasks until the skill wins.
+8. Give each task a name that tells somebody who did not write the test what it is about.
+9. Don't look at results and then change tasks until the skill wins.
 
 ## The test
 

@@ -92,10 +92,12 @@ type Report struct {
 	Verdict *Verdict `json:"verdict,omitempty"`
 	Opening *Opening `json:"opening,omitempty"`
 
-	Runs    int     `json:"runs"`
-	Broken  int     `json:"broken"`
-	Refused int     `json:"refused"`
-	Dollars float64 `json:"dollars"`
+	Runs    int `json:"runs"`
+	Broken  int `json:"broken"`
+	Refused int `json:"refused"`
+	// LockMatters is skilltest.Played.LockMatters of any round, or nil in a report from before it was looked at.
+	LockMatters *bool   `json:"lock_matters,omitempty"`
+	Dollars     float64 `json:"dollars"`
 }
 
 // Verdict is the answer of a test in all its rounds.
@@ -189,7 +191,7 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 }
 
 func (t *Test) playAll(ctx context.Context) (*Report, error) {
-	r := &Report{Skill: t.Suite.Skill, Project: t.Suite.Project, Promise: t.Suite.Promise, SkillMark: t.Skill.Mark, SuiteMark: t.Suite.mark(), Model: t.Model}
+	r := &Report{Skill: t.Suite.Skill, Project: t.Suite.Project, Promise: t.Suite.Promise, SkillMark: t.Skill.Mark, SuiteMark: t.Suite.mark(), Model: t.Model, LockMatters: new(bool)}
 	if t.Suite.isSmall(t.Thorough) {
 		return r, t.small(ctx, r)
 	}
@@ -220,24 +222,37 @@ func (t *Test) write(r *Report) error {
 
 // plan is one part of the test, whose name is that of its file with results.
 func (t *Test) plan(name string, tasks []string) *skilltest.Plan {
-	return &skilltest.Plan{
+	isSmall := name == smallPart
+	plan := &skilltest.Plan{
 		Tasks: tasks, Seed: seedOf(t.Folder + name), AtOnce: t.AtOnce, Log: filepath.Join(t.Folder, name+".jsonl"),
 		About: []string{name, filepath.Base(t.Folder)}, // Its name is made from all that must stay the same.
-		Note:  t.sayProgress(name, time.Now()),
+		Note:  t.sayProgress(parts[name], isSmall, time.Now()),
 	}
+	if isSmall {
+		plan.Step = func(is *verdict.SmallCount, next []verdict.Next) {
+			if text := stepText(is, len(tasks), next); text != "" {
+				t.Say(text)
+			}
+		}
+	}
+	return plan
 }
 
 // pause is how long nothing is said about the runs. The first one says that they work.
 const pause = 30 * time.Second
 
-// parts are the names of the parts of a test, which are those of their files, for the person.
-var parts = map[string]string{"requests": "Opening check", "tasks-1": "First round", "tasks-2": "Second round", "small": "Small test"}
+// smallPart is the only part of a small test.
+const smallPart = "small"
 
-// sayProgress says now and then how many runs of a part are done, so that nobody thinks that the test hangs.
-func (t *Test) sayProgress(part string, began time.Time) func(done, of int) {
+// parts are the names of the parts of a test, which are those of their files, for the person.
+var parts = map[string]string{"requests": "Opening check", "tasks-1": "First round", "tasks-2": "Second round", smallPart: "Small test"}
+
+// sayProgress says now and then how many runs of a part are done, so that nobody thinks that the test hangs. A small test
+// says itself why more runs follow, with stepText.
+func (t *Test) sayProgress(part string, isSmall bool, began time.Time) func(done, of int) {
 	last, before, goesOn := time.Time{}, 0, false
 	return func(done, of int) {
-		if of != before && before > 0 {
+		if of != before && before > 0 && !isSmall {
 			t.Say(fmt.Sprintf("There is no clear answer after %d runs, so %d more follow.", before, of-before))
 		}
 		goesOn = goesOn || before == 0 && done > 1 // The time of the runs from before is not known.
@@ -250,8 +265,29 @@ func (t *Test) sayProgress(part string, began time.Time) func(done, of int) {
 		if !goesOn {
 			after = ", after " + tookText(time.Since(began))
 		}
-		t.Say(fmt.Sprintf("%s: %d of %d runs are done%s.", parts[part], done, of, after))
+		t.Say(fmt.Sprintf("%s: %d of %d runs are done%s.", part, done, of, after))
 	}
+}
+
+// stepText says what a small test of n tasks has seen, and what it does next. The first step needs no word.
+func stepText(is *verdict.SmallCount, n int, next []verdict.Next) string {
+	now := next[0]
+	switch {
+	case now.Number == 1 && !now.With:
+		return ""
+	case now.Number == 1 && is.Held == 0:
+		others := n - is.Right
+		return fmt.Sprintf("%s went wrong without the skill. Now the same %s with it.", tasksOf(others, n), pick(others, "one", "ones"))
+	case now.Number == 1:
+		return fmt.Sprintf("The skill made the difference in %d tasks. Now the %s right without it, to see that it breaks nothing there.",
+			is.Held, pick(is.Right, "one that was", fmt.Sprintf("%d that were", is.Right)))
+	}
+	side := "without"
+	if now.With {
+		side = "with"
+	}
+	return fmt.Sprintf("So far the skill made the difference in %d %s. Now the same %s again %s it, because it can be luck.",
+		is.Held, pick(is.Held, "task", "tasks"), pick(is.Held, "one", "ones"), side)
 }
 
 func tookText(took time.Duration) string {
@@ -283,10 +319,9 @@ func (s *Suite) taskNames() []string {
 
 // small does the runs of a small test.
 func (t *Test) small(ctx context.Context, r *Report) error {
-	const part = "small"
 	names := t.Suite.taskNames()
-	played, err := t.plan(part, names).PlaySmall(ctx, func(ctx context.Context, spec skilltest.Spec) (*skilltest.Result, error) {
-		return t.task(ctx, part, spec)
+	played, err := t.plan(smallPart, names).PlaySmall(ctx, func(ctx context.Context, spec skilltest.Spec) (*skilltest.Result, error) {
+		return t.task(ctx, smallPart, spec)
 	})
 	if err != nil {
 		return err
@@ -295,6 +330,7 @@ func (t *Test) small(ctx context.Context, r *Report) error {
 	r.Verdict = &Verdict{
 		Word: played.Word, Reasons: played.Reasons, PassedWithout: played.PassedWithout, Tasks: countTasks(names, played.Results), Small: played.Small,
 	}
+	*r.LockMatters = played.LockMatters
 	return nil
 }
 
@@ -308,6 +344,7 @@ func (t *Test) rounds(ctx context.Context, r *Report) error {
 		})
 		if err == nil {
 			r.count(played.Results)
+			*r.LockMatters = *r.LockMatters || played.LockMatters
 		}
 		return played, err
 	}

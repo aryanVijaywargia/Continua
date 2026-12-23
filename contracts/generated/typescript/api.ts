@@ -6898,6 +6898,8 @@ export interface components {
             broken: number;
             /** @description How many calls of the agent the lock around the runs refused */
             refused: number;
+            /** @description Why the answer can be wrong, though the test went well. Absent when nothing speaks against it. */
+            warning?: string;
             /** @description Sentences about the runs */
             notes: string[];
             verdict?: components["schemas"]["CodingSkillVerdict"];
@@ -6953,11 +6955,17 @@ export interface components {
             rescued: number;
             /** @description Those of `rescued` in which the skill made the difference each time that it was tried */
             held: number;
+            /** @description Went wrong without the skill and came right with it, while the agent did not open it. They say nothing for
+             *     the skill and are not in `rescued`.
+             *      */
+            unopened: number;
             /** @description Those of `right` that went wrong with the skill */
             broke: number;
         };
         CodingSkillTaskCount: {
             name: string;
+            /** @description What the agent was asked to do. Absent when the test is another one now, or its file is gone. */
+            ask?: string;
             /** @description How many runs it had without the skill */
             runs_without: number;
             /** @description How many it had with the skill. In a small test, a task can have none. */

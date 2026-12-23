@@ -154,7 +154,11 @@ func mapSkillTest(test *skillsuite.Known) knownSkillTest {
 		result := skillTestResult{Model: is.Model, Date: date(is.FinishedAt)}
 		if v := is.Verdict; v != nil {
 			result.Verdict, result.Advice = string(v.Word), string(v.Advice())
-			result.Says = append(append(result.Says, v.Says()...), v.Limits()...)
+			result.Says = append(result.Says, v.Says()...)
+			if warning := is.Warning(); warning != "" {
+				result.Says = append(result.Says, warning)
+			}
+			result.Says = append(result.Says, v.Limits()...)
 			result.LongTest = test.LongTest(&is.Report)
 			if cost := v.CostText(); cost != "" {
 				result.Says = append(result.Says, cost)

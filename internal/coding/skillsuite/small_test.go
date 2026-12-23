@@ -67,10 +67,12 @@ func TestPlay_Small(t *testing.T) {
 	assert.Equal(t, TaskCount{Name: "note-7", RunsWithout: 2, Runs: 1, With: 1, Opened: 1}, r.Verdict.Tasks[7])
 	text := strings.Join(said, "\n")
 	assert.Contains(t, text, "Small test: 1 of 8 runs are done, after ")
-	assert.Contains(t, text, "There is no clear answer after 8 runs, so 5 more follow.")
+	assert.Contains(t, text, "5 of 8 tasks went wrong without the skill. Now the same ones with it.")
+	assert.Contains(t, text, "The skill made the difference in 5 tasks. Now the 3 that were right without it, to see that it breaks nothing there.")
+	assert.NotContains(t, text, "no clear answer")
 	for _, want := range []string{
 		"Keep it.\nThe skill helps with these tasks.\n", "5 of 8 tasks went wrong without it. With it, 5 came right, each time that it was tried.",
-		"note-7               0 of 2 / 1 of 1", "at most 1 gets this answer", "tried only once with it", "21 runs with Claude Code",
+		"note-7               0 of 2 / 1 of 1", "in at most 1 of 40 tests", "tried only once with it", "21 runs with Claude Code",
 	} {
 		assert.Contains(t, r.Text(), want)
 	}
@@ -107,6 +109,7 @@ func TestPlay_Small(t *testing.T) {
 	require.Len(t, k.Results, 2)
 	assert.Equal(t, []bool{false, true}, []bool{k.Results[0].IsSmall(), k.Results[1].IsSmall()})
 	assert.Equal(t, "continua skills test notes --model claude-opus-5-6 --thorough --again", k.Again(&k.Results[0]))
+	assert.Empty(t, k.LongTest(&k.Results[1].Report), "the long test is done")
 }
 
 // TestEnd_Older reads a report from before the small test.
@@ -125,6 +128,32 @@ func TestEnd_Older(t *testing.T) {
 	assert.Equal(t, "continua skills test notes --model claude-opus-5-6 --thorough --again", k.Again(&Result{Report: *r}), "it stays a long test")
 	r.Versions = []string{"2.1.356", "2.1.357"}
 	assert.Contains(t, r.Notes()[1], "changed its version during the test")
+}
+
+func TestStepText(t *testing.T) {
+	t.Parallel()
+	step := func(with bool, number int) []verdict.Next { return []verdict.Next{{With: with, Number: number}} }
+	assert.Empty(t, stepText(&verdict.SmallCount{}, 8, step(false, 1)))
+	assert.Equal(t, "1 of 8 tasks went wrong without the skill. Now the same one with it.", stepText(&verdict.SmallCount{Right: 7}, 8, step(true, 1)))
+	assert.Equal(t, "So far the skill made the difference in 4 tasks. Now the same ones again without it, because it can be luck.",
+		stepText(&verdict.SmallCount{Right: 4, Rescued: 4, Held: 4}, 8, step(false, 2)))
+	assert.Equal(t, "So far the skill made the difference in 1 task. Now the same one again with it, because it can be luck.",
+		stepText(&verdict.SmallCount{Right: 4, Rescued: 4, Held: 1}, 8, step(true, 2)))
+	assert.Contains(t, stepText(&verdict.SmallCount{Right: 1, Rescued: 6, Held: 6}, 8, step(true, 1)), "Now the one that was right without it")
+}
+
+func TestReport_Warning(t *testing.T) {
+	t.Parallel()
+	r := &Report{Refused: 7, Verdict: &Verdict{Word: verdict.Helps, Tasks: make([]TaskCount, 8)}}
+	assert.Empty(t, r.Warning())
+	assert.Contains(t, r.Notes()[1], "this test is not fair to it", "a report from before it was looked at")
+	r.LockMatters = ptr(false)
+	assert.Empty(t, r.Warning())
+	assert.Equal(t, "The lock refused 7 calls of the agent. The answer does not depend on that.", r.Notes()[1])
+	r.LockMatters = ptr(true)
+	assert.Contains(t, r.Warning(), "this answer can be wrong")
+	assert.Contains(t, r.Text(), r.Warning())
+	assert.Equal(t, "The lock refused 7 calls of the agent.", r.Notes()[1])
 }
 
 func TestSmallSays(t *testing.T) {
@@ -166,7 +195,7 @@ func TestSmallSays(t *testing.T) {
 		},
 		"by chance": {
 			verdict.CantTell, []verdict.Reason{verdict.Unclear}, verdict.SmallCount{Right: 3, Rescued: 3}, NotSure,
-			[]string{"This test can't tell if the skill helps.", "Chance can explain the difference.", "5 of 8 tasks went wrong without it. With it, 3 came right at the first try, and none each time."},
+			[]string{"This test can't tell if the skill helps.", "Chance can explain the difference.", "5 of 8 tasks went wrong without it. With it, 3 came right at the first try, but further runs did not confirm it."},
 			"sees only a large difference",
 		},
 		"never opened": {

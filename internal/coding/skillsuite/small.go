@@ -36,7 +36,9 @@ func (v *Verdict) smallSays() []string {
 	case c.Rescued == 0:
 		says = append(says, went+".")
 	case c.Held == 0:
-		says = append(says, fmt.Sprintf("%s. With it, %d came right at the first try, and none each time.", went, c.Rescued))
+		says = append(says, fmt.Sprintf("%s. With it, %d came right at the first try, but further runs did not confirm it.", went, c.Rescued))
+	case c.Held < c.Rescued:
+		says = append(says, fmt.Sprintf("%s. With it, %d came right at the first try, and further runs confirmed that for %d.", went, c.Rescued, c.Held))
 	default:
 		says = append(says, fmt.Sprintf("%s. With it, %d came right, each time that it was tried.", went, c.Held))
 	}
@@ -84,7 +86,7 @@ func (v *Verdict) Limits() []string {
 	case v.has(verdict.TooHard):
 		return []string{"Repair the tasks first, and then test it again. More runs would not help."}
 	case v.Word == verdict.Helps:
-		says := []string{"How sure is this? Of 40 skills that change nothing, at most 1 gets this answer."}
+		says := []string{"Could this be luck? Hardly: a skill that does nothing gets this answer in at most 1 of 40 tests."}
 		if v.Small.Right > 0 {
 			says = append(says, "The tasks that work without it were tried only once with it, so harm that it does now and then does not show.")
 		}

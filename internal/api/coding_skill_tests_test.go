@@ -81,6 +81,7 @@ func TestCodingSkillTests(t *testing.T) {
 	result = getCoding[CodingSkillTestList](t, router, target).Tests[1].Results[0]
 	assert.Equal(t, "continua skills test sea --model claude-opus-5-6 --thorough", *result.LongTest)
 	assert.Equal(t, &CodingSkillSmallCount{Right: 5}, result.Verdict.Small)
+	assert.Nil(t, result.Warning)
 	assert.Equal(t, CodingSkillVerdictAdvice("drop"), result.Verdict.Advice)
 	assert.Len(t, result.Verdict.Limits, 3)
 	assert.Nil(t, result.Verdict.PassedWith)
@@ -93,4 +94,24 @@ func TestCodingSkillTests(t *testing.T) {
 	}
 	assert.Equal(t, []string{"sea"}, tests["tides"])
 	assert.Equal(t, []string{}, tests["moon"])
+}
+
+// TestCodingSkillTest_Ask shows what a task asks only for the test that the result is from.
+func TestCodingSkillTest_Ask(t *testing.T) {
+	no, yes := false, true
+	report := skillsuite.Report{Refused: 2, LockMatters: &no, Verdict: &skillsuite.Verdict{Word: verdict.Helps, Tasks: []skillsuite.TaskCount{{Name: "a"}, {Name: "gone"}}}}
+	doubted := report
+	doubted.LockMatters = &yes
+	mapped := codingSkillTest(&skillsuite.Known{
+		Suite:   &skillsuite.Suite{Tasks: []skillsuite.Task{{Name: "a", Ask: "Write a note."}}},
+		Results: []skillsuite.Result{{Report: report}, {Report: doubted, TestChanged: true}, {}},
+	})
+	tasks := mapped.Results[0].Verdict.Tasks
+	require.NotNil(t, tasks[0].Ask)
+	assert.Equal(t, "Write a note.", *tasks[0].Ask)
+	assert.Nil(t, tasks[1].Ask)
+	assert.Nil(t, mapped.Results[0].Warning)
+	assert.Nil(t, mapped.Results[1].Verdict.Tasks[0].Ask, "the task can have asked for something else")
+	require.NotNil(t, mapped.Results[1].Warning)
+	assert.Contains(t, *mapped.Results[1].Warning, "the lock had refused")
 }

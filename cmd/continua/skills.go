@@ -81,7 +81,7 @@ func skillsCheckCmd() *cobra.Command {
 func skillsTestCmd() *cobra.Command {
 	var model string
 	var atOnce int
-	var yes, again, thorough bool
+	var yes, again, thorough, details bool
 	cmd := &cobra.Command{
 		Use:   "test NAME",
 		Short: "Do the runs of a test and say what they show",
@@ -113,13 +113,14 @@ new test. So far, only macOS was tried with a real model.`,
 				return err
 			}
 			t.AtOnce, t.Thorough = min(max(atOnce, 1), 8), thorough
-			return runSkillTest(ctx, cmd, t, args[0], yes, again)
+			return runSkillTest(ctx, cmd, t, args[0], start{yes: yes, again: again, details: details})
 		},
 	}
 	cmd.Flags().StringVar(&model, "model", skillsuite.Model, "the full name of the model")
 	cmd.Flags().IntVarP(&atOnce, "jobs", "j", 3, "how many runs at the same time, up to 8")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "start without asking")
 	cmd.Flags().BoolVar(&thorough, "thorough", false, "do the long test, which takes many more runs and also sees a small difference")
+	cmd.Flags().BoolVar(&details, "details", false, "before the start, show the whole test: what each task asks, and how its result is checked")
 	cmd.Flags().BoolVar(&again, "again", false, "start a new test after one that is finished or can't go on")
 	return cmd
 }
@@ -129,7 +130,10 @@ func skillSignals(cmd *cobra.Command) (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 }
 
-func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, name string, yes, again bool) (err error) {
+// start is what the person said about the start of a test.
+type start struct{ yes, again, details bool }
+
+func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, name string, how start) (err error) {
 	defer func() { err = errors.Join(err, t.Close()) }()
 	command := "continua skills test " + name
 	if t.Model != skillsuite.Model {
@@ -139,7 +143,7 @@ func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, n
 		command += " --thorough"
 	}
 	out, in := cmd.OutOrStdout(), cmd.InOrStdin()
-	last, err := t.Prepare(ctx, again)
+	last, err := t.Prepare(ctx, how.again)
 	if err != nil {
 		if ctx.Err() != nil {
 			return errors.New("stopped; runs from an earlier start are kept")
@@ -153,12 +157,12 @@ func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, n
 		fmt.Fprintf(out, "This test was done on %s. --again does it once more.\n\n%s", last.FinishedAt.Local().Format("2 January 2006"), last.Text())
 		return nil
 	}
-	describe(out, t)
-	if !yes {
+	describe(out, t, how.details)
+	if !how.yes {
 		if !isTerminal(in) {
 			return errors.New("a test asks before it starts, and stdin is not a terminal: --yes starts it without asking")
 		}
-		fmt.Fprint(out, "\nDo these tasks show what the skill promises, and shall the runs start? [y/N] ")
+		fmt.Fprint(out, "\nShall the runs start? [y/N] ")
 		isYes, err := answered(ctx, in)
 		if ctx.Err() != nil {
 			fmt.Fprintln(out, "\nNothing started.")
@@ -213,25 +217,25 @@ func answered(ctx context.Context, in io.Reader) (isYes bool, err error) {
 	}
 }
 
-// describe says what is about to happen, before the person answers.
-func describe(out io.Writer, t *skillsuite.Test) {
+// describe says what is about to happen, before the person answers. details is for one who wants to read the test.
+func describe(out io.Writer, t *skillsuite.Test, details bool) {
 	s := t.Suite
 	fmt.Fprintf(out, "Skill:   %s\nProject: %s\nModel:   %s\nPromise: %s\n", s.Skill, s.Project, t.Model, skillsuite.Plain(s.Promise))
-	for i := range s.Tasks {
-		fmt.Fprintf(out, "\n%s: %s\n", s.Tasks[i].Name, skillsuite.Plain(s.Tasks[i].Ask))
-		for j := range s.Tasks[i].Checks {
-			fmt.Fprintf(out, "  - %s\n", skillsuite.Plain(s.Tasks[i].Checks[j].Text()))
-		}
-	}
 	isSmall := !t.Thorough && len(s.Tasks) > 0
-	switch {
-	case isSmall && len(s.Requests) > 0:
-		fmt.Fprintf(out, "\nThe %d requests are not a part of this small test, only of the long one with --thorough.\n", len(s.Requests))
-	case len(s.Requests) > 0:
-		fmt.Fprintf(out, "\nDoes the agent open the skill for these requests?\n")
-		for _, request := range s.Requests {
-			fmt.Fprintf(out, "  %-8s %s\n", request.Kind, skillsuite.Plain(request.Ask))
+	if details {
+		describeParts(out, s, isSmall)
+	} else {
+		if len(s.Tasks) > 0 {
+			names := make([]string, len(s.Tasks))
+			for i := range s.Tasks {
+				names[i] = s.Tasks[i].Name
+			}
+			fmt.Fprintf(out, "Tasks:   %s\n", strings.Join(names, ", "))
 		}
+		if len(s.Requests) > 0 && !isSmall {
+			fmt.Fprintf(out, "The test asks if the agent opens the skill for %d requests.\n", len(s.Requests))
+		}
+		fmt.Fprintln(out, "To read the whole test first, add --details.")
 	}
 	if isSmall {
 		fmt.Fprintln(out, "\nThis small test asks if the skill makes tasks right that go wrong without it. It sees only a large difference, and\n"+
@@ -243,6 +247,25 @@ func describe(out io.Writer, t *skillsuite.Test) {
 	fmt.Fprintf(out, "The result will be here, and on the pages of a Continua that uses %s as its data folder.\n", t.Data)
 	if runtime.GOOS != "darwin" {
 		fmt.Fprintln(out, "So far, only macOS was tried with a real model.")
+	}
+}
+
+// describeParts shows all that the agent is asked, and how the results are checked.
+func describeParts(out io.Writer, s *skillsuite.Suite, isSmall bool) {
+	for i := range s.Tasks {
+		fmt.Fprintf(out, "\n%s: %s\n", s.Tasks[i].Name, skillsuite.Plain(s.Tasks[i].Ask))
+		for j := range s.Tasks[i].Checks {
+			fmt.Fprintf(out, "  - %s\n", skillsuite.Plain(s.Tasks[i].Checks[j].Text()))
+		}
+	}
+	switch {
+	case isSmall && len(s.Requests) > 0:
+		fmt.Fprintf(out, "\nThe %d requests are not a part of this small test, only of the long one with --thorough.\n", len(s.Requests))
+	case len(s.Requests) > 0:
+		fmt.Fprintf(out, "\nDoes the agent open the skill for these requests?\n")
+		for _, request := range s.Requests {
+			fmt.Fprintf(out, "  %-8s %s\n", request.Kind, skillsuite.Plain(request.Ask))
+		}
 	}
 }
 

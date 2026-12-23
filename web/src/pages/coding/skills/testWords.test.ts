@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingSkillTest, CodingSkillTestResult } from '../../../api/coding';
 import { sampleSkillTests } from '../fixture/skillTests';
-import { chipOfAll, chipOfNow, resultsOf } from './testWords';
+import { chipOfAll, chipOfNow, partsOf, resultsOf } from './testWords';
 
 const [helps, , hurts] = sampleSkillTests();
 const at = (day: number) => new Date(Date.UTC(2026, 0, day)).toISOString();
@@ -12,6 +12,31 @@ const testOf = (
   ...helps,
   ...more,
   results: results.map((result) => ({ ...helps.results[0], ...result })),
+});
+
+describe('the bar of a small test', () => {
+  const { verdict } = helps.results[1];
+  const words = (small: Partial<NonNullable<NonNullable<typeof verdict>['small']>>) =>
+    partsOf({ ...verdict!, small: { ...verdict!.small!, ...small } }).map(
+      ({ count, text }) => `${count} ${text}`
+    );
+
+  it('has each task once', () => {
+    expect(words({})).toEqual(['4 right without it', '3 more with it', '1 still wrong']);
+    expect(words({ right: 3, rescued: 3, held: 2, unopened: 1, broke: 1 })).toEqual([
+      '2 right without it',
+      '2 more with it',
+      '1 not clear',
+      '1 right, but it was not opened',
+      '1 still wrong',
+      '1 wrong only with it',
+    ]);
+    expect(words({ right: 8, rescued: 0, held: 0 })).toEqual(['8 right without it']);
+  });
+
+  it('is only for a small test', () => {
+    expect(partsOf(helps.results[0].verdict!)).toEqual([]);
+  });
 });
 
 describe('the results of a skill', () => {
@@ -43,6 +68,7 @@ describe('the results of a skill', () => {
     ]);
     expect(small.verdict?.small).toBeDefined();
     expect(result.finished_at).toBe(at(1));
+    expect(result.other?.finished_at).toBe(at(2));
     const [changed] = resultsOf([
       testOf([
         { finished_at: at(1), skill_changed: true },
@@ -57,6 +83,20 @@ describe('the results of a skill', () => {
       ]),
     ]);
     expect(repaired.finished_at).toBe(at(2));
+  });
+
+  it('names the other kind of test by its answer, not by a newer one without any', () => {
+    const [long, small] = helps.results;
+    const model = long.model;
+    const none = { ...small.verdict!, word: 'not_tested', advice: 'not_sure' } as const;
+    const [result] = resultsOf([
+      testOf([
+        { finished_at: at(1) },
+        { ...small, model, finished_at: at(2) },
+        { ...small, model, finished_at: at(3), verdict: none },
+      ]),
+    ]);
+    expect(result.other?.finished_at).toBe(at(2));
   });
 
   it('tells two skills of one name apart by their projects', () => {

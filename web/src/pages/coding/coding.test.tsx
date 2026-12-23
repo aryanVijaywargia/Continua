@@ -2605,7 +2605,8 @@ describe('the other pages', () => {
     expect(await help()).toHaveTextContent('Keep it. The skill helps with these tasks.');
     expect(await help()).toHaveTextContent('Likely difference+31 to +72 points');
     expect(await help()).toHaveTextContent('1 run broke');
-    expect(await help()).toHaveTextContent('29 calls refused by the lock');
+    // Calls that the lock refused are a detail as long as they change nothing.
+    expect(await help()).not.toHaveTextContent('refused');
     const tasks = within(await help()).getByRole('table', { name: 'Tasks of the test' });
     expect(within(tasks).getAllByRole('row')).toHaveLength(5);
     await user.click(within(await help()).getByRole('button', { name: 'Show 4 more' }));
@@ -2614,13 +2615,28 @@ describe('the other pages', () => {
     expect(await help()).toHaveTextContent(
       'With a paid API key these runs would cost about $9.40.'
     );
+    expect(await help()).toHaveTextContent('refused 29 calls of the agent. The answer does not');
+    // The name of a task means nothing to a person who did not write the test.
+    expect(await help()).not.toHaveTextContent('is now called');
+    await user.click(within(tasks).getByRole('button', { name: 'breaking-change' }));
+    expect(tasks).toHaveTextContent('Commit the change in src/api.ts.');
+    await user.click(within(tasks).getByRole('button', { name: 'breaking-change' }));
+    expect(tasks).not.toHaveTextContent('Commit the change in src/api.ts.');
+    // The long test is the surer one, and the small one is still there.
+    expect(await help()).toHaveTextContent(/There is also a small test \(.+, 22 runs\): Helps\./);
+    await user.click(within(await help()).getByRole('button', { name: 'Show the small test' }));
+    expect(await help()).toHaveTextContent('Of 8 tasks:4 right without it3 more with it');
+    expect(await help()).toHaveTextContent(/There is also a long test/);
+    await user.click(within(await help()).getByRole('button', { name: 'Show the long test' }));
+    expect(await help()).toHaveTextContent('Likely difference');
     await user.click(within(await help()).getByRole('button', { name: 'Sonnet 5.6' }));
+    await user.click(within(await help()).getByRole('button', { name: 'Show 4 more' }));
     // A small test: tasks instead of a size, how sure it is, and the way to the long test.
     expect(await help()).toHaveTextContent('test commit-message --model claude-sonnet-5-6 --again');
-    expect(await help()).toHaveTextContent('Right without it4 of 8');
-    expect(await help()).toHaveTextContent('Of the others, right each time with it3 of 4');
+    expect(await help()).toHaveTextContent('4 right without it3 more with it1 still wrong');
+    expect(await help()).not.toHaveTextContent('There is also');
     expect(await help()).not.toHaveTextContent('Likely difference');
-    expect(await help()).toHaveTextContent('at most 1 gets this answer');
+    expect(await help()).toHaveTextContent('Could this be luck? Hardly');
     expect(await help()).toHaveTextContent('--model claude-sonnet-5-6 --thorough');
 
     await act(() => router.navigate('/agents/skills/review-diff'));
