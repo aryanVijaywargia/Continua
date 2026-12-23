@@ -242,7 +242,7 @@ func (b *book) fresh(st *journal.Step) bool {
 // a decision on its gate, or because its tool is idempotent. A late result of the call that the
 // user undid is no new run.
 func ranAgain(st *journal.Step, item *journal.UndoItem) bool {
-	return st.StartedAt != nil && item.EndedAt != nil && st.StartedAt.After(*item.EndedAt)
+	return st.RanAt != nil && item.EndedAt != nil && st.RanAt.After(*item.EndedAt)
 }
 
 // item returns the item of a step that has one.
@@ -272,7 +272,7 @@ func (b *book) state(st *journal.Step, item *journal.UndoItem) (state State, rea
 	if item.Outcome != nil {
 		switch *item.Outcome {
 		case journal.UndoOutcomeDone:
-			if ranAgain(st, item) {
+			if hadEffect(st) && ranAgain(st, item) {
 				return StateDone, "This call ran again after the undo. A new undo includes it."
 			}
 			return StateDone, ""

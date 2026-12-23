@@ -83,8 +83,14 @@ func target(ofRun []journal.Executor, st *journal.Step) *upstream {
 	var found *upstream
 	for i := range ofRun {
 		e := &ofRun[i]
-		if st.RanExecutorID != nil && e.ID == *st.RanExecutorID && serves(e, server) {
+		if !serves(e, server) {
+			continue
+		}
+		switch {
+		case st.RanExecutorID != nil && e.ID == *st.RanExecutorID:
 			return known((*upstream)(e))
+		case st.RanExecutorID == nil && st.ExecutorID != nil && e.ID == *st.ExecutorID:
+			return nil // it got the recorded result of a step from before the journal kept who ran it
 		}
 	}
 	for i := range ofRun {

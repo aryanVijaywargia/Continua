@@ -205,6 +205,7 @@ func Abandon(
 func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step) (journal.Step, error) {
 	if st.Effect == journal.StepEffectWrite && st.Attempt > 1 {
 		st.Status = journal.StepStatusInDoubt
+		st.DropAttempt()
 		updated, err := tx.UpdateStep(ctx, st)
 		if err != nil {
 			return journal.Step{}, err

@@ -10,7 +10,8 @@ INSERT INTO engine_steps (
     effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt,
     client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged,
     gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version,
-    policy_rule, span_id, started_at, ended_at, ran_executor_id
+    policy_rule, span_id, started_at, ended_at, ran_executor_id, ran_at,
+    ran_before_executor_id, ran_before_at
 ) VALUES (
     sqlc.arg(run_id), sqlc.arg(seq), sqlc.arg(step_key), sqlc.narg(pass_id), sqlc.narg(occurrence),
     sqlc.arg(kind), sqlc.narg(server), sqlc.narg(tool), sqlc.narg(step_name), sqlc.narg(args_hash),
@@ -20,7 +21,8 @@ INSERT INTO engine_steps (
     sqlc.narg(source_run_id), sqlc.narg(source_seq), sqlc.arg(resumed), sqlc.arg(diverged),
     sqlc.narg(gate_id), sqlc.narg(compensates_seq), sqlc.narg(completion_order),
     sqlc.arg(undo_state), sqlc.narg(undo_spec), sqlc.narg(policy_version), sqlc.narg(policy_rule),
-    sqlc.arg(span_id), sqlc.narg(started_at), sqlc.narg(ended_at), sqlc.narg(ran_executor_id)
+    sqlc.arg(span_id), sqlc.narg(started_at), sqlc.narg(ended_at), sqlc.narg(ran_executor_id),
+    sqlc.narg(ran_at), sqlc.narg(ran_before_executor_id), sqlc.narg(ran_before_at)
 )
 RETURNING *;
 
@@ -79,7 +81,10 @@ SET pass_id = sqlc.narg(pass_id),
     policy_rule = sqlc.narg(policy_rule),
     started_at = sqlc.narg(started_at),
     ended_at = sqlc.narg(ended_at),
-    ran_executor_id = sqlc.narg(ran_executor_id)
+    ran_executor_id = sqlc.narg(ran_executor_id),
+    ran_at = sqlc.narg(ran_at),
+    ran_before_executor_id = sqlc.narg(ran_before_executor_id),
+    ran_before_at = sqlc.narg(ran_before_at)
 WHERE run_id = sqlc.arg(run_id) AND seq = sqlc.arg(seq)
 RETURNING *;
 

@@ -552,6 +552,60 @@ func TestAWriteThatRanAgainAfterItsUndo(t *testing.T) {
 	})
 }
 
+// An attempt that did not go upstream is none: the one before it is still the last that ran.
+func TestAnAttemptThatDidNotGoUpstream(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	decide := func(t *testing.T, f *fixture, again *calls.Call, d gates.Decision) calls.Answer { //nolint:gocritic // a test helper
+		t.Helper()
+		answer, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, again)
+		require.NoError(t, err)
+		require.Equal(t, calls.ActionWait, answer.Action)
+		d.ID, d.DecidedBy = again.ClientCallID, "test"
+		_, err = gates.Decide(ctx, f.engine, f.project, answer.Gate.ID, &d)
+		require.NoError(t, err)
+		answer, err = calls.Claim(ctx, f.engine, f.project, f.run.ID, answer.Step.Seq,
+			calls.Claimant{ClientCallID: again.ClientCallID, ExecutorID: again.ExecutorID}, time.Second)
+		require.NoError(t, err)
+		return answer
+	}
+	for _, ticked := range []bool{true, false} {
+		t.Run(fmt.Sprintf("undone by hand before: %t", ticked), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			c, st := f.begin(t, "merge")
+			message := "the connection broke"
+			_, err := calls.Complete(ctx, f.engine, f.project, f.run.ID, st.Seq,
+				&calls.Completion{ClientCallID: c.ClientCallID, Error: &message, OutcomeUnknown: true})
+			require.NoError(t, err)
+			f.start(t, from(1), false)
+			want := "1:queued"
+			if ticked {
+				f.settled(t, st.Seq, undo.OutcomeDone)
+				want = "1:done"
+			}
+			f.attach(t, bound(shim("other", "github", "/other", "b"), f.run.ID))
+			for i := range 2 { // each abandoned attempt leaves the first one
+				again := *c
+				again.ClientCallID, again.ExecutorID, again.PassID = fmt.Sprint("again-", i), "other", "pass-2"
+				answer := decide(t, f, &again, gates.Decision{Verdict: journal.GateVerdictApprove})
+				require.Equal(t, calls.ActionExecute, answer.Action)
+				require.NoError(t, calls.Withdraw(ctx, f.engine, f.project, "other", again.ClientCallID))
+			}
+			last := *c
+			last.ClientCallID, last.ExecutorID, last.PassID = "last", "other", "pass-2"
+			decide(t, f, &last, gates.Decision{Verdict: journal.GateVerdictSupplyResult, Result: json.RawMessage(`{"content":[]}`)})
+
+			plan := f.current(t)
+			assertStates(t, plan, want)
+			assert.Empty(t, plan.Items[0].Reason)
+			assert.Equal(t, ptr("shim"), plan.Items[0].Step.RanExecutorID)
+			assert.Equal(t, st.StartedAt, plan.Items[0].Step.RanAt)
+			assert.Equal(t, plan, f.start(t, from(1), false))
+		})
+	}
+}
+
 // The item of a write in doubt names its gate only while the gate waits for a decision.
 func TestTheGateOfAnItem(t *testing.T) {
 	t.Parallel()

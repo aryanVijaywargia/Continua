@@ -71,7 +71,7 @@ func (q *Queries) ListUndoItems(ctx context.Context, runID uuid.UUID) ([]EngineU
 }
 
 const listUndoSteps = `-- name: ListUndoSteps :many
-SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at, ran_executor_id FROM engine_steps
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at, ran_executor_id, ran_at, ran_before_executor_id, ran_before_at FROM engine_steps
 WHERE run_id = ? AND effect = 'write' AND kind <> 'model'
 ORDER BY seq
 `
@@ -123,6 +123,9 @@ func (q *Queries) ListUndoSteps(ctx context.Context, runID uuid.UUID) ([]EngineS
 			&i.StartedAt,
 			&i.EndedAt,
 			&i.RanExecutorID,
+			&i.RanAt,
+			&i.RanBeforeExecutorID,
+			&i.RanBeforeAt,
 		); err != nil {
 			return nil, err
 		}

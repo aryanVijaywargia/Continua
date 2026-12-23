@@ -19,8 +19,14 @@ CREATE TABLE engine_undo_items (
 -- The items that a plan waits for: executors ask for them all the time, and few exist.
 CREATE INDEX idx_engine_undo_items_open ON engine_undo_items (run_id, seq) WHERE outcome IS NULL;
 
--- The executor that last ran the call of the step. executor_id names the one that got the
--- result last, which can be another account or another directory: a compensation needs this one.
--- It is NULL for a step that did not run, and for a resumed step from before this version.
+-- The last attempt of the step that can have run: its executor and its start. executor_id names
+-- the one that got the result last, which can be another account or another directory, and a
+-- compensation needs the one that ran the call. When a call that would run again does not go
+-- upstream after all, the attempt before it counts again. ran_executor_id is NULL for a resumed
+-- step from before this version.
 ALTER TABLE engine_steps ADD COLUMN ran_executor_id TEXT;
-UPDATE engine_steps SET ran_executor_id = executor_id WHERE resumed = 0 AND started_at IS NOT NULL;
+ALTER TABLE engine_steps ADD COLUMN ran_at INTEGER;
+ALTER TABLE engine_steps ADD COLUMN ran_before_executor_id TEXT;
+ALTER TABLE engine_steps ADD COLUMN ran_before_at INTEGER;
+UPDATE engine_steps SET ran_executor_id = CASE WHEN resumed = 0 THEN executor_id END, ran_at = started_at
+WHERE started_at IS NOT NULL;
