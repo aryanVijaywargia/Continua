@@ -192,6 +192,9 @@ func isCodeAbout(name string) bool {
 	return (strings.HasPrefix(name, "id_") || strings.HasPrefix(name, "kubeconfig")) && code.MatchString(name)
 }
 
+// IsSecret reports whether a file with this name, with slashes, can hold a password or a key.
+func IsSecret(name string) bool { return hasSecretName(filepath.ToSlash(name)) }
+
 func hasSecretName(name string) bool {
 	return secretName.MatchString(name) && !example.MatchString(name) && (!isCodeAbout(name) || strings.Contains(name, ".envs/"))
 }

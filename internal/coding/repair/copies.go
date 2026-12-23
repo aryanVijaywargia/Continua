@@ -16,6 +16,7 @@ import (
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
 	"github.com/continua-ai/continua/internal/coding/helper"
+	"github.com/continua-ai/continua/internal/coding/skilltest"
 )
 
 const (
@@ -46,6 +47,9 @@ func copySkills(targets []answers.RepairTarget, folder string) ([]skillCopy, err
 	for i := range targets {
 		c := skillCopy{RepairTarget: targets[i], from: filepath.Dir(targets[i].File), main: filepath.Base(targets[i].File), before: map[string][]byte{}}
 		c.to = filepath.Join(folder, fmt.Sprintf("%d-%s", i+1, strings.Trim(notInNames.ReplaceAllString(c.Skill, "-"), ".-")))
+		if c.Project != "" && !agentsetup.IsInside(c.Project, c.File) {
+			return nil, fmt.Errorf("copy the skill %s: %w", c.Skill, agentsetup.ErrOutside)
+		}
 		if err := c.fill(); err != nil {
 			return nil, fmt.Errorf("copy the skill %s: %w", c.Skill, err)
 		}
@@ -79,7 +83,7 @@ func (c *skillCopy) fill() error {
 			return err
 		}
 		isMain := name == c.main
-		if !isMain && (!info.Mode().IsRegular() || info.Size() > maxFile || len(c.before) >= maxFiles || size+int(info.Size()) > maxBytes) {
+		if !isMain && (skilltest.IsSecret(name) || !info.Mode().IsRegular() || info.Size() > maxFile || len(c.before) >= maxFiles || size+int(info.Size()) > maxBytes) {
 			c.left = append(c.left, name)
 			return nil
 		}

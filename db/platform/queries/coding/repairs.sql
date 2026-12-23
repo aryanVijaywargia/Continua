@@ -1,5 +1,19 @@
 -- name: AddRepair :one
-INSERT INTO repairs (kind, skills, agent, state, started_at) VALUES (?, ?, ?, 'working', ?) RETURNING id;
+INSERT INTO repairs (kind, skills, agent, state, started_at, alive_at)
+VALUES (sqlc.arg(kind), sqlc.arg(skills), sqlc.arg(agent), 'working', sqlc.arg(now), sqlc.arg(now)) RETURNING id;
+
+-- name: RepairIsAlive :execrows
+UPDATE repairs SET alive_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND state = 'working';
+
+-- name: StopDeadRepairs :execrows
+UPDATE repairs SET state = 'stopped', ended_at = sqlc.arg(now), decided_at = sqlc.arg(now)
+WHERE state = 'working' AND alive_at <= sqlc.arg(before);
+
+-- name: HideRepairs :exec
+UPDATE repairs SET says = NULL, problem = NULL;
+
+-- name: ForgetWordsOfRepair :exec
+UPDATE repairs SET says = NULL WHERE id = ?;
 
 -- name: ListRepairs :many
 SELECT * FROM repairs

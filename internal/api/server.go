@@ -126,7 +126,7 @@ func newConfiguredServer(p serverParams) *Server { //nolint:gocritic // fx passe
 	server.version = p.Version
 	server.engine = p.Engine
 	server.coding = p.Coding
-	if p.Coding != nil && !p.Config.AI.Disabled {
+	if p.Coding != nil && !p.Config.AI.Disabled && helper.IsSupported {
 		server.useHelpers(p.Config.AI.CredentialsFile)
 		p.Lifecycle.Append(fx.StopHook(server.helpers.repairs.Close))
 	}

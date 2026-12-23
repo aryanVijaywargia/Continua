@@ -28,7 +28,7 @@ func (r *Replacement) Back() Replacement {
 // ReplaceAll writes all these files, or none. When one of them has another text than Before, it changes nothing and
 // returns ErrChanged. A file that has the new text already is done.
 func ReplaceAll(files []Replacement) error {
-	files = slices.DeleteFunc(slices.Clone(files), func(r Replacement) bool { return r.isDone() })
+	files = slices.DeleteFunc(slices.Clone(files), func(r Replacement) bool { return r.IsDone() })
 	for i := range files {
 		if err := files[i].check(); err != nil {
 			return err
@@ -47,7 +47,21 @@ func ReplaceAll(files []Replacement) error {
 	return nil
 }
 
-func (r *Replacement) isDone() bool {
+// IsInside reports whether path is in the folder also after all links.
+func IsInside(folder, path string) bool {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	if folder, err = filepath.EvalSymlinks(folder); err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(folder, target)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+// IsDone reports whether the file has the new text already.
+func (r *Replacement) IsDone() bool {
 	info, err := os.Lstat(r.File)
 	if err != nil {
 		return r.After == nil && errors.Is(err, fs.ErrNotExist)
@@ -79,18 +93,8 @@ func (r *Replacement) check() error {
 	case r.Before == nil || !info.Mode().IsRegular():
 		return ErrChanged // The caller resolved the links, so one here is new.
 	}
-	if r.Project != "" {
-		target, err := filepath.EvalSymlinks(place)
-		if err != nil {
-			return err
-		}
-		project, err := filepath.EvalSymlinks(r.Project)
-		if err != nil {
-			return err
-		}
-		if path, err := filepath.Rel(project, target); err != nil || !filepath.IsLocal(path) {
-			return ErrOutside
-		}
+	if r.Project != "" && !IsInside(r.Project, place) {
+		return ErrOutside
 	}
 	if r.Before == nil {
 		return nil

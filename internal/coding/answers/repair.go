@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 )
 
@@ -63,7 +64,9 @@ func RepairTargets(ctx context.Context, db *coding.DB, scope *SetupScope, names 
 				isFaulty := has[SkillGone] && len(item.Skill.Gone) > 0 || has[SkillCommandFails] && len(item.Skill.Commands) > 0 ||
 					has[SkillNoDescription] && item.Skill.Description == ""
 				file, err := filepath.EvalSymlinks(item.File)
-				if item.IsOff || !isFaulty || err != nil || slices.ContainsFunc(targets, func(t RepairTarget) bool { return t.File == file }) {
+				// A project can come from anybody, and a link in it must not lead the agent to a file of the user.
+				isOther := filepath.Ext(file) != ".md" || item.Project != "" && !agentsetup.IsInside(item.Project, file)
+				if item.IsOff || !isFaulty || err != nil || isOther || slices.ContainsFunc(targets, func(t RepairTarget) bool { return t.File == file }) {
 					continue
 				}
 				target := RepairTarget{Skill: advice.Name, File: file, Shown: shownFile("", item.File), Project: item.Project, Faults: faults}

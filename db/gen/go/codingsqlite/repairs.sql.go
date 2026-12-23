@@ -10,14 +10,15 @@ import (
 )
 
 const addRepair = `-- name: AddRepair :one
-INSERT INTO repairs (kind, skills, agent, state, started_at) VALUES (?, ?, ?, 'working', ?) RETURNING id
+INSERT INTO repairs (kind, skills, agent, state, started_at, alive_at)
+VALUES (?1, ?2, ?3, 'working', ?4, ?4) RETURNING id
 `
 
 type AddRepairParams struct {
-	Kind      string
-	Skills    string
-	Agent     string
-	StartedAt int64
+	Kind   string
+	Skills string
+	Agent  string
+	Now    int64
 }
 
 func (q *Queries) AddRepair(ctx context.Context, arg AddRepairParams) (int64, error) {
@@ -25,7 +26,7 @@ func (q *Queries) AddRepair(ctx context.Context, arg AddRepairParams) (int64, er
 		arg.Kind,
 		arg.Skills,
 		arg.Agent,
-		arg.StartedAt,
+		arg.Now,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -111,8 +112,17 @@ func (q *Queries) EndRepair(ctx context.Context, arg EndRepairParams) (int64, er
 	return result.RowsAffected()
 }
 
+const forgetWordsOfRepair = `-- name: ForgetWordsOfRepair :exec
+UPDATE repairs SET says = NULL WHERE id = ?
+`
+
+func (q *Queries) ForgetWordsOfRepair(ctx context.Context, id int64) error {
+	_, err := q.exec(ctx, q.forgetWordsOfRepairStmt, forgetWordsOfRepair, id)
+	return err
+}
+
 const getRepair = `-- name: GetRepair :one
-SELECT id, kind, skills, agent, state, says, problem, started_at, ended_at, decided_at FROM repairs WHERE id = ?
+SELECT id, kind, skills, agent, state, says, problem, started_at, alive_at, ended_at, decided_at FROM repairs WHERE id = ?
 `
 
 func (q *Queries) GetRepair(ctx context.Context, id int64) (Repair, error) {
@@ -127,10 +137,20 @@ func (q *Queries) GetRepair(ctx context.Context, id int64) (Repair, error) {
 		&i.Says,
 		&i.Problem,
 		&i.StartedAt,
+		&i.AliveAt,
 		&i.EndedAt,
 		&i.DecidedAt,
 	)
 	return i, err
+}
+
+const hideRepairs = `-- name: HideRepairs :exec
+UPDATE repairs SET says = NULL, problem = NULL
+`
+
+func (q *Queries) HideRepairs(ctx context.Context) error {
+	_, err := q.exec(ctx, q.hideRepairsStmt, hideRepairs)
+	return err
 }
 
 const listRepairFiles = `-- name: ListRepairFiles :many
@@ -170,7 +190,7 @@ func (q *Queries) ListRepairFiles(ctx context.Context, repair int64) ([]RepairFi
 }
 
 const listRepairs = `-- name: ListRepairs :many
-SELECT id, kind, skills, agent, state, says, problem, started_at, ended_at, decided_at FROM repairs
+SELECT id, kind, skills, agent, state, says, problem, started_at, alive_at, ended_at, decided_at FROM repairs
 WHERE state IN ('working', 'ready', 'saved') OR started_at >= ?1
 ORDER BY id DESC LIMIT 200
 `
@@ -193,6 +213,7 @@ func (q *Queries) ListRepairs(ctx context.Context, since int64) ([]Repair, error
 			&i.Says,
 			&i.Problem,
 			&i.StartedAt,
+			&i.AliveAt,
 			&i.EndedAt,
 			&i.DecidedAt,
 		); err != nil {
@@ -209,6 +230,23 @@ func (q *Queries) ListRepairs(ctx context.Context, since int64) ([]Repair, error
 	return items, nil
 }
 
+const repairIsAlive = `-- name: RepairIsAlive :execrows
+UPDATE repairs SET alive_at = ?1 WHERE id = ?2 AND state = 'working'
+`
+
+type RepairIsAliveParams struct {
+	Now int64
+	ID  int64
+}
+
+func (q *Queries) RepairIsAlive(ctx context.Context, arg RepairIsAliveParams) (int64, error) {
+	result, err := q.exec(ctx, q.repairIsAliveStmt, repairIsAlive, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setRepairFileSaved = `-- name: SetRepairFileSaved :exec
 UPDATE repair_files SET saved = ?1 WHERE repair = ?2 AND place = ?3
 `
@@ -222,4 +260,22 @@ type SetRepairFileSavedParams struct {
 func (q *Queries) SetRepairFileSaved(ctx context.Context, arg SetRepairFileSavedParams) error {
 	_, err := q.exec(ctx, q.setRepairFileSavedStmt, setRepairFileSaved, arg.Saved, arg.Repair, arg.Place)
 	return err
+}
+
+const stopDeadRepairs = `-- name: StopDeadRepairs :execrows
+UPDATE repairs SET state = 'stopped', ended_at = ?1, decided_at = ?1
+WHERE state = 'working' AND alive_at <= ?2
+`
+
+type StopDeadRepairsParams struct {
+	Now    *int64
+	Before int64
+}
+
+func (q *Queries) StopDeadRepairs(ctx context.Context, arg StopDeadRepairsParams) (int64, error) {
+	result, err := q.exec(ctx, q.stopDeadRepairsStmt, stopDeadRepairs, arg.Now, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

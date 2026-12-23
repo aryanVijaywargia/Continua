@@ -12,11 +12,13 @@ CREATE TABLE repairs (
     says       TEXT,
     problem    TEXT,
     started_at INTEGER NOT NULL,
+    -- When the server with the agent last said that it works. Another server must not take it for a dead one.
+    alive_at   INTEGER NOT NULL,
     ended_at   INTEGER,
     decided_at INTEGER
 ) STRICT;
 
--- The files that the agent changed. Only ready, saved and undone repairs have some.
+-- The files that the agent changed. Only ready and saved repairs have some.
 CREATE TABLE repair_files (
     repair  INTEGER NOT NULL REFERENCES repairs (id) ON DELETE CASCADE,
     place   INTEGER NOT NULL,
@@ -27,6 +29,7 @@ CREATE TABLE repair_files (
     -- NULL for a new file.
     before  TEXT,
     after   TEXT    NOT NULL,
+    -- 1 from just before the file changes, so that a repair which is ready can have one after a crash.
     saved   INTEGER NOT NULL DEFAULT 0 CHECK (saved IN (0, 1)),
     PRIMARY KEY (repair, place)
 ) STRICT;

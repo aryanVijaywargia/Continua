@@ -1,7 +1,8 @@
 // Package helper lets the user's own coding agent do a piece of work that they asked for on a page of Continua. It
 // starts the program of the agent, which has the sign-in: Continua does not open the files that hold it.
 //
-// Only Claude Code can do it now. It works in one folder, can read some others, and has no shell, no network and no
+// Only Claude Code can do it now, and not on Windows: neither its rules nor the stop of a run were tried there
+// (IsSupported). It works in one folder, can read some others, and has no shell, no network and no
 // MCP server (Claude.Run).
 package helper
 
@@ -22,6 +23,9 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
 )
+
+// IsSupported says if Continua can start an agent on this system.
+const IsSupported = runtime.GOOS != "windows"
 
 // State says if an agent can work.
 type State string
@@ -175,17 +179,13 @@ func (c *Claude) program() string {
 	if program, err := exec.LookPath("claude"); err == nil && filepath.IsAbs(program) {
 		return program
 	}
-	name := "claude"
-	if runtime.GOOS == "windows" {
-		name = "claude.exe"
-	}
 	home := c.home()
 	for _, folder := range []string{
 		filepath.Join(home, ".local", "bin"), filepath.Join(c.places.ClaudeFolder, "local"), "/opt/homebrew/bin", "/usr/local/bin",
 		filepath.Join(home, ".npm-global", "bin"), filepath.Join(home, ".bun", "bin"), filepath.Join(home, ".volta", "bin"),
 	} {
-		program := filepath.Join(folder, name)
-		if info, err := os.Stat(program); err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0) {
+		program := filepath.Join(folder, "claude")
+		if info, err := os.Stat(program); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
 			return program
 		}
 	}

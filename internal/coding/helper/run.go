@@ -30,8 +30,22 @@ const (
 // tools are all that a run has.
 var tools = []string{"Edit", "Glob", "Grep", "Read", "Write"}
 
-// secret are files that a project can have beside its code. The rules for private places of the user come on top.
-var secret = []string{".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", ".netrc", ".npmrc", ".pypirc", "credentials.json"}
+// secret are files that a project can have beside its code, as patterns for the rules: those of skilltest.IsSecret.
+// The config of Git can have a token in an address. The rules for private places of the user come on top.
+var secret = func() []string {
+	names := []string{
+		".git/**", ".env", ".env.*", ".envrc", ".envrc.*", "*.env", "*.env.local", ".envs/**", ".aws/**", ".kube/**", ".docker/config.json",
+		"*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks", "*.kdbx", "*.tfvars", "*.tfstate", "*.tfstate.backup",
+		"id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "kubeconfig*", ".netrc", "_netrc", ".npmrc", "npmrc", ".pypirc", ".pgpass", ".condarc",
+		"pip.conf", "pip.ini", ".git-credentials", ".htpasswd", "htpasswd", "auth.json", "token.json", "tokens.json", "settings.local.json", ".mcp.json",
+	}
+	for _, about := range []string{"credential", "secret", "service-account", "service_account", "serviceaccount"} {
+		for _, kind := range []string{"json", "yml", "yaml", "toml", "ini", "txt"} {
+			names = append(names, "*"+about+"*."+kind)
+		}
+	}
+	return names
+}()
 
 // Task is one piece of work.
 type Task struct {
@@ -83,7 +97,7 @@ func (c *Claude) Run(ctx context.Context, task *Task) (says string, err error) {
 		"--setting-sources", "project", // The folder has none, so this is without the settings of the user.
 		"--strict-mcp-config", "--tools", strings.Join(tools, ","), "--settings", rules, "--no-session-persistence", "--max-turns", maxTurns,
 	}
-	if status.Pays == PaysAPIKey {
+	if status.Pays != PaysPlan { // A cloud or a gateway can cost money too.
 		args = append(args, "--max-budget-usd", maxDollars)
 	}
 	for _, folder := range task.Read {

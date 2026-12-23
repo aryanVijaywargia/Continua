@@ -240,6 +240,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.followsStmt, err = db.PrepareContext(ctx, follows); err != nil {
 		return nil, fmt.Errorf("error preparing query Follows: %w", err)
 	}
+	if q.forgetWordsOfRepairStmt, err = db.PrepareContext(ctx, forgetWordsOfRepair); err != nil {
+		return nil, fmt.Errorf("error preparing query ForgetWordsOfRepair: %w", err)
+	}
 	if q.getFolderStmt, err = db.PrepareContext(ctx, getFolder); err != nil {
 		return nil, fmt.Errorf("error preparing query GetFolder: %w", err)
 	}
@@ -302,6 +305,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.hideCommandsStmt, err = db.PrepareContext(ctx, hideCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query HideCommands: %w", err)
+	}
+	if q.hideRepairsStmt, err = db.PrepareContext(ctx, hideRepairs); err != nil {
+		return nil, fmt.Errorf("error preparing query HideRepairs: %w", err)
 	}
 	if q.hideRepositoriesStmt, err = db.PrepareContext(ctx, hideRepositories); err != nil {
 		return nil, fmt.Errorf("error preparing query HideRepositories: %w", err)
@@ -609,6 +615,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.rememberDeletedFilesStmt, err = db.PrepareContext(ctx, rememberDeletedFiles); err != nil {
 		return nil, fmt.Errorf("error preparing query RememberDeletedFiles: %w", err)
 	}
+	if q.repairIsAliveStmt, err = db.PrepareContext(ctx, repairIsAlive); err != nil {
+		return nil, fmt.Errorf("error preparing query RepairIsAlive: %w", err)
+	}
 	if q.repeatCheckupStmt, err = db.PrepareContext(ctx, repeatCheckup); err != nil {
 		return nil, fmt.Errorf("error preparing query RepeatCheckup: %w", err)
 	}
@@ -716,6 +725,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.stepTotalsStmt, err = db.PrepareContext(ctx, stepTotals); err != nil {
 		return nil, fmt.Errorf("error preparing query StepTotals: %w", err)
+	}
+	if q.stopDeadRepairsStmt, err = db.PrepareContext(ctx, stopDeadRepairs); err != nil {
+		return nil, fmt.Errorf("error preparing query StopDeadRepairs: %w", err)
 	}
 	if q.sumActivityStmt, err = db.PrepareContext(ctx, sumActivity); err != nil {
 		return nil, fmt.Errorf("error preparing query SumActivity: %w", err)
@@ -1112,6 +1124,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing followsStmt: %w", cerr)
 		}
 	}
+	if q.forgetWordsOfRepairStmt != nil {
+		if cerr := q.forgetWordsOfRepairStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing forgetWordsOfRepairStmt: %w", cerr)
+		}
+	}
 	if q.getFolderStmt != nil {
 		if cerr := q.getFolderStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getFolderStmt: %w", cerr)
@@ -1215,6 +1232,11 @@ func (q *Queries) Close() error {
 	if q.hideCommandsStmt != nil {
 		if cerr := q.hideCommandsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing hideCommandsStmt: %w", cerr)
+		}
+	}
+	if q.hideRepairsStmt != nil {
+		if cerr := q.hideRepairsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hideRepairsStmt: %w", cerr)
 		}
 	}
 	if q.hideRepositoriesStmt != nil {
@@ -1727,6 +1749,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing rememberDeletedFilesStmt: %w", cerr)
 		}
 	}
+	if q.repairIsAliveStmt != nil {
+		if cerr := q.repairIsAliveStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing repairIsAliveStmt: %w", cerr)
+		}
+	}
 	if q.repeatCheckupStmt != nil {
 		if cerr := q.repeatCheckupStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing repeatCheckupStmt: %w", cerr)
@@ -1907,6 +1934,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing stepTotalsStmt: %w", cerr)
 		}
 	}
+	if q.stopDeadRepairsStmt != nil {
+		if cerr := q.stopDeadRepairsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing stopDeadRepairsStmt: %w", cerr)
+		}
+	}
 	if q.sumActivityStmt != nil {
 		if cerr := q.sumActivityStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing sumActivityStmt: %w", cerr)
@@ -2068,6 +2100,7 @@ type Queries struct {
 	failedAgainWithoutTextStmt    *sql.Stmt
 	firstSaidWronglyStmt          *sql.Stmt
 	followsStmt                   *sql.Stmt
+	forgetWordsOfRepairStmt       *sql.Stmt
 	getFolderStmt                 *sql.Stmt
 	getMainKeyOfFileStmt          *sql.Stmt
 	getMessageStmt                *sql.Stmt
@@ -2089,6 +2122,7 @@ type Queries struct {
 	hasTextBeforeStmt             *sql.Stmt
 	hereHasNameStmt               *sql.Stmt
 	hideCommandsStmt              *sql.Stmt
+	hideRepairsStmt               *sql.Stmt
 	hideRepositoriesStmt          *sql.Stmt
 	hideSummariesStmt             *sql.Stmt
 	hideTextsStmt                 *sql.Stmt
@@ -2191,6 +2225,7 @@ type Queries struct {
 	rememberDeletedStmt           *sql.Stmt
 	rememberDeletedFileStmt       *sql.Stmt
 	rememberDeletedFilesStmt      *sql.Stmt
+	repairIsAliveStmt             *sql.Stmt
 	repeatCheckupStmt             *sql.Stmt
 	requestExistsStmt             *sql.Stmt
 	requestTotalsStmt             *sql.Stmt
@@ -2227,6 +2262,7 @@ type Queries struct {
 	sharingSessionsStmt           *sql.Stmt
 	stepExistsStmt                *sql.Stmt
 	stepTotalsStmt                *sql.Stmt
+	stopDeadRepairsStmt           *sql.Stmt
 	sumActivityStmt               *sql.Stmt
 	sumRecordsStmt                *sql.Stmt
 	sumStepsStmt                  *sql.Stmt
@@ -2315,6 +2351,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		failedAgainWithoutTextStmt:    q.failedAgainWithoutTextStmt,
 		firstSaidWronglyStmt:          q.firstSaidWronglyStmt,
 		followsStmt:                   q.followsStmt,
+		forgetWordsOfRepairStmt:       q.forgetWordsOfRepairStmt,
 		getFolderStmt:                 q.getFolderStmt,
 		getMainKeyOfFileStmt:          q.getMainKeyOfFileStmt,
 		getMessageStmt:                q.getMessageStmt,
@@ -2336,6 +2373,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		hasTextBeforeStmt:             q.hasTextBeforeStmt,
 		hereHasNameStmt:               q.hereHasNameStmt,
 		hideCommandsStmt:              q.hideCommandsStmt,
+		hideRepairsStmt:               q.hideRepairsStmt,
 		hideRepositoriesStmt:          q.hideRepositoriesStmt,
 		hideSummariesStmt:             q.hideSummariesStmt,
 		hideTextsStmt:                 q.hideTextsStmt,
@@ -2438,6 +2476,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		rememberDeletedStmt:           q.rememberDeletedStmt,
 		rememberDeletedFileStmt:       q.rememberDeletedFileStmt,
 		rememberDeletedFilesStmt:      q.rememberDeletedFilesStmt,
+		repairIsAliveStmt:             q.repairIsAliveStmt,
 		repeatCheckupStmt:             q.repeatCheckupStmt,
 		requestExistsStmt:             q.requestExistsStmt,
 		requestTotalsStmt:             q.requestTotalsStmt,
@@ -2474,6 +2513,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		sharingSessionsStmt:           q.sharingSessionsStmt,
 		stepExistsStmt:                q.stepExistsStmt,
 		stepTotalsStmt:                q.stepTotalsStmt,
+		stopDeadRepairsStmt:           q.stopDeadRepairsStmt,
 		sumActivityStmt:               q.sumActivityStmt,
 		sumRecordsStmt:                q.sumRecordsStmt,
 		sumStepsStmt:                  q.sumStepsStmt,

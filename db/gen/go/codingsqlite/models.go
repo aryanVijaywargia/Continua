@@ -68,6 +68,7 @@ type Repair struct {
 	Says      *string
 	Problem   *string
 	StartedAt int64
+	AliveAt   int64
 	EndedAt   *int64
 	DecidedAt *int64
 }

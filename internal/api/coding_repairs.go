@@ -41,7 +41,32 @@ func (s *Server) useHelpers(credentials string) {
 
 // ListCodingHelpers handles GET /api/coding/helpers.
 func (s *Server) ListCodingHelpers(w http.ResponseWriter, r *http.Request) {
-	s.readCoding(w, func(*coding.DB) (any, error) { return s.codingHelperList(r.Context()) })
+	if s.coding == nil {
+		writeCodingUnavailable(w)
+		return
+	}
+	if s.hasCoding(w) {
+		s.writeHelpers(w, r)
+	}
+}
+
+// hasCoding reports whether the user allowed the section, or writes that not. The programs and the keychain that a
+// handler asks after it can be slow, and must not hold the file of the section.
+func (s *Server) hasCoding(w http.ResponseWriter) bool {
+	err := s.coding.View(func(*coding.DB) error { return nil })
+	if err != nil {
+		writeCodingError(w, err)
+	}
+	return err == nil
+}
+
+func (s *Server) writeHelpers(w http.ResponseWriter, r *http.Request) {
+	list, err := s.codingHelperList(r.Context())
+	if err != nil {
+		writeCodingError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 func (s *Server) codingHelperList(ctx context.Context) (list CodingHelperList, err error) {
@@ -57,13 +82,11 @@ func (s *Server) codingHelperList(ctx context.Context) (list CodingHelperList, e
 		Agent: CodingAgentId(status.Agent), State: CodingHelperState(status.State), Pays: present(CodingHelperPays(status.Pays)),
 		KeySource: present(CodingHelperKeySource(status.KeySource)),
 	}
-	if status.KeySource == helper.KeyOfContinua {
-		last4, err := s.helpers.key.Last4(ctx)
-		if err != nil {
-			return list, err
-		}
-		mapped.KeyLast4 = present(last4)
+	last4, err := s.helpers.key.Last4(ctx)
+	if err != nil {
+		return list, err
 	}
+	mapped.KeyLast4 = present(last4)
 	list.Helpers = append(list.Helpers, mapped)
 	return list, nil
 }
@@ -85,13 +108,15 @@ func (s *Server) SetCodingHelperKey(w http.ResponseWriter, r *http.Request, agen
 		writeError(w, http.StatusBadRequest, "invalid_request", "The key has more than 500 letters.")
 		return
 	}
-	s.readCoding(w, func(*coding.DB) (any, error) {
-		if err := s.helpers.key.Set(r.Context(), body.ApiKey); err != nil {
-			return nil, err
-		}
-		s.helpers.claude.Forget()
-		return s.codingHelperList(r.Context())
-	})
+	if !s.hasCoding(w) {
+		return
+	}
+	if err := s.helpers.key.Set(r.Context(), body.ApiKey); err != nil {
+		writeCodingError(w, err)
+		return
+	}
+	s.helpers.claude.Forget()
+	s.writeHelpers(w, r)
 }
 
 // mayUseHelpers reports whether this client may start an agent and change its files, or writes why not.
