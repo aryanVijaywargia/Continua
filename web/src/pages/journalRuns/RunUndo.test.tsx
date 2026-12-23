@@ -211,7 +211,7 @@ describe('the undo dialog', () => {
   it('undoes from a step on, and starts only when the user accepts what cannot be undone', async () => {
     serve({
       post: (body) => {
-        if (body.from_seq === undefined) {
+        if (body.dry_run && body.from_seq === undefined) {
           return plan([CLOSE], { dry_run: true });
         }
         return plan([MERGE, MAIL, CLOSE], { dry_run: body.dry_run === true });
@@ -236,7 +236,7 @@ describe('the undo dialog', () => {
     await user.click(start);
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(posted.at(-1)?.body).toEqual({ from_seq: 2, acknowledge_cannot_undo: true });
+    expect(posted.at(-1)?.body).toEqual({ seqs: [4, 3, 2], acknowledge_cannot_undo: true });
   });
 
   it('offers no undo for a read without a later write, and only "from here" for one with it', async () => {
@@ -277,6 +277,32 @@ describe('the undo dialog', () => {
     const dialog = within(await screen.findByRole('dialog'));
     expect(await dialog.findByText('There is nothing new to undo in these steps.')).toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Start undo' })).toBeDisabled();
+  });
+
+  it('starts only what is not in the undo of the run already', async () => {
+    const accepted: UndoPlanItem = { ...MERGE, blocks_plan: false };
+    serve({
+      current: plan([accepted, MAIL]),
+      post: (body) => {
+        const items = body.from_seq === 2 ? [accepted, MAIL, CLOSE] : [MAIL];
+        return plan(items, { dry_run: body.dry_run === true });
+      },
+    });
+    const { panel, user } = await renderRun();
+    await panel.findByRole('region', { name: 'Undo' });
+    await user.click(await panel.findByRole('button', { name: 'Undo step 3' }));
+    let dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText(/are in the undo of this run already/)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Start undo' })).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+
+    await user.click(panel.getByRole('button', { name: 'Undo step 2' }));
+    dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('radio', { name: /^From here/ }));
+    await waitFor(() => expect(dialog.getAllByRole('listitem')).toHaveLength(3));
+    expect(dialog.queryByRole('checkbox')).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Start undo' }));
+    await waitFor(() => expect(posted.at(-1)?.body).toEqual({ seqs: [2], acknowledge_cannot_undo: false }));
   });
 
   it('shows why the undo could not start', async () => {
@@ -365,7 +391,8 @@ describe('the undo of a run', () => {
   it('gives the command for a step whose MCP server no open agent has', async () => {
     const command = `continua engine undo --run ${RUN_ID}`;
     // The step by hand is later in the undo, so it does not hold it up yet.
-    serve({ current: plan([{ ...CLOSE, state: 'queued', executor_live: false }, MAIL], { cli_command: command }) });
+    const close = { ...CLOSE, state: 'queued' as const, executor_live: false, upstream_executor_id: 'shim' };
+    serve({ current: plan([close, MAIL], { cli_command: command }) });
     const { panel } = await renderRun();
     const undo = within(await panel.findByRole('region', { name: 'Undo' }));
     expect(undo.getByRole('status')).toHaveTextContent('Step 2 waits for the MCP server github.');
@@ -380,6 +407,38 @@ describe('the undo of a run', () => {
     const undo = within(await panel.findByRole('region', { name: 'Undo' }));
     expect(undo.getByRole('status')).toHaveTextContent('Step 2 waits for the program that made this run');
     expect(undo.queryByLabelText('Undo command')).toBeNull();
+    expect(undo.getByRole('button', { name: 'Mark as done: undo of step 2' })).toBeInTheDocument();
+  });
+
+  it('leaves a step to the user when nobody knows its MCP server', async () => {
+    const close = { ...CLOSE, state: 'queued' as const, executor_live: false };
+    serve({
+      current: plan([close], { cli_command: `continua engine undo --run ${RUN_ID}` }),
+      post: () => plan([{ ...CLOSE, state: 'done' }]),
+    });
+    const { panel, user } = await renderRun();
+    const undo = within(await panel.findByRole('region', { name: 'Undo' }));
+    expect(undo.getByRole('status')).toHaveTextContent('Undo the step yourself and mark it as done, or skip it.');
+    expect(undo.queryByLabelText('Undo command')).toBeNull();
+    await user.click(undo.getByRole('button', { name: 'Mark as done: undo of step 2' }));
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Mark as done' })
+    );
+    await waitFor(() => expect(undo.getByRole('status')).toHaveTextContent('The undo has ended.'));
+    expect(posted).toEqual([{ path: `${UNDO_PATH}/2:done`, body: { outcome: 'done' } }]);
+  });
+
+  it('waits for a call that has not ended', async () => {
+    const steps = RUN.steps.map((s) => (s.seq === 3 ? { ...s, status: 'running' as const, ended_at: undefined } : s));
+    serve({
+      run: { ...RUN, steps },
+      current: plan([{ ...MAIL, state: 'in_doubt', instruction: undefined, reason: 'This call has not ended yet.' }]),
+    });
+    const { panel } = await renderRun();
+    const undo = within(await panel.findByRole('region', { name: 'Undo' }));
+    expect(undo.getByRole('status')).toHaveTextContent('The undo waits until the call of step 3 ends.');
+    expect(undo.queryByRole('button', { name: /^Mark as done/ })).toBeNull();
+    expect(undo.getByRole('button', { name: 'Skip: undo of step 3' })).toBeInTheDocument();
   });
 
   it('decides a call in doubt in the words of an undo', async () => {

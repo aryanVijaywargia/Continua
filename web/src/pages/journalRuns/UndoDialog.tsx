@@ -7,7 +7,8 @@ import { queryErrorMessage } from '../traceDetail/queryError';
 import { ActionDialog } from './ActionDialog';
 import { isUndoableStep, runStepName } from './journalRunsView';
 import { UndoItems } from './UndoItems';
-import { useRefreshUndo } from './useUndoPlan';
+import { currentUndoItem } from './undoView';
+import { useRefreshUndo, useUndoPlan } from './useUndoPlan';
 
 type Scope = 'step' | 'from';
 
@@ -36,8 +37,14 @@ export function UndoDialog({
     gcTime: 0,
     staleTime: Infinity,
   });
+  const plan = useUndoPlan(run).data;
   const mutation = useMutation({
-    mutationFn: () => undoRun(run.id, { ...selection, acknowledge_cannot_undo: cannot.length > 0 }),
+    // The steps that the dialog shows: the run can have more by now.
+    mutationFn: () =>
+      undoRun(run.id, {
+        seqs: fresh.map((item) => item.seq),
+        acknowledge_cannot_undo: cannot.length > 0,
+      }),
     onSettled: refresh,
     onSuccess: (plan) => {
       // A preview comes back when the server queued nothing: the run changed since the dialog read it.
@@ -48,10 +55,17 @@ export function UndoDialog({
   });
 
   const items = preview.data?.items ?? [];
-  const cannot = items.filter((item) => item.state === 'cannot_undo');
+  // A request keeps a step of an undo that has not ended as it is.
+  const inUndo = plan && currentUndoItem(plan) ? plan.items.map((item) => item.seq) : [];
+  const fresh = items.filter((item) => !inUndo.includes(item.seq));
+  const cannot = fresh.filter((item) => item.state === 'cannot_undo');
   const cannotSeqs = cannot.map((item) => item.seq).join(' ');
-  const hasWork = items.some((item) => ['planned', 'manual', 'in_doubt'].includes(item.state));
+  const hasWork = fresh.some((item) => ['planned', 'manual', 'in_doubt'].includes(item.state));
   const needsWord = hasWork && cannot.length > 0;
+  const pickScope = (picked: Scope) => {
+    mutation.reset();
+    setScope(picked);
+  };
 
   return (
     <ActionDialog
@@ -81,10 +95,10 @@ export function UndoDialog({
       {canUndoStep ? (
         <fieldset className="m-0 grid gap-2 border-0 p-0">
           <legend className="mb-1.5 text-xs font-medium">What to undo</legend>
-          <ScopeChoice checked={scope === 'step'} onPick={() => setScope('step')}>
+          <ScopeChoice checked={scope === 'step'} onPick={() => pickScope('step')}>
             Only step {step.seq}, <span className="font-mono">{runStepName(step)}</span>
           </ScopeChoice>
-          <ScopeChoice checked={scope === 'from'} onPick={() => setScope('from')}>
+          <ScopeChoice checked={scope === 'from'} onPick={() => pickScope('from')}>
             From here: this step and each later write
           </ScopeChoice>
         </fieldset>
@@ -103,7 +117,9 @@ export function UndoDialog({
           <p className="m-0">
             {hasWork
               ? 'This is the order: the step that completed last comes first. The undo stops at a step that fails or that needs you.'
-              : 'There is nothing new to undo in these steps.'}
+              : fresh.length < items.length
+                ? 'These steps are in the undo of this run already. A step that you skip there can be undone again after that undo has ended.'
+                : 'There is nothing new to undo in these steps.'}
           </p>
           <UndoItems items={items} label="Undo plan" />
         </section>
